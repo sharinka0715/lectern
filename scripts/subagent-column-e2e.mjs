@@ -55,6 +55,10 @@ try {
   const lines = rows => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
   const launch = (tool, agent, description) => record('user', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agent, description },
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool, content: `Async agent launched successfully.\nagentId: ${agent}` }] } }, 3);
+  // When the live one was launched (the Agent call below, at(2) now): its task row counts from there. Its
+  // row is drawn much later; at(2) then is later too, and on a slow machine more than the 5 s by which
+  // Lectern matches a row to a running subagent (core/agent-progress.ts), so the label never showed.
+  const launchedAt = at(2);
   const notice = `<task-notification>\n<task-id>${done}</task-id>\n<tool-use-id>toolu_e2e_done</tool-use-id>\n<status>completed</status>\n<summary>Agent "整理测试清单" completed</summary>\n<result>测试清单已整理。</result>\n</task-notification>`;
   await appendFile(main, lines([
     record('user', { origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: '请两个子代理分头检查项目' } }, 1),
@@ -140,14 +144,14 @@ try {
   // running one's description, then a label in its place; the row, the detail and the card show the
   // label; a row back to the description takes it away (mock-claude.mjs draws agent-rows.json).
   const config = await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR);
-  const taskRows = text => writeFile(path.join(config, 'agent-rows.json'), JSON.stringify([{ type: 'Explore', text, startedAt: at(2) }]));
+  const taskRows = text => writeFile(path.join(config, 'agent-rows.json'), JSON.stringify([{ type: 'Explore', text, startedAt: launchedAt }]));
   const progressOf = () => column.locator(`.task-column-list button[data-agent-id="${live}"] [data-task-progress]`);
   await writeFile(path.join(config, 'screen-state'), 'ready agents');
   await taskRows('检查构建脚本');
   await page.waitForTimeout(1500);
   assert.equal(await progressOf().count(), 0, 'the description is no label');
   await taskRows('正在读取 build.sh 并核对依赖');
-  await progressOf().filter({ hasText: '正在读取 build.sh 并核对依赖' }).waitFor({ timeout: 40_000 });
+  await progressOf().filter({ hasText: '正在读取 build.sh 并核对依赖' }).waitFor({ timeout: 15_000 });
   assert.equal(await detail.locator('[data-subagent-progress]').innerText(), '正在读取 build.sh 并核对依赖');
   assert.match(await column.locator(`.task-column-list button[data-agent-id="${live}"]`).getAttribute('title'), /现在在做：正在读取 build\.sh 并核对依赖/);
   assert.equal(await column.locator(`.task-column-list button[data-agent-id="${done}"] [data-task-progress]`).count(), 0, 'an ended one has none');
