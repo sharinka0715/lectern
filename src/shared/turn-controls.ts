@@ -1,6 +1,12 @@
 export interface RewindMenu {
   stage: 'checkpoint' | 'confirm';
-  rows: { label: string; detail?: string }[];
+  /** A checkpoint's `detail`: its code changes ("a.txt +1", "No code changes"). A summary choice's
+   * `input`, while focused: the context typed so far ('' none yet). */
+  rows: { label: string; detail?: string; input?: string }[];
+  /** The confirmation: what the focused choice does ("The code will be restored -1 in a.txt."), and
+   * warnings ("Restored files go back whole, …"). */
+  notes?: string[];
+  warnings?: string[];
   focused: number;
   /** Native overflow counters, in choices (including the final current row). */
   before?: number;
@@ -30,7 +36,9 @@ export type TurnAction =
   | { kind: 'stop'; keepPrompt?: boolean }
   | { kind: 'rewindTo'; uuid: string }
   | { kind: 'queue' | 'steer'; text: string }
-  | { kind: 'checkpoint' | 'previous' | 'next' | 'cancelRewind' | 'restore'; signature: string; index?: number }
+  | { kind: 'checkpoint' | 'previous' | 'next' | 'cancelRewind'; signature: string; index?: number }
+  /** A choice on the rewind confirmation (default: Restore conversation); a summary's optional context. */
+  | { kind: 'restore'; signature: string; choice?: RewindChoice; context?: string }
   | { kind: 'sendRestored'; text: string; original: string }
   /** A slash command Claude Code runs at once even while it replies (`/goal …`): typed into the
    * empty input box and entered, never queued. */
@@ -39,3 +47,15 @@ export type TurnAction =
 /** What a turn action reports back. A stop: whether Claude Code put the prompt back into its box
  * (nothing answered yet) rather than keep it in the conversation, marked interrupted. */
 export interface TurnActionResult { takenBack?: boolean }
+
+/** The rewind confirmation's choices in Claude Code's order (2.1.300–2.1.332). The code ones show only
+ * when Write/Edit changed files since the prompt; a summary takes optional context. */
+export const REWIND_CHOICES = ['Restore code and conversation', 'Restore conversation', 'Restore code', 'Summarize from here', 'Summarize up to here', 'Never mind'] as const;
+export type RewindChoice = typeof REWIND_CHOICES[number];
+/** The choices a confirmation page offers, in order: all six, or without the two code ones. */
+export function rewindChoices(menu: Pick<RewindMenu, 'rows'>): RewindChoice[] {
+  const code = menu.rows.some(row => /^Restore (?:code|conversation and code)/u.test(row.label));
+  return REWIND_CHOICES.filter(choice => code || !/code/u.test(choice));
+}
+/** A row's choice ("Restore conversation and code" is an older name of the first). */
+export const rowChoice = (label: string) => label === 'Restore conversation and code' ? 'Restore code and conversation' : label;

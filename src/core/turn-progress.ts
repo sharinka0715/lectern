@@ -118,5 +118,13 @@ export function compactReceipt(row: JsonRecord): CompactReceipt | undefined {
     timestamp: typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp)) ? row.timestamp : undefined,
     trigger: meta.trigger === 'auto' || meta.trigger === 'manual' ? meta.trigger : undefined,
     durationMs: count(meta.durationMs), preTokens: count(meta.preTokens), postTokens: count(meta.postTokens),
+    ...(count(meta.messagesSummarized) !== undefined && { messagesSummarized: count(meta.messagesSummarized) }),
+    ...(typeof meta.userContext === 'string' && meta.userContext.trim() && { userContext: meta.userContext.trim().slice(0, 2000) }),
   };
+}
+/** The summary record right after a rewind's summary boundary says which way it went. */
+export function summarizeDirection(row: JsonRecord): 'from' | 'up_to' | undefined {
+  if (!row.isCompactSummary) return;
+  const direction = object(row.summarizeMetadata).direction;
+  return direction === 'from' || direction === 'up_to' ? direction : undefined;
 }

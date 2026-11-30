@@ -1,0 +1,34 @@
+● Bash(echo bash >> b.txt)                                  
+  ⎿  Created b.txt (+1 -0)    
+      1 +bash                                                                                                           
+  ⎿  (files that changed while this command ran, by the command or by another process; a convenience view, not a        
+     review or audit of the command)                        
+
+● Done gitbot4 (ccm-gitbot4-done).                                                                                      
+
+✻ Cogitated for 0s · done 10:27 AM                          
+
+❯ Last turn ccm:gitbot5                                                                                                 
+
+● Done gitbot5 (ccm-gitbot5-done).                                                                                      
+
+✻ Cooked for 0s · done 10:27 AM                                                                                         
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ medium · /effort ▔
+   Rewind                                                                                                               
+
+   Confirm you want to restore to the point before you sent this message:                                               
+
+   │ Edit the file ccm:gitbot3                              
+   │ (5s ago)                 
+                                                                                                                        
+   The conversation will be forked.                         
+   The code will be restored -1 in a.txt.                                                                               
+                              
+   ❯ 1. Restore code and conversation                       
+     2. Restore conversation  
+     3. Restore code          
+     4. Summarize from here                                                                                             
+   ↓ 5. Summarize up to here  
+                              
+   ⚠ Rewinding does not affect files edited manually or via bash.                                                       
+                                                                                                                        

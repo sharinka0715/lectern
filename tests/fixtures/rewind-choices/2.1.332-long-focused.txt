@@ -1,0 +1,40 @@
+
+✻ Crunched for 0s · done 10:25 AM                           
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind                      
+
+  Restore the code and/or conversation to the point before… 
+
+    Long turn 1 ccm:lg1       
+    No code changes                                                                                                     
+                              
+    Long turn 2 ccm:lg2       
+    No code changes           
+                              
+    Long turn 3 ccm:lg3       
+    No code changes                                                                                                     
+                              
+    Long turn 4 ccm:lg4       
+    No code changes           
+                              
+  ❯ Long turn 5 ccm:lg5       
+    No code changes                                                                                                     
+                              
+    Long turn 6 ccm:lg6       
+    No code changes           
+                              
+    Long turn 7 ccm:lg7       
+    No code changes                                                                                                     
+                              
+    Long turn 8 ccm:lg8       
+    No code changes           
+                              
+    Long turn 9 ccm:lg9       
+    No code changes                                                                                                     
+                              
+    Long turn 10 ccm:lg10     
+    No code changes                                                                                                     
+
+    ↓ 31 more                 
+
+  Enter to continue · Esc to cancel                                                                                     

@@ -17,12 +17,14 @@ function CompactSummary({ receipt }: { receipt: CompactReceipt }) {
   const { preTokens, postTokens, durationMs, trigger, timestamp } = receipt;
   return <details className="turn-progress turn-progress-receipt" data-compact-receipt={receipt.id}>
     <summary>
-      <span>{t('telemetry.compactDone')}</span>
+      {/* A rewind's summary says what it summarized, as Claude Code's "Summarized N messages from this point". */}
+      <span>{receipt.summarize ? t('telemetry.summarizeDone', { direction: receipt.summarize, count: receipt.messagesSummarized ?? -1 }) : t('telemetry.compactDone')}</span>
       <span title={durationMs === undefined ? undefined : t('telemetry.nativeDuration', { ms: numbers.format(durationMs) })}>{durationMs === undefined ? t('telemetry.durationMissing') : duration(durationMs)}</span>
       {receipt.lastObservedTokens && <span>{t('telemetry.lastEstimate', { tokens: tokenText(receipt.lastObservedTokens) })}</span>}
       <span>{t('telemetry.usageNotReported')}</span>
     </summary>
     <div className="turn-progress-facts">
+      {receipt.userContext && <p data-summary-context>{t('telemetry.summarizeContext', { context: receipt.userContext })}</p>}
       <p>{t(trigger === 'auto' ? 'telemetry.compactAuto' : trigger === 'manual' ? 'telemetry.compactManual' : 'telemetry.compactSession')}{timestamp && <>{t('telemetry.compactAt')}<time dateTime={timestamp}>{dateTimeText(timestamp)}</time></>}{t('telemetry.compactSource')}</p>
       {(preTokens !== undefined || postTokens !== undefined) && <p>{t('telemetry.contextScale', {
         before: preTokens === undefined ? t('telemetry.beforeUnknown') : t('telemetry.beforeTokens', { tokens: numbers.format(preTokens) }),

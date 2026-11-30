@@ -1,0 +1,34 @@
+  ⎿  Created b.txt +1                                       
+      1 +bash                                                                                                           
+  ⎿  (files that changed while this command ran, by the command or by another process; a convenience view, not a        
+     review or audit of the command)                        
+
+● Done gitbot4 (ccm-gitbot4-done).                                                                                      
+
+✻ Churned for 0s · done 10:23 AM                                                                                        
+
+❯ Last turn ccm:gitbot5                                                                                                 
+                                                            
+● Done gitbot5 (ccm-gitbot5-done).                          
+                                                                                                                        
+✻ Sautéed for 0s · done 10:23 AM                            
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind                      
+                                                                                                                        
+  Restore to the point before you sent this message:                                                                    
+                                                                                                                        
+  │ Edit the file ccm:gitbot3                               
+  │ (4s ago)                                                
+                              
+  The conversation goes back to before this message.        
+  The code will be restored -1 in a.txt.                    
+                                                            
+  ❯ 1. Restore code and conversation                        
+    2. Restore conversation                                 
+    3. Restore code           
+    4. Summarize from here    
+    5. Summarize up to here                                                                                             
+    6. Never mind             
+
+  ⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.           
+                                                                                                                        

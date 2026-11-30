@@ -1,0 +1,34 @@
+
+● Bash(echo bash >> b.txt)                                                                                              
+  ⎿  Created b.txt +1                                       
+      1 +bash                                                                                                           
+  ⎿  (files that changed while this command ran, by the command or by another process; a convenience view, not a        
+     review or audit of the command)                                                                                    
+
+● Done bashon4 (ccm-bashon4-done).                                                                                      
+
+✻ Worked for 0s · done 10:24 AM                                                                                         
+                                                            
+❯ Last turn ccm:bashon5                                                                                                 
+                                                                                                                        
+● Done bashon5 (ccm-bashon5-done).                          
+                                                                                                                        
+✻ Churned for 0s · done 10:24 AM                            
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind                                                                                                                
+                                                                                                                        
+  Restore to the point before you sent this message:        
+                                                                                                                        
+  │ Bash change ccm:bashon4   
+  │ (3s ago)                  
+                              
+  The conversation goes back to before this message.        
+  The code will be unchanged. 
+                                                                                                                        
+  ❯ 1. Restore conversation   
+    2. Summarize from here    
+    3. Summarize up to here                                                                                             
+    4. Never mind             
+
+  ⚠ Files that changed while commands ran can't be restored.                                                            
+                                                                                                                        

@@ -3,6 +3,7 @@
 // `api.script(name, fn)`; prompts carry `ccm:<name>` so the model knows which
 // script answers. Rows (features) are what the coverage table reports.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import { compareVersions } from './versions.mjs';
 import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-hooks.mjs';
 import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
+import { rewindScenario } from './rewind-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -208,6 +210,25 @@ export async function prepareFolders(sandbox, phase = 'main') {
   if (phase === 'composer') {
     sandbox.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = '1';
     return { main: { id: 'ccm-composer', name: 'ccm-composer', cwd: sandbox.work } };
+  }
+  if (phase === 'rewind') {
+    // A git repository and a plain folder, trusted, files written and edited without questions.
+    const git = path.join(sandbox.root, 'rewind-git'), plain = path.join(sandbox.root, 'rewind-plain');
+    for (const dir of [git, plain]) {
+      await mkdir(path.join(dir, '.claude'), { recursive: true });
+      await writeFile(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash', 'Read', 'Write', 'Edit'] } }));
+      await writeFile(path.join(dir, 'base.txt'), 'base\n');
+    }
+    const author = { GIT_AUTHOR_NAME: 'ccm', GIT_AUTHOR_EMAIL: 'ccm@example.invalid', GIT_COMMITTER_NAME: 'ccm', GIT_COMMITTER_EMAIL: 'ccm@example.invalid' };
+    for (const args of [['init', '-q'], ['add', 'base.txt'], ['commit', '-qm', 'base']]) execFileSync('git', args, { cwd: git, env: { ...process.env, ...author } });
+    const configFile = path.join(sandbox.config, '.claude.json');
+    const config = JSON.parse(await readFile(configFile, 'utf8'));
+    config.projects[git] = { ...config.projects[sandbox.work] };
+    config.projects[plain] = { ...config.projects[sandbox.work] };
+    await writeFile(configFile, JSON.stringify(config, null, 2));
+    const settingsFile = path.join(sandbox.config, 'settings.json'), settings = JSON.parse(await readFile(settingsFile, 'utf8'));
+    await writeFile(settingsFile, JSON.stringify({ ...settings, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } }, null, 2));
+    return { git: { id: 'ccm-rewind-git', name: 'ccm-rewind-git', cwd: git }, plain: { id: 'ccm-rewind-plain', name: 'ccm-rewind-plain', cwd: plain } };
   }
   const main = sandbox.work;
   const perm = path.join(sandbox.root, 'perm-work');
@@ -1169,6 +1190,7 @@ export const SCENARIOS = [
     },
   },
   interruptScenario({ startChat, poll, delay, nativeStatus }),
+  rewindScenario({ startChat, delay }),
   {
     id: 'compact',
     features: ['compact'],

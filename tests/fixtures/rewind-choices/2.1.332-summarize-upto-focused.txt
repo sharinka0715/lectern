@@ -1,0 +1,34 @@
+✻ Cogitated for 0s · done 10:26 AM                          
+
+❯ Bash change ccm:sumupt4                                                                                               
+                              
+  Ran 1 shell command         
+
+● Done sumupt4 (ccm-sumupt4-done).                          
+
+✻ Cooked for 0s · done 10:26 AM                             
+
+❯ Last turn ccm:sumupt5                                                                                                 
+
+● Done sumupt5 (ccm-sumupt5-done).                          
+
+✻ Brewed for 0s · done 10:26 AM                                                                                         
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind                      
+                                                            
+  Restore to the point before you sent this message:        
+                                                                                                                        
+  │ Edit the file ccm:sumupt3                               
+  │ (4s ago)                  
+                                                            
+  Earlier messages will be summarized. This message and later ones stay as they are.                                    
+                              
+    1. Restore code and conversation                        
+    2. Restore conversation                                 
+    3. Restore code           
+    4. Summarize from here                                  
+  ❯ 5. Summarize up to here: add context (optional)                                                                     
+    6. Never mind             
+
+  ⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.           
+                                                                                                                        

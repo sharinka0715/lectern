@@ -1,7 +1,7 @@
 import { runStart, type ActivityKind, type ActivityState, type SessionActivity } from '../shared/activity';
 import { joinList, t } from '../shared/i18n';
 import type { JsonRecord } from './jsonl';
-import { compactReceipt } from './turn-progress';
+import { compactReceipt, summarizeDirection } from './turn-progress';
 import { isTranscriptTurnStart } from './transcript-store';
 import type { CompactReceipt } from '../shared/types';
 
@@ -131,6 +131,9 @@ export class SessionActivityStore {
           this.compactIds.add(receipt.id);
           this.lastCompact = receipt;
         }
+      } else if (this.lastCompact && summarizeDirection(r)) {
+        // A rewind's summary: its record after the boundary says which way.
+        this.lastCompact = { ...this.lastCompact, summarize: summarizeDirection(r) };
       } else if (this.lastCompact && !this.promptAfterCompact && (isTranscriptTurnStart(r, this.sessionId)
           && !/<command-name>\/compact<\/command-name>/u.test(JSON.stringify(object(r.message).content ?? ''))
           || r.type === 'assistant' && object(r.message).model !== '<synthetic>' && !r.isApiErrorMessage)) {

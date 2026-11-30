@@ -1,0 +1,34 @@
+      2 +two                                                                                                            
+
+● Done nochan3 (ccm-nochan3-done).                          
+
+✻ Cogitated for 0s · done 10:28 AM                          
+                                                                                                                        
+❯ Bash change ccm:nochan4                                                                                               
+
+  Ran 1 shell command         
+                                                                                                                        
+● Done nochan4 (ccm-nochan4-done).                                                                                      
+                              
+✻ Cogitated for 0s · done 10:28 AM                                                                                      
+
+❯ Last turn ccm:nochan5                                                                                                 
+                              
+● Done nochan5 (ccm-nochan5-done).                                                                                      
+                                                                                                                        
+✻ Brewed for 0s · done 10:28 AM                                                                                         
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ medium · /effort ▔
+   Rewind                                                                                                               
+
+   Confirm you want to restore to the point before you sent this message:                                               
+
+   │ Last turn ccm:nochan5                                                                                              
+   │ (2s ago)                 
+                                                                                                                        
+   The conversation will be forked.                         
+   The code will be unchanged.
+                                                                                                                        
+   ❯ 1. Restore conversation  
+     2. Summarize from here   
+     3. Summarize up to here  
+     4. Never mind                                                                                                      

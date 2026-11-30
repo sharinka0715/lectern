@@ -80,6 +80,7 @@ const tmuxKey = (key: TerminalKey) => key === 'Backspace' ? 'BSpace' : key === '
 const SEP = '|~lectern~|';
 // Suffix of an input's not-sent receipt when the transcript revision guard (not the screen) refused it.
 const RECORD_CHANGED = '_RECORD';
+const TOPOLOGY_CHANGED = '_TOPOLOGY';
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}', '#{@lectern_session_id}', '#{@lectern_mapping}', '#{@lectern_cwd}', '#{@lectern_claude_dir}', '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{pane_dead_status}', '#{pane_dead_signal}', '#{window_id}', '#{pid}:#{start_time}', `#{=255:${statusLineMarker}}`, '#{@lectern_settings_file}', '#{@lectern_fork_origin}', `#{=1024:${dialogHookOption}}`, '#{pane_title}'].join(SEP);
 interface ProcessRow { pid: number; ppid: number; pgid: number; tpgid: number; args: string }
 interface InternalPane extends PaneInfo { processSettings?: ConversationSettingsRecord; previousSessionId?: string; forkOrigin?: string; /** The launch's recording-hook folder as the pane option names it (dialog-hooks.ts). */ hooksDir?: string; pid: number; claudePid?: number; native?: NativePresence; presenceFingerprint?: string; presenceTorn?: boolean; boundSessionId?: string; identityError?: string; nativeTarget: string; serverInstance?: string; statusMarker?: string; dead: boolean; deadStatus?: number; deadSignal?: string; boundCwd?: string; boundClaudeDir?: string; width: number; height: number; cursorX: number; cursorY: number }
@@ -1772,8 +1773,11 @@ ${settle ? 'wait "$lectern_delay"' : ''}
 lectern_frame`;
       const { stdout } = await this.transport.run(workspace, script, { tag: input ? 'settings.input_observe' : 'settings.observe' });
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
-      if (rejectedNavigation && stdout.equals(Buffer.from(rejectedNavigation))) throw new NavigationKeyNotSent();
-      if (rejectedNavigation && stdout.equals(Buffer.from(rejectedNavigation + RECORD_CHANGED))) throw new TranscriptChangedNoKeys();
+      // Which guard refused the key (nothing was sent), for the diagnostics log.
+      const refused = (reason: string) => diagnostic.event('backend.turn.key.refused', { workspaceId: workspace.id, sessionId, reason });
+      if (rejectedNavigation && stdout.equals(Buffer.from(rejectedNavigation))) { refused('frame'); throw new NavigationKeyNotSent(); }
+      if (rejectedNavigation && stdout.equals(Buffer.from(rejectedNavigation + TOPOLOGY_CHANGED))) { refused('topology'); throw new NavigationKeyNotSent(); }
+      if (rejectedNavigation && stdout.equals(Buffer.from(rejectedNavigation + RECORD_CHANGED))) { refused('record'); throw new TranscriptChangedNoKeys(); }
       const split = stdout.indexOf(0), end = stdout.indexOf(boundary, split + 1);
       if (split < 0 || end < 0) throw new SessionSettingError(t('backend.settingScreenIncomplete'));
       const panes = this.parseProbe(workspace, location, stdout.subarray(split + 1, end));
@@ -1867,7 +1871,7 @@ END {
   for (pid in foreground) if (foreground[pid] && descends(pid,root) && !descends(pid,claude)) {
     if (!descends(claude,pid) || command[pid] !~ /^(-|[^[:space:]]*[/])?(sh|bash|dash|zsh|ksh)$/) exit 1
   }
-}'; then printf '%s' ${q(rejectedNavigation!)}; exit 0; fi
+}'; then printf '%s' ${q(rejectedNavigation! + TOPOLOGY_CHANGED)}; exit 0; fi
 ` : '';
       options.assertCurrent?.();
       try {
@@ -1938,6 +1942,13 @@ END {
         const frame = await input(pane.id, binding, contexts, afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...tmuxKeys), observeAfter), false,
           tail ? tail - 1 : rewindGuardLines(viewport), false, action === 'switchSession', action !== 'erase' && action !== 'close');
         if (observeAfter) return turnFrame(frame);
+      },
+      typeForTurn: async text => {
+        if (!last) throw new Error(t('backend.nativeScreenUnchecked'));
+        const { pane, viewport } = last;
+        // Literal keys into a menu's field (a rewind summary's context), guarded on the menu shown.
+        const frame = await input(pane.id, 'Enter', ['Select', 'Confirmation'], afterTurnInput(this.tmux('send-keys', '-t', pane.id, '-l', '--', text), 60), false, rewindGuardLines(viewport));
+        return turnFrame(frame);
       },
       pasteForTurn: async (text, footerOnly, observeAfter) => {
         if (!last) throw new Error(t('backend.nativeInputUnchecked'));

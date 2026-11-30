@@ -194,6 +194,7 @@ export function rewindGuardLines(view: string) {
   return start < 0 ? undefined : lines.length - start - 1;
 }
 
+const rewindChoice = /^(?:(❯)\s+)?(?:([↑↓])\s+)?(\d+)\. (Restore code and conversation|Restore conversation and code|Restore conversation|Restore code|Summarize from here|Summarize up to here|Never mind)(?:: (.*))?$/u;
 export function readRewind(view: string): RewindMenu | undefined {
   const lines = linesOf(view);
   const title = lastMatch(lines, (line, i) => line.trim() === 'Rewind' && i > 0 && isRule(lines[i-1]));
@@ -201,6 +202,7 @@ export function readRewind(view: string): RewindMenu | undefined {
   const body = lines.slice(title + 1).join('\n').trim();
   const blocks = body.split(/\n\s*\n/u);
   let rows: RewindMenu['rows'] = [], focused = -1, stage: RewindMenu['stage'], message: string | undefined;
+  const notes: string[] = [], warnings: string[] = [];
   let before = 0, after = 0;
   if (/^Restore the (?:code and\/or )?conversation to the point before…$/u.test(blocks[0]) && blocks.at(-1)?.trim() === 'Enter to continue · Esc to cancel') {
     stage = 'checkpoint';
@@ -220,20 +222,35 @@ export function readRewind(view: string): RewindMenu | undefined {
       rows.push({ label: match[2].trim(), detail: detail.map(line => line.trim()).join(' ') || undefined });
     }
   } else if (/^(?:Restore|Confirm you want to restore) (?:the conversation )?to the point before you sent this message:$/.test(blocks[0])) {
-    // 2.1.300–2.1.321 ask "Confirm you want to restore …" and add notes before the choices.
+    // The quoted prompt, then what the focused choice does ("The code will be restored -1 in a.txt."), the
+    // numbered choices and warnings ("⚠ Restored files go back whole, …"). Up to 2.1.321 the choices
+    // scroll: an arrow marks a row with more beyond it. Focused, a summary's row takes optional context.
     stage = 'confirm';
     const quote = blocks[1]?.split('\n').map(line => /^\s*│ ?(.*)$/u.exec(line)?.[1]);
     if (!quote?.length || quote.some(line => line === undefined)) return;
     message = quote.filter(line => !/^\(.+ ago\)$/.test(line!)).join('\n').trim();
-    const choices = blocks.at(-1)?.trimEnd().split('\n') || [];
-    for (const line of choices) {
-      const item = /^\s*(❯\s+)?(\d+)\. (Restore (?:conversation|code|code and conversation|conversation and code)|Summarize (?:from here|up to here)|Never mind)$/u.exec(line);
-      if (!item || Number(item[2]) !== rows.length + 1) return;
-      if (item[1]) { if (focused >= 0) return; focused = rows.length; }
-      rows.push({ label: item[3] });
+    let first: number | undefined;
+    for (const raw of blocks.slice(2).join('\n').split('\n')) {
+      const line = raw.trim();
+      if (!line) continue;
+      const item = rewindChoice.exec(line);
+      if (item) {
+        const [, focus, arrow, number, label, input] = item;
+        if (first === undefined) { first = Number(number); before = first - 1; }
+        else if (Number(number) !== first + rows.length || warnings.length) return;
+        if (arrow === '↓') after = 1;
+        if (focus) { if (focused >= 0) return; focused = rows.length; }
+        rows.push({ label, ...(input !== undefined && { input: input === 'add context (optional)' ? '' : input }) });
+      } else if (!rows.length) notes.push(line);
+      else if (line.startsWith('⚠')) warnings.push(line.replace(/^⚠\s*/u, ''));
+      else if (warnings.length) warnings[warnings.length - 1] += ' ' + line;
+      else return;
     }
-    if (!rows.some(row => row.label === 'Restore conversation') || rows.at(-1)?.label !== 'Never mind') return;
+    // The rows may stop short of "Never mind" (2.1.326 drops it, unmarked, while a summary is focused).
+    if (!rows.some(row => row.label === 'Restore conversation')) return;
   } else return;
   if (focused < 0 || !rows.length) return;
-  return { stage, rows, focused, message, before, after, signature: JSON.stringify([stage, rows, focused, message, before, after]) };
+  return { stage, rows, focused, message, before, after, ...(notes.length && { notes }), ...(warnings.length && { warnings }),
+    // A list's code changes ("a.txt +1") are drawn some time after it opens: the same menu either way.
+    signature: JSON.stringify([stage, rows.map(row => stage === 'checkpoint' ? row.label : row), focused, message, before, after]) };
 }

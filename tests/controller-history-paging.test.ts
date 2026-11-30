@@ -40,11 +40,12 @@ async function fixture(read: () => Promise<ReadResult>, older: (cursor: HistoryC
   return {controller, cleanup: async () => { await controller.dispose(); await rm(directory, {recursive:true, force:true}); }};
 }
 
-test('rewind projects older pages once, counts duplicate prompts by UUID, and leaves a failed read retryable', async () => {
+test('rewind counts from the list bottom without reading back; an older prompt reads the pages once, by UUID, retryably', async () => {
   const pairWithSamePrompt = (n: number) => Buffer.from(pair(n).toString().replace('Question ' + n, 'Repeated prompt'));
   const reads: number[] = [];
   const snapshots: string[][] = [];
-  let fail = true, dispatched = 0;
+  const targets: unknown[] = [];
+  let fail = true;
   const { controller, cleanup } = await fixture(async () => ({
     ...result(pairWithSamePrompt(3), true, true), panePid: 7, nativeStatus: 'idle',
   }), async (current, sizeMiB) => {
@@ -54,23 +55,28 @@ test('rewind projects older pages once, counts duplicate prompts by UUID, and le
     if (fail) { fail = false; throw new Error('interrupted'); }
     return { jsonl: pairWithSamePrompt(1) };
   }, async (_workspace, _session, _pane, _pid, _action, target) => {
-    dispatched++;
-    assert.deepEqual(target, { index: 2, prompts: ['Repeated prompt', 'Question 2', 'Repeated prompt'] });
-    assert.deepEqual(snapshots.filter(messages => messages.length !== 2), [[
-      'Repeated prompt', 'Answer 1', 'Question 2', 'Answer 2', 'Repeated prompt', 'Answer 3',
-    ]]);
-    assert.equal(controller.currentSnapshot?.historyPage?.hasOlder, false);
+    targets.push(target);
+    if (targets.length === 2) {
+      assert.deepEqual(snapshots.filter(messages => messages.length !== 2), [[
+        'Repeated prompt', 'Answer 1', 'Question 2', 'Answer 2', 'Repeated prompt', 'Answer 3',
+      ]], 'the whole history is projected once');
+      assert.equal(controller.currentSnapshot?.historyPage?.hasOlder, false);
+    }
     return undefined;
   });
   try {
     const first = await controller.watchSession('project', 'session');
     controller.on('snapshot', snapshot => snapshots.push(snapshot.messages.map((message: { text: string }) => message.text)));
-    const rewind = () => controller.turnAction('project', 'session', '%1', 7, { kind: 'rewindTo', uuid: 'u3' });
-    await assert.rejects(rewind(), /interrupted/);
-    assert.equal(dispatched, 0);
+    const rewind = (uuid: string) => controller.turnAction('project', 'session', '%1', 7, { kind: 'rewindTo', uuid });
+    // The newest prompt: the rows read so far are enough, counted from the bottom of Claude Code's list.
+    await rewind('u3');
+    assert.deepEqual([reads, targets], [[], [{ index: 0, prompts: ['Repeated prompt'], partial: true }]]);
+    // An older prompt with the same words: the pages are read (a failed read leaves nothing half done).
+    await assert.rejects(rewind('u1'), /interrupted/);
+    assert.equal(targets.length, 1);
     assert.equal(controller.currentSnapshot?.historyPage?.cursor, first.historyPage?.cursor);
-    await rewind();
-    assert.equal(dispatched, 1);
+    await rewind('u1');
+    assert.deepEqual(targets[1], { index: 0, prompts: ['Repeated prompt', 'Question 2', 'Repeated prompt'] });
     assert.deepEqual(reads, [cursor.before, 1, cursor.before, 1]);
   } finally { await cleanup(); }
 });

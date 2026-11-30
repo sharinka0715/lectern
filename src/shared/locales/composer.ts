@@ -51,7 +51,7 @@ export const composer = {
   findingFiles: ['正在查找文件…', 'Finding files…'],
   rewindPicker: ['选择回退位置', 'Choose where to rewind'],
   closeRewindPicker: ['关闭回退选择', 'Close rewind picker'],
-  rewindPickerHelp: ['选择一条已发送的消息，回到发送前。工作目录中的文件保持不变。', 'Pick a sent message to go back to just before it. Files in the folder stay as they are.'],
+  rewindPickerHelp: ['选择一条已发送的消息，回到发送前。下一步可选择是否同时恢复代码，或改为总结。', 'Pick a sent message to go back to just before it. Next you choose whether the code goes back too, or to summarize instead.'],
   noRewindTargets: ['当前页没有可回退的已发送消息。', 'No sent messages on this page to rewind to.'],
   loadEarlier: ['加载更早的消息', 'Load earlier messages'],
   taskCompleted: ['已完成', 'Done'],

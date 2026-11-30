@@ -119,7 +119,7 @@ test('long moves are capped at 50 keys and verify each intermediate page', async
   assert.deepEqual(calls, ['submit', ['up',50], ['up',50], ['up',3], 'accept']);
 });
 
-test('restore batches the move to Restore conversation and verifies the exact confirmation layout', async () => {
+test('restore moves to Restore conversation one row at a time, each move read back', async () => {
   let viewport = confirmation;
   const calls: unknown[] = [];
   const frame = () => ({ paneId: '%1', panePid: 7, viewport });
@@ -128,19 +128,13 @@ test('restore batches the move to Restore conversation and verifies the exact co
     pasteForTurn: async () => assert.fail(),
     keyForTurn: async key => {
       calls.push(key);
-      viewport = draft([], 'repeat');
+      // The confirmation's focus moves (what it says changes with it); Enter puts the prompt back.
+      viewport = key === 'down' ? confirmation.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.') : draft([], 'repeat');
       return frame();
     },
-    rewindBatch: {
-      move: async (key, count) => {
-        calls.push([key, count]);
-        viewport = confirmation.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.');
-        return { ...frame(), earlierViewport: viewport };
-      },
-      observe: async () => assert.fail(),
-    },
+    rewindBatch: { move: async () => assert.fail('a confirmation is not a list'), observe: async () => assert.fail() },
   };
   const result = await performTurnAction(driver, '%1', 7, { kind: 'restore', signature: readRewind(confirmation)!.signature });
-  assert.deepEqual(calls, [['down',1], 'accept']);
+  assert.deepEqual(calls, ['down', 'accept']);
   assert.equal(result?.restoredDraft, 'repeat');
 });

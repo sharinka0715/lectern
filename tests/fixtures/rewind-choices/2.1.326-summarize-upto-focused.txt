@@ -1,0 +1,30 @@
+❯ Bash change ccm:su4
+
+  Ran 1 shell command
+
+● Done su4 (ccm-su4-done).
+
+✻ Baked for 0s · done 11:25 AM
+
+❯ Last turn ccm:su5
+
+● Done su5 (ccm-su5-done).
+
+✻ Baked for 0s · done 11:25 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Rewind
+
+   Restore to the point before you sent this message:
+
+   │ Edit the file ccm:su3
+   │ (4s ago)
+
+   Earlier messages will be summarized. This message and later ones stay as they are.
+
+     1. Restore code and conversation
+     2. Restore conversation
+     3. Restore code
+     4. Summarize from here
+   ❯ 5. Summarize up to here: add context (optional)
+
+   ⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.

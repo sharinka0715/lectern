@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, CornerDownLeft, History, ListOrdered, X } from 'luc
 import type { TurnAction, TurnControls } from '../shared/turn-controls';
 import './turn-controls.css';
 import { t } from '../shared/i18n';
+import { RewindConfirm, rewindText } from './RewindConfirm';
 
 export function TurnPanel({ state, busy, act }: { state?: TurnControls; busy: boolean; act: (action: TurnAction) => void }) {
   const menu = state?.rewind;
@@ -12,14 +13,12 @@ export function TurnPanel({ state, busy, act }: { state?: TurnControls; busy: bo
       <div className="rewind-choices">{menu.rows.map((row, index) => <button type="button" key={index}
         disabled={busy || row.label === '(current)'} data-checkpoint={index} aria-current={index === menu.focused || undefined}
         onClick={() => act({kind:'checkpoint',signature:menu.signature,index})}>
-        <span>{row.label === '(current)' ? t('settings.currentPoint') : row.label}</span>{index === menu.focused && <CornerDownLeft size={13}/>}
+        <span>{row.label === '(current)' ? t('settings.currentPoint') : row.label}
+          {row.detail && <small className="rewind-detail" data-rewind-detail>{rewindText(row.detail)}</small>}</span>{index === menu.focused && <CornerDownLeft size={13}/>}
       </button>)}</div>
       <div className="rewind-navigation"><button type="button" disabled={busy} onClick={() => act({kind:'previous',signature:menu.signature})}><ArrowUp size={13}/>{t('settings.previousRow')}</button>
         <button type="button" disabled={busy} onClick={() => act({kind:'next',signature:menu.signature})}><ArrowDown size={13}/>{t('settings.nextRow')}</button></div>
-    </> : <>
-      <blockquote>{menu.message}</blockquote><p>{t('settings.rewindConfirmNote')}</p>
-      <button type="button" className="rewind-confirm" disabled={busy} onClick={() => act({kind:'restore',signature:menu.signature})}>{t('settings.confirmRewind')}</button>
-    </>}
+    </> : <RewindConfirm menu={menu} busy={busy} act={act}/>}
   </section>;
   if (!state?.queued.length) return null;
   return <section className="turn-queue" aria-label={t('settings.queueLabel')}><header><ListOrdered size={15}/><strong>{t('settings.waitingToSend')}</strong>

@@ -1,0 +1,34 @@
+
+✻ Sautéed for 0s · done 10:27 AM                            
+
+❯ Bash change ccm:sumfro4                                                                                               
+                                                            
+  Ran 1 shell command         
+
+● Done sumfro4 (ccm-sumfro4-done).                          
+
+✻ Churned for 0s · done 10:27 AM                                                                                        
+
+❯ Last turn ccm:sumfro5                                                                                                 
+
+● Done sumfro5 (ccm-sumfro5-done).                          
+
+✻ Worked for 0s · done 10:27 AM                                                                                         
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ tmux detected · scroll with PgUp/PgDn · or add 'set -g mouse on' to ~/.tmux.conf for wheel scroll ▔
+   Rewind                     
+                                                                                                                        
+   Confirm you want to restore to the point before you sent this message:                                               
+                                                            
+   │ Edit the file ccm:sumfro3
+   │ (4s ago)                                               
+                                                            
+   Messages after this point will be summarized.                                                                        
+                              
+     1. Restore code and conversation                       
+     2. Restore conversation  
+     3. Restore code          
+   ❯ 4. Summarize from here: add context (optional)                                                                     
+   ↓ 5. Summarize up to here  
+                              
+   ⚠ Rewinding does not affect files edited manually or via bash.                                                       
+                                                                                                                        

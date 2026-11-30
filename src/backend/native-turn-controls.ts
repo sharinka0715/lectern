@@ -2,7 +2,7 @@ import { classifySessionScreen } from '../core/screen';
 import { boxHolds, canInterruptTurn, turnComposer, readRewind, focusedTurnCommandDescription } from '../core/turn-controls';
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { parseTurnProgress } from '../core/turn-progress';
-import type { RewindMenu, TurnAction } from '../shared/turn-controls';
+import { rewindChoices, rowChoice, type RewindChoice, type RewindMenu, type TurnAction } from '../shared/turn-controls';
 import { t } from '../shared/i18n';
 import { goalCommand } from '../shared/native-commands';
 import { keysNotSent, TranscriptChangedNoKeys } from './native-settings';
@@ -16,6 +16,8 @@ export interface TurnDriver {
    * a rewind was chosen from: Lectern closes the menu it opened after the rewind failed. */
   keyForTurn(key: 'queue' | 'steer' | 'stop' | 'up' | 'down' | 'accept' | 'cancel' | 'close' | 'submit' | 'clear' | 'erase' | 'switchSession', footerOnly?: boolean, observeAfter?: boolean | number): Promise<void | TurnFrame>;
   pasteForTurn(text: string, footerOnly: boolean, observeAfter?: boolean): Promise<void | TurnFrame>;
+  /** Type `text` key by key into the field of the menu shown (a rewind summary's context); the frame after. */
+  typeForTurn?(text: string): Promise<TurnFrame>;
   rewindBatch?: {
     move(key: 'up' | 'down', count: number): Promise<RewindObservation>;
     observe(): Promise<RewindObservation>;
@@ -44,6 +46,8 @@ export async function sendGuarded<T>(dispatch: () => Promise<T>, recheck: () => 
     try { return await dispatch(); }
     catch (error) {
       if (attempt >= attempts || !keysNotSent(error) || error instanceof TranscriptChangedNoKeys) throw error;
+      // Claude Code rewrites its session record as a menu opens and moves; let a write land before reading again.
+      await delay(100 * attempt);
       try { await recheck(); } catch { throw error; }
     }
   }
@@ -84,12 +88,18 @@ const rewindDescription = /^(?:Restore the code and\/or conversation to a previo
 
 /** `prompts` is Claude Code's whole /rewind list as Lectern reads it from the transcript, labels
  * oldest first (MessageDisplay.rewindPoints: prompts and listed local commands); `index` the target. */
-export interface RewindTarget { index: number; prompts: string[] }
+/** The rewind list as Lectern knows it: `prompts` in order, the target's `index` among them. `partial`:
+ * only the list's newest rows (history not read back to its start); the native rows above them are
+ * counted from the bottom of the native list and left unchecked. */
+export interface RewindTarget { index: number; prompts: string[]; partial?: boolean }
 const mismatch = () => new Error(t('native.rewindMismatch'));
 /** The transcript changed after the rewind was chosen, before its next key, and the terminal is
  * back as it was (nothing typed, or the typed /rewind or the opened menu taken out again): nothing
  * was rewound, and choosing again from a fresh read is safe. */
-export class RewindRecordChanged extends Error { constructor() { super(t('native.rewindRecordChanged')); } }
+export class RewindRecordChanged extends Error { constructor(message = t('native.rewindRecordChanged')) { super(message); } }
+/** A rewind's key was refused before it took effect (nothing sent) and the menu closed again: like a
+ * changed record, choosing again from a fresh read is safe. */
+export class RewindKeysRefused extends RewindRecordChanged {}
 // Compare the actual native list offsets, not text lookup or a GUI page index.
 // Native list labels have one line; the confirmation quote has up to three.
 // A truncated label is usable only if its visible prefix identifies one distinct
@@ -103,18 +113,20 @@ function checkpointText(rendered: string, original: string, prompts: string[]) {
   if (!prefix || !text.startsWith(prefix) || !shortened && prefix !== promptText(original.split(/\r?\n/,1)[0])) return false;
   return !prompts.some(p => promptText(p) !== text && promptText(p).startsWith(prefix));
 }
+/** The focused row's position in `target.prompts` (the bottom "(current)" row is `prompts.length`). */
 export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
   const before = menu.before ?? 0, after = menu.after ?? 0, { prompts, index } = target;
-  if (menu.stage !== 'checkpoint' || index < 0 || index >= prompts.length || before + menu.rows.length + after !== prompts.length + 1) throw mismatch();
+  const offset = before + menu.rows.length + after - 1 - prompts.length;
+  if (menu.stage !== 'checkpoint' || index < 0 || index >= prompts.length || offset < 0 || !target.partial && offset !== 0) throw mismatch();
   for (const [i, row] of menu.rows.entries()) {
-    const at = before + i;
+    const at = before + i - offset;
     if (at === prompts.length ? row.label !== '(current)' : row.label === '(current)' ||
-        !checkpointText(row.label, prompts[at], prompts)) throw mismatch();
+        at >= 0 && !checkpointText(row.label, prompts[at], prompts)) throw mismatch();
   }
-  return before + menu.focused;
+  return before + menu.focused - offset;
 }
 
-export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string } | undefined> {
+export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice } | undefined> {
   const verify = (frame: TurnFrame) => {
     if (frame.paneId !== pane || frame.panePid !== pid) throw new Error(t('native.terminalChanged'));
     return frame;
@@ -227,7 +239,39 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
       }
       await waitFor(f => !readRewind(f.viewport) && f.nativeStatus !== 'waiting' && isIdleEmptyComposer(f.viewport));
     } catch { return new Error(t('native.rewindMenuLeftOpen', { detail })); }
-    return error instanceof TranscriptChangedNoKeys ? new RewindRecordChanged() : new Error(t('native.rewindMenuClosed', { detail }));
+    // Refused before any key took effect (a guard saw the screen, the panes or the record change), and the
+    // menu is closed again: nothing was rewound, so the controller may choose once more from a fresh read.
+    return error instanceof TranscriptChangedNoKeys ? new RewindRecordChanged()
+      : keysNotSent(error) ? new RewindKeysRefused(t('native.rewindMenuClosed', { detail })) : new Error(t('native.rewindMenuClosed', { detail }));
+  };
+  /**
+   * Focus `choice` on the confirmation one row at a time, each move read back (the page changes with
+   * the focus: what the choice does, a summary's context field; up to 2.1.321 the rows scroll), and
+   * type a summary's context into its field.
+   */
+  const pickChoice = async (page: RewindMenu, choice: RewindChoice, context?: string) => {
+    const order = rewindChoices(page), target = order.indexOf(choice);
+    const at = (candidate: RewindMenu) => order.indexOf(rowChoice(candidate.rows[candidate.focused]?.label ?? '') as RewindChoice);
+    if (target < 0 || at(page) < 0) throw mismatch();
+    let menu = page;
+    for (let step = 0; at(menu) !== target; step++) {
+      if (step > order.length) throw mismatch();
+      const earlier = menu, key = at(earlier) < target ? 'down' : 'up';
+      const observed = await press(key, undefined, onMenu(earlier), true);
+      const frame = await waitFor(f => { const next = readRewind(f.viewport);
+        return next?.stage === 'confirm' && next.message === earlier.message && at(next) !== at(earlier); }, observed);
+      menu = readRewind(frame.viewport)!;
+      if (at(menu) !== at(earlier) + (key === 'down' ? 1 : -1)) throw mismatch();
+    }
+    const typed = context?.trim();
+    if (typed && choice.startsWith('Summarize')) {
+      if (!driver.typeForTurn || typed.length > 2000 || /[\x00-\x1f\x7f]/u.test(typed)) throw new Error(t('native.enterValidMessage'));
+      const earlier = menu;
+      const observed = await sendGuarded(() => driver.typeForTurn!(typed), () => waitFor(onMenu(earlier)));
+      const frame = await waitFor(f => readRewind(f.viewport)?.rows.some(row => row.input !== undefined && sameDraft(row.input, typed)) === true, observed);
+      menu = readRewind(frame.viewport)!;
+    }
+    return menu;
   };
   if (action?.kind === 'rewindTo' || (action?.kind === 'restore' || action?.kind === 'checkpoint') && target) {
     if (!target) throw mismatch();
@@ -272,7 +316,8 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
     if (checkpointPosition(list, target) !== target.index) throw mismatch();
     const menu = await chooseCheckpoint(frame);
     assertCurrent?.();
-    return performTurnAction(driver, pane, pid, {kind:'restore',signature:menu.signature}, undefined, assertCurrent);
+    const asked = action.kind === 'restore' ? action : undefined;
+    return performTurnAction(driver, pane, pid, { kind: 'restore', signature: menu.signature, choice: asked?.choice, context: asked?.context }, undefined, assertCurrent);
   }
   if (action?.kind === 'openRewind') { await openRewind(); return; }
   const initial = await inspect();
@@ -383,13 +428,30 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
     await press(action.kind === 'previous' ? 'up' : 'down', undefined, onMenu(menu));
     return;
   }
-  if (action.kind !== 'checkpoint' && action.kind !== 'restore') throw changed();
-  if (action.kind === 'checkpoint' && menu.stage !== 'checkpoint' || action.kind === 'restore' && menu.stage !== 'confirm') throw changed();
-  const index = action.kind === 'restore' ? menu.rows.findIndex(r => r.label === 'Restore conversation') : action.index;
+  if (action.kind === 'restore') {
+    if (menu.stage !== 'confirm') throw changed();
+    const choice = action.choice ?? 'Restore conversation';
+    let chosen: RewindMenu;
+    try { chosen = await pickChoice(menu, choice, action.context); }
+    catch (error) { throw await closeOpenedMenu(error); }
+    const message = chosen.message;
+    assertCurrent?.();
+    const observed = await press('accept', undefined, onMenu(chosen), true);
+    // "Never mind" goes back to the list; a summary closes the menu at once and asks the model,
+    // putting a "from here" prompt back into the box only when done (the controller waits for it).
+    if (choice === 'Never mind') { await waitFor(f => readRewind(f.viewport)?.stage === 'checkpoint', observed); return { message, choice }; }
+    if (choice.startsWith('Summarize')) { await waitFor(f => !readRewind(f.viewport), observed); return { message, choice }; }
+    const restored = observed && turnComposer(observed.viewport)?.empty === false ? observed : undefined;
+    const frame = await waitFor(f => !readRewind(f.viewport) && !!turnComposer(f.viewport), restored);
+    const draft = turnComposer(frame.viewport)!;
+    return { restoredDraft: !draft.empty ? draft.text : undefined, ...(draft.partial && { partial: true }), message, choice };
+  }
+  if (action.kind !== 'checkpoint') throw changed();
+  if (menu.stage !== 'checkpoint') throw changed();
+  const index = action.index;
   if (index === undefined || !Number.isInteger(index) || !menu.rows[index] || menu.rows[index].label === '(current)') throw changed();
-  // Confirmation options fit on one page. Without a transcript target, an
-  // unchanged list and offsets are also required before using a visible index.
-  const layout = (candidate: RewindMenu) => JSON.stringify([candidate.rows, candidate.message, candidate.before, candidate.after]);
+  // Without a transcript target, an unchanged list and offsets are required before using a visible index.
+  const layout = (candidate: RewindMenu) => JSON.stringify([candidate.rows.map(row => row.label), candidate.message, candidate.before, candidate.after]);
   const original = layout(menu);
   try {
     menu = await moveTo(menu, index, candidate => {
@@ -397,16 +459,9 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
       return candidate.focused;
     });
   } catch (error) { throw await closeOpenedMenu(error); }
-  const message = menu.message, chosen = menu;
   assertCurrent?.();
-  const observed = await press('accept', undefined, onMenu(chosen), true);
-  if (action.kind === 'checkpoint') {
-    await waitFor(f => readRewind(f.viewport)?.stage === 'confirm', observed);
-    return;
-  }
-  // A half-painted composer can be empty while Claude Code puts the draft back.
-  const restored = observed && turnComposer(observed.viewport)?.empty === false ? observed : undefined;
-  const frame = await waitFor(f => !readRewind(f.viewport) && !!turnComposer(f.viewport), restored);
-  const draft = turnComposer(frame.viewport)!;
-  return { restoredDraft: !draft.empty ? draft.text : undefined, message };
+  const observed = await press('accept', undefined, onMenu(menu), true);
+  await waitFor(f => readRewind(f.viewport)?.stage === 'confirm', observed);
+  return;
 }
+

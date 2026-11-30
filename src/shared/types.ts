@@ -299,6 +299,10 @@ export interface CompactReceipt {
   /** Native estimates of context size on each side, NOT compaction request usage. */
   preTokens?: number;
   postTokens?: number;
+  /** A rewind's summary ("Summarize from here" / "up to here"): which way, how many messages, the context typed. */
+  summarize?: 'from' | 'up_to';
+  messagesSummarized?: number;
+  userContext?: string;
 }
 export interface HandoffHistorySnapshot {
   messages: ChatMessage[];

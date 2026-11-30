@@ -96,7 +96,11 @@ interface TurnMemory {
   restoredDraft?: string; restoredUuid?: string;
   /** The prompt Lectern's stop was about, and when: Claude Code may put it back into its box. */
   stopped?: StoppedPrompt & { at: number };
+  /** A rewind's "Summarize from here": the prompt Claude Code puts back once the summary is written. */
+  awaitDraft?: { text: string; at: number };
 }
+/** How long a summary may take before its prompt coming back no longer counts as the summary's. */
+const SUMMARY_TAKE_BACK_MS = 10 * 60_000;
 /** How long after a stop a prompt showing up in Claude Code's box counts as put back by it. */
 const STOP_TAKE_BACK_MS = 15_000;
 
@@ -908,19 +912,19 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.interrupt', { reason: 'pane-inactive' });
       }
       watch.failures = 0;
-      const stopped = memory?.stopped;
-      // Claude Code put the stopped prompt back after the stop had looked (a slow repaint): take it now.
-      if (memory && stopped && !memory.restoredDraft && !this.turnBusy && editor && !editor.running && !editor.empty
-          && Date.now() - stopped.at < STOP_TAKE_BACK_MS && boxHolds(editor, stopped.text)) memory.restoredDraft = stopped.text;
-      // A stopped prompt is matched apart from how the box wraps it; a rewind's draft, as typed.
-      const restoredDraft = memory?.restoredDraft && editor && !editor.running
-        && (stopped ? boxHolds(editor, memory.restoredDraft) : editor.text === memory.restoredDraft) ? memory.restoredDraft : undefined;
+      const stopped = memory?.stopped, summary = memory?.awaitDraft;
+      // Claude Code put the prompt back after the action had looked: a stop's slow repaint, a summary
+      // written. The box shows it wrapped, or only its end.
+      const awaiting = stopped ?? summary;
+      if (memory && awaiting && !memory.restoredDraft && !this.turnBusy && editor && !editor.running && !editor.empty
+          && Date.now() - awaiting.at < (stopped ? STOP_TAKE_BACK_MS : SUMMARY_TAKE_BACK_MS) && boxHolds(editor, awaiting.text)) memory.restoredDraft = awaiting.text;
+      const restoredDraft = memory?.restoredDraft && editor && !editor.running && boxHolds(editor, memory.restoredDraft) ? memory.restoredDraft : undefined;
       if (restoredDraft && !result.hasMore) {
         if (stopped) stopped.uuid = watch.display.takeBack(stopped) ?? stopped.uuid;
-        else watch.display.confirmNativeRewind(restoredDraft,memory?.restoredUuid);
+        else if (!summary) watch.display.confirmNativeRewind(restoredDraft,memory?.restoredUuid);
       }
-      // A stop that kept the prompt still waits a moment for Claude Code to put one back.
-      const awaitingTakeBack = !!stopped && !memory?.restoredDraft && Date.now() - stopped.at < 5000;
+      // A stop that kept the prompt still waits a moment for Claude Code to put one back; a summary, until written.
+      const awaitingTakeBack = !memory?.restoredDraft && (!!stopped && Date.now() - stopped.at < 5000 || !!summary && Date.now() - summary.at < SUMMARY_TAKE_BACK_MS);
       if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty && !awaitingTakeBack) this.turnMemory.delete(turnKey);
       watch.inactiveHistory = inactiveFilter = !result.active && !result.hasMore;
       watch.nativeTasks = result.active && !result.hasMore ? result.nativeTasks : undefined;
@@ -1282,22 +1286,29 @@ export class Controller extends EventEmitter {
         let assertCurrent: (() => void) | undefined;
         const instance = watch.rewindInstance;
         if (action.kind === 'rewindTo' || action.kind === 'checkpoint' || action.kind === 'restore') {
-          // The native index counts the entire rewind list, including when the
-          // selected prompt is a recent duplicate.
-          await this.loadRewindHistory(watch);
-          // Claude Code's list: the prompts, and the local commands it lists between them (rewindPoints).
-          const branch = watch.display.rewindPoints();
-          selectedUuid = action.kind === 'rewindTo' ? action.uuid : action.kind === 'restore' ? memory.checkpointUuid
-            : menu && Number.isInteger(action.index) ? branch?.[(menu.before ?? 0) + action.index!]?.uuid : undefined;
+          // Claude Code's list: the prompts, and the local commands it lists between them (rewindPoints),
+          // counted from its bottom. The rows from the chosen prompt down are all a rewind needs, and the
+          // pages read so far have them: reading a long history back to its start took seconds and froze
+          // the chat. Only a row in the panel above what was read reads it all first.
+          let partial = !!watch.older, branch = watch.display.rewindPoints();
+          const pick = () => action.kind === 'rewindTo' ? action.uuid : action.kind === 'restore' ? memory.checkpointUuid
+            : menu && branch && Number.isInteger(action.index) ? branch[(menu.before ?? 0) + action.index!
+              - (partial ? (menu.before ?? 0) + menu.rows.length + (menu.after ?? 0) - 1 - branch.length : 0)]?.uuid : undefined;
+          selectedUuid = pick();
+          if (partial && (!branch || !selectedUuid || !branch.some(point => point.uuid === selectedUuid))) {
+            await this.loadRewindHistory(watch);
+            partial = false; branch = watch.display.rewindPoints(); selectedUuid = pick();
+          }
           const index = branch?.findIndex(point => point.uuid === selectedUuid) ?? -1;
           if (!branch || !selectedUuid || index < 0 || branch.filter(point => point.uuid === selectedUuid).length !== 1 || watch.display.historyIncomplete)
             throw new Error(t('controller.rewindTargetUnverified'));
-          const chosen = target = { index, prompts: branch.map(point => point.text) };
+          const known = branch;
+          const chosen = target = { index, prompts: known.map(point => point.text), ...(partial && { partial: true }) };
           const position = watch.snapshot.transcriptPosition;
           assertCurrent = () => {
             if (this.watch !== watch || watch.failures || watch.rewindInstance !== instance || watch.snapshot.paneId !== pane || watch.snapshot.panePid !== pid ||
                 (position && (position.inode !== watch.snapshot.transcriptPosition?.inode || position.offset !== watch.snapshot.transcriptPosition?.offset) &&
-                  JSON.stringify(watch.display.rewindPoints()) !== JSON.stringify(branch)))
+                  JSON.stringify(watch.display.rewindPoints()?.slice(-known.length)) !== JSON.stringify(known)))
               throw new Error(t('controller.rewindBranchChanged'));
           };
           assertCurrent();
@@ -1335,11 +1346,22 @@ export class Controller extends EventEmitter {
         this.publishStop(watch, back ? stopping!.text : undefined);
         return { takenBack: back };
       }
-      if (action.kind === 'restore' && (!result?.restoredDraft || !target || result.restoredDraft.replace(/\s+/gu,' ').trim() !== target.prompts[target.index].replace(/\s+/gu,' ').trim()))
-        throw new Error(t('controller.restoreDraftUnchecked'));
-      if (result?.restoredDraft) {
+      if (action.kind === 'restore') {
+        const choice = action.choice ?? 'Restore conversation', prompt = target?.prompts[target.index];
+        if (choice === 'Restore code and conversation' || choice === 'Restore conversation') {
+          // The prompt is back in the box (wrapped there, or only its end shown): Lectern's box gets its text.
+          if (!result?.restoredDraft || prompt === undefined || !boxHolds({ text: result.restoredDraft, partial: result.partial }, prompt))
+            throw new Error(t('controller.restoreDraftUnchecked'));
+          const uuid = watch.display.confirmNativeRewind(prompt, memory.checkpointUuid);
+          this.turnMemory.set(turnKey, { pane, pid, restoredDraft: prompt, restoredUuid: uuid });
+        } else if (choice === 'Summarize from here' && prompt !== undefined) {
+          // The prompt comes back once the summary is written; its records bring the summary itself.
+          this.turnMemory.set(turnKey, { pane, pid, awaitDraft: { text: prompt, at: Date.now() } });
+        } else if (choice !== 'Never mind') this.turnMemory.delete(turnKey);
+        diagnostic.event('controller.rewind.choice', { watchId: watch.id, sessionId, choice, context: !!action.context?.trim() });
+      } else if (result?.restoredDraft) {
         const draft = result.restoredDraft;
-        const uuid = watch.display.confirmNativeRewind(draft,action.kind === 'restore' ? memory.checkpointUuid : undefined);
+        const uuid = watch.display.confirmNativeRewind(draft);
         this.turnMemory.set(turnKey,{pane,pid,restoredDraft:draft,restoredUuid:uuid});
       }
       if (action.kind === 'sendRestored') this.turnMemory.delete(turnKey);

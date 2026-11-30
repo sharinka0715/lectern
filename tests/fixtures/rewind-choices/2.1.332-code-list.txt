@@ -1,0 +1,34 @@
+● Done gitbot4 (ccm-gitbot4-done).                          
+                              
+✻ Churned for 0s · done 10:23 AM                            
+
+❯ Last turn ccm:gitbot5                                                                                                 
+                                                                                                                        
+● Done gitbot5 (ccm-gitbot5-done).                                                                                      
+                                                                                                                        
+✻ Sautéed for 0s · done 10:23 AM                            
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind                                                    
+
+  Restore the code and/or conversation to the point before…                                                             
+
+    First turn ccm:gitbot1    
+    No code changes           
+                                                                                                                        
+    Create a file ccm:gitbot2                                                                                           
+    a.txt +1                                                                                                            
+                                                            
+    Edit the file ccm:gitbot3                               
+    a.txt +1                  
+
+    Bash change ccm:gitbot4   
+    Can't restore b.txt (changed while a command ran)       
+
+    Last turn ccm:gitbot5                                   
+    No code changes           
+
+  ❯ (current)                                                                                                           
+
+
+
+  Enter to continue · Esc to cancel                                                                                     
