@@ -9,7 +9,7 @@ export const sendableNativeCommands = new Set([
   'compact', 'context', 'cost', 'init', 'review', 'security-review', 'pr-comments', 'release-notes', 'todos', 'rename', 'goal',
 ]);
 /** Built-ins Lectern answers with its own controls instead of typing them. */
-export const routedNativeCommands = { model: 'model', effort: 'effort', rewind: 'rewind', fork: 'fork', branch: 'fork' } as const;
+export const routedNativeCommands = { model: 'model', effort: 'effort', rewind: 'rewind', fork: 'fork', branch: 'fork', btw: 'btw' } as const;
 export type RoutedCommand = typeof routedNativeCommands[keyof typeof routedNativeCommands] | 'goal';
 
 /** `/goal clear` and its aliases (case-insensitive): what clears rather than sets a goal. */

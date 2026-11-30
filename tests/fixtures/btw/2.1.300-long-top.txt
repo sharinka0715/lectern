@@ -1,0 +1,40 @@
+
+[2m[37m✻[0m[39m[49m [2m[37mBrewed for 0s · done 12:35 PM[0m[39m[49m
+
+[37m●[39m [37mAuto mode lets Claude handle permission prompts automatically — Claude checks each tool call for risky actions[39m
+  [37mand prompt injection before executing. Actions Claude identifies as safe are executed, while actions Claude [39m
+  [37midentifies as risky are blocked and Claude may try a different approach. Ideal for long-running tasks. [39m
+  [37mSessions are slightly more expensive. Claude can make mistakes that allow harmful commands to run, it's [39m
+  [37mrecommended to only use in isolated environments. Shift+Tab to change mode.[39m
+[97m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔[39m [2m[37mtmux detected · scroll with PgUp/PgDn · or add 'set -g mouse on' to ~/.tmux.conf for wheel scroll[0m[97m[49m ▔
+
+[39m    [2m[37m/btw stream please ccm:btws[0m[39m[49m
+    [1m[93m/btw [0;2m[37m[49mlong please ccm:btwa[0m[39m[49m
+
+      [1;4mHeading[0m[39m[49m
+
+      Side answer A: [97mcode[39m and [1mbold[0m[39m[49m and italic.
+
+      [34mconst[39m a = [32m1[39m;
+
+      - Item 1 of the [1mlong[0m[39m[49m side answer
+      - Item 2 of the [1mlong[0m[39m[49m side answer
+      - Item 3 of the [1mlong[0m[39m[49m side answer
+      - Item 4 of the [1mlong[0m[39m[49m side answer
+      - Item 5 of the [1mlong[0m[39m[49m side answer
+      - Item 6 of the [1mlong[0m[39m[49m side answer
+      - Item 7 of the [1mlong[0m[39m[49m side answer
+      - Item 8 of the [1mlong[0m[39m[49m side answer
+      - Item 9 of the [1mlong[0m[39m[49m side answer
+        Paragraph end 10.
+      - Item 11 of the [1mlong[0m[39m[49m side answer
+      - Item 12 of the [1mlong[0m[39m[49m side answer
+      - Item 13 of the [1mlong[0m[39m[49m side answer
+      - Item 14 of the [1mlong[0m[39m[49m side answer
+      - Item 15 of the [1mlong[0m[39m[49m side answer
+      - Item 16 of the [1mlong[0m[39m[49m side answer
+      - Item 17 of the [1mlong[0m[39m[49m side answer
+      - Item 18 of the [1mlong[0m[39m[49m side answer
+      - Item 19 of the [1mlong[0m[39m[49m side answer
+
+    [2m[37m⇧←/→ to browse · c to copy · f to fork · x to clear history · Esc to close[0m[39m[49m

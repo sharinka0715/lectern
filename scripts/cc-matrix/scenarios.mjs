@@ -16,6 +16,7 @@ import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-ho
 import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
 import { rewindScenario } from './rewind-scenario.mjs';
+import { btwScenario } from './btw-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -1191,6 +1192,7 @@ export const SCENARIOS = [
   },
   interruptScenario({ startChat, poll, delay, nativeStatus }),
   rewindScenario({ startChat, delay }),
+  btwScenario({ startChat, poll, delay }),
   {
     id: 'compact',
     features: ['compact'],

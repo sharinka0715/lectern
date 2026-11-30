@@ -1,0 +1,28 @@
+/* Claude Code's /btw side question over the input box (BtwPanel.tsx). */
+.btw-panel{width:100%;max-height:min(56vh,460px);display:flex;flex-direction:column;background:var(--surface-raised);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:calc(10 * var(--ui-px)) 14px;margin:0 auto calc(8 * var(--ui-px));font-size:var(--text-label);box-shadow:var(--shadow-soft)}
+.btw-panel header,.btw-panel footer{display:flex;align-items:center;gap:7px;flex:none}
+.btw-panel header .btw-close{margin-inline-start:auto}
+.btw-panel button{border:0;background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;border-radius:6px;padding:calc(4 * var(--ui-px)) 7px;font-size:var(--text-meta)}
+.btw-panel button:enabled:hover{background:var(--hover);color:var(--text)}
+.btw-panel button:disabled{opacity:.55;cursor:default}
+.btw-browse{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font-size:var(--text-meta);font-variant-numeric:tabular-nums}
+.btw-question{flex:none;margin:calc(8 * var(--ui-px)) 0 calc(6 * var(--ui-px));padding:calc(2 * var(--ui-px)) 10px;border-left:3px solid var(--line-strong);color:var(--secondary-text);white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(72 * var(--ui-px));overflow:auto}
+.btw-answer{flex:1 1 auto;min-height:0;overflow:auto;padding-inline-start:13px}
+.btw-note{display:flex;align-items:center;gap:6px;margin:calc(4 * var(--ui-px)) 0;color:var(--muted)}
+.btw-note.btw-error{color:var(--warning)}
+/* Claude Code's own rendering of the answer: monospace, as wrapped lines of its terminal. */
+.btw-lines{font-family:var(--font-mono);font-size:.92em;line-height:1.55}
+.btw-line{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
+.btw-run.b{font-weight:650}
+.btw-run.i{font-style:italic}
+.btw-run.u{text-decoration:underline}
+.btw-run.dim{opacity:.65}
+.btw-run.code{color:var(--code-title)}
+.btw-run.tone-red{color:var(--code-keyword)}
+.btw-run.tone-green{color:var(--code-string)}
+.btw-run.tone-yellow{color:var(--code-number)}
+.btw-run.tone-blue{color:var(--code-title)}
+.btw-run.tone-magenta{color:var(--code-type)}
+.btw-run.tone-cyan{color:var(--code-attr)}
+.btw-panel footer{margin-top:calc(6 * var(--ui-px));flex-wrap:wrap}
+.btw-panel footer .btw-hint{margin-inline-end:auto;color:var(--muted);font-size:var(--text-meta)}

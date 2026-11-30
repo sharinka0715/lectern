@@ -35,7 +35,7 @@ import { readRecentCustomTitle } from './session-title';
 import { renameInactiveSession } from './history-rename';
 import { SESSION_UUID, decodePresence, matchPresence, presenceReadScript, presenceUnchangedGuard, sessionPresenceScript, sessionProcess, tornPresence, type NativePresence, type NativeStatus } from './native-presence';
 import { decodeStatusLineSample, readStatusLineSample, statusLineLaunch, statusLineMarker, statusLineRegistration } from './native-status-line';
-import { paneNavigationStatus, type NavigationStatus, type ViewportObservation } from './session-status';
+import { btwPresence, paneNavigationStatus, type NavigationStatus, type ViewportObservation } from './session-status';
 import { KeybindingUnconfirmed, NativeKeybindings } from './native-keybindings';
 import { effortFrameGuard, keysNotSent, NativeSettings, NavigationKeyNotSent, SessionSettingError, TranscriptChangedNoKeys, type SettingChoices, type SettingDriver } from './native-settings';
 import { launchChoiceArgs, modelProbeSettingsErrors, parseModelProbe, PROBE_ARGS, PROBE_INPUT } from './model-probe';
@@ -47,6 +47,8 @@ import type { DialogHookObservation } from '../shared/dialog-hooks';
 import { DialogHookStore, dialogHookDir, dialogHookOption, dialogHookPrefix, dialogHookSettings, readDialogHooks, removeDialogHookDir } from './dialog-hooks';
 import type { LaunchChoices, ModelCatalog } from '../shared/model-catalog';
 import { composerFrameGuard, animatedLabelText, goalRowText, guardWindow, turnContentsGuard } from './composer-frame-guard';
+import { performBtwStep, type BtwStep } from './native-btw';
+import { btwGuardLines } from '../core/btw-screen';
 import { MAX_REWIND_BATCH, notRunError, performTurnAction, RewindRecordChanged, sendGuarded, withdrawCommand, type TurnDriver, type RewindTarget } from './native-turn-controls';
 import { performQuestionAction, type QuestionDriver } from './native-question-actions';
 import { performPermissionAction } from './native-permission-actions';
@@ -1471,7 +1473,7 @@ ${after}`;
     // trust the launch time for the UUID this pane was started for.
     const rewindStartedAt = runtimeInstanceId && pane?.managed && pane.boundSessionId === sessionId && !pane.forkOrigin
       ? pane.native?.startedAt : undefined;
-    return { dialogHooks, subagents, sessionProcess: elsewhere, rewindStartedAt, folderPaths: location.cwdAliases, nativeTasks, endpointBilling: this.endpointBilling?.observe(workspace, location.claudeDir, Date.now(), pane?.processSettings ? pane.processSettings.settingsFile : this.conversationSettings(workspace, sessionId)?.settingsFile), transcriptPosition: { inode, offset: nextOffset }, olderCursor: page?.olderCursor, skippedHistoryRecords: page?.skippedHistoryRecords, activitySamples, statusLineManaged: !!registration, statusLine, session: currentSession, screen, styledScreen, viewport, styledViewport, terminalFrame, jsonl, reset, active: pane?.active ?? false, hasMore: nextOffset < size, panePid: pane?.pid, runtimeInstanceId, screenCapturedAt: capturedAt ? new Date(capturedAt).toISOString() : undefined, nativeStatus: pane?.native?.status, nativeWaitingFor: pane?.native?.waitingFor, nativeStartedAt: pane?.native?.startedAt, directoryTrust };
+    return { dialogHooks, subagents, sessionProcess: elsewhere, rewindStartedAt, folderPaths: location.cwdAliases, nativeTasks, endpointBilling: this.endpointBilling?.observe(workspace, location.claudeDir, Date.now(), pane?.processSettings ? pane.processSettings.settingsFile : this.conversationSettings(workspace, sessionId)?.settingsFile), transcriptPosition: { inode, offset: nextOffset }, olderCursor: page?.olderCursor, skippedHistoryRecords: page?.skippedHistoryRecords, activitySamples, statusLineManaged: !!registration, statusLine, session: currentSession, screen, styledScreen, viewport, styledViewport, terminalFrame, jsonl, reset, active: pane?.active ?? false, hasMore: nextOffset < size, panePid: pane?.pid, runtimeInstanceId, screenCapturedAt: capturedAt ? new Date(capturedAt).toISOString() : undefined, nativeStatus: btwPresence(pane?.native, viewport)?.status, nativeWaitingFor: btwPresence(pane?.native, viewport)?.waitingFor, nativeStartedAt: pane?.native?.startedAt, directoryTrust };
     });
   }
   private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime): Promise<string> {
@@ -1682,6 +1684,13 @@ ${after}`;
       }
       return performTurnAction(this.settingDriver(workspace, sessionId, {historyGuard, expected: {panePid, instanceId}, turnControls: true}), paneId, panePid, action, target, assertCurrent);
     });
+  }
+  /** A step of a /btw side question in this pane (native-btw.ts). */
+  async btwStep(workspace: Workspace, sessionId: string, paneId: string, panePid: number, step: BtwStep) {
+    assertPaneId(paneId);
+    if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
+    return this.withInput(workspace, sessionId, () =>
+      performBtwStep(this.settingDriver(workspace, sessionId, { expected: { panePid }, turnControls: true }), paneId, panePid, step));
   }
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativeQuestionScreen,
     action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]) {
@@ -1949,6 +1958,18 @@ END {
         // Literal keys into a menu's field (a rewind summary's context), guarded on the menu shown.
         const frame = await input(pane.id, 'Enter', ['Select', 'Confirmation'], afterTurnInput(this.tmux('send-keys', '-t', pane.id, '-l', '--', text), 60), false, rewindGuardLines(viewport));
         return turnFrame(frame);
+      },
+      btwKey: async (key, count, footerOnly, observeAfter) => {
+        if (!last) throw new Error(t('backend.nativeScreenUnchecked'));
+        const { pane, viewport } = last;
+        // Bound to the /btw panel as read (from its border down, or its hints alone while it answers).
+        const tail = btwGuardLines(viewport, footerOnly);
+        if (tail === undefined || !Number.isInteger(count) || count < 1 || count > 60) throw new Error(t('backend.nativeScreenUnchecked'));
+        const [binding, keys] = key === 'close' ? ['Escape', ['Escape']] : key === 'down' ? ['Down', Array<string>(count).fill('Down')]
+          : key === 'fork' ? ['f', ['f']] : ['x', ['x']];
+        // The panel takes no keybinding context of its own: only a global rebinding of the key refuses it.
+        const frame = await input(pane.id, binding, [], afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...keys), observeAfter), false, tail, false, false, false);
+        if (observeAfter) return turnFrame(frame);
       },
       pasteForTurn: async (text, footerOnly, observeAfter) => {
         if (!last) throw new Error(t('backend.nativeInputUnchecked'));

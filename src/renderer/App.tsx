@@ -84,6 +84,8 @@ import type { QuestionAction } from "../shared/question-action";
 import { activeDirectoryTrust } from "./directory-trust-state";
 import type { TurnAction } from "../shared/turn-controls";
 import { TurnPanel } from "./TurnControls";
+import { BtwPanel } from "./BtwPanel";
+import { btwQuestion } from "../shared/btw";
 import { TurnProgress } from './TurnProgress';
 import { GoalStatus } from './GoalStatus';
 import { RewindPicker } from "./RewindPicker";
@@ -441,7 +443,11 @@ function ChatPane({ view, resumes, setResume }: {
   /** A draft typed during a reply: it can be queued or steer the reply (icon buttons by the stop button). */
   /** `/goal …` runs at once even during a reply (Claude Code never queues it): no queue or steer buttons. */
   const goalDraft = !!goalCommand(draft);
-  const turnDraft = !question && inTurn && !!draft.trim() && !goalDraft && !stopIntent;
+  /** `/btw …` runs at once even during a reply, like `/goal …`. */
+  const btwDraft = btwQuestion(draft) !== undefined;
+  const turnDraft = !question && inTurn && !!draft.trim() && !goalDraft && !btwDraft && !stopIntent;
+  /** Claude Code's /btw panel holds its input box while it answers (or Lectern forks or clears there). */
+  const btwBusy = !!snapshot?.btw?.busy || !!snapshot?.btw?.exchanges.some(e => e.status === 'asking' || e.status === 'answering');
   /** The goal pill's details are open (a bare `/goal` opens them). */
   const [goalOpen, setGoalOpen] = useState(false);
   useEffect(() => setGoalOpen(false), [workspaceId, sessionId, snapshot?.goal?.condition, snapshot?.goal?.setAt]);
@@ -470,7 +476,7 @@ function ChatPane({ view, resumes, setResume }: {
     !question && !questionBusy &&
     !terminalLocked &&
     !settingUIBusy &&
-    !controls?.rewind && !controls?.draftOccupied &&
+    !controls?.rewind && !controls?.draftOccupied && !btwBusy &&
     (inTurn || !!restoredDraft || isMessageInputReady({
       status: activeStatus,
       navigationStatus: snapshot.navigationStatus,
@@ -1080,6 +1086,7 @@ function ChatPane({ view, resumes, setResume }: {
       return;
     }
     if (policy.kind === 'route' && policy.target === 'goal') { setDraft(''); showToast(t('app.goalNone')); return; }
+    if (policy.kind === 'route' && policy.target === 'btw') { setError(t('composer.btwDraft'), target); return; }
     if (policy.kind === 'route') { setError(t('app.draftNoRewind'), target); return; }
     const id = `outgoing:${Date.now()}`, choices = draftChoices, request = sessionRequest.current;
     if (disconnected && target.host) {
@@ -1190,6 +1197,7 @@ function ChatPane({ view, resumes, setResume }: {
       if (snapshot?.goal && snapshot.sessionId === sessionId) setGoalOpen(true); else showToast(t('app.goalNone'));
       return;
     }
+    if (policy.kind === 'route' && policy.target === 'btw') { await askBtw(text); return; }
     if (policy.kind === 'route') {
       if (!canRewind || !paneId || !snapshot?.panePid) setError(t('app.rewindWhenReady'));
       else if (policy.target === 'fork') await fork({ paneId, panePid: snapshot.panePid });
@@ -1307,6 +1315,24 @@ function ChatPane({ view, resumes, setResume }: {
   // Another chat: a stop shown for this one does not follow.
   useEffect(() => { if (stopIntentRef.current && stopIntentRef.current.scope !== outgoingScope) setStopIntent(undefined); }, [outgoingScope]);
 
+  /** `/btw <question>`: Claude Code answers it in its side panel while the conversation goes on. A bare `/btw` shows the earlier ones. */
+  async function askBtw(text: string) {
+    const question = btwQuestion(text) ?? '';
+    if (!workspace || !sessionId || !paneId || !snapshot?.panePid) return;
+    if (!question) {
+      setDraft(current => current === text ? '' : current);
+      if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage'));
+      return;
+    }
+    setDraft(current => current === text ? '' : current);
+    setSending(true);
+    setError('');
+    try { await window.desktop.turnAction(workspace.id, sessionId, paneId, snapshot.panePid, { kind: 'btw', question }); }
+    catch (e) {
+      // Not asked at all: the question goes back into the box.
+      if (selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId) { setDraft(current => current || text); setError(errorText(e)); }
+    } finally { setSending(false); }
+  }
   async function actOnTurn(action: TurnAction) {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || sending || question || questionBusy) return;
     setSending(true);
@@ -1954,12 +1980,15 @@ function ChatPane({ view, resumes, setResume }: {
           )}
           {!question && <>
           <TurnPanel state={controls} busy={sending || terminalLocked || busy} act={action => void actOnTurn(action)}/>
+          {snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && <BtwPanel key={`btw:${activityScope}`} state={snapshot.btw}
+            busy={sending || terminalLocked || busy} act={action => void actOnTurn(action)}/>}
           {snapshot?.goal && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId && <GoalStatus key={`goal:${activityScope}`} goal={snapshot.goal} open={goalOpen}
             onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()} />}
           <TurnProgress snapshot={snapshot} />
           <form
             className={`composer${composerFocus.lock.disabled ? " composer-inactive" : ""}${attachments.dragging ? " composer-drop" : ""}`}
             data-drop-hint={workspace?.kind === "ssh" ? t('app.dropUpload') : t('app.dropReference')}
+            data-can-send={canSend || undefined} data-in-turn={inTurn || undefined} data-btw-busy={btwBusy || undefined}
             onSubmit={(event) => {
               event.preventDefault();
               if (!uploading) void send();
@@ -1988,6 +2017,12 @@ function ChatPane({ view, resumes, setResume }: {
               rows={1}
               onKeyDown={(event) => {
                 if (imeOwnsKey(event.nativeEvent, completion.composing) || completion.onKeyDown(event) || attachments.onKeyDown(event)) return;
+                // Esc closes the side question first, as in Claude Code.
+                if (event.key === 'Escape' && snapshot?.btw?.open && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                  event.preventDefault();
+                  void actOnTurn({ kind: 'btwClose' });
+                  return;
+                }
                 if (promptSuggestion && event.currentTarget.value === '' && event.key === 'Tab' &&
                     !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
                   event.preventDefault();

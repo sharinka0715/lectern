@@ -23,6 +23,9 @@ import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
+import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
+import { addBtw, btwFor, btwPending, btwState, observeBtw, type BtwMemory } from './btw-memory';
+import type { BtwExchange } from '../shared/btw';
 import { focusedSettingCommandHistory, isIdleEmptyComposer, observeUltracode } from '../core/settings-screen';
 import { parseExecutionMode } from '../core/session-telemetry';
 import { agentTaskRows, observeProgressLabels, withProgressLabels, type ProgressLabels } from '../core/agent-progress';
@@ -181,7 +184,9 @@ export class Controller extends EventEmitter {
     private readonly turnMemory = new Map<string,TurnMemory>(), private readonly catalogs = new ModelCatalogs(backend),
     // What was seen of each Claude Code process's 5h/7d figures (quota-as-of.ts), shared with
     // siblings so that a conversation reopened in another reader keeps it.
-    private readonly quotaSightings = new WeakMap<SessionSettingsHandle, QuotaSighting>()) {
+    private readonly quotaSightings = new WeakMap<SessionSettingsHandle, QuotaSighting>(),
+    // Side questions (/btw) by conversation, shared with siblings like the turn memory.
+    private readonly btwMemory = new Map<string, BtwMemory>()) {
     super();
     this.catalogs.on('change', this.onCatalogChange);
   }
@@ -276,7 +281,7 @@ export class Controller extends EventEmitter {
     else this.schedulePoll(watch, 0);
   }
   private readsInBackground(watch: Watch) { return !!watch.snapshot.paneId && !watch.failures; }
-  sibling() { return new Controller(this.store, this.backend, this.settingsCache, this.turnMemory, this.catalogs, this.quotaSightings); }
+  sibling() { return new Controller(this.store, this.backend, this.settingsCache, this.turnMemory, this.catalogs, this.quotaSightings, this.btwMemory); }
   async saveWorkspace(workspace: Workspace) {
     validateWorkspace(workspace);
     const previous = this.store.list().find(item => item.id === workspace.id);
@@ -811,10 +816,15 @@ export class Controller extends EventEmitter {
       }
       const rewind = result.active && memory?.pickerOpen ? readRewind(result.viewport ?? '') : undefined;
       const editor = result.active ? turnComposer(result.viewport ?? '', result.styledViewport) : undefined;
+      // Claude Code's /btw panel in place of the input box: the reply, if any, runs on above it.
+      const btwPanel = result.active && result.viewport ? readBtw(result.viewport) : undefined;
+      const btwMain = !!btwPanel && btwMainWorking(result.viewport!, btwPanel);
+      const btw = result.active && result.session.paneId && result.panePid
+        ? this.observeBtwFrame(watch, result.session.paneId, result.panePid, btwPanel, composerOverlap) : undefined;
       const questionViewport = result.viewport?.includes('✔ Submit  →') ? result.styledViewport ?? result.viewport : result.viewport;
       const questionScreen = result.active && questionViewport && !result.directoryTrust && !result.hasMore
         ? parseQuestionScreen(questionViewport) : undefined;
-      const applyScreen = !questionScreen && !rewind && !result.hasMore && !settingsOverlap && result.nativeStatus !== 'waiting';
+      const applyScreen = !questionScreen && !rewind && !btwPanel && !result.hasMore && !settingsOverlap && result.nativeStatus !== 'waiting';
       // The preview reads the coloured capture (reply-rows.ts); diagnostics keep it for replay.
       const previewScreen = result.styledScreen ?? result.screen;
       const screenDigest = summarize(previewScreen);
@@ -1068,10 +1078,10 @@ export class Controller extends EventEmitter {
         question, questionBusy: !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: watch.question?.unconfirmed,
         permission, permissionBusy: !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: watch.permission?.unconfirmed,
         turnControls: result.active && !result.directoryTrust && !question ? {
-          running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && !!editor?.running && editor.empty,
+          running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && (btwPanel ? btwMain : !!editor?.running && editor.empty),
           // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
           canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !rewind && !restoredDraft &&
-            settingRevisionAtRead === this.settingRevision && canInterruptTurn(result.viewport ?? '', result.nativeStatus, editor),
+            settingRevisionAtRead === this.settingRevision && (btwPanel ? btwMain : canInterruptTurn(result.viewport ?? '', result.nativeStatus, editor)),
           queued: result.hasMore ? [] : watch.display.nativeQueue(editor?.queued ?? []),
           rewind: result.hasMore ? undefined : rewind, restoredDraft: result.hasMore ? undefined : restoredDraft,
           draftOccupied: !result.hasMore && !composerOverlap && !!result.nativeStatus && !!editor && !editor.empty && !restoredDraft && !nativeInputReady && !editor.running,
@@ -1090,7 +1100,7 @@ export class Controller extends EventEmitter {
         contextUsage: result.hasMore ? watch.snapshot.contextUsage : watch.display.contextUsage,
         cliVersion, workingDirectory: workingDirectory(watch.display.workingDirectory, result.folderPaths),
         directoryTrust: watch.manualRecovery || watch.snapshot.terminalControl ? result.directoryTrust : settingsOverlap ? watch.snapshot.directoryTrust : result.directoryTrust,
-        status, notice: watch.display.notice,
+        status, notice: watch.display.notice, btw,
       };
     } catch (error) {
       if (watch.sshPaused) return;
@@ -1137,7 +1147,8 @@ export class Controller extends EventEmitter {
       return;
     }
     const delay = soon ? 0 : watch.failures ? Math.min(15000, 1000 * 2 ** Math.min(watch.failures, 4))
-      : watch.snapshot.status === 'connecting' ? 30 : watch.snapshot.paneId && watch.display.activity.active ? 180 : watch.snapshot.status === 'working' || watch.snapshot.terminalControl ? 250 : watch.snapshot.paneId ? 1000 : 5000;
+      : watch.snapshot.status === 'connecting' ? 30 : btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, watch.sessionId))) ? 250
+      : watch.snapshot.paneId && watch.display.activity.active ? 180 : watch.snapshot.status === 'working' || watch.snapshot.terminalControl ? 250 : watch.snapshot.paneId ? 1000 : 5000;
     // A poll that started inside a picker can finish after the native menu closed.
     // Verify that waiting frame now so an actionable chooser needn't wait an idle interval.
     const stalePicker = settingRevisionAtRead !== this.settingRevision && !this.settingOperation && this.pickerMayStillBeVisible(watch);
@@ -1267,8 +1278,13 @@ export class Controller extends EventEmitter {
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.failures ||
         watch.snapshot.paneId !== pane || watch.snapshot.panePid !== pid) throw new Error(t('controller.sessionOrTerminalChanged'));
-    if (this.sending || this.trustOperation || this.settingOperation || watch.snapshot.terminalControl || watch.snapshot.directoryTrust || watch.question) throw new Error(t('controller.nativeInputBusyWait'));
     if (!action || typeof action !== 'object') throw new Error(t('controller.invalidTurnAction'));
+    // Showing or hiding Lectern's side panel needs no input (closing Claude Code's waits for its turn).
+    if (action.kind === 'btwOpen' || action.kind === 'btwClose') return this.btwAction(watch, pane, pid, action);
+    if (this.sending || this.trustOperation || this.settingOperation || watch.snapshot.terminalControl || watch.snapshot.directoryTrust || watch.question) throw new Error(t('controller.nativeInputBusyWait'));
+    if (action.kind === 'btw' || action.kind === 'btwFork' || action.kind === 'btwClear') return this.btwAction(watch, pane, pid, action);
+    // Claude Code's /btw panel holds its input box while it answers; a stop closes it first.
+    if (action.kind !== 'stop' && btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, sessionId)))) throw new Error(t('controller.btwAnswering'));
     if ('text' in action) await this.assertSendable(workspaceId, action.text);
     const turnKey = this.recoveryKey(watch.workspace, sessionId);
     const currentMemory = this.turnMemory.get(turnKey);
@@ -1316,6 +1332,7 @@ export class Controller extends EventEmitter {
         }
         if (action.kind === 'openRewind' || action.kind === 'rewindTo') { memory.pickerOpen = true; memory.checkpointUuid = undefined; this.turnMemory.set(turnKey,memory); }
         try {
+          if (action.kind === 'stop') await this.closeBtwForInput(watch, pane, pid);
           result = await this.backend.turnAction(watch.workspace,sessionId,pane,pid,action,target,assertCurrent,watch.snapshot.transcriptPosition, target ? instance : undefined);
           break;
         } catch (error) {
@@ -1371,6 +1388,107 @@ export class Controller extends EventEmitter {
       if (this.watch === watch) this.schedulePoll(watch,0,true);
     }
   }
+  /** A poll's look at the /btw side question waited for (btw-memory.ts); its answer is read off once shown. */
+  private observeBtwFrame(watch: Watch, pane: string, pid: number, panel: BtwPanel | undefined, overlap: boolean) {
+    const key = this.recoveryKey(watch.workspace, watch.sessionId);
+    // Lectern's own steps, a frame from before one, or the terminal taken over: only show what is known.
+    const quiet = overlap || this.sending || !!watch.snapshot.terminalControl;
+    const memory = btwFor(this.btwMemory, key, pane, pid, !quiet && !!panel);
+    if (!memory) return;
+    if (!quiet) {
+      const { exchange, next } = observeBtw(memory, panel);
+      if (exchange && next === 'read') void this.readBtwAnswer(watch, memory, exchange);
+    }
+    return btwState(memory);
+  }
+  private async readBtwAnswer(watch: Watch, memory: BtwMemory, exchange: BtwExchange) {
+    memory.reading = true;
+    this.sending = this.turnBusy = true;
+    this.settingRevision++;
+    try {
+      const read = await this.backend.btwStep(watch.workspace, watch.sessionId, memory.pane, memory.pid, { kind: 'read', question: exchange.question });
+      if (read.lines) Object.assign(exchange, { status: 'done', answer: read.lines, native: true });
+      else if (read.gone) exchange.status = 'cancelled';
+      diagnostic.event('controller.btw.read', { watchId: watch.id, sessionId: watch.sessionId, lines: read.lines?.length, gone: read.gone, answering: read.answering });
+    } catch (error) {
+      memory.failures = (memory.failures ?? 0) + 1;
+      diagnostic.event('controller.btw.readFailed', { watchId: watch.id, sessionId: watch.sessionId, failures: memory.failures, error: errorDetails(error) }, 'warn');
+      if (memory.failures >= 3) {
+        Object.assign(exchange, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
+        await this.backend.btwStep(watch.workspace, watch.sessionId, memory.pane, memory.pid, { kind: 'close' }).catch(() => {});
+      }
+    } finally {
+      memory.reading = false;
+      this.sending = this.turnBusy = false;
+      this.settingRevision++;
+      this.publishBtw(watch, memory);
+    }
+  }
+  private publishBtw(watch: Watch, memory: BtwMemory | undefined) {
+    if (this.watch !== watch) return;
+    watch.snapshot = { ...watch.snapshot, btw: btwState(memory) };
+    this.publish(watch, 'btw');
+    this.schedulePoll(watch, 0, true);
+  }
+  /** Claude Code's /btw panel still answers in place of the input box: it closes first (dropping that answer). */
+  private async closeBtwForInput(watch: Watch, pane: string, pid: number) {
+    const memory = btwFor(this.btwMemory, this.recoveryKey(watch.workspace, watch.sessionId), pane, pid, false);
+    const pending = btwPending(memory);
+    if (!memory || !pending) return;
+    await this.backend.btwStep(watch.workspace, watch.sessionId, pane, pid, { kind: 'close' });
+    pending.status = 'cancelled';
+    if (this.watch === watch) watch.snapshot = { ...watch.snapshot, btw: btwState(memory) };
+    diagnostic.event('controller.btw.closedForInput', { watchId: watch.id, sessionId: watch.sessionId });
+  }
+  /** The /btw actions (TurnAction): ask, show or close the panel, fork the newest answer, clear the earlier ones. */
+  private async btwAction(watch: Watch, pane: string, pid: number, action: Extract<TurnAction, { kind: 'btw' | 'btwOpen' | 'btwClose' | 'btwFork' | 'btwClear' }>) {
+    const memory = btwFor(this.btwMemory, this.recoveryKey(watch.workspace, watch.sessionId), pane, pid, action.kind === 'btw');
+    const pending = btwPending(memory);
+    if (action.kind === 'btwOpen' || action.kind === 'btwClose') {
+      if (!memory) return;
+      memory.open = action.kind === 'btwOpen';
+      // Closed while Claude Code still answers: its panel goes too, and the answer with it.
+      if (action.kind === 'btwClose' && pending?.status === 'answering' && !memory.reading && !this.sending) {
+        this.sending = this.turnBusy = true;
+        try { await this.closeBtwForInput(watch, pane, pid); }
+        finally { this.sending = this.turnBusy = false; }
+      }
+      this.publishBtw(watch, memory);
+      return;
+    }
+    if (this.sending || memory?.reading) throw new Error(t('controller.nativeInputBusyWait'));
+    if (pending) throw new Error(t('controller.btwAnswering'));
+    let exchange = memory?.exchanges.at(-1);
+    if (action.kind === 'btw' && typeof action.question !== 'string') throw new Error(t('controller.invalidTurnAction'));
+    const question = action.kind === 'btw' ? action.question.replace(/\s+/gu, ' ').trim() : exchange?.question;
+    if (action.kind === 'btw' && !question) throw new Error(t('controller.btwEmpty'));
+    if (action.kind !== 'btw' && (!exchange || exchange.status !== 'done' || !exchange.native || exchange.forked)) throw new Error(t('controller.btwNoAnswer'));
+    if (action.kind === 'btw') exchange = addBtw(memory!, question!, 'asking');
+    else memory!.busy = action.kind === 'btwFork' ? 'fork' : 'clear';
+    this.publishBtw(watch, memory);
+    this.sending = this.turnBusy = true;
+    this.settingRevision++;
+    try {
+      const restored = watch.snapshot.turnControls?.restoredDraft;
+      await this.backend.btwStep(watch.workspace, watch.sessionId, pane, pid, action.kind === 'btw' ? { kind: 'ask', question: question!, ...(restored !== undefined && { restored }) }
+        : { kind: action.kind === 'btwFork' ? 'fork' : 'clear', question: question! });
+      // The prompt put back is gone from Claude Code's box (Lectern's box had the question instead).
+      if (action.kind === 'btw' && restored !== undefined) this.turnMemory.delete(this.recoveryKey(watch.workspace, watch.sessionId));
+      if (action.kind === 'btw') Object.assign(exchange!, { status: 'answering', native: true });
+      else if (action.kind === 'btwFork') { exchange!.forked = true; memory!.open = false; }
+      else memory!.exchanges = [exchange!];
+      diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind });
+    } catch (error) {
+      if (action.kind !== 'btw') throw error;
+      Object.assign(exchange!, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
+      diagnostic.event('controller.btw.askFailed', { watchId: watch.id, sessionId: watch.sessionId, error: errorDetails(error) }, 'warn');
+    } finally {
+      memory!.busy = undefined;
+      this.sending = this.turnBusy = false;
+      this.settingRevision++;
+      this.publishBtw(watch, memory);
+    }
+  }
   /** Native slash commands by allow-list; installed skills and commands pass. */
   private async assertSendable(workspaceId: string, text: unknown) {
     if (typeof text !== 'string') return;
@@ -1389,6 +1507,8 @@ export class Controller extends EventEmitter {
     if (this.watch?.question) throw new Error(t('controller.answerQuestionFirst'));
     if (this.sending) throw new Error(t('controller.previousInputSending'));
     const watch = this.watch;
+    if (watch?.workspace.id === workspaceId && watch.sessionId === sessionId && btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, sessionId))))
+      throw new Error(t('controller.btwAnswering'));
     if (watch?.workspace.id === workspaceId && watch.sessionId === sessionId &&
         (watch.snapshot.turnControls?.rewind || watch.snapshot.turnControls?.restoredDraft || watch.snapshot.turnControls?.draftOccupied)) {
       throw new Error(t('controller.nativeComposerEditing'));

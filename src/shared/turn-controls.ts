@@ -42,7 +42,12 @@ export type TurnAction =
   | { kind: 'sendRestored'; text: string; original: string }
   /** A slash command Claude Code runs at once even while it replies (`/goal …`): typed into the
    * empty input box and entered, never queued. */
-  | { kind: 'command'; text: string };
+  | { kind: 'command'; text: string }
+  /** Claude Code's /btw (btw.ts): ask a side question; show or close Lectern's panel (closing
+   * Claude Code's while it still answers drops that answer); fork the newest answer into a
+   * background agent, or clear the earlier side questions, in Claude Code's own panel. */
+  | { kind: 'btw'; question: string }
+  | { kind: 'btwOpen' | 'btwClose' | 'btwFork' | 'btwClear' };
 
 /** What a turn action reports back. A stop: whether Claude Code put the prompt back into its box
  * (nothing answered yet) rather than keep it in the conversation, marked interrupted. */

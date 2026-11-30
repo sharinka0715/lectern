@@ -142,7 +142,7 @@ export function turnComposer(view: string, paintedView = view) {
  * the block of completion rows right above the box's upper border, or right below its lower
  * one. A description wrapped onto further rows (a skill's long one, 2.1.330) is joined.
  * Rows printed earlier in the viewport, by an assistant or a tool, do not count. */
-export function focusedTurnCommandDescription(view: string, command: '/rewind' | '/branch' | '/fork') {
+export function focusedTurnCommandDescription(view: string, command: '/rewind' | '/branch' | '/fork' | '/btw') {
   const editor = turnComposer(view);
   if (editor?.text !== command) return;
   // Not composerLines: a wrapped description row can reach the right edge like a notice does.

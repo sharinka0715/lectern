@@ -429,6 +429,8 @@ export interface SessionSnapshot {
    * only background subagents or workflows keep Claude Code busy (never during a reply). */
   settingsInputReady?: boolean;
   turnControls?: import('./turn-controls').TurnControls;
+  /** Claude Code's /btw side questions asked in this process (btw.ts). */
+  btw?: import('./btw').BtwState;
   /** A legacy pane with unknown navigation shows this exact focused slash completion. */
   pendingSettingCommand?: SessionSettingKind;
   /** A native model/effort menu transaction owns this session's input. */
