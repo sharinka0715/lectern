@@ -30,16 +30,25 @@ export interface QuitSession {
   unconfirmed?: boolean;
   close?: QuitCloseState;
   error?: string;
+  /** Closing only the idle conversations: this one is not idle and keeps running. */
+  keep?: boolean;
 }
 
 /** A folder whose machine could not be checked when quitting. */
 export interface QuitUnchecked { workspaceId: string; folder: string; endpoint: WorkspaceEndpoint; error: string }
 
-export type QuitPhase = 'confirm' | 'closing' | 'failed';
+/** confirm: what to do; confirm-idle: the idle conversations that would close (the others marked
+ * `keep`), confirmed once more; closing: progress; failed: some could not be closed. */
+export type QuitPhase = 'confirm' | 'confirm-idle' | 'closing' | 'failed';
 /** A new phase gets a new id; progress within "closing" keeps it. */
 export interface QuitPrompt { id: number; phase: QuitPhase; sessions: QuitSession[]; unchecked: QuitUnchecked[] }
-export type QuitAnswer = 'cancel' | 'leave' | 'close' | 'quit-anyway';
-export const quitAnswers: readonly QuitAnswer[] = ['cancel', 'leave', 'close', 'quit-anyway'];
+/** close-idle: on to confirm-idle; back: from there to confirm again; close: close all (on confirm) or
+ * the idle ones (on confirm-idle); cancel on failed: do not quit for now. */
+export type QuitAnswer = 'cancel' | 'leave' | 'close' | 'close-idle' | 'back' | 'quit-anyway';
+export const quitAnswers: readonly QuitAnswer[] = ['cancel', 'leave', 'close', 'close-idle', 'back', 'quit-anyway'];
+
+/** Idle: its reply done, nothing waiting for the user, no background work, its machine checked just now. */
+export const quitIdle = (session: QuitSession) => session.activity === 'idle' && !session.background && !session.backgroundUnknown && !session.unconfirmed;
 
 /** "ask": show the dialog; "leave": quit at once and leave conversations running. */
 export type QuitWhenRunning = 'ask' | 'leave';

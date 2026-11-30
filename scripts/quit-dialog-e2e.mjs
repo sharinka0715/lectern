@@ -7,11 +7,14 @@
 //   B  English, from the menu's Quit; "remember" makes the next quit silent (C) and shows in
 //      Settings → Session, where it is switched back (D)
 //   D  "close all": progress, then every Lectern pane is gone, the user's own tmux session stays
-//   E  failed closes are listed; Cancel keeps the app, "Quit Anyway" quits and leaves them
+//   E  failed closes are listed; "Don't quit yet" keeps the app, "Ignore them and quit" quits and leaves them
 //   F  a folder check slower than the deadline does not hold the dialog up; nothing running: no dialog
-//   G  without a window (macOS) a window opens for the dialog; SIGTERM quits without asking
+//   G  the window gone: quitting opens one for the dialog; SIGTERM quits without asking
+//   I  "close idle only": a second dialog lists what closes and what keeps running; Back returns;
+//      confirmed, only the idle conversation closes (checked idle again) and Lectern quits
 //   H  automated runs without LECTERN_QUIT_PROMPT quit as before
-// Screenshots: test-results/quit-dialog-{zh,en,closing,failed,many}.png
+// Closing the window asks like Quit on every platform, macOS included (Lectern does not stay running there).
+// Screenshots: test-results/quit-dialog-{zh,en,closing,failed,many,idle}.png
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -45,13 +48,14 @@ async function lecternPanes(socket) {
 }
 const tmuxSessions = async socket => (await tmux(socket, 'list-sessions', '-F', '#{session_name}').catch(() => ({ stdout: '' }))).stdout.trim().split('\n').filter(Boolean);
 
-async function launch(name, { locale = 'zh-CN', userData, ssh = false, prompt = true } = {}) {
+async function launch(name, { locale = 'zh-CN', userData, ssh = false, prompt = true, presence = false } = {}) {
   const logs = await mkdtemp(path.join(tmpdir(), `lectern-quit-${name}-logs-`));
   const socketDir = await mkdtemp('/tmp/lt-quit-');
   const privateServer = createPrivateTmux(socketDir);
   const ownProfile = !userData;
   userData ??= await mkdtemp(path.join(tmpdir(), `lectern-quit-${name}-profile-`));
-  const env = { ...privateServer.env, LECTERN_LOCALE: locale, LECTERN_USER_DATA: userData, LECTERN_NODE_BINARY: process.execPath, LECTERN_LOG_DIR: logs,
+  // presence: mock Claude keeps its session record from the start (the idle check before closing reads it).
+  const env = { ...privateServer.env, ...(presence && { LECTERN_MOCK_PRESENCE: '1' }), LECTERN_LOCALE: locale, LECTERN_USER_DATA: userData, LECTERN_NODE_BINARY: process.execPath, LECTERN_LOG_DIR: logs,
     LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_DEMO_KEEP_TMUX: '1', ...(prompt && { LECTERN_QUIT_PROMPT: '1' }), ...(ssh && { LECTERN_DEMO_SSH_HOST: sshHost }) };
   if (ssh) {
     // Exercise the unreachable-host path without dialing the documentation address.
@@ -149,8 +153,8 @@ async function snap(page, name) {
 }
 const quitFromMain = run => run.app.evaluate(({ app }) => { app.quit(); });
 const closeWindow = run => run.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
-// macOS keeps running without windows: closing the last one never asks (nor quits).
-const closingQuits = process.platform !== 'darwin';
+// Closing the window quits (after asking) on every platform.
+const closingQuits = true;
 const quitFromMenu = run => run.app.evaluate(({ Menu }, mac) => {
   const find = items => { for (const item of items) { if (item.role === 'quit') return item; const inner = item.submenu && find(item.submenu.items); if (inner) return inner; } };
   const quit = find(Menu.getApplicationMenu().items);
@@ -217,7 +221,7 @@ try {
     assert.equal(list.overflow, 'auto');
     assert.notEqual(list.max, 'none');
     await snap(run.page, 'quit-dialog-zh.png');
-    assert.ok(await footerOnOneLine(run.page), 'the three choices fit on one line');
+    assert.ok(await footerOnOneLine(run.page), 'the choices fit on one line');
     // Quitting again, from the app or the window, only brings the same dialog forward.
     const shown = await dialog(run.page).innerText();
     await quitFromMain(run); if (closingQuits) await closeWindow(run); await quitFromMenu(run);
@@ -316,7 +320,7 @@ try {
     console.log('D: settings switched back to asking; "close all" closed 2 conversations and quit');
   }
 
-  // ── E: failures are listed; Cancel stays, "Quit Anyway" quits ──
+  // ── E: failures are listed; "Don't quit yet" stays, "Ignore them and quit" quits ──
   {
     const run = await launch('e');
     await addConversation(run, '迁移数据库');
@@ -330,9 +334,9 @@ try {
     const failed = await rows(run.page);
     assert.deepEqual(failed.map(row => row.close), ['failed', 'failed']);
     assert.ok(failed.every(row => /Rehearsed failure: tmux\.close_session/.test(row.text)));
-    assert.equal(await run.page.evaluate(() => document.activeElement?.textContent), '取消');
+    assert.equal(await run.page.evaluate(() => document.activeElement?.textContent), '暂不退出');
     await snap(run.page, 'quit-dialog-failed.png');
-    await dialog(run.page).getByRole('button', { name: '取消', exact: true }).click();
+    await dialog(run.page).getByRole('button', { name: '暂不退出', exact: true }).click();
     await dialog(run.page).waitFor({ state: 'detached' });
     await pause(300);
     assert.ok(run.alive(), 'Cancel after failures keeps Lectern');
@@ -341,11 +345,11 @@ try {
     await dialog(run.page).waitFor();
     await dialog(run.page).getByRole('button', { name: '关闭所有对话并退出', exact: true }).click();
     await run.page.locator('dialog.quit-dialog[data-phase="failed"]').waitFor({ timeout: 40_000 });
-    await dialog(run.page).getByRole('button', { name: '仍然退出', exact: true }).click();
+    await dialog(run.page).getByRole('button', { name: '忽略这些对话并退出', exact: true }).click();
     await exitWithin(run, 20_000);
     assert.deepEqual(await lecternPanes(run.socket), before, 'what could not be closed keeps running');
     assert.deepEqual(await proceededBecause(run), ['quit-anyway']);
-    console.log('E: failed closes listed; Cancel stayed; "Quit Anyway" quit and left them running');
+    console.log('E: failed closes listed; "Don\'t quit yet" stayed; "Ignore them and quit" quit and left them running');
   }
 
   // ── F: many conversations (layout only: a list pushed to the window); a check slower than
@@ -405,8 +409,6 @@ try {
     const opened = run.app.waitForEvent('window', { timeout: 30_000 });
     // destroy() skips the close event: the window is gone and the app quits from window-all-closed.
     await run.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].destroy(); });
-    // On macOS the app stays without a window; quitting (⌘Q) is what opens one.
-    if (!closingQuits) await quitFromMain(run);
     const page = await opened;
     await dialog(page).waitFor({ timeout: 30_000 });
     assert.deepEqual((await rows(page)).map(row => [row.pane, row.session]), before.map(pane => [pane.pane, pane.session]));
@@ -428,6 +430,43 @@ try {
     await exitWithin(run, 20_000);
     assert.deepEqual(await proceededBecause(run), ['not-asked']);
     console.log('H: automated runs quit without asking');
+  }
+  // ── I: close idle only: a second dialog names what closes and what keeps running; only the idle one closes ──
+  {
+    const run = await launch('i', { presence: true });
+    const idle = await addConversation(run, '整理笔记'), busy = await addConversation(run, '长时间任务');
+    await addBackgroundWork(run);
+    await tmux(run.socket, 'send-keys', '-t', busy.paneId, '-l', '请把这份长文档逐段改写。' + '请逐项说明改动。'.repeat(60));
+    await tmux(run.socket, 'send-keys', '-t', busy.paneId, 'Enter');
+    for (let n = 0; n < 60 && !(await tmux(run.socket, 'capture-pane', '-p', '-t', busy.paneId)).stdout.includes('esc to interrupt'); n++) await pause(50);
+    await run.page.locator('.session-row .state-background').first().waitFor();
+    const before = await lecternPanes(run.socket);
+    await closeWindow(run);
+    await dialog(run.page).waitFor();
+    const listed = await assertListsRunning(run);
+    assert.equal(listed.find(row => row.session === busy.id).activity, 'working');
+    const choose = dialog(run.page).locator('[data-quit-idle]');
+    assert.match(await choose.innerText(), /只关闭闲置对话（1）/);
+    assert.ok(await footerOnOneLine(run.page), 'four choices fit on one line');
+    await choose.click();
+    await run.page.locator('dialog.quit-dialog[data-phase="confirm-idle"]').waitFor();
+    assert.equal(await dialog(run.page).locator('h2').innerText(), '关闭这 1 个闲置对话并退出？');
+    const listOf = kind => dialog(run.page).locator(`.quit-list[data-list="${kind}"] .quit-session`).evaluateAll(items => items.map(item => item.dataset.sessionId));
+    assert.deepEqual(await listOf('close'), [idle.id]);
+    assert.deepEqual((await listOf('keep')).sort(), [busy.id, run.demoSession].sort(), 'replying, and with background work: kept');
+    assert.equal(await run.page.evaluate(() => document.activeElement?.textContent), '返回');
+    await snap(run.page, 'quit-dialog-idle.png');
+    // Back (Esc too) returns to the first dialog, nothing closed.
+    await run.page.keyboard.press('Escape');
+    await run.page.locator('dialog.quit-dialog[data-phase="confirm"]').waitFor();
+    assert.deepEqual(await lecternPanes(run.socket), before);
+    await dialog(run.page).locator('[data-quit-idle]').click();
+    await run.page.locator('dialog.quit-dialog[data-phase="confirm-idle"]').waitFor();
+    await dialog(run.page).locator('[data-quit-idle-confirm]').click();
+    await exitWithin(run, 40_000);
+    assert.deepEqual((await lecternPanes(run.socket)).map(pane => pane.session).sort(), [busy.id, run.demoSession].sort(), 'only the idle one closed');
+    assert.deepEqual(await proceededBecause(run), ['closed-idle']);
+    console.log('I: "close idle only" confirmed in a second dialog, Back returned, then only the idle conversation closed and Lectern quit');
   }
   console.log('PASS: quit dialog');
 } catch (error) {

@@ -1059,7 +1059,8 @@ exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch
   }
   /** Quitting: close a listed conversation after checking it again. A conversation whose
    * Claude Code is already gone counts as closed; one that moved or changed fails. */
-  async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number): Promise<void> {
+  /** A conversation listed by the quit dialog; `idleOnly`: only while Claude Code says it is idle (no reply, dialog or background work). */
+  async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<void> {
     assertSessionId(sessionId); assertPaneId(paneId);
     const location = await this.locate(workspace), panes = await this.probe(workspace);
     const pane = panes.find(item => item.id === paneId);
@@ -1070,9 +1071,9 @@ exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch
     }
     if (pane.identityError) throw new SessionMappingError(pane.identityError);
     if (pane.sessionId !== sessionId || (panePid !== undefined && pane.pid !== panePid)) throw new SessionMappingError(t('backend.closeBindingChanged'));
-    await this.closeSession(workspace, sessionId, paneId, pane.pid, false);
+    await this.closeSession(workspace, sessionId, paneId, pane.pid, false, idleOnly);
   }
-  async closeSession(workspace: Workspace, sessionId: string, expectedPane: string, expectedPid: number, rediscover = true): Promise<SessionInfo | null> {
+  async closeSession(workspace: Workspace, sessionId: string, expectedPane: string, expectedPid: number, rediscover = true, idleOnly = false): Promise<SessionInfo | null> {
     assertPaneId(expectedPane);
     if (!Number.isSafeInteger(expectedPid) || expectedPid < 1) throw new Error(t('backend.invalidPid'));
     return diagnostic.operation('backend.close', { workspaceId: workspace.id, sessionId, expectedPane, expectedPid }, () =>
@@ -1083,6 +1084,9 @@ exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch
         if (!pane?.active || pane.id !== expectedPane || pane.pid !== expectedPid || !pane.claudePid) {
           throw new SessionMappingError(t('backend.closeBindingChanged'));
         }
+        // Still idle by Claude Code's own record, which the kill below is bound to (presenceUnchangedGuard):
+        // one that started replying or working in the background meanwhile stays.
+        if (idleOnly && (pane.native?.status !== 'idle' || !pane.presenceFingerprint)) throw new Error(t('backend.closeNotIdle'));
         // A TERM gives the native app an opportunity to flush its transcript.
         // This also works during dialogs without typing text into their controls.
         const identity = '#{pane_id}|#{pane_pid}|#{@lectern_session_id}';

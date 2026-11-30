@@ -26,7 +26,7 @@ import { routeExternalLinks } from './external-links';
 import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDeadline, type FolderCheck, type QuitReason } from './quit-guard';
 import { QuitSettings } from './quit-settings';
 import { SshSettings } from './ssh-settings';
-import { quitActivityText, quitAnswers, quitGroups, quitTitle, type QuitAnswer, type QuitPrompt } from '../shared/quit';
+import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace } from '../shared/types';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
@@ -187,10 +187,10 @@ function createWindow() {
   window.on('unresponsive', () => diagnostic.event('renderer.unresponsive', {}, 'warn'));
   window.on('responsive', () => diagnostic.event('renderer.responsive', {}, 'info'));
   if (silentWindows) { window.show(); window.focus(); }
-  // macOS keeps running without windows. Elsewhere closing the last window quits Lectern,
-  // so it asks first, in this window, like the app menu's Quit.
+  // Closing the window (its close button, ⌘W / Ctrl+W) quits Lectern on every platform, macOS
+  // included (nothing stays running in the background): it asks first, in this window, like Quit.
   window.on('close', event => {
-    if (process.platform === 'darwin' || shutdownState !== 'running' || systemEnding || !quitFlow) return;
+    if (shutdownState !== 'running' || systemEnding || !quitFlow) return;
     event.preventDefault();
     quitFlow.request(installerRecent() ? 'installer' : 'window');
   });
@@ -199,7 +199,7 @@ function createWindow() {
   window.on('session-end', () => { systemEnding = true; quitFlow?.request('system'); });
   window.on('closed', () => {
     diagnostic.event('window.closed', {}, 'info'); window = undefined; artifactAccess.reset(); controller.backend.completions.reset(); controllers.close();
-    // macOS: closing the window while the dialog waits answers it with Cancel.
+    // A window gone while the dialog waits (destroyed, crashed): that answers it with Cancel.
     const pending = quitFlow?.current;
     if (pending && pending.phase !== 'closing') quitFlow!.answer(pending.id, 'cancel');
   });
@@ -236,22 +236,25 @@ function presentQuit(prompt: QuitPrompt | undefined) {
 
 async function nativeQuitPrompt(prompt: QuitPrompt) {
   diagnostic.event('app.quit_native_prompt', { id: prompt.id, phase: prompt.phase }, 'warn');
-  const confirm = prompt.phase === 'confirm';
+  const confirm = prompt.phase === 'confirm', idle = prompt.phase === 'confirm-idle';
   const lines = quitGroups(prompt).flatMap(group => [
-    ...group.sessions.map(session => t('quit.nativeLine', { machine: group.name, folder: session.folder, title: quitTitle(session), state: session.error ?? quitActivityText(session) })),
+    ...group.sessions.map(session => t(idle ? (session.keep ? 'quit.nativeKeep' : 'quit.nativeClose') : 'quit.nativeLine',
+      { machine: group.name, folder: session.folder, title: quitTitle(session), state: session.error ?? quitActivityText(session) })),
     ...group.unchecked.map(folder => t('quit.nativeUnchecked', { machine: group.name, error: folder.error })),
   ]);
-  const count = confirm ? prompt.sessions.length : prompt.sessions.filter(session => session.close === 'failed').length;
+  const idleCount = prompt.sessions.filter(quitIdle).length, closing = prompt.sessions.filter(session => !session.keep).length;
+  const count = confirm ? prompt.sessions.length : idle ? closing : prompt.sessions.filter(session => session.close === 'failed').length;
   const options: MessageBoxOptions = {
-    type: confirm ? 'question' : 'warning', noLink: true, defaultId: 0, cancelId: 0, title: 'Lectern',
-    message: t(confirm ? 'quit.title' : 'quit.failedTitle', { count }),
-    detail: [t(confirm ? 'quit.message' : 'quit.failedMessage'), '', ...lines.slice(0, 40), ...(lines.length > 40 ? ['…'] : [])].join('\n'),
-    buttons: confirm ? [t('misc.cancel'), t('quit.leave'), t('quit.closeAll')] : [t('misc.cancel'), t('quit.quitAnyway')],
+    type: confirm || idle ? 'question' : 'warning', noLink: true, defaultId: 0, cancelId: 0, title: 'Lectern',
+    message: t(confirm ? 'quit.title' : idle ? 'quit.idleTitle' : 'quit.failedTitle', { count }),
+    detail: [t(confirm ? 'quit.message' : idle ? 'quit.idleMessage' : 'quit.failedMessage', { kept: prompt.sessions.length - closing }), '', ...lines.slice(0, 40), ...(lines.length > 40 ? ['…'] : [])].join('\n'),
+    buttons: confirm ? [t('misc.cancel'), t('quit.leave'), ...(idleCount ? [t('quit.closeIdle', { count: idleCount })] : []), t('quit.closeAll')]
+      : idle ? [t('quit.back'), t('quit.closeIdleConfirm', { count })] : [t('quit.stay'), t('quit.quitAnyway')],
     ...(confirm && { checkboxLabel: t('quit.remember') }),
   };
   const parent = window && !window.isDestroyed() ? window : undefined;
   const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-  const answers: QuitAnswer[] = confirm ? ['cancel', 'leave', 'close'] : ['cancel', 'quit-anyway'];
+  const answers: QuitAnswer[] = confirm ? ['cancel', 'leave', ...(idleCount ? ['close-idle' as const] : []), 'close'] : idle ? ['back', 'close'] : ['cancel', 'quit-anyway'];
   quitFlow?.answer(prompt.id, answers[result.response] ?? 'cancel', result.checkboxChecked);
 }
 
@@ -383,7 +386,7 @@ async function boot() {
     preference: async () => (await settings.get()).whenRunning,
     remember: async () => { await settings.set({ whenRunning: 'leave' }); },
     present: presentQuit,
-    close: session => controller.backend.closeListed(controller.store.get(session.workspaceId), session.sessionId, session.paneId, session.panePid),
+    close: (session, idleOnly) => controller.backend.closeListed(controller.store.get(session.workspaceId), session.sessionId, session.paneId, session.panePid, idleOnly),
     quit: shutDown,
     focus: () => { if (window) bringForward(window); },
     event: (name, data) => diagnostic.event(name, data ?? {}, 'info'),
@@ -722,8 +725,8 @@ else app.whenReady().then(boot).catch(error => {
 });
 app.on('second-instance', () => { window?.show(); window?.focus(); });
 app.on('activate', () => { if (!window && controller) createWindow(); });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-// Every quit (app menu, ⌘Q / Ctrl+Q, Dock, the last window on Windows and Linux) asks first
+app.on('window-all-closed', () => app.quit());
+// Every quit (app menu, ⌘Q / Ctrl+Q, Dock, closing the window) asks first
 // while Lectern conversations run (quit-guard.ts); cleanup follows in shutDown().
 app.on('before-quit', event => {
   if (shutdownState === 'done') return;

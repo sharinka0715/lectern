@@ -38,6 +38,7 @@ export const backend = {
   paneWithoutClaude: ['绑定的 pane 仍存在，但前台未检测到 Claude；请查看原终端', 'The bound pane still exists, but Claude is not in the foreground. Check the terminal.'],
   waitingFor: ['Claude 正在等待 · {what}', 'Claude is waiting · {what}'],
   waitingInput: ['Claude 正在等待输入或确认', 'Claude is waiting for input or confirmation'],
+  closeNotIdle: ['已经不再闲置（在回复、等你确认或有后台任务），没有关闭', 'No longer idle (replying, waiting for you or working in the background): not closed'],
   btwPanelOpen: ['Claude Code 正在显示旁问', 'Claude Code is showing a side question'],
   repliedCanType: ['Claude 已回复，可以输入', 'Claude has replied; you can type'],
   backgroundAgents: ['后台子代理或工作流仍在运行', 'Background subagents or workflows are still running'],

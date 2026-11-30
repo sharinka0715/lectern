@@ -612,4 +612,6 @@ setInterval(() => {
   else if (fixtureAgents && fixtureRows && second !== drawnSecond) { drawnSecond = second; draw(); }
 }, 25);
 draw();
+// LECTERN_MOCK_PRESENCE=1: the session record from the start, idle, as real Claude Code (2.1.300+) keeps it.
+if (process.env.LECTERN_MOCK_PRESENCE === '1') setPresence('idle');
 }

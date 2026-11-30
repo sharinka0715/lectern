@@ -3,7 +3,7 @@
 // shows its state and sends the answer back.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Laptop, LoaderCircle, Server, TriangleAlert, X } from 'lucide-react';
-import { defaultQuitPreferences, quitActivityText, quitGroups, quitTitle, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitWhenRunning } from '../shared/quit';
+import { defaultQuitPreferences, quitActivityText, quitGroups, quitIdle, quitTitle, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitWhenRunning } from '../shared/quit';
 import { joinList, t } from '../shared/i18n';
 import { useLocale } from './i18n';
 import { useDesktopState } from './desktop-state';
@@ -38,7 +38,8 @@ function SessionRow({ session }: { session: QuitSession }) {
   const busy = session.activity === 'working', background = !!session.background || !!session.backgroundUnknown;
   const dot = busy ? 'working' : session.activity === 'waiting' ? 'waiting' : background ? 'background' : session.activity;
   return <li className="quit-session" data-session-id={session.sessionId} data-pane-id={session.paneId} data-workspace-id={session.workspaceId}
-    data-activity={session.activity} data-background={background ? 'true' : undefined} data-close={session.close} data-unconfirmed={session.unconfirmed ? 'true' : undefined}>
+    data-activity={session.activity} data-background={background ? 'true' : undefined} data-close={session.close} data-unconfirmed={session.unconfirmed ? 'true' : undefined}
+    data-keep={session.keep ? 'true' : undefined}>
     <span className={`quit-dot state-${dot}`} aria-hidden="true" />
     <span className="quit-session-text">
       <span className="quit-session-title">{quitTitle(session)}</span>
@@ -49,8 +50,27 @@ function SessionRow({ session }: { session: QuitSession }) {
       </span>
       {session.error && <span className="quit-session-error">{session.error}</span>}
     </span>
-    <CloseState session={session} />
+    {session.keep ? <span className="quit-close" data-close="keep">{t('quit.keepRunning')}</span> : <CloseState session={session} />}
   </li>;
+}
+
+/** Running conversations by machine, each machine's folders that could not be checked under it. */
+function SessionList({ sessions, unchecked, platform, label, kind }: { sessions: QuitSession[]; unchecked: QuitPrompt['unchecked']; platform: string; label: string; kind?: 'close' | 'keep' }) {
+  const { connections } = useDesktopState();
+  const groups = quitGroups({ sessions, unchecked }, endpoint => machineName(endpoint, platform, connections)).filter(group => group.sessions.length);
+  return <div className="quit-list" role="region" aria-label={label} tabIndex={0} data-list={kind}>
+    {groups.map(group => <section key={group.key} className="quit-machine" data-machine={group.key} data-unchecked={group.unchecked.length ? 'true' : undefined}>
+      <h3>
+        {group.endpoint.kind === 'ssh' ? <Server size={14} /> : <Laptop size={14} />}
+        <span className="quit-machine-name">{group.name}</span>
+        <span className="quit-machine-count">{t('quit.machineCount', { count: group.sessions.length })}</span>
+        {group.unchecked.length > 0 && <span className="quit-badge"><TriangleAlert size={12} />{t('quit.uncheckedBadge')}</span>}
+      </h3>
+      {group.unchecked.length > 0 && <p className="quit-machine-error">
+        {joinList(group.unchecked.map(folder => t('quit.uncheckedFolder', { folder: folder.folder, error: folder.error })))}</p>}
+      <ul>{group.sessions.map(session => <SessionRow key={`${session.workspaceId}:${session.paneId}`} session={session} />)}</ul>
+    </section>)}
+  </div>;
 }
 
 function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string }) {
@@ -65,7 +85,7 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
     if (!element.open) element.showModal();
     return () => element.close();
   }, []);
-  // Each phase starts on Cancel (Esc too); then the main process knows it is on screen.
+  // Each phase starts on Cancel, Back or Don't quit yet (Esc too); then the main process knows it is on screen.
   useEffect(() => {
     cancel.current?.focus();
     void window.desktop.quitPromptShown(prompt.id).catch(() => {});
@@ -79,30 +99,26 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
     });
   };
   const groups = quitGroups(prompt, endpoint => machineName(endpoint, platform, connections));
-  const listed = groups.filter(group => group.sessions.length), unreachable = groups.filter(group => !group.sessions.length && group.unchecked.length);
+  const unreachable = groups.filter(group => !group.sessions.length && group.unchecked.length);
+  const targets = prompt.sessions.filter(session => !session.keep), kept = prompt.sessions.filter(session => session.keep);
+  const idle = prompt.sessions.filter(quitIdle).length;
   const failed = prompt.sessions.filter(session => session.close === 'failed').length;
-  const done = prompt.sessions.filter(session => session.close === 'closed' || session.close === 'failed').length;
-  const closing = prompt.phase === 'closing', waiting = answered?.id === prompt.id;
+  const done = targets.filter(session => session.close === 'closed' || session.close === 'failed').length;
+  const closing = prompt.phase === 'closing', choosing = prompt.phase === 'confirm-idle', waiting = answered?.id === prompt.id;
   const quitting = waiting && (answered.value === 'leave' || answered.value === 'quit-anyway');
-  const title = prompt.phase === 'confirm' ? t('quit.title', { count: prompt.sessions.length })
+  const title = prompt.phase === 'confirm' ? t('quit.title', { count: prompt.sessions.length }) : choosing ? t('quit.idleTitle', { count: targets.length })
     : closing ? t('quit.closingTitle') : t('quit.failedTitle', { count: failed });
+  const description = prompt.phase === 'failed' ? t('quit.failedMessage') : closing ? t('quit.closingNote') : choosing ? t('quit.idleMessage', { kept: kept.length }) : t('quit.message');
   return <dialog ref={dialog} className="modal quit-dialog" aria-labelledby="quit-dialog-title" data-phase={prompt.phase}
-    onCancel={event => { event.preventDefault(); if (!closing) answer('cancel'); }}>
+    onCancel={event => { event.preventDefault(); if (choosing) answer('back'); else if (!closing) answer('cancel'); }}>
     <h2 id="quit-dialog-title">{title}</h2>
-    <p className="modal-description">{prompt.phase === 'failed' ? t('quit.failedMessage') : closing ? t('quit.closingNote') : t('quit.message')}</p>
-    <div className="quit-list" role="region" aria-label={t('quit.listLabel')} tabIndex={0}>
-      {listed.map(group => <section key={group.key} className="quit-machine" data-machine={group.key} data-unchecked={group.unchecked.length ? 'true' : undefined}>
-        <h3>
-          {group.endpoint.kind === 'ssh' ? <Server size={14} /> : <Laptop size={14} />}
-          <span className="quit-machine-name">{group.name}</span>
-          <span className="quit-machine-count">{t('quit.machineCount', { count: group.sessions.length })}</span>
-          {group.unchecked.length > 0 && <span className="quit-badge"><TriangleAlert size={12} />{t('quit.uncheckedBadge')}</span>}
-        </h3>
-        {group.unchecked.length > 0 && <p className="quit-machine-error">
-          {joinList(group.unchecked.map(folder => t('quit.uncheckedFolder', { folder: folder.folder, error: folder.error })))}</p>}
-        <ul>{group.sessions.map(session => <SessionRow key={`${session.workspaceId}:${session.paneId}`} session={session} />)}</ul>
-      </section>)}
-    </div>
+    <p className="modal-description">{description}</p>
+    {kept.length && (choosing || closing || prompt.phase === 'failed') ? <>
+      <h4 className="quit-list-title" data-list-title="close">{t('quit.willClose')} · {t('quit.machineCount', { count: targets.length })}</h4>
+      <SessionList sessions={targets} unchecked={prompt.unchecked} platform={platform} label={t('quit.willClose')} kind="close" />
+      <h4 className="quit-list-title" data-list-title="keep">{t('quit.keepRunning')} · {t('quit.machineCount', { count: kept.length })}</h4>
+      <SessionList sessions={kept} unchecked={[]} platform={platform} label={t('quit.keepRunning')} kind="keep" />
+    </> : <SessionList sessions={prompt.sessions} unchecked={prompt.unchecked} platform={platform} label={t('quit.listLabel')} />}
     {unreachable.length > 0 && <div className="quit-unreachable" role="note">
       <TriangleAlert size={14} />
       <div>
@@ -118,18 +134,28 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
       <span>{t('quit.remember')}<small>{t('quit.rememberHint')}</small></span>
     </label>}
     {closing ? <div className="quit-progress" role="status">
-      <span>{t('quit.closingProgress', { done, total: prompt.sessions.length })}</span>
-      <progress max={prompt.sessions.length} value={done} />
+      <span>{t('quit.closingProgress', { done, total: targets.length })}</span>
+      <progress max={targets.length} value={done} />
     </div> : <div className="modal-footer">
       {quitting && <span className="quit-waiting" role="status"><LoaderCircle size={14} className="rotating" />{t('quit.quitting')}</span>}
       <div className="spacer" />
-      <button ref={cancel} type="button" className="secondary-button" disabled={waiting} onClick={() => answer('cancel')}>{t('misc.cancel')}</button>
       {prompt.phase === 'confirm' ? <>
+        <button ref={cancel} type="button" className="secondary-button" disabled={waiting} onClick={() => answer('cancel')}>{t('misc.cancel')}</button>
         <button type="button" className="primary-button quit-leave" disabled={waiting} onClick={() => answer('leave')}>
           <span>{t('quit.leave')}</span><small>{t('quit.leaveHint')}</small>
         </button>
+        <button type="button" className="secondary-button quit-idle" data-quit-idle disabled={waiting || !idle} title={idle ? undefined : t('quit.noIdle')}
+          onClick={() => answer('close-idle')}>
+          <span>{t('quit.closeIdle', { count: idle })}</span><small>{t('quit.closeIdleHint')}</small>
+        </button>
         <button type="button" className="danger-button" disabled={waiting} onClick={() => answer('close')}>{t('quit.closeAll')}</button>
-      </> : <button type="button" className="primary-button" disabled={waiting} onClick={() => answer('quit-anyway')}>{t('quit.quitAnyway')}</button>}
+      </> : choosing ? <>
+        <button ref={cancel} type="button" className="secondary-button" disabled={waiting} onClick={() => answer('back')}>{t('quit.back')}</button>
+        <button type="button" className="danger-button" data-quit-idle-confirm disabled={waiting} onClick={() => answer('close')}>{t('quit.closeIdleConfirm', { count: targets.length })}</button>
+      </> : <>
+        <button ref={cancel} type="button" className="secondary-button" disabled={waiting} onClick={() => answer('cancel')}>{t('quit.stay')}</button>
+        <button type="button" className="primary-button" disabled={waiting} onClick={() => answer('quit-anyway')}>{t('quit.quitAnyway')}</button>
+      </>}
     </div>}
   </dialog>;
 }

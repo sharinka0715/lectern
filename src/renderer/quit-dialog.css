@@ -1,5 +1,5 @@
 /* The quit dialog (QuitDialog.tsx): running conversations by machine. */
-.quit-dialog.modal { width: min(620px, calc(100vw - 32px)); flex-direction: column; }
+.quit-dialog.modal { width: min(720px, calc(100vw - 32px)); flex-direction: column; }
 .quit-dialog[open] { display: flex; }
 .quit-dialog h2 { margin: 0; font-size: 1.0625rem; font-weight: 650; line-height: 1.4; }
 .quit-dialog .modal-description { margin: calc(8 * var(--ui-px)) 0 calc(14 * var(--ui-px)); }
@@ -52,8 +52,14 @@
 .quit-remember small { display: block; color: var(--muted); font-size: var(--text-meta); }
 
 .quit-dialog .modal-footer { flex-wrap: wrap; justify-content: flex-end; padding-top: calc(18 * var(--ui-px)); }
-.quit-dialog .quit-leave { flex-direction: column; gap: 0; min-height: calc(40 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 15px; line-height: 1.25; }
-.quit-dialog .quit-leave small { font-size: var(--text-caption); font-weight: 450; opacity: .85; }
+.quit-dialog :is(.quit-leave, .quit-idle) { flex-direction: column; gap: 0; min-height: calc(40 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 15px; line-height: 1.25; }
+.quit-dialog :is(.quit-leave, .quit-idle) small { font-size: var(--text-caption); font-weight: 450; opacity: .85; }
+/* Closing only the idle ones: the two lists, what closes and what keeps running. */
+.quit-list-title { margin: calc(4 * var(--ui-px)) 2px calc(6 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-meta); font-weight: 600; }
+.quit-list + .quit-list-title { margin-top: calc(12 * var(--ui-px)); }
+.quit-list[data-list="close"], .quit-list[data-list="keep"] { max-height: min(200px, 26vh); }
+.quit-session[data-keep="true"] { opacity: .7; }
+.quit-close[data-close="keep"] { color: var(--muted); }
 .quit-dialog .danger-button { min-height: calc(40 * var(--ui-px)); }
 .quit-dialog .secondary-button { min-height: calc(40 * var(--ui-px)); }
 .quit-waiting { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); }

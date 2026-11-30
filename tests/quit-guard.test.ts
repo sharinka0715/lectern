@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { knownUnreachable, QuitFlow, quitPromptEnabled, summarizeRunning, withDeadline, type FolderCheck, type KnownFolder, type QuitFlowOptions, type QuitList, type SnapshotView } from '../src/main/quit-guard';
 import { QuitSettings } from '../src/main/quit-settings';
-import { endpointKey, quitActivityText, quitGroups, quitTitle, type QuitPrompt, type QuitSession } from '../src/shared/quit';
+import { endpointKey, quitActivityText, quitGroups, quitIdle, quitTitle, type QuitPrompt, type QuitSession } from '../src/shared/quit';
 import { setLocale } from '../src/shared/i18n';
 import type { Workspace } from '../src/shared/types';
 
@@ -128,7 +128,7 @@ test('withDeadline rejects late work with the given message', async () => {
 
 /** A flow with recorded calls; `closes` decides each close by session id. */
 function harness(list: QuitList, { preference = 'ask', closes = {}, ...overrides }: Partial<Omit<QuitFlowOptions, 'preference'>> & { preference?: 'ask' | 'leave'; closes?: Record<string, () => Promise<void>> } = {}) {
-  const calls = { collect: 0, quit: 0, focus: 0, remember: 0, presented: [] as (QuitPrompt | undefined)[], closed: [] as string[], events: [] as [string, unknown][] };
+  const calls = { collect: 0, quit: 0, focus: 0, remember: 0, presented: [] as (QuitPrompt | undefined)[], closed: [] as string[], events: [] as [string, unknown][], idleOnly: [] as boolean[] };
   let active = 0, peak = new Map<string, number>(), running = new Map<string, number>();
   const flow = new QuitFlow({
     collect: async () => { calls.collect++; return list; },
@@ -136,7 +136,8 @@ function harness(list: QuitList, { preference = 'ask', closes = {}, ...overrides
     preference: async () => preference,
     remember: async () => { calls.remember++; },
     present: prompt => { calls.presented.push(prompt && structuredClone(prompt)); },
-    close: async item => {
+    close: async (item, idleOnly) => {
+      calls.idleOnly.push(idleOnly);
       const machine = endpointKey(item.endpoint);
       running.set(machine, (running.get(machine) ?? 0) + 1); active++;
       peak.set(machine, Math.max(peak.get(machine) ?? 0, running.get(machine)!));
@@ -237,6 +238,59 @@ test('failed closes are listed; Cancel keeps Lectern, "Quit Anyway" quits; a hun
   assert.equal(calls.quit, 0, 'Cancel after failures keeps Lectern');
   flow.request('user');
   await until(() => flow.current?.phase === 'confirm');
+  flow.answer(flow.current!.id, 'close');
+  await until(() => flow.current?.phase === 'failed');
+  flow.answer(flow.current!.id, 'quit-anyway');
+  assert.equal(calls.quit, 1);
+});
+
+test('only the idle ones: which close and which keep running is confirmed once more; back returns; they close checked as idle', async () => {
+  const mixed: QuitList = { sessions: [session('a', local), session('b', local, { activity: 'working' }), session('c', box, { activity: 'waiting' }),
+    session('d', box, { background: { shells: 1, agents: 0, monitors: 0, workflows: 0 } }), session('e', box, { backgroundUnknown: true }),
+    session('f', gpu, { unconfirmed: true }), session('g', gpu), session('h', gpu, { activity: 'unknown' })], unchecked: [] };
+  assert.deepEqual(mixed.sessions.filter(quitIdle).map(item => item.sessionId), ['a', 'g'], 'idle: replied, nothing waiting or in the background, its machine checked');
+  const { flow, calls, until } = harness(mixed);
+  flow.request('user');
+  await until(() => !!flow.current);
+  const confirm = flow.current!;
+  flow.answer(confirm.id, 'close-idle');
+  assert.equal(flow.current!.phase, 'confirm-idle');
+  assert.ok(flow.current!.id > confirm.id, 'a dialog of its own');
+  assert.deepEqual(flow.current!.sessions.filter(item => !item.keep).map(item => item.sessionId), ['a', 'g']);
+  assert.deepEqual(flow.current!.sessions.filter(item => item.keep).map(item => item.sessionId), ['b', 'c', 'd', 'e', 'f', 'h']);
+  // Back: the first dialog again, nothing closed; Cancel there keeps Lectern.
+  flow.answer(flow.current!.id, 'back');
+  assert.deepEqual([flow.current!.phase, flow.current!.sessions.some(item => item.keep)], ['confirm', false]);
+  flow.answer(flow.current!.id, 'close-idle');
+  flow.answer(flow.current!.id, 'close');
+  await until(() => calls.quit === 1);
+  assert.deepEqual([...calls.closed].sort(), ['a', 'g']);
+  assert.deepEqual(calls.idleOnly, [true, true], 'each checked as still idle when it closes');
+  const last = calls.presented.filter((prompt): prompt is QuitPrompt => prompt?.phase === 'closing').at(-1)!;
+  assert.deepEqual(last.sessions.map(item => [item.sessionId, item.close ?? 'keep']), [['a', 'closed'], ['b', 'keep'], ['c', 'keep'], ['d', 'keep'], ['e', 'keep'], ['f', 'keep'], ['g', 'closed'], ['h', 'keep']]);
+  assert.ok(calls.events.some(([name, data]) => name === 'app.quit_proceed' && (data as { why: string }).why === 'closed-idle'));
+  // None idle: the choice does nothing.
+  const busy = harness({ sessions: [session('x', local, { activity: 'working' })], unchecked: [] });
+  busy.flow.request('user');
+  await busy.until(() => !!busy.flow.current);
+  busy.flow.answer(busy.flow.current!.id, 'close-idle');
+  assert.equal(busy.flow.current!.phase, 'confirm');
+});
+
+test('an idle one that started working is not closed: listed as failed, then "Don\'t quit yet" or "Ignore them and quit"', async () => {
+  const two: QuitList = { sessions: [session('a', local), session('b', local), session('c', local, { activity: 'working' })], unchecked: [] };
+  const { flow, calls, until } = harness(two, { closes: { b: () => Promise.reject(new Error('已经不再闲置（在回复、等你确认或有后台任务），没有关闭')) } });
+  flow.request('user');
+  await until(() => !!flow.current);
+  flow.answer(flow.current!.id, 'close-idle');
+  flow.answer(flow.current!.id, 'close');
+  await until(() => flow.current?.phase === 'failed');
+  assert.deepEqual(flow.current!.sessions.map(item => [item.sessionId, item.close ?? 'keep']), [['a', 'closed'], ['b', 'failed'], ['c', 'keep']]);
+  flow.answer(flow.current!.id, 'cancel');
+  assert.deepEqual([flow.current, calls.quit], [undefined, 0], "Don't quit yet keeps Lectern");
+  flow.request('user');
+  await until(() => flow.current?.phase === 'confirm');
+  flow.answer(flow.current!.id, 'close-idle');
   flow.answer(flow.current!.id, 'close');
   await until(() => flow.current?.phase === 'failed');
   flow.answer(flow.current!.id, 'quit-anyway');

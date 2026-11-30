@@ -7,7 +7,7 @@
 // conversations are listed as unconfirmed and the machine is marked.
 import { allTranslations, t } from '../shared/i18n';
 import type { SessionInfo, SessionSnapshot, Workspace } from '../shared/types';
-import { endpointKey, type QuitActivity, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitUnchecked, type QuitWhenRunning } from '../shared/quit';
+import { endpointKey, quitIdle, type QuitActivity, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitUnchecked, type QuitWhenRunning } from '../shared/quit';
 
 /** A conversation the backend sees in a pane. */
 export type RunningInfo = Pick<SessionInfo, 'id' | 'title' | 'titleSource' | 'paneId' | 'status' | 'background'> & { panePid?: number };
@@ -112,8 +112,8 @@ export interface QuitFlowOptions {
   remember(): Promise<void>;
   /** Shows (or with undefined, hides) the dialog. */
   present(prompt: QuitPrompt | undefined): void;
-  /** Closes one listed conversation after checking it again; throws when it cannot. */
-  close(session: QuitSession): Promise<void>;
+  /** Closes one listed conversation after checking it again (`idleOnly`: that it is still idle); throws when it cannot. */
+  close(session: QuitSession, idleOnly: boolean): Promise<void>;
   /** Shuts the app down for real. */
   quit(): void;
   /** A repeated quit while the dialog is up brings it to the front. */
@@ -182,7 +182,15 @@ export class QuitFlow {
         .finally(() => this.finish('leave'));
       return;
     }
-    if (prompt.phase === 'confirm' && answer === 'close') return void this.closeAll(prompt);
+    if (prompt.phase === 'confirm' && answer === 'close') return void this.closeAll(prompt, false);
+    // Only the idle ones: which close and which keep running, confirmed once more.
+    if (prompt.phase === 'confirm' && answer === 'close-idle') {
+      if (!prompt.sessions.some(quitIdle)) return;
+      return this.show('confirm-idle', prompt.sessions.map(session => quitIdle(session) ? session : { ...session, keep: true }), prompt.unchecked);
+    }
+    if (prompt.phase === 'confirm-idle' && answer === 'back')
+      return this.show('confirm', prompt.sessions.map(({ keep: _keep, ...session }) => session), prompt.unchecked);
+    if (prompt.phase === 'confirm-idle' && answer === 'close') return void this.closeAll(prompt, true);
     if (prompt.phase === 'failed' && answer === 'quit-anyway') return this.finish('quit-anyway');
   }
 
@@ -205,9 +213,10 @@ export class QuitFlow {
     this.options.quit();
   }
 
-  private async closeAll(prompt: QuitPrompt) {
+  private async closeAll(prompt: QuitPrompt, idleOnly: boolean) {
     this.state = 'closing';
-    const sessions: QuitSession[] = prompt.sessions.map(session => ({ ...session, close: 'pending', error: undefined }));
+    // The ones kept running stay listed, without a close state.
+    const sessions: QuitSession[] = prompt.sessions.map(session => session.keep ? { ...session, close: undefined, error: undefined } : { ...session, close: 'pending', error: undefined });
     this.show('closing', sessions, prompt.unchecked);
     const update = (index: number, patch: Partial<QuitSession>) => {
       sessions[index] = { ...sessions[index], ...patch };
@@ -216,6 +225,7 @@ export class QuitFlow {
     const timeout = this.options.closeTimeoutMs ?? 30_000, perMachine = Math.max(1, this.options.perMachine ?? 2);
     const lanes = new Map<string, number[]>();
     sessions.forEach((session, index) => {
+      if (session.keep) return;
       const key = endpointKey(session.endpoint);
       lanes.set(key, [...(lanes.get(key) ?? []), index]);
     });
@@ -225,7 +235,7 @@ export class QuitFlow {
         if (this.state !== 'closing') return;
         update(index, { close: 'closing' });
         try {
-          await withDeadline(this.options.close(sessions[index]), timeout, () => t('quit.closeTimeout', { seconds: Math.round(timeout / 1000) }));
+          await withDeadline(this.options.close(sessions[index], idleOnly), timeout, () => t('quit.closeTimeout', { seconds: Math.round(timeout / 1000) }));
           update(index, { close: 'closed' });
         } catch (error) {
           update(index, { close: 'failed', error: errorText(error) });
@@ -234,8 +244,8 @@ export class QuitFlow {
     }))));
     if (this.state !== 'closing') return;
     const failed = sessions.filter(session => session.close === 'failed');
-    this.options.event?.('app.quit_closed', { closed: sessions.length - failed.length, failed: failed.length });
-    if (!failed.length) return this.finish('closed-all');
+    this.options.event?.('app.quit_closed', { closed: sessions.filter(session => session.close === 'closed').length, failed: failed.length, kept: sessions.filter(session => session.keep).length });
+    if (!failed.length) return this.finish(idleOnly ? 'closed-idle' : 'closed-all');
     this.state = 'failed';
     this.show('failed', sessions, prompt.unchecked);
   }
