@@ -36,6 +36,41 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.2.9',
+    features: [
+      ['新增旁问：发 /btw 加问题，回复进行中也能问，答案显示在输入框上方的面板里，不写进对话。',
+        'Side questions: send /btw and a question, also while Claude replies, and the answer shows in a panel over the input box without going into the conversation.'],
+      ['旁问面板可以复制答案、翻看之前的旁问、分叉给后台子代理或清空历史。',
+        'The side question panel copies the answer, browses earlier ones, forks one into a background agent and clears the history.'],
+      ['回退确认页给出 Claude Code 的全部选项并附说明，显示代码改动和警告，总结可以填补充说明。',
+        "Rewinding offers all of Claude Code's choices, each explained, with the code changes and warnings, and a summary takes optional context."],
+      ['退出时可以只关闭闲置的对话，并再确认一次具体关闭哪些、哪些继续运行。',
+        'Quitting can close only the idle conversations, after a second dialog shows which close and which keep running.'],
+      ['后台子代理运行时显示 Claude Code 给它写的进度标签（Claude Code 2.1.329 起）。',
+        'Running background subagents show the progress label Claude Code writes for them (Claude Code 2.1.329 and later).'],
+    ],
+    changes: [
+      ['停止与 Claude Code 的 Esc 一致：还没回复时提示词退回输入框，已有回复时保留并标为已中断。',
+        "Stopping works like Claude Code's Esc: before any reply the prompt goes back into the input box, and after one it stays, marked interrupted."],
+      ['Lectern 输入框里有草稿时停止，提示词保留并标为已中断，草稿不动。',
+        "Stopping with a draft in Lectern's input box keeps the prompt, marked interrupted, and leaves the draft as it is."],
+      ['macOS 上关闭窗口（左上角或 ⌘W）与 ⌘Q 一样先询问再退出，不再留在后台。',
+        'On macOS, closing the window (its button or ⌘W) asks first and quits like ⌘Q instead of leaving Lectern running in the background.'],
+      ['有对话没能关闭时，退出询问的选项改为「暂不退出」和「忽略这些对话并退出」。',
+        'When some conversations could not be closed, the quit dialog now offers "Don\'t Quit Yet" and "Ignore Them and Quit".'],
+    ],
+    fixes: [
+      ['有代码改动的回退确认页认不出来，回退菜单卡住无法继续。',
+        'A rewind confirmation with code changes was not recognized, leaving the rewind menu stuck.'],
+      ['长对话里点回退要先读完整段历史，界面会卡住好几秒。',
+        'Rewinding in a long conversation first read its whole history, freezing the window for seconds.'],
+      ['停止后有时提示词没有退回输入框，或误删了同样文字的更早提示词，之后的对话不再显示。',
+        'A stopped prompt sometimes did not come back to the input box, or an earlier prompt with the same words was removed instead, hiding the rest of the conversation.'],
+      ['重新打开 Lectern 后，回复里有些文件路径不再是可点开的链接。',
+        'After Lectern was opened again, some file paths in replies were no longer links.'],
+    ],
+  },
+  {
     version: '0.2.8',
     features: [
       ['每轮回复末尾显示这一轮的结束时间和用时，时区与订阅额度的刷新时间一致；悬停可看完整日期和用时的算法。',
