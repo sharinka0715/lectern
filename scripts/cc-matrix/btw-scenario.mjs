@@ -43,8 +43,10 @@ export function btwScenario({ startChat, poll, delay }) {
       const userPrompts = () => page.locator(`${sel.user} .message-content`).allTextContents();
       const close = async () => { if (await page.locator(panel).count()) await page.locator(`${panel} .btw-close`).click(); await page.locator(panel).waitFor({ state: 'detached', timeout: 10_000 }); };
 
-      await startChat(ctx, folders.main, 'Hello there ccm:hello');
-      await ui.waitReply('OK.', { timeout: 60_000 });
+      // Its own first exchange: another scenario of the same run answers ccm:hello its own way.
+      api.script('btw-hello', () => ({ text: 'Ready for side questions (ccm-btw-hello).' }));
+      await startChat(ctx, folders.main, 'Hello there ccm:btw-hello');
+      await ui.waitReply('ccm-btw-hello', { timeout: 60_000 });
       await ui.waitStatus('idle', 30_000).catch(() => {});
 
       await soft('btw-idle', async () => {

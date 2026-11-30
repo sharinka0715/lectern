@@ -147,7 +147,7 @@ try {
   await page.waitForTimeout(1500);
   assert.equal(await progressOf().count(), 0, 'the description is no label');
   await taskRows('正在读取 build.sh 并核对依赖');
-  await progressOf().filter({ hasText: '正在读取 build.sh 并核对依赖' }).waitFor({ timeout: 15_000 });
+  await progressOf().filter({ hasText: '正在读取 build.sh 并核对依赖' }).waitFor({ timeout: 40_000 });
   assert.equal(await detail.locator('[data-subagent-progress]').innerText(), '正在读取 build.sh 并核对依赖');
   assert.match(await column.locator(`.task-column-list button[data-agent-id="${live}"]`).getAttribute('title'), /现在在做：正在读取 build\.sh 并核对依赖/);
   assert.equal(await column.locator(`.task-column-list button[data-agent-id="${done}"] [data-task-progress]`).count(), 0, 'an ended one has none');

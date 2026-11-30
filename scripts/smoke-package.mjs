@@ -52,21 +52,13 @@ try {
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   // Do not save or connect: packaging validation must not reach a real machine.
   assert.equal(await page.evaluate(async () => (await window.desktop.listWorkspaces()).length), 0);
-  if (process.platform === 'darwin') {
-    // The menu remains available after the last window closes on macOS.
-    const closed = page.waitForEvent('close');
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-    await closed;
-    const reopened = app.waitForEvent('window');
-    await app.evaluate(({ Menu }) => {
-      Menu.getApplicationMenu().items.flatMap(item => item.submenu?.items ?? [])
-        .find(item => item.label === '设置…').click();
-    });
-    const settingsWindow = await reopened;
-    await settingsWindow.locator('dialog.desktop-preferences[open]').waitFor();
-  }
-  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, onboarding and SSH workspace form.');
+  // Closing the window quits Lectern on every platform, macOS included (with conversations running it
+  // asks first; an automated run with none quits at once): nothing stays running without a window.
+  const exited = new Promise(resolve => app.process().once('exit', resolve));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Lectern kept running after its window closed')), 20_000))]);
+  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, onboarding, SSH workspace form, and closing the window quits.');
 } finally {
-  await app?.close();
+  await app?.close().catch(() => {});
   await rm(profile, { recursive: true, force: true });
 }

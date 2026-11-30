@@ -141,7 +141,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // history to catch up with) is news: its first message fades in once, and its reply after it.
     if (!content?.classList.contains("conversation")) return;
     const sending = this.props.messages?.length && this.props.messages.every(message => message.source === "pending") ? this.props.messages : [];
-    if (!sending.length) this.fade?.settle();
+    // The cards above the input box too: the "resume" bar of a saved one can come with the first read, late on a slow machine.
+    if (!sending.length) { this.fade?.settle(); this.dockFade?.settle(); }
     this.fade?.enter(sending.filter(message => !introduced.has(message.id))
       .flatMap(message => [...content.querySelectorAll(`.message[data-message-id="${CSS.escape(message.id)}"]`)]));
     for (const message of sending) introduce(message.id);

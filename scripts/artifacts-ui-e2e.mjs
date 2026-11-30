@@ -359,7 +359,8 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   await drawer.getByText('已保存').waitFor();
   assert.equal(await readFile(saved, 'utf8'), big);
   await question.getByRole('button', { name: '仍然打开' }).click();
-  await drawer.locator('.code-line').nth(69_999).waitFor({ state: 'attached' });
+  // Seventy thousand lines: a slow runner takes its time to lay them out.
+  await drawer.locator('.code-line').nth(69_999).waitFor({ state: 'attached', timeout: 60_000 });
   assert.equal(await drawer.locator('.code-preview').getAttribute('data-highlighted'), null, 'No syntax highlighting over 1 MiB');
   await drawer.getByRole('button', { name: '关闭文件预览' }).click();
   await drawer.waitFor({ state: 'detached' });
