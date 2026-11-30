@@ -13,6 +13,7 @@ import { textOf } from './fake-api.mjs';
 import { compareVersions } from './versions.mjs';
 import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-hooks.mjs';
 import { previewQuestions } from './question-preview-input.mjs';
+import { interruptScenario } from './interrupt-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -1167,6 +1168,7 @@ export const SCENARIOS = [
       });
     },
   },
+  interruptScenario({ startChat, poll, delay, nativeStatus }),
   {
     id: 'compact',
     features: ['compact'],

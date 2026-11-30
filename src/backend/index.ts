@@ -1890,7 +1890,9 @@ END {
     };
     // Give the TUI time to repaint before the capture already carried by the
     // guarded command. A caller still polls if it cannot verify the transition.
-    const afterTurnInput = (command: string, observeAfter?: boolean) => command + (observeAfter ? '\nsleep 0.015' : '');
+    // `observeAfter` in ms (true: 15) before the frame read in the same command.
+    const afterTurnInput = (command: string, observeAfter?: boolean | number) =>
+      command + (observeAfter ? `\nsleep ${((observeAfter === true ? 15 : Math.min(Math.max(observeAfter, 1), 1000)) / 1000).toFixed(3)}` : '');
     return {
       frame: async () => turnFrame(await read(false)),
       rewindBatch: {

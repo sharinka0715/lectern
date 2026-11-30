@@ -24,7 +24,10 @@ export interface TurnControls {
 }
 
 export type TurnAction =
-  | { kind: 'stop' | 'openRewind' | 'flushQueue' }
+  | { kind: 'openRewind' | 'flushQueue' }
+  /** `keepPrompt`: Lectern's own box holds a draft. Claude Code keeps the prompt (marked
+   * interrupted) only with text in its box, so the stop types a placeholder there first. */
+  | { kind: 'stop'; keepPrompt?: boolean }
   | { kind: 'rewindTo'; uuid: string }
   | { kind: 'queue' | 'steer'; text: string }
   | { kind: 'checkpoint' | 'previous' | 'next' | 'cancelRewind' | 'restore'; signature: string; index?: number }
@@ -32,3 +35,7 @@ export type TurnAction =
   /** A slash command Claude Code runs at once even while it replies (`/goal …`): typed into the
    * empty input box and entered, never queued. */
   | { kind: 'command'; text: string };
+
+/** What a turn action reports back. A stop: whether Claude Code put the prompt back into its box
+ * (nothing answered yet) rather than keep it in the conversation, marked interrupted. */
+export interface TurnActionResult { takenBack?: boolean }

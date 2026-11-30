@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { diagnostic } from '../diagnostics';
 import type { ConversationTask, PeerMessage, ToolBlock } from '../shared/types';
 import { readTaskList } from './conversation-tasks';
 import { editPatch } from '../shared/edit-patch';
@@ -336,6 +337,10 @@ export class TranscriptStore {
   constructor(private readonly sessionId?: string, private readonly bodies = true, public showCompacted = false) {}
 
   get leafUuid() { return this.leaf; }
+  /** How many records have been read: a later record's `orderOf` is at least this. */
+  get recordCount() { return this.nodes.size; }
+  /** The read order of a record (undefined: not read). */
+  orderOf(key: string): number | undefined { return this.nodes.get(key)?.order; }
 
   archivedBefore(rows: TranscriptRow[]): TranscriptRow[] {
     if (!this.archives.size) return [];
@@ -478,6 +483,12 @@ export class TranscriptStore {
       // cannot choose a new foreground turn. The projection attaches it by ID.
       const retained = this.compactionKeys.has(key) && key !== this.boundary?.preservation?.anchor;
       const foreground = row.kind === 'user' || row.kind === 'command' || row.kind === 'assistant' || row.kind === 'compact';
+      // A new prompt is Claude Code's newest turn. A cut above it was put on the wrong prompt
+      // (an earlier one with the same words, say): drop the cut rather than hide every later turn.
+      if (!old && row.kind === 'user' && this.isDiscarded(key)) {
+        diagnostic.event('transcript.cut.dropped', { cut: this.cut, prompt: key });
+        this.cut = undefined;
+      }
       const repairsLeaf = fillsGap && this.isAncestor(key, this.leaf);
       const partialTurn = this.partialStart && (row.kind === 'result' || row.kind === 'notification') &&
         this.leaf === null && !this.cut && !this.checkpointOrders.size;

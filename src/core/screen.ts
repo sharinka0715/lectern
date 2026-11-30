@@ -101,6 +101,9 @@ const editorRule = /^\s*[─━═╌┄-]{5,}(?: \S(?:.*\S)? [─━═╌┄-]
 export const isEditorRule = (line: string) => editorRule.test(line) || namedEditorBorder.test(line);
 const tool = /^(?:Bash|PowerShell|Read|Write|Edit|MultiEdit|Glob|Grep|Task|Agent|Workflow|Monitor|TaskOutput|TaskStop|KillShell|SendMessage|WebFetch|WebSearch|TodoWrite|NotebookEdit|Skill|ToolSearch|AskUserQuestion|EnterPlanMode|ExitPlanMode|mcp__[\w-]+)\s*\(/;
 const activity = /^\s*[✶✻✽✢✳✺·*]\s+.+(?:…|\.\.\.|\(.*(?:token|esc|s|m)\b)/iu;
+// Waiting to send a failed request again ("✻ API error · Retrying in 2s · attempt 2/10"): the
+// turn still runs, and up to 2.1.321 nothing else on the screen says so.
+const retrying = /^\s*[✶✻✽✢✳✺·*]\s+API error · retrying in \d+\s*s · attempt \d+\/\d+\s*$/iu;
 // The native input box: a box-drawing rule (optionally titled with the session
 // name) directly above the ❯ prompt row. Only this pair ends an open code block.
 const composerRule = /^\s*[─━]{8,}(?: \S(?:.*\S)? [─━]+)?\s*$/u;
@@ -199,7 +202,7 @@ function classifyLines(allLines: string[]): SessionScreenClassification {
   if (trustSelector) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*❯\s*(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)\s*$/i)) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*(?:Do you (?:want to (?:proceed|allow)|trust)|Allow (?:this|Claude)|Permission required|(?:❯\s*)?1\. Yes\b)/i)) return { status: 'waiting', detail: t('core.waitingConfirmation') };
-  if (has(14, activity) || has(14, /^\s*(?:esc|Esc) to interrupt\s*$/)) return { status: 'working', detail: t('core.generating') };
+  if (has(14, activity) || has(14, retrying) || has(14, /^\s*(?:esc|Esc) to interrupt\s*$/)) return { status: 'working', detail: t('core.generating') };
 
   // Native Claude can render API failures with the same bullet as assistant
   // prose. Its exact boxed retry placeholder provides independent evidence;

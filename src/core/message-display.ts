@@ -41,8 +41,13 @@ interface Turn {
   interrupted: boolean;
   /** Claude Code recorded that the user interrupted this turn (Esc, or a refused tool). */
   stopped?: boolean;
+  /** Lectern's stop button ended it and Claude Code kept the prompt: marked before the record comes. */
+  userStopped?: boolean;
   timestamp?: string;
 }
+
+/** The prompt a stop was about (`MessageDisplay.stoppedPrompt`). */
+export interface StoppedPrompt { text: string; uuid?: string; since: number }
 
 /** The end of a reply that finished (its turn_duration) or was interrupted; nothing while it runs. */
 function timingOf(turn: Turn): { timing?: TurnTiming } {
@@ -596,6 +601,44 @@ export class MessageDisplay {
     return uuid;
   }
 
+  /** The prompt a stop is about: the newest human prompt, by its record once read. `since` is
+   * how many records were read then, so a record read later with the same words is this one. */
+  stoppedPrompt(): StoppedPrompt | undefined {
+    const turn = this.foreground;
+    if (!turn?.user) return;
+    return { text: turn.user.text, ...(!turn.optimistic && turn.userUuid && { uuid: turn.userUuid }), since: this.transcript.recordCount };
+  }
+  /**
+   * Claude Code took the stopped prompt back into its input box (nothing was answered yet): out of
+   * the chat by its record, never by its words alone (an earlier prompt can have the same ones),
+   * and its bubble if still unsaved. Called again on each read while the box holds it, since the
+   * record can be read after the stop. Returns the record's UUID once known.
+   */
+  takeBack(stop: StoppedPrompt): string | undefined {
+    const uuid = stop.uuid ?? [...this.turns].reverse().find(turn => !turn.optimistic && !!turn.userUuid && samePrompt(turn.user?.text ?? '', stop.text)
+      && (this.transcript.orderOf(turn.userUuid) ?? -1) >= stop.since)?.userUuid;
+    const pending = this.turns.slice(this.turns.length - this.pendingCount).reverse().find(turn => samePrompt(turn.user?.text ?? '', stop.text));
+    if (pending) { this.turns.splice(this.turns.indexOf(pending), 1); this.pendingCount--; }
+    let cut = false;
+    if (uuid && this.turns.some(turn => turn.userUuid === uuid)) {
+      const change = this.transcript.rewindBefore(uuid);
+      if (change) {
+        cut = true;
+        this.pages?.push([{ type: 'last-prompt', explicit: true, rewound: true, cutUuid: uuid, leafUuid: this.transcript.leafUuid }]);
+        this.applyChange(change);
+      }
+    }
+    if (pending || uuid) this.terminalStatus = 'idle';
+    if (pending || cut) diagnostic.event('display.taken_back', { uuid, pending: !!pending, text: summarize(stop.text) });
+    return uuid;
+  }
+  /** Lectern stopped the turn and Claude Code kept the prompt: marked interrupted at once. */
+  markStopped(): void {
+    const turn = this.foreground;
+    if (turn && !turn.finished) turn.userStopped = true;
+    this.markInterrupted();
+  }
+
   optimisticUser(text: string): void {
     const turn = this.newTurn(text, true);
     this.terminalStatus = 'working';
@@ -664,8 +707,11 @@ export class MessageDisplay {
       // An interrupted turn keeps only what Claude Code saved.
       const text = turn.finished || turn.stopped ? canonical : alignPreview(canonical, turn.preview);
       const tools = this.toolsInOrder(turn);
-      if (!text && !tools.length && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped)) continue;
-      const provisional = !turn.finished && !turn.stopped && (text !== canonical || (!canonical && !tools.length && !turn.peerMessages?.length && !turn.taskNotifications?.length));
+      // Stopped before any answer and kept (a message was queued behind it, say): Claude Code shows
+      // "Interrupted" under the prompt, and so does an empty reply marked interrupted.
+      const stopped = !!turn.user && (!!turn.stopped || !!turn.userStopped);
+      if (!text && !tools.length && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped) && !stopped) continue;
+      const provisional = !turn.finished && !turn.stopped && (text !== canonical || (!turn.userStopped && !canonical && !tools.length && !turn.peerMessages?.length && !turn.taskNotifications?.length));
       const cwds = this.textCwds(turn);
       messages.push({
         id: `${this.idBase}:turn:${turn.index}:assistant`,
@@ -673,7 +719,7 @@ export class MessageDisplay {
         ...(turn.taskNotifications?.length ? { taskNotifications: turn.taskNotifications } : {}),
         ...(turn.peerMessages?.length ? { peerMessages: turn.peerMessages } : {}),
         ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
-        ...(turn.stopped ? { interrupted: true } : {}),
+        ...(stopped ? { interrupted: true } : {}),
         text,
         tools,
         ...(cwds && { cwds }),

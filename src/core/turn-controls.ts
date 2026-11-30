@@ -10,6 +10,11 @@ import type { RewindMenu } from '../shared/turn-controls';
 const effortBadge = /^\s*[◐◉○◌●]\s+\S+\s*·\s*\/effort\s*$/u;
 /** The spinner row of a running turn or /compact: a glyph, a gerund with an ellipsis and optional metrics. */
 export const liveSpinner = /^[·✢✳✶✻✽✺*] +\S.*?(?:…|\.{3})(?: +\([^()]*\))?$/u;
+/** The spinner row while Claude Code waits to send a failed request again; up to 2.1.321 the footer
+ * then has no "esc to interrupt" either. */
+export const retryingSpinner = /^[·✢✳✶✻✽✺*] +API error · retrying in \d+\s*s · attempt \d+\/\d+$/iu;
+/** The upper (or lower) border of a box scrolled past part of its draft: "─── ↑ 16 more ───". */
+const scrolledRule = /^\s*[─━]{3,} [↑↓] \d+ more [─━]+\s*$/u;
 
 /** The row right above the input box whose top border is `top`. Skips blank rows, the
  * effort badge, the task list, and the tip Claude Code shows under its spinner
@@ -85,11 +90,14 @@ export function turnComposer(view: string, paintedView = view) {
   let end = lines.length - 1;
   while (end >= 0 && !lines[end]) end--;
   let bottom = end;
-  while (bottom >= 0 && !isRule(lines[bottom])) bottom--;
+  while (bottom >= 0 && !isRule(lines[bottom]) && !scrolledRule.test(lines[bottom])) bottom--;
   if (bottom < 2 || end - bottom > 5) return;
   let top = bottom - 1;
-  while (top >= 0 && !isRule(lines[top])) top--;
-  const first = lines[top + 1]?.match(/^❯(?: (.*))?$/u);
+  while (top >= 0 && !isRule(lines[top]) && !scrolledRule.test(lines[top])) top--;
+  // A draft taller than the box (2.1.326+) scrolls: "↑ N more" in the upper border, and its
+  // first row shown is no longer the ❯ one. Such a box shows only part of its text.
+  const partial = top >= 0 && scrolledRule.test(lines[top]);
+  const first = partial ? /^ {2}(.*)$/u.exec(lines[top + 1] ?? '') : lines[top + 1]?.match(/^❯(?: (.*))?$/u);
   if (top < 0 || !first || bottom <= top + 1) return;
   const continuation = lines.slice(top + 2, bottom);
   if (!continuation.every(line => !line || line.startsWith('  '))) return;
@@ -104,7 +112,8 @@ export function turnComposer(view: string, paintedView = view) {
   // Slash completions occupy the footer too, but a permission picker never owns
   // this editor. Require live evidence for every in-turn submission: the interrupt
   // hint, or (Claude Code 2.1.316 has no such hint) the spinner right above the box.
-  const running = /(?:^|[·\s])esc to interrupt(?:[·\s]|$)/i.test(footer) || liveSpinner.test(lines[rowAboveEditor(lines, top)] ?? '');
+  const spinner = lines[rowAboveEditor(lines, top)] ?? '';
+  const running = /(?:^|[·\s])esc to interrupt(?:[·\s]|$)/i.test(footer) || liveSpinner.test(spinner) || retryingSpinner.test(spinner);
   const queued: string[] = [];
   if (running) {
     // 2.1.316 marks the last queued prompt with the bare "ctrl+x ctrl+s to send now".
@@ -126,7 +135,7 @@ export function turnComposer(view: string, paintedView = view) {
   // it to the end of the capture, task rows included, for the input guard's `tail -n`; the
   // guard then compares only the rows down to the footer (composer-frame-guard.ts, taskRowsGuard).
   return { text, empty: !mismatch && (!text || !!placeholder), placeholder, suggestion: !running && placeholder === 'suggestion' ? text : undefined,
-    running, queued, top, tailLines: linesOf(view).length - top };
+    running, queued, top, tailLines: linesOf(view).length - top, ...(partial && { partial: true as const }) };
 }
 
 /** The description of the focused slash completion right beside the boxed draft `command`:
@@ -160,6 +169,21 @@ export function canInterruptTurn(viewport: string, nativeStatus?: string, editor
   // workflows run; the empty prompt is back then and there is no turn to stop.
   return (nativeStatus === 'busy' && status !== 'idle') || status === 'working' || !!editor?.running;
 }
+
+const visibleText = (text: string) => text.replace(/\s+/gu, '');
+/**
+ * Whether the input box holds `prompt`, as Claude Code puts a stopped prompt back: the same text
+ * apart from how the box wraps it. A box too short for it shows only its last rows (the
+ * cursor sits at the end): up to 2.1.321 starting with ❯ anyway, from 2.1.326 under "↑ N more".
+ */
+export function boxHolds(editor: { text: string; partial?: boolean } | undefined, prompt: string): boolean {
+  const shown = visibleText(editor?.text ?? ''), whole = visibleText(prompt);
+  if (!shown || !whole) return false;
+  if (shown === whole) return true;
+  return (!!editor?.partial || editor!.text.split('\n').length >= tallBox) && whole.endsWith(shown);
+}
+/** The fewest rows a box shows before it scrolls (Claude Code 2.1.300–2.1.332 show more). */
+const tallBox = 8;
 
 // Guard all active menu bytes, not unrelated history animations above its rule.
 // tmux capture-pane always ends with a newline, which is not a separate row.

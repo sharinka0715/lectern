@@ -205,7 +205,17 @@ export function replayEntries(input: DiagnosticEntry[], options: ReplayOptions =
       if (input) state.display.optimisticUser(input.toString('utf8'));
       state.report.trace.push({ seq: entry.seq, event: entry.event, detail: { inputCaptureId: entry.data.inputCaptureId } });
     } else if (entry.event === 'controller.interrupt') {
-      state.display.markInterrupted();
+      // Lectern's stop: the prompt taken back (the one the display shows, as the controller found it;
+      // its own `display.taken_back` carries no watch) or kept and marked. Other interrupts (a
+      // closed pane, a typed key) only stop.
+      const stopped = entry.data.reason === 'turn-stop' && typeof entry.data.takenBack === 'boolean';
+      const prompt = stopped && entry.data.takenBack === true ? state.display.stoppedPrompt() : undefined;
+      if (prompt) state.display.takeBack(prompt);
+      else if (stopped) state.display.markStopped();
+      else state.display.markInterrupted();
+    } else if (entry.event === 'display.taken_back' && typeof entry.data.uuid === 'string') {
+      // A later read: the record of a prompt already taken back.
+      state.display.takeBack({ text: '\u0000', uuid: entry.data.uuid, since: 0 });
       state.report.trace.push({ seq: entry.seq, event: entry.event, detail: { reason: entry.data.reason, key: entry.data.key } });
     } else if (entry.event === 'controller.poll.failed') {
       state.error = string((entry.data.error as Record<string, unknown> | undefined)?.message);
@@ -221,7 +231,7 @@ export function replayEntries(input: DiagnosticEntry[], options: ReplayOptions =
       const actual = summarize(JSON.stringify(messages));
       const expected = entry.data.messagesDigest;
       const computedStatus: SessionStatus = presentationOnly || entry.data.reason === 'history-prepend' ? state.report.status
-        : entry.data.reason === 'send' ? 'working' : entry.data.reason === 'key' ? state.display.status
+        : entry.data.reason === 'send' ? 'working' : entry.data.reason === 'turn-stop' ? 'idle' : entry.data.reason === 'key' ? state.display.status
         : failedPoll ? state.errorName === 'SessionMappingError' ? 'error' : 'offline'
           : state.hasMore ? 'connecting' : state.active ? observedSessionStatus(
             state.observedStatus && state.observedStatus !== 'unknown' ? state.observedStatus : state.display.status,

@@ -677,7 +677,7 @@ export interface DesktopAPI {
   unwatchSession(view?: ChatView): Promise<void>;
   answerQuestion(workspaceId: string, sessionId: string, paneId: string, panePid: number, token: string, action: import('./question-action').QuestionAction): Promise<void>;
   answerPermission(workspaceId: string, sessionId: string, paneId: string, panePid: number, token: string, action: import('./native-permission').PermissionAction): Promise<void>;
-  turnAction(workspaceId: string, sessionId: string, paneId: string, panePid: number, action: import('./turn-controls').TurnAction): Promise<void>;
+  turnAction(workspaceId: string, sessionId: string, paneId: string, panePid: number, action: import('./turn-controls').TurnAction): Promise<import('./turn-controls').TurnActionResult | void>;
   sendMessage(workspaceId: string, sessionId: string, text: string): Promise<void>;
   sendKey(workspaceId: string, sessionId: string, key: TerminalKey): Promise<void>;
   setTerminalControl(workspaceId: string, sessionId: string, enabled: boolean, token?: string): Promise<TerminalControl | undefined>;

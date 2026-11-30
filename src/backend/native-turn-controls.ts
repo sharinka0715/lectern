@@ -1,5 +1,5 @@
 import { classifySessionScreen } from '../core/screen';
-import { canInterruptTurn, turnComposer, readRewind, focusedTurnCommandDescription } from '../core/turn-controls';
+import { boxHolds, canInterruptTurn, turnComposer, readRewind, focusedTurnCommandDescription } from '../core/turn-controls';
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { parseTurnProgress } from '../core/turn-progress';
 import type { RewindMenu, TurnAction } from '../shared/turn-controls';
@@ -14,7 +14,7 @@ export interface TurnDriver {
   frame(): Promise<TurnFrame>;
   /** `close` is Esc in the rewind menu like `cancel`, but not bound to the transcript revision
    * a rewind was chosen from: Lectern closes the menu it opened after the rewind failed. */
-  keyForTurn(key: 'queue' | 'steer' | 'stop' | 'up' | 'down' | 'accept' | 'cancel' | 'close' | 'submit' | 'clear' | 'erase' | 'switchSession', footerOnly?: boolean, observeAfter?: boolean): Promise<void | TurnFrame>;
+  keyForTurn(key: 'queue' | 'steer' | 'stop' | 'up' | 'down' | 'accept' | 'cancel' | 'close' | 'submit' | 'clear' | 'erase' | 'switchSession', footerOnly?: boolean, observeAfter?: boolean | number): Promise<void | TurnFrame>;
   pasteForTurn(text: string, footerOnly: boolean, observeAfter?: boolean): Promise<void | TurnFrame>;
   rewindBatch?: {
     move(key: 'up' | 'down', count: number): Promise<RewindObservation>;
@@ -22,6 +22,8 @@ export interface TurnDriver {
   };
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** What a stop types into Claude Code's empty box so that it keeps the prompt (`keepPrompt`). */
+export const STOP_PLACEHOLDER = '.';
 const changed = () => new Error(t('native.screenChanged'));
 /** The awaited screen did not come (as opposed to a changed terminal or session). */
 class NotYetConfirmed extends Error { constructor() { super(t('native.commandUnconfirmed')); } }
@@ -112,7 +114,7 @@ export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
   return before + menu.focused;
 }
 
-export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; message?: string } | undefined> {
+export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string } | undefined> {
   const verify = (frame: TurnFrame) => {
     if (frame.paneId !== pane || frame.panePid !== pid) throw new Error(t('native.terminalChanged'));
     return frame;
@@ -131,7 +133,7 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   // under: a streaming reply redraws constantly, and under load the guard can catch a
   // half-drawn frame more than once. In the rewind menu the guard covers only the menu,
   // so its keys repeat only while the parsed menu (rows, focus, stage) is unchanged.
-  const press = (key: Parameters<TurnDriver['keyForTurn']>[0], footerOnly: boolean | undefined, still: (frame: TurnFrame) => boolean, observeAfter?: boolean) =>
+  const press = (key: Parameters<TurnDriver['keyForTurn']>[0], footerOnly: boolean | undefined, still: (frame: TurnFrame) => boolean, observeAfter?: boolean | number) =>
     sendGuarded(() => driver.keyForTurn(key, footerOnly, observeAfter), () => waitFor(still));
   const paste = (text: string, footerOnly: boolean, still: (frame: TurnFrame) => boolean, observeAfter?: boolean) =>
     sendGuarded(() => driver.pasteForTurn(text, footerOnly, observeAfter), () => waitFor(still));
@@ -286,18 +288,40 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   if (!action || typeof action !== 'object') throw changed();
   if (action.kind === 'stop') {
     if (!canInterruptTurn(initial.viewport, initial.nativeStatus, editor)) throw changed();
-    await press('stop', true, frame => canInterruptTurn(frame.viewport, frame.nativeStatus, turnComposer(frame.viewport)));
-    // 只有原先为空的输入框才可能包含原生中断刚刚恢复的提示词。
-    if (editor?.empty && !editor.queued.length) {
-      for (const ms of [40, 90, 160, 300]) {
-        await delay(ms);
-        const frame = await inspect(), current = turnComposer(frame.viewport);
-        if (current && available(frame) && !canInterruptTurn(frame.viewport, frame.nativeStatus, current)) {
-          return { restoredDraft: current.empty ? undefined : current.text };
-        }
-      }
+    const interruptible = (frame: TurnFrame) => canInterruptTurn(frame.viewport, frame.nativeStatus, turnComposer(frame.viewport));
+    // Claude Code takes the prompt back (nothing answered yet) only with its box empty and nothing queued.
+    const mayTakeBack = !!editor?.empty && !editor.queued.length;
+    // Lectern's box holds a draft: as with one in Claude Code's box, the prompt stays (interrupted).
+    const placeholder = action.keepPrompt === true && mayTakeBack;
+    const holdsPlaceholder = (frame: TurnFrame) => turnComposer(frame.viewport)?.text === STOP_PLACEHOLDER;
+    if (placeholder) {
+      await paste(STOP_PLACEHOLDER, true, frame => turnComposer(frame.viewport)?.empty === true && running(frame));
+      await waitFor(frame => holdsPlaceholder(frame) && interruptible(frame));
     }
-    return;
+    // Claude Code repaints some 0.1 s after Esc: read the screen in the same command, a little later.
+    const observed = await press('stop', true, placeholder ? frame => holdsPlaceholder(frame) && interruptible(frame) : interruptible, 120);
+    // Stopped: the spinner is gone. Claude Code can stay busy (background subagents), so its status does not count.
+    const stopped = (frame: TurnFrame) => { const current = turnComposer(frame.viewport);
+      return !!current && !current.running && frame.nativeStatus !== 'waiting' && classifySessionScreen(frame.viewport).status !== 'working'; };
+    let frame = observed && stopped(verify(observed)) ? observed : undefined;
+    for (const ms of [60, 120, 250, 400]) {
+      if (frame) break;
+      await delay(ms);
+      const next = await inspect();
+      if (stopped(next)) frame = next;
+    }
+    if (placeholder) {
+      if (frame && holdsPlaceholder(frame)) {
+        try {
+          await press('erase', true, next => holdsPlaceholder(next) && stopped(next));
+          await waitFor(next => turnComposer(next.viewport)?.empty === true);
+        } catch { throw new Error(t('native.stopPlaceholderLeft', { text: STOP_PLACEHOLDER })); }
+      }
+      return;
+    }
+    // The box as the stop left it: the prompt taken back, or empty (the controller tells them apart).
+    const current = frame && mayTakeBack ? turnComposer(frame.viewport) : undefined;
+    return current && !current.empty ? { restoredDraft: current.text, ...(current.partial && { partial: true }) } : undefined;
   }
   // "Send now" cannot interrupt /compact: Claude Code holds the message until the
   // summary is written. Only a plain queue is honest while it compacts.
@@ -328,21 +352,25 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
     const text = action.text;
     if (!validText(text)) throw new Error(t('native.enterValidMessage'));
     if (!restored && /^[!/]/.test(text.trimStart())) throw new Error(t('native.plainMessagesOnly'));
-    if (restored ? !available(initial) || !editor || editor.empty || !sameDraft(editor.text, action.original)
+    // A put-back prompt is sent from an idle box; Claude Code may stay busy meanwhile with
+    // background subagents, so its status alone is not enough to refuse.
+    const idleBox = (frame: TurnFrame) => { const current = turnComposer(frame.viewport);
+      return !!current && !current.running && frame.nativeStatus !== 'waiting' && classifySessionScreen(frame.viewport).status !== 'waiting' && !readRewind(frame.viewport); };
+    const holds = (frame: TurnFrame, value: string) => boxHolds(turnComposer(frame.viewport), value);
+    if (restored ? !idleBox(initial) || !editor || editor.empty || !boxHolds(editor, action.original)
       : !running(initial) || !editor?.empty) throw changed();
     const original = restored ? action.original : '';
-    if (restored && !sameDraft(editor!.text,text)) {
-      await press('clear', true, f => { const current = turnComposer(f.viewport); return available(f) && !!current && !current.empty && sameDraft(current.text, original); });
-      await waitFor(f => available(f) && turnComposer(f.viewport)?.empty === true);
+    // Sent as Claude Code put it back: Enter alone (a tall box shows only part of it anyway).
+    const unchanged = restored && text === original;
+    if (restored && !unchanged) {
+      await press('clear', true, frame => idleBox(frame) && holds(frame, original));
+      await waitFor(frame => idleBox(frame) && turnComposer(frame.viewport)?.empty === true);
     }
-    if (!restored || !sameDraft(editor!.text,text)) {
-      await paste(text, true, f => turnComposer(f.viewport)?.empty === true && (restored ? available(f) : running(f)));
-      await waitFor(frame => {
-        const actual = turnComposer(frame.viewport);
-        return !!actual && !actual.empty && sameDraft(actual.text,text) && (restored ? available(frame) : running(frame));
-      });
+    if (!unchanged) {
+      await paste(text, true, frame => turnComposer(frame.viewport)?.empty === true && (restored ? idleBox(frame) : running(frame)));
+      await waitFor(frame => holds(frame, text) && (restored ? idleBox(frame) : running(frame)));
     }
-    const submitted = (frame: TurnFrame) => { const actual = turnComposer(frame.viewport); return !!actual && !actual.empty && sameDraft(actual.text, text) && (restored ? available(frame) : running(frame)); };
+    const submitted = (frame: TurnFrame) => holds(frame, text) && (restored ? idleBox(frame) : running(frame));
     await press(restored ? 'submit' : action.kind === 'queue' ? 'queue' : 'steer', true, submitted);
     return;
   }

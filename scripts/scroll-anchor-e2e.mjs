@@ -228,7 +228,8 @@ try {
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await page.locator('.message-assistant[data-source="preview"]').getByText(streamed, { exact: true }).waitFor();
   const stop = page.locator(".interrupt-button");
-  assert.equal(await stop.isDisabled(), true, "send is still awaiting a receipt");
+  // The prompt is still being typed in (stop can be clicked meanwhile: it goes once the turn shows).
+  assert.equal(await stop.getAttribute("data-pending-send"), "", "send is still awaiting a receipt");
   await page.locator(".conversation-scroll").hover({ position: { x: 30, y: 80 } });
   await page.mouse.wheel(0, -500);
   const backToLatest = page.getByRole("button", { name: "滚动到最新消息", exact: true });
@@ -236,7 +237,7 @@ try {
   const beforeReceipt = await gap();
   assert.ok(beforeReceipt >= 490, `the wheel scrolled up (${beforeReceipt}px)`);
   await app.evaluate(() => globalThis.releaseScrollAnchorSend());
-  await page.waitForFunction(() => !!document.querySelector(".interrupt-button:enabled"));
+  await page.waitForFunction(() => !!document.querySelector(".interrupt-button:enabled:not([data-pending-send])"));
   const afterReceipt = await gap();
   report.sendReceipt = { before: beforeReceipt, after: afterReceipt };
   assert.ok(Math.abs(afterReceipt - beforeReceipt) <= 2, `send receipt preserves the scroll position (${beforeReceipt} → ${afterReceipt}px)`);

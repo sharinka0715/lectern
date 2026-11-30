@@ -66,6 +66,7 @@ export const native = {
   answerInvalid: ['答案限 4096 个字符，不可包含控制字符、换行或首尾空白。', 'Answers are limited to 4,096 characters, without control characters, line breaks or surrounding spaces.'],
   answerMatchesHint: ['此答案与原生输入提示相同，无法核实。请在原生终端输入。', 'This answer equals the native input hint and cannot be verified. Type it in the terminal.'],
   screenChanged: ['Claude 原生画面已变化。请查看当前对话后重试。', "Claude's native screen changed. Check the conversation and try again."],
+  stopPlaceholderLeft: ['已停止，但终端输入框里留下了占位符「{text}」，请在终端里删掉。', 'Stopped, but the placeholder "{text}" is left in the terminal\'s input box; delete it there.'],
   rewindMismatch: ['原生回退记录与当前分支无法精确对齐，未确认回退。请检查原生终端。', 'The native rewind list does not line up with the current branch; the rewind was not confirmed. Check the terminal.'],
   rewindRecordChanged: ['选择回退之后会话记录又有变化（例如 Claude Code 刚写入改名的记录），没有回退。请稍后再试。', 'The conversation record changed after the rewind was chosen (Claude Code had just recorded a rename, say), so nothing was rewound. Try again in a moment.'],
   rewindMenuClosed: ['{detail} Lectern 打开的原生回退菜单已关闭，没有回退。', '{detail} The rewind menu Lectern opened has been closed; nothing was rewound.'],

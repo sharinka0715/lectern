@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { TurnAction } from '../shared/turn-controls';
 import { checkpointPosition, RewindRecordChanged, type RewindTarget } from '../backend/native-turn-controls';
-import { canInterruptTurn, readRewind, turnComposer } from '../core/turn-controls';
+import { boxHolds, canInterruptTurn, readRewind, turnComposer } from '../core/turn-controls';
 import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage } from '../backend';
 import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
 import { observeGoal, type GoalInputs } from './goal-observation';
@@ -14,7 +14,7 @@ import { repairSlices } from '../backend/transcript-pages';
 import { observedSessionStatus } from '../core/observed-status';
 import { backgroundCounts, backgroundSummary } from '../core/background-work';
 import { runStart } from '../shared/activity';
-import { MessageDisplay } from '../core/message-display';
+import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
@@ -94,7 +94,11 @@ interface TurnMemory {
   pane: string; pid: number;
   pickerOpen?: boolean; checkpointUuid?: string;
   restoredDraft?: string; restoredUuid?: string;
+  /** The prompt Lectern's stop was about, and when: Claude Code may put it back into its box. */
+  stopped?: StoppedPrompt & { at: number };
 }
+/** How long after a stop a prompt showing up in Claude Code's box counts as put back by it. */
+const STOP_TAKE_BACK_MS = 15_000;
 
 /** Where Claude Code works now, when that is not where the conversation started (the folder). */
 export function workingDirectory(current: string | undefined, folder: readonly string[] | undefined): SessionSnapshot['workingDirectory'] {
@@ -663,6 +667,15 @@ export class Controller extends EventEmitter {
     if (getDiagnosticsInfo().enabled) this.recordSnapshot(watch, reason, inactiveFilter);
     this.emit('snapshot', watch.snapshot);
   }
+  /** A stop's outcome at once, not at the next read: the reply stops, and its prompt is either out
+   * of the chat and back in the box (`restoredDraft`) or marked interrupted. */
+  private publishStop(watch: Watch, restoredDraft?: string): void {
+    if (this.watch !== watch) return;
+    const controls = watch.snapshot.turnControls;
+    watch.snapshot = { ...watch.snapshot, messages: presentedMessages(watch), status: 'idle', notice: watch.display.notice, turnProgress: undefined,
+      ...(controls && { turnControls: { ...controls, running: false, canStop: false, restoredDraft, draftOccupied: false } }) };
+    this.publish(watch, 'turn-stop');
+  }
   private readonly messageSummaries = new WeakMap<ChatMessage, { text: ReturnType<typeof summarize>; tools: ReturnType<typeof summarize> }>();
   private recordSnapshot(watch: Watch, reason: string, inactiveFilter: boolean): void {
     const serialized = JSON.stringify(watch.snapshot.messages);
@@ -895,9 +908,20 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.interrupt', { reason: 'pane-inactive' });
       }
       watch.failures = 0;
-      const restoredDraft = memory?.restoredDraft && editor?.text === memory.restoredDraft ? memory.restoredDraft : undefined;
-      if (restoredDraft && !result.hasMore) watch.display.confirmNativeRewind(restoredDraft,memory?.restoredUuid);
-      if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty) this.turnMemory.delete(turnKey);
+      const stopped = memory?.stopped;
+      // Claude Code put the stopped prompt back after the stop had looked (a slow repaint): take it now.
+      if (memory && stopped && !memory.restoredDraft && !this.turnBusy && editor && !editor.running && !editor.empty
+          && Date.now() - stopped.at < STOP_TAKE_BACK_MS && boxHolds(editor, stopped.text)) memory.restoredDraft = stopped.text;
+      // A stopped prompt is matched apart from how the box wraps it; a rewind's draft, as typed.
+      const restoredDraft = memory?.restoredDraft && editor && !editor.running
+        && (stopped ? boxHolds(editor, memory.restoredDraft) : editor.text === memory.restoredDraft) ? memory.restoredDraft : undefined;
+      if (restoredDraft && !result.hasMore) {
+        if (stopped) stopped.uuid = watch.display.takeBack(stopped) ?? stopped.uuid;
+        else watch.display.confirmNativeRewind(restoredDraft,memory?.restoredUuid);
+      }
+      // A stop that kept the prompt still waits a moment for Claude Code to put one back.
+      const awaitingTakeBack = !!stopped && !memory?.restoredDraft && Date.now() - stopped.at < 5000;
+      if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty && !awaitingTakeBack) this.turnMemory.delete(turnKey);
       watch.inactiveHistory = inactiveFilter = !result.active && !result.hasMore;
       watch.nativeTasks = result.active && !result.hasMore ? result.nativeTasks : undefined;
       const messages = presentedMessages(watch);
@@ -1041,7 +1065,8 @@ export class Controller extends EventEmitter {
         permission, permissionBusy: !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: watch.permission?.unconfirmed,
         turnControls: result.active && !result.directoryTrust && !question ? {
           running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && !!editor?.running && editor.empty,
-          canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !rewind &&
+          // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
+          canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !rewind && !restoredDraft &&
             settingRevisionAtRead === this.settingRevision && canInterruptTurn(result.viewport ?? '', result.nativeStatus, editor),
           queued: result.hasMore ? [] : watch.display.nativeQueue(editor?.queued ?? []),
           rewind: result.hasMore ? undefined : rewind, restoredDraft: result.hasMore ? undefined : restoredDraft,
@@ -1249,6 +1274,8 @@ export class Controller extends EventEmitter {
     if (action.kind === 'sendRestored' && (!watch.snapshot.turnControls?.restoredDraft || watch.snapshot.turnControls.restoredDraft !== action.original)) throw new Error(t('controller.nativeDraftChanged'));
     this.sending = this.turnBusy = true;
     this.settingRevision++;
+    // The prompt a stop is about, as Lectern knows it before the key.
+    const stopping = action.kind === 'stop' ? watch.display.stoppedPrompt() : undefined;
     try {
       let selectedUuid: string | undefined, target: RewindTarget | undefined, result: Awaited<ReturnType<Backend['turnAction']>>;
       for (let attempt = 1; ; attempt++) {
@@ -1294,8 +1321,19 @@ export class Controller extends EventEmitter {
       if (action.kind === 'checkpoint' || action.kind === 'rewindTo') memory.checkpointUuid = selectedUuid;
       if (action.kind === 'stop') {
         watch.compactSamples.interrupt();
-        watch.display.markInterrupted();
-        diagnostic.event('controller.interrupt', { watchId: watch.id, sessionId, reason: 'turn-stop', key: 'Escape' });
+        // Nothing answered yet: Claude Code put the prompt back into its box and out of the conversation.
+        const back = !!stopping && result?.restoredDraft !== undefined && boxHolds({ text: result.restoredDraft, partial: result.partial }, stopping.text);
+        if (back) {
+          const uuid = watch.display.takeBack(stopping!);
+          this.turnMemory.set(turnKey, { pane, pid, restoredDraft: stopping!.text, stopped: { ...stopping!, uuid: uuid ?? stopping!.uuid, at: Date.now() } });
+        } else {
+          watch.display.markStopped();
+          // Kept, or not put back yet: a slow repaint can still put it back (not with a placeholder typed).
+          if (stopping && !action.keepPrompt) this.turnMemory.set(turnKey, { pane, pid, stopped: { ...stopping, at: Date.now() } });
+        }
+        diagnostic.event('controller.interrupt', { watchId: watch.id, sessionId, reason: 'turn-stop', key: 'Escape', takenBack: back, keepPrompt: action.keepPrompt === true });
+        this.publishStop(watch, back ? stopping!.text : undefined);
+        return { takenBack: back };
       }
       if (action.kind === 'restore' && (!result?.restoredDraft || !target || result.restoredDraft.replace(/\s+/gu,' ').trim() !== target.prompts[target.index].replace(/\s+/gu,' ').trim()))
         throw new Error(t('controller.restoreDraftUnchecked'));

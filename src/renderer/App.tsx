@@ -108,6 +108,7 @@ import {
 } from "./diagnostics";
 import { t } from '../shared/i18n';
 import { rich } from './i18n';
+import { planStop, stopShown, type StopIntent } from './stop-intent';
 
 // Message keys, translated when shown.
 const statusLabels = {
@@ -428,6 +429,11 @@ function ChatPane({ view, resumes, setResume }: {
         scanError: workspaceStates[workspaceId]?.error,
       })
     : undefined;
+  const [stopIntent, setStopIntent] = useState<StopIntent>();
+  const stopIntentRef = useRef<StopIntent | undefined>(undefined);
+  stopIntentRef.current = stopIntent;
+  /** A prompt being typed into Claude Code by `send` (not a turn action): stop can be clicked meanwhile. */
+  const [sendingPrompt, setSendingPrompt] = useState(false);
   const controls = snapshot?.turnControls;
   const inTurn = !!controls?.running;
   /** /compact is running: a draft can only be queued until the summary is written. */
@@ -435,7 +441,7 @@ function ChatPane({ view, resumes, setResume }: {
   /** A draft typed during a reply: it can be queued or steer the reply (icon buttons by the stop button). */
   /** `/goal …` runs at once even during a reply (Claude Code never queues it): no queue or steer buttons. */
   const goalDraft = !!goalCommand(draft);
-  const turnDraft = !question && inTurn && !!draft.trim() && !goalDraft;
+  const turnDraft = !question && inTurn && !!draft.trim() && !goalDraft && !stopIntent;
   /** The goal pill's details are open (a bare `/goal` opens them). */
   const [goalOpen, setGoalOpen] = useState(false);
   useEffect(() => setGoalOpen(false), [workspaceId, sessionId, snapshot?.goal?.condition, snapshot?.goal?.setAt]);
@@ -450,6 +456,7 @@ function ChatPane({ view, resumes, setResume }: {
   // A new chat has no transcript yet: its message bubble shows on its own.
   const displayedMessages = useMemo(() => withOutgoing(snapshot?.messages ?? (outgoing?.scope === outgoingScope ? [] : undefined), outgoingScope, outgoing),
     [snapshot?.messages, outgoingScope, outgoing]);
+  const shownMessages = useMemo(() => stopShown(displayedMessages, stopIntent, outgoingScope), [displayedMessages, stopIntent, outgoingScope]);
   useEffect(() => {
     if (outgoing && outgoing.scope === outgoingScope && outgoingDelivered(snapshot?.messages, outgoing)) setOutgoing(undefined);
   }, [snapshot?.messages, outgoingScope, outgoing]);
@@ -1201,6 +1208,7 @@ function ChatPane({ view, resumes, setResume }: {
     const pending = !turnInput && showsOutgoing(sent)
       ? startOutgoing(`${workspace.id}:${sessionId}`, sent, snapshot?.messages, `outgoing:${Date.now()}`) : undefined;
     if (pending) setOutgoing(pending);
+    if (!turnInput) setSendingPrompt(true);
     setDraft(current => (current === text ? "" : current));
     // A late send receipt can arrive after the reader has scrolled up.
     transcript.current?.scrollToLatest();
@@ -1220,11 +1228,14 @@ function ChatPane({ view, resumes, setResume }: {
       if (pending) setTimeout(() => setOutgoing(current => (current === pending ? undefined : current)), 8000);
     } catch (e) {
       if (pending) setOutgoing(current => (current === pending ? undefined : current));
+      // Nothing was sent, so nothing to stop: the text is back in the box either way.
+      if (stopIntentRef.current?.afterSend) setStopIntent(undefined);
       // Nothing was sent: give the text back unless the user typed something new.
       if (stillSelected()) { setDraft(current => (current ? current : text)); setError(errorText(e)); }
       else reportActionError(e, '操作原会话时出错');
     } finally {
       setSending(false);
+      setSendingPrompt(false);
     }
   }
   useEffect(() => {
@@ -1252,6 +1263,49 @@ function ChatPane({ view, resumes, setResume }: {
       if (selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId) setError(errorText(e));
     } finally { setSending(false); }
   }
+
+  /** The stop button: shown at once (`StopIntent`), sent now or, while the prompt is still being
+   * typed in, once its turn can be stopped. */
+  function requestStop() {
+    if (!workspace || !sessionId || stopIntentRef.current || question || questionBusy) return;
+    const intent = planStop(displayedMessages, outgoingScope, { draft, queued: controls?.queued.length ?? 0, sending: sendingPrompt });
+    setStopIntent(intent);
+    if (intent.takeBack && intent.text) setDraft(current => current || intent.text!);
+    if (!intent.afterSend) void runStop(intent);
+  }
+  /** Undo what the stop showed: Claude Code kept the prompt, or nothing was stopped. */
+  function undoStop(intent: StopIntent) {
+    if (intent.takeBack && intent.text) setDraft(current => (current === intent.text ? '' : current));
+    setStopIntent(current => (current === intent ? undefined : current));
+  }
+  async function runStop(intent: StopIntent) {
+    if (!workspace || !sessionId || !paneId || !snapshot?.panePid) { undoStop(intent); return; }
+    const scope = { workspaceId: workspace.id, sessionId };
+    setSending(true);
+    setError("");
+    try {
+      const result = await window.desktop.turnAction(scope.workspaceId, scope.sessionId, paneId, snapshot.panePid, { kind: 'stop', ...(intent.keepPrompt && { keepPrompt: true }) });
+      if (intent.takeBack && !result?.takenBack) undoStop(intent);
+      else setStopIntent(current => (current === intent ? undefined : current));
+    } catch (e) {
+      undoStop(intent);
+      if (selected.current.workspaceId === scope.workspaceId && selected.current.sessionId === scope.sessionId) setError(errorText(e));
+    } finally { setSending(false); }
+  }
+  // Clicked while the prompt was typed in: stop once its turn shows, or give up after a while.
+  useEffect(() => {
+    if (!stopIntent?.afterSend || sendingPrompt) return;
+    if (controls?.canStop && paneId && snapshot?.panePid && !sending) {
+      const intent = { ...stopIntent, afterSend: false };
+      setStopIntent(intent);
+      void runStop(intent);
+      return;
+    }
+    const timer = window.setTimeout(() => undoStop(stopIntent), 8000);
+    return () => window.clearTimeout(timer);
+  }, [stopIntent, sendingPrompt, sending, controls?.canStop, paneId, snapshot?.panePid]);
+  // Another chat: a stop shown for this one does not follow.
+  useEffect(() => { if (stopIntentRef.current && stopIntentRef.current.scope !== outgoingScope) setStopIntent(undefined); }, [outgoingScope]);
 
   async function actOnTurn(action: TurnAction) {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || sending || question || questionBusy) return;
@@ -1737,7 +1791,7 @@ function ChatPane({ view, resumes, setResume }: {
         <TurnClockProvider zone={prefs.quotaTimeZone}>
         <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} workspace={workspace} sessionId={snapshot?.sessionId}
           replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
-          tasks={snapshot?.tasks} messages={displayedMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
+          tasks={snapshot?.tasks} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
           onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
           onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
           overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
@@ -1988,12 +2042,15 @@ function ChatPane({ view, resumes, setResume }: {
                     {...tip(t('app.steer'), t('app.steerTip'))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("steer")}><Navigation size={15} /></button>}
                 </>}
-                {(activeStatus === "working" || controls?.canStop) ? (
+                {/* A prompt a stop put back is sent from here, even while Claude Code stays busy with background work. */}
+                {((activeStatus === "working" && !restoredDraft) || controls?.canStop || sendingPrompt || stopIntent) ? (
                   <button
                     type="button"
                     className="interrupt-button"
-                    onClick={() => void actOnTurn({kind:"stop"})}
-                    disabled={!controls?.canStop || !paneId || !snapshot?.panePid || terminalLocked || sending || busy || settingUIBusy}
+                    onClick={requestStop}
+                    data-stopping={stopIntent ? '' : undefined}
+                    data-pending-send={sendingPrompt ? '' : undefined}
+                    disabled={!!stopIntent || !(controls?.canStop || sendingPrompt) || !paneId || !snapshot?.panePid || terminalLocked || (sending && !sendingPrompt) || busy || settingUIBusy}
                     {...tip(t('app.stop'), t('app.stopTip'))}
                     aria-label={t('app.stop')}
                   >
