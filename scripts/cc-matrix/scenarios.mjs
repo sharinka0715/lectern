@@ -17,6 +17,7 @@ import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
 import { rewindScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
+import { fileLinksScenario } from './file-links-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -208,6 +209,14 @@ export async function prepareFolders(sandbox, phase = 'main') {
     return { onboard: { id: 'ccm-onboard', name: 'ccm-onboard', cwd: sandbox.work } };
   }
   if (phase === 'server') return { server: { id: 'ccm-server', name: 'ccm-server', cwd: sandbox.work } };
+  // Its own app: the file-links scenario quits Lectern and opens it again. Files written without questions.
+  if (phase === 'links') {
+    await mkdir(path.join(sandbox.work, '.claude'), { recursive: true });
+    await writeFile(path.join(sandbox.work, '.claude', 'settings.json'), JSON.stringify({ permissions: { allow: ['Bash', 'Read', 'Write', 'Edit'] } }));
+    const settingsFile = path.join(sandbox.config, 'settings.json'), settings = JSON.parse(await readFile(settingsFile, 'utf8'));
+    await writeFile(settingsFile, JSON.stringify({ ...settings, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } }, null, 2));
+    return { main: { id: 'ccm-links', name: 'ccm-links', cwd: sandbox.work } };
+  }
   if (phase === 'composer') {
     sandbox.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = '1';
     return { main: { id: 'ccm-composer', name: 'ccm-composer', cwd: sandbox.work } };
@@ -1193,6 +1202,7 @@ export const SCENARIOS = [
   interruptScenario({ startChat, poll, delay, nativeStatus }),
   rewindScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),
+  fileLinksScenario({ startChat, delay }),
   {
     id: 'compact',
     features: ['compact'],

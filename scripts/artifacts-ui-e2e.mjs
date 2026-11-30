@@ -365,6 +365,39 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   await drawer.waitFor({ state: 'detached' });
 }
 
+/** A transcript opened while the machine does not answer yet (Lectern just started: everything is
+ * checked at once): its paths are checked again and become links once answered, not left plain. */
+async function verifyRetriedLinks(app, page, workspace, project) {
+  const file = 'retried-example.md', marker = '重试链接示例', sessionId = randomUUID();
+  const timestamp = new Date().toISOString(), prompt = randomUUID(), answer = randomUUID();
+  const records = [
+    { type: 'user', uuid: prompt, parentUuid: null, sessionId, cwd: workspace.cwd, timestamp, message: { role: 'user', content: '离线测试提问' } },
+    { type: 'assistant', uuid: answer, parentUuid: prompt, sessionId, cwd: workspace.cwd, timestamp,
+      message: { id: answer, role: 'assistant', content: [{ type: 'text', text: marker + '：`' + file + '`' }], stop_reason: 'end_turn' } },
+  ];
+  await writeFile(path.join(project, sessionId + '.jsonl'), records.map(record => JSON.stringify(record)).join('\n') + '\n');
+  const row = page.locator(`.session-row[data-session-id="${sessionId}"]`);
+  await refreshFolderUntil(page, workspace.id, row);
+  await app.evaluate(({ ipcMain }, file) => {
+    globalThis.retriedCalls = [];
+    ipcMain.removeHandler('lectern:resolveArtifactReferences');
+    ipcMain.handle('lectern:resolveArtifactReferences', async (_event, _id, references) => {
+      const asked = references.some(ref => (typeof ref === 'string' ? ref : ref.path) === file);
+      if (asked) globalThis.retriedCalls.push(Date.now());
+      if (asked && globalThis.retriedCalls.length <= 2) throw new Error('SSH command timed out; no input is retried automatically');
+      return references.map(ref => (typeof ref === 'string' ? ref : ref.path) === file ? { path: file } : null);
+    });
+  }, file);
+  await row.click();
+  const message = page.locator('.message-assistant:not([data-leaving])').filter({ hasText: marker });
+  await message.waitFor();
+  assert.equal(await message.locator(`[data-file-path="${file}"]`).count(), 0, 'no link while unanswered');
+  await message.locator(`[data-file-path="${file}"]`).waitFor({ timeout: 20_000 });
+  const calls = await app.evaluate(() => globalThis.retriedCalls);
+  assert.equal(calls.length, 3, 'asked again twice, then answered');
+  assert.ok(calls[1] - calls[0] >= 1500 && calls[2] - calls[1] >= 4000, `further apart each time: ${calls.map(at => at - calls[0])}`);
+}
+
 async function verifyCachedLinks(app, page, workspace, project) {
   const file = 'cached-example.md', marker = '缓存链接示例';
   const [first, second] = [randomUUID(), randomUUID()];
@@ -743,6 +776,7 @@ try {
   assert.equal(await drawer.count(), 0);
   await verifyToolGroups(page, row, appendRows);
   await verifyCachedLinks(app, page, workspace, path.dirname(session.path));
+  await verifyRetriedLinks(app, page, workspace, path.dirname(session.path));
   assert.deepEqual(remoteRequests, [], 'Transcript and Markdown links never fetch external resources');
   assert.deepEqual(browserErrors, []);
   console.log('PASS: offline Electron replies resolved from their records\' working directories, cached file links, mixed tool and peer groups, delivery order, recorded line counts, collapsed Edit diffs, delayed results, persisted reply detail and reset, Markdown navigation, directory pagination, GIF, PDF pixels, embedded attachment and binary save.');

@@ -139,6 +139,38 @@ test('unavailable hosts and incomplete searches leave stale links in place', asy
   stop?.();
 });
 
+test('a link whose first check got no answer is checked again while it shows, further apart, a few times; never once gone', async () => {
+  // Lectern just opened: the whole transcript is checked at once while the machine is still busy or connecting.
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  let calls = 0;
+  const reports: unknown[] = [];
+  const answers: (() => ArtifactReferenceResult[])[] = [() => { throw new Error('SSH command timed out'); }, () => [undefined], () => [hit('docs/plan.md')]];
+  const lookup = lookupFor(new ArtifactReferenceCache(async () => { calls++; return answers.shift()!(); }, Date.now, 2048, [20, 40, 60], report => reports.push(report)));
+  const updates: ArtifactResolution[] = [];
+  const stop = lookup.watch('plan.md', undefined, match => updates.push(match));
+  await tick();
+  assert.deepEqual([calls, updates], [1, [null]], 'no link while unanswered');
+  await wait(35);
+  assert.equal(calls, 2, 'asked again (the search was cut short this time)');
+  await wait(60);
+  assert.deepEqual([calls, updates], [3, [null, hit('docs/plan.md')]], 'the link appears once it is answered');
+  assert.deepEqual(reports, [{ workspaceId: 'fixture', references: 1, unanswered: 1, error: 'SSH command timed out', retry: 0 },
+    { workspaceId: 'fixture', references: 1, unanswered: 1, retry: 1 }]);
+  stop?.();
+  // Unanswered every time: three more tries, then it stops; nothing more once the link is gone.
+  let more = 0;
+  const silent = lookupFor(new ArtifactReferenceCache(async () => { more++; return [undefined]; }, Date.now, 2048, [10, 10, 10]));
+  const off = silent.watch('notes.md', undefined, () => {});
+  await wait(120);
+  assert.equal(more, 4);
+  off?.();
+  let gone = 0;
+  const unmounted = lookupFor(new ArtifactReferenceCache(async () => { gone++; return [undefined]; }, Date.now, 2048, [10, 10]));
+  unmounted.watch('a.md', undefined, () => {})?.();
+  await wait(60);
+  assert.equal(gone, 1, 'not asked again once no link shows it');
+});
+
 test('least recently used answers are evicted across workspaces', async () => {
   const other = { ...workspace, id: 'other-fixture', host: 'other-host' };
   const cache = new ArtifactReferenceCache(async (id, refs) => refs.map(ref => hit(id + '/' + ref)), () => 0, 2);
