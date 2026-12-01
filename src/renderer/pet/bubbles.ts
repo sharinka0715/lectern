@@ -1,14 +1,10 @@
-import { t } from '../../shared/i18n';
 import { petTargetKey, type PetEvent, type PetPreferences, type PetSessionItem } from '../../shared/pet';
 
 const maxReminders = 20;
 const priority = { waiting: 0, error: 1, done: 2 };
 const preferences = { waiting: 'notifyWaiting', error: 'notifyError', done: 'notifyDone' } as const;
-const bubbleLabels = {
-  waiting: ['pet.bubbleWaiting', 'pet.privateWaiting'],
-  error: ['pet.bubbleError', 'pet.privateError'],
-  done: ['pet.bubbleDone', 'pet.privateDone'],
-} as const;
+/** A reminder's status, shown after the conversation's name like a panel capsule's. */
+export const reminderStatus = { waiting: 'pet.waiting', error: 'pet.error', done: 'pet.replied' } as const;
 
 export interface BubbleState {
   pending: readonly PetEvent[];
@@ -48,7 +44,3 @@ export function visibleBubbles(state: BubbleState, policy: BubblePolicy, panelOp
   return [...state.pending].sort((a, b) => priority[a.kind] - priority[b.kind]);
 }
 
-export function bubbleText(event: PetEvent, showTitles: boolean) {
-  const [named, hidden] = bubbleLabels[event.kind];
-  return showTitles ? t(named, { title: event.title }) : t(hidden);
-}

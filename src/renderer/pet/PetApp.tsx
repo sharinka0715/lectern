@@ -6,7 +6,7 @@ import {
   type PetEvent, type PetLayout, type PetScreenPoint, type PetSessionItem, type PetTarget, type PetWindowAPI, type PetWindowState,
 } from '../../shared/pet';
 import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationReduced, animationWave, createAnimation } from './animation';
-import { bubbleText, clearBubbles, createBubbles, receiveBubbles, visibleBubbles } from './bubbles';
+import { clearBubbles, createBubbles, receiveBubbles, reminderStatus, visibleBubbles } from './bubbles';
 import { classifyPetClick, doubleClickWindowMs } from './clicks';
 
 declare global {
@@ -73,7 +73,8 @@ function ReminderStack({ current, count, showTitles, open, close }: {
     <button className="pet-capsule pet-reminder" type="button" data-kind={current.kind} data-session={current.sessionId}
       key={current.id} title={locationText(current)} onClick={() => open(current)}>
       <span className="pet-dot" />
-      <span className="pet-capsule-text">{bubbleText(current, showTitles)}</span>
+      <span className="pet-capsule-text">{showTitles ? current.title : locationText(current)}</span>
+      <span className="pet-status">{t(reminderStatus[current.kind])}</span>
     </button>
     {count > 1 && <span className="pet-reminder-count" role="img" aria-label={t('pet.reminderCount', { count })}>{count}</span>}
     <CloseButton label="pet.closeBubble" close={close} />

@@ -425,7 +425,12 @@ try {
   await pet.locator('.pet-root[data-mood="waiting"]').waitFor();
   const waitingTitle = waiting.locator('.pet-capsule-text');
   await waitingTitle.waitFor();
-  assert.equal(await waitingTitle.innerText(), `${chatTitle} 等你确认`);
+  assert.equal(await waitingTitle.innerText(), chatTitle);
+  const waitingStatus = waiting.locator('.pet-status');
+  assert.equal(await waitingStatus.innerText(), '等你确认');
+  // The status takes its dot's color, so it reads apart from the title.
+  assert.equal(await waitingStatus.evaluate(el => getComputedStyle(el).color),
+    await waiting.locator('.pet-dot').evaluate(el => getComputedStyle(el).backgroundColor));
   const location = await waiting.getAttribute('title');
   assert.match(location, / · /);
   await pet.screenshot({ path: path.join(results, 'pet-window.png'), animations: 'disabled' });
@@ -464,7 +469,7 @@ try {
   await blur(first);
   await send(page, 'pet private prompt permission-late:600000');
   await deny.waitFor();
-  await waitingTitle.and(pet.getByText('有对话等你确认', { exact: true })).waitFor();
+  await waitingTitle.and(pet.getByText(location, { exact: true })).waitFor();
   assert.equal(await waiting.getAttribute('title'), location);
   await denyPermission();
 
