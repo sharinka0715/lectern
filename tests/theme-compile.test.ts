@@ -8,17 +8,18 @@ test('unmodified paper and equal paper overrides use the original stylesheet', (
 });
 
 test('CSS uses page aliases, canonical colors, and light-only effect values without emitting ANSI', () => {
-  const definition = { base: 'lagoon' as const, light: { accent: '#aa3366', 'ansi-1': '#abcdef' }, dark: {} };
+  const definition = { base: 'sky' as const, light: { accent: '#aa3366', 'ansi-1': '#abcdef' }, dark: {} };
   const resolved = resolveTheme(definition);
   const css = compileThemeCss(resolved);
   assert.match(css, /^:root\{[a-z0-9#:;(),\- {}]+\}$/);
-  assert.match(css, /--accent:light-dark\(#aa3366,#5fd0e3\);/);
+  assert.match(css, /--accent:light-dark\(#aa3366,#6f9bff\);/);
+  assert.match(css, /--rail-field:light-dark\(#ffffffb3,#00000033\);/);
   for (const name of ['surface', 'surface-raised', 'surface-muted', 'line', 'text', 'secondary-text', 'muted', 'hover', 'selected']) {
     assert.ok(css.includes('--page-' + name + ':light-dark('), name);
     assert.ok(!css.includes('--' + name + ':'), name);
   }
-  assert.match(css, /--shadow-rgb:18 36 39;/);
-  assert.match(css, /--backdrop:#12242757;/);
+  assert.match(css, /--shadow-rgb:31 35 41;/);
+  assert.match(css, /--backdrop:#1f232957;/);
   assert.doesNotMatch(css, /ansi-|abcdef/);
   assert.throws(() => compileThemeCss({ ...resolved, light: { ...resolved.light, accent: '#fff;}body{color:red' } }));
 });

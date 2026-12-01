@@ -259,11 +259,12 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       preview[key] = min + Math.round((value - min) / step) * step;
     }
     for (const { key } of previewToggles) preview[key] = typeof p[key] === "boolean" ? p[key] : defaultPreview[key];
+    const colorTheme: unknown = p.colorTheme === "lagoon" ? "sky" : p.colorTheme;
     return {
       ...layout,
       ...preview,
       theme: p.theme === "dark" || p.theme === "light" ? p.theme : "system",
-      colorTheme: isPreset(p.colorTheme) || isCustomThemeId(p.colorTheme) ? p.colorTheme : defaultAppearance.colorTheme,
+      colorTheme: isPreset(colorTheme) || isCustomThemeId(colorTheme) ? colorTheme : defaultAppearance.colorTheme,
       uiFont: normalizeFontName(p.uiFont),
       monoFont: normalizeFontName(p.monoFont),
       pet: petPreferencesOf(p.pet),

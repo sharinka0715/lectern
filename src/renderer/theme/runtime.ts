@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { t } from '../../shared/i18n';
-import { isCustomThemeId, isPreset, PAPER_CAPTIONS, presetIds, presetLabel } from '../../shared/theme/presets';
+import { isCustomThemeId, isPreset, PAPER_CAPTIONS, presetIds, presetLabel, presetSidebarStyle } from '../../shared/theme/presets';
 import { compileThemeCss, isPaperTheme, presetDefinition, resolveTheme, type ResolvedTheme, type ThemeDefinition } from '../../shared/theme/resolve';
 import { parseThemeFile, validateThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
 import type { Mode } from '../../shared/theme/tokens';
@@ -148,6 +148,8 @@ export function applyActiveTheme() {
   } else existing?.remove();
   const root = document.documentElement;
   if (root.dataset.colorTheme !== id) root.dataset.colorTheme = id;
+  const sidebarStyle = presetSidebarStyle[definition.base];
+  if (root.dataset.sidebarStyle !== sidebarStyle) root.dataset.sidebarStyle = sidebarStyle;
   if (root.dataset.themePreview !== preview?.mode) {
     if (preview?.mode) root.dataset.themePreview = preview.mode;
     else delete root.dataset.themePreview;

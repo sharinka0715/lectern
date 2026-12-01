@@ -37,7 +37,7 @@ export function validateThemeFile(value: unknown): ParsedTheme {
   if (value.lecternTheme !== 1) return { ok: false, errors: [{ key: 'theme.errorVersion' }] };
   const name = normalizeThemeName(value.name);
   if (!name) return { ok: false, errors: [{ key: 'theme.errorName' }] };
-  const { base } = value;
+  const base = value.base === 'lagoon' ? 'sky' : value.base;
   if (!isPreset(base)) return { ok: false, errors: [{ key: 'theme.errorBase', params: { base: displayValue(base) } }] };
   const errors: ThemeIssue[] = [], warnings: ThemeIssue[] = [];
   const theme: NamedTheme = { name, base, light: {}, dark: {} };

@@ -262,9 +262,9 @@ try {
   // written to the preferences reaches the pet through the storage event, and Paper again removes it.
   const preferencesKey = 'lectern.desktop.preferences.v1';
   const savedPreferences = await page.evaluate(key => localStorage.getItem(key), preferencesKey);
-  await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(value ?? '{}'), colorTheme: 'lagoon' })),
+  await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(value ?? '{}'), colorTheme: 'sky' })),
     [preferencesKey, savedPreferences]);
-  await pet.waitForFunction(() => document.getElementById('lectern-theme')?.textContent?.includes('--page-surface-raised:light-dark(#fcfdfe,'));
+  await pet.waitForFunction(() => document.getElementById('lectern-theme')?.textContent?.includes('--page-surface-raised:light-dark(#ffffff,'));
   await page.evaluate(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value), [preferencesKey, savedPreferences]);
   await pet.waitForFunction(() => !document.getElementById('lectern-theme'));
 

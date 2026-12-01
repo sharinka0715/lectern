@@ -2,9 +2,11 @@ import { contrast, inGamut, labToLch, labToRgb, lchToLab, luminance, mix, parseH
 import { baseTokens, type BaseToken, type CssToken, type Mode, type Token } from './tokens';
 
 export type Palette = Record<CssToken, string>;
-type DerivedToken = Exclude<CssToken, 'on-accent' | 'on-action' | 'on-danger' | 'rail-field' | 'shadow' | 'backdrop'>;
-type DerivedPalette = Record<DerivedToken, string>;
+const ON_COLORS = { 'on-accent': 'accent', 'on-action': 'action', 'on-danger': 'danger' } as const;
+type DerivedToken = Exclude<CssToken, keyof typeof ON_COLORS | 'rail-field' | 'shadow' | 'backdrop'>;
 type ContrastRule = readonly [fg: DerivedToken, bg: DerivedToken, minimum: number];
+type TweakValue = string | { copy: CssToken };
+export type PaletteTweaks = Partial<Record<CssToken, TweakValue>>;
 
 const WHITE: RGB = [1, 1, 1], BLACK: RGB = [0, 0, 0];
 const rgb = (hex: string) => parseHex(hex)!.rgb;
@@ -66,7 +68,8 @@ const COPY = [
   ['code-title', 'accent'], ['code-comment', 'muted'], ['terminal-text', 'text'], ['unread-dot', 'accent'],
 ] as const;
 
-export const ON_COLORS = [['on-accent', 'accent'], ['on-action', 'action'], ['on-danger', 'danger']] as const;
+const mixes = new Map<DerivedToken, typeof MIX[number]>(MIX.map(step => [step[0], step]));
+const copies = new Map<DerivedToken, DerivedToken>(COPY);
 
 const BASE_RULES: readonly ContrastRule[] = [
   ['text', 'surface', 7], ['text', 'rail', 7], ['accent', 'surface', 4.5], ['accent', 'rail', 4.5],
@@ -95,22 +98,52 @@ function enforce(fg: RGB, bg: RGB, minimum: number): RGB {
   }
 }
 
-export function derivePalette(bases: Record<BaseToken, string>, mode: Mode, explicit: ReadonlySet<Token>): DerivedPalette {
+export function derivePalette(
+  bases: Record<BaseToken, string>, mode: Mode, overrides: Partial<Record<Token, string>>, tweaks: PaletteTweaks,
+  readMode: (mode: Mode, token: CssToken) => string,
+): (token: CssToken) => string {
+  const explicit = new Set([...Object.keys(overrides), ...Object.keys(tweaks)]);
   const colors: Partial<Record<DerivedToken, RGB>> = {};
-  const color = (token: DerivedToken) => colors[token]!;
-  const enforceRules = (rules: readonly ContrastRule[]) => {
-    for (const [fg, bg, min] of rules) {
-      if (!explicit.has(fg)) colors[fg] = enforce(color(fg), color(bg), min);
-    }
-  };
   for (const token of baseTokens) colors[token] = quantize(rgb(bases[token]));
-  enforceRules(BASE_RULES);
-  for (const [token, a, b, light, dark] of MIX) {
-    colors[token] = mix(color(a), b === '#fff' ? WHITE : color(b), mode === 'light' ? light : dark);
+  for (const [fg, bg, min] of BASE_RULES) {
+    if (!explicit.has(fg)) colors[fg] = enforce(colors[fg]!, colors[bg]!, min);
   }
-  for (const [token, source] of COPY) colors[token] = color(source);
-  enforceRules(DERIVED_RULES);
-  return Object.fromEntries(Object.entries(colors).map(([token, value]) => [token, toHex(value)])) as DerivedPalette;
+
+  const tweakColor = (tweak: TweakValue): string => typeof tweak === 'string'
+    ? tweak : overrides[tweak.copy] ?? color(tweak.copy);
+
+  // Default mixes and copies use the base-corrected colors. An active tweak replaces
+  // the value at that step and can read its copy source after all contrast corrections.
+  function raw(token: DerivedToken): RGB {
+    const cached = colors[token];
+    if (cached !== undefined) return cached;
+    const tweak = tweaks[token];
+    if (tweak !== undefined) return colors[token] = rgb(tweakColor(tweak));
+    const step = mixes.get(token);
+    if (!step) return colors[token] = raw(copies.get(token)!);
+    const [, a, b, light, dark] = step;
+    return colors[token] = mix(raw(a), b === '#fff' ? WHITE : raw(b), mode === 'light' ? light : dark);
+  }
+
+  function color(token: CssToken): string {
+    const tweak = tweaks[token];
+    if (tweak !== undefined) return tweakColor(tweak);
+    if (token === 'rail-field') return mode === 'light' ? color('surface-raised') + 'b3' : '#00000033';
+    if (token === 'shadow') return readMode('light', 'text');
+    if (token === 'backdrop') return readMode('light', 'text') + '57';
+    if (token === 'on-accent' || token === 'on-action' || token === 'on-danger') {
+      return higherContrast(readMode('light', 'surface-raised'), readMode('dark', 'rail'), color(ON_COLORS[token]));
+    }
+    let value = raw(token);
+    if (!explicit.has(token)) {
+      for (const [fg, bg, min] of DERIVED_RULES) {
+        if (fg === token) value = enforce(value, raw(bg), min);
+      }
+    }
+    return toHex(value);
+  }
+
+  return color;
 }
 
 export function higherContrast(a: string, b: string, background: string): string {
