@@ -55,7 +55,7 @@ export const pet = {
   working: ['回复中', 'Replying'],
   background: ['后台任务', 'Background'],
   unread: ['未读', 'Unread'],
-  unreadReplies: ['未读回复', 'Unread replies'],
+  idle: ['空闲', 'Idle'],
   menuSession: ['{status} · {title}', '{status} · {title}'],
   location: ['{machine} · {folder}', '{machine} · {folder}'],
   bubbleWaiting: ['{title} 等你确认', '{title} needs you'],
@@ -65,6 +65,7 @@ export const pet = {
   privateError: ['有对话出错了', 'A conversation encountered an error'],
   privateDone: ['有对话回复完成', 'A conversation finished replying'],
   closeBubble: ['关闭提醒', 'Dismiss notification'],
-  moreChats: ['还有 {count} 个对话', '{count, plural, one {# more conversation} other {# more conversations}}'],
-  offlineMachines: ['{count} 台机器未连接', '{count, plural, one {# machine offline} other {# machines offline}}'],
+  closePanel: ['关闭面板', 'Close panel'],
+  noChats: ['没有进行中或已打开的对话', 'No active or open conversations'],
+  reminderCount: ['{count} 条提醒', '{count, plural, one {# reminder} other {# reminders}}'],
 } satisfies Namespace;

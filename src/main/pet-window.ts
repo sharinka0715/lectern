@@ -222,7 +222,8 @@ export class PetWindow {
   }
 
   private layout(size: PetSize): PetLayout {
-    this.panel = { width: boundedDimension(size?.width, 300), height: boundedDimension(size?.height, 260) };
+    // The measured surface includes room for controls outside the capsule edges.
+    this.panel = { width: boundedDimension(size?.width, 330), height: boundedDimension(size?.height, 261) };
     return this.applyLayout() ?? { align: 'left', vertical: 'above' };
   }
 

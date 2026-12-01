@@ -1,78 +1,98 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultPetPreferences, type PetEvent, type PetSessionItem } from '../src/shared/pet';
-import { advanceBubbles, bubbleText, createBubbles, dismissBubble, hoverBubble, receiveBubbles } from '../src/renderer/pet/bubbles';
+import { bubbleText, clearBubbles, createBubbles, receiveBubbles, visibleBubbles } from '../src/renderer/pet/bubbles';
 
 const event = (id: number, kind: PetEvent['kind'], sessionId = String(id)): PetEvent => ({
   id, kind, sessionId, workspaceId: 'ws', title: 'Test chat', machine: 'Machine', folder: 'Folder', at: 0,
 });
-const item = (event: PetEvent): PetSessionItem => ({ ...event, since: 0, kind: event.kind === 'done' ? 'unread' : event.kind });
+const item = (event: PetEvent): PetSessionItem => ({ ...event, since: 0, group: 'open', kind: event.kind === 'done' ? 'unread' : event.kind });
 const policy = { prefs: defaultPetPreferences, dnd: false, mainFocused: false };
+const raised = (events: PetEvent[]) => receiveBubbles(createBubbles(), events, events.map(item), policy);
 
-test('policy disables new bubbles and consumes their ids', () => {
+test('new reminders arriving during DND, in quiet foreground or with their switch off are discarded', () => {
   const waiting = event(1, 'waiting'), error = event(2, 'error'), done = event(3, 'done');
   const events = [waiting, error, done], items = events.map(item);
-  for (const disabled of [
-    { ...policy, dnd: true }, { ...policy, mainFocused: true },
-    { ...policy, prefs: { ...policy.prefs, notifyWaiting: false, notifyError: false, notifyDone: false } },
-  ]) {
-    const received = receiveBubbles(createBubbles(), events, items, disabled, 0);
-    assert.equal(received.state.current, undefined);
-    assert.deepEqual(received.fresh, events);
-    const repeated = receiveBubbles(received.state, events, items, policy, 1);
-    assert.equal(repeated.state.current, undefined);
-    assert.deepEqual(repeated.fresh, []);
+  for (const [disabled, expected] of [
+    [{ ...policy, dnd: true }, []],
+    [{ ...policy, mainFocused: true }, []],
+    [{ ...policy, prefs: { ...policy.prefs, notifyWaiting: false } }, [error, done]],
+    [{ ...policy, prefs: { ...policy.prefs, notifyError: false } }, [waiting, done]],
+    [{ ...policy, prefs: { ...policy.prefs, notifyDone: false } }, [waiting, error]],
+  ] as const) {
+    const received = receiveBubbles(createBubbles(), events, items, disabled);
+    assert.deepEqual(received.pending, expected);
+    assert.deepEqual(receiveBubbles(received, events, items, policy).pending, expected);
   }
-  const foreground = receiveBubbles(createBubbles(), [waiting], items,
-    { ...policy, mainFocused: true, prefs: { ...policy.prefs, quietWhenFocused: false } }, 0);
-  assert.equal(foreground.state.current?.event, waiting);
+  const foreground = receiveBubbles(createBubbles(), events, items,
+    { ...policy, mainFocused: true, prefs: { ...policy.prefs, quietWhenFocused: false } });
+  assert.deepEqual(foreground.pending, events);
 });
 
-test('higher or equal priorities replace, lower priorities queue and update matching sessions', () => {
-  const waiting = event(1, 'waiting'), first = event(2, 'done'), second = event(3, 'error'), third = event(4, 'done');
-  const dropped = event(5, 'done'), replacement = event(6, 'error', first.sessionId), equal = event(7, 'waiting');
-  const items = [waiting, first, second, third, dropped, equal].map(item);
-  let state = receiveBubbles(createBubbles(), [waiting, first, second, third, dropped], items, policy, 0).state;
-  assert.equal(state.current?.event, waiting);
-  assert.deepEqual(state.queue, [first, second, third]);
-  state = receiveBubbles(state, [replacement, equal], items.map(row => row.sessionId === first.sessionId ? item(replacement) : row), policy, 1).state;
-  assert.equal(state.current?.event, equal);
-  assert.deepEqual(state.queue, [replacement, second, third]);
-  const after = dismissBubble(state, 2);
-  assert.equal(after.current?.event, replacement);
-  assert.deepEqual(after.queue, [second, third]);
-  assert.equal(receiveBubbles(after, [event(8, 'waiting', waiting.sessionId)], items, policy, 3).state.current?.event.kind, 'waiting');
-});
-
-test('a lower event replaces the same queued session in place', () => {
-  const waiting = event(1, 'waiting'), first = event(2, 'done'), second = event(3, 'done');
-  const items = [waiting, first, second].map(item);
-  const state = receiveBubbles(createBubbles(), [waiting, first, second], items, policy, 0).state;
-  const updated = { ...first, id: 4, title: 'Updated title' };
-  assert.deepEqual(receiveBubbles(state, [updated], items, policy, 1).state.queue, [updated, second]);
-});
-
-test('eight seconds exclude hover time, and each queued bubble receives eight seconds', () => {
-  const waiting = event(1, 'waiting'), done = event(2, 'done');
-  let state = receiveBubbles(createBubbles(), [waiting, done], [waiting, done].map(item), policy, 0).state;
-  state = hoverBubble(state, true, 2000);
-  assert.equal(state.current?.remaining, 6000);
-  state = hoverBubble(advanceBubbles(state, 11000), false, 12000);
-  assert.equal(advanceBubbles(state, 17999).current?.event, waiting);
-  state = advanceBubbles(state, 18000);
-  assert.equal(state.current?.event, done);
-  assert.equal(state.current?.remaining, 8000);
-  assert.equal(advanceBubbles(state, 26000).current, undefined);
-});
-
-test('handled items are removed and private text omits both title and location', () => {
+test('time does not remove reminders, but changed or absent conversations do', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const waiting = event(1, 'waiting'), done = event(2, 'done'), error = event(3, 'error');
-  const state = receiveBubbles(createBubbles(), [waiting, done, error], [waiting, done, error].map(item), policy, 0).state;
-  const next = receiveBubbles(state, [], [item(error)], policy, 1).state;
-  assert.equal(next.current?.event, error);
-  assert.deepEqual(next.queue, []);
-  assert.deepEqual(bubbleText(waiting, true), { title: 'Test chat 等你确认', location: 'Machine · Folder' });
-  assert.deepEqual(bubbleText(waiting, false), { title: '有对话等你确认', location: undefined });
-  assert.equal(bubbleText(done, false).title, '有对话回复完成');
-  assert.equal(bubbleText(error, false).title, '有对话出错了');
+  const state = raised([waiting, done, error]);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(visibleBubbles(state, policy, false), [waiting, error, done]);
+  const stillWaiting = receiveBubbles(state, [], [item(waiting), { ...item(done), kind: 'working' }], policy);
+  assert.deepEqual(stillWaiting.pending, [waiting]);
+  assert.deepEqual(receiveBubbles(stillWaiting, [], [{ ...item(waiting), kind: 'idle' }], policy).pending, []);
+  assert.deepEqual(receiveBubbles(raised([done]), [], [{ ...item(done), kind: 'idle' }], policy).pending, []);
+});
+
+test('waiting comes before error and done, with earlier arrivals first within a kind', () => {
+  const done = event(1, 'done'), firstError = event(2, 'error'), firstWaiting = event(3, 'waiting');
+  const secondWaiting = event(4, 'waiting'), secondError = event(5, 'error'), secondDone = event(6, 'done');
+  const state = raised([done, firstError, firstWaiting, secondWaiting, secondError, secondDone]);
+  assert.deepEqual(visibleBubbles(state, policy, false), [firstWaiting, secondWaiting, firstError, secondError, done, secondDone]);
+});
+
+test('a replacement takes its new arrival position and only replaces the matching conversation', () => {
+  const first = event(1, 'done'), second = event(2, 'done');
+  const otherWorkspace = { ...event(3, 'done', first.sessionId), workspaceId: 'other' };
+  const state = raised([first, second, otherWorkspace]);
+  const updated = { ...first, id: 10, title: 'Updated title' };
+  const refreshed = receiveBubbles(state, [updated], [updated, second, otherWorkspace].map(item), policy);
+  assert.deepEqual(visibleBubbles(refreshed, policy, false), [second, otherWorkspace, updated]);
+  const replacement = event(11, 'error', first.sessionId);
+  const changed = receiveBubbles(refreshed, [replacement], [replacement, second, otherWorkspace].map(item), policy);
+  assert.deepEqual(visibleBubbles(changed, policy, false), [replacement, second, otherWorkspace]);
+});
+
+test('only the latest twenty arrivals survive even if the oldest had highest priority', () => {
+  const waiting = event(0, 'waiting');
+  const done = Array.from({ length: 21 }, (_, i) => event(i + 1, 'done'));
+  const state = raised([waiting, ...done]);
+  assert.deepEqual(visibleBubbles(state, policy, false), done.slice(-20));
+  assert.deepEqual(receiveBubbles(state, [waiting], [waiting, ...done].map(item), policy).pending, done.slice(-20));
+});
+
+test('quiet, DND and an open panel hide pending reminders until they can be shown again', () => {
+  const waiting = event(1, 'waiting'), error = event(2, 'error');
+  const state = raised([waiting, error]);
+  assert.deepEqual(visibleBubbles(state, { ...policy, dnd: true }, false), []);
+  assert.deepEqual(visibleBubbles(state, policy, true), []);
+  const foreground = { ...policy, mainFocused: true };
+  assert.deepEqual(visibleBubbles(state, foreground, false), []);
+  assert.deepEqual(visibleBubbles(state, { ...foreground, prefs: { ...policy.prefs, quietWhenFocused: false } }, false), [waiting, error]);
+  const handled = receiveBubbles(state, [], [item(error)], foreground);
+  assert.deepEqual(visibleBubbles(handled, policy, false), [error]);
+});
+
+test('clear removes all pending reminders and later new events can appear', () => {
+  const events = [event(1, 'waiting'), event(2, 'done')];
+  const cleared = clearBubbles(raised(events));
+  assert.deepEqual(visibleBubbles(cleared, policy, false), []);
+  assert.deepEqual(receiveBubbles(cleared, events, events.map(item), policy).pending, []);
+  const next = event(3, 'waiting', events[0].sessionId);
+  assert.deepEqual(receiveBubbles(cleared, [next], [item(next)], policy).pending, [next]);
+});
+
+test('private reminder text omits conversation titles', () => {
+  const waiting = event(1, 'waiting'), done = event(2, 'done'), error = event(3, 'error');
+  assert.equal(bubbleText(waiting, true), 'Test chat 等你确认');
+  assert.equal(bubbleText(waiting, false), '有对话等你确认');
+  assert.equal(bubbleText(done, false), '有对话回复完成');
+  assert.equal(bubbleText(error, false), '有对话出错了');
 });

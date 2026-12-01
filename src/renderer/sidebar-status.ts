@@ -190,7 +190,11 @@ export function compareSidebarSessions(a: SortSession, b: SortSession) {
 
 type SortedConversation = { session: SortSession; state: SortState };
 const priorityRank = { active: 0, open: 1, other: 2 } as const;
+export function compareSidebarGroups(a: keyof typeof priorityRank, b: keyof typeof priorityRank) {
+  return priorityRank[a] - priorityRank[b];
+}
+
 export function compareActiveSidebarSessions(a: SortedConversation, b: SortedConversation) {
-  return priorityRank[prioritySidebarGroup(a.state)] - priorityRank[prioritySidebarGroup(b.state)]
+  return compareSidebarGroups(prioritySidebarGroup(a.state), prioritySidebarGroup(b.state))
     || compareSidebarSessions(a.session, b.session);
 }

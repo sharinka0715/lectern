@@ -34,7 +34,7 @@ import { HoverPrefetch } from "./sidebar-prefetch";
 import { matchesSidebarQuery, pinnedSidebarRows } from "./sidebar-pins";
 import { revisitTreeSession } from "./sidebar-receipts";
 import { machineDisconnected, useMachineConnections, type MachineConnection } from "./ssh-machines";
-import { classifyPetSession, collectPetEntries, PetSummaryPublisher } from "./pet-summary";
+import { PetSummaryPublisher, petSessionStatus } from "./pet-summary";
 import { hostMissing, useHostTools } from "./host-tools";
 import { isMissingToolsError, toolList } from "../shared/host-tools";
 import { needsSshLogin } from "./ssh-login";
@@ -401,26 +401,15 @@ export function SidebarTree({
       workspace.kind === 'ssh' && machineDisconnected(workspace));
     const focusedChats = readable ? [prefs.panes.primary, prefs.split ? prefs.panes.secondary : null]
       .filter(chat => chat && !!chat.sessionId) : [];
-    const { entries, offlineMachines } = collectPetEntries(machines.map(machine => ({
-      folders: machine.folders.map(workspace => ({
-        error: states[workspace.id]?.error,
-        sessions: [
-          ...visibleSnapshots.filter(item => item?.workspaceId === workspace.id && item.status === 'offline').map(() => ({ offline: true })),
-          // Every conversation the sidebar shows, pinned ones included.
-          ...available(workspace).map(session => {
-            const kind = classifyPetSession(displayState(workspace, session));
-            const observation = observations.get(archiveKey(workspace.id, session.id));
-            const snapshot = visibleSnapshots.find(item => item?.workspaceId === workspace.id && item.sessionId === session.id);
-            return {
-              offline: snapshot?.status === 'offline' || (!snapshot || snapshot.status === 'connecting') &&
-                !!session.paneId && observation?.paneId === session.paneId && observation.status === 'offline',
-              entry: kind ? { kind, workspaceId: workspace.id, sessionId: session.id, title: session.title ?? '', folder: workspace.name, machine: machine.name } : undefined,
-            };
-          }),
-        ],
-      })),
+    // Every conversation the sidebar shows, pinned ones included.
+    const entries = machines.flatMap(machine => machine.folders.flatMap(workspace => available(workspace).flatMap(session => {
+      const status = petSessionStatus(displayState(workspace, session));
+      return status ? [{
+        ...status, workspaceId: workspace.id, sessionId: session.id, title: session.title ?? '',
+        folder: workspace.name, machine: machine.name, updatedAt: session.updatedAt,
+      }] : [];
     })));
-    petPublisher.update(entries, { focusedChats: focusedChats.filter((chat): chat is ChatTarget => !!chat), offlineMachines }, foldersAvailable);
+    petPublisher.update(entries, { focusedChats: focusedChats.filter((chat): chat is ChatTarget => !!chat) }, foldersAvailable);
   });
   const visible = machines.flatMap(machine => {
     const machineMatch = !query || matches(machine.name, machine.endpoint.host);

@@ -139,19 +139,17 @@ async function expectSprite(page, source) {
   }), url), 1536);
 }
 async function observePet(page) {
-  // A short animation may finish before a Playwright poll, and no bubble is expected during DND.
+  // Record row changes even if a short animation finishes before a Playwright poll.
   await sprite(page).evaluate(el => {
-    const observation = window.petTestObservations = { jumped: false, dnd: false, events: [] };
-    const frames = new MutationObserver(() => {
-      if (el.dataset.row === '4') {
-        observation.jumped = true;
-        frames.disconnect();
-      }
-    });
+    const observation = window.petTestObservations = { rows: [], dnd: false, events: [] };
+    const frames = new MutationObserver(() => observation.rows.push(el.dataset.row));
     frames.observe(el, { attributes: true, attributeFilter: ['data-row'] });
     window.pet.onState(({ dnd, mainFocused, prefs, summary }) => {
       observation.dnd = dnd;
+      observation.mainFocused = mainFocused;
+      observation.quietWhenFocused = prefs.quietWhenFocused;
       observation.showTitles = prefs.showTitles;
+      observation.summary = summary;
       for (const { sessionId, kind } of summary.events) observation.events.push({ sessionId, kind, dnd, mainFocused });
     });
   });
@@ -160,12 +158,48 @@ async function blur({ main, page }) {
   await main.evaluate(win => win.blur());
   await page.waitForFunction(() => window.petTestMainReadable === false);
 }
+async function focus({ main, page }) {
+  await main.evaluate(win => win.focus());
+  await page.waitForFunction(() => window.petTestMainReadable === true);
+}
 async function send(page, text) {
   const composer = page.locator('.composer');
   const input = composer.getByRole('textbox', { name: '发送给 Claude 的消息', exact: true })
     .and(page.locator('textarea:not(:disabled):not([aria-disabled="true"])'));
   await input.fill(text);
   await composer.getByRole('button', { name: '发送消息', exact: true }).click();
+}
+async function verifyScrollablePanel(page, pet, panel) {
+  const baseline = await pet.evaluate(() => window.petTestObservations.summary);
+  const fixture = Array.from({ length: 8 }, (_, index) => ({
+    workspaceId, sessionId: `scroll-${index}`, title: `Panel fixture ${index}`, machine: 'Fixture machine', folder: 'Fixture folder',
+    kind: index === 0 ? 'working' : 'idle', group: index === 0 ? 'active' : 'open', since: 0,
+  }));
+  const history = { ...fixture[0], sessionId: 'history-only', title: 'History only', kind: 'error', group: 'other' };
+  const publish = summary => page.evaluate(value => window.desktop.setPetSummary(value), summary);
+  const list = panel.locator('.pet-panel-list');
+  await sprite(pet).click();
+  await panel.waitFor();
+  await publish({ ...baseline, items: [...fixture, history], events: [] });
+  await list.locator('[data-session="scroll-0"]').waitFor();
+  await pet.waitForFunction(() => {
+    const list = document.querySelector('.pet-panel-list');
+    const surface = document.querySelector('.pet-surface[data-placed="true"]');
+    const sprite = document.querySelector('.pet-sprite');
+    return list?.clientHeight === 246 && surface && sprite && innerHeight === sprite.offsetHeight + 8 + surface.offsetHeight;
+  });
+  assert.deepEqual(await list.locator('.pet-capsule').evaluateAll(rows => rows.map(row => row.dataset.session)), fixture.map(item => item.sessionId));
+  const dimensions = await list.evaluate(el => ({ client: el.clientHeight, scroll: el.scrollHeight, surface: el.closest('.pet-surface').offsetHeight }));
+  assert.ok(dimensions.surface <= 246 + 15);
+  assert.ok(dimensions.scroll > dimensions.client);
+  await list.hover();
+  await pet.mouse.wheel(0, 130);
+  await pet.waitForFunction(() => document.querySelector('.pet-panel-list')?.scrollTop > 0);
+  await publish({ ...baseline, items: [history], events: [] });
+  await list.getByText('没有进行中或已打开的对话', { exact: true }).waitFor();
+  assert.equal(await list.locator('button, .pet-dot, .pet-status').count(), 0);
+  await panel.getByRole('button', { name: '关闭面板', exact: true }).click();
+  await publish({ ...baseline, events: [] });
 }
 async function largePetBounds(app, page) {
   await page.mouse.move(-20, -20);
@@ -220,42 +254,181 @@ try {
   await expectSprite(pet, 'builtin/folio');
   await closeSettings(preferences);
 
-  console.log('Pet: held reply, jump and conversation navigation');
+  console.log('Pet: pointer entry jumps without opening the conversation panel');
   await idle(first);
+  const panel = pet.locator('[data-panel]');
+  const reminders = pet.locator('.pet-reminders');
+  const closePanel = panel.getByRole('button', { name: '关闭面板', exact: true });
+  await pet.mouse.move(-20, -20);
+  await pet.locator('.pet-sprite[data-row="0"]').waitFor();
+  const hoverStart = await pet.evaluate(() => window.petTestObservations.rows.length);
+  await sprite(pet).hover();
+  await pet.waitForFunction(start => window.petTestObservations.rows.slice(start).includes('4'), hoverStart);
+  await pet.locator('.pet-sprite[data-row="0"]').waitFor();
+  assert.equal(await panel.count(), 0);
+
+  console.log('Pet: double-click restores Lectern from the tray and leaves a focused window alone');
+  const windowStatus = () => first.main.evaluate(win => [win.isVisible(), win.isFocused(), win.isMinimized()]);
+  const afterDoubleClick = async start => {
+    await pet.evaluate(() => new Promise(resolve => setTimeout(resolve, 275)));
+    assert.equal(await panel.count(), 0);
+    assert.equal(await pet.evaluate(start => window.petTestObservations.rows.slice(start).includes('3'), start), false);
+  };
+  await first.main.evaluate(win => win.close());
+  await page.waitForFunction(() => window.petTestMainReadable === false);
+  await pet.waitForFunction(() => window.petTestObservations.mainFocused === false);
+  assert.deepEqual(await windowStatus(), [false, false, false]);
+  const hiddenDoubleClick = await pet.evaluate(() => window.petTestObservations.rows.length);
+  await sprite(pet).dblclick();
+  await page.waitForFunction(() => window.petTestMainReadable === true);
+  await pet.waitForFunction(() => window.petTestObservations.mainFocused === true);
+  await afterDoubleClick(hiddenDoubleClick);
+  const focusedStatus = await windowStatus();
+  assert.deepEqual(focusedStatus, [true, true, false]);
+  const focusedDoubleClick = await pet.evaluate(() => window.petTestObservations.rows.length);
+  await sprite(pet).dblclick();
+  await afterDoubleClick(focusedDoubleClick);
+  assert.deepEqual(await windowStatus(), focusedStatus);
+  await pet.mouse.move(-20, -20);
+
+  console.log('Pet: show active and open conversations and reopen Lectern from the tray');
   const chatTitle = await row.locator('.session-title').innerText();
   assert.ok(chatTitle);
-  await send(page, 'mock-hold');
-  await pet.locator('.pet-root[data-mood="working"] .pet-sprite[data-row="7"]').waitFor();
-  // Leave the conversation while the reply is still held. The live folder is
-  // polled with the draft open, and the bubble click can immediately reopen the chat.
   await page.locator('.new-chat-button').click();
   await page.locator('.composer .draft-settings').waitFor();
-  await row.and(page.locator(':not(.active)')).waitFor();
-  await blur(first);
-  const done = pet.locator(`.pet-bubble[data-kind="done"][data-session="${session}"]`);
-  await writeFile(path.join(config, 'mock-release'), '');
-  await done.locator('.pet-bubble-open').click();
-  await pet.waitForFunction(() => window.petTestObservations.jumped);
-  await row.and(page.locator('.active')).waitFor();
+  await send(page, 'pet second conversation');
+  const live = page.locator(`.session-row[data-workspace-id="${workspaceId}"][data-session-live="true"]`);
+  const secondRow = live.and(page.locator(`:not([data-session-id="${session}"])`));
+  await secondRow.and(page.locator('.active[data-status="idle"]')).waitFor();
   await page.locator('.message-assistant[data-source="jsonl"]:not([data-leaving])')
-    .filter({ hasText: '已收到你的消息：mock-hold' }).waitFor();
+    .filter({ hasText: '已收到你的消息：pet second conversation' }).waitFor();
+  const secondSession = await secondRow.getAttribute('data-session-id');
+  assert.ok(secondSession);
+  await row.click();
+  await idle(first);
+  await send(page, 'mock-hold');
+  await pet.locator('.pet-root[data-mood="working"] .pet-sprite[data-row="7"]').waitFor();
+  await secondRow.click();
+  await row.and(page.locator(':not(.active)')).waitFor();
+  await first.main.evaluate(win => win.close());
+  await page.waitForFunction(() => window.petTestMainReadable === false);
+  const clickStart = await pet.evaluate(() => window.petTestObservations.rows.length);
+  // Observe the release in the renderer so IPC round trips cannot consume the click window.
+  await sprite(pet).evaluate(el => {
+    el.addEventListener('pointerup', ({ timeStamp }) => {
+      const observation = window.petTestObservations;
+      queueMicrotask(() => { observation.panelAtRelease = !!document.querySelector('[data-panel]'); });
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-panel]')) return;
+        observation.panelOpenDelay = performance.now() - timeStamp;
+        observer.disconnect();
+      });
+      observer.observe(el.parentElement, { childList: true, subtree: true });
+    }, { once: true });
+  });
+  await sprite(pet).click();
+  assert.equal(await pet.evaluate(() => window.petTestObservations.panelAtRelease), false);
+  await panel.waitFor();
+  const panelOpenDelay = await pet.evaluate(() => window.petTestObservations.panelOpenDelay);
+  assert.ok(panelOpenDelay >= 245, `Panel opened after ${panelOpenDelay} ms`);
+  await pet.waitForFunction(start => window.petTestObservations.rows.slice(start).includes('3'), clickStart);
+  assert.equal(await first.main.evaluate(win => win.isVisible()), false);
+  const activeCapsule = panel.locator(`.pet-capsule[data-session="${session}"][data-kind="working"]`);
+  const idleCapsule = panel.locator(`.pet-capsule[data-session="${secondSession}"][data-kind="idle"]`);
+  await activeCapsule.waitFor();
+  await idleCapsule.getByText('空闲', { exact: true }).waitFor();
+  assert.deepEqual(await panel.locator('.pet-capsule').evaluateAll(rows => rows.map(row => row.dataset.session)), [session, secondSession]);
+  assert.doesNotMatch(await panel.innerText(), /机器未连接/);
+  await closePanel.click();
+  await panel.waitFor({ state: 'detached' });
+  await sprite(pet).click();
+  await panel.waitFor();
+  await sprite(pet).click();
+  await panel.waitFor({ state: 'detached' });
+  await sprite(pet).click();
+  await activeCapsule.click();
+  await panel.waitFor({ state: 'detached' });
   await page.waitForFunction(() => window.petTestMainReadable === true);
+  await row.and(page.locator('.active')).waitFor();
 
-  console.log('Pet: permission bubble, title privacy and DND');
+  console.log('Pet: stack a completed reply and a later permission reminder');
+  await secondRow.click();
+  await secondRow.and(page.locator('.active[data-status="idle"]')).waitFor();
+  await blur(first);
+  await pet.mouse.move(-20, -20);
+  await pet.locator('.pet-sprite[data-row="7"]').waitFor();
+  const replyStart = await pet.evaluate(() => window.petTestObservations.rows.length);
+  const done = reminders.locator(`.pet-reminder[data-kind="done"][data-session="${session}"]`);
+  await writeFile(path.join(config, 'mock-release'), '');
+  await done.waitFor();
+  await pet.locator('.pet-sprite[data-row="8"]').waitFor();
+  assert.equal(await pet.evaluate(start => window.petTestObservations.rows.slice(start).includes('4'), replyStart), false);
+  assert.equal(await reminders.locator('.pet-reminder-count').count(), 0);
+  const card = page.locator('.composer-area section.permission-card:not([data-leaving])');
+  const deny = card.locator('button[data-permission-option="3"]');
+  await send(page, 'pet stack permission-late:600000');
+  await deny.waitFor();
+  const top = reminders.locator(`.pet-reminder[data-kind="waiting"][data-session="${secondSession}"]`);
+  const badge = reminders.getByRole('img', { name: '2 条提醒', exact: true });
+  await top.waitFor();
+  await badge.waitFor();
+  assert.equal(await badge.innerText(), '2');
+  assert.equal(await reminders.locator('.pet-reminder-edge').count(), 1);
+  await sprite(pet).click();
+  await panel.waitFor();
+  await reminders.waitFor({ state: 'detached' });
+  await closePanel.click();
+  await badge.waitFor();
+  await top.click();
+  await page.waitForFunction(() => window.petTestMainReadable === true);
+  await reminders.waitFor({ state: 'detached' });
+  await blur(first);
+  await badge.waitFor();
+  await top.waitFor();
+  await focus(first);
+  await deny.click();
+  await card.waitFor({ state: 'detached' });
+  await pet.waitForFunction(id => window.petTestObservations.summary.items.some(item => item.sessionId === id && item.kind === 'idle'), secondSession);
+  await blur(first);
+  await done.waitFor();
+  assert.equal(await reminders.locator('.pet-reminder-count, .pet-reminder-edge').count(), 0);
+  await reminders.getByRole('button', { name: '关闭提醒', exact: true }).click();
+  await reminders.waitFor({ state: 'detached' });
+
+  console.log('Pet: drop reminders received while Lectern is in the foreground');
+  await focus(first);
+  await row.click();
+  await idle(first);
+  await send(page, 'mock-hold quiet foreground');
+  await pet.locator('.pet-root[data-mood="working"]').waitFor();
+  await secondRow.click();
+  await secondRow.and(page.locator('.active[data-status="idle"]')).waitFor();
+  const quietStart = await pet.evaluate(() => window.petTestObservations.events.length);
+  await writeFile(path.join(config, 'mock-release'), '');
+  await pet.waitForFunction(({ session, quietStart }) => window.petTestObservations.events.slice(quietStart).some(event =>
+    event.sessionId === session && event.kind === 'done' && event.mainFocused), { session, quietStart });
+  assert.equal(await pet.evaluate(() => window.petTestObservations.quietWhenFocused), true);
+  await blur(first);
+  await pet.waitForFunction(() => window.petTestObservations.mainFocused === false);
+  assert.equal(await reminders.count(), 0);
+
+  console.log('Pet: scroll a list of more than six conversations and handle the empty list');
+  await verifyScrollablePanel(page, pet, panel);
+
+  console.log('Pet: permission reminder, title privacy and DND');
+  await row.click();
   await idle(first);
   await blur(first);
   await send(page, 'pet prompt permission-late:600000');
-  const card = page.locator('.composer-area section.permission-card:not([data-leaving])');
-  const deny = card.locator('button[data-permission-option="3"]');
-  const waiting = pet.locator(`.pet-bubble[data-kind="waiting"][data-session="${session}"]`);
+  const waiting = reminders.locator(`.pet-reminder[data-kind="waiting"][data-session="${session}"]`);
   await deny.waitFor();
   await pet.locator('.pet-root[data-mood="waiting"]').waitFor();
-  const waitingTitle = waiting.locator('.pet-bubble-open > span:first-child');
-  await waitingTitle.hover();
+  const waitingTitle = waiting.locator('.pet-capsule-text');
+  await waitingTitle.waitFor();
   assert.equal(await waitingTitle.innerText(), `${chatTitle} 等你确认`);
+  const location = await waiting.getAttribute('title');
+  assert.match(location, / · /);
   await pet.screenshot({ path: path.join(results, 'pet-window.png'), animations: 'disabled' });
-  // Leave the pet: a pointer left resting there would land on the sprite once the bubble goes and
-  // open its hover panel whenever a conversation is listed, keeping the window expanded.
   await pet.mouse.move(-20, -20);
 
   // The pet follows the color scheme chosen in the main window (both install theme/runtime.ts): a scheme
@@ -277,16 +450,22 @@ try {
   }
   await denyPermission();
 
-  // Verify privacy with a fresh event so opening Settings does not race the eight-second bubble.
+  // Use a fresh reminder to check the text with the privacy preference enabled.
   preferences = await settings(page);
   await titleToggle(preferences).uncheck();
   await pet.waitForFunction(() => window.petTestObservations.showTitles === false);
   await closeSettings(preferences);
+  await sprite(pet).click();
+  const privateCapsule = panel.locator(`.pet-capsule[data-session="${session}"]`);
+  await privateCapsule.locator('.pet-capsule-text').and(pet.getByText(location, { exact: true })).waitFor();
+  assert.equal(await privateCapsule.getAttribute('title'), location);
+  await closePanel.click();
+  await panel.waitFor({ state: 'detached' });
   await blur(first);
   await send(page, 'pet private prompt permission-late:600000');
   await deny.waitFor();
   await waitingTitle.and(pet.getByText('有对话等你确认', { exact: true })).waitFor();
-  assert.equal(await waiting.locator('.pet-secondary').count(), 0);
+  assert.equal(await waiting.getAttribute('title'), location);
   await denyPermission();
 
   await blur(first);
