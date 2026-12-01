@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultPetPreferences, type PetEvent, type PetSessionItem } from '../src/shared/pet';
-import { bubbleText, clearBubbles, createBubbles, receiveBubbles, visibleBubbles } from '../src/renderer/pet/bubbles';
+import { t } from '../src/shared/i18n';
+import { clearBubbles, reminderStatus, createBubbles, receiveBubbles, visibleBubbles } from '../src/renderer/pet/bubbles';
 
 const event = (id: number, kind: PetEvent['kind'], sessionId = String(id)): PetEvent => ({
   id, kind, sessionId, workspaceId: 'ws', title: 'Test chat', machine: 'Machine', folder: 'Folder', at: 0,
@@ -89,10 +90,7 @@ test('clear removes all pending reminders and later new events can appear', () =
   assert.deepEqual(receiveBubbles(cleared, [next], [item(next)], policy).pending, [next]);
 });
 
-test('private reminder text omits conversation titles', () => {
-  const waiting = event(1, 'waiting'), done = event(2, 'done'), error = event(3, 'error');
-  assert.equal(bubbleText(waiting, true), 'Test chat 等你确认');
-  assert.equal(bubbleText(waiting, false), '有对话等你确认');
-  assert.equal(bubbleText(done, false), '有对话回复完成');
-  assert.equal(bubbleText(error, false), '有对话出错了');
+test('a reminder shows its status after the name, like a panel capsule', () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(reminderStatus).map(([kind, key]) => [kind, t(key)])),
+    { waiting: '等你确认', error: '出错', done: '回复完成' });
 });

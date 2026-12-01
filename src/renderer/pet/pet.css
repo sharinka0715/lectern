@@ -99,9 +99,9 @@ button {
 }
 .pet-status {
   flex: none;
-  color: var(--page-muted);
+  color: var(--kind-color);
   font-size: var(--text-meta);
-  font-weight: 400;
+  font-weight: 600;
   white-space: nowrap;
 }
 .pet-dot {
