@@ -2,8 +2,11 @@ import type { MessageKey } from '../i18n';
 import type { Palette } from './derive';
 import { baseTokens, type BaseToken, type CssToken, type Mode } from './tokens';
 
-export const presetIds = ['paper', 'classic', 'bamboo', 'lagoon'] as const;
+export const presetIds = ['paper', 'classic', 'bamboo', 'sky'] as const;
 export type PresetId = typeof presetIds[number];
+export const presetSidebarStyle: Record<PresetId, 'card' | 'flat'> = {
+  paper: 'card', classic: 'flat', bamboo: 'card', sky: 'flat',
+};
 export const isPreset = (id: unknown): id is PresetId => presetIds.some(preset => preset === id);
 export const presetLabel = (id: PresetId): MessageKey => `theme.${id}`;
 export const isCustomThemeId = (id: unknown): id is string => typeof id === 'string' && /^custom-[0-9a-f]{8}$/.test(id);
@@ -94,18 +97,61 @@ export function paperPalette(mode: Mode): Palette {
 type BaseColors = readonly [string, string, string, string, string, string, string, string];
 const BASES = {
   classic: {
-    light: ['#ffffff', '#f7f7f8', '#0d0d0d', '#2563eb', '#0d0d0d', '#16a34a', '#c27c0e', '#d93025'],
+    light: ['#ffffff', '#f9f9f9', '#0d0d0d', '#2d67c5', '#0d0d0d', '#16a34a', '#c27c0e', '#d93025'],
     dark: ['#212121', '#171717', '#ececec', '#7cacf8', '#ececec', '#4ade80', '#f0b54a', '#f87171'],
   },
   bamboo: {
     light: ['#f4f7f2', '#e8eee5', '#1e2a22', '#2b6f8c', '#3f7d52', '#2b9a63', '#b98410', '#b8432f'],
     dark: ['#1a201c', '#141915', '#e2ebe3', '#86c2db', '#8fcf9f', '#63d29a', '#e6b445', '#f08a7a'],
   },
-  lagoon: {
-    light: ['#f1f8f9', '#e3f0f2', '#122427', '#0e7490', '#0f766e', '#15803d', '#b7791f', '#c0392b'],
-    dark: ['#122023', '#0d181a', '#dceeef', '#5fd0e3', '#4fd1c5', '#4ade80', '#f2c25a', '#f88a80'],
+  sky: {
+    light: ['#ffffff', '#dde7f6', '#1f2329', '#3370ff', '#3370ff', '#2ea121', '#de7802', '#f54a45'],
+    dark: ['#1a1d23', '#14171c', '#e3e6eb', '#6f9bff', '#3370ff', '#4cc35a', '#f0a030', '#f76964'],
   },
 } satisfies Record<Exclude<PresetId, 'paper'>, Record<Mode, BaseColors>>;
+
+type Tweak = { deps: readonly BaseToken[] } & (
+  { light?: string; dark?: string; copy?: never } | { light?: never; dark?: never; copy: CssToken }
+);
+type DerivedTokenName = Exclude<CssToken, BaseToken>;
+
+export const TWEAKS: Partial<Record<Exclude<PresetId, 'paper'>, Partial<Record<DerivedTokenName, Tweak>>>> = {
+  classic: {
+    'rail-ice': { copy: 'text', deps: ['text'] },
+    'rail-hover': { light: '#f0f0f0', deps: ['rail', 'text'] },
+    'rail-selected': { light: '#ebebeb', deps: ['rail', 'text'] },
+    'rail-line': { light: '#e6e6e6', deps: ['rail', 'text'] },
+    'rail-edge': { light: '#ececec', deps: ['rail', 'text'] },
+    line: { light: '#ececec', deps: ['rail', 'text'] },
+    'line-strong': { light: '#d9d9d9', deps: ['rail', 'text'] },
+    hover: { light: '#f4f4f4', deps: ['rail', 'text'] },
+    selected: { light: '#ececec', deps: ['rail', 'text'] },
+    bubble: { light: '#f3f3f3', deps: ['rail', 'text'] },
+    'surface-muted': { light: '#f7f7f7', deps: ['rail', 'text'] },
+    'surface-sunken': { light: '#f9f9f9', deps: ['rail'] },
+  },
+  sky: {
+    'rail-hover': { light: '#d1ddf1', deps: ['rail'] },
+    'rail-selected': { light: '#f8fbfe', dark: '#262c37', deps: ['rail'] },
+    'rail-raised': { light: '#f8fbfe', dark: '#222731', deps: ['rail'] },
+    'rail-field': { light: '#ffffffb3', deps: ['rail'] },
+    'rail-line': { light: '#c9d5eb', deps: ['rail'] },
+    'rail-edge': { light: '#cfdaee', deps: ['rail'] },
+    'rail-ice': { light: '#245bdb', deps: ['accent'] },
+    'rail-secondary': { light: '#3b4048', deps: ['rail', 'text'] },
+    'rail-muted': { light: '#5d6470', deps: ['rail', 'text'] },
+    line: { light: '#dee0e3', deps: ['surface', 'text'] },
+    'line-strong': { light: '#c9cdd4', deps: ['surface', 'text'] },
+    'secondary-text': { light: '#646a73', deps: ['surface', 'text'] },
+    hover: { light: '#f2f3f5', deps: ['surface', 'text'] },
+    selected: { light: '#e1eaff', deps: ['surface', 'accent'] },
+    bubble: { light: '#c2dbff', dark: '#1e3769', deps: ['surface', 'accent'] },
+    selection: { light: '#c2dbff', dark: '#284a8a', deps: ['surface', 'accent'] },
+    'surface-muted': { light: '#f5f6f7', deps: ['surface', 'text'] },
+    'surface-sunken': { light: '#fafbfb', deps: ['surface'] },
+    keycap: { light: '#eff0f1', deps: ['surface', 'text'] },
+  },
+};
 
 export function presetBases(id: PresetId, mode: Mode): Record<BaseToken, string> {
   return Object.fromEntries(baseTokens.map((token, i) => [

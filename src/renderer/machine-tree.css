@@ -128,6 +128,8 @@
   color: var(--rail-text);
   font-weight: 560;
 }
+:root[data-sidebar-style="flat"] .sidebar-tree .session-row.active,
+:root[data-sidebar-style="flat"] .sidebar-tree .session-row.active:hover { background: var(--rail-selected); box-shadow: none; }
 /* Open in the split pane without the focus: pale cobalt, no raised card. The two swap
    when the focus moves. */
 .sidebar-tree .session-row.split-open {

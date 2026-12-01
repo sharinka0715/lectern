@@ -6,7 +6,7 @@ import { ThemeEditor } from '../src/renderer/theme/ThemeEditor';
 import { getLocale, setLocale } from '../src/shared/i18n';
 import { presetDefinition } from '../src/shared/theme/resolve';
 
-test('the color picker and hex field have distinct labels in both languages', t => {
+test('the editor labels color fields in both languages and shows the effective preset color', t => {
   const locale = getLocale();
   t.after(() => setLocale(locale));
   const globals = {
@@ -27,7 +27,7 @@ test('the color picker and hex field have distinct labels in both languages', t 
   ] as const) {
     setLocale(language);
     const html = renderToStaticMarkup(createElement(ThemeEditor, {
-      initial: { ...presetDefinition('lagoon'), name: 'Example' },
+      initial: { ...presetDefinition('sky'), name: 'Example' },
       close: () => {},
     }));
     const row = html.match(/<div\b[^>]*data-token="accent"[^>]*>(.*?)<\/div>/s)?.[1];
@@ -40,5 +40,8 @@ test('the color picker and hex field have distinct labels in both languages', t 
     assert.equal(fieldLabel[2], label);
     assert.equal(hex.match(/\bid="([^"]+)"/)?.[1], fieldLabel[1]);
     assert.doesNotMatch(hex, /\baria-label(?:ledby)?=/);
+    const selected = html.match(/<div\b[^>]*data-token="rail-selected"[^>]*>(.*?)<\/div>/s)?.[1];
+    assert.match(selected ?? '', /<input\b[^>]*type="text"[^>]*value="#f8fbfe"/);
+    assert.doesNotMatch(selected ?? '', /theme-color-reset/);
   }
 });

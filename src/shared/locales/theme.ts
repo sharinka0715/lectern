@@ -34,7 +34,7 @@ export const theme = {
   paper: ['纸张', 'Paper'],
   classic: ['经典', 'Classic'],
   bamboo: ['青竹', 'Bamboo'],
-  lagoon: ['湖青', 'Lagoon'],
+  sky: ['晴空', 'Sky'],
   errorTooLarge: ['主题文件超过 64 KB', 'The theme file is larger than 64 KB'],
   errorNotJson: ['不是有效的主题文件', 'Not a valid theme file'],
   errorVersion: ['不支持这个主题文件的版本', 'This theme file version is not supported'],

@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopPreferencesKey, desktopState, loadDesktopState, setDesktop } from '../src/renderer/desktop-state';
 import { deleteCustomTheme, installThemeRuntime, previewTheme, resolvedCurrent, saveCustomTheme, themeChangeEvent, themesKey, ThemeStoreError } from '../src/renderer/theme/runtime';
+import { presetSidebarStyle } from '../src/shared/theme/presets';
 import { presetDefinition } from '../src/shared/theme/resolve';
 import type { WindowColors } from '../src/shared/types';
 
@@ -35,7 +36,11 @@ function fakeStorage(t: TestContext) {
     themes: () => JSON.parse(store.getItem(themesKey) ?? '{"themes":[]}').themes };
 }
 
-const custom = { ...presetDefinition('lagoon'), name: 'Custom' };
+const custom = { ...presetDefinition('sky'), name: 'Custom' };
+
+test('sidebar styles are assigned to all four presets', () => {
+  assert.deepEqual(presetSidebarStyle, { paper: 'card', classic: 'flat', bamboo: 'card', sky: 'flat' });
+});
 
 test('custom theme storage validates each row, normalizes colors and updates a theme by id', t => {
   const { store, diagnostics, themes } = fakeStorage(t);
@@ -74,9 +79,10 @@ test('invalid theme and font preferences fall back independently', () => {
   for (const colorTheme of [undefined, 17, 'custom-1', 'custom-001122AA', ' unknown', 'paper\n']) {
     assert.equal(read({ colorTheme }).colorTheme, 'paper');
   }
-  for (const colorTheme of ['paper', 'classic', 'bamboo', 'lagoon', 'custom-0123abcd']) {
+  for (const colorTheme of ['paper', 'classic', 'bamboo', 'sky', 'custom-0123abcd']) {
     assert.equal(read({ colorTheme }).colorTheme, colorTheme);
   }
+  assert.equal(read({ colorTheme: 'lagoon' }).colorTheme, 'sky');
   const valid = read({ uiFont: '  中文字体 2 ', monoFont: 'Font_2-Name.' });
   assert.equal(valid.uiFont, '中文字体 2');
   assert.equal(valid.monoFont, 'Font_2-Name.');
@@ -93,6 +99,7 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
   const dispose = installThemeRuntime();
   try {
     assert.equal(dataset.colorTheme, 'paper');
+    assert.equal(dataset.sidebarStyle, 'card');
     assert.equal(desktopState().colorTheme, 'paper');
     assert.equal(style(), undefined);
     assert.deepEqual(diagnostics, ['theme fallback']);
@@ -100,9 +107,12 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
     win.addEventListener(themeChangeEvent, () => changes++);
     store.setItem(desktopPreferencesKey, JSON.stringify({ colorTheme: 'lagoon' }));
     win.dispatchEvent(Object.assign(new Event('storage'), { key: desktopPreferencesKey }));
-    assert.equal(dataset.colorTheme, 'lagoon');
-    assert.match(style()!.textContent, /--page-surface:light-dark\(#f1f8f9,#122023\)/);
-    previewTheme({ ...presetDefinition('lagoon'), light: { accent: '#aa3366', 'ansi-1': '#123456' } }, 'light');
+    assert.equal(dataset.colorTheme, 'sky');
+    assert.equal(dataset.sidebarStyle, 'flat');
+    assert.match(style()!.textContent, /--page-surface:light-dark\(#ffffff,#1a1d23\)/);
+    previewTheme({ ...presetDefinition('paper'), light: { accent: '#aa3366', 'ansi-1': '#123456' } }, 'light');
+    assert.equal(dataset.colorTheme, 'sky');
+    assert.equal(dataset.sidebarStyle, 'card');
     assert.equal(dataset.themePreview, 'light');
     assert.equal(resolvedCurrent().light['ansi-1'], '#123456');
     assert.match(style()!.textContent, /--accent:light-dark\(#aa3366,/);
@@ -110,18 +120,25 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
     assert.equal(windowColors.length, 0);
     previewTheme(null);
     assert.equal(dataset.themePreview, undefined);
-    assert.equal(resolvedCurrent().light.accent, '#0e7490');
+    assert.equal(dataset.sidebarStyle, 'flat');
+    assert.equal(resolvedCurrent().light.accent, '#215ae8');
     assert.equal(changes, 3);
     await delay(325);
     assert.deepEqual(windowColors, [{
-      light: { background: '#f1f8f9', caption: '#f1f8f9', symbol: '#122427' },
-      dark: { background: '#122023', caption: '#122023', symbol: '#dceeef' },
+      light: { background: '#ffffff', caption: '#ffffff', symbol: '#1f2329' },
+      dark: { background: '#1a1d23', caption: '#1a1d23', symbol: '#e3e6eb' },
     }]);
-    const id = saveCustomTheme(custom);
+    const id = saveCustomTheme({ ...custom, base: 'bamboo' });
     setDesktop({ colorTheme: id });
-    store.setItem(themesKey, JSON.stringify({ version: 1, themes: [{ ...custom, id, updatedAt: 1, light: { accent: '#123456' } }] }));
+    assert.equal(dataset.sidebarStyle, 'card');
+    store.setItem(themesKey, JSON.stringify({ version: 1, themes: [{
+      ...custom, id, base: 'lagoon', updatedAt: 1, light: { accent: '#123456' },
+    }] }));
     win.dispatchEvent(Object.assign(new Event('storage'), { key: themesKey }));
     assert.equal(dataset.colorTheme, id);
+    assert.equal(dataset.sidebarStyle, 'flat');
     assert.equal(resolvedCurrent().light.accent, '#123456');
+    assert.equal(resolvedCurrent().light['rail-selected'], '#f8fbfe');
+    assert.deepEqual(diagnostics, ['theme fallback']);
   } finally { dispose(); }
 });

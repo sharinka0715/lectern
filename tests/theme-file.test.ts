@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseThemeFile, serializeThemeFile, themeFilename } from '../src/shared/theme/theme-file';
+import { parseThemeFile, serializeThemeFile, themeFilename, validateThemeFile } from '../src/shared/theme/theme-file';
 
 const minimal = { lecternTheme: 1, name: '  我的主题  ', base: 'classic' };
 const parse = (fields: Record<string, unknown>) => parseThemeFile(JSON.stringify({ ...minimal, ...fields }));
@@ -14,8 +14,16 @@ test('minimal files trim names, default both palettes and ignore extra top-level
     ok: true, theme: { name: '我的主题', base: 'classic', light: {}, dark: {} }, warnings: [],
   });
   assert.equal(parse({ name: '🎨'.repeat(40) }).ok, true);
-  for (const base of ['paper', 'classic', 'bamboo', 'lagoon']) assert.equal(parse({ base }).ok, true);
+  for (const base of ['paper', 'classic', 'bamboo', 'sky']) assert.equal(parse({ base }).ok, true);
   assert.equal(themeFilename('a/\\:*?"<>|\x1f\x80b'), 'a-----------b.lectern-theme.json');
+});
+
+test('legacy bases migrate silently and export only explicit colors', () => {
+  const result = validateThemeFile({ lecternTheme: 1, name: 'x', base: 'lagoon' });
+  assert.deepEqual(result, { ok: true, theme: { name: 'x', base: 'sky', light: {}, dark: {} }, warnings: [] });
+  assert.ok(result.ok);
+  const theme = { ...result.theme, light: { accent: '#aa3366' } };
+  assert.deepEqual(JSON.parse(serializeThemeFile(theme)), { lecternTheme: 1, ...theme });
 });
 
 test('file validation reports size in UTF-8 bytes, shape, version, name, base and value errors', () => {

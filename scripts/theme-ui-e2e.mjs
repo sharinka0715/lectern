@@ -20,9 +20,9 @@ for (const name of ['ELECTRON_RUN_AS_NODE', 'LECTERN_DEV_URL', 'LECTERN_DEMO_SSH
 
 let app, page;
 const pageErrors = [];
-const presetNames = ['纸张', '经典', '青竹', '湖青'];
-const lagoonLight = { surface: '#f1f8f9', accent: '#0e7490', terminal: '#f7fbfb' };
-const lagoonDarkSurface = '#122023';
+const presetNames = ['纸张', '经典', '青竹', '晴空'];
+const skyLight = { surface: '#ffffff', accent: '#215ae8', terminal: '#f6f8fd' };
+const skyDarkSurface = '#1a1d23';
 const shell = () => page.locator('.desktop-window > .app-shell');
 const primaryPaneSelector = '.desktop-window > .app-shell .desk-pane[data-view="primary"]';
 const settings = () => shell().getByRole('dialog', { name: '设置', exact: true });
@@ -101,10 +101,10 @@ async function waitWindowColors() {
   while (Date.now() < end) {
     try { colors = JSON.parse(await readFile(path.join(profile, 'window-colors.json'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (colors?.light.background === lagoonLight.surface && colors?.dark.background === lagoonDarkSurface) return;
+    if (colors?.light.background === skyLight.surface && colors?.dark.background === skyDarkSurface) return;
     await delay(100);
   }
-  assert.fail('Window colors did not persist lagoon: ' + JSON.stringify(colors));
+  assert.fail('Window colors did not persist sky: ' + JSON.stringify(colors));
 }
 
 async function editAccent() {
@@ -112,7 +112,7 @@ async function editAccent() {
   await editor().getByRole('heading', { name: '编辑主题', exact: true }).waitFor();
   const base = editor().locator('label > select');
   assert.deepEqual(await base.locator('option').allTextContents(), presetNames);
-  assert.equal(await base.inputValue(), 'lagoon');
+  assert.equal(await base.inputValue(), 'sky');
   assert.equal(await editor().getByRole('button', { name: '浅色', exact: true }).getAttribute('aria-pressed'), 'true');
   const row = editor().locator('.theme-color-row[data-token="accent"]');
   const accent = row.locator('input.theme-hex[type="text"]').and(row.getByLabel('强调色', { exact: true }));
@@ -141,33 +141,49 @@ try {
   assert.equal(await page.locator('#lectern-theme').count(), 0);
   await screenshots('theme-cards');
 
-  await card('湖青').click();
-  await waitColor('surface', lagoonLight.surface);
-  await mode('dark');
-  await waitColor('surface', lagoonDarkSurface);
-  await waitWindowColors();
   await closeSettings();
   await openDemoChat();
-  await screenshots('theme-lagoon-dark');
+  await openSettings();
+  await card('经典').click();
+  await waitColor('rail-selected', '#ebebeb');
+  await page.waitForFunction(expected => {
+    const row = document.querySelector('.sidebar-tree .session-row.active');
+    if (!row || document.documentElement.dataset.sidebarStyle !== 'flat') return false;
+    const style = getComputedStyle(row);
+    return style.backgroundColor === expected && style.boxShadow === 'none';
+  }, rgb('#ebebeb'));
+  await card('纸张').click();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.sidebar-tree .session-row.active');
+    return document.documentElement.dataset.sidebarStyle === 'card' && row && getComputedStyle(row).boxShadow !== 'none';
+  });
+
+  await card('晴空').click();
+  await waitColor('surface', skyLight.surface);
+  await mode('dark');
+  await waitColor('surface', skyDarkSurface);
+  await waitWindowColors();
+  await closeSettings();
+  await screenshots('theme-sky-dark');
   await restart();
-  await waitColor('surface', lagoonDarkSurface);
-  assert.equal(await page.locator('html').getAttribute('data-color-theme'), 'lagoon');
+  await waitColor('surface', skyDarkSurface);
+  assert.equal(await page.locator('html').getAttribute('data-color-theme'), 'sky');
 
   await openSettings();
   await mode('light');
   await editAccent();
   await screenshots('theme-editor');
   await editor().getByRole('button', { name: '取消', exact: true }).click();
-  await waitColor('accent', lagoonLight.accent);
+  await waitColor('accent', skyLight.accent);
   assert.equal((await themesStored()).length, 0);
   await editAccent();
   await closeSettings();
-  await waitColor('accent', lagoonLight.accent);
+  await waitColor('accent', skyLight.accent);
   assert.equal((await themesStored()).length, 0);
   await openSettings();
   await editAccent();
   await editor().getByRole('button', { name: '保存', exact: true }).click();
-  const custom = '湖青 副本';
+  const custom = '晴空 副本';
   await selectedCard(custom).waitFor();
   const saved = await themesStored();
   assert.equal(saved.length, 1);
@@ -185,7 +201,7 @@ try {
   const menu = await actions(custom);
   await menu.getByRole('menuitem', { name: '导出…', exact: true }).click();
   await menu.waitFor({ state: 'hidden' });
-  const expected = { lecternTheme: 1, name: custom, base: 'lagoon', light: { accent: '#aa3366' }, dark: {} };
+  const expected = { lecternTheme: 1, name: custom, base: 'sky', light: { accent: '#aa3366' }, dark: {} };
   let exportedText;
   const end = Date.now() + 10_000;
   while (Date.now() < end) {
@@ -250,8 +266,8 @@ try {
   }, [terminalSelector, rgb(hex)]);
   await expectTerminalColor('#fdfaf3');
   await openSettings();
-  await card('湖青').click();
-  await expectTerminalColor(lagoonLight.terminal);
+  await card('晴空').click();
+  await expectTerminalColor(skyLight.terminal);
   await closeSettings();
   assert.equal(await terminal.getAttribute('data-theme-fixture'), 'same-terminal');
   assert.deepEqual(pageErrors, []);
