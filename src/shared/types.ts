@@ -579,6 +579,8 @@ export interface RendererDiagnostic {
 export type ChatView = 'primary' | 'secondary';
 export type MenuAction = "preferences" | "help" | "checkForUpdates";
 
+export type WindowColors = Record<'light' | 'dark', { background: string; caption: string; symbol: string }>;
+
 export interface DesktopAPI {
   onMenuAction(callback: (action: MenuAction) => void): () => void;
   /** Includes the current native window state after subscribing. */
@@ -589,6 +591,9 @@ export interface DesktopAPI {
   setLocalePreference(preference: LocalePreference): Promise<LocaleState>;
   onLocaleChange(callback: (state: LocaleState) => void): () => void;
   setWindowTheme(theme: 'system' | 'light' | 'dark'): Promise<void>;
+  setWindowColors(colors: WindowColors): Promise<void>;
+  exportThemeFile(suggestedName: string, content: string): Promise<string | null>;
+  importThemeFile(): Promise<string | null>;
   diagnosticsInfo(): Promise<DiagnosticsInfo>;
   setDiagnosticContent(enabled: boolean): Promise<DiagnosticsInfo>;
   openDiagnosticsDirectory(): Promise<void>;

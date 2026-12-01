@@ -23,6 +23,7 @@ import { settings } from './settings';
 import { shared } from './shared';
 import { sidebar } from './sidebar';
 import { telemetry } from './telemetry';
+import { theme } from './theme';
 import { update } from './update';
 import { workbench } from './workbench';
 
@@ -51,6 +52,7 @@ export const dictionaries = {
   shared,
   sidebar,
   telemetry,
+  theme,
   update,
   workbench,
 } as const;

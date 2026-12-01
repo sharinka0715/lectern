@@ -13,7 +13,7 @@
 @keyframes context-toast-in { from { opacity: 0; transform: translate(-50%, 6px); } }
 .confirm-action.modal { width: min(460px, calc(100vw - 32px)); }
 .confirm-action h2 { margin: 0 0 calc(4 * var(--ui-px)); font-size: var(--text-body); }
-.danger-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: calc(36 * var(--ui-px)); padding: 0 15px; border-radius: 9px; background: var(--danger); color: #fff; font-size: var(--text-label); font-weight: 560; white-space: nowrap; }
+.danger-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: calc(36 * var(--ui-px)); padding: 0 15px; border-radius: 9px; background: var(--danger); color: var(--on-danger); font-size: var(--text-label); font-weight: 560; white-space: nowrap; }
 .danger-button:hover { filter: brightness(1.06); }
 .confirm-action .modal-description:has(+ .confirm-action-detail) { margin-bottom: 0; }
 .confirm-action .confirm-action-detail { margin-top: calc(8 * var(--ui-px)); color: var(--warning); }

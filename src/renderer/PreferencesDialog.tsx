@@ -59,6 +59,7 @@ import type { LocaleState } from '../shared/types';
 import type { SshMasterState } from '../shared/ssh-connections';
 import { reportActionError } from './diagnostics';
 import { showToast } from './ContextMenu';
+import { ThemeFontSettings, ThemeSection } from './theme/ThemeSection';
 
 const cacheTtlLabels: Record<PromptCacheTtlPreset, MessageKey> = {
   default: 'prefs.cacheTtlDefault', 'both-5m': 'prefs.cacheTtlBoth5m', 'both-1h': 'prefs.cacheTtlBoth1h',
@@ -221,6 +222,8 @@ export function PreferencesDialog({
                   <option value="dark">{t('prefs.themeDark')}</option>
                 </select>
               </label>
+              <ThemeSection />
+              <ThemeFontSettings platform={platform} />
               <label>
                 {t('prefs.fontSize')}
                 <span>

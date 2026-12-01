@@ -22,6 +22,7 @@ export const stepSeconds = {
   'context-menu-e2e': 2, 'scroll-anchor-e2e': 6, 'content-fade-e2e': 28, 'attachment-ui-e2e': 13,
   'composer-chips-e2e': 22, 'composer-focus-e2e': 30, 'attachment-thumbnail-e2e': 7, 'subagent-column-e2e': 22,
   'task-column-e2e': 17, 'quit-dialog-e2e': 35,
+  'theme-ui-e2e': 30,
   'foreground-shell-e2e': 11, 'permission-ui-e2e': 24, 'native-dialog-ui-e2e': 12, 'question-early-e2e': 12,
   'background-work-e2e': 16, 'cache-ttl-e2e': 26, 'question-early-hooks-e2e': 13, 'permission-hooks-e2e': 26,
 };
@@ -48,6 +49,7 @@ export const platformSeconds = {
     'ssh-config-import-e2e': 5, 'ssh-login-ui-e2e': 29, 'ssh-status-ui-e2e': 10, 'ssh-ui-e2e': 17,
     'subagent-column-e2e': 32, 'task-column-e2e': 25, 'titlebar-ui-e2e': 22, 'trust-ui-e2e': 13,
     'update-ui-e2e': 20, 'workbench-ui-e2e': 16,
+    'theme-ui-e2e': 60,
   },
 };
 /** Steps every shard runs (the e2e need dist/); all others go to exactly one shard. */

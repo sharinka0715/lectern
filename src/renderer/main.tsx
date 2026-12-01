@@ -8,8 +8,10 @@ import { systemLocale } from "../shared/i18n";
 import "katex/dist/katex.min.css";
 import { installFormulaCopy } from "./markdown-math";
 import "./styles.css";
+import { installThemeRuntime } from "./theme/runtime";
 
 installRendererDiagnostics();
+installThemeRuntime();
 // Copying a selection with a formula gives its TeX source as text.
 installFormulaCopy();
 

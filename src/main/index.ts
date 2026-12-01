@@ -4,7 +4,7 @@ import { editMenuItems } from './edit-menu';
 import { artifactMediaType } from '../backend/artifact-media';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { Backend, validateWorkspace, WorkspaceChangedError } from '../backend';
 import { HistoryIndexDiskStore } from '../backend/history-index-disk-store';
@@ -32,6 +32,8 @@ import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
 import { sshOnly, sshOnlyMessage } from '../shared/supported-targets';
 import { launchPreferences } from '../shared/prompt-cache';
+import { maxThemeFileBytes, themeFilename } from '../shared/theme/theme-file';
+import { loadWindowColors, saveWindowColors, validateWindowColors } from './window-colors';
 import { configureDiagnostics, diagnostic, errorDetails, getDiagnosticsInfo, setDiagnosticContent, flushDiagnostics, closeDiagnostics } from '../diagnostics';
 
 process.setSourceMapsEnabled?.(true);
@@ -71,6 +73,10 @@ const quitTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const quitCheckMs = 3000;
 // Playwright drives the app: quitting asks only when the test sets LECTERN_QUIT_PROMPT=1.
 const automatedRun = app.commandLine.hasSwitch('remote-debugging-port') || process.env.LECTERN_SILENT_WINDOWS === '1';
+const themeTest = automatedRun ? { exportPath: undefined as string | undefined, importPath: undefined as string | undefined } : undefined;
+if (themeTest) Object.assign(globalThis, { __lecternThemeTest: themeTest });
+const windowColorsFile = path.join(app.getPath('userData'), 'window-colors.json');
+let windowColors = loadWindowColors(windowColorsFile);
 const devUrl = !app.isPackaged ? process.env.LECTERN_DEV_URL : undefined;
 let rendererReports = 0;
 let rendererReportWindow = 0;
@@ -128,10 +134,39 @@ function reportRenderer(value: RendererDiagnostic) {
   });
 }
 
+const currentWindowColors = () => windowColors[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
+
 function captionColors() {
-  return nativeTheme.shouldUseDarkColors
-    ? { color: '#191a1c', symbolColor: '#f2f2f3' }
-    : { color: '#f7f7f8', symbolColor: '#202124' };
+  const { caption, symbol } = currentWindowColors();
+  return { color: caption, symbolColor: symbol };
+}
+
+function applyWindowColors() {
+  if (!window || window.isDestroyed()) return;
+  window.setBackgroundColor(currentWindowColors().background);
+  if (process.platform !== 'darwin') window.setTitleBarOverlay(captionColors());
+}
+
+async function readThemeFile(filename: string): Promise<string> {
+  const file = await open(filename, 'r');
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw new Error(t('theme.errorNotJson'));
+    if (stat.size > maxThemeFileBytes) throw new Error(t('theme.errorTooLarge'));
+    // Keep the limit even if the file grows after stat.
+    const bytes = Buffer.alloc(maxThemeFileBytes + 1);
+    let size = 0;
+    while (size < bytes.length) {
+      const { bytesRead } = await file.read(bytes, size, bytes.length - size, size);
+      if (!bytesRead) break;
+      size += bytesRead;
+    }
+    if (size > maxThemeFileBytes) throw new Error(t('theme.errorTooLarge'));
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size)); }
+    catch { throw new Error(t('theme.errorNotJson')); }
+  } finally {
+    await file.close();
+  }
 }
 
 const silentWindows = silentWindowsRequested();
@@ -148,7 +183,7 @@ function createWindow() {
     // on the CI runner), and the e2e lay out against this size and resize it themselves.
     ...(silentWindows && { show: false, enableLargerThanScreen: true }),
     width: 1280, height: 880, minWidth: 850, minHeight: 600,
-    title: 'Lectern', icon: appIcon, backgroundColor: nativeTheme.shouldUseDarkColors ? '#202123' : '#ffffff',
+    title: 'Lectern', icon: appIcon, backgroundColor: currentWindowColors().background,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
       ? { titleBarOverlay: { height: 44 }, trafficLightPosition: { x: 16, y: 15 } }
@@ -295,9 +330,7 @@ function shutDown() {
 
 async function boot() {
   await initializeDiagnostics();
-  if (process.platform !== 'darwin') {
-    nativeTheme.on('updated', () => window?.setTitleBarOverlay(captionColors()));
-  }
+  nativeTheme.on('updated', applyWindowColors);
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
   app.setAboutPanelOptions({ applicationName: 'Lectern', applicationVersion: app.getVersion(), iconPath: appIcon });
   // Renderer cannot fetch remote images, analytics, or arbitrary cloud resources.
@@ -405,6 +438,37 @@ async function boot() {
     setWindowTheme: theme => {
       if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('Invalid window theme');
       nativeTheme.themeSource = theme;
+    },
+    setWindowColors: value => {
+      const colors = validateWindowColors(value);
+      saveWindowColors(windowColorsFile, colors);
+      windowColors = colors;
+      applyWindowColors();
+    },
+    exportThemeFile: async (suggestedName, content) => {
+      if (typeof suggestedName !== 'string' || typeof content !== 'string') throw new Error(t('theme.errorNotJson'));
+      if (Buffer.byteLength(content, 'utf8') > maxThemeFileBytes) throw new Error(t('theme.errorTooLarge'));
+      let filename = themeTest?.exportPath;
+      if (!filename) {
+        const result = await dialog.showSaveDialog(window!, {
+          defaultPath: themeFilename(suggestedName), filters: [{ name: 'JSON', extensions: ['json'] }],
+        });
+        if (result.canceled || !result.filePath) return null;
+        filename = result.filePath;
+      }
+      await writeFile(filename, content, 'utf8');
+      return filename;
+    },
+    importThemeFile: async () => {
+      let filename = themeTest?.importPath;
+      if (!filename) {
+        const result = await dialog.showOpenDialog(window!, {
+          properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }],
+        });
+        if (result.canceled || !result.filePaths[0]) return null;
+        filename = result.filePaths[0];
+      }
+      return readThemeFile(filename);
     },
     diagnosticsInfo: () => getDiagnosticsInfo(),
     setDiagnosticContent: enabled => updateDiagnosticContent(enabled),

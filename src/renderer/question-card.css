@@ -63,7 +63,7 @@
 .permission-subtitle { margin: calc(4 * var(--ui-px)) 0 0; overflow-wrap: anywhere; }
 .permission-content { max-height: 16lh; overflow: auto; }
 .permission-content pre { margin: 0; }
-.permission-add { color: var(--success, #2f855a); background: color-mix(in srgb, var(--success, #2f855a) 12%, transparent); display: inline-block; min-width: 100%; }
+.permission-add { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); display: inline-block; min-width: 100%; }
 .permission-del { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); display: inline-block; min-width: 100%; }
 /* "Auto mode can't check actions in this session": Lectern's explanation, Claude Code's
    own paragraphs, and choices made with keys (Enter, Shift+Tab) rather than numbers. */

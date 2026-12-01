@@ -36,6 +36,9 @@ const api: DesktopAPI = {
     return () => { ipcRenderer.removeListener('lectern:locale', listener); };
   },
   setWindowTheme: theme => ipcRenderer.invoke('lectern:setWindowTheme', theme),
+  setWindowColors: colors => ipcRenderer.invoke('lectern:setWindowColors', colors),
+  exportThemeFile: (suggestedName, content) => ipcRenderer.invoke('lectern:exportThemeFile', suggestedName, content),
+  importThemeFile: () => ipcRenderer.invoke('lectern:importThemeFile'),
   diagnosticsInfo: () => ipcRenderer.invoke('lectern:diagnosticsInfo'),
   setDiagnosticContent: enabled => ipcRenderer.invoke('lectern:setDiagnosticContent', enabled),
   openDiagnosticsDirectory: () => ipcRenderer.invoke('lectern:openDiagnosticsDirectory'),

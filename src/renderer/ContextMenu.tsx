@@ -11,6 +11,8 @@ export interface MenuAction {
   onSelect(): unknown;
   disabled?: boolean;
   danger?: boolean;
+  /** Require a second click in the same open menu with this label. */
+  confirmLabel?: string;
   /** Shown dimmed after the label, e.g. a shortcut or the reason it is disabled. */
   hint?: string;
 }
@@ -104,6 +106,7 @@ const topLayer = () => [...document.querySelectorAll<HTMLDialogElement>("dialog[
 
 function Menu({ pending, onClose }: { pending: Pending; onClose(): void }) {
   const element = useRef<HTMLDivElement>(null);
+  const [armed, setArmed] = useState<MenuAction>();
   useLayoutEffect(() => {
     const el = element.current!;
     el.showPopover();
@@ -130,9 +133,12 @@ function Menu({ pending, onClose }: { pending: Pending; onClose(): void }) {
     {pending.items.map((item, index) => item === "separator"
       ? <div key={`s${index}`} role="separator" className="context-menu-separator" />
       : <button key={`${index}:${item.label}`} type="button" role="menuitem" disabled={item.disabled}
-        data-danger={item.danger || undefined} onClick={() => { element.current?.hidePopover(); void run(item); }}>
+        data-danger={item.danger || undefined} onClick={() => {
+          if (item.confirmLabel && armed !== item) { setArmed(item); return; }
+          element.current?.hidePopover(); void run(item);
+        }}>
         <span className="context-menu-icon" aria-hidden="true">{item.icon}</span>
-        <span className="context-menu-label">{item.label}</span>
+        <span className="context-menu-label">{armed === item ? item.confirmLabel : item.label}</span>
         {item.hint && <span className="context-menu-hint">{item.hint}</span>}
       </button>)}
   </div>;

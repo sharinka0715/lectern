@@ -21,7 +21,7 @@ export const prefs = {
   // Language names are shown in their own language.
   languageZh: ['简体中文', '简体中文'],
   languageEn: ['English', 'English'],
-  theme: ['主题', 'Theme'],
+  theme: ['外观模式', 'Mode'],
   themeLabel: ['界面主题', 'Interface theme'],
   themeSystem: ['跟随系统', 'System'],
   themeLight: ['浅色', 'Light'],

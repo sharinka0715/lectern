@@ -124,7 +124,7 @@
 .sidebar-tree .session-row:hover { background: var(--rail-hover); color: var(--rail-text); }
 .sidebar-tree .session-row.active {
   background: color-mix(in srgb, var(--row-accent) 8%, var(--rail-raised));
-  box-shadow: 0 0 0 1px var(--rail-line), 0 1px 2px rgb(60 44 22 / 6%);
+  box-shadow: 0 0 0 1px var(--rail-line), 0 1px 2px rgb(var(--shadow-rgb) / 6%);
   color: var(--rail-text);
   font-weight: 560;
 }
@@ -220,7 +220,7 @@
 /* Reply done, background work still running: a hollow ring that keeps breathing. */
 .sidebar-tree .state-background { background: transparent; box-shadow: inset 0 0 0 1.5px var(--live); animation: sidebar-reply-pulse 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .sidebar-tree .state-working, .sidebar-tree .state-background { animation: none; } }
-.sidebar-tree .state-unread { --unread-dot: light-dark(#3d6fd8, #7aa5f5); background: var(--unread-dot); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.sidebar-tree .state-unread { background: var(--unread-dot); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 /* Keep the hollow, breathing background indicator in the same column when unread. */
 .sidebar-tree .state-background.state-unread { background: transparent; box-shadow: inset 0 0 0 1.5px var(--unread-dot), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .sidebar-tree .state-waiting { background: var(--signal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 22%, transparent); }

@@ -47,18 +47,25 @@
   --rail-split-faint: light-dark(#e6ebf4, #212a3c);
 
   /* Paper */
-  --surface: light-dark(#f8f4ec, #22201c);
-  --surface-raised: light-dark(#fffdf8, #2a2723);
-  --surface-muted: light-dark(#efe9de, #302c27);
+  --page-surface: light-dark(#f8f4ec, #22201c);
+  --surface: var(--page-surface);
+  --page-surface-raised: light-dark(#fffdf8, #2a2723);
+  --surface-raised: var(--page-surface-raised);
+  --page-surface-muted: light-dark(#efe9de, #302c27);
+  --surface-muted: var(--page-surface-muted);
   --surface-sunken: light-dark(#f2ede3, #1b1916);
   --bubble: light-dark(#ece4d5, #36312a);
   --keycap: light-dark(#e7dfd0, #3a352e);
   --sidebar: var(--rail);
-  --line: light-dark(#e4dccd, #39342d);
+  --page-line: light-dark(#e4dccd, #39342d);
+  --line: var(--page-line);
   --line-strong: light-dark(#d2c8b6, #4a443b);
-  --text: light-dark(#2a2622, #ede6da);
-  --secondary-text: light-dark(#575047, #c9bfb0);
-  --muted: light-dark(#746b5f, #9c9284);
+  --page-text: light-dark(#2a2622, #ede6da);
+  --text: var(--page-text);
+  --page-secondary-text: light-dark(#575047, #c9bfb0);
+  --secondary-text: var(--page-secondary-text);
+  --page-muted: light-dark(#746b5f, #9c9284);
+  --muted: var(--page-muted);
   --accent: light-dark(#345cad, #9db8f0);
   --on-accent: light-dark(#fff, #1c1916);
   --action: light-dark(#b65a38, #e28a62);
@@ -68,8 +75,10 @@
   --tile: light-dark(#fbf6ec, #2f2a24);
   --tile-line: light-dark(#e2d7c4, #433c33);
   --tile-ink: light-dark(#2a2622, #ede6da);
-  --hover: light-dark(#efe8db, #2f2b26);
-  --selected: light-dark(#e7dece, #37322b);
+  --page-hover: light-dark(#efe8db, #2f2b26);
+  --hover: var(--page-hover);
+  --page-selected: light-dark(#e7dece, #37322b);
+  --selected: var(--page-selected);
   --selection: light-dark(#d6e0f4, #3d4a63);
   --scroll-thumb: light-dark(#d2c7b4, #4d463d);
   --disabled-bg: light-dark(#e8e1d4, #34302a);
@@ -89,10 +98,13 @@
   --warning-bg: light-dark(#fbf1d9, #352c1b);
   --warning-line: light-dark(#ead5a3, #5c4b28);
   --danger: light-dark(#b13a30, #ff9f92);
+  --on-danger: light-dark(#fff, #fff);
   --danger-dot: light-dark(#cb4a3e, #f07d6f);
   --danger-bg: light-dark(#f9ebe6, #3a2421);
   --danger-line: light-dark(#ebc9bf, #5e3a33);
   --backdrop: rgb(44 34 22 / 34%);
+  --unread-dot: light-dark(#3d6fd8, #7aa5f5);
+  --context-warn: light-dark(#e2741f, #f29a52);
   /* The terminal is paper too; dark mode keeps the espresso. */
   --terminal: light-dark(#fdfaf3, #1d1a17);
   --terminal-raised: light-dark(#f3ede2, #26221e);
@@ -103,14 +115,17 @@
   --terminal-focus: var(--accent);
   --terminal-error: light-dark(#f9ebe6, #3e2622);
   --terminal-danger: light-dark(#b13a30, #ffb4a8);
-  --shadow-soft: 0 1px 2px rgb(60 44 22 / 6%), 0 4px 14px rgb(60 44 22 / 5%);
-  --shadow-pop: 0 1px 3px rgb(60 44 22 / 9%), 0 12px 32px rgb(60 44 22 / 15%);
-  --shadow-modal: 0 2px 8px rgb(60 44 22 / 10%), 0 28px 80px rgb(60 44 22 / 24%);
+  --shadow-rgb: 60 44 22;
+  --shadow-soft: 0 1px 2px rgb(var(--shadow-rgb) / 6%), 0 4px 14px rgb(var(--shadow-rgb) / 5%);
+  --shadow-pop: 0 1px 3px rgb(var(--shadow-rgb) / 9%), 0 12px 32px rgb(var(--shadow-rgb) / 15%);
+  --shadow-modal: 0 2px 8px rgb(var(--shadow-rgb) / 10%), 0 28px 80px rgb(var(--shadow-rgb) / 24%);
   color: var(--text);
   background: var(--surface);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme-preview="light"] { color-scheme: light; }
+:root[data-theme-preview="dark"] { color-scheme: dark; }
 
 /* Inside the rail, surfaces read one cream deeper; text and state colors stay. */
 .sidebar,
@@ -129,15 +144,15 @@
 }
 /* Dialogs opened from the rail render on the main paper again. */
 .sidebar dialog {
-  --surface: light-dark(#f8f4ec, #22201c);
-  --surface-raised: light-dark(#fffdf8, #2a2723);
-  --surface-muted: light-dark(#efe9de, #302c27);
-  --line: light-dark(#e4dccd, #39342d);
-  --text: light-dark(#2a2622, #ede6da);
-  --secondary-text: light-dark(#575047, #c9bfb0);
-  --muted: light-dark(#746b5f, #9c9284);
-  --hover: light-dark(#efe8db, #2f2b26);
-  --selected: light-dark(#e7dece, #37322b);
+  --surface: var(--page-surface);
+  --surface-raised: var(--page-surface-raised);
+  --surface-muted: var(--page-surface-muted);
+  --line: var(--page-line);
+  --text: var(--page-text);
+  --secondary-text: var(--page-secondary-text);
+  --muted: var(--page-muted);
+  --hover: var(--page-hover);
+  --selected: var(--page-selected);
   color: var(--text);
 }
 
@@ -249,7 +264,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   border-radius: 9px;
   border: 1px solid var(--rail-line);
   background: var(--rail-raised);
-  box-shadow: 0 1px 2px rgb(60 44 22 / 5%);
+  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 5%);
   color: var(--rail-text);
   font-size: var(--text-ui);
   font-weight: 560;
@@ -563,7 +578,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   height: calc(24 * var(--ui-px));
   border-radius: 7px;
   background: var(--tile);
-  box-shadow: inset 0 0 0 1px var(--tile-line), 0 1px 2px rgb(60 44 22 / 8%);
+  box-shadow: inset 0 0 0 1px var(--tile-line), 0 1px 2px rgb(var(--shadow-rgb) / 8%);
   color: var(--tile-ink);
 }
 .message-heading strong { font-size: var(--text-label); font-weight: 650; color: var(--secondary-text); }
@@ -1054,6 +1069,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .terminal-panel-manual .terminal-control-toggle:hover:not(:disabled) { background: var(--terminal-line); }
 .terminal-panel-manual pre, .terminal-viewport { height: min(var(--terminal-height, 380px), calc(100vh - 300px)); min-height: 100px; }
 .terminal-viewport { padding: calc(9 * var(--ui-px)) 12px; overflow: auto; overscroll-behavior: contain; background: var(--terminal); color: var(--terminal-text); font-size: var(--text-meta); }
+.terminal-viewport .xterm .xterm-viewport { background: var(--terminal); }
 .terminal-viewport:focus-within { outline: 2px solid var(--terminal-focus); outline-offset: -2px; }
 .terminal-grid { width: max-content; min-width: 100%; }
 .terminal-control-error { padding: calc(7 * var(--ui-px)) 13px; background: var(--terminal-error); color: var(--terminal-danger); font-size: var(--text-meta); line-height: 1.6; overflow-wrap: anywhere; }
@@ -1147,7 +1163,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   font-size: var(--text-label);
 }
 .segmented button:hover:not(:disabled):not(.selected) { color: var(--text); }
-.segmented button.selected { background: var(--surface-raised); color: var(--text); font-weight: 560; box-shadow: 0 1px 2px rgb(60 44 22 / 10%), 0 0 0 1px var(--line); }
+.segmented button.selected { background: var(--surface-raised); color: var(--text); font-weight: 560; box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 10%), 0 0 0 1px var(--line); }
 
 /* ───────── Forms ───────── */
 .field-label { display: flex; flex-direction: column; gap: calc(7 * var(--ui-px)); margin-bottom: calc(16 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-label); font-weight: 520; }
@@ -1385,7 +1401,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .context-ring .ring-value { stroke: var(--accent); stroke-linecap: round; transition: stroke-dasharray .4s ease, stroke .4s ease; }
 .context-ring[data-level="low"] .ring-value { stroke: var(--live); }
 .context-ring[data-level="mid"] .ring-value { stroke: var(--accent); }
-.context-ring[data-level="warn"] .ring-value { stroke: light-dark(#e2741f, #f29a52); }
+.context-ring[data-level="warn"] .ring-value { stroke: var(--context-warn); }
 .context-ring[data-level="high"] .ring-value { stroke: var(--danger-dot); }
 .telemetry-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .session-setting-trigger {

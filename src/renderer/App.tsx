@@ -2,6 +2,7 @@ import { SettingsFileEditor, SettingsOverrideDialog, type OverrideDecision } fro
 import type { SettingsOverrideSource } from '../shared/conversation-settings';
 import { PreferencesDialog } from "./PreferencesDialog";
 import { WindowTitlebar } from "./WindowTitlebar";
+import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS } from "../shared/theme/fonts";
 import { SplitButtons, SplitWorkspace } from "./SplitWorkspace";
 import { archiveKey, archiveSession, desktopState, focusChat, forgetProject, pruneSidebarFolds, sameChat, setDesktop, showChat, shownIn, sidebarFoldsKept, splitChat, unfocusedChat, useDesktopState, type ChatTarget } from "./desktop-state";
 import { Search, Settings2 } from "lucide-react";
@@ -184,6 +185,10 @@ function ChatPane({ view, resumes, setResume }: {
     const root = document.documentElement;
     root.dataset.theme = prefs.theme;
     root.style.setProperty("--ui-font-size", prefs.fontSize + "px");
+    if (prefs.uiFont) root.style.setProperty("--font-sans", '"' + prefs.uiFont + '", ' + DEFAULT_FONT_SANS);
+    else root.style.removeProperty("--font-sans");
+    if (prefs.monoFont) root.style.setProperty("--font-mono", '"' + prefs.monoFont + '", ' + DEFAULT_FONT_MONO);
+    else root.style.removeProperty("--font-mono");
     root.style.setProperty("--ui-spacing", String(prefs.rowSpacing / 100));
     root.style.setProperty("--composer-max-lines", String(prefs.composerMaxLines));
     root.style.setProperty("--chat-line-height", String(prefs.chatLineHeight / 100));
@@ -194,7 +199,7 @@ function ChatPane({ view, resumes, setResume }: {
     root.style.setProperty("--preview-code-line-height", String(prefs.previewCodeLineHeight / 100));
     root.style.setProperty("--preview-text-font-size", prefs.previewTextFontSize + "px");
     root.style.setProperty("--preview-text-line-height", String(prefs.previewTextLineHeight / 100));
-  }, [primary, prefs.theme, prefs.fontSize, prefs.rowSpacing, prefs.composerMaxLines, prefs.chatLineHeight,
+  }, [primary, prefs.theme, prefs.uiFont, prefs.monoFont, prefs.fontSize, prefs.rowSpacing, prefs.composerMaxLines, prefs.chatLineHeight,
     prefs.composerLineHeight, prefs.toolSummaryFontSize, prefs.conversationWidth, prefs.previewCodeFontSize,
     prefs.previewCodeLineHeight, prefs.previewTextFontSize, prefs.previewTextLineHeight]);
   useEffect(() => {

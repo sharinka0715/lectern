@@ -1,0 +1,188 @@
+import { useMemo, useSyncExternalStore } from 'react';
+import { t } from '../../shared/i18n';
+import { isCustomThemeId, isPreset, PAPER_CAPTIONS, presetIds, presetLabel } from '../../shared/theme/presets';
+import { compileThemeCss, isPaperTheme, presetDefinition, resolveTheme, type ResolvedTheme, type ThemeDefinition } from '../../shared/theme/resolve';
+import { parseThemeFile, validateThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
+import type { Mode } from '../../shared/theme/tokens';
+import type { WindowColors } from '../../shared/types';
+import { desktopPreferencesKey, desktopState, reloadDesktopThemePreferences, setDesktop, subscribeDesktop } from '../desktop-state';
+import { reportActionError, reportDiagnostic } from '../diagnostics';
+
+export const themesKey = 'lectern.themes.v1';
+const themeLimit = 30;
+export const themeChangeEvent = 'lectern-theme-change';
+export const colorSchemeQuery = '(prefers-color-scheme: dark)';
+type StoredTheme = NamedTheme & { id: string; updatedAt: number };
+export type ThemeListItem = { id: string; name: string; builtin: boolean; definition: ThemeDefinition };
+
+const builtin = presetIds.map(id => ({ id, definition: presetDefinition(id) }));
+const paper = builtin[0].definition;
+const storeListeners = new Set<() => void>();
+const subscribeStore = (listener: () => void) => {
+  storeListeners.add(listener);
+  return () => { storeListeners.delete(listener); };
+};
+const storeChanged = () => storeListeners.forEach(listener => listener());
+let storedText: string | null | undefined;
+let storedThemes: StoredTheme[] = [];
+
+function readStoredThemes(): StoredTheme[] {
+  let text: string | null = null;
+  try { text = localStorage.getItem(themesKey); } catch { /* Use built-ins without storage. */ }
+  if (text === storedText) return storedThemes;
+  storedText = text;
+  storedThemes = [];
+  if (text === null) return storedThemes;
+  try {
+    const value = JSON.parse(text);
+    if (value?.version !== 1 || !Array.isArray(value.themes)) throw new Error('Invalid theme store');
+    const ids = new Set<string>();
+    for (const [index, entry] of value.themes.entries()) {
+      const id: unknown = entry?.id, updatedAt: unknown = entry?.updatedAt;
+      let parsed: ReturnType<typeof parseThemeFile> | undefined;
+      try { parsed = parseThemeFile(JSON.stringify({ ...entry, lecternTheme: 1 })); } catch { /* Drop this entry below. */ }
+      if (storedThemes.length >= themeLimit || !isCustomThemeId(id) || ids.has(id)
+          || typeof updatedAt !== 'number' || !Number.isFinite(updatedAt) || updatedAt < 0 || !parsed?.ok) {
+        reportDiagnostic({ kind: 'action', message: 'theme store dropped entry', data: { index } });
+        continue;
+      }
+      ids.add(id);
+      storedThemes.push({ id, updatedAt, ...parsed.theme });
+    }
+  } catch {
+    reportDiagnostic({ kind: 'action', message: 'theme store dropped entry' });
+  }
+  return storedThemes;
+}
+
+function writeStoredThemes(themes: StoredTheme[]) {
+  const text = JSON.stringify({ version: 1, themes });
+  localStorage.setItem(themesKey, text);
+  storedText = text;
+  storedThemes = themes;
+}
+
+export class ThemeStoreError extends Error {
+  constructor(readonly issue: ThemeIssue) {
+    super(t(issue.key, issue.params));
+  }
+}
+
+export function saveCustomTheme(def: NamedTheme & { id?: string }): string {
+  const checked = validateThemeFile({ ...def, lecternTheme: 1 });
+  if (!checked.ok) throw new ThemeStoreError(checked.errors[0]);
+  const themes = readStoredThemes();
+  const index = themes.findIndex(theme => theme.id === def.id);
+  if (index < 0 && themes.length >= themeLimit) throw new ThemeStoreError({ key: 'theme.errorLimit' });
+  let id = themes[index]?.id;
+  if (id === undefined) {
+    do {
+      const bytes = crypto.getRandomValues(new Uint8Array(4));
+      id = 'custom-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    } while (themes.some(theme => theme.id === id));
+  }
+  const entry = { id, ...checked.theme, updatedAt: Date.now() };
+  writeStoredThemes([...themes.filter(theme => theme.id !== id), entry]);
+  storeChanged();
+  return id;
+}
+
+export function deleteCustomTheme(id: string) {
+  const themes = readStoredThemes();
+  if (!themes.some(theme => theme.id === id)) return;
+  writeStoredThemes(themes.filter(theme => theme.id !== id));
+  if (desktopState().colorTheme === id) setDesktop({ colorTheme: 'paper' });
+  storeChanged();
+}
+
+export function useThemeList(): ThemeListItem[] {
+  const themes = useSyncExternalStore(subscribeStore, readStoredThemes);
+  const custom = useMemo(() => [...themes].reverse().sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(({ id, name, base, light, dark }) => ({ id, name, builtin: false, definition: { base, light, dark } })), [themes]);
+  return [
+    ...builtin.map(({ id, definition }) => ({ id, name: t(presetLabel(id)), builtin: true, definition })),
+    ...custom,
+  ];
+}
+
+let resolved: ResolvedTheme = resolveTheme(paper);
+let preview: { def: ThemeDefinition; mode: Mode | null } | undefined;
+let windowTimer: ReturnType<typeof setTimeout> | undefined;
+let handledThemeId: string | undefined;
+
+export const resolvedCurrent = () => resolved;
+
+export function displayedMode(root = document.documentElement, prefersDark = window.matchMedia(colorSchemeQuery).matches): Mode {
+  const mode = root.dataset.themePreview ?? root.dataset.theme;
+  return mode === 'light' || mode === 'dark' ? mode : prefersDark ? 'dark' : 'light';
+}
+
+function windowColors(theme: ResolvedTheme): WindowColors {
+  const original = isPaperTheme(theme);
+  const colors = (mode: Mode) => {
+    const { surface, text } = theme[mode];
+    return { background: surface, ...(original ? PAPER_CAPTIONS[mode] : { caption: surface, symbol: text }) };
+  };
+  return { light: colors('light'), dark: colors('dark') };
+}
+
+export function applyActiveTheme() {
+  let id = desktopState().colorTheme;
+  const custom = isPreset(id) ? undefined : readStoredThemes().find(theme => theme.id === id);
+  if (!isPreset(id) && !custom) {
+    reportDiagnostic({ kind: 'action', message: 'theme fallback', data: { id } });
+    id = 'paper';
+    handledThemeId = id;
+    setDesktop({ colorTheme: id });
+  }
+  handledThemeId = id;
+  const definition = preview?.def ?? custom ?? builtin.find(theme => theme.id === id)?.definition ?? paper;
+  resolved = resolveTheme(definition);
+  const css = compileThemeCss(resolved);
+  const existing = document.getElementById('lectern-theme');
+  if (css) {
+    const element = existing ?? document.createElement('style');
+    element.id = 'lectern-theme';
+    if (element.textContent !== css) element.textContent = css;
+    if (!existing) document.head.append(element);
+  } else existing?.remove();
+  const root = document.documentElement;
+  if (root.dataset.colorTheme !== id) root.dataset.colorTheme = id;
+  if (root.dataset.themePreview !== preview?.mode) {
+    if (preview?.mode) root.dataset.themePreview = preview.mode;
+    else delete root.dataset.themePreview;
+  }
+  clearTimeout(windowTimer);
+  if (!preview && window.desktop?.setWindowColors) {
+    const colors = windowColors(resolved);
+    windowTimer = setTimeout(() => {
+      void window.desktop.setWindowColors(colors).catch(error => reportActionError(error, 'setWindowColors'));
+    }, 300);
+  }
+  window.dispatchEvent(new Event(themeChangeEvent));
+}
+
+export function previewTheme(def: ThemeDefinition | null, mode: Mode | null = null) {
+  preview = def ? { def, mode } : undefined;
+  applyActiveTheme();
+}
+
+export function installThemeRuntime(): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === themesKey || event.key === null) storeChanged();
+    if (event.key === desktopPreferencesKey || event.key === null) reloadDesktopThemePreferences();
+  };
+  const offDesktop = subscribeDesktop(() => {
+    if (desktopState().colorTheme !== handledThemeId) applyActiveTheme();
+  });
+  const offStore = subscribeStore(applyActiveTheme);
+  window.addEventListener('storage', onStorage);
+  document.documentElement.dataset.theme = desktopState().theme;
+  applyActiveTheme();
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    offDesktop();
+    offStore();
+    clearTimeout(windowTimer);
+  };
+}

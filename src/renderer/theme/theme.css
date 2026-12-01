@@ -1,0 +1,154 @@
+.theme-section {
+  padding-block: calc(14 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+}
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: calc(10 * var(--ui-px));
+}
+.theme-card { position: relative; min-width: 0; }
+.theme-card-choice {
+  display: grid;
+  justify-items: center;
+  gap: calc(6 * var(--ui-px));
+  width: 100%;
+  padding: calc(5 * var(--ui-px)) 4px calc(7 * var(--ui-px));
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  font-size: var(--text-label);
+}
+.theme-card-choice:hover { background: var(--hover); }
+.theme-card-choice[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.theme-card-choice[aria-checked="true"]:focus-visible { outline-offset: 2px; }
+.theme-card-preview {
+  width: 140px;
+  max-width: 100%;
+  height: 64px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  overflow: hidden;
+  border-radius: 5px;
+}
+.theme-card-half { position: relative; }
+.theme-card-half > span { position: absolute; }
+.theme-card-rail { inset: 0 auto 0 0; width: 20%; }
+.theme-card-bubble { inset: 18% 13% 64% 36%; border-radius: 3px; }
+.theme-card-accent { inset: 48% 29% 46% 28%; border-radius: 2px; }
+.theme-card-action { top: 67%; left: 29%; width: 8px; aspect-ratio: 1; border-radius: 50%; }
+.theme-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.theme-card-menu {
+  position: absolute;
+  top: calc(8 * var(--ui-px));
+  right: 8px;
+  background: var(--surface-raised);
+  padding: 2px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.theme-buttons { display: flex; flex-wrap: wrap; gap: calc(8 * var(--ui-px)) 8px; }
+.theme-editor .theme-buttons { justify-content: flex-end; }
+.pref-section .theme-section [role="alert"] { color: var(--danger); }
+.pref-section .theme-font-note {
+  margin: 0 0 calc(6 * var(--ui-px));
+  color: var(--warning);
+  text-align: end;
+}
+.theme-font-setting > input { width: min(100%, 245px); }
+.pref-section .theme-font-setting input[aria-invalid="true"],
+.pref-section .theme-color-row input[aria-invalid="true"],
+.pref-section .theme-editor > label input[aria-invalid="true"] { border-color: var(--danger); }
+.theme-editor-modes { width: fit-content; margin: calc(12 * var(--ui-px)) 0; }
+.theme-color-groups { border: 1px solid var(--line); border-radius: 8px; }
+.theme-color-groups details + details { border-top: 1px solid var(--line); }
+.theme-color-groups summary {
+  cursor: pointer;
+  padding: calc(8 * var(--ui-px)) 10px;
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+.theme-color-groups summary:hover { background: var(--hover); }
+.theme-color-groups summary > span {
+  float: inline-end;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: 400;
+}
+.theme-color-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px minmax(80px, 120px) 30px;
+  align-items: center;
+  gap: 8px;
+  padding: calc(4 * var(--ui-px)) 10px;
+  border-top: 1px solid var(--line);
+}
+.pref-section .theme-color-label {
+  min-height: calc(26 * var(--ui-px));
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.pref-section .theme-color-row .theme-hex { grid-column: 3; font-family: var(--font-mono); }
+.pref-section .theme-color-row .theme-color-picker {
+  grid-column: 2;
+  width: 100%;
+  height: calc(26 * var(--ui-px));
+  padding: 0 2px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.theme-color-reset { grid-column: 4; }
+.theme-contrast, .theme-sample {
+  margin-top: calc(12 * var(--ui-px));
+  font-size: var(--text-label);
+}
+.theme-contrast { color: var(--warning); }
+.theme-contrast h4, .theme-sample h4 { margin: 0 0 calc(5 * var(--ui-px)); font-size: var(--text-label); }
+.theme-contrast ul { margin: 0; padding-inline-start: 22px; }
+.theme-sample-content {
+  display: grid;
+  gap: calc(6 * var(--ui-px));
+  padding: calc(10 * var(--ui-px)) 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+.theme-sample-bubble {
+  justify-self: end;
+  padding: calc(5 * var(--ui-px)) 10px;
+  border-radius: 9px;
+  background: var(--bubble);
+}
+.theme-sample-controls { display: flex; align-items: center; flex-wrap: wrap; gap: calc(5 * var(--ui-px)) 8px; }
+.theme-sample-secondary { color: var(--secondary-text); }
+.theme-sample-muted { color: var(--muted); }
+.theme-sample-link { color: var(--accent); text-decoration: underline; }
+.theme-sample-primary, .theme-sample-accent, .theme-sample-raised {
+  border-radius: 5px;
+  padding: calc(3 * var(--ui-px)) 8px;
+}
+.theme-sample-primary { color: var(--on-action); background: var(--action); }
+.theme-sample-accent { color: var(--on-accent); background: var(--accent); }
+.theme-sample-raised { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-soft); }
+.theme-sample-warning, .theme-sample-code, .theme-sample-terminal {
+  margin: 0;
+  padding: calc(5 * var(--ui-px)) 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.theme-sample-warning { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-line); }
+.theme-sample-code, .theme-sample-terminal { white-space: pre-wrap; }
+.theme-sample-code { background: var(--surface-sunken); }
+.theme-code-keyword { color: var(--code-keyword); }
+.theme-code-string { color: var(--code-string); }
+.theme-code-number { color: var(--code-number); }
+.theme-code-comment { color: var(--code-comment); }
+.theme-code-title { color: var(--code-title); }
+.theme-code-type { color: var(--code-type); }
+.theme-code-attr { color: var(--code-attr); }
+.theme-sample-danger { color: var(--danger); }
+.theme-sample-success { color: var(--success); }
+.theme-sample-dots { display: inline-flex; gap: 5px; }
+.theme-sample-dots > span { width: 8px; aspect-ratio: 1; border-radius: 50%; }
+.theme-sample-terminal { background: var(--terminal); color: var(--terminal-text); border-color: var(--terminal-line); }

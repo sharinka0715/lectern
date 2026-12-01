@@ -4,6 +4,8 @@ import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-
 import { markNavigated } from "./ssh-machines";
 import { validTimeZone } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
+import { normalizeFontName } from "../shared/theme/fonts";
+import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 
 export interface ChatTarget {
   workspaceId: string;
@@ -108,6 +110,9 @@ export const previewToggles = [
 type PreviewSettings = typeof defaultPreview;
 interface DesktopState extends ChatLayout, PreviewSettings {
   theme: "system" | "light" | "dark";
+  colorTheme: string;
+  uiFont: string;
+  monoFont: string;
   fontSize: number;
   /** Percent of the usual height and vertical padding of interface rows (--ui-spacing). */
   rowSpacing: number;
@@ -149,6 +154,9 @@ export const composerLineRange = { min: 3, max: 30 } as const;
 export const rowSpacingRange = { min: 80, max: 150, step: 5 } as const;
 export const defaultAppearance = {
   theme: "system",
+  colorTheme: "paper",
+  uiFont: "",
+  monoFont: "",
   fontSize: defaultFontSize,
   rowSpacing: 100,
   composerMaxLines: 10,
@@ -177,7 +185,7 @@ const defaults: DesktopState = {
   connections: [],
   archivedSessions: [],
 };
-const key = "lectern.desktop.preferences.v1";
+export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
 const listeners = new Set<() => void>();
 const bounded = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === "number" && Number.isFinite(value)
@@ -212,7 +220,7 @@ export function validHost(host: string) {
 export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopState {
   try {
     const store = storage ?? window.localStorage;
-    const p = JSON.parse(store.getItem(key) ?? "null");
+    const p = JSON.parse(store.getItem(desktopPreferencesKey) ?? "null");
     const legacy = () => { try { return store.getItem(legacyExpandedKey); } catch { return null; } };
     if (!p || typeof p !== "object") return { ...defaults, sidebarFolds: sidebarFoldsOf(undefined, legacy()) };
     // Each setting is read independently: a missing or invalid one takes its default.
@@ -231,6 +239,9 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       ...layout,
       ...preview,
       theme: p.theme === "dark" || p.theme === "light" ? p.theme : "system",
+      colorTheme: isPreset(p.colorTheme) || isCustomThemeId(p.colorTheme) ? p.colorTheme : defaultAppearance.colorTheme,
+      uiFont: normalizeFontName(p.uiFont),
+      monoFont: normalizeFontName(p.monoFont),
       fontSize: bounded(p.fontSize, 14, 20, defaultFontSize),
       rowSpacing: stepped(p.rowSpacing, rowSpacingRange, defaultAppearance.rowSpacing),
       composerMaxLines: Math.round(bounded(p.composerMaxLines, composerLineRange.min, composerLineRange.max, defaultAppearance.composerMaxLines)),
@@ -286,19 +297,28 @@ export const foldsKept = (folds: SidebarFolds) => folds.expandedFolders.length >
   || folds.collapsedGroups.length > 0 || Object.keys(folds.folderListed).length > 0 || Object.keys(folds.groupListed).length > 0;
 export const sidebarFoldsKept = foldsKept(state.sidebarFolds);
 export const desktopState = () => state;
-const subscribe = (fn: () => void) => {
+export const subscribeDesktop = (fn: () => void) => {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
   };
 };
 export const useDesktopState = () =>
-  useSyncExternalStore(subscribe, desktopState);
+  useSyncExternalStore(subscribeDesktop, desktopState);
+
+/** Synchronize appearance across windows without replacing their chat layout. */
+export function reloadDesktopThemePreferences() {
+  const { theme, colorTheme, uiFont, monoFont } = loadDesktopState();
+  if (theme === state.theme && colorTheme === state.colorTheme && uiFont === state.uiFont && monoFont === state.monoFont) return;
+  state = { ...state, theme, colorTheme, uiFont, monoFont };
+  listeners.forEach(fn => fn());
+}
+
 export function setDesktop(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
   try {
     localStorage.setItem(
-      key,
+      desktopPreferencesKey,
       JSON.stringify({
         ...state,
         panes: Object.fromEntries(

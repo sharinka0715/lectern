@@ -36,6 +36,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.0',
+    features: [
+      ['外观设置提供四套浅深配色、自定义主题实时预览及导入导出，并支持单独设置界面字体和等宽字体。',
+        'Appearance settings offer four light and dark schemes, live previews and sharing for custom themes, and separate interface and monospace fonts.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.2.9',
     features: [
       ['新增旁问：发 /btw 加问题，回复进行中也能问，答案显示在输入框上方的面板里，不写进对话。',
