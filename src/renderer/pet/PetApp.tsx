@@ -5,7 +5,7 @@ import {
   petKindLabels, petSizes, petTargetKey,
   type PetEvent, type PetLayout, type PetScreenPoint, type PetSessionItem, type PetTarget, type PetWindowAPI, type PetWindowState,
 } from '../../shared/pet';
-import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationReduced, animationWave, createAnimation } from './animation';
+import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationPointerLeave, animationReduced, animationWave, createAnimation } from './animation';
 import { clearBubbles, createBubbles, receiveBubbles, reminderStatus, visibleBubbles } from './bubbles';
 import { classifyPetClick, doubleClickWindowMs } from './clicks';
 
@@ -186,8 +186,12 @@ export function PetApp() {
 
   function enterSprite(event: PointerEvent<HTMLDivElement>) {
     if (event.pointerType === 'touch') return;
-    animation.current = animationPointerEnter(animation.current, performance.now());
+    animation.current = animationPointerEnter(animation.current);
     drawFrame();
+  }
+
+  function leaveSprite() {
+    animation.current = animationPointerLeave(animation.current);
   }
 
   function open(target: PetTarget) {
@@ -263,7 +267,7 @@ export function PetApp() {
         backgroundSize: `${8 * size.width}px auto`,
         backgroundPosition: `${-frame.frame * size.width}px ${-frame.row * size.height}px`,
       }}
-      onPointerEnter={enterSprite}
+      onPointerEnter={enterSprite} onPointerLeave={leaveSprite}
       onPointerDown={press} onPointerMove={drag} onPointerUp={event => release(event, true)}
       onPointerCancel={event => release(event, false)} onLostPointerCapture={event => release(event, false)}
       onContextMenu={event => { event.preventDefault(); void window.pet.contextMenu().catch(() => {}); }}
