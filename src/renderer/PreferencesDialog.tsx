@@ -10,6 +10,7 @@ import {
   History,
   LogIn,
   Monitor,
+  PawPrint,
   Pencil,
   Plus,
   RefreshCw,
@@ -29,6 +30,7 @@ import { SshConfigImportDialog } from "./SshConfigImportDialog";
 import { UpdateSettings } from "./UpdatePrompt";
 import { QuitPreferenceSetting } from "./QuitDialog";
 import { SshConnectionSetting } from "./SshConnectionSetting";
+import { PetSettings } from "./PetSettings";
 import { defaultQuitPreferences } from "../shared/quit";
 import { updateText } from "../shared/update-strings";
 import { timeZoneChoices, zoneOffset } from "./quota-time";
@@ -80,11 +82,14 @@ function hookStatusText(status: DialogHookStatus) {
   return 'prefs.dialogHooksOff' as const;
 }
 
+type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "trash" | "updates";
+
 export function PreferencesDialog({
   workspaces,
   platform,
   demo,
   newMachine = false,
+  initialTab,
   onClose,
   hookStatus,
 }: {
@@ -92,6 +97,7 @@ export function PreferencesDialog({
   platform: string;
   demo?: boolean;
   newMachine?: boolean;
+  initialTab?: PreferenceTab;
   onClose(): void;
   /** The open chat's recording hooks (Settings → Session). */
   hookStatus?: DialogHookStatus;
@@ -101,8 +107,8 @@ export function PreferencesDialog({
   const [zoneChoices] = useState(() => timeZoneChoices());
   const connectionOf = useMachineConnections();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<"appearance" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "trash" | "updates">(
-    newMachine ? "connections" : "appearance",
+  const [tab, setTab] = useState<PreferenceTab>(
+    initialTab ?? (newMachine ? "connections" : "appearance"),
   );
   const [editing, setEditing] = useState<ConnectionProfile | undefined>(newMachine ? { id: "", name: "", host: "" } : undefined);
   const [connectionError, setConnectionError] = useState("");
@@ -173,6 +179,7 @@ export function PreferencesDialog({
           {(
             [
               ["appearance", t('prefs.tabAppearance'), Monitor],
+              ["pet", t('pet.tab'), PawPrint],
               ["chatLayout", t('prefs.tabChatLayout'), Text],
               ["preview", t('prefs.tabPreview'), FileCode],
               ["history", t('prefs.tabHistory'), History],
@@ -301,6 +308,7 @@ export function PreferencesDialog({
               </button>
             </>
           )}
+          {tab === "pet" && <PetSettings platform={platform} />}
           {tab === "chatLayout" && (
             <>
               <h3>{t('prefs.tabChatLayout')}</h3>

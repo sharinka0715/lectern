@@ -1,8 +1,9 @@
 import { ConversationSettingsStore } from './conversation-settings-store';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session, shell, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, session, shell, type MessageBoxOptions } from 'electron';
 import { editMenuItems } from './edit-menu';
 import { artifactMediaType } from '../backend/artifact-media';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { mkdir, open, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +11,8 @@ import { Backend, validateWorkspace, WorkspaceChangedError } from '../backend';
 import { HistoryIndexDiskStore } from '../backend/history-index-disk-store';
 import { installSilentWindows, silentWindowsRequested } from './silent-windows';
 import { installApplicationMenu } from './application-menu';
+import { PetLibrary } from './pet-library';
+import { PetWindow } from './pet-window';
 import { initializeLocale, localeState, setLocalePreference } from './locale';
 import { onLocaleChange, t } from '../shared/i18n';
 import { Controller } from './controller';
@@ -39,6 +42,7 @@ import { configureDiagnostics, diagnostic, errorDetails, getDiagnosticsInfo, set
 process.setSourceMapsEnabled?.(true);
 app.setName('Lectern');
 if (process.platform === 'win32') app.setAppUserModelId('dev.lectern.desktop');
+protocol.registerSchemesAsPrivileged([{ scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const appIcon = app.isPackaged
   ? path.join(process.resourcesPath, process.platform === 'win32' ? 'lectern.ico' : 'lectern.png')
@@ -58,6 +62,7 @@ let controller: Controller;
 let controllers: SessionViews;
 let artifactAccess: ArtifactAccess;
 let window: BrowserWindow | undefined;
+let petWindow: PetWindow | undefined;
 let cleanup: (() => Promise<void>) | undefined;
 let stopUpdates: (() => Promise<void>) | undefined;
 // Quitting: the dialog flow (quit-guard.ts), then cleanup. "done" lets the final app.quit() through.
@@ -197,8 +202,15 @@ function createWindow() {
   // On macOS a hidden/minimized BrowserWindow can still have a focused DOM
   // document. Native visibility and activation are authoritative for receipts.
   const win = window;
-  const publishReadable = () => win.webContents.send('lectern:window-readable', windowReadable(win));
-  const publishInactive = () => win.webContents.send('lectern:window-readable', false);
+  const publishReadable = () => {
+    const readable = windowReadable(win);
+    win.webContents.send('lectern:window-readable', readable);
+    petWindow?.setMainFocused(readable);
+  };
+  const publishInactive = () => {
+    win.webContents.send('lectern:window-readable', false);
+    petWindow?.setMainFocused(false);
+  };
   win.on('blur', publishInactive).on('hide', publishInactive).on('minimize', publishInactive);
   win.on('focus', publishReadable).on('show', publishReadable).on('restore', publishReadable);
   routeExternalLinks(window.webContents, url => {
@@ -237,6 +249,7 @@ function createWindow() {
     // A window gone while the dialog waits (destroyed, crashed): that answers it with Cancel.
     const pending = quitFlow?.current;
     if (pending && pending.phase !== 'closing') quitFlow!.answer(pending.id, 'cancel');
+    if (petWindow?.enabled && shutdownState === 'running') void petWindow.setPreferences(undefined);
   });
   if (devUrl) void window.loadURL(devUrl);
   else void window.loadFile(path.join(__dirname, '../renderer/index.html'));
@@ -318,10 +331,11 @@ async function runningConversations() {
 function shutDown() {
   if (shutdownState !== 'running') return;
   shutdownState = 'cleaning';
+  const petWrites = petWindow?.dispose();
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush();
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -330,6 +344,23 @@ function shutDown() {
 
 async function boot() {
   await initializeDiagnostics();
+  const pets = new PetLibrary({
+    builtinDir: path.join(__dirname, '../pets/folio'),
+    codexHome: process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+    userData: app.getPath('userData'), tempDir: app.getPath('temp'),
+  });
+  protocol.handle('lectern-pet', request => pets.response(request.url));
+  const pet = petWindow = new PetWindow({
+    library: pets, userData: app.getPath('userData'), devUrl,
+    mainWindow: () => window, bringForward,
+    menuAction: action => window?.webContents.send('lectern:menu-action', action),
+  });
+  const petTest = automatedRun ? {
+    setDnd: (minutes: number) => pet.setDnd(minutes),
+    importPath: undefined as string | undefined,
+    exportDir: undefined as string | undefined,
+  } : undefined;
+  if (petTest) Object.assign(globalThis, { __lecternPetTest: petTest });
   nativeTheme.on('updated', applyWindowColors);
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
   app.setAboutPanelOptions({ applicationName: 'Lectern', applicationVersion: app.getVersion(), iconPath: appIcon });
@@ -353,7 +384,7 @@ async function boot() {
         appAsset = origin === new URL(devUrl).origin;
       }
     } catch { /* Reject malformed resource URLs. */ }
-    const allowed = inlineMedia || pdfViewer || appAsset || details.url.startsWith('devtools:');
+    const allowed = inlineMedia || pdfViewer || appAsset || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
     callback({ cancel: !allowed });
   });
   // Read before the backend's first SSH connection: it decides which master commands use.
@@ -430,7 +461,47 @@ async function boot() {
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { systemEnding = true; quitFlow?.request('system'); });
   // The backend starts with dynamic workflows on; the renderer sends the preference at startup.
   let launchWorkflows = true;
+  const petMethods = {
+    listPets: async () => {
+      const result = await pets.list();
+      pet.refreshPet();
+      return result;
+    },
+    importPet: async () => {
+      let file = petTest?.importPath;
+      const win = window;
+      if (!file && win) {
+        let properties: ('openFile' | 'openDirectory')[] = ['openFile', 'openDirectory'];
+        const filters = [{ name: t('pet.zipFile'), extensions: ['zip'] }];
+        if (process.platform !== 'darwin') {
+          const { response } = await dialog.showMessageBox(win, {
+            message: t('pet.import'), buttons: [t('pet.importFolder'), t('pet.importZip'), t('misc.cancel')], cancelId: 2,
+          });
+          if (response === 2 || win.isDestroyed()) return null;
+          properties = [response === 0 ? 'openDirectory' : 'openFile'];
+        }
+        file = (await dialog.showOpenDialog(win, { properties, filters })).filePaths[0];
+      }
+      return file ? pets.import(file) : null;
+    },
+    exportPet: async (key: string) => {
+      const directory = petTest?.exportDir ?? (window && (await dialog.showOpenDialog(window, {
+        properties: ['openDirectory', 'createDirectory'],
+      })).filePaths[0]);
+      return directory ? pets.export(key, directory) : null;
+    },
+    removePet: (key: string) => pets.remove(key),
+    setPetPreferences: (prefs: unknown) => {
+      if (shutdownState !== 'running') return;
+      const pending = pet.setPreferences(prefs);
+      rebuildApplicationMenu();
+      return pending;
+    },
+    setPetSummary: (summary: Parameters<PetWindow['setSummary']>[0]) => pet.setSummary(summary),
+    resetPetPosition: () => pet.resetPosition(),
+  };
   const methods: Record<string, (...args: any[]) => unknown> = {
+    ...petMethods,
     info: () => ({ platform: process.platform, version: app.getVersion(), demo }),
     localeState: () => localeState(),
     setLocalePreference: preference => setLocalePreference(preference),
@@ -738,7 +809,7 @@ async function boot() {
     ipcMain.handle(`lectern:${name}`, (event, ...args) => {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
       // Record method/context only. Argument bodies may contain prompts or credentials.
-      if (name === 'reportRendererDiagnostic') return handler(...args);
+      if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return handler(...args);
       const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'loadEarlierMessages', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
       return diagnostic.operation(`ipc.${name}`, {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
@@ -766,12 +837,14 @@ async function boot() {
       window.webContents.send('lectern:menu-action', action);
     }
   };
-  installApplicationMenu(onMenuAction);
+  const rebuildApplicationMenu = () => installApplicationMenu(onMenuAction, pet.enabled);
+  rebuildApplicationMenu();
   // A language switch applies at once: menu, renderer, and the texts the
   // backend put into open conversations' snapshots.
   onLocaleChange(locale => {
     diagnostic.event('app.locale', { locale }, 'info');
-    installApplicationMenu(onMenuAction);
+    rebuildApplicationMenu();
+    pet.localeChanged();
     window?.webContents.send('lectern:locale', localeState());
     try { controllers.relocalize(); }
     catch (error) { diagnostic.event('app.locale_refresh_failed', { error: errorDetails(error) }, 'warn'); }

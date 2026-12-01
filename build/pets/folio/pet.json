@@ -1,0 +1,6 @@
+{
+  "id": "folio",
+  "displayName": "小书",
+  "description": "A small living hardcover book who reads along while Claude works.",
+  "spritesheetPath": "spritesheet.webp"
+}

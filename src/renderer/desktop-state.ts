@@ -6,6 +6,7 @@ import { validTimeZone } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
 import { normalizeFontName } from "../shared/theme/fonts";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
+import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
 
 export interface ChatTarget {
   workspaceId: string;
@@ -113,6 +114,7 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   colorTheme: string;
   uiFont: string;
   monoFont: string;
+  pet: PetPreferences;
   fontSize: number;
   /** Percent of the usual height and vertical padding of interface rows (--ui-spacing). */
   rowSpacing: number;
@@ -172,6 +174,7 @@ const defaults: DesktopState = {
   ...defaultSessionOptions,
   ...defaultChatLayout,
   ...defaultPreview,
+  pet: defaultPetPreferences,
   historyPageMiB: DEFAULT_HISTORY_PAGE_MIB,
   sidebarOpen: true,
   sidebarSort: "projects",
@@ -242,6 +245,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       colorTheme: isPreset(p.colorTheme) || isCustomThemeId(p.colorTheme) ? p.colorTheme : defaultAppearance.colorTheme,
       uiFont: normalizeFontName(p.uiFont),
       monoFont: normalizeFontName(p.monoFont),
+      pet: petPreferencesOf(p.pet),
       fontSize: bounded(p.fontSize, 14, 20, defaultFontSize),
       rowSpacing: stepped(p.rowSpacing, rowSpacingRange, defaultAppearance.rowSpacing),
       composerMaxLines: Math.round(bounded(p.composerMaxLines, composerLineRange.min, composerLineRange.max, defaultAppearance.composerMaxLines)),

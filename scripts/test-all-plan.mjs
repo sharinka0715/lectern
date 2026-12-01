@@ -23,6 +23,7 @@ export const stepSeconds = {
   'composer-chips-e2e': 22, 'composer-focus-e2e': 30, 'attachment-thumbnail-e2e': 7, 'subagent-column-e2e': 22,
   'task-column-e2e': 17, 'quit-dialog-e2e': 35,
   'theme-ui-e2e': 30,
+  'pet-ui-e2e': 40,
   'foreground-shell-e2e': 11, 'permission-ui-e2e': 24, 'native-dialog-ui-e2e': 12, 'question-early-e2e': 12,
   'background-work-e2e': 16, 'cache-ttl-e2e': 26, 'question-early-hooks-e2e': 13, 'permission-hooks-e2e': 26,
 };
@@ -43,6 +44,7 @@ export const platformSeconds = {
     'history-pagination-e2e': 30, 'history-resume-bar-e2e': 39, 'host-check-e2e': 15,
     'i18n-ui-e2e': 16, 'manual-ui-e2e': 20, 'native-dialog-ui-e2e': 17, 'permission-early-e2e': 22,
     'permission-ui-e2e': 38, 'question-early-e2e': 26, 'question-ui-e2e': 16, 'quit-dialog-e2e': 78,
+    'pet-ui-e2e': 80,
     'release-notes-ui-e2e': 7, 'saved-history-ui-e2e': 10, 'scroll-anchor-e2e': 15,
     'session-rename-ui-e2e': 14, 'settings-e2e': 19, 'sidebar-layout-e2e': 36,
     'sidebar-notifications-e2e': 41, 'sidebar-paging-e2e': 12, 'sidebar-split-e2e': 27, 'sidebar-folds-e2e': 12,

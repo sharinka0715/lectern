@@ -3,7 +3,7 @@ import type { MenuAction } from '../shared/types';
 import { t } from '../shared/i18n';
 
 /** Builds the menu in the current language; call again after switching language. */
-export function installApplicationMenu(onAction: (action: MenuAction) => void) {
+export function installApplicationMenu(onAction: (action: MenuAction) => void, petEnabled = false) {
   const mac = process.platform === 'darwin';
   const preferences = {
     label: t('menu.preferences'), accelerator: 'CmdOrCtrl+,', click: () => onAction('preferences'),
@@ -43,7 +43,9 @@ export function installApplicationMenu(onAction: (action: MenuAction) => void) {
     label: t('menu.view'),
     submenu: [
       { role: 'resetZoom', label: t('menu.actualSize') }, { role: 'zoomIn', label: t('menu.zoomIn') },
-      { role: 'zoomOut', label: t('menu.zoomOut') }, { type: 'separator' },
+      { role: 'zoomOut', label: t('menu.zoomOut') },
+      { type: 'checkbox', label: t('pet.show'), checked: petEnabled, click: () => onAction('togglePet') },
+      { type: 'separator' },
       { role: 'togglefullscreen', label: t('menu.fullScreen') },
       { type: 'separator' }, { role: 'reload', label: t('menu.reload') },
       { role: 'toggleDevTools', label: t('menu.devTools') },

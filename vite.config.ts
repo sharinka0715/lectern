@@ -12,6 +12,6 @@ export default defineConfig(({ command }) => ({
     name: 'local-dev-csp',
     transformIndexHtml: { order: 'post' as const, handler: (html: string) => html.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'") },
   }] : [])],
-  build: { outDir: 'dist/renderer', emptyOutDir: true },
+  build: { outDir: 'dist/renderer', emptyOutDir: true, rollupOptions: { input: { main: 'index.html', pet: 'pet.html' } } },
   server: { host: '127.0.0.1' },
 }));

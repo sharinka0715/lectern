@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classifyPetSession, collectPetEntries, summarize, PetSummaryPublisher, type PetEntry } from '../src/renderer/pet-summary';
+import type { PetKind } from '../src/shared/pet';
+
+const entry = (sessionId: string, kind: PetKind, title = sessionId): PetEntry => ({
+  workspaceId: 'folder', sessionId, title, kind, machine: 'Machine', folder: 'Project',
+});
+const context = { first: false, focusedChats: [] };
+
+test('classification uses waiting, actual errors, working, background, unread in order', () => {
+  assert.equal(classifyPetSession({ kind: 'error', dot: 'waiting', unread: true }), 'waiting');
+  assert.equal(classifyPetSession({ kind: 'error', dot: 'error', unread: true }), 'error');
+  assert.equal(classifyPetSession({ kind: 'unknown', dot: 'error' }), undefined);
+  assert.equal(classifyPetSession({ kind: 'working', dot: 'unread', background: true, unread: true }), 'working');
+  assert.equal(classifyPetSession({ kind: 'idle', background: true, unread: true }), 'background');
+  assert.equal(classifyPetSession({ kind: 'history', unread: true }), 'unread');
+  assert.equal(classifyPetSession({ kind: 'history' }), undefined);
+});
+
+test('mood and sorting follow priority then stable kind-entry time', () => {
+  const old = entry('older', 'waiting');
+  const entries = [entry('review', 'unread', ''), entry('background', 'background'), entry('replying', 'working'),
+    entry('broken', 'error'), entry('newer', 'waiting'), old];
+  const { next } = summarize([old], undefined, 10, context);
+  const { summary } = summarize(entries, next, 25, context);
+  assert.equal(summary.mood, 'waiting');
+  assert.deepEqual(summary.counts, { waiting: 2, error: 1, working: 1, background: 1, unread: 1 });
+  assert.deepEqual(summary.items.map(i => [i.sessionId, i.since]), [
+    ['older', 10], ['newer', 25], ['broken', 25], ['replying', 25], ['background', 25], ['review', 25],
+  ]);
+  assert.equal(summary.items.at(-1)?.title, '对话');
+  for (const [filtered, mood] of [[entries.slice(0, 4), 'failed'], [entries.slice(0, 2), 'working'], [entries.slice(0, 1), 'review'], [[], 'idle']] as const) {
+    assert.equal(summarize(filtered, undefined, 0, context).summary.mood, mood);
+  }
+});
+
+test('only new waiting, error and unread entries produce events, except readable splits', () => {
+  const prev = summarize([entry('done', 'working'), entry('same', 'error')], undefined, 10, { ...context, first: true });
+  assert.deepEqual(prev.summary.events, []);
+  const entries = [
+    entry('wait', 'waiting'), entry('broken', 'error'), entry('same', 'error'), entry('done', 'unread'),
+    entry('focused', 'waiting'), entry('other', 'unread'), entry('working', 'working'),
+  ];
+  const { summary, next } = summarize(entries, prev.next, 20, { ...context, focusedChats: [entry('focused', 'waiting'), entry('other', 'unread')] });
+  assert.deepEqual(summary.events.map(e => [e.id, e.kind, e.sessionId, e.at]), [[1, 'waiting', 'wait', 20], [2, 'error', 'broken', 20], [3, 'done', 'done', 20]]);
+  assert.equal(summary.counts.waiting, 2);
+  assert.deepEqual(summarize(entries, next, 30, context).summary.events, []);
+  assert.equal(summarize([entry('done', 'error')], next, 31, context).summary.events[0].id, 4);
+});
+
+test('the first summary only announces the earliest waiting session', () => {
+  const older = entry('older', 'waiting');
+  const { next } = summarize([older], undefined, 1, { ...context, first: true, focusedChats: [older] });
+  const entries = [entry('newer', 'waiting'), older, entry('old-error', 'error'), entry('old-unread', 'unread')];
+  assert.deepEqual(summarize(entries, next, 2, { ...context, first: true }).summary.events.map(e => e.sessionId), ['older']);
+  assert.deepEqual(summarize(entries, next, 2, { ...context, first: true, focusedChats: [older] }).summary.events, []);
+});
+
+test('offline count is per machine and independent of included sessions', () => {
+  const chat = entry('one', 'unread');
+  const collected = collectPetEntries([
+    { folders: [{ error: 'scan failed', sessions: [{ offline: true, entry: chat }] }, { error: 'scan failed', sessions: [] }] },
+    { folders: [{ sessions: [{ offline: true }] }] }, { folders: [{ sessions: [{ offline: false }] }] },
+  ]);
+  assert.deepEqual(collected, { entries: [chat], offlineMachines: 2 });
+  assert.equal(summarize(collected.entries, undefined, 0, { ...context, offlineMachines: collected.offlineMachines }).summary.offlineMachines, 2);
+});
+
+test('publisher coalesces changes and keeps event ids after disabling', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const sent: { events: { id: number; kind: string }[]; mood: string }[] = [];
+  const publisher = new PetSummaryPublisher(summary => sent.push(summary));
+  publisher.update([], context);
+  publisher.update([entry('wait', 'waiting')], context);
+  publisher.update([entry('broken', 'error')], context);
+  t.mock.timers.tick(499);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sent[1].mood, 'failed');
+  assert.deepEqual(sent[1].events.map(e => [e.id, e.kind]), [[1, 'waiting'], [2, 'error']]);
+  publisher.update([entry('broken', 'error')], context);
+  t.mock.timers.tick(500);
+  assert.equal(sent.length, 2);
+  publisher.reset();
+  publisher.update([entry('wait', 'waiting')], context);
+  assert.equal(sent[2].events[0].id, 3);
+});

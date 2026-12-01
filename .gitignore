@@ -40,6 +40,7 @@ test-results/
 # electron-builder inputs are source assets. Leave other build outputs out.
 /build/*
 !/build/icon-source/
+!/build/pets/
 !/build/lectern.icns
 !/build/lectern.ico
 !/build/lectern-mark-small.png

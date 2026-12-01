@@ -17,6 +17,7 @@ import { main } from './main';
 import { menu } from './menu';
 import { misc } from './misc';
 import { native } from './native';
+import { pet } from './pet';
 import { prefs } from './prefs';
 import { quit } from './quit';
 import { settings } from './settings';
@@ -46,6 +47,7 @@ export const dictionaries = {
   menu,
   misc,
   native,
+  pet,
   prefs,
   quit,
   settings,

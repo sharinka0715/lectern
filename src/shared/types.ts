@@ -3,6 +3,7 @@ import type { SshConfigImport } from './ssh-config';
 import type { UpdateState } from './update-check';
 import type { HostCheck } from './host-tools';
 import type { LaunchPreferences } from './prompt-cache';
+import type { PetInfo, PetPreferences, PetSummary, PetTarget } from './pet';
 export type HostKind = 'local' | 'ssh';
 export interface Workspace {
   id: string;
@@ -577,12 +578,21 @@ export interface RendererDiagnostic {
   data?: Record<string, string | number | boolean | undefined>;
 }
 export type ChatView = 'primary' | 'secondary';
-export type MenuAction = "preferences" | "help" | "checkForUpdates";
+export type MenuAction = "preferences" | "help" | "checkForUpdates" | "togglePet" | "hidePet" | "petSettings";
 
 export type WindowColors = Record<'light' | 'dark', { background: string; caption: string; symbol: string }>;
 
 export interface DesktopAPI {
   onMenuAction(callback: (action: MenuAction) => void): () => void;
+  onOpenSession(callback: (target: PetTarget) => void): () => void;
+  onPetFallback(callback: (missingKey: string) => void): () => void;
+  listPets(): Promise<PetInfo[]>;
+  importPet(): Promise<PetInfo | null>;
+  exportPet(key: string): Promise<string | null>;
+  removePet(key: string): Promise<void>;
+  setPetPreferences(prefs: PetPreferences): Promise<void>;
+  setPetSummary(summary: PetSummary): Promise<void>;
+  resetPetPosition(): Promise<void>;
   /** Includes the current native window state after subscribing. */
   onWindowReadable(callback: (readable: boolean) => void): () => void;
   info(): Promise<AppInfo>;

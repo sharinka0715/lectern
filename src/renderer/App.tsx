@@ -1,6 +1,7 @@
 import { SettingsFileEditor, SettingsOverrideDialog, type OverrideDecision } from './ConversationSettingsDialog';
 import type { SettingsOverrideSource } from '../shared/conversation-settings';
 import { PreferencesDialog } from "./PreferencesDialog";
+import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS } from "../shared/theme/fonts";
 import { SplitButtons, SplitWorkspace } from "./SplitWorkspace";
@@ -176,7 +177,8 @@ function ChatPane({ view, resumes, setResume }: {
 }) {
   const prefs = useDesktopState();
   const primary = view === "primary";
-  const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine">(false);
+  const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine" | "pet">(false);
+  const [petSettingsRequest, setPetSettingsRequest] = useState(0);
   const [filter,setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const [loaded,setLoaded] = useState(false);
@@ -211,6 +213,16 @@ function ChatPane({ view, resumes, setResume }: {
       promptCacheTtlPreset: prefs.promptCacheTtlPreset, dialogHooks: prefs.dialogHooks })
       .catch(error => reportActionError(error, "同步会话启动选项失败"));
   }, [primary, prefs.enableWorkflows, prefs.promptCacheTtlPreset, prefs.dialogHooks]);
+  useLayoutEffect(() => {
+    if (!primary) return;
+    return window.desktop?.onPetFallback?.(key => {
+      const pet = desktopState().pet;
+      if (pet.petKey === key) setDesktop({ pet: { ...pet, petKey: defaultPetPreferences.petKey } });
+    });
+  }, [primary]);
+  useLayoutEffect(() => {
+    if (primary) void window.desktop?.setPetPreferences?.(prefs.pet).catch(() => {});
+  }, [primary, prefs.pet]);
   const [info, setInfo] = useState<AppInfo>({
     platform: "",
     version: "",
@@ -806,6 +818,14 @@ function ChatPane({ view, resumes, setResume }: {
       if(action==="preferences")setPreferencesOpen(true);
       if(action==="help")setHelpOpen(true);
       if(action==="checkForUpdates")checkForUpdatesFromMenu();
+      if (action === "togglePet" || action === "hidePet") {
+        const pet = desktopState().pet;
+        setDesktop({ pet: { ...pet, enabled: action === "togglePet" && !pet.enabled } });
+      }
+      if (action === "petSettings") {
+        setPetSettingsRequest(request => request + 1);
+        setPreferencesOpen("pet");
+      }
     });
   },[primary]);
   useEffect(() => {
@@ -1529,6 +1549,15 @@ function ChatPane({ view, resumes, setResume }: {
     if (destination === view && (selected.current.workspaceId !== w.id || selected.current.sessionId !== id))
       void openSession(w.id,id);
   }
+  const selectPetSession = useRef(selectFromTree);
+  selectPetSession.current = selectFromTree;
+  useEffect(() => {
+    if (!primary) return;
+    return window.desktop?.onOpenSession?.(({ workspaceId, sessionId }) => {
+      const target = workspacesRef.current.find(item => item.id === workspaceId);
+      if (target) void selectPetSession.current(target, sessionId);
+    });
+  }, [primary]);
   useEffect(() => {
     const returnToChat = (event: Event) => {
       if ((event as CustomEvent<ChatView>).detail === view) setArtifact(undefined);
@@ -1596,6 +1625,7 @@ function ChatPane({ view, resumes, setResume }: {
           filter={filter}
           workspaces={workspaces}
           states={workspaceStates}
+          projectsLoaded={loaded}
           expanded={expandedWorkspaces}
           workspaceId={visibleSelection?.workspaceId ?? workspaceId}
           sessionId={visibleSelection?.sessionId ?? sessionId}
@@ -2183,7 +2213,9 @@ function ChatPane({ view, resumes, setResume }: {
       )}
       {settingsEditor && <SettingsFileEditor {...settingsEditor} />}
       {overrides && <SettingsOverrideDialog {...overrides} />}
-      {preferencesOpen && <PreferencesDialog workspaces={workspaces} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
+      {preferencesOpen && <PreferencesDialog key={preferencesOpen === "pet" ? petSettingsRequest : "preferences"}
+        workspaces={workspaces} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
+        initialTab={preferencesOpen === "pet" ? "pet" : undefined}
         hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {releaseNotesOpen && <ReleaseNotesDialog current={info.version} onClose={() => setReleaseNotesOpen(false)} />}

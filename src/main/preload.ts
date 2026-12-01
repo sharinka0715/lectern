@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopAPI, LocaleState, MenuAction, SessionSnapshot, SidebarStatusUpdate, SshLoginPrompt, TerminalFrameEvent } from '../shared/types';
 import type { UpdateState } from '../shared/update-check';
 import type { QuitPrompt } from '../shared/quit';
+import type { PetTarget } from '../shared/pet';
 // macOS can reopen a closed window from its menu before React mounts.
 const menuListeners = new Set<(action: MenuAction) => void>();
 let pendingMenuAction: MenuAction | undefined;
@@ -28,6 +29,23 @@ const api: DesktopAPI = {
     return () => { menuListeners.delete(callback); };
   },
   info: () => ipcRenderer.invoke('lectern:info'),
+  onOpenSession: callback => {
+    const listener = (_: Electron.IpcRendererEvent, target: PetTarget) => callback(target);
+    ipcRenderer.on('lectern:open-session', listener);
+    return () => { ipcRenderer.removeListener('lectern:open-session', listener); };
+  },
+  onPetFallback: callback => {
+    const listener = (_: Electron.IpcRendererEvent, missingKey: string) => callback(missingKey);
+    ipcRenderer.on('lectern:pet-fallback', listener);
+    return () => { ipcRenderer.removeListener('lectern:pet-fallback', listener); };
+  },
+  listPets: () => ipcRenderer.invoke('lectern:listPets'),
+  importPet: () => ipcRenderer.invoke('lectern:importPet'),
+  exportPet: key => ipcRenderer.invoke('lectern:exportPet', key),
+  removePet: key => ipcRenderer.invoke('lectern:removePet', key),
+  setPetPreferences: prefs => ipcRenderer.invoke('lectern:setPetPreferences', prefs),
+  setPetSummary: summary => ipcRenderer.invoke('lectern:setPetSummary', summary),
+  resetPetPosition: () => ipcRenderer.invoke('lectern:resetPetPosition'),
   localeState: () => ipcRenderer.invoke('lectern:localeState'),
   setLocalePreference: preference => ipcRenderer.invoke('lectern:setLocalePreference', preference),
   onLocaleChange: callback => {

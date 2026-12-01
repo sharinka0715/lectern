@@ -42,6 +42,7 @@ export const e2eScripts = [
   // The same two with Settings → Session's recording hooks on.
   'question-early-hooks-e2e', 'permission-hooks-e2e',
   'theme-ui-e2e',
+  'pet-ui-e2e',
 ];
 const needsClaude = new Set(['foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',
   'question-early-hooks-e2e', 'permission-hooks-e2e']);

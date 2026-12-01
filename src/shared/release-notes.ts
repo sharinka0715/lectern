@@ -38,6 +38,8 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.0',
     features: [
+      ['设置中可开启桌面宠物，查看所有机器的对话状态和提醒，并使用 Codex 宠物或导入自己的宠物。',
+        'Enable a desktop pet in Settings to see conversation status and reminders across your machines, use a Codex pet, or import your own.'],
       ['外观设置提供四套浅深配色、自定义主题实时预览及导入导出，并支持单独设置界面字体和等宽字体。',
         'Appearance settings offer four light and dark schemes, live previews and sharing for custom themes, and separate interface and monospace fonts.'],
     ],
