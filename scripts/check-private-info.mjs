@@ -38,7 +38,7 @@ const rules = [
     allow: match => /^(?:127\.|0\.0\.0\.0$|255\.255\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(match) }, // private-info: allow
   // The same private ranges written into host names: ip-10-1-2-3, 192_168_0_7.
   { name: 'IPv4 in a host name', pattern: /\b(?:ip-)?(?:10(?:[-_]\d{1,3}){3}|(?:192[-_]168|172[-_](?:1[6-9]|2\d|3[01]))(?:[-_]\d{1,3}){2})\b/g }, // private-info: allow
-  { name: 'e-mail address', pattern: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b/g, allow: match => allowedEmailDomains.test(match) || /^git@/.test(match) }, // private-info: allow
+  { name: 'e-mail address', pattern: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b/g, allow: match => allowedEmailDomains.test(match) || /^git@/.test(match) || /@\d+x\.(?:png|jpe?g|webp|gif)$/i.test(match) }, // private-info: allow (Retina asset names such as icon@2x.png)
   { name: 'personal home path', pattern: new RegExp(`(?:/Users/|/home/|[A-Z]:[\\\\/]Users[\\\\/])(?!(?:${allowedUsers})\\b)[A-Za-z][\\w.-]*`, 'g'), allow: match => /[<>{}$*]/.test(match) }, // private-info: allow
   // macOS per-user temporary folders identify one account on one computer.
   { name: 'macOS user temp folder', pattern: /\/var\/folders\/[\w+-]{2}\/[\w+-]{20,}/g, allow: match => match.endsWith(placeholderTempFolder) }, // private-info: allow
