@@ -94,7 +94,10 @@ const rewindDescription = /^(?:Restore the code and\/or conversation to a previo
 /** The rewind list as Lectern knows it: `prompts` in order, the target's `index` among them. `partial`:
  * only the list's newest rows (history not read back to its start); the native rows above them are
  * counted from the bottom of the native list and left unchecked. */
-export interface RewindTarget { index: number; prompts: string[]; partial?: boolean }
+/** `withdrawable`: the last prompt has nothing after it in the transcript. Claude Code may have taken it back
+ * into its box (stopped before any output, with Esc or the stop button): its record stays, written as
+ * usual, but it leaves the /rewind list, and nothing in the transcript says so. */
+export interface RewindTarget { index: number; prompts: string[]; partial?: boolean; withdrawable?: boolean }
 const mismatch = () => new Error(t('native.rewindMismatch'));
 /** The transcript changed after the rewind was chosen, before its next key, and the terminal is
  * back as it was (nothing typed, or the typed /rewind or the opened menu taken out again): nothing
@@ -116,17 +119,30 @@ function checkpointText(rendered: string, original: string, prompts: string[]) {
   if (!prefix || !text.startsWith(prefix) || !shortened && prefix !== promptText(original.split(/\r?\n/,1)[0])) return false;
   return !prompts.some(p => promptText(p) !== text && promptText(p).startsWith(prefix));
 }
-/** The focused row's position in `target.prompts` (the bottom "(current)" row is `prompts.length`). */
-export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
-  const before = menu.before ?? 0, after = menu.after ?? 0, { prompts, index } = target;
+/** The focused row's position in `prompts` once the whole list is verified (the bottom "(current)" row is `prompts.length`). */
+function listPosition(menu: RewindMenu, prompts: string[], partial?: boolean) {
+  const before = menu.before ?? 0, after = menu.after ?? 0;
   const offset = before + menu.rows.length + after - 1 - prompts.length;
-  if (menu.stage !== 'checkpoint' || index < 0 || index >= prompts.length || offset < 0 || !target.partial && offset !== 0) throw mismatch();
+  if (menu.stage !== 'checkpoint' || offset < 0 || !partial && offset !== 0) throw mismatch();
   for (const [i, row] of menu.rows.entries()) {
     const at = before + i - offset;
     if (at === prompts.length ? row.label !== '(current)' : row.label === '(current)' ||
         at >= 0 && !checkpointText(row.label, prompts[at], prompts)) throw mismatch();
   }
   return before + menu.focused - offset;
+}
+/** The focused row's position in `target.prompts` (the bottom "(current)" row is `prompts.length`). */
+export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
+  const { prompts, index } = target;
+  if (index < 0 || index >= prompts.length) throw mismatch();
+  try { return listPosition(menu, prompts, target.partial); }
+  catch (error) {
+    if (!target.withdrawable) throw error;
+    // Taken back: every other row must still line up, and the rows above keep their positions.
+    const position = listPosition(menu, prompts.slice(0, -1), target.partial);
+    if (index === prompts.length - 1) throw new Error(t('native.rewindWithdrawn'));
+    return position;
+  }
 }
 
 export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice } | undefined> {

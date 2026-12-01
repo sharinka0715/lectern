@@ -1,0 +1,61 @@
+
+
+● Reply 9.
+
+✻ Cooked for 0s · done 8:14 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    First prompt ccm:rw1
+    No code changes
+
+    Second prompt ccm:rw2
+    No code changes
+
+    Third prompt runs a tool ccm:rw3
+    No code changes
+
+    Typed while the tool runs ccm:rw4
+    ⚠ No code restore
+
+    ! echo bang
+    No code changes
+
+    Fifth prompt ccm:rw5
+    No code changes
+
+    pasted line 1…
+    No code changes
+
+    Gated prompt ccm:rw7
+    No code changes
+
+    Queued behind a reply ccm:rw8
+    No code changes
+
+    /greet world
+    No code changes
+
+    Interrupted prompt ccm:rwiStart background work ccm:rwb
+    No code changes
+
+    Line one ccm:rwm…
+    No code changes
+
+    def f():…
+    No code changes
+
+    [Image #2] describe ccm:rwg
+    No code changes
+
+    Last prompt ccm:rw9
+    No code changes
+
+  ❯ (current)
+
+
+
+  Enter to continue · Esc to cancel
+

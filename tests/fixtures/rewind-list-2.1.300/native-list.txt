@@ -1,0 +1,61 @@
+
+● Background command "Background" completed (exit code 0)
+
+● Started in the background.
+
+✻ Worked for 0s · done 8:13 AM
+
+❯ Line one ccm:rwm
+  Line two
+
+● Reply M.
+
+✻ Crunched for 0s · done 8:13 AM
+
+❯ def f():
+      return 1  # ccm:rwt
+
+● Reply T.
+
+✻ Churned for 0s · done 8:13 AM
+
+❯ [Image #2] describe ccm:rwg
+  ⎿  [Image #2]
+
+● Reply G.
+
+✻ Cogitated for 0s · done 8:13 AM
+
+❯ Last prompt ccm:rw9
+
+● Reply 9.
+
+✻ Crunched for 0s · done 8:13 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Rewind
+
+   Restore the code and/or conversation to the point before…
+
+     ↑ 9 more
+     Interrupted prompt ccm:rwiStart background work ccm:rwb
+     No code changes
+
+     Line one ccm:rwm…
+     No code changes
+
+     def f():…
+     No code changes
+
+     [Image #2] describe ccm:rwg
+     No code changes
+
+     Last prompt ccm:rw9
+     No code changes
+
+   ❯ (current)
+
+
+
+
+   Enter to continue · Esc to cancel
+

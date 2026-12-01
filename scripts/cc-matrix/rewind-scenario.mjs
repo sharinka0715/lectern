@@ -226,3 +226,139 @@ export function rewindScenario({ startChat, delay }) {
     },
   };
 }
+
+/** A bash-mode command and a long paste, both typed into Claude Code's own box: /rewind lists the
+ * command once ("! echo …") and the paste by its first line (saved wrapped in <pasted_content> from
+ * 2.1.332). Lectern's list must line up with it (it counted the command's output as a row of its own and
+ * compared the paste by its wrapper: "does not line up with the current branch"), and the chat shows
+ * neither record's tags. */
+export function rewindShellPasteScenario({ startChat, delay }) {
+  return {
+    id: 'rewind-shell-paste',
+    sandboxPhase: 'rewind',
+    features: ['rewind-shell-paste'],
+    timeoutMs: 300_000,
+    async run(ctx) {
+      const { ui, page, api, folders, check, note, sandbox } = ctx;
+      for (const n of [1, 2, 3, 4]) api.script(`sp${n}`, () => ({ text: `Done sp${n} (ccm-sp${n}-done).` }));
+      const prompts = () => page.locator(`${sel.user} .message-content`).allTextContents();
+      const boxHas = (text, timeout = 30_000) => page.waitForFunction(([selector, wanted]) => document.querySelector(selector)?.value === wanted, [sel.composer, text], { timeout });
+      await check('rewind-shell-paste', async () => {
+        await startChat(ctx, folders.plain, 'Before the shell ccm:sp1');
+        await ui.waitReply('ccm-sp1-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const pane = await ui.pane();
+        sandbox.tmux('send-keys', '-t', pane, '-l', '!'); await delay(300);
+        sandbox.tmux('send-keys', '-t', pane, '-l', 'echo shell-ran'); await delay(300);
+        sandbox.tmux('send-keys', '-t', pane, 'Enter');
+        for (let i = 0; i < 40 && !/⎿\s+shell-ran/.test(await ui.screen()); i++) await delay(250);
+        await delay(800);
+        await ui.send('After the shell ccm:sp2'); await ui.waitReply('ccm-sp2-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        sandbox.tmux('set-buffer', Array.from({ length: 30 }, (_, i) => `pasted row ${i + 1}`).join('\n'));
+        sandbox.tmux('paste-buffer', '-p', '-t', pane); await delay(700);
+        sandbox.tmux('send-keys', '-t', pane, '-l', ' ccm:sp3'); await delay(300);
+        sandbox.tmux('send-keys', '-t', pane, 'Enter');
+        await ui.waitReply('ccm-sp3-done', { timeout: 40_000 });
+        await ui.send('Last prompt ccm:sp4'); await ui.waitReply('ccm-sp4-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const shown = await prompts();
+        note('bubbles', shown.map(text => text.slice(0, 40)));
+        const message = page.locator(sel.user).filter({ hasText: 'After the shell ccm:sp2' }).last();
+        await message.scrollIntoViewIfNeeded(); await message.hover();
+        await message.locator('button.message-rewind').click();
+        // Either the confirmation, or the error Lectern shows when its list does not line up.
+        const choice = page.locator(`${panel} [data-rewind-choice="Restore conversation"]`), refused = page.locator('.error-banner[role="alert"]');
+        await choice.or(refused).first().waitFor({ timeout: 60_000 });
+        if (!await choice.count()) assert.fail(`no confirmation: ${await refused.first().innerText()}`);
+        await choice.click();
+        await boxHas('After the shell ccm:sp2');
+        assert.deepEqual((await prompts()).filter(text => text.includes('ccm:sp')), ['Before the shell ccm:sp1']);
+        assert.ok(!shown.some(text => /<pasted_content|<bash-/u.test(text)), 'no record tags in the chat');
+        assert.ok(shown.some(text => text.startsWith('pasted row 1') && text.trimEnd().endsWith('ccm:sp3')), 'the paste shows as its lines and the typed text');
+      });
+    },
+  };
+}
+
+/** Rewinding after a stop, from Lectern as the user does it: the stop button while a tool runs, before any
+ * output (Claude Code takes the prompt back into its box: its record stays in the transcript but leaves the
+ * /rewind list, with nothing written to say so), the same with Esc pressed in the terminal, the same after
+ * the chat was read again from its start, and with a prompt queued behind the running tool. Each case
+ * rewinds to the chat's first prompt and must reach the confirmation, not "does not line up". */
+export function rewindAfterStopScenario({ startChat, delay }) {
+  const cases = ['stop-tool', 'stop-early', 'esc-early', 'stop-early-reread', 'stop-tool-queued', 'stop-tool-continue'];
+  return {
+    id: 'rewind-after-stop',
+    sandboxPhase: 'rewind',
+    features: cases.map(id => `rewind-${id}`),
+    timeoutMs: 600_000,
+    async run(ctx) {
+      const { ui, page, api, folders, check, note, sandbox } = ctx;
+      const failed = [];
+      const soft = (id, fn) => check(id, fn).catch(error => { failed.push(`${id}: ${String(error?.message ?? error).split('\n')[0]}`); });
+      const slowTool = ({ step }) => step === 0 ? { blocks: [{ type: 'tool_use', name: 'Bash', input: { command: 'sleep 8', description: 'Wait' } }] } : { text: 'Tool finished (ccm-tool-done).' };
+      const nativeBox = async () => (await ui.screen()).split('\n').filter(line => /^❯/.test(line)).at(-1)?.replace(/^❯\s?/, '').trim() ?? '';
+      /** Empty both boxes: Lectern's, and Claude Code's with one Ctrl+C when it holds text. */
+      const emptyBoxes = async () => {
+        await ui.composer.fill('').catch(() => {});
+        const pane = await ui.pane();
+        if (pane && await nativeBox()) { sandbox.tmux('send-keys', '-t', pane, 'C-c'); await delay(600); }
+      };
+      const stop = async () => { await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 }); await page.locator(sel.stop).click(); await delay(3000); };
+      /** Rewind to `prompt` from its bubble: the confirmation, or the error Lectern shows instead. */
+      const rewindTo = async prompt => {
+        await emptyBoxes(); await ui.waitStatus('idle', 30_000).catch(() => {});
+        const message = page.locator(sel.user).filter({ hasText: prompt }).last();
+        await message.scrollIntoViewIfNeeded(); await message.hover();
+        await message.locator('button.message-rewind').click();
+        const choice = page.locator(`${panel} [data-rewind-choice="Restore conversation"]`), refused = page.locator('.error-banner[role="alert"]');
+        await choice.or(refused).first().waitFor({ timeout: 60_000 });
+        if (!await choice.count()) assert.fail(`no confirmation: ${await refused.first().innerText()}`);
+        await choice.click();
+        await page.waitForFunction(([s, wanted]) => document.querySelector(s)?.value === wanted, [sel.composer, prompt], { timeout: 30_000 });
+        await ui.composer.fill('');
+      };
+      /** A new chat: one answered prompt, then `then` (which stops a second one). */
+      const chat = async (p, then) => {
+        api.script(`${p}a`, () => ({ text: `First answer (ccm-${p}a-done).` }));
+        await startChat(ctx, folders.plain, `First prompt ccm:${p}a`);
+        await ui.waitReply(`ccm-${p}a-done`); await ui.waitStatus('idle', 30_000).catch(() => {});
+        await then();
+        await rewindTo(`First prompt ccm:${p}a`);
+      };
+      const toolRunning = () => page.waitForFunction(() => /sleep (?:8|20)/.test(document.body.innerText), undefined, { timeout: 30_000 }).then(() => delay(800));
+      await soft('rewind-stop-tool', () => chat('st', async () => {
+        api.script('stb', slowTool); await ui.send('Run a tool ccm:stb'); await toolRunning(); await stop();
+      }));
+      await soft('rewind-stop-early', () => chat('se', async () => {
+        api.script('seb', () => ({ text: 'Never shown.', gate: 'seb' })); await ui.send('Stopped early ccm:seb');
+        await delay(1500); await stop(); api.release('seb');
+      }));
+      await soft('rewind-esc-early', () => chat('ee', async () => {
+        api.script('eeb', () => ({ text: 'Never shown.', gate: 'eeb' })); await ui.send('Esc in the terminal ccm:eeb');
+        await delay(1500); sandbox.tmux('send-keys', '-t', await ui.pane(), 'Escape'); await delay(3000); api.release('eeb');
+      }));
+      await soft('rewind-stop-early-reread', () => chat('sr', async () => {
+        api.script('srb', () => ({ text: 'Never shown.', gate: 'srb' })); await ui.send('Stopped then reread ccm:srb');
+        await delay(1500); await stop(); api.release('srb');
+        await emptyBoxes(); await page.reload(); await ui.waitReply('ccm-sra-done', { timeout: 60_000 }); await delay(2000);
+      }));
+      // Before 2.1.333 Claude Code saves this prompt off the branch (its parent the tool call); its /rewind list has it.
+      await soft('rewind-stop-tool-queued', () => chat('sq', async () => {
+        api.script('sqb', ({ step }) => step === 0 ? { blocks: [{ type: 'tool_use', name: 'Bash', input: { command: 'sleep 20', description: 'Wait' } }] } : { text: 'Tool finished (ccm-tool-done).' });
+        api.script('sqc', () => ({ text: 'Queued answer (ccm-sqc-done).' }));
+        await ui.send('Run a tool ccm:sqb'); await toolRunning(); await ui.send('Queued behind it ccm:sqc'); await delay(1500);
+        // Lectern's stop button waits while its queued send is pending: Esc in the terminal, like the probe.
+        sandbox.tmux('send-keys', '-t', await ui.pane(), 'Escape'); await ui.waitReply('ccm-sqc-done', { timeout: 60_000 }).catch(() => {}); await delay(1500);
+      }));
+      await soft('rewind-stop-tool-continue', () => chat('sc', async () => {
+        api.script('scb', slowTool); api.script('scc', () => ({ text: 'Next answer (ccm-scc-done).' }));
+        await ui.send('Run a tool ccm:scb'); await toolRunning(); await stop();
+        await emptyBoxes(); await ui.send('Next prompt ccm:scc'); await ui.waitReply('ccm-scc-done');
+      }));
+      note('failed', failed);
+      assert.deepEqual(failed, [], `${failed.length} cases could not rewind:\n${failed.join('\n')}`);
+    },
+  };
+}

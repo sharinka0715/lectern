@@ -1319,7 +1319,8 @@ export class Controller extends EventEmitter {
           if (!branch || !selectedUuid || index < 0 || branch.filter(point => point.uuid === selectedUuid).length !== 1 || watch.display.historyIncomplete)
             throw new Error(t('controller.rewindTargetUnverified'));
           const known = branch;
-          const chosen = target = { index, prompts: known.map(point => point.text), ...(partial && { partial: true }) };
+          const chosen = target = { index, prompts: known.map(point => point.text), ...(partial && { partial: true }),
+            ...(watch.display.rewindTipUnanswered() && { withdrawable: true }) };
           const position = watch.snapshot.transcriptPosition;
           assertCurrent = () => {
             if (this.watch !== watch || watch.failures || watch.rewindInstance !== instance || watch.snapshot.paneId !== pane || watch.snapshot.panePid !== pid ||

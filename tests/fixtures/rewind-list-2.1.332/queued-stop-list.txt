@@ -1,0 +1,60 @@
+
+
+● Reply 7.
+
+✻ Brewed for 0s · done 8:41 AM
+
+❯ Tool with queue ccm:ri8
+
+  No result recorded for 1 call
+  ⎿  $ sleep 8
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Queued then stopped ccm:ri9
+
+● Reply 9.
+
+✻ Brewed for 0s · done 8:41 AM
+
+❯ Last ccm:ri10
+
+● Reply 10.
+
+✻ Worked for 0s · done 8:42 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    Start ccm:ri1
+    No code changes
+
+    Tool then stop ccm:ri2
+    No code changes
+
+    After tool stop ccm:ri3
+    No code changes
+
+    Stream then stop ccm:ri4
+    No code changes
+
+    After stream stop ccm:ri5
+    No code changes
+
+    After early stop ccm:ri7
+    No code changes
+
+    Tool with queue ccm:ri8
+    No code changes
+
+    Queued then stopped ccm:ri9
+    No code changes
+
+    Last ccm:ri10
+    No code changes
+
+  ❯ (current)
+
+
+
+  Enter to continue · Esc to cancel

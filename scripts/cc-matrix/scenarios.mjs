@@ -15,7 +15,7 @@ import { compareVersions } from './versions.mjs';
 import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-hooks.mjs';
 import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
-import { rewindScenario } from './rewind-scenario.mjs';
+import { rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
 
@@ -68,6 +68,7 @@ export const FEATURES = [
   { id: 'rename', title: 'Rename a running session (/rename)' },
   { id: 'rewind-renamed', title: 'Rewind past one-step /model and /effort switches, right after renaming the session to a name too wide for the input box border, with a wrapped skill description among the /rewind completions' },
   { id: 'rewind-compact', title: 'Rewind to a prompt before /compact in the same Claude Code process' },
+  { id: 'rewind-shell-paste', title: 'Rewind past a bash-mode command and a collapsed long paste typed in the terminal; neither shows its record tags in the chat' },
   { id: 'session-settings', title: 'Switch model and effort in a running session' },
   { id: 'statusline', title: 'Status line: model, context usage, billing route' },
   { id: 'background', title: 'Background shell and subagent ("running in background")' },
@@ -1201,6 +1202,8 @@ export const SCENARIOS = [
   },
   interruptScenario({ startChat, poll, delay, nativeStatus }),
   rewindScenario({ startChat, delay }),
+  rewindShellPasteScenario({ startChat, delay }),
+  rewindAfterStopScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),
   fileLinksScenario({ startChat, delay }),
   {

@@ -4,6 +4,7 @@ import { diagnostic } from '../diagnostics';
 import type { ConversationTask, PeerMessage, ToolBlock } from '../shared/types';
 import { readTaskList } from './conversation-tasks';
 import { editPatch } from '../shared/edit-patch';
+import { expandPastes } from '../shared/native-prompt';
 import type { JsonRecord } from './jsonl';
 import { transcriptAttachments, type TranscriptAttachment } from './transcript-attachments';
 import { requestUsage, type ContextUsageObservation } from './request-usage';
@@ -108,6 +109,14 @@ function commandText(text: string): string | undefined {
   return args ? `${name} ${args}` : name;
 }
 
+/** A bash-mode command (`!echo hi`): Claude Code saves the command and then its output as two user
+ * records without a prompt's origin; /rewind lists the command once, as "! echo hi". */
+function bashInput(text: string): string | undefined {
+  const match = /^<bash-input>([\s\S]*)<\/bash-input>$/u.exec(text);
+  return match && !match[1].includes('<bash-input>') ? `! ${match[1]}` : undefined;
+}
+const bashOutput = (text: string) => /^<bash-stdout>[\s\S]*<\/bash-stdout><bash-stderr>[\s\S]*<\/bash-stderr>$/u.test(text);
+
 function taskNoticeText(text: string): string {
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1]?.trim();
   const result = /<result>([\s\S]*?)<\/result>/.exec(text)?.[1]?.trim();
@@ -192,7 +201,7 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       return row;
     }
     if (queued && attachment.humanTurn === true && object(attachment.origin).kind === 'human' && attachment.commandMode === 'prompt') {
-      const text = contentText(attachment.prompt);
+      const text = expandPastes(contentText(attachment.prompt));
       if (text.trim()) {
         row.kind = 'user';
         row.text = bodies ? text : undefined;
@@ -264,8 +273,10 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       row.results = results.flatMap(block => typeof block.tool_use_id === 'string'
         ? [{ id: block.tool_use_id, result: bodies ? contentText(block.content, !!row.attachments) : '', isError: block.is_error === true, ...(patch && { editPatch: patch }), ...(cell && { cellEdit: cell }), ...(cwd && { resultCwd: cwd }) }] : []);
     } else {
-      const text = contentText(content, !!row.attachments);
+      const text = expandPastes(contentText(content, !!row.attachments));
       const command = commandText(text);
+      const native = record.origin === undefined && record.promptSource === undefined && !row.attachments?.length;
+      const bash = native ? bashInput(text) : undefined;
       if (object(record.origin).kind === 'task-notification') {
         row.kind = 'notification';
         // The native producer is authoritative. Identical XML typed by a human
@@ -276,9 +287,11 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
         // Claude Code's own marker after Esc or a refused tool; its TUI shows
         // "Interrupted", not a prompt. A typed prompt carries its origin.
         row.kind = 'interruption';
-      } else if (command) {
+      } else if (command || bash) {
         row.kind = 'command';
-        row.text = bodies ? command : undefined;
+        row.text = bodies ? command ?? bash : undefined;
+      } else if (native && bashOutput(text)) {
+        // The bash-mode command's output: part of the command, never a prompt or a /rewind row.
       } else if (/^\/compact(?:\s[\s\S]*)?$/.test(text.trim()) && !row.attachments?.length && record.origin === undefined && record.promptSource === undefined) {
         // Claude Code 2.1.316 writes the bare command when /compact starts (a typed
         // prompt carries its origin) and the wrapped echo after the boundary.
@@ -651,6 +664,22 @@ export class TranscriptStore {
       const owner = row.parent && this.nodes.has(row.parent) ? active.has(row.parent) && row.parent
         : row.results?.map(result => tools.get(result.id)).find(Boolean) ?? (row.parent && missingToolOwners.get(row.parent));
       if (owner) { attach(after, owner, row); active.add(row.key); }
+    }
+    // Before 2.1.333 a prompt queued behind a running tool and sent after the user stopped it was saved off
+    // the branch: its parent the tool call, written before that tool's result, while the reply answering it
+    // chains from the interruption. In Claude Code's conversation (and its /rewind list) it comes right
+    // before that reply.
+    const at = new Map(path.map((row, index) => [row.key, index]));
+    for (const row of this.nodes.values()) {
+      if (active.has(row.key) || !allowed(row) || row.kind !== 'user' || !row.parent || row.key === this.cut || this.isDiscarded(row.key)) continue;
+      const owner = at.get(row.parent);
+      if (owner === undefined || !path[owner].tools?.length) continue;
+      const result = path.findIndex((item, index) => index > owner && item.kind === 'result' && item.parent === row.parent && item.order > row.order);
+      if (result < 0) continue;
+      const reply = path.findIndex((item, index) => index > result && item.kind === 'assistant');
+      if (reply >= 0) before.set(path[reply].key, [row, ...before.get(path[reply].key) ?? []]);
+      else attach(after, path.at(-1)!.key, row);
+      active.add(row.key);
     }
     // Avoid recursion even with very long chains of detached timing records.
     const pending = path.slice().reverse();

@@ -568,6 +568,17 @@ export class MessageDisplay {
     }
     return prompts.size ? undefined : points;
   }
+  /** The last /rewind row is a prompt with nothing after it on the branch: no reply, tool result, interruption
+   * or other prompt. Claude Code may have taken it back into its box (a stop before any output); the
+   * transcript does not say, so the native list may or may not show it (RewindTarget.withdrawable). */
+  rewindTipUnanswered(): boolean {
+    const last = this.rewindPoints()?.at(-1);
+    if (!last) return false;
+    const rows = this.transcript.rewindRows(this.rewindStartedAt);
+    const at = rows.findIndex(row => row.key === last.uuid);
+    return at >= 0 && rows[at].kind === 'user'
+      && !rows.slice(at + 1).some(row => ['assistant', 'result', 'interruption', 'user', 'command', 'compact', 'companion', 'notification'].includes(row.kind));
+  }
   checkpointUuid(menu: RewindMenu, index: number) {
     const users = this.turns.filter(turn => turn.user && this.rewindable(turn));
     const rows = menu.rows.filter(row => row.label !== '(current)');

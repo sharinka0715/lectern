@@ -6,6 +6,7 @@ import { historyMetadata, expandHistoryHeads, missingCwdReason, type MetadataFra
 import { recordForkParent } from './native-fork';
 import { SESSION_UUID } from './native-presence';
 import { nativeSessionHint, provePhysicalHistory } from './physical-history';
+import { expandPastes } from '../shared/native-prompt';
 
 type Titles = { custom?: string; ai?: string; summary?: string };
 type TitleSource = keyof Titles | 'prompt';
@@ -24,7 +25,8 @@ function userPrompt(r: any): string | undefined {
   const content = r.message?.content;
   const body = typeof content === 'string' ? content : Array.isArray(content)
     ? content.filter((b: any) => b?.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('') : '';
-  const first = body.trim();
+  // A prompt that starts with a collapsed paste is still the prompt (expandPastes).
+  const first = expandPastes(body).trim();
   if (first && !first.startsWith('<')) return first.slice(0, 100);
 }
 
