@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
-import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, moveProject, orderProjects, setDesktop, useDesktopState, workspaceDragType,
+import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType,
   type ChatTarget, type SidebarFolds, type SidebarGroup, type SidebarSortMode } from "./desktop-state";
 import {
   Activity,
@@ -18,6 +18,8 @@ import {
   MessageSquareDot,
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Server,
@@ -29,6 +31,7 @@ import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSess
 import { showContextMenu } from "./ContextMenu";
 import { folderMenu, machineMenu, sessionMenu, type SidebarMenuActions } from "./sidebar-menus";
 import { HoverPrefetch } from "./sidebar-prefetch";
+import { matchesSidebarQuery, pinnedSidebarRows } from "./sidebar-pins";
 import { revisitTreeSession } from "./sidebar-receipts";
 import { machineDisconnected, useMachineConnections, type MachineConnection } from "./ssh-machines";
 import { classifyPetSession, collectPetEntries, PetSummaryPublisher } from "./pet-summary";
@@ -40,8 +43,8 @@ import { t } from '../shared/i18n';
 const initialSessions = 5, moreSessions = 10;
 const globalPageSize = 25;
 const sortLabels = { projects: 'sidebar.sortProjects', recent: 'sidebar.sortRecent', priority: 'sidebar.sortPriority' } as const;
-const groupLabels = { recent: 'sidebar.allConversationsGroup', active: 'sidebar.inProgress', open: 'sidebar.openConversations', other: 'sidebar.otherConversations' } as const;
-const groupIcons = { recent: Clock, active: Activity, open: MessageSquareDot, other: MessagesSquare };
+const groupLabels = { pinned: 'sidebar.pinnedGroup', recent: 'sidebar.allConversationsGroup', active: 'sidebar.inProgress', open: 'sidebar.openConversations', other: 'sidebar.otherConversations' } as const;
+const groupIcons = { pinned: Pin, recent: Clock, active: Activity, open: MessageSquareDot, other: MessagesSquare };
 
 export function SidebarSortButton({ mode }: { mode: SidebarSortMode }) {
   const label = t('sidebar.sortConversations');
@@ -119,7 +122,7 @@ function repeatedTitles(sessions: readonly SessionInfo[]) {
   return duplicates;
 }
 
-function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, onSelect, onRename, menuActions }: {
+function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, pinLimitReached, onSelect, onRename, menuActions }: {
   workspace: Workspace;
   session: SessionInfo;
   state: SidebarSessionState;
@@ -129,11 +132,15 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   splitOpen?: boolean;
   /** Machine and folder in full, on their own line in the lists across projects. */
   origin?: string;
+  pinned?: boolean;
+  pinLimitReached: boolean;
   onSelect(workspace: Workspace, id: string): void;
   onRename(target: { workspaceId: string; session: SessionInfo }): void;
   menuActions?: SidebarMenuActions;
 }) {
   const title = session.title || t('app.newChat');
+  const pinDisabled = !pinned && pinLimitReached;
+  const PinIcon = pinned ? PinOff : Pin;
   const identity = [session.historySegmentCount && t('sidebar.segments', { count: session.historySegmentCount }),
     session.forkParentId && t('sidebar.branch'), duplicate && session.id.slice(0, 8)].filter(Boolean).join(' ');
   const rename = () => onRename({ workspaceId: workspace.id, session });
@@ -149,10 +156,10 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
     <span className="session-title">{title}</span>
     {identity && <small>{identity}</small>}
   </>;
-  const status = <>
+  const status = <span className="session-row-status">
     <span className="session-state-label">{state.label}</span>
     {state.dot && <span className={`session-status-dot state-${state.dot}${unreadRing ? ' state-unread' : ''}`} aria-hidden="true" />}
-  </>;
+  </span>;
   return (
     <div className="session-row-wrap">
       <button
@@ -169,7 +176,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         onFocus={() => { if (!selected) hoverPrefetch.point(workspace.id, session.id); }}
         onMouseLeave={() => hoverPrefetch.leave()}
         onBlur={() => hoverPrefetch.leave()}
-        onContextMenu={menuActions && (event => showContextMenu(event, sessionMenu(workspace, session, { ...menuActions, rename }, state.unread), title))}
+        onContextMenu={menuActions && (event => showContextMenu(event, sessionMenu(workspace, session, { ...menuActions, rename }, state.unread, pinned), title))}
         aria-keyshortcuts="F2"
         onKeyDown={event => {
           if (event.key === "F2") {
@@ -192,14 +199,26 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         data-loading={state.loading || undefined}
         data-split-open={inOtherPane || undefined}
       >
-        {origin || state.backgroundLabel ? <>
+        {origin || state.backgroundLabel ?
           <span className="session-lines">
             <span className="session-line">{name}</span>
             {origin && <small className="session-origin">{origin}</small>}
             {state.backgroundLabel && <span className="session-background-label">{state.backgroundLabel}</span>}
-          </span>
-          <span className="session-row-status">{status}</span>
-        </> : <>{name}{status}</>}
+          </span> : name}
+        {status}
+      </button>
+      <button
+        type="button"
+        className="icon-button session-pin"
+        title={t(pinned ? 'sidebar.unpin' : pinDisabled ? 'sidebar.pinLimit' : 'sidebar.pin')}
+        aria-label={t(pinned ? 'sidebar.unpinOf' : 'sidebar.pinOf', { title })}
+        disabled={pinDisabled}
+        onClick={() => {
+          if (pinned) unpinSession(workspace.id, session.id);
+          else pinSession({ workspaceId: workspace.id, sessionId: session.id, title });
+        }}
+      >
+        <PinIcon size={13} aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -216,17 +235,17 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
 
 interface GlobalRow { key: string; state: SidebarSessionState; selected: boolean; splitOpen: boolean }
 
-/** A group of the lists across projects (最近更新, 进行中优先), drawn like a project folder:
- * its heading folds the list away and "展开更多" pages it; both are kept like a folder's. */
+/** A sidebar group drawn like a project folder, with the same fold and paging preferences. */
 function SortGroup<Row extends GlobalRow>({ group, rows, folds, forceOpen, empty, renderRow }: {
   group: SidebarGroup; rows: Row[]; folds: SidebarFolds; forceOpen: boolean; empty?: string; renderRow(row: Row): ReactNode;
 }) {
   const open = forceOpen || !folds.collapsedGroups.includes(group);
   const label = t(groupLabels[group]), Icon = groupIcons[group], id = `sort-group-${group}`;
+  const paged = group !== "pinned";
   const limit = folds.groupListed[group] ?? globalPageSize;
   // The other split pane's conversation stays listed, like the focused one.
-  const page = rows.filter((row, index) => index < limit || row.selected || row.splitOpen);
-  const hidden = rows.length - page.length, collapsible = open && limit > globalPageSize;
+  const page = paged ? rows.filter((row, index) => index < limit || row.selected || row.splitOpen) : rows;
+  const hidden = rows.length - page.length, collapsible = paged && open && limit > globalPageSize;
   const status = aggregateSidebarState(rows.map(row => row.state));
   const toggle = () => collapseGroup(group, open);
   return <div className="workspace-tree-group sort-group" data-sort-group={group}>
@@ -348,10 +367,13 @@ export function SidebarTree({
   const ordered = orderProjects(workspaces, prefs.projectOrder);
   // Archived conversations leave the sidebar; a running one always stays visible.
   const archived = useMemo(() => new Set(prefs.archivedSessions.map(a => archiveKey(a.workspaceId, a.sessionId))), [prefs.archivedSessions]);
-  const listed = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
+  const pinned = useMemo(() => new Set(prefs.pinnedSessions.map(p => archiveKey(p.workspaceId, p.sessionId))), [prefs.pinnedSessions]);
+  const pinLimitReached = prefs.pinnedSessions.length >= maxPinnedSessions;
+  const available = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
+  const listed = (workspace: Workspace) => available(workspace).filter(s => !pinned.has(archiveKey(workspace.id, s.id)));
   const machines = workspaceMachines(platform, demo ? [] : prefs.connections, ordered);
   const query = filter.trim().toLocaleLowerCase();
-  const matches = (...values: (string | undefined)[]) => values.some(v => v?.toLocaleLowerCase().includes(query));
+  const matches = (...values: (string | undefined)[]) => matchesSidebarQuery(query, ...values);
   const isSelected = (workspace: Workspace, session: SessionInfo) => workspace.id === workspaceId && session.id === sessionId;
   // The other split pane's conversation; a draft there has no row of its own.
   const isSplitOpen = (workspace: Workspace, session: SessionInfo) => !!splitOpen && !splitOpen.draft
@@ -407,30 +429,42 @@ export function SidebarTree({
   const flat = prefs.sidebarSort !== 'projects';
   const priority = prefs.sidebarSort === 'priority';
   // A row's second line names its machine (as the machine headings do) and folder.
+  const globalRow = (workspace: Workspace, session: SessionInfo, machineName: string, duplicate: boolean) => ({
+    workspace, session,
+    key: archiveKey(workspace.id, session.id),
+    origin: `${machineName} · ${workspace.name}`,
+    state: displayState(workspace, session),
+    duplicate,
+    selected: isSelected(workspace, session),
+    splitOpen: isSplitOpen(workspace, session),
+  });
+  const pinnedRows = pinned.size ? pinnedSidebarRows(prefs.pinnedSessions, machines.flatMap(machine => machine.folders.flatMap(workspace => {
+    const sessions = available(workspace), duplicates = repeatedTitles(sessions);
+    return sessions.map(session => ({
+      workspace, session, machineName: machine.name, machineHost: machine.endpoint.host, duplicate: duplicates.has(session.title),
+    }));
+  })), query).map(({ workspace, session, machineName, duplicate }) => globalRow(workspace, session, machineName, duplicate)) : [];
   const globalRows = flat ? visible.flatMap(({ machine, folders, machineMatch }) => folders.flatMap(workspace => {
     const folderMatches = machineMatch || matches(workspace.name, workspace.cwd);
     const sessions = listed(workspace), duplicates = repeatedTitles(sessions);
-    return sessions.filter(session => folderMatches || matches(session.title)).map(session => ({
-      workspace, session,
-      key: archiveKey(workspace.id, session.id),
-      origin: `${machine.name} · ${workspace.name}`,
-      state: displayState(workspace, session),
-      duplicate: duplicates.has(session.title),
-      selected: isSelected(workspace, session),
-      splitOpen: isSplitOpen(workspace, session),
-    }));
+    return sessions.filter(session => folderMatches || matches(session.title))
+      .map(session => globalRow(workspace, session, machine.name, duplicates.has(session.title)));
   })).sort(priority ? compareActiveSidebarSessions : (a, b) => compareSidebarSessions(a.session, b.session)) : [];
   const groups: { group: SidebarGroup; rows: typeof globalRows }[] = priority
     ? (['active', 'open', 'other'] as const).map(group => ({ group, rows: globalRows.filter(row => prioritySidebarGroup(row.state) === group) }))
     : [{ group: 'recent', rows: globalRows }];
+  const pinnedGroup = pinnedRows.length > 0 && <SortGroup group="pinned" rows={pinnedRows} folds={prefs.sidebarFolds} forceOpen={!!query}
+    renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
   return (
     <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>
+      {!flat && pinnedGroup}
       {flat ? <div className="sidebar-global">
+        {pinnedGroup}
         {globalRows.length > 0 && groups.filter(({ group, rows }) => rows.length || (group === 'active' && !query)).map(({ group, rows }) =>
           <SortGroup key={group} group={group} rows={rows} folds={prefs.sidebarFolds} forceOpen={!!query}
             empty={group === 'active' ? t('sidebar.nothingInProgress') : undefined}
-            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
-        {!globalRows.length && <div className="tree-note">
+            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
+        {!globalRows.length && !pinnedRows.length && <div className="tree-note">
           <span>{t(query ? 'sidebar.noMatchingConversations' : 'sidebar.noSessions')}</span>
           {!query && <button type="button" className="tree-note-action" onClick={() => setDesktop({ sidebarSort: 'projects' })}>{t('sidebar.sortProjects')}</button>}
         </div>}
@@ -455,7 +489,8 @@ export function SidebarTree({
         // A draft there has no row of its own: its folder is marked like a row. A conversation
         // whose row is not on show (folder collapsed, filtered out, not read yet) marks it faintly.
         const splitMark = splitHere?.draft ? "draft"
-          : splitHere && !(open && sessions.some(chat => isSplitOpen(workspace, chat))) ? "inside" : undefined;
+          : splitHere && !pinned.has(archiveKey(workspace.id, splitHere.sessionId))
+            && !(open && sessions.some(chat => isSplitOpen(workspace, chat))) ? "inside" : undefined;
         const splitNote = splitMark && t(splitMark === "draft" ? 'sidebar.splitOpenDraft' : 'sidebar.splitOpenInFolder');
         const hidden = matching.length - sessions.length;
         const collapsible = open && !query && limit > initialSessions;
@@ -555,7 +590,7 @@ export function SidebarTree({
                 {sessions.map(session => <SessionRow key={session.id}
                   workspace={workspace} session={session} state={displayStates.get(session.id)!}
                   duplicate={duplicateTitles.has(session.title)} selected={isSelected(workspace, session)}
-                  splitOpen={isSplitOpen(workspace, session)}
+                  splitOpen={isSplitOpen(workspace, session)} pinLimitReached={pinLimitReached}
                   onSelect={onSelect} onRename={setRename} menuActions={menuActions} />)}
                 {(hidden > 0 || collapsible) && <div className="tree-more-row">
                   {hidden > 0 && (
@@ -615,7 +650,7 @@ export function SidebarTree({
           </div>
         );
       })}</MachineSection>)}
-      {!flat && query && !visible.length && <div className="tree-empty">{t('sidebar.noMatches')}</div>}
+      {!flat && query && !visible.length && !pinnedRows.length && <div className="tree-empty">{t('sidebar.noMatches')}</div>}
       {rename && (
         <SessionRenameDialog
           session={rename.session}

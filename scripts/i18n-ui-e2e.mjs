@@ -55,7 +55,7 @@ try {
   assert.equal((await page.evaluate(() => window.desktop.localeState())).locale, 'en');
   const sidebar = page.locator('.sidebar');
   await sidebar.getByRole('button', { name: /New conversation/ }).first().waitFor();
-  await sidebar.getByText('Machines', { exact: true }).waitFor();
+  await sidebar.locator('.sidebar-section-heading').getByText('Conversations', { exact: true }).waitFor();
   await sidebar.getByText('Product Studio').first().waitFor();
   await page.getByRole('button', { name: 'What\'s new', exact: true }).waitFor();
   await page.getByRole('textbox', { name: 'Message to Claude' }).waitFor();

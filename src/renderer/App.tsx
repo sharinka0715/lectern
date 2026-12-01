@@ -1599,7 +1599,7 @@ function ChatPane({ view, resumes, setResume }: {
         </button>
         <label className="project-filter"><Search size={14}/><input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){setFilter("");e.currentTarget.blur();}}}/></label>
         <div className="sidebar-section-heading">
-          <span>{t(prefs.sidebarSort === 'projects' ? 'app.machines' : 'app.conversations')}</span>
+          <span>{t('app.conversations')}</span>
           <div className="sidebar-heading-actions">
           <SidebarSortButton mode={prefs.sidebarSort} />
           {!sshOnly(info.platform) && <button

@@ -22,8 +22,11 @@ export type SplitDirection = "columns" | "rows";
 export type SplitEdge = "left" | "right" | "top" | "bottom";
 /** A conversation taken out of Lectern's sidebar. Its files on the target are untouched. */
 export interface ArchivedSession { workspaceId: string; sessionId: string; title: string; archivedAt: string }
-/** The groups of the lists across projects: one for 最近更新, three for 进行中优先 (in progress, open, the rest). */
-export const sidebarGroups = ["recent", "active", "open", "other"] as const;
+export interface PinnedSession { workspaceId: string; sessionId: string; title: string; pinnedAt: string }
+export const maxPinnedSessions = 50;
+export const archiveKey = (workspaceId: string, sessionId: string) => `${workspaceId}\n${sessionId}`;
+/** Pinned in any mode, plus one group for 最近更新 or three for 进行中优先 (in progress, open, the rest). */
+export const sidebarGroups = ["pinned", "recent", "active", "open", "other"] as const;
 export type SidebarGroup = typeof sidebarGroups[number];
 /**
  * What the user opened and closed in the sidebar, kept across sort modes and restarts.
@@ -150,6 +153,7 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   connections: ConnectionProfile[];
   /** Conversations hidden from the sidebar; restorable from Settings → 回收站. */
   archivedSessions: ArchivedSession[];
+  pinnedSessions: PinnedSession[];
 }
 export const defaultFontSize = 18;
 export const composerLineRange = { min: 3, max: 30 } as const;
@@ -187,6 +191,7 @@ const defaults: DesktopState = {
   projectOrder: [],
   connections: [],
   archivedSessions: [],
+  pinnedSessions: [],
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
 const listeners = new Set<() => void>();
@@ -219,6 +224,22 @@ export function validHost(host: string) {
       host,
     )
   );
+}
+function pinnedSessionsOf(value: unknown): PinnedSession[] {
+  if (!Array.isArray(value)) return [];
+  const rows: PinnedSession[] = [], seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { workspaceId, sessionId, title, pinnedAt } = item;
+    if (typeof workspaceId !== "string" || typeof sessionId !== "string"
+      || typeof title !== "string" || typeof pinnedAt !== "string") continue;
+    const key = archiveKey(workspaceId, sessionId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ workspaceId, sessionId, title, pinnedAt });
+    if (rows.length === maxPinnedSessions) break;
+  }
+  return rows;
 }
 export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopState {
   try {
@@ -289,6 +310,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
         ? p.archivedSessions.filter((a: ArchivedSession) => a && typeof a.workspaceId === "string" && typeof a.sessionId === "string"
             && typeof a.title === "string" && typeof a.archivedAt === "string").slice(-5000)
         : [],
+      pinnedSessions: pinnedSessionsOf(p.pinnedSessions),
     };
   } catch {
     return defaults;
@@ -503,10 +525,28 @@ export function moveProject(
   next.splice(ids.indexOf(to), 0, from);
   setDesktop({ projectOrder: next });
 }
-export const archiveKey = (workspaceId: string, sessionId: string) => `${workspaceId}\n${sessionId}`;
+export function isPinned(layout: Pick<DesktopState, "pinnedSessions">, workspaceId: string, sessionId: string): boolean {
+  const key = archiveKey(workspaceId, sessionId);
+  return layout.pinnedSessions.some(p => archiveKey(p.workspaceId, p.sessionId) === key);
+}
+export function pinSession(entry: Omit<PinnedSession, "pinnedAt">): boolean {
+  if (state.pinnedSessions.length >= maxPinnedSessions) return false;
+  if (isPinned(state, entry.workspaceId, entry.sessionId)) return true;
+  setDesktop({ pinnedSessions: [{ ...entry, pinnedAt: new Date().toISOString() }, ...state.pinnedSessions] });
+  return true;
+}
+export function unpinSession(workspaceId: string, sessionId: string) {
+  const key = archiveKey(workspaceId, sessionId);
+  const pinnedSessions = state.pinnedSessions.filter(p => archiveKey(p.workspaceId, p.sessionId) !== key);
+  if (pinnedSessions.length !== state.pinnedSessions.length) setDesktop({ pinnedSessions });
+}
 export function archiveSession(entry: Omit<ArchivedSession, "archivedAt">) {
-  const others = state.archivedSessions.filter(a => archiveKey(a.workspaceId, a.sessionId) !== archiveKey(entry.workspaceId, entry.sessionId));
-  setDesktop({ archivedSessions: [...others, { ...entry, archivedAt: new Date().toISOString() }] });
+  const key = archiveKey(entry.workspaceId, entry.sessionId);
+  const others = state.archivedSessions.filter(a => archiveKey(a.workspaceId, a.sessionId) !== key);
+  setDesktop({
+    archivedSessions: [...others, { ...entry, archivedAt: new Date().toISOString() }],
+    pinnedSessions: state.pinnedSessions.filter(p => archiveKey(p.workspaceId, p.sessionId) !== key),
+  });
 }
 export function restoreSessions(keys: string[]) {
   const restore = new Set(keys);
@@ -516,6 +556,7 @@ export function forgetProject(id: string) {
   const { [id]: _, ...folderListed } = state.sidebarFolds.folderListed;
   setDesktop({
     archivedSessions: state.archivedSessions.filter(a => a.workspaceId !== id),
+    pinnedSessions: state.pinnedSessions.filter(p => p.workspaceId !== id),
     sidebarFolds: { ...state.sidebarFolds, expandedFolders: state.sidebarFolds.expandedFolders.filter(w => w !== id), folderListed },
     projectOrder: state.projectOrder.filter((w) => w !== id),
     panes: {

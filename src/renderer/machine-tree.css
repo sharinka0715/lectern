@@ -1,7 +1,7 @@
 /* The lectern line map: machine → project folder → sessions hung on one line.
    Knots are structural (filled = a running pane, hollow = saved history, ice =
    the session this pane is attached to). Activity state stays in the trailing
-   dot column that folders and sessions share. */
+   dot column that folders, groups and sessions share. */
 .machine-section + .machine-section { margin-top: calc(14 * var(--ui-px)); }
 .machine-heading { display: flex; align-items: center; min-height: calc(30 * var(--ui-px)); padding-right: 2px; }
 /* The chevron expands or collapses; the name opens a new chat on the machine. */
@@ -103,11 +103,11 @@
 @media (prefers-reduced-motion: reduce) { .sidebar-tree .session-row[data-loading]::before { animation-duration: 2s; } }
 
 /* Session row */
+.sidebar-tree { --session-action-size: calc(24 * var(--ui-px)); }
 .sidebar-tree .session-row {
   --row-accent: var(--rail-muted);
   display: flex;
   align-items: center;
-  gap: 7px;
   width: 100%;
   height: calc(30 * var(--ui-px));
   min-height: calc(30 * var(--ui-px));
@@ -153,23 +153,27 @@
 .sidebar-tree .session-row[data-unread]:not([data-background]) .session-state-label { color: var(--rail-ice); }
 .sidebar-tree .session-row[data-status="waiting"] .session-state-label { color: var(--signal); }
 .sidebar-tree .session-row[data-status="error"] .session-state-label { color: var(--danger-dot); }
-.session-row-wrap .session-rename {
+.session-row-wrap :is(.session-rename, .session-pin) {
   position: absolute;
-  inset: calc(3 * var(--ui-px)) 3px auto auto;
-  width: calc(24 * var(--ui-px));
-  height: calc(24 * var(--ui-px));
+  inset-block-start: calc(3 * var(--ui-px));
+  inset-inline-end: 3px;
+  width: var(--session-action-size);
+  height: var(--session-action-size);
   padding: 0;
   color: var(--rail-muted);
   opacity: 0;
-  transition: opacity .12s ease;
 }
-.session-row-wrap:hover .session-rename, .session-row-wrap:focus-within .session-rename { opacity: 1; }
-.session-row-wrap .session-rename:hover { color: var(--rail-text); background: var(--rail-selected); }
+.session-row-wrap :is(.session-rename, .session-pin, .session-row-status) { transition: opacity .12s ease; }
+.session-row-wrap .session-pin { inset-inline-end: calc(5px + var(--session-action-size)); }
+.session-row-wrap:is(:hover, :focus-within) :is(.session-rename, .session-pin) { opacity: 1; }
+.session-row-wrap:is(:hover, :focus-within) .session-pin:disabled { opacity: .45; }
+.session-row-wrap:is(:hover, :focus-within) .session-row-status { opacity: 0; }
+.session-row-wrap :is(.session-rename, .session-pin):hover:not(:disabled) { color: var(--rail-text); background: var(--rail-selected); }
 
 /* The lists across projects (最近更新, 进行中优先) are the same tree: each group is a
    folder-like row (.workspace-row) over the same line, knots and session rows, lined up
    with the folders of the project tree. */
-.sidebar-global { margin-inline-start: 4px; }
+.sidebar-global, .sidebar-tree > .sort-group { margin-inline-start: 4px; }
 .sidebar-tree .sort-group-heading { display: flex; flex: 1; min-width: 0; height: 100%; margin: 0; font: inherit; }
 .sidebar-tree .sort-group-toggle {
   display: flex;
@@ -186,11 +190,10 @@
 .sidebar-tree .sort-group-toggle > .workspace-select { padding-inline-end: 47px; }
 /* Caption lines share the width left by the centered status column. */
 .sidebar-tree .session-row:has(> .session-lines) {
-  gap: 0;
   height: calc(46 * var(--ui-px));
   min-height: calc(46 * var(--ui-px));
 }
-.sidebar-tree .sidebar-global .session-row[data-background] {
+.sidebar-tree :is(.sidebar-global, [data-sort-group="pinned"]) .session-row[data-background] {
   height: calc(62 * var(--ui-px));
   min-height: calc(62 * var(--ui-px));
 }
@@ -206,11 +209,13 @@
 }
 .sidebar-tree .session-origin { color: var(--rail-muted); font-weight: 400; }
 .sidebar-tree .session-background-label { color: var(--live); font-weight: 500; }
-.sidebar-tree .session-row-status { display: flex; align-items: center; min-width: 0; line-height: calc(20 * var(--ui-px)); }
-/* Each visible item keeps its original gap, even when the label is hidden. */
+.sidebar-tree .session-row-status { display: flex; align-items: center; flex-shrink: 0; }
+.sidebar-tree .session-lines + .session-row-status { flex-shrink: 1; min-width: 0; line-height: calc(20 * var(--ui-px)); }
+/* Only visible items take up a gap, including the identity in a single-line row. */
+.sidebar-tree .session-row > small,
 .sidebar-tree .session-row-status > * { margin-inline-start: 7px; }
-.sidebar-tree .session-row-status .session-state-label { flex-shrink: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.session-row-wrap:has(> .session-row > .session-lines) > .session-rename { inset-block-start: calc(50% - 12 * var(--ui-px)); }
+.sidebar-tree .session-lines + .session-row-status .session-state-label { flex-shrink: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.session-row-wrap:has(> .session-row > .session-lines) > :is(.session-rename, .session-pin) { inset-block-start: calc(50% - 12 * var(--ui-px)); }
 
 /* Activity dots: one trailing column for folders and sessions. */
 .sidebar-tree .session-status-dot { flex-shrink: 0; width: 7px; min-width: 7px; height: 7px; border-radius: 50%; }

@@ -1,8 +1,8 @@
-import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Plug, Plus, RefreshCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
-import { setDesktop, type ConnectionProfile } from "./desktop-state";
+import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, type ConnectionProfile } from "./desktop-state";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
 import { t } from '../shared/i18n';
@@ -100,8 +100,9 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
   ].filter(Boolean) as MenuEntry[];
 }
 
-export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false): MenuEntry[] {
+export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false, pinned = false): MenuEntry[] {
   const title = session.title || t('app.newChat'), running = !!session.paneId;
+  const pinDisabled = !pinned && desktopState().pinnedSessions.length >= maxPinnedSessions;
   const resume = `cd ${shellQuote(workspace.cwd)} && claude --resume ${session.id}`;
   return [
     { label: t('sidebar.open'), icon: icon(MessageSquare), onSelect: () => {
@@ -114,6 +115,12 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
     } },
     { label: t(unread ? 'sidebar.markRead' : 'sidebar.markUnread'), icon: icon(unread ? MailOpen : Mail),
       onSelect: () => setTreeSessionUnread(workspace, session.id, !unread) },
+    { label: t(pinned ? 'sidebar.unpin' : 'sidebar.pin'), icon: icon(pinned ? PinOff : Pin), disabled: pinDisabled,
+      hint: pinDisabled ? t('sidebar.pinLimit') : undefined,
+      onSelect: () => {
+        if (pinned) unpinSession(workspace.id, session.id);
+        else pinSession({ workspaceId: workspace.id, sessionId: session.id, title });
+      } },
     "separator",
     { label: t('sidebar.rename'), icon: icon(Pencil), hint: "F2", onSelect: actions.rename },
     { label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) },
