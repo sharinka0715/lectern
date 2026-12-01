@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, isActiveSidebarSession, sessionSidebarState } from '../src/renderer/sidebar-status';
+import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, isActiveSidebarSession, prioritySidebarGroup, sessionSidebarState } from '../src/renderer/sidebar-status';
 import { loadDesktopState } from '../src/renderer/desktop-state';
 import { ReplyReceipts } from '../src/renderer/sidebar-receipts';
 import { completedReplyOffset } from '../src/core/reply-completion';
@@ -71,7 +71,7 @@ test('offscreen observations preserve and clear working status only for the boun
   assert.notEqual(finishedWithUnread.label, offscreen.label);
 });
 
-test('global sorting ranks all in-progress conversations before other chats and orders both groups by recency', () => {
+test('global sorting ranks in-progress conversations, then open ones, then the rest, each by recency', () => {
   const updatedAt = (day: string) => `2026-01-${day}T00:00:00.000Z`;
   const chats: SessionInfo[] = [
     { ...session, id: 'new', paneId: '%1', status: 'idle' },
@@ -88,6 +88,16 @@ test('global sorting ranks all in-progress conversations before other chats and 
   assert.deepEqual([...rows].reverse().sort(compareActiveSidebarSessions).map(row => row.session.id),
     ['background', 'working', 'waiting', 'new', 'history', 'unread', 'error']);
   assert.equal(isActiveSidebarSession(sessionSidebarState({ ...session, id: 'working', status: 'idle' })), false);
+  // 进行中优先 has three groups: in progress, open (a process idle in its pane), then the rest; each by recency.
+  const open = { session: { ...session, id: 'open-old', updatedAt: updatedAt('01'), paneId: '%5', status: 'idle' as const } };
+  const all = [...rows, { ...open, state: sessionSidebarState(open.session) }];
+  assert.deepEqual(all.sort(compareActiveSidebarSessions).map(row => row.session.id),
+    ['background', 'working', 'waiting', 'new', 'open-old', 'history', 'unread', 'error']);
+  assert.deepEqual(all.map(row => [row.session.id, prioritySidebarGroup(row.state)]), [
+    ['background', 'active'], ['working', 'active'], ['waiting', 'active'], ['new', 'open'], ['open-old', 'open'],
+    ['history', 'other'], ['unread', 'other'], ['error', 'other']]);
+  // A machine that is not reachable does not count as open.
+  assert.equal(prioritySidebarGroup(sessionSidebarState({ ...session, id: 'x', paneId: '%6', status: 'idle' }, { scanError: 'offline' })), 'other');
 });
 
 test('sidebar sort preference defaults to projects and preserves the existing recent and priority preferences', () => {

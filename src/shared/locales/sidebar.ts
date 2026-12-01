@@ -56,6 +56,7 @@ export const sidebar = {
   allConversations: ['所有项目的会话', 'Conversations across all projects'],
   allConversationsGroup: ['所有对话', 'All conversations'],
   inProgress: ['进行中', 'In progress'],
+  openConversations: ['已打开', 'Open'],
   otherConversations: ['其他会话', 'Other conversations'],
   nothingInProgress: ['暂无进行中的会话', 'Nothing in progress'],
   noMatchingConversations: ['没有匹配的会话', 'No matching conversations'],

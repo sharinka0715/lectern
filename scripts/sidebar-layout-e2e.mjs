@@ -272,7 +272,12 @@ async function checkBackgroundReplyStatus() {
   await expectGlobalOrder('priority', liveId, historyId);
   await writeFile(stateFile, 'ready');
   await liveRow.locator('.session-status-dot.state-idle').waitFor();
-  await expectGlobalOrder('priority', historyId, liveId);
+  // Done replying but still open (its process idle in the pane): the 已打开 group, ahead of closed chats.
+  await expectGlobalOrder('priority', liveId, historyId);
+  const groups = page.locator('.sidebar-global');
+  assert.deepEqual(await groups.locator('.sort-group-heading, .session-row').evaluateAll(items => items.map(item => (
+    item.classList.contains('session-row') ? item.dataset.sessionId : item.textContent
+  ))), ['进行中', '已打开', liveId, '其他会话', historyId]);
   const [idleRow] = await measureMultilineRows(liveRow);
   assert.equal(idleRow.state, null, 'An idle row only shows the dot');
   checkMultilineAlignment(idleRow, 18);

@@ -167,10 +167,20 @@ export function aggregateSidebarState(states: SidebarSessionState[]) {
 }
 
 type SortSession = Pick<SessionInfo, 'updatedAt'>;
-type SortState = Pick<SidebarSessionState, 'kind' | 'background'>;
+type SortState = Pick<SidebarSessionState, 'kind' | 'background' | 'live'>;
 
-export function isActiveSidebarSession(state: SortState) {
+export function isActiveSidebarSession(state: Pick<SortState, 'kind' | 'background'>) {
   return state.kind === 'working' || state.kind === 'waiting' || state.background === true;
+}
+
+/** Not in progress, but its Claude Code process is still open (idle in its pane). */
+export function isOpenSidebarSession(state: SortState) {
+  return !isActiveSidebarSession(state) && state.live === true;
+}
+
+/** 进行中优先: in progress, then open, then the rest (history, or not known to be running). */
+export function prioritySidebarGroup(state: SortState): 'active' | 'open' | 'other' {
+  return isActiveSidebarSession(state) ? 'active' : isOpenSidebarSession(state) ? 'open' : 'other';
 }
 
 export function compareSidebarSessions(a: SortSession, b: SortSession) {
@@ -179,7 +189,8 @@ export function compareSidebarSessions(a: SortSession, b: SortSession) {
 }
 
 type SortedConversation = { session: SortSession; state: SortState };
+const priorityRank = { active: 0, open: 1, other: 2 } as const;
 export function compareActiveSidebarSessions(a: SortedConversation, b: SortedConversation) {
-  return Number(isActiveSidebarSession(b.state)) - Number(isActiveSidebarSession(a.state))
+  return priorityRank[prioritySidebarGroup(a.state)] - priorityRank[prioritySidebarGroup(b.state)]
     || compareSidebarSessions(a.session, b.session);
 }

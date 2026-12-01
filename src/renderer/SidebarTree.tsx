@@ -15,6 +15,7 @@ import {
   Folder,
   Loader2,
   MessagesSquare,
+  MessageSquareDot,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -24,7 +25,7 @@ import {
 import type { SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
-import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, isActiveSidebarSession, sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
+import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, prioritySidebarGroup, sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { showContextMenu } from "./ContextMenu";
 import { folderMenu, machineMenu, sessionMenu, type SidebarMenuActions } from "./sidebar-menus";
 import { HoverPrefetch } from "./sidebar-prefetch";
@@ -39,8 +40,8 @@ import { t } from '../shared/i18n';
 const initialSessions = 5, moreSessions = 10;
 const globalPageSize = 25;
 const sortLabels = { projects: 'sidebar.sortProjects', recent: 'sidebar.sortRecent', priority: 'sidebar.sortPriority' } as const;
-const groupLabels = { recent: 'sidebar.allConversationsGroup', active: 'sidebar.inProgress', other: 'sidebar.otherConversations' } as const;
-const groupIcons = { recent: Clock, active: Activity, other: MessagesSquare };
+const groupLabels = { recent: 'sidebar.allConversationsGroup', active: 'sidebar.inProgress', open: 'sidebar.openConversations', other: 'sidebar.otherConversations' } as const;
+const groupIcons = { recent: Clock, active: Activity, open: MessageSquareDot, other: MessagesSquare };
 
 export function SidebarSortButton({ mode }: { mode: SidebarSortMode }) {
   const label = t('sidebar.sortConversations');
@@ -420,8 +421,7 @@ export function SidebarTree({
     }));
   })).sort(priority ? compareActiveSidebarSessions : (a, b) => compareSidebarSessions(a.session, b.session)) : [];
   const groups: { group: SidebarGroup; rows: typeof globalRows }[] = priority
-    ? [{ group: 'active', rows: globalRows.filter(row => isActiveSidebarSession(row.state)) },
-      { group: 'other', rows: globalRows.filter(row => !isActiveSidebarSession(row.state)) }]
+    ? (['active', 'open', 'other'] as const).map(group => ({ group, rows: globalRows.filter(row => prioritySidebarGroup(row.state) === group) }))
     : [{ group: 'recent', rows: globalRows }];
   return (
     <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>

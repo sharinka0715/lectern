@@ -22,8 +22,8 @@ export type SplitDirection = "columns" | "rows";
 export type SplitEdge = "left" | "right" | "top" | "bottom";
 /** A conversation taken out of Lectern's sidebar. Its files on the target are untouched. */
 export interface ArchivedSession { workspaceId: string; sessionId: string; title: string; archivedAt: string }
-/** The groups of the lists across projects: one for 最近更新, two for 进行中优先. */
-export const sidebarGroups = ["recent", "active", "other"] as const;
+/** The groups of the lists across projects: one for 最近更新, three for 进行中优先 (in progress, open, the rest). */
+export const sidebarGroups = ["recent", "active", "open", "other"] as const;
 export type SidebarGroup = typeof sidebarGroups[number];
 /**
  * What the user opened and closed in the sidebar, kept across sort modes and restarts.
