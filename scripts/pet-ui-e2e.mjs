@@ -168,6 +168,7 @@ async function send(page, text) {
   await composer.getByRole('button', { name: '发送消息', exact: true }).click();
 }
 async function largePetBounds(app, page) {
+  await page.mouse.move(-20, -20);
   await page.waitForFunction(() => {
     const el = document.querySelector('.pet-sprite[data-size="large"]');
     return el?.offsetWidth === 192 && el.offsetHeight === 208 && innerWidth === 192 && innerHeight === 208;
@@ -253,6 +254,19 @@ try {
   await waitingTitle.hover();
   assert.equal(await waitingTitle.innerText(), `${chatTitle} 等你确认`);
   await pet.screenshot({ path: path.join(results, 'pet-window.png'), animations: 'disabled' });
+  // Leave the pet: a pointer left resting there would land on the sprite once the bubble goes and
+  // open its hover panel whenever a conversation is listed, keeping the window expanded.
+  await pet.mouse.move(-20, -20);
+
+  // The pet follows the color scheme chosen in the main window (both install theme/runtime.ts): a scheme
+  // written to the preferences reaches the pet through the storage event, and Paper again removes it.
+  const preferencesKey = 'lectern.desktop.preferences.v1';
+  const savedPreferences = await page.evaluate(key => localStorage.getItem(key), preferencesKey);
+  await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(value ?? '{}'), colorTheme: 'lagoon' })),
+    [preferencesKey, savedPreferences]);
+  await pet.waitForFunction(() => document.getElementById('lectern-theme')?.textContent?.includes('--page-surface-raised:light-dark(#fcfdfe,'));
+  await page.evaluate(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value), [preferencesKey, savedPreferences]);
+  await pet.waitForFunction(() => !document.getElementById('lectern-theme'));
 
   async function denyPermission() {
     await deny.click();

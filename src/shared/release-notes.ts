@@ -42,8 +42,22 @@ export const releaseNotes: ReleaseNote[] = [
         'Enable a desktop pet in Settings to see conversation status and reminders across your machines, use a Codex pet, or import your own.'],
       ['外观设置提供四套浅深配色、自定义主题实时预览及导入导出，并支持单独设置界面字体和等宽字体。',
         'Appearance settings offer four light and dark schemes, live previews and sharing for custom themes, and separate interface and monospace fonts.'],
+      ['点对话行上的图钉可将对话置顶，置顶的对话集中显示在侧栏最上方。',
+        'Pin a conversation with the pin on its row to keep it in a Pinned group at the top of the sidebar.'],
     ],
-    fixes: [],
+    changes: [
+      ['「进行中优先」分为进行中、已打开和其他三组，每组按更新时间排序。',
+        '"In progress first" now has three groups, in progress, open and the rest, each sorted by update time.'],
+      ['侧栏标题在各种排序方式下都显示「对话」。', 'The sidebar heading reads Conversations in every sort mode.'],
+    ],
+    fixes: [
+      ['消息在回复前被打断、退回输入框后，回退不再报「无法精确对齐」。',
+        'Rewinding after a message was stopped before any reply no longer fails to line up with Claude Code\'s list.'],
+      ['对话中用过 ! 命令或粘贴过长文本后可以正常回退，聊天里也不再显示原始标签。',
+        'Rewinding works after ! shell commands and long pastes, and the chat no longer shows their raw tags.'],
+      ['Claude Code 2.1.332 及以前，工具运行时排队又被打断的消息现在会显示在聊天里，也能回退。',
+        'With Claude Code 2.1.332 and earlier, a message queued while a tool ran and then stopped now shows in the chat and can be rewound.'],
+    ],
   },
   {
     version: '0.2.9',

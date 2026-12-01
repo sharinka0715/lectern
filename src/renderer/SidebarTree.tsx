@@ -406,7 +406,8 @@ export function SidebarTree({
         error: states[workspace.id]?.error,
         sessions: [
           ...visibleSnapshots.filter(item => item?.workspaceId === workspace.id && item.status === 'offline').map(() => ({ offline: true })),
-          ...listed(workspace).map(session => {
+          // Every conversation the sidebar shows, pinned ones included.
+          ...available(workspace).map(session => {
             const kind = classifyPetSession(displayState(workspace, session));
             const observation = observations.get(archiveKey(workspace.id, session.id));
             const snapshot = visibleSnapshots.find(item => item?.workspaceId === workspace.id && item.sessionId === session.id);
