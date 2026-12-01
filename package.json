@@ -157,6 +157,12 @@
       "category": "Development",
       "maintainer": "Lectern contributors",
       "icon": "build/icons",
+      "extraResources": [
+        {
+          "from": "build/icons/32x32.png",
+          "to": "icons/32x32.png"
+        }
+      ],
       "syncDesktopName": true,
       "description": "在桌面上阅读和操作经 tmux 管理的终端编程代理 TUI 会话（目前支持 Claude Code）。"
     },
@@ -168,6 +174,10 @@
       {
         "from": "build/icons/512x512.png",
         "to": "lectern.png"
+      },
+      {
+        "from": "build/tray/",
+        "to": "tray/"
       }
     ],
     "nsis": {

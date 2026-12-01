@@ -8,6 +8,7 @@ export const menu = {
   hide: ['隐藏 Lectern', 'Hide Lectern'],
   hideOthers: ['隐藏其他应用', 'Hide Others'],
   unhide: ['显示全部', 'Show All'],
+  openApp: ['打开 Lectern', 'Open Lectern'],
   quitApp: ['退出 Lectern', 'Quit Lectern'],
   file: ['文件', 'File'],
   closeWindow: ['关闭窗口', 'Close Window'],

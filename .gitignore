@@ -5,8 +5,9 @@ test-results/
 .DS_Store
 *.log
 
-# Notes for Claude Code in this checkout; kept locally, not published.
+# Local agent notes for this checkout.
 /CLAUDE.md
+/CODEX-HANDOFF.md
 
 # Local credentials and per-developer Claude state; keep shared project config.
 .env
@@ -41,6 +42,7 @@ test-results/
 /build/*
 !/build/icon-source/
 !/build/pets/
+!/build/tray/
 !/build/lectern.icns
 !/build/lectern.ico
 !/build/lectern-mark-small.png

@@ -52,12 +52,11 @@ try {
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   // Do not save or connect: packaging validation must not reach a real machine.
   assert.equal(await page.evaluate(async () => (await window.desktop.listWorkspaces()).length), 0);
-  // Closing the window quits Lectern on every platform, macOS included (with conversations running it
-  // asks first; an automated run with none quits at once): nothing stays running without a window.
+  // With no conversations running, an explicit quit exits immediately.
   const exited = new Promise(resolve => app.process().once('exit', resolve));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Lectern kept running after its window closed')), 20_000))]);
-  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, onboarding, SSH workspace form, and closing the window quits.');
+  await app.evaluate(({ app }) => { app.quit(); });
+  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Lectern did not quit')), 20_000))]);
+  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, onboarding, SSH workspace form, and explicit quit.');
 } finally {
   await app?.close().catch(() => {});
   await rm(profile, { recursive: true, force: true });

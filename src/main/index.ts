@@ -1,5 +1,5 @@
 import { ConversationSettingsStore } from './conversation-settings-store';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, session, shell, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, session, shell, Tray, type MessageBoxOptions } from 'electron';
 import { editMenuItems } from './edit-menu';
 import { artifactMediaType } from '../backend/artifact-media';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { Backend, validateWorkspace, WorkspaceChangedError } from '../backend';
 import { HistoryIndexDiskStore } from '../backend/history-index-disk-store';
 import { installSilentWindows, silentWindowsRequested } from './silent-windows';
 import { installApplicationMenu } from './application-menu';
+import { closeAction, type ShutdownState } from './close-to-tray';
 import { PetLibrary } from './pet-library';
 import { PetWindow } from './pet-window';
 import { initializeLocale, localeState, setLocalePreference } from './locale';
@@ -48,6 +49,15 @@ const appIcon = app.isPackaged
   ? path.join(process.resourcesPath, process.platform === 'win32' ? 'lectern.ico' : 'lectern.png')
   : path.join(app.getAppPath(), process.platform === 'win32' ? 'build/lectern.ico' : 'build/icons/512x512.png');
 
+function trayIcon() {
+  if (process.platform === 'win32') return appIcon;
+  const resources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'build');
+  if (process.platform !== 'darwin') return path.join(resources, 'icons/32x32.png');
+  const image = nativeImage.createFromPath(path.join(resources, 'tray/trayTemplate.png'));
+  image.setTemplateImage(true);
+  return image;
+}
+
 // Finder-launched apps do not inherit interactive shell PATH.
 if (process.platform !== 'win32') {
   const additions = ['/opt/homebrew/bin', '/usr/local/bin', path.join(app.getPath('home'), '.local/bin')];
@@ -62,6 +72,8 @@ let controller: Controller;
 let controllers: SessionViews;
 let artifactAccess: ArtifactAccess;
 let window: BrowserWindow | undefined;
+let hideAfterFullScreen = false;
+let tray: Tray | undefined;
 let petWindow: PetWindow | undefined;
 let cleanup: (() => Promise<void>) | undefined;
 let stopUpdates: (() => Promise<void>) | undefined;
@@ -69,7 +81,7 @@ let stopUpdates: (() => Promise<void>) | undefined;
 let quitFlow: QuitFlow | undefined;
 let quitSettings: QuitSettings | undefined;
 let sshSettings: SshSettings | undefined;
-let shutdownState: 'running' | 'cleaning' | 'done' = 'running';
+let shutdownState: ShutdownState = 'running';
 // Logging out or shutting down: never ask, never hold a window open.
 let systemEnding = false;
 let installerOpenedAt = 0;
@@ -196,7 +208,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
-      webSecurity: true, spellcheck: false,
+      webSecurity: true, spellcheck: false, backgroundThrottling: false,
     },
   });
   // On macOS a hidden/minimized BrowserWindow can still have a focused DOM
@@ -234,17 +246,32 @@ function createWindow() {
   window.on('unresponsive', () => diagnostic.event('renderer.unresponsive', {}, 'warn'));
   window.on('responsive', () => diagnostic.event('renderer.responsive', {}, 'info'));
   if (silentWindows) { window.show(); window.focus(); }
-  // Closing the window (its close button, ⌘W / Ctrl+W) quits Lectern on every platform, macOS
-  // included (nothing stays running in the background): it asks first, in this window, like Quit.
-  window.on('close', event => {
-    if (shutdownState !== 'running' || systemEnding || !quitFlow) return;
+  const hideToTray = () => {
+    win.hide();
+    diagnostic.event('window.hidden_to_tray', {}, 'info');
+  };
+  win.on('leave-full-screen', () => {
+    if (!hideAfterFullScreen) return;
+    hideAfterFullScreen = false;
+    if (shutdownState === 'running' && !systemEnding) hideToTray();
+  });
+  win.on('close', event => {
+    const action = closeAction({ shutdownState, systemEnding, hasQuitFlow: !!quitFlow, installerRecent: installerRecent() });
+    if (action === 'allow') return;
     event.preventDefault();
-    quitFlow.request(installerRecent() ? 'installer' : 'window');
+    if (action === 'installer') { quitFlow?.request('installer'); return; }
+    if (hideAfterFullScreen) return;
+    // Wait for macOS to leave its full-screen Space before hiding the window.
+    if (win.isFullScreen()) {
+      hideAfterFullScreen = true;
+      win.setFullScreen(false);
+    } else hideToTray();
   });
   // Windows logging off or shutting down: let it end the session without asking.
   window.on('query-session-end', () => { systemEnding = true; });
   window.on('session-end', () => { systemEnding = true; quitFlow?.request('system'); });
   window.on('closed', () => {
+    hideAfterFullScreen = false;
     diagnostic.event('window.closed', {}, 'info'); window = undefined; artifactAccess.reset(); controller.backend.completions.reset(); controllers.close();
     // A window gone while the dialog waits (destroyed, crashed): that answers it with Cancel.
     const pending = quitFlow?.current;
@@ -260,6 +287,7 @@ function createWindow() {
 function installerRecent() { return Date.now() - installerOpenedAt < 10 * 60_000; }
 
 function bringForward(win: BrowserWindow) {
+  hideAfterFullScreen = false;
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   if (process.platform === 'darwin' && !silentWindows) app.focus({ steal: true });
@@ -331,6 +359,8 @@ async function runningConversations() {
 function shutDown() {
   if (shutdownState !== 'running') return;
   shutdownState = 'cleaning';
+  tray?.destroy();
+  tray = undefined;
   const petWrites = petWindow?.dispose();
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
@@ -832,12 +862,30 @@ async function boot() {
       const opened = createWindow();
       opened.webContents.once('did-finish-load', () => opened.webContents.send('lectern:menu-action', action));
     } else {
+      hideAfterFullScreen = false;
       if (window.isMinimized()) window.restore();
       window.show();
       window.webContents.send('lectern:menu-action', action);
     }
   };
-  const rebuildApplicationMenu = () => installApplicationMenu(onMenuAction, pet.enabled);
+  const openMainWindow = () => { if (window) bringForward(window); else createWindow(); };
+  let trayMenu: Menu;
+  const rebuildTrayMenu = () => {
+    if (!tray) return;
+    trayMenu = Menu.buildFromTemplate([
+      { label: t('menu.openApp'), click: openMainWindow },
+      // The hidden window's renderer toggles the pet without coming forward.
+      { type: 'checkbox', label: t('pet.show'), checked: pet.enabled,
+        click: () => window ? window.webContents.send('lectern:menu-action', 'togglePet') : onMenuAction('togglePet') },
+      { type: 'separator' },
+      { label: t('menu.quitApp'), click: () => app.quit() },
+    ]);
+    tray.setContextMenu(trayMenu);
+  };
+  const rebuildApplicationMenu = () => {
+    installApplicationMenu(onMenuAction, pet.enabled);
+    rebuildTrayMenu();
+  };
   rebuildApplicationMenu();
   // A language switch applies at once: menu, renderer, and the texts the
   // backend put into open conversations' snapshots.
@@ -850,6 +898,19 @@ async function boot() {
     catch (error) { diagnostic.event('app.locale_refresh_failed', { error: errorDetails(error) }, 'warn'); }
   });
   createWindow();
+  tray = new Tray(trayIcon());
+  tray.setToolTip(app.name);
+  if (process.platform === 'win32') tray.on('click', openMainWindow);
+  rebuildTrayMenu();
+  if (automatedRun) Object.assign(globalThis, { __lecternTrayTest: {
+    labels: () => trayMenu.items.map(item => item.type === 'separator' ? '-' : item.label),
+    click: (index: number) => {
+      const item = trayMenu.items[index];
+      // Electron's MenuItem.click toggles a checkbox before calling its action.
+      if (item && item.type !== 'separator') item.click();
+    },
+    clickIcon: openMainWindow,
+  } });
 }
 if (!ownsProfile) app.quit();
 else app.whenReady().then(boot).catch(error => {
@@ -860,10 +921,13 @@ else app.whenReady().then(boot).catch(error => {
   else dialog.showErrorBox(t('menu.startFailed'), message);
   app.quit();
 });
-app.on('second-instance', () => { window?.show(); window?.focus(); });
-app.on('activate', () => { if (!window && controller) createWindow(); });
+app.on('second-instance', () => { if (window) bringForward(window); });
+app.on('activate', () => {
+  if (window) { if (!window.isVisible()) bringForward(window); }
+  else if (controller) createWindow();
+});
 app.on('window-all-closed', () => app.quit());
-// Every quit (app menu, ⌘Q / Ctrl+Q, Dock, closing the window) asks first
+// Every quit (app menu, ⌘Q / Ctrl+Q, Dock, tray menu) asks first
 // while Lectern conversations run (quit-guard.ts); cleanup follows in shutDown().
 app.on('before-quit', event => {
   if (shutdownState === 'done') return;

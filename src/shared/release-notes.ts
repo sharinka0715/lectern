@@ -46,6 +46,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Pin a conversation with the pin on its row to keep it in a Pinned group at the top of the sidebar.'],
     ],
     changes: [
+      ['关闭窗口后 Lectern 缩到系统托盘（macOS 为菜单栏）继续运行，对话和桌面宠物照常更新。',
+        'Closing the window keeps Lectern running in the system tray (the menu bar on macOS), with conversations and the desktop pet still updating.'],
       ['「进行中优先」分为进行中、已打开和其他三组，每组按更新时间排序。',
         '"In progress first" now has three groups, in progress, open and the rest, each sorted by update time.'],
       ['侧栏标题在各种排序方式下都显示「对话」。', 'The sidebar heading reads Conversations in every sort mode.'],

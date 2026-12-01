@@ -4,12 +4,14 @@
 //   lectern-small.svg  the same book simplified for 32 px and below (no bow, frame lines or
 //                      page texture, a larger star), so it still reads in menus, lists and the
 //                      sidebar
+//   tray-template.svg the black book silhouette for the macOS menu bar
 // into
 //   build/icons/<n>x<n>.png       Linux icon set, in-app welcome mark, dev window icon
 //   build/lectern.icns            macOS (PNG entries, ARGB 16/32 px like iconutil)
 //   build/lectern.ico             Windows (PNG entries)
 //   build/lectern-mark-small.png  the small artwork at 64 px, for the 32 px sidebar mark on 2x screens
-// Both sources are square tiles with black outside corners. The tile is hand-drawn, not an
+//   build/tray/trayTemplate{,@2x}.png  the 16 and 32 px macOS template images
+// The app icon sources are square tiles with black outside corners. The tile is hand-drawn, not an
 // exact superellipse, so its edge is traced ray by ray from the centre (every 0.1°,
 // sub-pixel), and everything outside a line just inside that edge becomes transparent.
 // The artwork itself is only masked and scaled. Every raster puts the tile on the macOS
@@ -41,13 +43,13 @@ const inset = 1.25;
 
 // Runs in the page. Returns the drawing helpers; every function works on canvases.
 function iconKit(inset) {
-  async function load(url) {
+  async function load(url, size) {
     const image = new Image();
     image.src = url;
     await image.decode();
     const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-    canvas.getContext('2d').drawImage(image, 0, 0);
+    canvas.width = size ?? image.naturalWidth; canvas.height = size ?? image.naturalHeight;
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
     return canvas;
   }
   // Distance from the centre to the tile's edge (50% coverage), every 0.1°.
@@ -139,6 +141,10 @@ function iconKit(inset) {
       const canvas = icon(tiles[name], size, body, shadow);
       return { png: canvas.toDataURL('image/png'), rgba: raw ? Array.from(canvas.getContext('2d').getImageData(0, 0, size, size).data) : undefined };
     },
+    async renderTemplate(url, size) {
+      const canvas = await load(url, size);
+      return { png: canvas.toDataURL('image/png') };
+    },
   };
 }
 
@@ -178,6 +184,14 @@ async function generate() {
   await writeFile(path.join(build, 'lectern.icns'), icnsFile(icns));
   await writeFile(path.join(build, 'lectern-mark-small.png'), pngOf(await render('small', smallMarkSize)));
   console.log('Wrote build/icons/*.png, lectern.icns, lectern.ico and lectern-mark-small.png');
+
+  const tray = path.join(build, 'tray');
+  const template = await dataUrl(path.join(build, 'icon-source', 'tray-template.svg'), 'image/svg+xml');
+  await mkdir(tray, { recursive: true });
+  for (const [name, size] of [['trayTemplate.png', 16], ['trayTemplate@2x.png', 32]]) {
+    await writeFile(path.join(tray, name), pngOf(await page(`window.kit.renderTemplate(${JSON.stringify(template)}, ${size})`)));
+  }
+  console.log('Wrote build/tray/trayTemplate.png and trayTemplate@2x.png');
 }
 
 export { iconKit };

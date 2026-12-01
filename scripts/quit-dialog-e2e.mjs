@@ -3,7 +3,7 @@
 // demo keeps its tmux server after quitting (LECTERN_DEMO_KEEP_TMUX=1) so the test can see
 // what was left running, then kills it. Each scenario starts the app again:
 //   A  the dialog lists exactly the running panes, by machine, with status; repeated quits do
-//      not stack dialogs; Esc cancels; closing the window asks again; "only quit" leaves panes
+//      not stack dialogs; Esc cancels; closing the window hides it; "only quit" leaves panes
 //   B  English, from the menu's Quit; "remember" makes the next quit silent (C) and shows in
 //      Settings → Session, where it is switched back (D)
 //   D  "close all": progress, then every Lectern pane is gone, the user's own tmux session stays
@@ -13,7 +13,6 @@
 //   I  "close idle only": a second dialog lists what closes and what keeps running; Back returns;
 //      confirmed, only the idle conversation closes (checked idle again) and Lectern quits
 //   H  automated runs without LECTERN_QUIT_PROMPT quit as before
-// Closing the window asks like Quit on every platform, macOS included (Lectern does not stay running there).
 // Screenshots: test-results/quit-dialog-{zh,en,closing,failed,many,idle}.png
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -153,8 +152,6 @@ async function snap(page, name) {
 }
 const quitFromMain = run => run.app.evaluate(({ app }) => { app.quit(); });
 const closeWindow = run => run.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); });
-// Closing the window quits (after asking) on every platform.
-const closingQuits = true;
 const quitFromMenu = run => run.app.evaluate(({ Menu }, mac) => {
   const find = items => { for (const item of items) { if (item.role === 'quit') return item; const inner = item.submenu && find(item.submenu.items); if (inner) return inner; } };
   const quit = find(Menu.getApplicationMenu().items);
@@ -197,6 +194,17 @@ try {
     await run.page.locator('.session-row.active .state-background').waitFor();
     const before = await lecternPanes(run.socket);
     assert.equal(before.length, 3);
+    await closeWindow(run);
+    let logged;
+    for (let n = 0; n < 100; n++) {
+      logged = await events(run);
+      if (logged.some(record => record.event === 'window.hidden_to_tray')) break;
+      await pause(50);
+    }
+    assert.ok(logged.some(record => record.event === 'window.hidden_to_tray'));
+    assert.ok(run.alive(), 'Closing the window keeps Lectern running');
+    assert.equal(await run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()), false);
+    assert.ok(!logged.some(record => record.event === 'app.quit_request'));
     const asked = Date.now();
     await quitFromMain(run);
     await dialog(run.page).waitFor();
@@ -222,9 +230,9 @@ try {
     assert.notEqual(list.max, 'none');
     await snap(run.page, 'quit-dialog-zh.png');
     assert.ok(await footerOnOneLine(run.page), 'the choices fit on one line');
-    // Quitting again, from the app or the window, only brings the same dialog forward.
+    // Quitting again, from the app or the menu, only brings the same dialog forward.
     const shown = await dialog(run.page).innerText();
-    await quitFromMain(run); if (closingQuits) await closeWindow(run); await quitFromMenu(run);
+    await quitFromMain(run); await quitFromMenu(run);
     await pause(400);
     assert.equal(await run.page.locator('dialog.quit-dialog').count(), 1);
     assert.equal(await dialog(run.page).innerText(), shown);
@@ -236,8 +244,8 @@ try {
     assert.ok(run.alive(), 'Cancel keeps Lectern');
     assert.equal(await run.page.evaluate(() => 1 + 1), 2);
     assert.deepEqual(await lecternPanes(run.socket), before);
-    // Closing the last window (Windows, Linux; on macOS ⌘Q) asks the same; "only quit" leaves every pane running.
-    await (closingQuits ? closeWindow(run) : quitFromMenu(run));
+    // Quitting again asks the same; "only quit" leaves every pane running.
+    await quitFromMain(run);
     await dialog(run.page).waitFor();
     await assertListsRunning(run);
     await dialog(run.page).getByRole('button', { name: /^只退出 Lectern/ }).click();
@@ -245,7 +253,7 @@ try {
     assert.deepEqual(await lecternPanes(run.socket), before, '"only quit" leaves the conversations running in tmux');
     assert.deepEqual(await proceededBecause(run), ['leave']);
     const requests = (await events(run)).filter(record => record.event === 'app.quit_request').map(record => record.data.reason);
-    assert.deepEqual(requests.slice(0, 4), closingQuits ? ['user', 'user', 'window', 'user'] : ['user', 'user', 'user', 'user']);
+    assert.deepEqual(requests, ['user', 'user', 'user', 'user']);
     assert.deepEqual(run.errors, []);
     console.log(`A: listed ${listed.length} running conversations in ${askedMs} ms; Esc cancelled; "only quit" left ${before.length} panes running`);
   }
@@ -326,7 +334,7 @@ try {
     await addConversation(run, '迁移数据库');
     const before = await lecternPanes(run.socket);
     await run.app.evaluate(() => { process.env.LECTERN_DEMO_FAIL_TAG = 'tmux.close_session'; });
-    await (closingQuits ? closeWindow(run) : quitFromMain(run));
+    await quitFromMain(run);
     await dialog(run.page).waitFor();
     await dialog(run.page).getByRole('button', { name: '关闭所有对话并退出', exact: true }).click();
     await run.page.locator('dialog.quit-dialog[data-phase="failed"]').waitFor({ timeout: 40_000 });
@@ -441,7 +449,7 @@ try {
     for (let n = 0; n < 60 && !(await tmux(run.socket, 'capture-pane', '-p', '-t', busy.paneId)).stdout.includes('esc to interrupt'); n++) await pause(50);
     await run.page.locator('.session-row .state-background').first().waitFor();
     const before = await lecternPanes(run.socket);
-    await closeWindow(run);
+    await quitFromMain(run);
     await dialog(run.page).waitFor();
     const listed = await assertListsRunning(run);
     assert.equal(listed.find(row => row.session === busy.id).activity, 'working');

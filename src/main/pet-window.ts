@@ -71,7 +71,6 @@ export class PetWindow {
     const previous = this.prefs;
     const prefs = this.prefs = petPreferencesOf(value);
     const revision = ++this.preferencesRevision;
-    this.options.mainWindow()?.webContents.setBackgroundThrottling(!prefs.enabled);
     if (!prefs.enabled) {
       this.destroyWindow();
       return;

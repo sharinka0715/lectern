@@ -176,8 +176,8 @@ async function largePetBounds(app, page) {
   const win = await app.browserWindow(page);
   return win.evaluate(w => w.getBounds());
 }
-async function quit({ main, page, session, exited }, pet) {
-  await main.evaluate(win => { win.close(); });
+async function quit({ app, page, session, exited }, pet) {
+  await app.evaluate(({ app }) => { app.quit(); });
   const dialog = page.locator('dialog.quit-dialog[open][data-phase="confirm"]');
   await dialog.locator(`.quit-session[data-workspace-id="${workspaceId}"][data-session-id="${session}"]`).waitFor();
   assert.equal(pet.isClosed(), false, 'the pet stays open while the user decides whether to quit');
