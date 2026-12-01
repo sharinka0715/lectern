@@ -254,7 +254,7 @@ try {
   await expectSprite(pet, 'builtin/folio');
   await closeSettings(preferences);
 
-  console.log('Pet: pointer entry jumps without opening the conversation panel');
+  console.log('Pet: jumps while hovered, without opening the conversation panel');
   await idle(first);
   const panel = pet.locator('[data-panel]');
   const reminders = pet.locator('.pet-reminders');
@@ -264,8 +264,12 @@ try {
   const hoverStart = await pet.evaluate(() => window.petTestObservations.rows.length);
   await sprite(pet).hover();
   await pet.waitForFunction(start => window.petTestObservations.rows.slice(start).includes('4'), hoverStart);
-  await pet.locator('.pet-sprite[data-row="0"]').waitFor();
+  // One jump lasts 840 ms: still over the pet after longer than that, it is still jumping.
+  await pet.waitForTimeout(1300);
+  assert.equal(await pet.locator('.pet-sprite').getAttribute('data-row'), '4', 'The pet keeps jumping while hovered');
   assert.equal(await panel.count(), 0);
+  await pet.mouse.move(-20, -20);
+  await pet.locator('.pet-sprite[data-row="0"]').waitFor();
 
   console.log('Pet: double-click restores Lectern from the tray and leaves a focused window alone');
   const windowStatus = () => first.main.evaluate(win => [win.isVisible(), win.isFocused(), win.isMinimized()]);
