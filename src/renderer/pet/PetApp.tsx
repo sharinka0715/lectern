@@ -1,46 +1,82 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { X } from 'lucide-react';
 import { localeTag, setLocale, t } from '../../shared/i18n';
 import {
-  petKinds, petKindLabels, petSizes, petTargetKey,
-  type PetLayout, type PetScreenPoint, type PetSessionItem, type PetTarget, type PetWindowAPI, type PetWindowState,
+  petKindLabels, petSizes, petTargetKey,
+  type PetEvent, type PetLayout, type PetScreenPoint, type PetSessionItem, type PetTarget, type PetWindowAPI, type PetWindowState,
 } from '../../shared/pet';
-import { advanceAnimation, animationAction, animationDrag, animationMood, animationReduced, createAnimation } from './animation';
-import { advanceBubbles, bubbleText, createBubbles, dismissBubble, hoverBubble, receiveBubbles } from './bubbles';
+import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationReduced, animationWave, createAnimation } from './animation';
+import { bubbleText, clearBubbles, createBubbles, receiveBubbles, visibleBubbles } from './bubbles';
+import { classifyPetClick, doubleClickWindowMs } from './clicks';
 
 declare global {
   interface Window { pet: PetWindowAPI }
 }
 
 type PointerDrag = { id: number; start: PetScreenPoint; x: number; moved: boolean };
-type HoverArea = 'sprite' | 'panel';
+type PendingClick = { releasedAt: number; timer: ReturnType<typeof setTimeout> };
 const screenPoint = (event: PointerEvent): PetScreenPoint => ({ screenX: event.screenX, screenY: event.screenY });
+const locationText = (item: Pick<PetSessionItem, 'machine' | 'folder'>) => t('pet.location', { machine: item.machine, folder: item.folder });
 
-function HoverPanel({ items, offline, showTitles, open }: {
+function CloseButton({ label, close }: { label: 'pet.closePanel' | 'pet.closeBubble'; close(): void }) {
+  return <button type="button" className="pet-close" aria-label={t(label)} onClick={close}>
+    <X size={12} aria-hidden="true" />
+  </button>;
+}
+
+function ConversationPanel({ items, showTitles, open, close }: {
   items: PetSessionItem[];
-  offline: number;
   showTitles: boolean;
   open(target: PetTarget): void;
+  close(): void;
 }) {
-  const visible = items.slice(0, 6);
-  return <div className="pet-hover-panel" data-panel="">
-    {petKinds.map(kind => {
-      const group = visible.filter(item => item.kind === kind);
-      return group.length > 0 && <section key={kind}>
-        <h2>{t(kind === 'unread' ? 'pet.unreadReplies' : petKindLabels[kind])}</h2>
-        {group.map(item => {
-          const location = t('pet.location', { machine: item.machine, folder: item.folder });
-          return <button className="pet-panel-row" key={petTargetKey(item)} type="button" data-kind={kind} onClick={() => open(item)}>
-            <span className="pet-dot" />
-            <span className="pet-panel-text">
-              <span>{showTitles ? item.title : location}</span>
-              {showTitles && <span className="pet-secondary">{location}</span>}
-            </span>
-          </button>;
-        })}
-      </section>;
-    })}
-    {items.length > visible.length && <p>{t('pet.moreChats', { count: items.length - visible.length })}</p>}
-    {offline > 0 && <p>{t('pet.offlineMachines', { count: offline })}</p>}
+  const panel = useRef<HTMLDivElement>(null);
+  const firstKey = items[0] && petTargetKey(items[0]);
+  useLayoutEffect(() => {
+    const container = panel.current;
+    const capsule = container?.querySelector<HTMLElement>('.pet-capsule');
+    if (!capsule || !container) return;
+    // On the left edge the first capsule can be narrower than the list.
+    const placeClose = () => container.style.setProperty('--pet-first-width', `${capsule.offsetWidth}px`);
+    placeClose();
+    const observer = new ResizeObserver(placeClose);
+    observer.observe(capsule);
+    return () => observer.disconnect();
+  }, [firstKey]);
+
+  return <div ref={panel} className="pet-panel" data-panel="">
+    <div className="pet-panel-list" data-scrollable={items.length > 6 || undefined}>
+      {items.length ? items.map(item => {
+        const location = locationText(item);
+        return <button className="pet-capsule" key={petTargetKey(item)} type="button"
+          data-kind={item.kind} data-session={item.sessionId} title={location} onClick={() => { open(item); close(); }}>
+          <span className="pet-dot" />
+          <span className="pet-capsule-text">{showTitles ? item.title : location}</span>
+          <span className="pet-status">{t(petKindLabels[item.kind])}</span>
+        </button>;
+      }) : <div className="pet-capsule"><span className="pet-capsule-text">{t('pet.noChats')}</span></div>}
+    </div>
+    <CloseButton label="pet.closePanel" close={close} />
+  </div>;
+}
+
+function ReminderStack({ current, count, showTitles, open, close }: {
+  current: PetEvent;
+  count: number;
+  showTitles: boolean;
+  open(target: PetTarget): void;
+  close(): void;
+}) {
+  return <div className="pet-reminders" data-layers={Math.min(count - 1, 2)}>
+    {count > 2 && <div className="pet-capsule pet-reminder-edge" data-layer="2" aria-hidden="true" />}
+    {count > 1 && <div className="pet-capsule pet-reminder-edge" data-layer="1" aria-hidden="true" />}
+    <button className="pet-capsule pet-reminder" type="button" data-kind={current.kind} data-session={current.sessionId}
+      key={current.id} title={locationText(current)} onClick={() => open(current)}>
+      <span className="pet-dot" />
+      <span className="pet-capsule-text">{bubbleText(current, showTitles)}</span>
+    </button>
+    {count > 1 && <span className="pet-reminder-count" role="img" aria-label={t('pet.reminderCount', { count })}>{count}</span>}
+    <CloseButton label="pet.closeBubble" close={close} />
   </div>;
 }
 
@@ -48,24 +84,20 @@ export function PetApp() {
   const [state, setState] = useState<PetWindowState>();
   const animation = useRef(createAnimation());
   const [frame, setFrame] = useState({ row: 0, frame: 0 });
-  const [bubbles, setBubbles] = useState(() => createBubbles(performance.now()));
-  const bubblesRef = useRef(bubbles);
+  const [bubbles, setBubbles] = useState(createBubbles);
   const [imageError, setImageError] = useState<string>();
-  const [hoverReady, setHoverReady] = useState(false);
-  const hover = useRef({ sprite: false, panel: false });
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [panelOpen, setPanelOpen] = useState(false);
   const pointer = useRef<PointerDrag | undefined>(undefined);
+  const pendingClick = useRef<PendingClick | undefined>(undefined);
   const surface = useRef<HTMLDivElement>(null);
   const measure = useRef<() => void>(() => {});
   const [layout, setLayout] = useState<PetLayout>({ align: 'left', vertical: 'above' });
   const [surfacePlaced, setSurfacePlaced] = useState(false);
 
-  const current = bubbles.current?.event;
-  const panelKind = current ? 'bubble' : hoverReady && state && (state.summary.items.length || state.summary.offlineMachines) ? 'hover' : undefined;
-  const changeBubbles = (next: typeof bubbles) => {
-    bubblesRef.current = next;
-    setBubbles(next);
-  };
+  const reminders = useMemo(() => state ? visibleBubbles(bubbles, state, panelOpen) : [], [state, bubbles, panelOpen]);
+  const items = useMemo(() => state?.summary.items.filter(item => item.group === 'active' || item.group === 'open') ?? [], [state]);
+  const current = reminders[0];
+  const panelKind = panelOpen ? 'conversations' : current ? 'reminders' : undefined;
   const drawFrame = () => {
     const { row, frame } = animation.current;
     setFrame(current => current.row === row && current.frame === frame ? current : { row, frame });
@@ -101,23 +133,20 @@ export function PetApp() {
       document.documentElement.lang = localeTag(next.locale);
       document.title = t('pet.windowTitle');
       setState(next);
-      const { state: notifications, fresh } = receiveBubbles(
-        bubblesRef.current, next.summary.events, next.summary.items, next, performance.now(),
-      );
-      changeBubbles(notifications);
-      animation.current = animationMood(animation.current, next.summary.mood);
+      setBubbles(previous => receiveBubbles(previous, next.summary.events, next.summary.items, next));
+      animation.current = animationMood(animation.current, next.summary);
       if (first) {
         first = false;
-        animation.current = animationAction(animation.current, 'wave');
+        animation.current = animationWave(animation.current);
       }
-      for (const event of fresh) if (event.kind === 'done') animation.current = animationAction(animation.current, 'done');
       drawFrame();
     });
     void window.pet.ready().catch(() => {});
     return () => {
       unsubscribe();
       cancelAnimationFrame(request);
-      clearTimeout(hoverTimer.current);
+      clearTimeout(pendingClick.current?.timer);
+      pendingClick.current = undefined;
       motion.removeEventListener('change', motionChanged);
       document.removeEventListener('visibilitychange', visibility);
     };
@@ -132,13 +161,6 @@ export function PetApp() {
     image.src = url;
     return () => { image.onload = image.onerror = null; };
   }, [state?.pet.url]);
-
-  useEffect(() => {
-    if (!bubbles.current || bubbles.hovered) return;
-    const wait = Math.max(0, bubbles.current.remaining - (performance.now() - bubbles.at));
-    const timer = setTimeout(() => changeBubbles(advanceBubbles(bubblesRef.current, performance.now())), wait);
-    return () => clearTimeout(timer);
-  }, [bubbles]);
 
   useLayoutEffect(() => {
     let request = 0, disposed = false;
@@ -160,25 +182,40 @@ export function PetApp() {
   }, [panelKind]);
 
   useLayoutEffect(() => { if (panelKind) measure.current(); }, [state, panelKind]);
-  useEffect(() => {
-    if (panelKind !== 'hover' && hover.current.panel) leaveHover('panel');
-  }, [panelKind]);
 
-  function enterHover(area: HoverArea) {
-    hover.current[area] = true;
-    clearTimeout(hoverTimer.current);
-    if (area === 'sprite' && !hoverReady) hoverTimer.current = setTimeout(() => setHoverReady(true), 600);
-  }
-
-  function leaveHover(area: HoverArea) {
-    hover.current[area] = false;
-    if (hover.current.sprite || hover.current.panel) return;
-    clearTimeout(hoverTimer.current);
-    hoverTimer.current = setTimeout(() => setHoverReady(false), 300);
+  function enterSprite(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch') return;
+    animation.current = animationPointerEnter(animation.current, performance.now());
+    drawFrame();
   }
 
   function open(target: PetTarget) {
     void window.pet.open({ workspaceId: target.workspaceId, sessionId: target.sessionId }).catch(() => {});
+  }
+
+  function singleClick() {
+    animation.current = animationWave(animation.current);
+    setPanelOpen(open => !open);
+    drawFrame();
+  }
+
+  function clickSprite(releasedAt: number) {
+    const pending = pendingClick.current;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingClick.current = undefined;
+      if (classifyPetClick(releasedAt - pending.releasedAt) === 'double') {
+        if (state?.mainFocused === false) void window.pet.showMain().catch(() => {});
+        return;
+      }
+      // A second release can arrive before a delayed timer callback.
+      singleClick();
+    }
+    const timer = setTimeout(() => {
+      pendingClick.current = undefined;
+      singleClick();
+    }, doubleClickWindowMs);
+    pendingClick.current = { releasedAt, timer };
   }
 
   function press(event: PointerEvent<HTMLDivElement>) {
@@ -210,19 +247,12 @@ export function PetApp() {
     if (active.moved) {
       animation.current = animationDrag(animation.current, 'end');
       void window.pet.dragEnd().then(() => { if (surface.current) measure.current(); }).catch(() => {});
-    } else if (click) {
-      animation.current = animationAction(animation.current, 'wave');
-      const target = state?.summary.items.find(item => item.kind === 'waiting') ?? current;
-      if (target) open(target);
-      else void window.pet.showMain().catch(() => {});
-    }
-    drawFrame();
+      drawFrame();
+    } else if (click) clickSprite(event.timeStamp);
   }
 
   if (!state) return null;
   const size = petSizes[state.prefs.size];
-  const text = current && bubbleText(current, state.prefs.showTitles);
-  const dismiss = () => changeBubbles(dismissBubble(bubblesRef.current, performance.now()));
   return <main className="pet-root" data-mood={state.summary.mood} data-align={layout.align} data-vertical={layout.vertical}>
     <div className="pet-sprite" data-row={frame.row} data-frame={frame.frame} data-size={state.prefs.size}
       data-image-error={imageError === state.pet.url || undefined}
@@ -232,26 +262,15 @@ export function PetApp() {
         backgroundSize: `${8 * size.width}px auto`,
         backgroundPosition: `${-frame.frame * size.width}px ${-frame.row * size.height}px`,
       }}
-      onPointerEnter={() => enterHover('sprite')} onPointerLeave={() => leaveHover('sprite')}
+      onPointerEnter={enterSprite}
       onPointerDown={press} onPointerMove={drag} onPointerUp={event => release(event, true)}
       onPointerCancel={event => release(event, false)} onLostPointerCapture={event => release(event, false)}
       onContextMenu={event => { event.preventDefault(); void window.pet.contextMenu().catch(() => {}); }}
     />
-    {panelKind && <div ref={surface} className="pet-surface" data-placed={surfacePlaced}
-      onPointerEnter={() => panelKind === 'hover' && enterHover('panel')}
-      onPointerLeave={() => panelKind === 'hover' && leaveHover('panel')}>
-      {current && text ? <div className="pet-bubble" data-kind={current.kind} data-session={current.sessionId} key={current.id}
-        onClick={() => { open(current); dismiss(); }}
-        onPointerEnter={() => changeBubbles(hoverBubble(bubblesRef.current, true, performance.now()))}
-        onPointerLeave={() => changeBubbles(hoverBubble(bubblesRef.current, false, performance.now()))}>
-        <button type="button" className="pet-bubble-open">
-          <span>{text.title}</span>
-          {text.location && <span className="pet-secondary">{text.location}</span>}
-        </button>
-        <button type="button" className="pet-bubble-close" aria-label={t('pet.closeBubble')}
-          onClick={event => { event.stopPropagation(); dismiss(); }}>×</button>
-      </div> : <HoverPanel items={state.summary.items} offline={state.summary.offlineMachines} showTitles={state.prefs.showTitles}
-        open={target => { open(target); setHoverReady(false); }} />}
+    {panelKind && <div ref={surface} className="pet-surface" data-placed={surfacePlaced}>
+      {panelOpen ? <ConversationPanel items={items} showTitles={state.prefs.showTitles} open={open} close={() => setPanelOpen(false)} />
+        : current && <ReminderStack current={current} count={reminders.length} showTitles={state.prefs.showTitles}
+          open={open} close={() => setBubbles(clearBubbles)} />}
     </div>}
   </main>;
 }

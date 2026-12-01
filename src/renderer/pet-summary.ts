@@ -1,10 +1,10 @@
 import { t } from '../shared/i18n';
 import { emptyPetSummary, petKinds, petTargetKey, type PetEvent, type PetKind, type PetSessionItem, type PetSummary, type PetTarget } from '../shared/pet';
-import type { SidebarSessionState } from './sidebar-status';
+import { compareSidebarGroups, compareSidebarSessions, prioritySidebarGroup, type SidebarSessionState } from './sidebar-status';
 
 export type PetEntry = Omit<PetSessionItem, 'since'>;
 type PreviousSummary = { entries: ReadonlyMap<string, Pick<PetSessionItem, 'kind' | 'since'>>; nextId: number };
-type SummaryContext = { focusedChats: readonly PetTarget[]; first: boolean; offlineMachines?: number };
+type SummaryContext = { focusedChats: readonly PetTarget[]; first: boolean };
 
 export function classifyPetSession(state: Pick<SidebarSessionState, 'kind' | 'dot' | 'background' | 'unread'>): PetKind | undefined {
   if (state.dot === 'waiting') return 'waiting';
@@ -14,24 +14,13 @@ export function classifyPetSession(state: Pick<SidebarSessionState, 'kind' | 'do
   if (state.unread) return 'unread';
 }
 
-export function collectPetEntries(machines: readonly {
-  folders: readonly { error?: string; sessions: readonly { entry?: PetEntry; offline: boolean }[] }[];
-}[]) {
-  const entries: PetEntry[] = [];
-  let offlineMachines = 0;
-  for (const machine of machines) {
-    let offline = false;
-    for (const folder of machine.folders) {
-      if (folder.error) offline = true;
-      for (const session of folder.sessions) {
-        if (session.offline) offline = true;
-        if (session.entry) entries.push(session.entry);
-      }
-    }
-    if (offline) offlineMachines++;
-  }
-  return { entries, offlineMachines };
+export function petSessionStatus(state: SidebarSessionState): Pick<PetEntry, 'group' | 'kind'> | undefined {
+  const group = prioritySidebarGroup(state);
+  const kind = classifyPetSession(state) ?? (group === 'open' ? 'idle' : undefined);
+  if (kind) return { group, kind };
 }
+
+const comparePetKinds = (a: PetSessionItem, b: PetSessionItem) => petKinds.indexOf(a.kind) - petKinds.indexOf(b.kind) || a.since - b.since;
 
 export function summarize(entries: readonly PetEntry[], previous: PreviousSummary | undefined, now: number, context: SummaryContext) {
   const nextEntries = new Map<string, Pick<PetSessionItem, 'kind' | 'since'>>();
@@ -43,21 +32,25 @@ export function summarize(entries: readonly PetEntry[], previous: PreviousSummar
     nextEntries.set(key, { kind: entry.kind, since });
     counts[entry.kind]++;
     return { ...entry, title: entry.title || t('app.chat'), since };
-  }).sort((a, b) => petKinds.indexOf(a.kind) - petKinds.indexOf(b.kind) || a.since - b.since);
-  const waiting = items.find(item => item.kind === 'waiting');
+  });
+  // Keep notification order independent of the panel's sidebar order.
+  const notificationOrder = [...items].sort(comparePetKinds);
+  const waiting = notificationOrder.find(item => item.kind === 'waiting');
   const focused = new Set(context.focusedChats.map(petTargetKey));
   const events: PetEvent[] = [];
   let nextId = previous?.nextId ?? 1;
-  for (const item of context.first ? (waiting ? [waiting] : []) : items) {
+  for (const item of context.first ? (waiting ? [waiting] : []) : notificationOrder) {
     const target = petTargetKey(item);
     if (focused.has(target) || !context.first && previous?.entries.get(target)?.kind === item.kind) continue;
-    const { kind, since: _since, ...entry } = item;
+    const { kind, since: _since, group: _group, updatedAt: _updatedAt, ...entry } = item;
     if (kind === 'waiting' || kind === 'error' || kind === 'unread') {
       events.push({ ...entry, id: nextId++, kind: kind === 'unread' ? 'done' : kind, at: now });
     }
   }
+  items.sort((a, b) => compareSidebarGroups(a.group, b.group) ||
+    (a.group === 'other' ? comparePetKinds(a, b) : compareSidebarSessions(a, b)));
   const summary: PetSummary = {
-    counts, items, events, offlineMachines: context.offlineMachines ?? 0,
+    counts, items, events,
     mood: counts.waiting ? 'waiting' : counts.error ? 'failed' : counts.working || counts.background ? 'working' : counts.unread ? 'review' : 'idle',
   };
   return { summary, next: { entries: nextEntries, nextId } };

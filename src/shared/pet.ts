@@ -47,7 +47,7 @@ export function petPreferencesOf(value: unknown): PetPreferences {
 
 export interface PetTarget { workspaceId: string; sessionId: string }
 export const petTargetKey = ({ workspaceId, sessionId }: PetTarget) => JSON.stringify([workspaceId, sessionId]);
-export const petKinds = ['waiting', 'error', 'working', 'background', 'unread'] as const;
+export const petKinds = ['waiting', 'error', 'working', 'background', 'unread', 'idle'] as const;
 export type PetKind = typeof petKinds[number];
 export type PetMood = 'waiting' | 'failed' | 'working' | 'review' | 'idle';
 export interface PetSessionItem extends PetTarget {
@@ -55,9 +55,11 @@ export interface PetSessionItem extends PetTarget {
   folder: string;
   machine: string;
   kind: PetKind;
+  group: 'active' | 'open' | 'other';
+  updatedAt?: string;
   since: number;
 }
-export interface PetEvent extends Omit<PetSessionItem, 'kind' | 'since'> {
+export interface PetEvent extends Omit<PetSessionItem, 'kind' | 'group' | 'updatedAt' | 'since'> {
   id: number;
   kind: 'waiting' | 'error' | 'done';
   at: number;
@@ -67,11 +69,10 @@ export interface PetSummary {
   counts: Record<PetKind, number>;
   items: PetSessionItem[];
   events: PetEvent[];
-  offlineMachines: number;
 }
 export const emptyPetSummary: PetSummary = {
-  mood: 'idle', counts: { waiting: 0, error: 0, working: 0, background: 0, unread: 0 },
-  items: [], events: [], offlineMachines: 0,
+  mood: 'idle', counts: { waiting: 0, error: 0, working: 0, background: 0, unread: 0, idle: 0 },
+  items: [], events: [],
 };
 export interface PetWindowState {
   pet: PetInfo;
@@ -111,5 +112,5 @@ export const petAnimationRows = [
 
 export const petKindLabels = {
   waiting: 'pet.waiting', error: 'pet.error', working: 'pet.working',
-  background: 'pet.background', unread: 'pet.unread',
+  background: 'pet.background', unread: 'pet.unread', idle: 'pet.idle',
 } as const;
