@@ -45,6 +45,8 @@ export const releaseNotes: ReleaseNote[] = [
         'The rewind picker no longer reopens by itself after a native question closes it.'],
       ['打开终端时活动卡片不再被压扁：放不下时暂时收成小胶囊，关闭终端后恢复。',
         'An open terminal no longer squeezes the activity card: it folds into its pill while there is no room and comes back when the terminal closes.'],
+      ['在 Claude Code 2.1.334 上切换推理强度或模型，不再偶尔失败并把命令留在原生输入框里。',
+        'Switching effort or model on Claude Code 2.1.334 no longer fails now and then, leaving the command in the native input box.'],
     ],
   },
   {
