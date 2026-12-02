@@ -1141,7 +1141,8 @@ code, pre, kbd { font-family: var(--font-mono); }
   color: var(--text);
   box-shadow: var(--shadow-modal);
 }
-.modal[open] { animation: dialog-in .16s ease-out; }
+/* Keep the conversation covered from the first frame of any modal entrance. */
+dialog:modal { animation: dialog-in .16s ease-out; }
 .modal::backdrop { background: var(--backdrop); backdrop-filter: blur(2px); }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .modal-header h2 { margin: 0; font-size: 1.125rem; font-weight: 650; line-height: 1.4; letter-spacing: -.005em; }
@@ -1473,7 +1474,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .rotating { animation: rotate 1.6s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: .35; } }
-@keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes dialog-in { from { transform: translateY(6px) scale(.985); } }
 @keyframes knot-pulse {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
   75%, 100% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
