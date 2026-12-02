@@ -37,7 +37,7 @@ import { SESSION_UUID, decodePresence, matchPresence, presenceReadScript, presen
 import { decodeStatusLineSample, readStatusLineSample, statusLineLaunch, statusLineMarker, statusLineRegistration } from './native-status-line';
 import { btwPresence, paneNavigationStatus, type NavigationStatus, type ViewportObservation } from './session-status';
 import { KeybindingUnconfirmed, NativeKeybindings } from './native-keybindings';
-import { effortFrameGuard, keysNotSent, NativeSettings, NavigationKeyNotSent, SessionSettingError, TranscriptChangedNoKeys, type SettingChoices, type SettingDriver } from './native-settings';
+import { effortFrameGuard, keysNotSent, NativeSettings, NavigationKeyNotSent, SessionSettingError, SettingPasteNotSent, TranscriptChangedNoKeys, type SettingChoices, type SettingDriver } from './native-settings';
 import { launchChoiceArgs, modelProbeSettingsErrors, parseModelProbe, PROBE_ARGS, PROBE_INPUT } from './model-probe';
 import { launchSettings } from './launch-settings';
 import { inspectSettingsFiles, mergeSettings, normalizeSettingsPath, writePrivateSettings, type PrivateSettingsFile } from './conversation-settings';
@@ -2018,7 +2018,10 @@ sleep 0.1`, false, undefined, true), async () => {
           const frame = await read(false);
           if (frame.paneId !== paneId || !isIdleEmptyComposer(frame.viewport)) throw new SessionSettingError(t('backend.composerNotEmpty'));
           idleViewport = frame.viewport;
-        }, 2);
+        }, 2).catch(error => {
+          if (!keysNotSent(error) || error instanceof TranscriptChangedNoKeys) throw error;
+          throw new SettingPasteNotSent(error.message);
+        });
         // tmux acknowledges the paste before Claude paints it. A timer tick can
         // repaint the old draft, so ignore goal and task rows only while waiting.
         // A changed draft, permission prompt or foreground process ends the wait.
@@ -2034,14 +2037,36 @@ sleep 0.1`, false, undefined, true), async () => {
           await new Promise(resolve => setTimeout(resolve, delayMs));
           pasted = await read(false);
         }
-        if (turnComposer(pasted.viewport)?.empty || !hasPendingSettingCommand(pasted.viewport, command as Parameters<typeof hasPendingSettingCommand>[1], idleViewport)) {
-          diagnostic.capture('settings.viewport', pasted.viewport, { kind, phase: 'command-entry-rejected', paneId, sessionId });
-          // Not left in the input box: Ctrl+U, bound to a frame that shows exactly this command.
+        const holdsCommand = ({ viewport }: typeof pasted) => !turnComposer(viewport)?.empty
+          && hasPendingSettingCommand(viewport, command as Parameters<typeof hasPendingSettingCommand>[1], idleViewport);
+        const commandNotRun = async (refused: boolean) => {
+          // Withdraw only from a current frame that still shows exactly the command we pasted.
           const erase = async () => { await input(paneId, 'ctrl+u', ['Chat'], this.tmux('send-keys', '-t', paneId, 'C-u'), false); };
-          const cleared = await withdrawCommand({ keyForTurn: erase }, command, async () => (await read(false)).viewport);
-          throw new SessionSettingError(notRunError(command, cleared, false).message);
+          const cleared = await withdrawCommand({ keyForTurn: erase }, command, async () => {
+            const { viewport } = await read(false);
+            if (last?.pane.native?.status === 'waiting') throw new SessionSettingError(t('native.composerBusyNoCommand'));
+            return viewport;
+          });
+          return new SessionSettingError(notRunError(command, cleared, refused).message);
+        };
+        if (!holdsCommand(pasted)) {
+          diagnostic.capture('settings.viewport', pasted.viewport, { kind, phase: 'command-entry-rejected', paneId, sessionId });
+          throw await commandNotRun(false);
         }
-        await submitCommand(command, paneId);
+        try {
+          // An advisory can repaint after the paste echo. Re-read before each retry
+          // and keep Enter bound to the full frame that still holds our draft.
+          await sendGuarded(() => submitCommand(command, paneId), async () => {
+            const frame = await read(false);
+            const status = last?.pane.native?.status;
+            if (!holdsCommand(frame) || (status !== undefined && status !== 'idle')) {
+              throw new SessionSettingError(t('native.composerBusyNoCommand'));
+            }
+          }, 4);
+        } catch (error) {
+          if (!keysNotSent(error)) throw error;
+          throw await commandNotRun(true);
+        }
       },
       key: async (key, paneId, confirmation) => {
         if (!last) throw new SessionSettingError(t('backend.settingScreenUnread'));

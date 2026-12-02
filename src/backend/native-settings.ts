@@ -14,6 +14,7 @@ export interface SettingDriver {
   /** Checked drivers compare their last viewport on the target immediately before every input. */
   readonly guardsViewport?: boolean;
   inspect(settle?: boolean): Promise<{ paneId: string; viewport: string; stable?: boolean }>;
+  /** A refused paste is reported as SettingPasteNotSent. Submission failures stay in the driver. */
   type(command: string, paneId: string): Promise<void>;
   /** Submit an existing verified draft, guarding the exact inspected frame. */
   submitPending?(command: '/model' | '/effort', paneId: string): Promise<void>;
@@ -139,6 +140,9 @@ export class SessionSettingError extends Error {
 }
 
 class PendingHookConfirmation extends SessionSettingError {}
+
+/** The paste guard refused before the driver typed the setting command. */
+export class SettingPasteNotSent extends SessionSettingError {}
 
 /**
  * A guard refused before sending any key, so one retry is safe. Such messages
@@ -537,24 +541,26 @@ export class NativeSettings {
     return this.issueTicket(context, { kind: choices.kind, command: choices.command, complete: choices.complete, detail: choices.detail,
       sessionId: context.sessionId, paneId, options }, undefined, choices.options.map(option => option.value));
   }
-  /** Type an inline command onto a settled idle composer. Claude often repaints
-   * once more after a previous command (hints, notices); the dispatch guard then
-   * refuses before sending anything, so one retry on a fresh settled frame is safe. */
+  /** One fresh attempt after a refused paste, while the composer is still idle and empty. */
   private async typeInline(tx: Transaction, command: string): Promise<void> {
-    for (let attempt = 0; ; attempt++) {
+    let pasteRefusal: SettingPasteNotSent | undefined;
+    for (;;) {
       let frame = await this.observe(tx, 'inline-settle', true);
-      for (let wait = 0; !(isIdleEmptyComposer(frame.viewport) && frame.stable) && wait < 25; wait++) {
+      for (let wait = 0; wait < 25; wait++) {
+        const idle = isIdleEmptyComposer(frame.viewport);
+        if (idle && frame.stable) break;
+        if (!idle && pasteRefusal) throw pasteRefusal;
         await delay(80);
         frame = await this.observe(tx, 'inline-settle', true);
       }
-      if (!isIdleEmptyComposer(frame.viewport)) throw new SessionSettingError(t('native.composerBusyNoCommand'));
+      if (!isIdleEmptyComposer(frame.viewport)) throw pasteRefusal ?? new SessionSettingError(t('native.composerBusyNoCommand'));
       tx.history = priorComposerHistory(frame.viewport);
       tx.inlineCommand = command;
+      if (pasteRefusal) diagnostic.event('settings.inline_retry', { kind: tx.kind, paneId: tx.paneId, reason: pasteRefusal.message });
       try { await tx.driver.type(command, tx.paneId); return; }
       catch (error) {
-        // Only a guard refusal before dispatch; a pasted draft fails the idle check above.
-        if (attempt > 0 || !keysNotSent(error)) throw error;
-        diagnostic.event('settings.inline_retry', { kind: tx.kind, paneId: tx.paneId, reason: error.message });
+        if (pasteRefusal || !(error instanceof SettingPasteNotSent)) throw error;
+        pasteRefusal = error;
       }
     }
   }

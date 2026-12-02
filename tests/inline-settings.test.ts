@@ -3,6 +3,7 @@ import { isolateTmux } from './helpers/private-tmux';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -104,6 +105,83 @@ test('inline mode switches model and effort with one typed command each and neve
     assert.doesNotMatch(screen, /❯ \/(?:model|effort)\s*$/m, 'the business pane never showed a bare menu command');
   });
 });
+
+// The CI capture after the refused Enter, with the previous advisory restored
+// in beforeRedraw from the idle capture. Only the composer and its footer matter.
+const effortRedraw = JSON.parse(readFileSync(new URL('./fixtures/settings/effort-enter-redraw.json', import.meta.url), 'utf8')) as {
+  idle: string; beforeRedraw: string; afterRedraw: string;
+};
+
+for (const scenario of ['redraw', 'edited draft', 'repeated redraw', 'lost receipt', 'refused paste'] as const) {
+  test(`inline effort handles ${scenario} at guarded command entry`, { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+    await withFixture(t, true, async (backend, workspace, capture, privateServer) => {
+      const pane = await backend.createSession(workspace), paneId = pane.paneId!;
+      for (let i = 0; i < 80 && !(await capture(paneId)).includes('shortcuts'); i++) await pause(25);
+      const ticket = backend.bindSettingChoices(workspace, pane.id, paneId, await listChoices(backend, workspace, 'effort'));
+      const choice = ticket.options.find(option => option.label === 'high')!;
+      const transport = backend['transport'], run = transport.run.bind(transport);
+      const capturePane = backend['tmux']('capture-pane', '-p', '-J', '-e', '-t', paneId);
+      const sendKey = (key: string) => backend['tmux']('send-keys', '-t', paneId, key);
+      const paint = (frame: string) => `printf '%s' ${quoteShell(frame)}`;
+      let frame: string | undefined = effortRedraw.idle;
+      let pastes = 0, enters = 0, erases = 0;
+      const lostReceipt = new Error('Connection lost after dispatch');
+      transport.run = async (target, script, options) => {
+        if (!options?.tag?.startsWith('settings.') || !script.includes(capturePane)) return run(target, script, options);
+        const paste = script.includes("'paste-buffer'");
+        const enter = script.includes(sendKey('Enter'));
+        const erase = script.includes(sendKey('C-u'));
+        if (paste) pastes++;
+        if (enter) enters++;
+        if (erase) erases++;
+        if (frame === undefined) return run(target, script, options);
+        if (paste) {
+          if (scenario === 'refused paste' && pastes <= 2) {
+            frame = `Resize notice ${pastes}\n` + effortRedraw.idle;
+            return run(target, script.replaceAll(capturePane, () => paint(frame!)), options);
+          }
+          script = script.replace(capturePane, () => paint(frame!));
+          frame = effortRedraw.beforeRedraw;
+        } else if (enter) {
+          if (scenario === 'edited draft') {
+            await runCommand(target, ['tmux', ...privateServer.args('send-keys', '-t', paneId, '-l', ' local')].map(quoteShell).join(' '));
+            frame = effortRedraw.afterRedraw.replace(' high', ' high local');
+          } else if (scenario === 'repeated redraw') {
+            frame = frame === effortRedraw.beforeRedraw ? effortRedraw.afterRedraw : effortRedraw.beforeRedraw;
+          } else if (scenario === 'redraw' && enters === 1) {
+            frame = effortRedraw.afterRedraw;
+          } else {
+            // Check the fixture frame at dispatch, then observe the real TUI receipt.
+            const result = await run(target, script.replace(capturePane, () => paint(frame!)), options);
+            frame = undefined;
+            if (scenario === 'lost receipt') throw lostReceipt;
+            return result;
+          }
+        } else if (erase) {
+          const result = await run(target, script.replace(capturePane, () => paint(frame!)), options);
+          frame = undefined;
+          return result;
+        }
+        return run(target, script.replaceAll(capturePane, () => paint(frame!)), options);
+      };
+      const apply = () => backend.setSessionSetting(workspace, pane.id, ticket.token, choice.id, undefined, 'inline');
+      if (scenario === 'edited draft') await assert.rejects(apply, /没有执行.*没能清除/);
+      else if (scenario === 'repeated redraw') await assert.rejects(apply, /没有执行.*已从原生输入框清除/);
+      else if (scenario === 'lost receipt') await assert.rejects(apply, error => error === lostReceipt);
+      else {
+        const verified = await apply();
+        assert.equal(verified.options.find(option => option.current)?.label, 'high');
+      }
+      assert.equal(pastes, scenario === 'refused paste' ? 3 : 1);
+      assert.equal(enters, scenario === 'redraw' ? 2 : scenario === 'repeated redraw' ? 4 : 1);
+      assert.equal(erases, scenario === 'repeated redraw' ? 1 : 0);
+      const screen = await capture(paneId);
+      if (scenario === 'edited draft') assert.match(screen, /❯ \/effort high local/);
+      else if (scenario === 'repeated redraw') assert.doesNotMatch(screen, /\/effort high/);
+      else assert.equal(screen.match(/Set effort level to high/g)?.length, 1);
+    });
+  });
+}
 
 test('inline mode falls back to the session-only menu for a choice without an inline name', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
   await withFixture(t, false, async (backend, workspace, capture) => {
