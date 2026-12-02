@@ -6,7 +6,7 @@
 // (feature × version) under test-results/cc-matrix/ (or --output).
 // Environment: CC_MATRIX_VERSIONS, CC_MATRIX_SCENARIOS, CC_MATRIX_CACHE (where
 // releases are installed), CC_MATRIX_KEEP=1, CC_MATRIX_VERSION_TIMEOUT (seconds per
-// release, default 1200; also --version-timeout).
+// release, default 1680; also --version-timeout).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -31,8 +31,9 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.CC_MATR
 }
 
 const keep = flag('--keep') || process.env.CC_MATRIX_KEEP === '1';
-// Each release gets a bounded run; scenarios past the budget are reported, not run.
-const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? 20 * 60) * 1000;
+// Each release gets a bounded run; scenarios past the budget are reported, not run. The slowest
+// releases take some 19 minutes on a GitHub runner: 28 leaves room within the job's 40.
+const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? 28 * 60) * 1000;
 const executable = option('--executable');
 const output = path.resolve(option('--output') ?? path.join('test-results', 'cc-matrix'));
 const wanted = (option('--scenarios') ?? process.env.CC_MATRIX_SCENARIOS ?? '').split(/[\s,]+/).filter(Boolean);

@@ -348,8 +348,11 @@ export function rewindAfterStopScenario({ startChat, delay }) {
       await soft('rewind-stop-tool-queued', () => chat('sq', async () => {
         api.script('sqb', ({ step }) => step === 0 ? { blocks: [{ type: 'tool_use', name: 'Bash', input: { command: 'sleep 20', description: 'Wait' } }] } : { text: 'Tool finished (ccm-tool-done).' });
         api.script('sqc', () => ({ text: 'Queued answer (ccm-sqc-done).' }));
-        await ui.send('Run a tool ccm:sqb'); await toolRunning(); await ui.send('Queued behind it ccm:sqc'); await delay(1500);
-        // Lectern's stop button waits while its queued send is pending: Esc in the terminal, like the probe.
+        // Queued from Lectern while the tool runs (the queue button: the round send button is not shown then).
+        await ui.send('Run a tool ccm:sqb'); await toolRunning();
+        await ui.composer.fill('Queued behind it ccm:sqc'); await page.locator(sel.turnAction).first().click();
+        await page.locator(sel.queue).waitFor({ timeout: 20_000 }); await delay(500);
+        // Esc in the terminal, like the probe: the tool is interrupted and the queue goes out.
         sandbox.tmux('send-keys', '-t', await ui.pane(), 'Escape'); await ui.waitReply('ccm-sqc-done', { timeout: 60_000 }).catch(() => {}); await delay(1500);
       }));
       await soft('rewind-stop-tool-continue', () => chat('sc', async () => {
@@ -384,6 +387,11 @@ export function multilineInputScenario({ startChat, delay }) {
       const prompts = () => page.locator(`${sel.user} .message-content`).allTextContents();
       const banner = () => page.locator('.error-banner[role="alert"]').allInnerTexts().catch(() => []);
       const reply = n => api.script(n, () => ({ text: `Done ${n} (ccm-${n}-done).` }));
+      /** The reply `gate` runs: its request is held at the fake API and Lectern's stop button is on (as interrupt-restore waits). */
+      const running = async gate => {
+        for (let i = 0; i < 120 && !api.waiting(gate); i++) await delay(250);
+        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
+      };
       /** A /goal of four lines (the evaluator answers "met" at once) and its condition. */
       const goal = n => { const condition = `今晚的长期目标 ccm:${n} ccm-goal:yes\n1. 完成评测，保存视频。\n2. 拿到噪声测试的结论。\n3. 启动训练，排队就排着。`; reply(n); return { text: `/goal ${condition}`, condition }; };
       /** Every native frame from now on that shows a collapsed paste; the returned function stops and lists them. */
@@ -430,8 +438,7 @@ export function multilineInputScenario({ startChat, delay }) {
         await startChat(ctx, folders.plain, 'First prompt ccm:ms0'); await ui.waitReply('ccm-ms0-done');
         await ui.waitStatus('idle', 30_000).catch(() => {});
         await ui.send(asked);
-        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
-        await delay(800); await page.locator(sel.stop).click();
+        await running('ms1'); await page.locator(sel.stop).click();
         await boxHas(asked); api.release('ms1');
         await ui.waitStatus('idle', 30_000).catch(() => {});
         const g = goal('msg');
@@ -447,8 +454,7 @@ export function multilineInputScenario({ startChat, delay }) {
       await soft('multiline-reply-goal', async () => {
         api.script('mh0', () => ({ text: 'Held reply (ccm-mh0-done).', gate: 'mh0' }));
         await startChat(ctx, folders.plain, 'A held reply ccm:mh0');
-        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
-        await delay(800);
+        await running('mh0');
         const g = goal('mhg');
         await sent('reply', async () => { await ui.type(g.text); await page.locator(sel.composer).press('Enter'); await delay(2500); api.release('mh0'); }, g);
       });
@@ -464,8 +470,7 @@ export function multilineInputScenario({ startChat, delay }) {
       await soft('multiline-queue', async () => {
         api.script('mq0', () => ({ text: 'Held reply (ccm-mq0-done).', gate: 'mq0' })); reply('mq1');
         await startChat(ctx, folders.plain, 'A held reply ccm:mq0');
-        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
-        await delay(800);
+        await running('mq0');
         const long = '持续观察各项指标的变化是否符合预期，出现问题就总结原因。'.repeat(4);
         const text = `请参考下面这段说明 ccm:mq1\n\n/goal 今晚的长期目标\n1. 完成评测。\n2. ${long}`;
         await sent('queue', async () => {
