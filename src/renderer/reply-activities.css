@@ -36,18 +36,49 @@
 .task-notice-content > pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-unverified { color: var(--warning); font-size: var(--text-meta); flex-shrink: 0; }
 
-/* A running foreground command's latest output, under its tool row (as in Claude Code). */
-.tool-live-output { margin: calc(2 * var(--ui-px)) 0 calc(6 * var(--ui-px)); padding: calc(7 * var(--ui-px)) 11px; max-height: 12.5em; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunken); color: var(--secondary-text); font-family: var(--font-mono); font-size: var(--text-meta); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool-live-more { display: block; color: var(--muted); }
-.tool-live { margin: calc(5 * var(--ui-px)) 0 calc(8 * var(--ui-px)); }
-/* The pill itself is shared with "正在回复" (styles.css). */
-.tool-live-heading { min-width: 0; font-weight: 500; }
-.tool-live[data-live-state="waiting"] .tool-live-heading { border-color: color-mix(in srgb, var(--signal) 30%, var(--line)); background: color-mix(in srgb, var(--signal) 7%, var(--surface-raised)); color: var(--warning); }
-.tool-live-heading code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary-text); font-family: var(--font-mono); font-weight: 400; }
-.tool-live-heading > span:last-child:not(.tool-live-title) { flex: none; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.tool-live-heading > :is(.tool-live-title, code, span:last-child:not(.pulse-dot))::before { content: ""; display: inline-block; width: 3px; height: 3px; margin-right: 7px; border-radius: 50%; background: currentColor; opacity: .5; vertical-align: middle; }
-.tool-live .tool-live-output { margin: calc(5 * var(--ui-px)) 0 0; }
-.tool-live-title { min-width: 0; overflow: hidden; color: var(--text); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.tool-live {
+  margin: calc(6 * var(--ui-px)) 0 calc(4 * var(--ui-px));
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface-raised);
+  font-size: var(--text-meta); line-height: calc(22 * var(--ui-px));
+}
+.tool-live-head { padding: calc(8 * var(--ui-px)) 13px; }
+.tool-live-row { display: flex; align-items: baseline; gap: 10px; }
+.tool-live-row > :first-child:not(.tool-live-time) { flex: 1; min-width: 0; }
+.tool-live-title { color: var(--text); font-size: var(--text-ui); line-height: calc(24 * var(--ui-px)); overflow-wrap: anywhere; }
+.tool-live-time { flex: none; margin-inline-start: auto; color: var(--secondary-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool-live-time small { color: var(--muted); font-size: inherit; }
+.tool-live-head > .tool-live-command { margin-top: calc(3 * var(--ui-px)); }
+.tool-live-command {
+  position: relative; display: block; box-sizing: border-box; width: 100%; padding: 0; border-radius: 3px;
+  background: transparent; color: var(--muted); font: inherit; font-family: var(--font-mono); text-align: start;
+}
+button.tool-live-command:hover { color: var(--secondary-text); }
+.tool-live-command code { display: block; font: inherit; }
+.tool-live-command-line { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+/* Measure the first line even when an expanded command wraps. */
+.tool-live-command[aria-expanded="true"] .tool-live-command-line { position: absolute; inset: 0 0 auto; visibility: hidden; }
+.tool-live-command-full { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-live-track { position: relative; height: calc(3 * var(--ui-px)); overflow: hidden; background: color-mix(in srgb, var(--action) 8%, var(--line)); }
+.tool-live-track > span { position: absolute; inset: 0 auto 0 0; background: var(--action); opacity: .75; }
+.tool-live-track > .tool-live-flow {
+  width: 30%; left: 35%; background: linear-gradient(90deg, transparent, var(--action), transparent);
+  animation: tool-live-flow 1.9s ease-in-out infinite alternate;
+}
+@keyframes tool-live-flow { from { transform: translateX(-145%); } to { transform: translateX(145%); } }
+@media (prefers-reduced-motion: reduce) { .tool-live-track > .tool-live-flow { opacity: .35; } }
+.tool-live-footer {
+  display: flex; align-items: center; gap: 14px; padding: calc(5 * var(--ui-px)) 13px calc(6 * var(--ui-px));
+  background: var(--surface-sunken); color: var(--muted);
+}
+.tool-live-footer > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.tool-live-footer svg { flex: none; }
+.tool-live-footer .tool-live-state { flex: none; gap: 7px; color: var(--secondary-text); font-weight: 500; }
+.tool-live[data-live-state="waiting"] .tool-live-state { color: var(--warning); }
+.tool-live-path { display: flex; min-width: 0; white-space: nowrap; }
+.tool-live-path > span { overflow: hidden; text-overflow: ellipsis; }
+.tool-live-path-start { min-width: min(1.5em, 20%); }
+.tool-live-path-start + .tool-live-path-end { flex-shrink: 0; max-width: 80%; }
+.tool-live-lines { flex: none; }
 
 /* Folded reasoning ("Thought for Ns" in Claude Code): quieter than the reply text. */
 .thought-row > .thought-text { color: var(--secondary-text); font-size: var(--text-ui); }

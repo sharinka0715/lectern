@@ -603,8 +603,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .message-footer .copy-button:hover { background: var(--hover); color: var(--text); }
 /* When the turn ended and how long it took: quiet, after the copy button. */
 .turn-timing { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; cursor: default; }
-/* "正在回复" and a running command share one quiet pill, flush with the reply's left edge. */
-.stream-label, .tool-live-heading {
+.stream-label {
   display: inline-flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; height: calc(24 * var(--ui-px)); padding: 0 11px 0 9px;
   border: 1px solid color-mix(in srgb, var(--action) 16%, var(--line)); border-radius: 999px;
   background: color-mix(in srgb, var(--bubble) 55%, var(--surface-raised)); color: var(--secondary-text);

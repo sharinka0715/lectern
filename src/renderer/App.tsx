@@ -48,7 +48,7 @@ import { imeOwnsKey, isEnterKey } from "./enter-key";
 import { useComposerAttachments } from "./useComposerAttachments";
 import { messageFileNames } from "../shared/attachments";
 import { liveShells as foregroundShells, panelActivities, shellScreenLines, type ActivityKind, type SessionActivity } from "../shared/activity";
-import { LiveShells } from "./MessageDisplay";
+import { LiveShells } from "./LiveShellCard";
 import { ArtifactDrawer, type ArtifactTarget } from "./ArtifactDrawer";
 import { artifactReferences } from "./artifact-reference-cache";
 import { SshLoginHost } from "./SshLoginDialog";

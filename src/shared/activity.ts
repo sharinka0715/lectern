@@ -29,6 +29,8 @@ export interface SessionActivity {
   /** Time spent running before the latest resume, without the gaps between runs. */
   priorRunMs?: number;
   timeoutMs?: number;
+  /** Bash input timeout for the inline card; background tasks use the result's timeoutMs. */
+  foregroundTimeoutMs?: number;
   exitCode?: number;
   toolUses?: number;
   tokens?: number;
@@ -105,29 +107,52 @@ export function panelActivities(items: readonly SessionActivity[]): SessionActiv
   return items.filter(item => item.kind !== 'shell' || item.background === true);
 }
 
-export interface LiveShell { command?: string; title?: string; startedAt?: string; output?: string; lines?: number;
+export interface LiveShell { command?: string; title?: string; cwd?: string; startedAt?: string; timeoutMs?: number; lines?: number;
   /** The session waits for a permission or other native prompt: the command has not run yet. */
   waiting?: boolean }
-/** Foreground shells still running, keyed by tool_use id. Claude Code 2.1.328 writes
- * no progress records for them, so output appears only when a sample exists. */
+/** Foreground shells still running, keyed by tool_use id. */
 export function liveShells(items: readonly SessionActivity[]): ReadonlyMap<string, LiveShell> {
   return new Map(items.filter(item => item.kind === 'shell' && item.background !== true && item.status === 'running')
-    .map(item => [item.id, { command: item.command, title: item.title !== item.command?.split('\n')[0].slice(0, 200) ? item.title : undefined,
-      startedAt: item.startedAt, output: item.output }]));
+    .map(item => {
+      const first = item.command?.split('\n', 1)[0];
+      return [item.id, { command: item.command, title: item.title === first || item.title === first?.slice(0, 200) ? undefined : item.title,
+        cwd: item.cwd, startedAt: item.startedAt, timeoutMs: item.foregroundTimeoutMs }];
+    }));
 }
 
-/** Claude Code's own progress for a running foreground command, from its screen:
- * `⎿  $ <command> (4s · 5 lines)`. The command may be cut off with "…". */
+export function liveShellDuration(ms: number, wholeMinutes = false): string {
+  if (!Number.isFinite(ms)) return '';
+  if (wholeMinutes && ms % 60_000 === 0) return t('chat.minutes', { m: ms / 60_000 });
+  const seconds = Math.floor(ms / 1000);
+  return seconds >= 60 ? t('chat.minutesSeconds', { m: Math.floor(seconds / 60), s: seconds % 60 }) : t('chat.seconds', { s: seconds });
+}
+
+/** Claude Code's own progress for a running foreground command, from its screen.
+ * The count follows the last displayed command line, which may end in "…". */
 export function shellScreenLines(viewport: string, command: string): number | undefined {
-  const first = command.split('\n')[0].trim();
+  const [first, ...continuation] = command.split('\n').map(line => line.trim());
+  const rows = viewport.replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  const countAt = (row: string, expected: string) => {
+    const match = /^(.+?) \([^()]*· (\d+) lines?\)$/u.exec(row);
+    if (!match) return;
+    const text = match[1].trim();
+    const clipped = text.endsWith('…');
+    const shown = clipped ? text.slice(0, -1).trimEnd() : text;
+    if (shown && (clipped ? expected.startsWith(shown) : expected === shown)) return Number(match[2]);
+  };
   let found: number | undefined;
-  for (const line of viewport.replace(/\x1b\[[0-9;]*m/g, '').split('\n')) {
-    const match = /^\s*(?:⎿\s+)?\$ (.+?) \([^()]*· (\d+) lines?\)\s*$/u.exec(line);
-    if (!match) continue;
-    const shown = match[1].replace(/…$/u, '').trim();
-    if (!shown || !(match[1].endsWith('…') ? first.startsWith(shown) : first === shown)) continue;
+  for (const [index, line] of rows.entries()) {
+    const start = /^\s*(?:⎿\s+)?\$ (.+)$/u.exec(line);
+    if (!start) continue;
+    const shown = start[1].trim();
+    let count = countAt(shown, first);
+    if (count === undefined && shown === first && continuation.length && index + continuation.length < rows.length &&
+        continuation.slice(0, -1).every((expected, offset) => rows[index + offset + 1].trim() === expected)) {
+      count = countAt(rows[index + continuation.length].trim(), continuation.at(-1)!);
+    }
+    if (count === undefined) continue;
     if (found !== undefined) return; // ambiguous: two such commands on screen
-    found = Number(match[2]);
+    found = count;
   }
   return found;
 }

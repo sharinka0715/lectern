@@ -38,7 +38,13 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.1',
     features: [],
+    changes: [
+      ['正在运行的命令改成一张卡片：完整说明和用时、单行命令（点击展开全部）、进度条（Claude 设了限时就按比例走），底栏是状态、目录和已输出行数。',
+        'A running command is now a card: description, elapsed time, the command on one line (click for all of it), a progress bar, and its state, folder and output lines.'],
+    ],
     fixes: [
+      ['多行命令运行时也能显示已输出的行数。',
+        'Multi-line commands now show how many lines they have output while running.'],
       ['对话正在更新时打开任何弹窗，都不再先闪出下面的对话。',
         'Opening any dialog while a conversation updates no longer flashes the conversation underneath first.'],
       ['回退窗口被原生问答关闭后，问答结束时不再自己重新弹出。',

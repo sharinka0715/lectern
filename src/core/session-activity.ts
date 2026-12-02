@@ -168,9 +168,12 @@ export class SessionActivityStore {
         if (b.type !== 'tool_use' || typeof b.id !== 'string') continue;
         const input = object(b.input), kind = kindFor(b.name);
         if (kind && !this.entries.has(b.id)) {
+          const foregroundShell = kind === 'shell' && input.run_in_background !== true;
           const command = string(input.command, 32768) || string(input.url) || string(object(input.ws).url);
+          const timeout = foregroundShell && b.name === 'Bash' ? number(input.timeout) : undefined;
           const item: SessionActivity = { id: b.id, kind, command, status: 'running', startedAt: at, updatedAt: at, events: [],
             ...(kind !== 'agent' && string(r.cwd) && { cwd: string(r.cwd) }),
+            ...(timeout !== undefined && timeout > 0 && { foregroundTimeoutMs: timeout }),
             prompt: string(input.prompt), agentType: string(input.subagent_type, 160), model: string(input.model, 160),
             title: string(input.description, 240) || string(input.name, 240) || command?.split('\n')[0].slice(0, 200) || (kind === 'agent' ? t('core.subagent') : String(b.name)),
             background: kind === 'monitor' || input.run_in_background === true || undefined };

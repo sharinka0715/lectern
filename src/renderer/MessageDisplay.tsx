@@ -1,6 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from './i18n';
-import type { LiveShell } from "../shared/activity";
 import { ReplyCwd, useArtifactResolutions, useArtifactScope } from "./ArtifactReferenceScope";
 import { showContextMenu } from "./ContextMenu";
 import { messageMenu, toolMenu } from "./message-menus";
@@ -22,34 +21,7 @@ import type { ReplyDetail } from "./desktop-state";
 import { formatNumber, t } from '../shared/i18n';
 import { goalDurationText } from './GoalStatus';
 import { TurnTimingLabel } from './TurnTiming';
-
-
-/** Foreground shells still running, keyed by tool_use id (App supplies them). */
-export const LiveShells = createContext<ReadonlyMap<string, LiveShell>>(new Map());
-function elapsedText(startedAt: string | undefined, now: number) {
-  const seconds = startedAt ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000)) : NaN;
-  return !Number.isFinite(seconds) ? '' : seconds >= 60 ? t('chat.minutesSeconds', { m: Math.floor(seconds / 60), s: seconds % 60 }) : t('chat.seconds', { s: seconds });
-}
-/** A running foreground command under its tool row, as Claude Code shows it:
- * the command, its elapsed time, and the latest output when one was sampled. */
-function LiveShellOutput({ toolId, withCommand }: { toolId: string; withCommand?: boolean }) {
-  const shell = useContext(LiveShells).get(toolId);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!shell) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [shell]);
-  if (!shell) return null;
-  const lines = shell.output?.replace(/\s+$/, '').split('\n') ?? [];
-  const elapsed = elapsedText(shell.startedAt, now);
-  return <div className="tool-live" data-live-tool={toolId} data-live-state={shell.waiting ? 'waiting' : 'running'} role="status" aria-label={t(shell.waiting ? 'chat.foregroundWaiting' : 'chat.foregroundRunning')}>
-    <span className="tool-live-heading">{!shell.waiting && <span className="pulse-dot" aria-hidden="true" />}{t(shell.waiting ? 'chat.waitingConfirm' : 'chat.running')}{shell.title && <span className="tool-live-title">{shell.title}</span>}
-      {withCommand && shell.command && <code>{activityExcerpt(shell.command.split('\n')[0])}</code>}
-      {(elapsed || shell.lines !== undefined) && <span>{[elapsed, shell.lines !== undefined && t('chat.outputLines', { count: shell.lines })].filter(Boolean).join(' · ')}</span>}</span>
-    {!!lines.length && <pre className="tool-live-output">{lines.length > 8 && <span className="tool-live-more">{t('chat.earlierLines', { count: lines.length - 8 })}</span>}{lines.slice(-8).join('\n')}</pre>}
-  </div>;
-}
+import { LiveShellOutput } from './LiveShellCard';
 
 function ChangeCount({ changes, partial }: { changes?: LineChanges; partial?: boolean }) {
   if (!changes || !changes.added && !changes.removed) return null;
@@ -173,7 +145,7 @@ function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: Ope
     <summary><span className="activity-label" title={label}>{label}</span>{status && <span className="tool-state">{status}</span>}
       <ChangeCount changes={changes} partial={partialChanges} /><ChevronRight size={13} aria-hidden="true" /></summary>
     <div className="activity-rows">{rows.map(row => <ActivityRow key={row.key} row={row} compact onOpenPath={onOpenPath} grouped />)}</div>
-  </details>{rows.map(row => row.kind === 'tool' && toolDisplayState(row.tool) === 'pending' && <LiveShellOutput key={row.key} toolId={row.tool.id} withCommand />)}</>;
+  </details>{rows.map(row => row.kind === 'tool' && toolDisplayState(row.tool) === 'pending' && <LiveShellOutput key={row.key} toolId={row.tool.id} />)}</>;
 }
 
 type ReplyProps = { message: ChatMessage; onOpenPath: OpenPath; onOpenAttachment: (attachment: MessageAttachment) => void };
