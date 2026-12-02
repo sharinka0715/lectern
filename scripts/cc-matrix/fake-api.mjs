@@ -166,7 +166,8 @@ export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
     if (script) plan = await script({ step: found.step, body, messages, kind, last: messages.at(-1), toolResults: toolResults(messages), ...stopFeedback(messages, found) });
     // The /goal evaluator: the condition's `ccm-goal:` plan, or the '@goal' script (see goalAnswer).
     else if (kind === 'goal') {
-      const condition = /^Condition: ([\s\S]*?)(?:\n\nARGUMENTS:|$)/m.exec(textOf(messages.at(-1)?.content))?.[1].trim() ?? '';
+      // A condition of several lines runs up to the ARGUMENTS section (or the end), not the end of its first line.
+      const condition = /^Condition: ([\s\S]*?)(?:\n\nARGUMENTS:|$(?![\s\S]))/m.exec(textOf(messages.at(-1)?.content))?.[1].trim() ?? '';
       const count = goalChecks.set(condition, (goalChecks.get(condition) ?? 0) + 1).get(condition);
       Object.assign(entry, { condition, check: count });
       const answer = () => goalAnswer(condition, count);

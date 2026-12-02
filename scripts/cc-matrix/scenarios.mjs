@@ -15,7 +15,7 @@ import { compareVersions } from './versions.mjs';
 import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-hooks.mjs';
 import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
-import { rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
+import { multilineInputScenario, rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
 
@@ -1204,6 +1204,7 @@ export const SCENARIOS = [
   rewindScenario({ startChat, delay }),
   rewindShellPasteScenario({ startChat, delay }),
   rewindAfterStopScenario({ startChat, delay }),
+  multilineInputScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),
   fileLinksScenario({ startChat, delay }),
   {

@@ -362,3 +362,124 @@ export function rewindAfterStopScenario({ startChat, delay }) {
     },
   };
 }
+
+
+/** Multi-line text from Lectern into Claude Code's box, never shown there as "[Pasted text #N +M lines]"
+ * (one paste of more than two line breaks is): a /goal of several lines sent over the prompt a rewind or a
+ * stop put back (Lectern clears the box first), from an idle box and during a reply (Claude Code must run it
+ * with the whole condition, not send it as a plain prompt), and lines with tabs and a trailing ";". */
+export function multilineInputScenario({ startChat, delay }) {
+  const cases = ['multiline-rewind-goal', 'multiline-stop-goal', 'multiline-idle-goal', 'multiline-reply-goal', 'multiline-tabs', 'multiline-queue'];
+  return {
+    id: 'multiline-input',
+    sandboxPhase: 'rewind',
+    features: cases,
+    timeoutMs: 600_000,
+    async run(ctx) {
+      const { ui, page, api, folders, check, note, sandbox } = ctx;
+      const failed = [];
+      const soft = (id, fn) => check(id, fn).catch(error => { failed.push(`${id}: ${String(error?.message ?? error).split('\n')[0]}`); });
+      const boxHas = (text, timeout = 30_000) => page.waitForFunction(([selector, wanted]) => document.querySelector(selector)?.value === wanted, [sel.composer, text], { timeout });
+      const flat = text => text.replace(/\s+/gu, '');
+      const prompts = () => page.locator(`${sel.user} .message-content`).allTextContents();
+      const banner = () => page.locator('.error-banner[role="alert"]').allInnerTexts().catch(() => []);
+      const reply = n => api.script(n, () => ({ text: `Done ${n} (ccm-${n}-done).` }));
+      /** A /goal of four lines (the evaluator answers "met" at once) and its condition. */
+      const goal = n => { const condition = `今晚的长期目标 ccm:${n} ccm-goal:yes\n1. 完成评测，保存视频。\n2. 拿到噪声测试的结论。\n3. 启动训练，排队就排着。`; reply(n); return { text: `/goal ${condition}`, condition }; };
+      /** Every native frame from now on that shows a collapsed paste; the returned function stops and lists them. */
+      const watchPastes = pane => {
+        const seen = []; let on = true;
+        const loop = (async () => { while (on) {
+          for (const line of sandbox.capture(pane).split('\n')) if (/\[Pasted text/.test(line) && !seen.includes(line.trim())) seen.push(line.trim());
+          await delay(40);
+        } })();
+        return async () => { on = false; await loop; return seen; };
+      };
+      /** Send with `submit`, then check the box never collapsed it and, for a /goal, that it ran with its whole condition. */
+      const sent = async (label, submit, { condition, done }) => {
+        const stop = watchPastes(await ui.pane());
+        const evaluated = () => api.requests.some(r => r.kind === 'goal' && flat(r.condition ?? '') === flat(condition ?? ''));
+        let ok = false, pastes;
+        try {
+          await submit();
+          for (let i = 0; i < 160 && !ok; i++) { ok = condition ? evaluated() : await page.locator(sel.assistant).filter({ hasText: done }).count() > 0; if (!ok) await delay(250); }
+        } finally { pastes = await stop(); }
+        note(`${label}.pastes`, pastes); note(`${label}.banner`, await banner());
+        if (!ok) note(`${label}.screen`, (await ui.screen()).split('\n').filter(line => line.trim()).slice(-14));
+        assert.deepEqual(pastes, [], 'the native box never shows a collapsed paste');
+        assert.ok(ok, condition ? `the goal ran with its whole condition: ${(await banner()).join(' | ')}` : `answered: ${(await banner()).join(' | ')}`);
+      };
+      await soft('multiline-rewind-goal', async () => {
+        for (const n of ['mr1', 'mr2', 'mr3']) reply(n);
+        const asked = 'A prompt of three lines\nits second line\nand its third ccm:mr2';
+        await startChat(ctx, folders.plain, 'First prompt ccm:mr1'); await ui.waitReply('ccm-mr1-done');
+        await ui.send(asked); await ui.waitReply('ccm-mr2-done', { timeout: 40_000 });
+        await ui.send('Last prompt ccm:mr3'); await ui.waitReply('ccm-mr3-done', { timeout: 40_000 });
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const message = page.locator(sel.user).filter({ hasText: 'A prompt of three lines' }).last();
+        await message.scrollIntoViewIfNeeded(); await message.hover();
+        await message.locator('button.message-rewind').click();
+        await page.locator(`${panel} [data-rewind-choice="Restore conversation"]`).click({ timeout: 60_000 });
+        await boxHas(asked);
+        const g = goal('mrg');
+        await sent('rewind', () => ui.send(g.text), g);
+      });
+      await soft('multiline-stop-goal', async () => {
+        reply('ms0'); api.script('ms1', () => ({ text: 'Never shown.', gate: 'ms1' }));
+        const asked = 'A stopped prompt\nof two lines ccm:ms1';
+        await startChat(ctx, folders.plain, 'First prompt ccm:ms0'); await ui.waitReply('ccm-ms0-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        await ui.send(asked);
+        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
+        await delay(800); await page.locator(sel.stop).click();
+        await boxHas(asked); api.release('ms1');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const g = goal('msg');
+        await sent('stop', () => ui.send(g.text), g);
+      });
+      await soft('multiline-idle-goal', async () => {
+        reply('mi0');
+        await startChat(ctx, folders.plain, 'First prompt ccm:mi0'); await ui.waitReply('ccm-mi0-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const g = goal('mig');
+        await sent('idle', () => ui.send(g.text), g);
+      });
+      await soft('multiline-reply-goal', async () => {
+        api.script('mh0', () => ({ text: 'Held reply (ccm-mh0-done).', gate: 'mh0' }));
+        await startChat(ctx, folders.plain, 'A held reply ccm:mh0');
+        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
+        await delay(800);
+        const g = goal('mhg');
+        await sent('reply', async () => { await ui.type(g.text); await page.locator(sel.composer).press('Enter'); await delay(2500); api.release('mh0'); }, g);
+      });
+      await soft('multiline-tabs', async () => {
+        reply('mt0'); reply('mt1');
+        await startChat(ctx, folders.plain, 'First prompt ccm:mt0'); await ui.waitReply('ccm-mt0-done');
+        await ui.waitStatus('idle', 30_000).catch(() => {});
+        const code = 'Code lines ccm:mt1\nint x = 1;\n\tif (x) {\n\t\treturn;\n\t}\nfind . -name a -exec rm {} \;\n;';
+        await sent('tabs', () => ui.send(code), { done: 'ccm-mt1-done' });
+        assert.equal(flat((await prompts()).at(-1) ?? ''), flat(code), 'every line and ";" arrived');
+      });
+      // Queued during a reply: a long prompt of several lines with a blank line among them, listed whole.
+      await soft('multiline-queue', async () => {
+        api.script('mq0', () => ({ text: 'Held reply (ccm-mq0-done).', gate: 'mq0' })); reply('mq1');
+        await startChat(ctx, folders.plain, 'A held reply ccm:mq0');
+        await page.waitForFunction(s => { const el = document.querySelector(s); return el && !el.disabled; }, sel.stop, { timeout: 30_000 });
+        await delay(800);
+        const long = '持续观察各项指标的变化是否符合预期，出现问题就总结原因。'.repeat(4);
+        const text = `请参考下面这段说明 ccm:mq1\n\n/goal 今晚的长期目标\n1. 完成评测。\n2. ${long}`;
+        await sent('queue', async () => {
+          try {
+            await ui.type(text); await page.locator(sel.turnAction).first().click();
+            for (let i = 0; i < 40 && !(await page.locator(`${sel.queue} li`).count()); i++) await delay(250);
+            const listed = await page.locator(`${sel.queue} li`).allInnerTexts();
+            note('queue.listed', listed.map(item => item.slice(0, 60)));
+            assert.deepEqual(listed.map(flat), [flat(text)], 'the queue lists the whole prompt');
+          } finally { api.release('mq0'); }
+        }, { done: 'ccm-mq1-done' });
+      });
+      note('failed', failed);
+      assert.deepEqual(failed, [], `${failed.length} cases failed:\n${failed.join('\n')}`);
+    },
+  };
+}

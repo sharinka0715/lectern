@@ -43,6 +43,12 @@ export const releaseNotes: ReleaseNote[] = [
         'A running command is now a card: description, elapsed time, the command on one line (click for all of it), a progress bar, and its state, folder and output lines.'],
     ],
     fixes: [
+      ['多行的 /goal 不再在原生输入框里变成「[Pasted text]」：空闲、回复中、停止或回退后发送都能按原文设定目标，回复中也能发多行 /goal。',
+        'A /goal of several lines no longer turns into "[Pasted text]" in the native input box: sent when idle, during a reply, or after a stop or rewind, it sets the goal as written.'],
+      ['多行消息里以分号结尾的行不再丢掉分号，含制表符的多行消息也不再被折叠。',
+        'Lines ending in a semicolon keep it in messages of several lines, and messages with tabs are no longer collapsed.'],
+      ['回复中排队的长消息含空行时，排队列表也能完整显示。',
+        'A long queued message with blank lines now shows in full in the queue during a reply.'],
       ['多行命令运行时也能显示已输出的行数。',
         'Multi-line commands now show how many lines they have output while running.'],
       ['对话正在更新时打开任何弹窗，都不再先闪出下面的对话。',

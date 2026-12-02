@@ -122,8 +122,10 @@ export function turnComposer(view: string, paintedView = view) {
       let i = marker - 1;
       while (i >= 0) {
         while (i >= 0 && !lines[i]) i--;
+        // A queued prompt: its ❯ row, then rows indented two spaces (wrapped or its own lines). A blank
+        // line in the prompt is a blank row among them; blank rows also separate queued prompts.
         let start = i;
-        while (start >= 0 && lines[start].startsWith('  ') && !/^\s*[⎿❯●⏺]/u.test(lines[start])) start--;
+        while (start >= 0 && !/^❯ /u.test(lines[start]) && (!lines[start] || lines[start].startsWith('  ') && !/^\s*[⎿❯●⏺]/u.test(lines[start]))) start--;
         const prompt = /^❯ (.+)/u.exec(lines[start] ?? '');
         if (!prompt) break;
         queued.unshift([prompt[1], ...lines.slice(start + 1,i + 1).map(line => line.trimStart())].join('\n'));

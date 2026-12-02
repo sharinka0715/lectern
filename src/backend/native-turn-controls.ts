@@ -400,8 +400,9 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   }
   if (action.kind === 'command') {
     // `/goal …` (goalCommand): Claude Code runs it at once while it replies; it is never queued.
+    // A condition of several lines is typed, its first line pasted (inputSteps): never collapsed.
     const text = action.text;
-    if (!validText(text) || text.includes('\n') || !goalCommand(text)) throw new Error(t('native.enterValidMessage'));
+    if (!validText(text) || !goalCommand(text)) throw new Error(t('native.enterValidMessage'));
     if (!running(initial) || !editor?.empty) throw changed();
     await paste(text, true, f => turnComposer(f.viewport)?.empty === true && running(f));
     // The reply may end meanwhile: Enter runs the command in an idle input box all the same.

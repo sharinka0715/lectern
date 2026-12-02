@@ -28,6 +28,7 @@ import { uploadAttachment } from './attachment-upload';
 import { gitChanges, privacyGuarded } from './git-changes';
 import type { AnswerPrompt } from './ssh-login';
 import { linkScript, startTerminalLink, type TerminalLink } from './terminal-link';
+import { inputSteps, tmuxLiteral } from './typed-input';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { missingCwdNotice, projectSlug, scanHistoryProjects } from './history';
 import { normalizeSessionTitle } from '../shared/session-title';
@@ -1544,21 +1545,17 @@ ${after}`;
     return this.withInput(workspace, sessionId, () => this.submitText(workspace, sessionId, text, expectedEmptyPane));
     });
   }
-  /** Claude Code collapses a pasted block into "[Pasted text #1 +N lines]"
-   * and keeps it as a paste in the prompt. Typed text with Ctrl+J newlines is
-   * recorded like the user's own keystrokes. Short literal chunks with a pause
-   * stay below the size at which Claude Code treats one read as a paste. */
+  /** The shell steps that type `text` into the pane (inputSteps), or undefined to paste it whole.
+   * A line pasted on its own goes through a private buffer, deleted however the script ends. */
   private typedInput(paneId: string, text: string): string | undefined {
-    if (!text.includes('\n') && text.length <= 600) return;
-    // Leading / and ! switch Claude Code into command or shell entry, and tabs
-    // or carriage returns are keys of their own. Those keep the paste path.
-    if (/^[/!]/.test(text) || /[\t\r]/.test(text) || text.length > 20_000) return;
-    const steps: string[] = [];
-    text.split('\n').forEach((line, index) => {
-      if (index) steps.push(this.tmux('send-keys', '-t', paneId, 'C-j'));
-      for (const chunk of line.match(/[\s\S]{1,200}/gu) ?? []) steps.push(this.tmux('send-keys', '-t', paneId, '-l', '--', chunk));
-    });
-    return steps.join('\nsleep 0.01\n');
+    const plan = inputSteps(text);
+    if (!plan) return;
+    const buffer = 'lectern-line-' + randomUUID();
+    const steps = plan.map(step => step.kind === 'newline' ? this.tmux('send-keys', '-t', paneId, 'C-j')
+      : step.kind === 'type' ? this.tmux('send-keys', '-t', paneId, '-l', '--', tmuxLiteral(step.text))
+      : `${this.tmux('set-buffer', '-b', buffer, '--', tmuxLiteral(step.text))} && ${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', buffer, '-t', paneId)}`);
+    const cleanup = plan.some(step => step.kind === 'paste') ? `trap ${q(this.tmux('delete-buffer', '-b', buffer) + ' 2>/dev/null || true')} 0\n` : '';
+    return cleanup + steps.join('\nsleep 0.01\n');
   }
   private async submitText(workspace: Workspace, sessionId: string, text: string, expectedPane?: string): Promise<void> {
     const bufferName = `lectern-${randomUUID()}`;
@@ -1960,7 +1957,7 @@ END {
         if (!last) throw new Error(t('backend.nativeScreenUnchecked'));
         const { pane, viewport } = last;
         // Literal keys into a menu's field (a rewind summary's context), guarded on the menu shown.
-        const frame = await input(pane.id, 'Enter', ['Select', 'Confirmation'], afterTurnInput(this.tmux('send-keys', '-t', pane.id, '-l', '--', text), 60), false, rewindGuardLines(viewport));
+        const frame = await input(pane.id, 'Enter', ['Select', 'Confirmation'], afterTurnInput(this.tmux('send-keys', '-t', pane.id, '-l', '--', tmuxLiteral(text)), 60), false, rewindGuardLines(viewport));
         return turnFrame(frame);
       },
       btwKey: async (key, count, footerOnly, observeAfter) => {

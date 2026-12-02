@@ -128,10 +128,10 @@ test('/goal clear during a reply: typed into the empty running box and entered a
   };
   await performTurnAction(driver, '%9', 21, { kind: 'command', text: '/goal clear' });
   assert.deepEqual(keys, ['paste /goal clear true', 'submit true']);
-  // Only /goal goes this way, on one line; a draft in the box or no reply refuses before any key.
+  // Only /goal goes this way (several lines too: typed, matrix multiline-reply-goal); a draft in
+  // the box or no reply refuses before any key.
   keys.length = 0; view = frames.start;
   await assert.rejects(performTurnAction(driver, '%9', 21, { kind: 'command', text: '/compact' }));
-  await assert.rejects(performTurnAction(driver, '%9', 21, { kind: 'command', text: '/goal a\nb' }));
   view = frames.pasted;
   await assert.rejects(performTurnAction(driver, '%9', 21, { kind: 'command', text: '/goal clear' }));
   assert.deepEqual(keys, []);

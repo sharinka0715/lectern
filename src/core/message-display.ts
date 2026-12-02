@@ -533,12 +533,12 @@ export class MessageDisplay {
     if (!visible.length) return [];
     // The native TUI labels only the final queued row. Earlier ordinary user
     // prompts may be adjacent. Match only entries observed in its enqueue log.
+    // The screen wraps long lines: compare visible characters, and show the text as queued.
+    const plain = (text: string) => text.replace(/\s+/gu, '');
     const known = [...this.queuedInputs];
-    const confirmed = visible.filter(text => {
-      const i = known.indexOf(text);
-      if (i < 0) return false;
-      known.splice(i,1);
-      return true;
+    const confirmed = visible.flatMap(text => {
+      const i = known.findIndex(input => plain(input) === plain(text));
+      return i < 0 ? [] : known.splice(i,1);
     });
     return confirmed.length ? confirmed : visible.slice(-1);
   }
