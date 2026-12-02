@@ -4,6 +4,7 @@ import { runOrder, type ActivityKind, type SessionActivity } from "../shared/act
 import type { GitChange, GitChangesResult, MessageAttachment } from "../shared/types";
 import { ActivityCard, Tally } from "./ActivityPanel";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
+import { shouldAutoFoldActivity } from "./activity-fold";
 import "./activity-float.css";
 import { t, type MessageKey } from '../shared/i18n';
 
@@ -81,6 +82,8 @@ interface Props {
   refreshKey: string;
   /** The user's choice for this chat; without one the card opens when it fits beside the conversation. */
   choice?: boolean;
+  terminalOpen: boolean;
+  manuallyExpanded: boolean;
   onChoice(open: boolean): void;
   onShownChange(open: boolean): void;
   onOpenPath(path: string): void;
@@ -96,8 +99,9 @@ interface Props {
  * and attachments. Each part opens in place; the card folds into a small pill.
  */
 export function ActivityFloat(props: Props) {
-  const { items, attachments } = props;
+  const { items, attachments, terminalOpen, manuallyExpanded } = props;
   const root = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
   const [roomy, setRoomy] = useState(true);
   useLayoutEffect(() => {
     const anchor = root.current, area = anchor?.parentElement;
@@ -117,8 +121,44 @@ export function ActivityFloat(props: Props) {
   const changes = useGitChanges(props.workspaceId, props.refreshKey, props.choice ?? roomy);
   const git = changes.state, load = changes.load;
   const gitShown = git.result?.kind === "repo" || git.result?.kind === "guarded";
+  const hasContent = gitShown || items.length > 0 || attachments.length > 0;
+  const [autoFolded, setAutoFolded] = useState(false);
+  const temporarilyFolded = terminalOpen && autoFolded && !manuallyExpanded;
   // Without a choice, open where it fits and only with something to show.
-  const open = props.choice ?? (roomy && (gitShown || items.length > 0 || attachments.length > 0));
+  const open = !temporarilyFolded && (props.choice ?? (roomy && hasContent));
+  const lastAvailableHeight = useRef<number>(undefined);
+  // A chat mounted with an open terminal may render its first card after loading.
+  const firstCardInOpenTerminal = useRef(terminalOpen);
+  useLayoutEffect(() => {
+    if (!terminalOpen) {
+      lastAvailableHeight.current = undefined;
+      firstCardInOpenTerminal.current = false;
+      setAutoFolded(false);
+      return;
+    }
+    const anchor = root.current;
+    if (!anchor || temporarilyFolded || manuallyExpanded) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // The anchor fills the available space even when its contents are shorter.
+      const availableHeight = anchor.clientHeight;
+      const previous = lastAvailableHeight.current;
+      lastAvailableHeight.current = availableHeight;
+      const element = card.current;
+      if (!element) return;
+      const spaceReduced = firstCardInOpenTerminal.current || previous === undefined || availableHeight < previous;
+      firstCardInOpenTerminal.current = false;
+      const fullHeight = element.scrollHeight + element.offsetHeight - element.clientHeight;
+      if (shouldAutoFoldActivity({ terminalOpen, cardOpen: open, fullHeight, availableHeight, spaceReduced, manuallyExpanded })) {
+        setAutoFolded(true);
+      }
+    };
+    // Measure after the transcript's observer has updated the dock inset.
+    const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(measure); });
+    observer.observe(anchor);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [terminalOpen, temporarilyFolded, manuallyExpanded, open]);
   const [section, setSection] = useState<string>();
   const [now, setNow] = useState(Date.now);
   const running = items.filter(item => item.status === "running").length;
@@ -128,12 +168,11 @@ export function ActivityFloat(props: Props) {
     return () => window.clearInterval(timer);
   }, [running, open]);
   const repo = git.result?.kind === "repo" ? git.result.changes : undefined;
-  const hasContent = gitShown || items.length > 0 || attachments.length > 0;
-  useEffect(() => { props.onShownChange(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { props.onShownChange(open); }, [open, props.onShownChange]);
   const toggle = (name: string) => setSection(current => current === name ? undefined : name);
 
   if (!open) return <div ref={root} className="activity-float-anchor">
-    {hasContent && <button type="button" className="activity-float-pill" aria-label={t('activity.expand')}
+    {(hasContent || temporarilyFolded) && <button type="button" className="activity-float-pill" aria-label={t('activity.expand')}
       title={props.cliVersion ? t('activity.expandWithVersion', { version: props.cliVersion }) : t('activity.expand')} onClick={() => props.onChoice(true)}>
       <Activity size={14} aria-hidden="true" />{t('activity.pill')}
       {running > 0 && <b>{running}</b>}
@@ -144,7 +183,7 @@ export function ActivityFloat(props: Props) {
   // Each kind in the task column's order: running ones first, then ended ones, newest first.
   const kinds = (["agent", "shell", "monitor"] as const).map(kind => ({ kind, list: runOrder(items.filter(item => item.kind === kind)) })).filter(group => group.list.length);
   return <div ref={root} className="activity-float-anchor">
-    <aside className="activity-float" aria-label={t('activity.label')}>
+    <aside ref={card} className="activity-float" aria-label={t('activity.label')}>
       <header>
         <span className="activity-float-repo" title={repo?.root}>{repo?.repo ?? props.folderName}</span>
         {props.machine && <span className="activity-float-machine" title={t(props.machine.remote ? 'activity.sshMachine' : 'activity.thisComputer', { name: props.machine.name })}>

@@ -172,7 +172,97 @@ try {
   await section('终端').waitFor();
   await section('监控').waitFor();
   await section('子代理').waitFor();
-  await section('终端').locator('.activity-float-toggle').click();
+
+  const pill = page.locator('.activity-float-pill');
+  const activityButton = page.getByRole('button', { name: '查看会话活动', exact: true });
+  const terminalButton = page.getByTitle('查看终端原屏');
+  const terminal = page.locator('.terminal-panel');
+  const resize = terminal.getByRole('separator');
+  const shellToggle = section('终端').locator('.activity-float-toggle');
+  const openTerminal = async height => {
+    await page.evaluate(height => localStorage.setItem('lectern.terminal.height', String(height)), height);
+    await terminalButton.click();
+    await terminal.waitFor();
+  };
+  const closeTerminal = async () => {
+    await terminalButton.click();
+    await terminal.waitFor({ state: 'detached' });
+  };
+  const activityIs = async open => {
+    await (open ? card : pill).waitFor();
+    await activityButton.and(page.locator(`[aria-expanded="${open}"]${open ? '.selected' : ':not(.selected)'}`)).waitFor();
+    assert.equal(await (open ? pill : card).count(), 0);
+  };
+  const activityLayout = () => card.evaluate(node => new Promise(resolve => {
+    let previous;
+    const measure = () => {
+      const bounds = selector => node.querySelector(selector).getBoundingClientRect();
+      const current = { available: node.parentElement.clientHeight, viewport: node.clientHeight, content: node.scrollHeight,
+        headerBottom: bounds('header').bottom, metaBottom: bounds('.activity-float-meta').bottom,
+        sectionTop: bounds('.activity-float-section').top };
+      if (JSON.stringify(previous) === JSON.stringify(current)) resolve(current);
+      else { previous = current; requestAnimationFrame(measure); }
+    };
+    requestAnimationFrame(measure);
+  }));
+  const checkScroll = ({ content, viewport, headerBottom, metaBottom, sectionTop }) => {
+    assert.ok(content > viewport, 'the full card scrolls');
+    assert.ok(metaBottom <= headerBottom && headerBottom <= sectionTop, 'the header contains its second row above the next section');
+  };
+  await card.locator('.activity-float-meta').waitFor();
+  // Opening a section changes only the content height. A taller dock can fold the same card.
+  await openTerminal(340);
+  await activityIs(true);
+  const compact = await activityLayout();
+  assert.equal(compact.content, compact.viewport, 'the compact activity card fits above the open terminal');
+  await shellToggle.click();
+  const grown = await activityLayout();
+  assert.equal(grown.available, compact.available, 'showing more activity leaves the space above the terminal alone');
+  checkScroll(grown);
+  await activityIs(true);
+  await resize.press('ArrowUp');
+  await activityIs(false);
+  for (let step = 0; step < 10; step++) await resize.press('ArrowDown');
+  await page.waitForFunction(height => document.querySelector('.activity-float-anchor')?.clientHeight > height + 2, grown.content);
+  await activityIs(false);
+  await closeTerminal();
+  await activityIs(true);
+
+  await openTerminal(420);
+  await activityIs(false);
+  await closeTerminal();
+  await activityIs(true);
+  await openTerminal(420);
+  await activityIs(false);
+  await pill.click();
+  await activityIs(true);
+  const overridden = await activityLayout();
+  checkScroll(overridden);
+  await resize.press('ArrowUp');
+  const reduced = await activityLayout();
+  assert.ok(reduced.available < overridden.available, 'resizing the terminal reduces the available height');
+  checkScroll(reduced);
+  await activityIs(true);
+  await closeTerminal();
+  await activityIs(true);
+
+  await openTerminal(420);
+  await activityIs(false);
+  await activityButton.click();
+  await activityIs(true);
+  checkScroll(await activityLayout());
+  await card.getByRole('button', { name: '收起会话活动', exact: true }).click();
+  await activityIs(false);
+  await closeTerminal();
+  await activityIs(false);
+  await openTerminal(140);
+  await activityIs(false);
+  await closeTerminal();
+  await activityIs(false);
+  await pill.click();
+  await activityIs(true);
+  console.log(`PASS: activity fits, scrolls on content growth, folds on terminal open or resize, and respects the pill and toolbar choices (available: ${grown.available}px, content: ${grown.content}px).`);
+
   const buildCard = page.locator('article.activity-card[data-activity-id="toolu_build"]');
   assert.equal(await buildCard.locator('.activity-title small').innerText(), '终端');
   await buildCard.locator('.activity-open-conversation').click();

@@ -305,6 +305,17 @@ function ChatPane({ view, resumes, setResume }: {
     Workspace | { machine: WorkspaceMachine } | null
   >(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalActivityOverrides, setTerminalActivityOverrides] = useState<ReadonlySet<string>>();
+  const manuallyExpandedActivity = terminalActivityOverrides?.has(activityScope) ?? false;
+  useLayoutEffect(() => {
+    if (!terminalOpen) setTerminalActivityOverrides(undefined);
+  }, [terminalOpen]);
+  const chooseActivity = (open: boolean) => {
+    setActivityChoice({ scope: activityScope, open });
+    if (open && terminalOpen && !manuallyExpandedActivity) {
+      setTerminalActivityOverrides(previous => new Set(previous).add(activityScope));
+    }
+  };
   const [bindingOpen, setBindingOpen] = useState(false);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const sidebarOpen = primary && prefs.sidebarOpen;
@@ -1694,7 +1705,7 @@ function ChatPane({ view, resumes, setResume }: {
             {hasHandoff && <button type="button" className="toolbar-button" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
               onClick={() => setHandoffScope(activityScope)}><History size={16} /><span>{t('app.handoff')}</span></button>}
             {sessionId && <button className={`toolbar-button${activityShown ? " selected" : ""}`} title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={activityShown}
-              onClick={() => setActivityChoice({ scope: activityScope, open: !activityShown })}>
+              onClick={() => chooseActivity(!activityShown)}>
               <Activity size={16} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
             {workspace && <button className={`toolbar-button${drawer ? " selected" : ""}`} aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={!!drawer}
               onClick={() => drawer ? closeArtifact() : openArtifact({ path: "." })}><Folder size={16} /><span>{t('app.files')}</span></button>}
@@ -1858,7 +1869,7 @@ function ChatPane({ view, resumes, setResume }: {
           overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
             attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
             machine={{ name: machineName(workspace, info.platform, prefs.connections), remote: workspace.kind === "ssh" }}
-            onChoice={open => setActivityChoice({ scope: activityScope, open })} onShownChange={setActivityShown}
+            terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
             onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
             onOpenTask={openTask} /> : undefined}>
             <div className="welcome">
