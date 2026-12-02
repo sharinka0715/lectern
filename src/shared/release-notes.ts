@@ -36,6 +36,18 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.1',
+    features: [],
+    fixes: [
+      ['对话正在更新时打开任何弹窗，都不再先闪出下面的对话。',
+        'Opening any dialog while a conversation updates no longer flashes the conversation underneath first.'],
+      ['回退窗口被原生问答关闭后，问答结束时不再自己重新弹出。',
+        'The rewind picker no longer reopens by itself after a native question closes it.'],
+      ['打开终端时活动卡片不再被压扁：放不下时暂时收成小胶囊，关闭终端后恢复。',
+        'An open terminal no longer squeezes the activity card: it folds into its pill while there is no room and comes back when the terminal closes.'],
+    ],
+  },
+  {
     version: '0.3.0',
     features: [
       ['设置中可开启桌面宠物，查看所有机器的对话状态和提醒，并使用 Codex 宠物或导入自己的宠物。',
