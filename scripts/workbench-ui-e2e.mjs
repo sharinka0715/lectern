@@ -125,6 +125,14 @@ async function openingAnimations(trigger, selector) {
   await page.locator(`${selector}:modal`).waitFor({ state: "attached" });
   return page.evaluate(() => window.__openingAnimations);
 }
+function assertOpaqueEntry(motion) {
+  assert.deepEqual(motion.map(animation => animation.name), ["dialog-in"]);
+  const frames = motion[0].frames;
+  assert.ok(frames.every(frame => frame.opacity === undefined || Number(frame.opacity) === 1),
+    "The modal stays opaque throughout its opening animation");
+  assert.ok(frames.some(frame => /translate|scale/.test(frame.transform ?? "")) &&
+    new Set(frames.map(frame => frame.transform)).size > 1, "The modal still moves or scales on entry");
+}
 async function waitForStableLayout(locator) {
   await locator.evaluate(el => new Promise((resolve, reject) => {
     const popup = el.closest("dialog, [popover]");
@@ -344,13 +352,8 @@ try {
   await page.getByLabel("筛选项目和对话").fill("");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const openSettings = () => page.getByRole("button", { name: "界面与连接设置" });
+  // Settings and the folder dialog share the same opaque entrance.
   const settingsMotion = await openingAnimations(openSettings(), ".desktop-preferences");
-  assert.equal(settingsMotion.length, 1, "Settings has one opening animation");
-  const settingsFrames = settingsMotion[0].frames;
-  assert.ok(settingsFrames.every(frame => frame.opacity === undefined || Number(frame.opacity) === 1),
-    "Settings stays opaque throughout its opening animation");
-  assert.ok(settingsFrames.some(frame => /translate|scale/.test(frame.transform ?? "")) &&
-    new Set(settingsFrames.map(frame => frame.transform)).size > 1, "Settings still moves or scales on entry");
   await page.emulateMedia({ reducedMotion: null });
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
   // Every tab keeps the same, larger window; long tabs scroll inside the section.
@@ -410,15 +413,20 @@ try {
   assert.equal(await machine.locator(".workspace-row").count(), 0);
   // A folder is added on that machine: the dialog is bound to it.
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const folderMotion = await openingAnimations(
-    machine.getByRole("button", { name: "在 开发主机 添加项目文件夹", exact: true }), ".workspace-modal");
-  assert.deepEqual(folderMotion.map(animation => animation.name), ["dialog-in"], "Other modals keep the shared animation");
-  assert.equal(Number(folderMotion[0].frames[0].opacity), 0, "The shared animation still fades in");
+  const addFolder = machine.getByRole("button", { name: "在 开发主机 添加项目文件夹", exact: true });
+  assertOpaqueEntry(await openingAnimations(addFolder, ".workspace-modal"));
+  assertOpaqueEntry(settingsMotion);
   await page.emulateMedia({ reducedMotion: null });
   const dialog = page.getByRole("dialog", { name: "添加项目文件夹" });
   assert.equal(await dialog.locator(".machine-endpoint").innerText(), "开发主机");
   assert.equal(await dialog.getByLabel("SSH 主机").count(), 0, "host and port come from the machine");
   await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await openingAnimations(addFolder, ".workspace-modal"), [], "The folder dialog honors reduced motion");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.emulateMedia({ reducedMotion: null });
   results.profileReused = true;
   await page.screenshot({ path: path.join(output, "split-dark.png") });
   await app.close();

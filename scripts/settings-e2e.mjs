@@ -60,7 +60,9 @@ try {
       state.snapshot.settings.menus = { model: f.menu(state, 'model'), effort: f.menu(state, 'effort') };
       return state;
     };
-    f.publish = (sessionId = f.selected) => { if (sessionId === f.selected) sender.send('lectern:snapshot', f.ensure(sessionId).snapshot); };
+    f.publish = (sessionId = f.selected, patch = {}) => {
+      if (sessionId === f.selected) sender.send('lectern:snapshot', { ...f.ensure(sessionId).snapshot, ...patch });
+    };
     for (const method of ['watchSession', 'unwatchSession', 'getSessionSetting', 'setSessionSetting']) ipcMain.removeHandler(`lectern:${method}`);
     ipcMain.handle('lectern:watchSession', async (event, workspaceId, sessionId) => {
       f.selected = sessionId;
@@ -111,6 +113,29 @@ try {
   const refresh = kind => page.getByRole('button', { name: `重新读取${kind === 'effort' ? '推理强度' : '模型'}`, exact: true }).click();
   const calls = () => app.evaluate(() => globalThis.__settingsFixture.calls.length);
   await page.waitForFunction(() => document.querySelector('[data-setting-kind="model"]')?.textContent.includes('Workspace model α'));
+  // A native question takes over the composer while the local rewind picker is open.
+  const rewind = page.locator('.rewind-launch');
+  const picker = page.locator('.rewind-picker');
+  const openPicker = page.locator('.rewind-picker:modal');
+  await rewind.click();
+  await openPicker.waitFor({ state: 'attached' });
+  await app.evaluate(() => globalThis.__settingsFixture.publish(undefined, {
+    status: 'waiting', navigationStatus: 'waiting', nativeInputReady: false, settingsInputReady: false, turnControls: undefined,
+    question: {
+      kind: 'question', token: 'rewind-question', interactionId: 'rewind-interruption', activeTab: 0,
+      question: 'Fixture question', tabs: [{ label: 'Fixture', answered: false }], footer: '',
+      options: [{ number: 1, label: 'Fixture option', kind: 'choice', focused: true }],
+    },
+  }));
+  await page.locator('.question-card:not([data-leaving])').waitFor({ state: 'attached' });
+  await picker.waitFor({ state: 'detached' });
+  await app.evaluate(() => globalThis.__settingsFixture.publish());
+  await page.locator('.rewind-launch:enabled').waitFor({ state: 'attached' });
+  assert.equal(await picker.count(), 0, 'A dismissed rewind picker must not reopen when the question clears');
+  await rewind.click();
+  await openPicker.waitFor({ state: 'attached' });
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
   assert.match(await effort.innerText(), /Focused mode/);
   assert.match(await page.locator('.session-telemetry').innerText(), /计划模式.*上下文输入.*29,000 tokens/s);
   assert.doesNotMatch(await page.locator('.session-telemetry').innerText(), /%/);

@@ -630,6 +630,9 @@ function ChatPane({ view, resumes, setResume }: {
     !attachments.text && !completion.popup && !completion.composing ? snapshot.promptSuggestion : undefined;
   function openRewind() { setRewindScope(JSON.stringify([workspaceId, sessionId])); }
   useEffect(() => { setRewindScope(undefined); }, [workspaceId, sessionId, paneId]);
+  const questionOpen = !!question;
+  // A native question dismisses the picker. Its old open request must not survive the question.
+  useEffect(() => { if (questionOpen) setRewindScope(undefined); }, [questionOpen]);
   useEffect(() => {
     if (!workspaceId) return;
     // A new chat's text is kept per folder (sessionId "") like any conversation's.
