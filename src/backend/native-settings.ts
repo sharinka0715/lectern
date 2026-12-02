@@ -278,7 +278,18 @@ export class NativeSettings {
   }
   /** Cache acknowledgement is bound to the same kind and exact selected value. */
   private async waitApplied(tx: Transaction, requested: MenuOption): Promise<{ confirmed: boolean; feedback?: string }> {
-    let idleFrames = 0, lastReceipt: string | undefined, previousConfirmation = '', movedFocus = false, confirmed = false;
+    let idleFrames = 0, lastReceipt: string | undefined, previousConfirmation = '', movedFocus = false, confirmed = false, refusals = 0;
+    // A key the guard refused before sending (the screen moved on meanwhile: a background task's row
+    // repainting, say) is pressed again once the same dialog holds still for two reads; at most 3 times.
+    // A changed transcript or a key that may have been sent stands.
+    const press = async (key: 'Up' | 'Down' | 'Enter', fresh: { targetLabel: string }) => {
+      try { await tx.driver.key(key, tx.paneId, true); return true; }
+      catch (error) {
+        if (!keysNotSent(error) || error instanceof TranscriptChangedNoKeys || ++refusals > 3) throw error;
+        diagnostic.event('settings.cache_confirmation.refused', { paneId: tx.paneId, targetLabel: fresh.targetLabel, key, refusals, captureId: tx.captureId });
+        return false;
+      }
+    };
     for (let attempt = 0; attempt < 60; attempt++) {
       const frame = await this.observe(tx, 'apply-confirm');
       if (isIdleEmptyComposer(frame.viewport)) {
@@ -303,12 +314,12 @@ export class NativeSettings {
               movedFocus = true;
               const key = fresh.confirmOrdinal < fresh.cancelOrdinal ? 'Up' : 'Down';
               diagnostic.event('settings.cache_confirmation.focus', { paneId: tx.paneId, targetLabel: fresh.targetLabel, optionLabel: requested.label, targetEvidence, footerObserved: fresh.footerObserved, key, captureId: tx.captureId });
-              await tx.driver.key(key, tx.paneId, true);
+              if (!await press(key, fresh)) movedFocus = false;
             } else {
               // Set before dispatch: an uncertain command receipt must not be retried.
               confirmed = true;
               diagnostic.event('settings.cache_confirmation.accept', { paneId: tx.paneId, targetLabel: fresh.targetLabel, optionLabel: requested.label, targetEvidence, footerObserved: fresh.footerObserved, key: 'Enter', consequence: 'next_response_rereads_history', scope: 'session', captureId: tx.captureId });
-              await tx.driver.key('Enter', tx.paneId, true);
+              if (!await press('Enter', fresh)) confirmed = false;
             }
             previousConfirmation = '';
           } else previousConfirmation = state;

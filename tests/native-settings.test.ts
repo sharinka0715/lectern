@@ -256,6 +256,8 @@ class NativeMenuFixture implements SettingDriver {
   sessionOnly = true;
   ignoreApply = false;
   cacheConfirmation = false;
+  /** How many keys on the cache confirmation the guard refuses before sending (the screen moved on). */
+  refuseConfirmationKeys = 0;
   pendingModel?: number;
   confirmationLabel?: string;
   confirmationFocus: 'confirm' | 'cancel' = 'confirm';
@@ -302,6 +304,10 @@ class NativeMenuFixture implements SettingDriver {
   }
   async key(key: Parameters<SettingDriver['key']>[0], expectedPane: string) {
     assert.equal(expectedPane, this.paneId);
+    if (this.pendingModel !== undefined && this.refuseConfirmationKeys > 0) {
+      this.refuseConfirmationKeys--; this.actions.push(`refused ${key}`);
+      throw new NavigationKeyNotSent();
+    }
     this.actions.push(key);
     if (this.pendingModel !== undefined) {
       if (key === 'Enter') {
@@ -598,6 +604,29 @@ test('only the requested model cache-cost confirmation receives one Enter, follo
     assert.deepEqual(afterSave, [...(initialFocus === 'cancel' ? ['Up'] : []), 'Enter']);
     assert.equal(fixture.pendingModel, undefined);
   }
+});
+
+test('a cache confirmation key the guard refused before sending is pressed again once the dialog holds still, at most 3 times', async () => {
+  for (const [refused, initialFocus] of [[1, 'confirm'], [3, 'confirm'], [2, 'cancel']] as const) {
+    const fixture = new NativeMenuFixture(), menus = new NativeSettings();
+    fixture.modelLabels = fixture.modelLabels.slice(0, 3);
+    fixture.cacheConfirmation = true; fixture.confirmationFocus = initialFocus; fixture.refuseConfirmationKeys = refused;
+    const read = await menus.get(fixture, context, 'model');
+    const verified = await menus.set(fixture, context, read.token, read.options[0].id);
+    assert.equal(verified.options.find(option => option.current)?.label, fixture.modelLabels[0]);
+    const afterSave = fixture.actions.slice(fixture.actions.indexOf('s') + 1);
+    const first = initialFocus === 'cancel' ? 'Up' : 'Enter';
+    assert.deepEqual(afterSave.filter(action => action.startsWith('refused')), Array(refused).fill(`refused ${first}`));
+    assert.deepEqual(afterSave.filter(action => !action.startsWith('refused')), [...(initialFocus === 'cancel' ? ['Up'] : []), 'Enter'], 'each key sent once');
+  }
+  // Refused a fourth time: the switch reports it, nothing was sent.
+  const fixture = new NativeMenuFixture(), menus = new NativeSettings();
+  fixture.modelLabels = fixture.modelLabels.slice(0, 3);
+  fixture.cacheConfirmation = true; fixture.refuseConfirmationKeys = 4;
+  const read = await menus.get(fixture, context, 'model');
+  await assert.rejects(menus.set(fixture, context, read.token, read.options[0].id), /未发送按键/);
+  assert.equal(fixture.actions.filter(action => action === 'Enter').length, 0);
+  assert.notEqual(fixture.pendingModel, undefined, 'the dialog is still up');
 });
 
 function legacySshConfirmationFixture() {

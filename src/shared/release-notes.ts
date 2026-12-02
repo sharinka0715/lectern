@@ -49,6 +49,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Lines ending in a semicolon keep it in messages of several lines, and messages with tabs are no longer collapsed.'],
       ['回复中排队的长消息含空行时，排队列表也能完整显示。',
         'A long queued message with blank lines now shows in full in the queue during a reply.'],
+      ['后台任务运行时切换模型，遇到原生的缓存确认框不再因为画面跳动而报错。',
+        'Switching models while background work runs no longer fails at the native cache confirmation when the screen moves.'],
       ['多行命令运行时也能显示已输出的行数。',
         'Multi-line commands now show how many lines they have output while running.'],
       ['对话正在更新时打开任何弹窗，都不再先闪出下面的对话。',
