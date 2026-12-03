@@ -164,9 +164,18 @@ test('a native notice coming or going on top of the input box does not refuse a 
   for (const [read, later] of [[quiet, noisy], [noisy, quiet], [quiet, update], [noisy, tick(quiet)]]) {
     for (const guard of [wholeFrame(read), turnKey(read)]) assert.equal(onTarget(guard.filter, later), guard.expected);
   }
+  // In a 100-column pane the focus tip leaves two columns of indent (2.1.334, a background chat).
+  const narrow = (slot: string) => screen([...history, slot, '─'.repeat(100), '❯ /effort low', '─'.repeat(100), '  ⏵⏵ auto mode on (shift+tab to cycle)', ...tasks(1)]);
+  const focusTip = narrow(`  \x1b[38;5;246m${"tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking"}\x1b[39m`);
+  for (const [read, later] of [[narrow(''), focusTip], [focusTip, tick(narrow(''))]]) assert.equal(onTarget(wholeFrame(read).filter, later), wholeFrame(read).expected);
+  // 2.1.334 swaps its effort label there for the tip after a paste: one refusal, then the key is
+  // pressed on the frame read after it (sendGuarded).
+  const label = narrow(' '.repeat(84) + '● high · /effort');
+  assert.notEqual(onTarget(wholeFrame(label).filter, focusTip), wholeFrame(label).expected);
+  assert.equal(onTarget(wholeFrame(focusTip).filter, tick(focusTip)), wholeFrame(focusTip).expected);
   // Anything else on that row, or another change, is still a different frame.
   const enter = wholeFrame(quiet);
-  for (const changed of [frames(notice('Press Enter to continue')), frames('  tmux detected · but not right-aligned'), typeInto(noisy, 'x')])
+  for (const changed of [frames(notice('Press Enter to continue')), frames(notice('A notice Lectern does not know')), typeInto(noisy, 'x')])
     assert.notEqual(onTarget(enter.filter, changed), enter.expected);
 });
 

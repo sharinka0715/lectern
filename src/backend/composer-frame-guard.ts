@@ -130,14 +130,16 @@ const goalRowAwk = `{ s = $0; gsub(/\\033\\[[0-9;:]*m/, "", s); gsub(/\\302\\240
 // Claude Code's transient notices right-aligned on top of the input box (screen.ts, withoutEditorNotices):
 // the tmux advisories and the update notice. One comes or goes between the read and the key (a paste
 // brings up "tmux detected · scroll with PgUp/PgDn · …" for a few seconds, and a typed /effort's Enter
-// was refused until it gave up). The row directly above a rule, blank or one of these texts after a
-// wide indent, is compared as empty here and on the target (one row held back to see the next, as
-// for the goal row); anything else there still counts.
+// was refused until it gave up). The row directly above a rule, blank or one of these texts (right-
+// aligned: in a 100-column pane the focus tip leaves two columns of indent, and a narrow pane cuts its
+// end), is compared as empty here and on the target (one row held back to see the next, as for the
+// goal row); anything else there still counts. 2.1.334 swaps the effort label there for the focus tip
+// after a paste: that frame differs once, and the key is pressed again on the frame read after it.
 const noticeTexts = '(tmux focus-events off · |tmux detected · |✔ Update installed · Restart to apply)';
-const noticeSlot = new RegExp(`^(?: *| {8,}${noticeTexts}.*)$`, 'u');
+const noticeSlot = new RegExp(`^ *(?:${noticeTexts}.*)?$`, 'u');
 const noticeAwk = `{ s = $0; gsub(/\\033\\[[0-9;:]*m/, "", s); gsub(/\\302\\240/, " ", s) }
   NR > 1 { if (held && s ~ /^ *─/) print ""; else print prev }
-  { prev = $0; held = (s ~ /^ *$/ || s ~ /^${' '.repeat(7)} +${noticeTexts}/) }
+  { prev = $0; held = (s ~ /^ *$/ || s ~ /^ *${noticeTexts}/) }
   END { if (NR) print prev }`;
 function noticeRowsBlanked(rows: string[]): string[] {
   let out: string[] | undefined;
