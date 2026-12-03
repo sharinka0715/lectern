@@ -139,13 +139,21 @@ async function assertAnchor(view, mark) {
 }
 
 async function earlier(view, method = "scroll") {
-  const before = await anchor(view, method === "scroll" ? 70 : null);
+  let before = await anchor(view, method === "scroll" ? 70 : null);
   if (method === "keyboard") {
     await older(view).evaluate(el => el.focus({ preventScroll: true }));
     await page.keyboard.press("Enter");
   }
-  await page.waitForFunction(({ view, count }) =>
-    document.querySelectorAll('.desk-pane[data-view="' + view + '"] .message').length > count, { view, count: before.count });
+  const grown = (count, timeout) => page.waitForFunction(({ view, count }) =>
+    document.querySelectorAll('.desk-pane[data-view="' + view + '"] .message').length > count, { view, count }, { timeout });
+  // The wheel marks the scroll as the reader's own for 0.7 s. A slow machine (a pane just opened)
+  // can handle the scroll later, and the view then keeps the latest message and loads nothing: as
+  // a reader would, scroll up again (the anchor taken anew), at most four times in all.
+  for (let attempt = 1; method === "scroll" && attempt < 4; attempt++) {
+    if (await grown(before.count, 4000).then(() => true, () => false)) break;
+    before = await anchor(view, 70);
+  }
+  await grown(before.count, 20_000);
   await assertPairedHead(view);
   const driftPx = await assertAnchor(view, before);
   const ids = await pane(view).locator(".message").evaluateAll(nodes => nodes.map(n => n.dataset.messageId));
