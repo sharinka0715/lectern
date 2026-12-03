@@ -153,6 +153,23 @@ test('turn keys and whole-frame keys pass when only the timers of 0, 1, 5 or 12 
   assert.deepEqual(results, wanted);
 });
 
+test('a native notice coming or going on top of the input box does not refuse a key; other text there does', posix, () => {
+  const history = ['❯ Start background work', '', '● Started in the background.', ''];
+  // Right-aligned and dimmed by Claude Code (2.1.321 after a paste: "tmux detected · …").
+  const notice = (text: string) => ' '.repeat(120 - text.length) + `\x1b[38;5;246m${text}\x1b[39m`;
+  const scroll = notice("tmux detected · scroll with PgUp/PgDn · or add 'set -g mouse on' to ~/.tmux.conf for wheel scroll");
+  const frames = (slot: string) => screen([...history, slot, ...box('/effort low', '  ⏵⏵ auto mode on (shift+tab to cycle)'), ...tasks(1)]);
+  const quiet = frames(' '.repeat(120)), noisy = frames(scroll);
+  const update = frames(notice('✔ Update installed · Restart to apply'));
+  for (const [read, later] of [[quiet, noisy], [noisy, quiet], [quiet, update], [noisy, tick(quiet)]]) {
+    for (const guard of [wholeFrame(read), turnKey(read)]) assert.equal(onTarget(guard.filter, later), guard.expected);
+  }
+  // Anything else on that row, or another change, is still a different frame.
+  const enter = wholeFrame(quiet);
+  for (const changed of [frames(notice('Press Enter to continue')), frames('  tmux detected · but not right-aligned'), typeInto(noisy, 'x')])
+    assert.notEqual(onTarget(enter.filter, changed), enter.expected);
+});
+
 test('a typed /model or /effort is guarded with its tmux advisory slot and without the subagent timers', posix, () => {
   const read = v330('6-effort-inline-done.txt');
   assert.match(read, /tmux focus-events off/);

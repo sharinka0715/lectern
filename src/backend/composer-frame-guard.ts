@@ -127,6 +127,25 @@ const goalRowAwk = `{ s = $0; gsub(/\\033\\[[0-9;:]*m/, "", s); gsub(/\\302\\240
   NR > 1 { if (held && s ~ /^ *─/) print ""; else print prev }
   { prev = $0; held = (s ~ /${goalRow.source}/) }
   END { if (NR) print prev }`;
+// Claude Code's transient notices right-aligned on top of the input box (screen.ts, withoutEditorNotices):
+// the tmux advisories and the update notice. One comes or goes between the read and the key (a paste
+// brings up "tmux detected · scroll with PgUp/PgDn · …" for a few seconds, and a typed /effort's Enter
+// was refused until it gave up). The row directly above a rule, blank or one of these texts after a
+// wide indent, is compared as empty here and on the target (one row held back to see the next, as
+// for the goal row); anything else there still counts.
+const noticeTexts = '(tmux focus-events off · |tmux detected · |✔ Update installed · Restart to apply)';
+const noticeSlot = new RegExp(`^(?: *| {8,}${noticeTexts}.*)$`, 'u');
+const noticeAwk = `{ s = $0; gsub(/\\033\\[[0-9;:]*m/, "", s); gsub(/\\302\\240/, " ", s) }
+  NR > 1 { if (held && s ~ /^ *─/) print ""; else print prev }
+  { prev = $0; held = (s ~ /^ *$/ || s ~ /^${' '.repeat(7)} +${noticeTexts}/) }
+  END { if (NR) print prev }`;
+function noticeRowsBlanked(rows: string[]): string[] {
+  let out: string[] | undefined;
+  for (let i = 0; i + 1 < rows.length; i++) {
+    if (rows[i] && noticeSlot.test(goalPlain(rows[i])) && /^ *─/u.test(goalPlain(rows[i + 1]))) (out ??= [...rows])[i] = '';
+  }
+  return out ?? rows;
+}
 /** `rows` of a capture split at '\n' (its trailing newline leaves a last empty element). */
 function goalRowsBlanked(rows: string[]): string[] {
   let out: string[] | undefined;
@@ -156,7 +175,7 @@ export function guardWindow(viewport: string, frame: { viewport: string; tailLin
   const goal = goalRowsBlanked(kept);
   return {
     filter: (frame.tailLines ? ` | tail -n ${frame.tailLines}` : '') + frame.filter + (tasks?.filter ?? '') + border.filter
-      + (goal !== kept ? ` | LC_ALL=C awk ${quoteShell(goalRowAwk)}` : ''),
-    expected: goal.join('\n'),
+      + (goal !== kept ? ` | LC_ALL=C awk ${quoteShell(goalRowAwk)}` : '') + ` | LC_ALL=C awk ${quoteShell(noticeAwk)}`,
+    expected: noticeRowsBlanked(goal).join('\n'),
   };
 }

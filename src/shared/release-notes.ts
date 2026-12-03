@@ -51,6 +51,8 @@ export const releaseNotes: ReleaseNote[] = [
         'A long queued message with blank lines now shows in full in the queue during a reply.'],
       ['后台任务运行时切换模型，遇到原生的缓存确认框不再因为画面跳动而报错。',
         'Switching models while background work runs no longer fails at the native cache confirmation when the screen moves.'],
+      ['原生输入框上方临时冒出的 tmux 提示不再让切换模型、推理强度等按键被拒。',
+        'A tmux tip appearing above the native input box no longer gets the keys of a model or effort switch refused.'],
       ['多行命令运行时也能显示已输出的行数。',
         'Multi-line commands now show how many lines they have output while running.'],
       ['对话正在更新时打开任何弹窗，都不再先闪出下面的对话。',

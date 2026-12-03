@@ -80,11 +80,13 @@ test('a partially repainted goal timer is blanked on either side of the key guar
 
 test('without a goal the guard is unchanged; two reads a tick apart are one stable frame', () => {
   const plain = ['● done', '', '─'.repeat(40), '❯ ', '─'.repeat(40), '  ⏵⏵ auto mode on (shift+tab to cycle)', ''].join('\n');
-  assert.deepEqual(wholeFrame(plain), { filter: '', expected: plain });
+  // Only the notice slot above the box is normalized (composer-frame-guard.ts): no goal row is held back.
+  assert.equal(wholeFrame(plain).expected, plain);
+  assert.doesNotMatch(wholeFrame(plain).filter, /goal/);
   const read = capture('2.1.331', 'deferred');
   assert.equal(goalRowText(animatedLabelText(read)), goalRowText(animatedLabelText(tick(read))));
   assert.equal(hash(onTarget(wholeFrame(read).filter, read)), hash(wholeFrame(read).expected));
   // A quoted indicator in a reply (not right above a rule) is compared as it is.
   const quoted = plain.replace('● done', '● The footer shows ◎ /goal active (3s)');
-  assert.equal(wholeFrame(quoted).filter, '');
+  assert.doesNotMatch(wholeFrame(quoted).filter, /goal/);
 });
