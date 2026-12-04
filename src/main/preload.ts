@@ -96,6 +96,11 @@ const api: DesktopAPI = {
   completeComposer: (id, view, request, query) => ipcRenderer.invoke('lectern:completeComposer', id, view, request, query),
   cancelComposerCompletion: (view, request) => ipcRenderer.invoke('lectern:cancelComposerCompletion', view, request),
   prefetchFileIndex: id => ipcRenderer.invoke('lectern:prefetchFileIndex', id),
+  onModelCatalogUpdated: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('lectern:model-catalog', listener);
+    return () => { ipcRenderer.removeListener('lectern:model-catalog', listener); };
+  },
   onFileIndexUpdated: callback => {
     const listener = (_: Electron.IpcRendererEvent, workspaceId: string) => callback(workspaceId);
     ipcRenderer.on('lectern:file-index', listener);

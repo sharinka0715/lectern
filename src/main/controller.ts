@@ -106,6 +106,9 @@ interface TurnMemory {
 const SUMMARY_TAKE_BACK_MS = 10 * 60_000;
 /** How long after a stop a prompt showing up in Claude Code's box counts as put back by it. */
 const STOP_TAKE_BACK_MS = 15_000;
+/** A status line showing a new model or effort reads the machine's lists again, unless a switch
+ * from Lectern asked for that this recently (the same switch, seen on the status line). */
+const SWITCH_REFRESH_QUIET_MS = 5_000;
 
 /** Where Claude Code works now, when that is not where the conversation started (the folder). */
 export function workingDirectory(current: string | undefined, folder: readonly string[] | undefined): SessionSnapshot['workingDirectory'] {
@@ -227,6 +230,12 @@ export class Controller extends EventEmitter {
   }
   /** Dynamic workflows decide Ultracode's availability: read the lists again. */
   refreshModelCatalogs() { this.catalogs.refreshAll(); }
+  /** Calls `listener` whenever a machine's model list is read (again): a new chat's pickers ask anew. */
+  onModelCatalogUpdated(listener: () => void): () => void {
+    const updated = () => listener();
+    this.catalogs.on('updated', updated);
+    return () => { this.catalogs.off('updated', updated); };
+  }
   get currentSnapshot() { return this.watch?.snapshot; }
   setSshDisconnected(disconnected: boolean) {
     const watch = this.watch;
@@ -325,7 +334,8 @@ export class Controller extends EventEmitter {
     if (options.model !== undefined || options.effort !== undefined) {
       if (options.model !== undefined && !isModelValue(options.model)) throw new Error(t('controller.invalidModel'));
       if (options.effort !== undefined && !isEffortLevel(options.effort)) throw new Error(t('controller.invalidEffort'));
-      const catalog = this.catalogs.get(workspace, file)?.catalog;
+      // A list being read again after a switch: the choices are checked against the new defaults.
+      const catalog = await this.catalogs.settled(workspace, file);
       if (!catalog) throw new Error(t('controller.catalogPending'));
       // "default" is what a new session starts with anyway: no --model.
       const model = options.model === 'default' && !catalog.models.some(row => row.value === 'default') ? undefined : options.model;
@@ -882,6 +892,9 @@ export class Controller extends EventEmitter {
           const previous = this.statusLines.get(handle);
           if (previous && previous.modelId !== statusLine.modelId) this.settingsCache.invalidateSelection(handle, 'model');
           else if (previous && previous.effort !== statusLine.effort) this.settingsCache.invalidateSelection(handle, 'effort');
+          // Switched in the terminal too (a switch from Lectern has asked already): new defaults.
+          if (previous && (previous.modelId !== statusLine.modelId || previous.effort !== statusLine.effort))
+            this.catalogs.refreshMachine(watch.workspace, SWITCH_REFRESH_QUIET_MS);
           this.statusLines.set(handle, statusLine);
         } else statusLine = this.statusLines.get(handle);
       }
@@ -1670,6 +1683,9 @@ export class Controller extends EventEmitter {
         const result = await this.backend.setSessionSetting(watch.workspace, sessionId, bound.token, chosen.id,
           { panePid: handle.panePid, instanceId: handle.instanceId }, mode);
         if (result.kind !== menu.kind || !this.settingsCache.rememberApplied(handle, result)) throw new Error(t('controller.processChangedConfirm'));
+        // Claude Code saves a one-step model switch and every effort switch as the default of new
+        // sessions: the machine's lists say what a new chat starts with.
+        this.catalogs.refreshMachine(watch.workspace);
         // Reproject the verified acknowledgement so even a caller reusing the
         // returned menu gets the current GUI handles, never the native ticket.
         return this.settingsCache.state(handle, catalog, this.watch === watch ? watch.snapshot.statusLine : undefined)!.menus[menu.kind]!;

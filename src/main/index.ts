@@ -439,6 +439,8 @@ async function boot() {
   controller.warmModelCatalogs();
   // An open `@` list asks again when a background scan of its folder lands.
   controller.backend.completions.onFilesUpdated(workspaceId => window?.webContents.send('lectern:file-index', workspaceId));
+  // A new chat's model and effort pickers ask again when a machine's list is read anew (a switch saved new defaults).
+  controller.onModelCatalogUpdated(() => window?.webContents.send('lectern:model-catalog'));
   artifactAccess = new ArtifactAccess(id => controller.store.get(id), controller.backend.artifacts, {
     // Files outside the folder open like its own, without an extra prompt; credentials,
     // Claude configuration and system paths stay refused by the backend.

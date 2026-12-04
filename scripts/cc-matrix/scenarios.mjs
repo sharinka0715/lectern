@@ -70,6 +70,7 @@ export const FEATURES = [
   { id: 'rewind-compact', title: 'Rewind to a prompt before /compact in the same Claude Code process' },
   { id: 'rewind-shell-paste', title: 'Rewind past a bash-mode command and a collapsed long paste typed in the terminal; neither shows its record tags in the chat' },
   { id: 'session-settings', title: 'Switch model and effort in a running session' },
+  { id: 'new-chat-defaults', title: "A new chat's pickers show the defaults a switch in a conversation saved (Claude Code saves a one-step model switch and the effort for new sessions)" },
   { id: 'statusline', title: 'Status line: model, context usage, billing route' },
   { id: 'background', title: 'Background shell and subagent ("running in background")' },
   { id: 'background-notice-order', title: 'Background shell completion appears between the original reply and the reply it triggers' },
@@ -1273,7 +1274,7 @@ export const SCENARIOS = [
   },
   {
     id: 'session',
-    features: ['statusline', 'session-settings', 'rename', 'rewind-renamed'],
+    features: ['statusline', 'session-settings', 'rename', 'rewind-renamed', 'new-chat-defaults'],
     timeoutMs: 240_000,
     async run(ctx) {
       const { ui, page, api, sandbox, folders, check } = ctx;
@@ -1306,6 +1307,29 @@ export const SCENARIOS = [
         const request = api.requests.find(r => r.script === 'after-settings');
         ctx.note('after-settings-request', { model: request.model, effort: request.effort });
         assert.match(request.model, /sonnet/i);
+      });
+      await check('new-chat-defaults', async () => {
+        // The switches just made (Sonnet in one step, then effort) are saved by Claude Code as the
+        // defaults of new sessions; a new chat's pickers, read before them, show the new defaults now.
+        const id = await ui.activeSessionId();
+        const current = async kind => (await page.locator(settingTrigger(kind)).textContent()).trim().toLowerCase();
+        const level = text => /\b(xhigh|max|high|medium|low)\b/i.exec(text)?.[1].toLowerCase();
+        const [model, effort] = [await current('model'), level(await current('effort'))];
+        assert.ok(effort, 'the session shows its effort');
+        const userSettings = JSON.parse(await readFile(path.join(sandbox.config, 'settings.json'), 'utf8').catch(() => '{}'));
+        ctx.note('saved-defaults', { model: userSettings.model ?? null, effortLevel: userSettings.effortLevel ?? null,
+          modelSettings: Object.fromEntries(Object.entries(userSettings.modelSettings ?? {}).map(([key, value]) => [key, Object.keys(value ?? {})])) });
+        await ui.openDraft(folders.main.name);
+        const draft = kind => `.draft-settings [data-setting-kind="${kind}"]`;
+        const shown = () => page.evaluate(([m, e]) => [document.querySelector(m)?.textContent ?? '', document.querySelector(e)?.textContent ?? ''], [draft('model'), draft('effort')]);
+        const seen = await poll(shown, ([m, e]) => /sonnet/i.test(m) && level(e) === effort, 30_000, 500);
+        ctx.note('new-chat-defaults', { session: { model, effort }, draft: seen });
+        assert.match(seen[0], /sonnet/i, 'the default model the switch saved');
+        assert.equal(level(seen[1]), effort, `the default effort the switch saved: ${JSON.stringify(seen)}`);
+        // Back to the conversation for the checks below.
+        await page.locator(sel.row(id)).click();
+        await page.waitForFunction(([selector, id]) => document.querySelector(selector)?.dataset.sessionId === id, [sel.activeRow, id], { timeout: 30_000 });
+        await ui.ready();
       });
       const rename = async (id, name) => {
         await page.locator(sel.row(id)).hover();

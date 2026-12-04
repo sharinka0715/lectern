@@ -16,6 +16,8 @@ export interface CatalogEntry {
   loading?: Promise<ModelCatalog>;
   /** Bumped when launch preferences change, so a read started before is redone. */
   generation: number;
+  /** Asked to read again while a read ran: one more read follows it. */
+  again?: boolean;
   rowIds: string[];
   effortIds: Record<EffortLevel, string>;
 }
@@ -29,9 +31,13 @@ export function catalogKey(workspace: Workspace, file: string | null = null): st
 
 /** Model and effort lists read once per machine and configuration through the
  * SDK probe (no tmux pane), on startup or the first successful connection, and
- * kept until the app quits. A failed read is retried only when asked again. */
+ * kept until the app quits, except that a model or effort switched in a
+ * conversation reads the machine's lists again (Claude Code saves the switch as
+ * the default of new sessions). A failed read is retried only when asked again. */
 export class ModelCatalogs extends EventEmitter {
   private readonly entries = new Map<string, CatalogEntry>();
+  /** When each machine's lists were last asked to be read again (refreshMachine). */
+  private readonly refreshedAt = new Map<string, number>();
   private closed = false;
 
   constructor(private readonly backend: Pick<Backend, 'probeModelCatalog'>) { super(); }
@@ -67,13 +73,51 @@ export class ModelCatalogs extends EventEmitter {
     const entry = this.entry(workspace, file);
     if (entry.catalog) return Promise.resolve(entry.catalog);
     if (entry.loading) return entry.loading;
+    return this.start(workspace, entry, file);
+  }
+
+  private start(workspace: Workspace, entry: CatalogEntry, file: string | null): Promise<ModelCatalog> {
     const loading = this.probe(workspace, entry, file).finally(() => {
       entry.loading = undefined;
-      if (!this.closed) this.emit('change', entry);
+      if (this.closed) return;
+      this.emit('change', entry);
+      if (entry.again) {
+        entry.again = false;
+        void this.start(workspace, entry, file).catch(() => {});
+      }
     });
     entry.loading = loading;
     this.emit('change', entry);
     return loading;
+  }
+
+  /** Read the list again in the background; the cached one stays until the new one is in (a
+   * failed read keeps it). Asked while a read runs, one more read follows that one. */
+  refresh(workspace: Workspace, file: string | null = null): void {
+    if (this.closed) return;
+    const entry = this.entry(workspace, file);
+    if (entry.loading) { entry.again = true; return; }
+    void this.start(workspace, entry, file).catch(() => {});
+  }
+
+  /** Every list of the machine that was asked for, whatever its configuration file: a switch is
+   * saved in the user's own settings, under every one. `unlessWithinMs`: not when the machine's
+   * lists were asked to be read again that recently (one switch seen twice). */
+  refreshMachine(workspace: Workspace, unlessWithinMs = 0): void {
+    const machine = catalogKey(workspace).slice(0, -'null]'.length), now = Date.now();
+    if (unlessWithinMs && now - (this.refreshedAt.get(machine) ?? -Infinity) < unlessWithinMs) return;
+    this.refreshedAt.set(machine, now);
+    for (const [key, entry] of this.entries) {
+      if (!key.startsWith(machine) || !entry.catalog && !entry.loading) continue;
+      this.refresh(workspace, JSON.parse(key).at(-1) as string | null);
+    }
+  }
+
+  /** The list once the reads in flight (and those queued after them) are done. */
+  async settled(workspace: Workspace, file: string | null = null): Promise<ModelCatalog | undefined> {
+    const entry = this.get(workspace, file);
+    while (entry?.loading && !this.closed) await entry.loading.catch(() => {});
+    return entry?.catalog;
   }
 
   /** One probe; if launch preferences changed while it ran (a list read with
@@ -87,6 +131,8 @@ export class ModelCatalogs extends EventEmitter {
       entry.error = undefined;
       // Rows keep their IDs if the same list is read again (a configuration change).
       entry.rowIds = catalog.models.map((_, index) => entry.rowIds[index] ?? randomUUID());
+      // For the new-chat pickers, which hold the list they were given.
+      this.emit('updated', entry);
       return catalog;
     }, error => {
       if (!this.closed && entry.generation !== generation) return entry.catalog ?? this.probe(workspace, entry, file);
@@ -104,6 +150,7 @@ export class ModelCatalogs extends EventEmitter {
     entry.catalog = catalog;
     entry.rowIds = catalog.models.map((_, index) => entry.rowIds[index] ?? randomUUID());
     this.emit('change', entry);
+    this.emit('updated', entry);
   }
 
   /** Read in the background unless a list is cached, loading, or failed before. */

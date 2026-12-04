@@ -156,7 +156,7 @@ test('cached options project only the watched business snapshot or verified appl
   assert.ok((await h.read('model', 'second')).options.every(option => !option.current));
   await assert.rejects(h.apply(h.latest().settings!.menus.model!, 0, 'chat'), /选择/);
   await assert.rejects(h.apply(model, 0, 'second'), /重新读取/);
-  assert.deepEqual(h.probes, [workspace.id]);
+  assert.deepEqual(h.probes, [workspace.id, workspace.id], 'the verified switch reads the list again once; the status line showing it soon after does not');
   assert.deepEqual(h.writes, ['set:chat']);
 });
 
@@ -427,6 +427,64 @@ test('a new chat asking while a retry of a failed list is in flight waits for it
     assert.equal((await retry).status, 'ready');
     assert.equal(h.probes.length, 2);
   } finally { pending.resolve(); }
+});
+
+test('a switch in a conversation reads the machine\'s lists again: new chats get the defaults it saved', async t => {
+  const h = await harness(t);
+  // After the switch Claude Code's own settings name the business model, which offers low only.
+  let switched = false;
+  const pending = deferred<void>();
+  const saved = (): ModelCatalog => ({ ...catalog(), observedAt: '2020-01-01T00:01:00Z', defaults: { model: 'business-code', settingModel: 'business-model', effort: 'low' },
+    models: catalog().models.map(row => row.value === 'business-model' ? { ...row, efforts: ['low'] } : row) });
+  h.hooks.probe = async () => { if (!switched) return catalog(); await pending.promise; return saved(); };
+  let updates = 0;
+  const off = h.controller.onModelCatalogUpdated(() => updates++);
+  t.after(off);
+  try {
+    await h.watch();
+    const model = await h.read('model');
+    assert.deepEqual([h.probes.length, updates], [1, 1]);
+    switched = true;
+    await h.apply(model, 1);
+    await tick();
+    assert.equal(h.probes.length, 2, 'read again once the switch is verified');
+    const meanwhile = await h.controller.modelCatalog(workspace.id);
+    assert.equal(meanwhile.status === 'ready' && meanwhile.catalog.defaults.model, 'query-code', 'the old list until the new one is in');
+    // A new chat sent meanwhile is checked against the new defaults: high is not offered any more.
+    const refused = assert.rejects(h.controller.createSession(workspace.id, { effort: 'high' }), /不支持这个推理强度/);
+    const started = h.controller.createSession(workspace.id, { effort: 'low' });
+    // Switched again while the read runs: one more read after it.
+    await h.apply(await h.read('model'), 1);
+    await tick();
+    assert.equal(h.probes.length, 2);
+    pending.resolve();
+    await refused;
+    await started;
+    for (let i = 0; i < 10 && h.probes.length < 3; i++) await tick();
+    assert.equal(h.probes.length, 3);
+    const next = await h.controller.modelCatalog(workspace.id);
+    assert.deepEqual(next.status === 'ready' && next.catalog.defaults, saved().defaults);
+    assert.equal(updates, 3, 'an open new chat asks again after each read');
+    assert.deepEqual(h.launches, [{ effort: 'low' }]);
+  } finally { pending.resolve(); }
+});
+
+test('a model or effort the status line shows changed (switched in the terminal) reads the lists again', async t => {
+  const h = await harness(t);
+  const line = { sessionId: 'chat', modelId: 'query-code', modelName: 'Query model', effort: 'low' };
+  h.states.set('chat', { ...idle('chat'), statusLineManaged: true, statusLine: line });
+  await h.watch();
+  await h.read('model');
+  assert.equal(h.probes.length, 1);
+  await h.poll();
+  assert.equal(h.probes.length, 1, 'the same status line');
+  h.states.set('chat', { ...idle('chat'), statusLineManaged: true, statusLine: { ...line, effort: 'high' } });
+  await h.poll(); await tick();
+  assert.equal(h.probes.length, 2, 'effort switched with /effort in the terminal');
+  h.states.set('chat', { ...idle('chat'), statusLineManaged: true, statusLine: { ...line, effort: 'low' } });
+  await h.poll(); await tick();
+  assert.equal(h.probes.length, 2, 'not again within a few seconds');
+  assert.deepEqual(h.writes, []);
 });
 
 // Claude Code reports busy after its reply while background subagents run; its screen

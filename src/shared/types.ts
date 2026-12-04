@@ -659,6 +659,8 @@ export interface DesktopAPI {
   prefetchFileIndex(workspaceId: string): Promise<void>;
   /** A file index scan for this workspace finished; an open `@` list may ask again. */
   onFileIndexUpdated(callback: (workspaceId: string) => void): () => void;
+  /** A machine's model list was read again (a model or effort switch saved new defaults). */
+  onModelCatalogUpdated(callback: () => void): () => void;
   previewMessageAttachment(workspaceId: string, sessionId: string, id: string): Promise<ArtifactPreview>;
   /** Embedded images are encoded on this computer; images attached by path, on the machine they are on. */
   previewMessageAttachmentThumbnail(workspaceId: string, sessionId: string, id: string): Promise<ArtifactPreview>;

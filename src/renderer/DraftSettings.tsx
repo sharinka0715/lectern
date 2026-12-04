@@ -12,8 +12,9 @@ const errorText = (error: unknown) => String(error instanceof Error ? error.mess
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 
 /** Model and effort for a new chat that has not started. The lists are the
- * machine's (read once per run); the choice applies to this chat's launch only
- * and is never saved as a default. */
+ * machine's (read once per run, and again when a switch in a conversation saved
+ * new defaults); the choice applies to this chat's launch only and is never saved
+ * as a default. */
 export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile }: {
   workspaceId: string; choices: LaunchChoices; onChange(next: LaunchChoices): void; disabled?: boolean; file: string | null; onFile(next: string | null): void;
 }) {
@@ -31,6 +32,14 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
     return () => { live = false; };
   };
   useEffect(() => load(), [workspaceId, file]);
+  // Read again after a model or effort switch elsewhere (new defaults): the cached list, without a loading state.
+  useEffect(() => {
+    let live = true;
+    const off = window.desktop.onModelCatalogUpdated?.(() => {
+      window.desktop.modelCatalog(workspaceId, false, file).then(next => { if (live && next.status === "ready") setState(next); }, () => {});
+    });
+    return () => { live = false; off?.(); };
+  }, [workspaceId, file]);
   const catalog = state.status === "ready" ? state.catalog : undefined;
   // Another folder or machine may not offer the earlier choice.
   useEffect(() => {

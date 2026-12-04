@@ -41,6 +41,8 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['运行到一半被停止的子代理（主代理用 TaskStop 停掉，或在终端里停止）不再一直显示为运行中；启动它的那段对话没有加载时也一样。',
         'A subagent stopped mid-run (by the main agent with TaskStop, or from the terminal) no longer shows as running, also when the part of the conversation that launched it is not loaded.'],
+      ['在对话里切换模型或推理强度后，新对话会重新读取 Claude Code 的默认值，不再按过时的默认值启动而出错。',
+        "After a model or effort switch in a conversation, new chats read Claude Code's defaults again instead of starting from stale ones and failing."],
     ],
   },
   {
