@@ -1,0 +1,40 @@
+[31m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m[39m[49m [2m[37mv2.1.337[0m[39m[49m                             
+[31m▝▜[40m█████[49m█▀[39m  [2m[37mOpus 5.5 · API Usage Billing[0m[39m[49m                     
+[31m ▝▝   ▝▝ [39m  [2m[37m/tmp/ccm-sandbox/work[0m[39m[49m           
+
+
+[37m[40m❯ [97mWrite a long reply ccm:long[39m                                                                                           
+
+[37m[49m∷[39m [2m[37mAuto mode lets Claude handle permission prompts automatically — Claude checks each tool call for risky actions[0m[39m[49m        
+  [2m[37mand prompt injection before executing. Actions Claude identifies as safe are executed, while actions Claude [0m[39m[49m          
+  [2m[37midentifies as risky are blocked and Claude may try a different approach. Ideal for long-running tasks. [0m[39m[49m               
+  [2m[37mSessions are slightly more expensive. Claude can make mistakes that allow harmful commands to run, it's [0m[39m[49m              
+  [2m[37mrecommended to only use in isolated environments. Shift+Tab to change mode.[0m[39m[49m                                           
+                                                                                                                        
+[97m●[39m Paragraph 1 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 2 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 3 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 4 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 5 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 6 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 7 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+  over two rows at this width.                                                                                          
+                              
+  Paragraph 8 of the long reply streams slowly, so the terminal shows it well before the transcript has it; it wraps    
+                                                                                                    [2m[37m◐ medium · /effort[0m[39m[49m  
+[37m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m❯ [0;7m[39m[49m [0m[39m[49m                           
+[37m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [93m⏵⏵ auto mode on[2m[37m (shift+tab to cycle) · esc to interrupt · ← for agents[0m[39m[49m                                                

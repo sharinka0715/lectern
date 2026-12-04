@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { extractPreview, stripTerminalEscapes } from '../src/core/screen';
+import { alignPreview, extractPreview, stripTerminalEscapes } from '../src/core/screen';
 import { MessageDisplay } from '../src/core/message-display';
 import { styledRows } from '../src/core/screen-styles';
 import { CALL, CALL_BLINK, DONE, REPLY, said } from './helpers/claude-screen';
@@ -119,4 +119,46 @@ test('styled rows keep the plain text character for character, with each charact
   const [first, second] = rows;
   assert.deepEqual(first.cells.slice(5, 8), [{ fg: '38;5;231' }, { bold: true, fg: '37' }, { fg: '37' }]);
   assert.deepEqual(second.cells, [{ fg: '38;2;0;0;0', bg: '48;5;4' }, {}, { italic: true, underline: true, inverse: true }, {}]);
+});
+
+// Claude Code 2.1.337 streaming a reply of 40 paragraphs in a 120×40 pane, taken as Lectern takes the
+// screen (capture-pane -p -J -e -S -2000) in the matrix sandbox: frame 010 still shows the prompt and the
+// reply's ● (paragraphs 1–8); in 020, 030 and 040 both have scrolled off and no scrollback keeps them
+// (Claude Code's full-screen view in tmux): paragraphs 6–16, 14–24 and 23–33, all two columns in.
+const scrolled = (n: string) => readFileSync(new URL(`./fixtures/preview-scrolled-2.1.337/frame-${n}.ansi`, import.meta.url), 'utf8');
+const LONG_PROMPT = 'Write a long reply ccm:long';
+const paragraphs = (text: string) => [...text.matchAll(/^Paragraph (\d+) of the long reply/gmu)].map(match => Number(match[1]));
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+test('a reply taller than the pane goes on in the preview once its start has scrolled off, from the part already read', () => {
+  const first = extractPreview(scrolled('010'), LONG_PROMPT);
+  assert.deepEqual([first.anchored, paragraphs(first.text)], [true, upTo(8)]);
+  let known = first.text;
+  for (const [frame, last] of [['020', 16], ['030', 24], ['040', 33]] as const) {
+    const next = extractPreview(scrolled(frame), LONG_PROMPT, known);
+    assert.equal(next.reason, 'known-overlap', frame);
+    known = alignPreview(known, next.text);
+    assert.deepEqual(paragraphs(known), upTo(last), frame);
+  }
+  // Not knowing the reply above, or a frame too far on to overlap it: nothing rather than a guess.
+  assert.equal(extractPreview(scrolled('020'), LONG_PROMPT).text, '');
+  assert.equal(extractPreview(scrolled('030'), LONG_PROMPT, first.text).text, '');
+  // Through the chat, frame after frame, before the transcript has the reply.
+  const display = new MessageDisplay('00000000-0000-4000-8000-000000000337');
+  display.optimisticUser(LONG_PROMPT);
+  for (const frame of ['010', '020', '030', '040']) display.ingestScreen(scrolled(frame));
+  assert.deepEqual(paragraphs(display.getMessages().filter(message => message.role === 'assistant').at(-1)?.text ?? ''), upTo(33));
+});
+
+test('rows going on from above that do not go on from the reply read are left out; the reply below them reads as before', () => {
+  const box = '────────────────────\n❯ \n────────────────────\n';
+  // A command's output going on from above (two columns in, not dim), then the reply's next block.
+  const screen = `  output line one of a long command\n  output line two of a long command\n\n${said('Next part of the reply, read again.')}\n${box}`;
+  assert.equal(extractPreview(screen, 'Explain', 'The first part. Next part of the reply').text, 'Next part of the reply, read again.');
+  // The same rows when they do go on from the reply read: kept, the block below after them.
+  const goingOn = `  the end of the first part of the reply\n\n${said('Next part of the reply.')}\n${box}`;
+  assert.equal(extractPreview(goingOn, 'Explain', 'The start and the end of the first part of the reply').text,
+    'the end of the first part of the reply\n\nNext part of the reply.');
+  // Dim rows on top (a folded tool group) are no reply.
+  assert.equal(extractPreview(`  \x1b[2mRan 2 shell commands\x1b[0m\n\n${said('After the tools.')}\n${box}`, 'Explain', 'Before the tools. After the tools.').text, 'After the tools.');
 });

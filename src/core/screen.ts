@@ -289,18 +289,27 @@ export function extractPreview(screen: string, userText: string, knownAnswer = '
   const styled = styledRows(screen);
   const rowAt = (index: number) => styled[index]?.text === lines[index] ? styled[index] : undefined;
   let inReply = false;
+  // Claude Code draws a reply taller than the pane in place, its first rows (the ● start, the
+  // prompt) scrolled off and kept in no scrollback (its full-screen view in tmux). Rows two columns
+  // in on top of the screen then go on from above: kept only where they go on from the reply
+  // already read (`knownAnswer`), checked below.
+  let leading = false, seen = false;
+  const lead: string[] = [];
   for (let index = anchor >= 0 ? anchorEnd + 1 : 0; index < lines.length; index++) {
     if (index === taskPanelStart) break;
     const line = lines[index];
     const row = rowAt(index);
     const place = !line.trim() ? 'blank' : row ? rowPlace(row) : 'start';
-    if (place === 'blank') { if (inReply) output.push(''); continue; }
+    if (place === 'blank') { if (inReply) (leading ? lead : output).push(''); continue; }
+    if (!seen && place === 'inside' && anchor < 0 && knownAnswer) inReply = leading = true;
+    seen = true;
     if (place === 'inside') {
       // A reply's rows (prose, lists, tables, code); Claude Code's dim rows under it end it.
-      if (inReply && dimmedRow(row!)) inReply = false;
-      if (inReply) output.push(line.replace(/^ {2}/, ''));
+      if (inReply && dimmedRow(row!)) inReply = leading = false;
+      if (inReply) (leading ? lead : output).push(line.replace(/^ {2}/, ''));
       continue;
     }
+    leading = false;
     if (prompt.test(line) || isEditorRule(line)) {
       // A later submitted prompt (including a local slash command) belongs to
       // another terminal interaction even when this turn has no answer yet.
@@ -316,12 +325,16 @@ export function extractPreview(screen: string, userText: string, knownAnswer = '
     if (output.length) output.push('');
     output.push(bullet.exec(line)?.[1] ?? '');
   }
-  const text = output.join('\n').trim();
+  // The rows going on from above count where they go on from the reply already read; otherwise they
+  // may be a tool's output or a message's, and the reply blocks below are read as before.
+  const leadText = lead.join('\n').trim();
+  const continued = !!leadText && hasConfidentOverlap(knownAnswer, leadText);
+  const text = [continued ? leadText : '', output.join('\n').trim()].filter(Boolean).join('\n\n');
   const anchored = anchor >= 0;
   const rejected = !anchored && !!text && !hasConfidentOverlap(knownAnswer, text);
   const reason: ScreenPreview['reason'] = rejected ? 'missing-anchor-and-overlap' : !text ? 'empty' : anchored ? 'prompt-anchor' : 'known-overlap';
   diagnostic.event('screen.extract', { screen: summarize(screen), user: summarize(userText), known: summarize(knownAnswer),
-    candidate: summarize(text), lines: lines.length, anchored, anchor, anchorEnd, status, reason,
+    candidate: summarize(text), lines: lines.length, anchored, anchor, anchorEnd, status, reason, ...(leadText && { lead: summarize(leadText), continued }),
     statusSource: statusScreen === undefined ? 'full-capture-legacy' : 'viewport', viewport: statusScreen === undefined ? undefined : summarize(statusScreen),
     thresholds: { containedOverlap: 8, suffixOverlap: 12, footerLines: 28 } });
   if (rejected) return { text: '', anchored: false, status, reason };

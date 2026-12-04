@@ -45,6 +45,8 @@ export const releaseNotes: ReleaseNote[] = [
         "After a model or effort switch in a conversation, new chats read Claude Code's defaults again instead of starting from stale ones and failing."],
       ['兼容 Claude Code 2.1.337 的回退菜单，回退不再停在「尚未确认原生命令的结果」。',
         'Rewind works with the menu of Claude Code 2.1.337 instead of stopping at a native command whose result was not confirmed.'],
+      ['回复比终端窗口还高时，开头滚出屏幕后对话界面仍随输出实时更新，不再等整段写完才一次性出现。',
+        'A reply taller than the terminal keeps updating in the chat as it streams once its start has scrolled off, instead of appearing only when complete.'],
     ],
   },
   {

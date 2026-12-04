@@ -40,6 +40,7 @@ export const FEATURES = [
   { id: 'title-unscanned', title: 'A folder added without a history scan titles its running chat from its transcript, and after a rename' },
   { id: 'onboarding', title: 'Fresh config: first message waits for API-key approval and trust' },
   { id: 'streaming-preview', title: 'Streaming preview from the screen, then the JSONL reply' },
+  { id: 'streaming-tall', title: 'Streaming preview of a reply far taller than the pane goes on after its start scrolled off, until the transcript has it' },
   { id: 'running-state', title: 'Running state detected (stop button, busy row)' },
   { id: 'tool-bash', title: 'Bash tool row with result' },
   { id: 'tool-read', title: 'Read tool row' },
@@ -614,8 +615,8 @@ export const SCENARIOS = [
   },
   {
     id: 'streaming',
-    features: ['streaming-preview', 'running-state'],
-    timeoutMs: 120_000,
+    features: ['streaming-preview', 'running-state', 'streaming-tall'],
+    timeoutMs: 240_000,
     async run({ ui, page, api, folders, check, note }) {
       const text = paragraph.repeat(4) + 'ccm-stream-end';
       api.script('stream', () => ({ text, chunk: 12, delayMs: 160 }));
@@ -635,6 +636,23 @@ export const SCENARIOS = [
         assert.equal(replies.filter(m => m.text.includes('compatibility matrix streams')).length, 1, 'one reply bubble, updated in place');
         await ui.waitStatus('idle', 30_000);
         assert.equal(await page.locator(sel.stop).count(), 0, 'the stop button goes away');
+      });
+      await check('streaming-tall', async () => {
+        // A reply far taller than the pane: Claude Code draws it in place, its start scrolled off and in
+        // no scrollback. The preview goes on from the part already read, until the transcript has it.
+        const tall = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} of the taller reply streams on well past the first screen of the pane, wrapping over two rows at its width.`).join('\n\n') + '\n\nccm-tall-end';
+        api.script('tall', () => ({ text: tall, chunk: 24, delayMs: 60 }));
+        await ui.send('Stream a taller answer ccm:tall');
+        const seen = await (await page.waitForFunction(([selector]) => [...document.querySelectorAll(selector)]
+          .find(el => el.dataset.source === 'preview' && el.textContent.includes('Paragraph 45 of the taller reply'))?.textContent ?? null, [sel.assistant], { timeout: 60_000 })).jsonValue();
+        const numbers = [...seen.matchAll(/Paragraph (\d+) of the taller reply/g)].map(match => Number(match[1]));
+        note('tall-preview', { first: numbers[0], last: numbers.at(-1), count: numbers.length });
+        assert.deepEqual(numbers.slice(0, 45), Array.from({ length: 45 }, (_, i) => i + 1), 'every paragraph so far, in order');
+        assert.equal(await page.locator(sel.stop).count(), 1, 'still running: the stop button');
+        assert.equal(await ui.status(), 'working');
+        await ui.waitReply('ccm-tall-end', { timeout: 90_000 });
+        const replies = (await ui.transcript()).filter(m => m.role === 'assistant');
+        assert.equal(replies.filter(m => m.text.includes('Paragraph 1 of the taller reply')).length, 1, 'one reply bubble, updated in place');
       });
     },
   },
