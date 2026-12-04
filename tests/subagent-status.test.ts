@@ -14,7 +14,7 @@ import { sessionPresenceScript, sessionProcess } from '../src/backend/native-pre
 import { applySubagentPoll, subagentMeta, subagentPollState } from '../src/backend/subagent-files';
 import { backgroundCounts, backgroundSummary } from '../src/core/background-work';
 import { SessionActivityStore } from '../src/core/session-activity';
-import { listsSubagents, mergeSubagents, metaState, versionAtLeast, type SubagentContext } from '../src/core/subagent-status';
+import { listsSubagents, mergeSubagents, metaState, runningSubagents, versionAtLeast, type SubagentContext } from '../src/core/subagent-status';
 import { activityTally, runOrder, type SessionActivity } from '../src/shared/activity';
 import { subagentEntries } from '../src/renderer/subagent-entries';
 import { taskEntries } from '../src/renderer/task-entries';
@@ -139,6 +139,29 @@ test('a crash before finished was written: interrupted, not running, once the pr
   assert.equal(backgroundSummary(replaced, undefined, 'busy', ms(20), true), undefined);
 });
 
+test('a stop writes no finished: stopped, from the UI or by TaskStop, until a resume runs it again', () => {
+  const since = ms(10), launched = { startedAt: at(11), metaModifiedAt: at(11) };
+  // TaskStop by the main agent: only the transcript's last record says it (interruptedAt).
+  const taskStop = file('aS', { ...launched, interruptedAt: at(13) });
+  for (const live of [alive(since), { live: 'gone' } as const, { live: 'unknown' } as const]) assert.equal(metaState(taskStop, undefined, live), 'stopped');
+  const loaded: SessionActivity = { id: 'toolu_aS', kind: 'agent', status: 'running', title: 'S', taskId: 'aS', background: true, startedAt: at(11), events: [] };
+  const merged = mergeSubagents([loaded], [taskStop], alive(since));
+  assert.deepEqual([merged[0].status, merged[0].endedAt], ['stopped', at(13)], 'its notification not read, or on a page not loaded');
+  assert.equal(runningSubagents(merged), 0);
+  assert.equal(backgroundCounts(merged, { agents: 1, workflows: 0 }, 'idle', since, true).agents, 0);
+  const listed = mergeSubagents([], [taskStop], alive(since));
+  assert.deepEqual([listed[0].status, listed[0].endedAt], ['stopped', at(13)], 'its launch not loaded');
+  // From the UI: stoppedByUser, never revived.
+  assert.equal(metaState(file('aU', { ...launched, stoppedByUser: true }), undefined, alive(since)), 'stopped');
+  // Resumed since (revivedAt after the stop): running again, then stopped again.
+  assert.equal(metaState(file('aS', { ...launched, interruptedAt: at(13), revivedAt: at(20), metaModifiedAt: at(20) }), undefined, alive(since)), 'running');
+  assert.equal(metaState(file('aU', { ...launched, stoppedByUser: true, revivedAt: at(20), metaModifiedAt: at(20) }), undefined, alive(since)), 'running');
+  assert.equal(metaState(file('aS', { ...launched, interruptedAt: at(25), revivedAt: at(20), metaModifiedAt: at(20) }), undefined, alive(since)), 'stopped');
+  assert.equal(metaState(file('aU', { ...launched, stoppedByUser: true, interruptedAt: at(25), revivedAt: at(20) }), undefined, alive(since)), 'stopped');
+  // finished still decides when written.
+  assert.equal(metaState(file('aS', { ...launched, finished: true, interruptedAt: at(13) }), undefined, alive(since)), 'completed');
+});
+
 test('older or foreground subagents in a 2.1.310+ session keep their transcript state', () => {
   const since = ms(10);
   const old = { agentId: 'aOld', description: 'Old', toolUseId: 'toolu_aOld' };
@@ -222,26 +245,66 @@ test('the session poll lists the subagent folder in the same command, and nothin
   assert.equal((await backend.readSession(workspace, sid, false, [], true)).subagents, undefined);
 });
 
+test('the poll reads the end of the open subagents\' transcripts: stopped by TaskStop, until a resume', posix, async t => {
+  const { workspace, folder, backend } = await fixture(t);
+  // Shapes of Claude Code 2.1.337 records (synthetic): every chain record starts with parentUuid.
+  const record = (agentId: string, minute: number, message: Record<string, unknown>, type = 'user') => JSON.stringify({ parentUuid: agentId + '-p', isSidechain: true,
+    promptId: 'p', agentId, type, message, rowSource: 'harness', uuid: agentId + '-' + minute, timestamp: at(minute), userType: 'external', sessionId: sid }) + '\n';
+  const stop = (agentId: string, minute: number, text = '[Request interrupted by user]') => record(agentId, minute, { role: 'user', content: [{ type: 'text', text }] });
+  const write = async (id: string, extra: Record<string, unknown>, ...rows: string[]) => {
+    await writeFile(join(folder, `agent-${id}.meta.json`), meta(id, extra));
+    await writeFile(join(folder, `agent-${id}.jsonl`), first(id, 1) + rows.join(''));
+  };
+  await write('astop', {}, stop('astop', 3));
+  await write('atool', {}, stop('atool', 3, '[Request interrupted by user for tool use]'));
+  await write('aquote', {}, record('aquote', 3, { role: 'user', content: [{ tool_use_id: 'toolu_q', type: 'tool_result', content: '[Request interrupted by user]' }] }));
+  await write('arun', {}, stop('arun', 2), record('arun', 3, { role: 'assistant', content: [{ type: 'text', text: 'Going on.' }] }, 'assistant'));
+  await write('adone', { finished: true }, stop('adone', 3));
+  // A record that is not of the chain after it changes nothing.
+  await write('ablob', {}, stop('ablob', 3), JSON.stringify({ type: 'api-request-blob', agentId: 'ablob', hash: 'x'.repeat(100) }) + '\n');
+  const poll = () => backend.readSession(workspace, sid, false, [], true, false, true, true);
+  const ends = async () => Object.fromEntries((await poll()).subagents!.files.flatMap(f => f.interruptedAt ? [[f.agentId, f.interruptedAt]] : []));
+  // The poll that first reads a meta file not finished reads its transcript's end too (launched and
+  // stopped between two polls); the later ones, of the open ones.
+  const stopped = { astop: at(3), atool: at(3), ablob: at(3) };
+  assert.deepEqual(await ends(), stopped);
+  assert.deepEqual(await ends(), stopped);
+  const listed = (await poll()).subagents!;
+  assert.equal((await poll()).subagents!.revision, listed.revision, 'unchanged');
+  // SendMessage resumes it: revivedAt, then its new records.
+  await writeFile(join(folder, 'agent-astop.meta.json'), meta('astop', { revivedAt: ms(5) }));
+  await appendFile(join(folder, 'agent-astop.jsonl'), record('astop', 5, { role: 'user', content: 'Continue please' }));
+  assert.deepEqual(await ends(), { atool: at(3), ablob: at(3) });
+  // Stopped again.
+  await appendFile(join(folder, 'agent-astop.jsonl'), stop('astop', 6));
+  assert.deepEqual(await ends(), { astop: at(6), atool: at(3), ablob: at(3) });
+  // Stopped from the UI (stoppedByUser, never revived): known from the meta file, its end not read.
+  await writeFile(join(folder, 'agent-atool.meta.json'), meta('atool', { stoppedByUser: true }));
+  await poll();
+  assert.deepEqual(await ends(), { astop: at(6), ablob: at(3) });
+});
+
 test('a listing is applied only from a complete answer, and a meta file read while being written is read again', () => {
   const state = subagentPollState();
   const stat = (lines: string[]) => lines.join('\n');
   const frame = (fields: string[]) => Buffer.from(fields.join('\0') + '\0');
   const metaText = (lines: string[]) => Buffer.from(lines.join('\n') + '\n').toString('base64');
   // GNU stat: %f is the mode in hex (81a4 a regular file, a1ff a symlink).
-  assert.equal(applySubagentPoll(frame(['+1 10', '@0', stat(['agent-aone.meta.json 40 1767243600 81a4']), stat(['agent-aone.jsonl 81a4', 'agent-alink.jsonl a1ff']),
+  assert.equal(applySubagentPoll(frame(['+1 10', '@0', stat(['agent-aone.meta.json 40 1767243600 81a4']), stat(['agent-aone.jsonl 81a4', 'agent-alink.jsonl a1ff']), '',
     metaText(['agent-aone.meta.json:{"agentType":"Explore","isBuiltIn":true,"finished"']), '==> agent-aone.jsonl <==\n"timestamp":"2026-01-01T05:00:00.000Z"']), state, false), true);
   assert.deepEqual(state.files, [{ agentId: 'aone', metaModifiedAt: '2026-01-01T05:00:00.000Z', startedAt: at(0) }]);
   assert.equal(state.fingerprint, undefined, 'the torn meta file is read again next time');
-  assert.equal(applySubagentPoll(frame(['+1 11', '@0', stat(['agent-aone.meta.json 52 1767243600 81a4']), stat(['agent-aone.jsonl 81a4']),
+  assert.equal(applySubagentPoll(frame(['+1 11', '@0', stat(['agent-aone.meta.json 52 1767243600 81a4']), stat(['agent-aone.jsonl 81a4']), 'aone 2026-01-01T05:07:00.000Z\nalink 2026-01-01T05:08:00.000Z\nbad name 2026\naone',
     metaText(['agent-aone.meta.json:{"agentType":"Explore",', 'agent-aone.meta.json:"isBuiltIn":true,"finished":true}']), '']), state, false), true);
-  assert.deepEqual(state.files, [{ agentId: 'aone', agentType: 'Explore', finished: true, isBuiltIn: true, metaModifiedAt: '2026-01-01T05:00:00.000Z', startedAt: at(0) }]);
+  assert.deepEqual(state.files, [{ agentId: 'aone', agentType: 'Explore', finished: true, isBuiltIn: true, metaModifiedAt: '2026-01-01T05:00:00.000Z', startedAt: at(0),
+    interruptedAt: at(7) }], 'the end of its transcript, for a listed transcript only');
   assert.equal(state.fingerprint, '1 11');
   assert.equal(applySubagentPoll(frame(['=1 11']), state, false), false);
   assert.equal(applySubagentPoll(Buffer.from(''), state, false), false);
   assert.equal(state.fingerprint, undefined, 'an answer without a listing lists again next time');
   // BSD stat: %p is the mode in octal.
   const bsd = subagentPollState();
-  applySubagentPoll(frame(['+2 3', '@0', stat(['agent-atwo.meta.json 30 1767243600 100644']), stat(['agent-atwo.jsonl 100644', 'agent-alink.jsonl 120755']),
+  applySubagentPoll(frame(['+2 3', '@0', stat(['agent-atwo.meta.json 30 1767243600 100644']), stat(['agent-atwo.jsonl 100644', 'agent-alink.jsonl 120755']), '',
     metaText(['agent-atwo.meta.json:{"description":"Two","isBuiltIn":true}']), '']), bsd, true);
   assert.deepEqual(bsd.files.map(f => [f.agentId, f.description]), [['atwo', 'Two']]);
 });

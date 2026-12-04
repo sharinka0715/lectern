@@ -80,6 +80,7 @@ export const FEATURES = [
   { id: 'subagent-listed', title: 'Subagents listed from their meta files on opening, their launches on a page not loaded (2.1.310+)' },
   { id: 'subagent-process-gone', title: 'A running subagent is no longer shown running once its conversation\'s process is gone (2.1.310+)' },
   { id: 'subagent-elsewhere', title: 'A subagent of the session resumed outside Lectern\'s panes shows running while that process lives (2.1.310+)' },
+  { id: 'subagent-stopped', title: 'A subagent the main agent stops mid-run with TaskStop shows stopped while the session runs, also once its launch is on a page not loaded (2.1.310+)' },
   { id: 'task-shell-output', title: "Task column: a background shell's command and its output file, appended while it runs" },
   { id: 'task-redirect-output', title: 'Task column: a background shell that redirected into a file shows that file' },
   { id: 'task-monitor-output', title: "Task column: a monitor's output file (where Monitor is offered)" },
@@ -1796,6 +1797,96 @@ export const SCENARIOS = [
             assert.deepEqual(stopped, [], 'the outside Claude Code exited once its terminal was closed');
             assert.ok(config.ok, `once it exited, the configuration is still JSON approving the API key: ${JSON.stringify(config)}`);
           }
+        }
+      });
+    },
+  },
+  {
+    id: 'subagent-stop',
+    features: ['subagent-stopped'],
+    timeoutMs: 240_000,
+    async run(ctx) {
+      const { ui, page, api, sandbox, folders, check, note } = ctx;
+      // The main loop launches a background subagent, waits until the subagent's own request is
+      // held, then stops it with TaskStop. Claude Code (2.1.310–2.1.337) writes neither `finished` nor
+      // `stoppedByUser` into its meta file then; its transcript ends with "[Request interrupted by user]".
+      let agentId;
+      const called = (messages, name) => messages.some(m => Array.isArray(m.content) && m.content.some(b => b.type === 'tool_use' && b.name === name));
+      api.script('sa-stop-main', async ({ step, messages, body }) => {
+        const offered = (body.tools ?? []).map(tool => tool.name);
+        if (step === 0) return { blocks: [{ type: 'tool_use', name: 'Agent', input: { description: 'Matrix stopped helper', prompt: 'Work until stopped ccm:sa-stopme', subagent_type: 'general-purpose', run_in_background: true } }] };
+        agentId ??= [...messages.map(m => textOf(m.content)).join('\n').matchAll(/agentId: ([A-Za-z0-9_-]+)/g)].map(m => m[1]).at(-1);
+        if (called(messages, 'TaskStop')) return { text: `Stop step ${step} (ccm-sa-stop-done).` };
+        if (!offered.includes('TaskStop') && offered.includes('ToolSearch') && !called(messages, 'ToolSearch'))
+          return { blocks: [{ type: 'tool_use', name: 'ToolSearch', input: { query: 'select:TaskStop', max_results: 1 } }] };
+        if (!offered.includes('TaskStop')) return { text: `TaskStop not offered (ccm-sa-stop-none): ${offered.join(', ')}` };
+        // Mid-run: once its own request waits for the model.
+        for (let i = 0; i < 100 && !api.waiting('sa-stopme'); i++) await delay(300);
+        return { blocks: [{ type: 'tool_use', name: 'TaskStop', input: { task_id: agentId } }] };
+      });
+      api.script('sa-stopme', () => ({ gate: 'sa-stopme', gateTimeoutMs: 200_000, text: 'Stopped helper report (ccm-sa-stopme-report).' }));
+      api.script('sa-stop-filler', () => ({ text: 'Filler (ccm-sa-stop-filler-done). ' + 'lorem ipsum dolor sit amet '.repeat(6000) }));
+      const openRow = async () => {
+        if (await page.locator(sel.subagentRow(agentId)).count()) return;
+        if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
+        const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
+        await section.waitFor({ timeout: 20_000 });
+        if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
+        await section.locator(sel.openSubagent).first().click();
+        await page.locator(sel.subagentRow(agentId)).waitFor({ timeout: 20_000 });
+      };
+      // Its states over 4 s once it is no longer running: the folder is listed about once a second,
+      // and the meta file that the listing brings must not turn it back to running.
+      const settled = async () => {
+        await page.waitForFunction(selector => { const state = document.querySelector(selector)?.dataset.state; return !!state && state !== 'running'; }, sel.subagentRow(agentId), { timeout: 30_000 })
+          .catch(() => {});
+        // The states in order, each once per stretch: 'stopped>running>stopped' is a flicker.
+        const seen = [];
+        for (let i = 0; i < 16; i++, await delay(250)) {
+          const state = await page.locator(sel.subagentRow(agentId)).getAttribute('data-state').catch(() => null);
+          if (seen.at(-1) !== state) seen.push(state);
+        }
+        return seen.join('>');
+      };
+      const subagentFile = async (id, suffix) => {
+        const projects = path.join(sandbox.config, 'projects');
+        for (const dir of await readdir(projects).catch(() => [])) {
+          const file = path.join(projects, dir, id, 'subagents', `agent-${agentId}${suffix}`);
+          if (existsSync(file)) return file;
+        }
+      };
+      await check('subagent-stopped', async () => {
+        if (compareVersions(ctx.version, '2.1.310') < 0) return { skip: `Claude Code ${ctx.version} keeps no subagent state in meta files: the transcript's state` };
+        try {
+          await startChat(ctx, folders.main, 'Launch and stop a helper ccm:sa-stop-main');
+          await ui.waitReply('ccm-sa-stop-done', { timeout: 120_000 });
+          assert.ok(agentId, 'the Agent result names the subagent');
+          const id = await ui.activeSessionId();
+          const transcript = await poll(() => subagentFile(id, '.jsonl'), Boolean);
+          const interrupted = records => /^\[Request interrupted by user/.test(textOf(records.filter(r => r.type === 'user' || r.type === 'assistant').at(-1)?.message?.content));
+          const ended = await poll(() => readJsonl(transcript).catch(() => []), interrupted, 20_000);
+          const meta = JSON.parse(await readFile(await subagentFile(id, '.meta.json'), 'utf8'));
+          note('native', { metaKeys: Object.keys(meta).sort(), finished: meta.finished ?? null, stoppedByUser: meta.stoppedByUser ?? null, endsInterrupted: interrupted(ended) });
+          await openRow();
+          const live = await settled();
+          assert.equal(live, 'stopped', 'stopped while its conversation still runs');
+          assert.equal(await page.locator(sel.activeRow).getAttribute('data-session-live'), 'true', 'its process still runs');
+          await page.screenshot({ path: path.join(ctx.dir, 'subagent-stop.live.png') }).catch(() => {});
+          // A fresh read with its launch and its stop on a page not loaded: the folder alone says it.
+          await ui.waitStatus('idle', 60_000);
+          await ui.send('Write a long note ccm:sa-stop-filler');
+          await ui.waitReply('ccm-sa-stop-filler-done', { timeout: 90_000 });
+          await page.reload();
+          await ui.waitReply('ccm-sa-stop-filler-done', { timeout: 30_000 });
+          await page.locator('.history-page-control button').waitFor({ timeout: 30_000 });
+          assert.equal(await page.locator(`${sel.user}:has-text("Launch and stop a helper")`).count(), 0, 'its launch is not on the first page');
+          await openRow();
+          const reopened = await settled();
+          note('states', { live, reopened });
+          assert.equal(reopened, 'stopped', 'still stopped from the first page');
+          assert.equal(await page.locator(`${sel.subagentColumn} .task-column-list button[data-state="running"]`).count(), 0, 'nothing runs');
+        } finally {
+          api.release('sa-stopme');
         }
       });
     },

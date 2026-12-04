@@ -330,8 +330,11 @@ export interface SubagentFile {
   isBuiltIn?: boolean;
   /** Claude Code 2.1.310+: its latest resume (written with `finished` cleared). */
   revivedAt?: string;
-  /** Stopped from the UI or TaskStop (kept across a later resume). */
+  /** Stopped from the UI (kept across a later resume). TaskStop by the main agent does not set it. */
   stoppedByUser?: boolean;
+  /** Its transcript ends with "[Request interrupted by user]" (TaskStop, a stop from the UI):
+   * that record's time. Claude Code writes no `finished` for such a stop (2.1.310–2.1.337). */
+  interruptedAt?: string;
   /** `requestShape` "foreground": a call that waited for the subagent. */
   foreground?: boolean;
   /** Claude Code 2.1.330+: the subagent's model. */

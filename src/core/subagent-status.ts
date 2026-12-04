@@ -50,15 +50,26 @@ export interface SubagentContext {
 const ENDED = new Set<ActivityState>(['completed', 'failed', 'stopped']);
 const ms = (value?: string) => { const n = value ? Date.parse(value) : NaN; return Number.isNaN(n) ? undefined : n; };
 
+/** Stopped since its latest resume, though not finished: a stop writes no `finished`. A stop from
+ * the UI sets `stoppedByUser`; TaskStop by the main agent sets nothing and only ends the transcript
+ * with the native interruption (`interruptedAt`, 2.1.310–2.1.337), which a resume follows with new
+ * records. */
+export function stoppedRun(file: SubagentFile): boolean {
+  const revived = ms(file.revivedAt), interrupted = ms(file.interruptedAt);
+  return revived === undefined ? !!file.stoppedByUser || interrupted !== undefined : interrupted !== undefined && interrupted >= revived;
+}
+
 /**
  * A tracked subagent's state. `finished`: ended, as the transcript's notification says when it is
  * loaded (completed, failed or stopped), else stopped when the user stopped it and it never ran
- * again, else completed. Not finished: running while the process that launched or resumed it
- * (its meta file was written since that process started) still runs; interrupted once that
- * process is gone; unobserved while the machine cannot be read.
+ * again, else completed. Stopped since its latest resume without `finished` (stoppedRun): stopped.
+ * Otherwise running while the process that launched or resumed it (its meta file was written
+ * since that process started) still runs; interrupted once that process is gone; unobserved
+ * while the machine cannot be read.
  */
 export function metaState(file: SubagentFile, item: SessionActivity | undefined, context: SubagentContext): ActivityState {
   if (file.finished) return item && ENDED.has(item.status) ? item.status : file.stoppedByUser && !file.revivedAt ? 'stopped' : 'completed';
+  if (stoppedRun(file)) return 'stopped';
   if (context.live === 'unknown') return 'unobserved';
   const written = Math.max(ms(file.metaModifiedAt) ?? 0, ms(file.revivedAt) ?? 0);
   // mtime has whole seconds: allow for that and a little more.
@@ -98,6 +109,7 @@ export function mergeSubagents(activity: readonly SessionActivity[], files: read
     if (revived !== undefined && (!item || item.status !== 'running' && status === 'running') && (start === undefined || revived > start)) next.resumedAt = file.revivedAt;
     if (status === 'running') delete next.endedAt;
     else if (file.finished && !next.endedAt && file.metaModifiedAt) next.endedAt = file.metaModifiedAt;
+    else if (status === 'stopped' && !next.endedAt && file.interruptedAt) next.endedAt = file.interruptedAt;
     if (item) replaced.set(item, next); else added.push(next);
   }
   // Newest launch first, like the transcript's own items.

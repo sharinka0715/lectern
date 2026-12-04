@@ -92,13 +92,40 @@ export interface SubagentPollState {
 }
 export const subagentPollState = (): SubagentPollState => ({ revision: 0, files: [], metas: new Map(), starts: new Map() });
 
+/** Most subagents whose transcript end is read on each poll (the newest meta files first). Those
+ * the running process launched or resumed are newer than any it never ran, so they come first. */
+const OPEN_LIMIT = 32;
+const TAIL_BYTES = 16384;
+/**
+ * The open subagents (their meta file read, not finished, not stopped from the UI since their
+ * latest resume, not a call that waits for them): a stop by TaskStop writes neither `finished`
+ * nor `stoppedByUser` (Claude Code 2.1.310–2.1.337), only "[Request interrupted by user]" as the last
+ * record of the transcript, so the poll reads the end of these transcripts.
+ */
+function openSubagents(state: SubagentPollState): string[] {
+  return [...state.metas].filter(([, { fields }]) => !fields.finished && !fields.foreground && !(fields.stoppedByUser && !fields.revivedAt))
+    .sort((a, b) => b[1].mtime - a[1].mtime).slice(0, OPEN_LIMIT).map(([id]) => id);
+}
+/** The last record of the chain (each starts with parentUuid; a cut first line does not) is the
+ * native interruption: prints the agent ID and that record's time. Its text is fixed, and the
+ * first `"timestamp":"` of the record is its own. */
+const INTERRUPTED_AWK = String.raw`substr($0,1,14)=="{\"parentUuid\":" { last=$0 }
+END {
+  if (last == "") exit
+  if (!index(last, "\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user") &&
+      !index(last, "\"message\":{\"role\":\"user\",\"content\":\"[Request interrupted by user")) exit
+  if (match(last, /"timestamp":"[0-9T:.Z+-]*"/)) print id " " substr(last, RSTART + 13, RLENGTH - 14)
+}`;
+
 /**
  * One section of the session poll: the session's subagent folder. Lists the meta files
  * (size, mtime) and transcripts (names only: a running one grows all the time) with one
- * `stat` each; when that listing has the checksum of the last one, it answers `=` and
- * nothing else. Otherwise it sends the listing, the meta files not read at their current
- * stamp (one `grep` for all of them) and, for transcripts whose start is not known yet,
- * the time of their first record (one `head` for all). Only names built from a checked
+ * `stat` each, and which open subagents' transcripts end with the native interruption (the
+ * last 16 KiB of each); when all that has the checksum of the last poll, it answers `=` and
+ * nothing else. Otherwise it sends the listing, those interruptions (and those of the
+ * subagents whose meta file it reads now, not finished), the meta files not read at their
+ * current stamp (one `grep` for all of them) and, for transcripts whose start is not known
+ * yet, the time of their first record (one `head` for all). Only names built from a checked
  * session UUID are visited, and only regular files that are not symlinks are read.
  */
 export function subagentPollScript(projectDirs: string[], sessionId: string, state: SubagentPollState, bsd: boolean): string {
@@ -106,6 +133,7 @@ export function subagentPollScript(projectDirs: string[], sessionId: string, sta
   const dirs = [...new Set(projectDirs)].slice(0, 4).map(dir => `${dir}/${sessionId}/subagents`);
   const known = ' ' + [...state.metas].map(([id, meta]) => `${id}:${meta.stamp}`).join(' ') + ' ';
   const started = ' ' + [...state.starts.keys()].join(' ') + ' ';
+  const open = ' ' + openSubagents(state).join(' ') + ' ';
   // Inside $(…), already a subshell.
   const stat = (pattern: string, format: 'meta' | 'name') => `cd "$lectern_sd" 2>/dev/null || exit 0
   set -- ${pattern}; [ -e "$1" ] || [ -L "$1" ] || exit 0; [ $# -le ${LIST_LIMIT} ] || shift $(($# - ${LIST_LIMIT}))
@@ -115,9 +143,15 @@ if [ -d "$lectern_sd" ] && [ ! -L "$lectern_sd" ] && [ ! -L "\${lectern_sd%/*}" 
 ${body(i)}
 fi`).join('\n');
   return `(
-lectern_known=${q(known)}; lectern_started=${q(started)}; lectern_all=
+lectern_known=${q(known)}; lectern_started=${q(started)}; lectern_open=${q(open)}; lectern_all=
+# "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder).
+lectern_end() {
+  lectern_e="agent-$1.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] || return 0
+  tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$1" ${q(INTERRUPTED_AWK)}
+}
 ${visit(i => `lectern_m${i}=$(${stat('agent-*.meta.json', 'meta')}); lectern_j${i}=$(${stat('agent-*.jsonl', 'name')})
-lectern_all="$lectern_all|${i}|$lectern_m${i}|$lectern_j${i}"`)}
+lectern_x${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0; for lectern_id in $lectern_open; do lectern_end "$lectern_id"; done)
+lectern_all="$lectern_all|${i}|$lectern_m${i}|$lectern_j${i}|$lectern_x${i}"`)}
 lectern_sum=$(printf '%s' "$lectern_all" | cksum)
 if [ "$lectern_sum" = ${q(state.fingerprint ?? '')} ]; then printf '=%s\\0' "$lectern_sum"; exit 0; fi
 printf '+%s\\0' "$lectern_sum"
@@ -144,6 +178,17 @@ while read -r lectern_n lectern_f; do
 done <<LECTERN_JSONL
 $lectern_j${i}
 LECTERN_JSONL
+# The ends: of the open ones, then of those whose meta file is read now and not finished (one
+# launched and stopped between two polls is not open yet).
+printf '%s\\n' "$lectern_x${i}"; lectern_tails=0
+for lectern_n in $lectern_read; do
+  lectern_id=\${lectern_n#agent-}; lectern_id=\${lectern_id%.meta.json}
+  case "$lectern_open" in (*" $lectern_id "*) continue;; esac
+  [ "$lectern_tails" -lt ${OPEN_LIMIT} ] || break
+  LC_ALL=C grep -q '"finished":true' "$lectern_n" 2>/dev/null && continue
+  lectern_tails=$((lectern_tails + 1)); lectern_end "$lectern_id"
+done
+printf '\\0'
 [ -z "$lectern_read" ] || LC_ALL=C grep -a -H '' $lectern_read 2>/dev/null | head -c 4194304 | base64
 printf '\\0'
 [ -z "$lectern_heads" ] || head -n 1 $lectern_heads /dev/null 2>/dev/null | LC_ALL=C grep -a -o -e '^==> agent-[A-Za-z0-9_-]*\\.jsonl <==$' -e '"timestamp":"[0-9T:.Z+-]*"'
@@ -167,8 +212,13 @@ export function applySubagentPoll(frame: Buffer, state: SubagentPollState, bsd: 
   if (!head.startsWith('+')) { state.fingerprint = undefined; return false; }
   let fingerprint: string | undefined = head.slice(1);
   const files = new Map<string, SubagentFile>(), seenMeta = new Map<string, { stamp: string; mtime: number }>();
-  for (let i = 1; i < fields.length && fields[i].startsWith('@'); i += 5) {
-    const [, metaStat = '', jsonlStat = '', metaText = '', heads = ''] = fields.slice(i, i + 5);
+  for (let i = 1; i < fields.length && fields[i].startsWith('@'); i += 6) {
+    const [, metaStat = '', jsonlStat = '', ends = '', metaText = '', heads = ''] = fields.slice(i, i + 6);
+    const interrupted = new Map<string, string>();
+    for (const line of ends.split('\n')) {
+      const [id, time] = line.split(' ');
+      if (id && activityTaskId(id) && time && Number.isFinite(Date.parse(time))) interrupted.set(id, new Date(Date.parse(time)).toISOString());
+    }
     const stamps = new Map<string, { stamp: string; mtime: number }>();
     for (const line of metaStat.split('\n')) {
       const [name, size, mtime, mode] = line.split(' '), id = META_NAME.exec(name ?? '')?.[1];
@@ -201,7 +251,8 @@ export function applySubagentPoll(frame: Buffer, state: SubagentPollState, bsd: 
       // Without a meta file read at its current stamp, it is listed without one until it is.
       if (stamp && meta?.stamp !== stamp.stamp) fingerprint = undefined;
       files.set(id, { agentId: id, ...(meta?.stamp === stamp?.stamp && meta?.fields),
-        ...(stamp && { metaModifiedAt: new Date(stamp.mtime * 1000).toISOString() }), ...(state.starts.has(id) && { startedAt: state.starts.get(id) }) });
+        ...(stamp && { metaModifiedAt: new Date(stamp.mtime * 1000).toISOString() }), ...(state.starts.has(id) && { startedAt: state.starts.get(id) }),
+        ...(interrupted.has(id) && { interruptedAt: interrupted.get(id) }) });
     }
   }
   // Forget what was read of files that are gone.

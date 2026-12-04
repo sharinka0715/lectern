@@ -36,6 +36,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.2',
+    features: [],
+    fixes: [
+      ['运行到一半被停止的子代理（主代理用 TaskStop 停掉，或在终端里停止）不再一直显示为运行中；启动它的那段对话没有加载时也一样。',
+        'A subagent stopped mid-run (by the main agent with TaskStop, or from the terminal) no longer shows as running, also when the part of the conversation that launched it is not loaded.'],
+    ],
+  },
+  {
     version: '0.3.1',
     features: [],
     changes: [
