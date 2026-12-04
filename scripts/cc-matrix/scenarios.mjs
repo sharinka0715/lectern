@@ -248,7 +248,11 @@ export async function prepareFolders(sandbox, phase = 'main') {
   const fresh = path.join(sandbox.root, 'fresh-work');
   // Background tasks run without permission questions: auto mode off, the tools allowed.
   const tasks = path.join(sandbox.root, 'tasks-work');
-  for (const dir of [perm, fresh, path.join(tasks, '.claude')]) await mkdir(dir, { recursive: true });
+  // The task list tools: Claude Code offers them to the Claude 5 models only when opted in (2.1.310+).
+  const todo = path.join(sandbox.root, 'todo-work');
+  for (const dir of [perm, fresh, path.join(tasks, '.claude'), path.join(todo, '.claude')]) await mkdir(dir, { recursive: true });
+  await writeFile(path.join(todo, '.claude', 'settings.json'), JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+    permissions: { allow: ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ToolSearch'] } }));
   await writeFile(path.join(tasks, '.claude', 'settings.json'), JSON.stringify({ permissions: { disableAutoMode: 'disable', allow: ['Bash', 'Monitor', 'ToolSearch', 'TaskStop'] } }));
   // The permission folder turns auto mode off, Claude Code's documented opt-out
   // (permissions.disableAutoMode): sessions there start in manual mode and ask.
@@ -261,6 +265,7 @@ export async function prepareFolders(sandbox, phase = 'main') {
   const config = JSON.parse(await readFile(configFile, 'utf8'));
   config.projects[perm] = { ...config.projects[main] };
   config.projects[tasks] = { ...config.projects[main] };
+  config.projects[todo] = { ...config.projects[main] };
   await writeFile(configFile, JSON.stringify(config, null, 2));
   const settingsFile = path.join(sandbox.config, 'settings.json'), settings = JSON.parse(await readFile(settingsFile, 'utf8'));
   await writeFile(settingsFile, JSON.stringify({ ...settings, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } }, null, 2));
@@ -270,6 +275,7 @@ export async function prepareFolders(sandbox, phase = 'main') {
     // Added the way the app adds a folder: running chats only, no history scan.
     fresh: { id: 'ccm-fresh', name: 'ccm-fresh', cwd: fresh, historyScan: false },
     tasks: { id: 'ccm-tasks', name: 'ccm-tasks', cwd: tasks },
+    todo: { id: 'ccm-todo', name: 'ccm-todo', cwd: todo },
   };
 }
 
@@ -1130,18 +1136,39 @@ export const SCENARIOS = [
         assert.ok(!replies.some(m => m.text.includes('I will reply with the marker')), 'folded thinking is not reply text');
       });
       await check('tasks', async () => {
-        await ui.waitStatus('idle', 30_000);
-        const offered = api.requests.find(r => r.kind === 'main')?.tools ?? [];
-        const tool = ['TodoWrite', 'TaskCreate'].find(name => offered.includes(name));
-        ctx.note('task-tool', tool ?? `none of TodoWrite/TaskCreate among ${offered.join(',')}`);
-        if (!tool) return { skip: `this release offers no TodoWrite or TaskCreate tool to the main loop (deferred or disabled)` };
-        const input = tool === 'TodoWrite'
-          ? { todos: [{ content: 'Check the matrix', status: 'in_progress', activeForm: 'Checking the matrix' }, { content: 'Write the report', status: 'pending', activeForm: 'Writing the report' }] }
-          : { subject: 'Check the matrix', description: 'Run every scenario', activeForm: 'Checking the matrix' };
-        api.script('tasks', ({ step }) => step === 0 ? { blocks: [{ type: 'tool_use', name: tool, input }] } : { text: 'Planned (ccm-tasks-done).' });
-        await ui.send('Plan the work ccm:tasks');
-        await ui.waitReply('ccm-tasks-done');
-        await page.waitForFunction(() => /Check the matrix/.test(document.querySelector('.conversation-tasks, .task-list, [data-task-list]')?.textContent ?? document.body.textContent), null, { timeout: 20_000 });
+        // Offered to the main loop, or a deferred tool that ToolSearch loads first.
+        const names = body => (body.tools ?? []).map(tool => tool.name);
+        const called = (messages, name) => messages.some(m => Array.isArray(m.content) && m.content.some(b => b.type === 'tool_use' && b.name === name));
+        const todos = { todos: [{ content: 'Check the matrix', status: 'in_progress', activeForm: 'Checking the matrix' }, { content: 'Write the report', status: 'pending', activeForm: 'Writing the report' }] };
+        const creates = [{ subject: 'Check the matrix', description: 'Run every scenario', activeForm: 'Checking the matrix' },
+          { subject: 'Write the report', description: 'Sum up the results', activeForm: 'Writing the report' }];
+        const calls = (messages, name) => messages.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(b => b.type === 'tool_use' && b.name === name).length;
+        let used;
+        // TodoWrite once; or TaskCreate twice, then TaskUpdate puts the first in progress (its ID from "Task #N").
+        api.script('tasks', ({ body, messages }) => {
+          const offered = names(body), tool = ['TodoWrite', 'TaskCreate'].find(name => offered.includes(name));
+          if (!tool && offered.includes('ToolSearch') && !called(messages, 'ToolSearch'))
+            return { blocks: [{ type: 'tool_use', name: 'ToolSearch', input: { query: 'select:TaskCreate,TaskUpdate,TodoWrite', max_results: 3 } }] };
+          used ??= tool;
+          if (tool === 'TodoWrite' && !called(messages, tool)) return { blocks: [{ type: 'tool_use', name: tool, input: todos }] };
+          if (tool === 'TaskCreate' && calls(messages, tool) < creates.length) return { blocks: [{ type: 'tool_use', name: tool, input: creates[calls(messages, tool)] }] };
+          const id = /Task #(\d+)/.exec(messages.map(m => textOf(m.content)).join('\n'))?.[1];
+          if (tool === 'TaskCreate' && offered.includes('TaskUpdate') && id && !called(messages, 'TaskUpdate'))
+            return { blocks: [{ type: 'tool_use', name: 'TaskUpdate', input: { taskId: id, status: 'in_progress' } }] };
+          return { text: 'Planned (ccm-tasks-done).' };
+        });
+        // A new chat where the task list tools are offered (folders.todo opts in).
+        await startChat(ctx, folders.todo, 'Plan the work ccm:tasks');
+        await ui.waitReply('ccm-tasks-done', { timeout: 60_000 });
+        const first = api.requests.find(r => r.script === 'tasks');
+        ctx.note('task-tool', { used: used ?? null, offered: ['TodoWrite', 'TaskCreate', 'ToolSearch'].filter(name => first?.tools.includes(name)) });
+        assert.ok(used, `a task list tool is offered with CLAUDE_CODE_ENABLE_TODO_TOOLS (directly or through ToolSearch): ${JSON.stringify(first?.tools)}`);
+        // Lectern's own task list above the input box, not the tool row that also names the task.
+        await page.waitForFunction(() => document.querySelector('.conversation-tasks li[data-task-status="in_progress"]')?.textContent.includes('Check the matrix'), null, { timeout: 20_000 })
+          .catch(() => {});
+        const items = await page.locator('.conversation-tasks li').evaluateAll(rows => rows.map(row => [row.textContent.trim(), row.dataset.taskStatus]));
+        ctx.note('task-list', items);
+        assert.deepEqual(items, [['Check the matrix', 'in_progress'], ['Write the report', 'pending']]);
       });
     },
   },
@@ -1880,7 +1907,8 @@ export const SCENARIOS = [
         }
       };
       await check('subagent-stopped', async () => {
-        if (compareVersions(ctx.version, '2.1.310') < 0) return { skip: `Claude Code ${ctx.version} keeps no subagent state in meta files: the transcript's state` };
+        // Before 2.1.310 no meta file keeps the state: the transcript's notification says it (live only).
+        const older = compareVersions(ctx.version, '2.1.310') < 0;
         try {
           await startChat(ctx, folders.main, 'Launch and stop a helper ccm:sa-stop-main');
           await ui.waitReply('ccm-sa-stop-done', { timeout: 120_000 });
@@ -1889,13 +1917,14 @@ export const SCENARIOS = [
           const transcript = await poll(() => subagentFile(id, '.jsonl'), Boolean);
           const interrupted = records => /^\[Request interrupted by user/.test(textOf(records.filter(r => r.type === 'user' || r.type === 'assistant').at(-1)?.message?.content));
           const ended = await poll(() => readJsonl(transcript).catch(() => []), interrupted, 20_000);
-          const meta = JSON.parse(await readFile(await subagentFile(id, '.meta.json'), 'utf8'));
+          const meta = JSON.parse(await readFile(await subagentFile(id, '.meta.json'), 'utf8').catch(() => '{}'));
           note('native', { metaKeys: Object.keys(meta).sort(), finished: meta.finished ?? null, stoppedByUser: meta.stoppedByUser ?? null, endsInterrupted: interrupted(ended) });
           await openRow();
           const live = await settled();
           assert.equal(live, 'stopped', 'stopped while its conversation still runs');
           assert.equal(await page.locator(sel.activeRow).getAttribute('data-session-live'), 'true', 'its process still runs');
           await page.screenshot({ path: path.join(ctx.dir, 'subagent-stop.live.png') }).catch(() => {});
+          if (older) return;
           // A fresh read with its launch and its stop on a page not loaded: the folder alone says it.
           await ui.waitStatus('idle', 60_000);
           await ui.send('Write a long note ccm:sa-stop-filler');

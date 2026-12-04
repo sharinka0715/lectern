@@ -1,0 +1,40 @@
+
+✻ Sautéed for 0s · done 10:33 PM
+
+❯ Prompt number 10 ccm:rs10
+
+● Reply 10.
+
+✻ Worked for 0s · done 10:33 PM
+
+❯ Prompt number 11 ccm:rs11
+
+● Reply 11.
+
+✻ Brewed for 0s · done 10:33 PM
+
+❯ Prompt number 12 ccm:rs12
+
+● Reply 12.
+
+✻ Worked for 0s · done 10:33 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ scroll wheel is sending arrow keys · PgUp/PgDn to scroll ▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ Write the notes ccm:rsw
+  │ (18s ago)
+
+  The conversation goes back to before this message.
+  The code will be restored -2 in notes.txt.
+
+  ❯ 1. Restore code and conversation
+    2. Restore conversation
+    3. Restore code
+    4. Summarize from here
+    5. Summarize up to here
+    6. Never mind
+
+  ⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.
+

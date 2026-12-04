@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readRewind } from '../src/core/turn-controls';
+import { classifySessionScreen } from '../src/core/screen';
 import { checkpointPosition, performTurnAction, type TurnDriver } from '../src/backend/native-turn-controls';
 import { rewindChoices, type RewindChoice } from '../src/shared/turn-controls';
 import { rewindCodeNote, rewindText } from '../src/renderer/RewindConfirm';
 
 // Claude Code's /rewind with code changes (Write/Edit since the prompt), summaries and long lists;
-// pages from real Claude Code 2.1.300–2.1.332 in the matrix sandbox (fake content).
+// pages from real Claude Code 2.1.300–2.1.337 in the matrix sandbox (fake content).
 const page = (name: string) => readFileSync(new URL(`./fixtures/rewind-choices/${name}.txt`, import.meta.url), 'utf8');
 const all: RewindChoice[] = ['Restore code and conversation', 'Restore conversation', 'Restore code', 'Summarize from here', 'Summarize up to here', 'Never mind'];
 
@@ -107,6 +108,25 @@ test('a rewind counts from the bottom of the list when only its newest prompts w
   assert.throws(() => checkpointPosition(list, { index: 3, prompts: newest.map(text => text.replace('turn 35', 'turn 3x')), partial: true }), /对齐/u);
   const focused = readRewind(page('2.1.332-long-focused'))!;
   assert.equal(checkpointPosition(focused, { index: 0, prompts: Array.from({ length: 40 }, (_, i) => `Long turn ${i + 1} ccm:lg${i + 1}`) }), 4);
+});
+
+test('2.1.337 hints "↑/↓ to navigate" under the list: the same list, menu and waiting state as before', () => {
+  // The same conversation's list in 2.1.334 and 2.1.337, three rows up from "(current)".
+  const before = readRewind(page('2.1.334-long-list'))!, after = readRewind(page('2.1.337-long-list'))!;
+  assert.deepEqual(after, before);
+  assert.deepEqual([after.stage, after.before, after.after, after.rows[after.focused].label, after.rows.length], ['checkpoint', 2, 3, 'Prompt number 10 ccm:rs10', 9]);
+  const newest = Array.from({ length: 12 }, (_, i) => `Prompt number ${i + 1} ccm:rs${i + 1}`);
+  for (const index of [0, 9, 11]) assert.equal(checkpointPosition(after, { index, prompts: newest, partial: true }),
+    checkpointPosition(before, { index, prompts: newest, partial: true }), `the same landing for prompt ${index + 1}`);
+  const top = readRewind(page('2.1.337-code-list'))!;
+  assert.deepEqual([top.focused, top.rows[0], top.after], [0, { label: 'Write the notes ccm:rsw', detail: 'notes.txt +2' }, 4]);
+  const current = readRewind(page('2.1.337-list-current'))!;
+  assert.deepEqual([current.rows[current.focused].label, current.before], ['(current)', 4]);
+  for (const name of ['2.1.337-long-list', '2.1.337-code-list', '2.1.337-list-current', '2.1.334-long-list'])
+    assert.equal(classifySessionScreen(page(name)).status, 'waiting', name);
+  // The confirmation is unchanged.
+  const confirm = readRewind(page('2.1.337-code-confirm'))!;
+  assert.deepEqual([confirm.stage, confirm.message, rewindChoices(confirm)], ['confirm', 'Write the notes ccm:rsw', all]);
 });
 
 test('a rewind summary\'s receipt says which way, how many and the context typed', async () => {

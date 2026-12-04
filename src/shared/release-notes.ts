@@ -43,6 +43,8 @@ export const releaseNotes: ReleaseNote[] = [
         'A subagent stopped mid-run (by the main agent with TaskStop, or from the terminal) no longer shows as running, also when the part of the conversation that launched it is not loaded.'],
       ['在对话里切换模型或推理强度后，新对话会重新读取 Claude Code 的默认值，不再按过时的默认值启动而出错。',
         "After a model or effort switch in a conversation, new chats read Claude Code's defaults again instead of starting from stale ones and failing."],
+      ['兼容 Claude Code 2.1.337 的回退菜单，回退不再停在「尚未确认原生命令的结果」。',
+        'Rewind works with the menu of Claude Code 2.1.337 instead of stopping at a native command whose result was not confirmed.'],
     ],
   },
   {

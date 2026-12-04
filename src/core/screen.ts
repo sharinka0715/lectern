@@ -193,7 +193,8 @@ function classifyLines(allLines: string[]): SessionScreenClassification {
     return { status: 'waiting', detail: t('core.waitingBypass') };
   }
   if (has(10, /^\s*Press Enter to continue(?:…|\.{3})?\s*$/i)) return { status: 'waiting', detail: t('core.waitingStartupNotice') };
-  if (has(10, /^\s*Enter to continue\s*[·•]\s*Esc to cancel\s*$/)) return { status: 'waiting', detail: t('core.waitingTerminalNotice') };
+  // Also the /rewind list, whose hints start with "↑/↓ to navigate" from 2.1.337.
+  if (has(10, /^\s*(?:↑\/↓ to navigate\s*[·•]\s*)?Enter to continue\s*[·•]\s*Esc to cancel\s*$/)) return { status: 'waiting', detail: t('core.waitingTerminalNotice') };
   const trustSelector = has(64, /^\s*Quick safety check: Is this a project you created or one you trust\?/i)
     && has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)\s*$/i)
     && has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?No, (?:exit|continue without these permissions)\s*$/i)

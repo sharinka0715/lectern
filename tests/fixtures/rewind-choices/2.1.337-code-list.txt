@@ -1,0 +1,40 @@
+
+✻ Worked for 0s · done 10:33 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ scroll wheel is sending arrow keys · PgUp/PgDn to scroll ▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+  ❯ Write the notes ccm:rsw
+    notes.txt +2
+
+    Prompt number 1 ccm:rs1
+    No code changes
+
+    Prompt number 2 ccm:rs2
+    No code changes
+
+    Prompt number 3 ccm:rs3
+    No code changes
+
+    Prompt number 4 ccm:rs4
+    No code changes
+
+    Prompt number 5 ccm:rs5
+    No code changes
+
+    Prompt number 6 ccm:rs6
+    No code changes
+
+    Prompt number 7 ccm:rs7
+    No code changes
+
+    Prompt number 8 ccm:rs8
+    No code changes
+
+    Prompt number 9 ccm:rs9
+    No code changes
+
+    ↓ 4 more
+
+  ↑/↓ to navigate · Enter to continue · Esc to cancel

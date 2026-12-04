@@ -196,6 +196,8 @@ export function rewindGuardLines(view: string) {
   return start < 0 ? undefined : lines.length - start - 1;
 }
 
+/** The list's key hints; 2.1.337 adds "↑/↓ to navigate" in front. */
+const rewindListFooter = /^(?:↑\/↓ to navigate · )?Enter to continue · Esc to cancel$/u;
 const rewindChoice = /^(?:(❯)\s+)?(?:([↑↓])\s+)?(\d+)\. (Restore code and conversation|Restore conversation and code|Restore conversation|Restore code|Summarize from here|Summarize up to here|Never mind)(?:: (.*))?$/u;
 export function readRewind(view: string): RewindMenu | undefined {
   const lines = linesOf(view);
@@ -206,7 +208,7 @@ export function readRewind(view: string): RewindMenu | undefined {
   let rows: RewindMenu['rows'] = [], focused = -1, stage: RewindMenu['stage'], message: string | undefined;
   const notes: string[] = [], warnings: string[] = [];
   let before = 0, after = 0;
-  if (/^Restore the (?:code and\/or )?conversation to the point before…$/u.test(blocks[0]) && blocks.at(-1)?.trim() === 'Enter to continue · Esc to cancel') {
+  if (/^Restore the (?:code and\/or )?conversation to the point before…$/u.test(blocks[0]) && rewindListFooter.test(blocks.at(-1)?.trim() ?? '')) {
     stage = 'checkpoint';
     const entries = blocks.slice(1,-1).join('\n\n').split('\n');
     const overflow = (line: string, arrow: string) => new RegExp(`^\\s+${arrow} ([1-9]\\d{0,6}) more$`, 'u').exec(line)?.[1];
