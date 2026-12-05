@@ -22,6 +22,12 @@ export interface CatalogEntry {
   effortIds: Record<EffortLevel, string>;
 }
 
+/** How long switches stay quiet before the machine's lists are read again (refreshMachineSoon). */
+export const REFRESH_SETTLE_MS = 1500;
+const later = (fire: () => void, ms: number) => { const timer = setTimeout(fire, ms); timer.unref?.(); return timer; };
+/** The machine part of catalogKey: every configuration file of one machine starts with it. */
+const machineKey = (workspace: Workspace) => catalogKey(workspace).slice(0, -'null]'.length);
+
 /** One configuration of Claude Code on one machine: the endpoint, and the
  * conversation's optional settings file. */
 export function catalogKey(workspace: Workspace, file: string | null = null): string {
@@ -38,6 +44,12 @@ export class ModelCatalogs extends EventEmitter {
   private readonly entries = new Map<string, CatalogEntry>();
   /** When each machine's lists were last asked to be read again (refreshMachine). */
   private readonly refreshedAt = new Map<string, number>();
+  /** Reads waiting for switches to settle (refreshMachineSoon), by machine. */
+  private readonly soon = new Map<string, { workspace: Workspace; timer: ReturnType<typeof setTimeout> }>();
+  /** Switches typing now (hold). */
+  private holds = 0;
+  /** refreshMachineSoon's wait (tests shorten it). */
+  settleMs = REFRESH_SETTLE_MS;
   private closed = false;
 
   constructor(private readonly backend: Pick<Backend, 'probeModelCatalog'>) { super(); }
@@ -104,7 +116,8 @@ export class ModelCatalogs extends EventEmitter {
    * saved in the user's own settings, under every one. `unlessWithinMs`: not when the machine's
    * lists were asked to be read again that recently (one switch seen twice). */
   refreshMachine(workspace: Workspace, unlessWithinMs = 0): void {
-    const machine = catalogKey(workspace).slice(0, -'null]'.length), now = Date.now();
+    const machine = machineKey(workspace), now = Date.now();
+    this.cancelSoon(machine);
     if (unlessWithinMs && now - (this.refreshedAt.get(machine) ?? -Infinity) < unlessWithinMs) return;
     this.refreshedAt.set(machine, now);
     for (const [key, entry] of this.entries) {
@@ -113,8 +126,37 @@ export class ModelCatalogs extends EventEmitter {
     }
   }
 
-  /** The list once the reads in flight (and those queued after them) are done. */
+  /** refreshMachine once switches have settled: `afterMs` after the last call and no switch still
+   * typing (`hold`). A run of switches reads once, and the probe (a Claude Code process of its own)
+   * does not compete with the keys of the next switch. Already asked within `unlessWithinMs`: not again. */
+  refreshMachineSoon(workspace: Workspace, { afterMs = this.settleMs, unlessWithinMs = 0 } = {}): void {
+    if (this.closed) return;
+    const machine = machineKey(workspace);
+    if (unlessWithinMs && !this.soon.has(machine) && Date.now() - (this.refreshedAt.get(machine) ?? -Infinity) < unlessWithinMs) return;
+    this.cancelSoon(machine);
+    const fire = () => {
+      if (this.holds > 0) { this.soon.set(machine, { workspace, timer: later(fire, afterMs) }); return; }
+      this.soon.delete(machine);
+      this.refreshMachine(workspace);
+    };
+    this.soon.set(machine, { workspace, timer: later(fire, afterMs) });
+  }
+  private cancelSoon(machine: string) {
+    clearTimeout(this.soon.get(machine)?.timer);
+    this.soon.delete(machine);
+  }
+  /** A switch types into a conversation: a pending read waits until `release`. */
+  hold(): () => void {
+    this.holds++;
+    let released = false;
+    return () => { if (!released) { released = true; this.holds--; } };
+  }
+
+  /** The list once the reads in flight (and those queued after them) are done; a read waiting for
+   * switches to settle starts at once (a new chat checks its choices against the new defaults). */
   async settled(workspace: Workspace, file: string | null = null): Promise<ModelCatalog | undefined> {
+    const pending = this.soon.get(machineKey(workspace));
+    if (pending) this.refreshMachine(pending.workspace);
     const entry = this.get(workspace, file);
     while (entry?.loading && !this.closed) await entry.loading.catch(() => {});
     return entry?.catalog;
@@ -173,6 +215,7 @@ export class ModelCatalogs extends EventEmitter {
 
   async dispose(): Promise<void> {
     this.closed = true;
+    for (const machine of [...this.soon.keys()]) this.cancelSoon(machine);
     this.removeAllListeners();
     await Promise.allSettled([...this.entries.values()].map(entry => entry.loading));
     this.entries.clear();

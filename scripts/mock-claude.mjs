@@ -234,6 +234,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // status: written from the first permission prompt on and kept current until the process exits.
 let presence;
 const presenceFile = path.join(config, 'sessions', `${process.pid}.json`);
+// Out of a turn: idle, or busy while subagents are listed (Claude Code keeps busy after its reply
+// while background subagents run, the empty prompt back on screen).
+const settled = () => fixtureAgents ? 'busy' : 'idle';
 function setPresence(status, waitingFor) {
   if (!presence) {
     const procStart = process.platform === 'linux' ? readFileSync('/proc/self/stat', 'utf8').replace(/^.*\) /s, '').split(' ')[19]
@@ -296,7 +299,7 @@ function decide(choice) {
     append(linked('user', [{ type: 'text', text: '[Request interrupted by user for tool use]' }], lastUuid));
   }
   busy = false;
-  setPresence('idle');
+  setPresence(settled());
 }
 // Claude Code's native /goal (2.1.331's records and screen, research in CLAUDE.md "目标"): `/goal <condition>`
 // sets it and starts a turn; `/goal clear` (and stop|off|reset|none|cancel) clears it, at once even while
@@ -378,7 +381,7 @@ async function evaluate(verdict, token) {
   return true;
 }
 const notice = content => { systemRecord('informational', { content, level: 'notice' }); history.push({ role: 'note', text: `⏺ ${content}` }); };
-const endTurn = () => { systemRecord('turn_duration', { durationMs: 1000, messageCount: history.length }); busy = false; preview = ''; if (presence) setPresence('idle'); draw(); };
+const endTurn = () => { systemRecord('turn_duration', { durationMs: 1000, messageCount: history.length }); busy = false; preview = ''; if (presence) setPresence(settled()); draw(); };
 
 /** `/goal …` entered, idle or busy (Claude Code runs it at once). */
 function goalCommand(args) {
@@ -505,7 +508,7 @@ async function answer(text) {
   draw();
   // A message continues a paused goal, and the goal is checked when Claude stops.
   if (goal) { goal.paused = false; await evaluate('not-met', token); }
-  if (presence) setPresence('idle');
+  if (presence) setPresence(settled());
 }
 process.stdin.setRawMode?.(true);
 process.stdin.setEncoding('utf8');
@@ -549,7 +552,7 @@ process.stdin.on('data', chunk => {
     }
     const char = chunk[i++];
     if (char === '\x03') { process.exit(0); }
-    if (char === '\x1b') { generation++; busy = false; preview = ''; if (presence) setPresence('idle'); draw(); continue; }
+    if (char === '\x1b') { generation++; busy = false; preview = ''; if (presence) setPresence(settled()); draw(); continue; }
     if (char === '\r' && !pasted) {
       const text = input.trim(); clearDraft();
       const inline = aliasModels && /^\/(model|effort) (\S+)$/.exec(text);
@@ -607,11 +610,16 @@ let drawnTick = 0, drawnSecond = 0;
 setInterval(() => {
   const [next, agents] = readFixtureState(), rows = readFixtureRows();
   const tick = Math.floor((Date.now() - agentsSince) / tickMs), second = Math.floor(Date.now() / 1000);
-  if (next !== fixtureState || agents !== fixtureAgents || rows !== fixtureRows) { [fixtureState, fixtureAgents, fixtureRows] = [next, agents, rows]; draw(); }
+  if (next !== fixtureState || agents !== fixtureAgents || rows !== fixtureRows) {
+    const listed = !!agents !== !!fixtureAgents;
+    [fixtureState, fixtureAgents, fixtureRows] = [next, agents, rows];
+    if (listed && presence && !busy) setPresence(settled());
+    draw();
+  }
   else if (typeof fixtureAgents === 'number' && tick !== drawnTick) { drawnTick = tick; draw(); }
   else if (fixtureAgents && fixtureRows && second !== drawnSecond) { drawnSecond = second; draw(); }
 }, 25);
 draw();
 // LECTERN_MOCK_PRESENCE=1: the session record from the start, idle, as real Claude Code (2.1.300+) keeps it.
-if (process.env.LECTERN_MOCK_PRESENCE === '1') setPresence('idle');
+if (process.env.LECTERN_MOCK_PRESENCE === '1') setPresence(settled());
 }

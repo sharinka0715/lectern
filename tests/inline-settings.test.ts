@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Backend, quoteShell, runCommand } from '../src/backend';
@@ -112,10 +112,23 @@ const effortRedraw = JSON.parse(readFileSync(new URL('./fixtures/settings/effort
   idle: string; beforeRedraw: string; afterRedraw: string;
 };
 
-for (const scenario of ['redraw', 'edited draft', 'repeated redraw', 'lost receipt', 'refused paste'] as const) {
+// 'busy redraw': the same redraw while background subagents keep Claude Code busy (its session record
+// says busy, the empty prompt back on screen): Enter is pressed again all the same (a CI failure of
+// background-settings, 2.1.330 and 2.1.337).
+for (const scenario of ['redraw', 'busy redraw', 'edited draft', 'repeated redraw', 'lost receipt', 'refused paste'] as const) {
   test(`inline effort handles ${scenario} at guarded command entry`, { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+    const presence = process.env.LECTERN_MOCK_PRESENCE;
+    if (scenario === 'busy redraw') process.env.LECTERN_MOCK_PRESENCE = '1';
+    t.after(() => { if (presence === undefined) delete process.env.LECTERN_MOCK_PRESENCE; else process.env.LECTERN_MOCK_PRESENCE = presence; });
     await withFixture(t, true, async (backend, workspace, capture, privateServer) => {
+      if (scenario === 'busy redraw') await listAgents(workspace, 'ready agents:3');
       const pane = await backend.createSession(workspace), paneId = pane.paneId!;
+      if (scenario === 'busy redraw') {
+        const sessions = join(workspace.cwd, 'config', 'sessions');
+        const status = async () => { for (const name of await readdir(sessions).catch(() => [])) { try { return JSON.parse(readFileSync(join(sessions, name), 'utf8')).status; } catch {} } };
+        for (let i = 0; i < 80 && await status() !== 'busy'; i++) await pause(50);
+        assert.equal(await status(), 'busy', 'busy with its subagents');
+      }
       for (let i = 0; i < 80 && !(await capture(paneId)).includes('shortcuts'); i++) await pause(25);
       const ticket = backend.bindSettingChoices(workspace, pane.id, paneId, await listChoices(backend, workspace, 'effort'));
       const choice = ticket.options.find(option => option.label === 'high')!;
@@ -148,7 +161,7 @@ for (const scenario of ['redraw', 'edited draft', 'repeated redraw', 'lost recei
             frame = effortRedraw.afterRedraw.replace(' high', ' high local');
           } else if (scenario === 'repeated redraw') {
             frame = frame === effortRedraw.beforeRedraw ? effortRedraw.afterRedraw : effortRedraw.beforeRedraw;
-          } else if (scenario === 'redraw' && enters === 1) {
+          } else if ((scenario === 'redraw' || scenario === 'busy redraw') && enters === 1) {
             frame = effortRedraw.afterRedraw;
           } else {
             // Check the fixture frame at dispatch, then observe the real TUI receipt.
@@ -173,7 +186,7 @@ for (const scenario of ['redraw', 'edited draft', 'repeated redraw', 'lost recei
         assert.equal(verified.options.find(option => option.current)?.label, 'high');
       }
       assert.equal(pastes, scenario === 'refused paste' ? 3 : 1);
-      assert.equal(enters, scenario === 'redraw' ? 2 : scenario === 'repeated redraw' ? 4 : 1);
+      assert.equal(enters, scenario === 'redraw' || scenario === 'busy redraw' ? 2 : scenario === 'repeated redraw' ? 4 : 1);
       assert.equal(erases, scenario === 'repeated redraw' ? 1 : 0);
       const screen = await capture(paneId);
       if (scenario === 'edited draft') assert.match(screen, /❯ \/effort high local/);

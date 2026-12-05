@@ -894,7 +894,7 @@ export class Controller extends EventEmitter {
           else if (previous && previous.effort !== statusLine.effort) this.settingsCache.invalidateSelection(handle, 'effort');
           // Switched in the terminal too (a switch from Lectern has asked already): new defaults.
           if (previous && (previous.modelId !== statusLine.modelId || previous.effort !== statusLine.effort))
-            this.catalogs.refreshMachine(watch.workspace, SWITCH_REFRESH_QUIET_MS);
+            this.catalogs.refreshMachineSoon(watch.workspace, { unlessWithinMs: SWITCH_REFRESH_QUIET_MS });
           this.statusLines.set(handle, statusLine);
         } else statusLine = this.statusLines.get(handle);
       }
@@ -1616,9 +1616,12 @@ export class Controller extends EventEmitter {
     this.settingRevision++;
     watch.snapshot = { ...watch.snapshot, settingBusy: true };
     this.publish(watch, 'settings-start');
+    // A read of the machine's lists waits for this switch to end (ModelCatalogs.hold).
+    const release = this.catalogs.hold();
     return diagnostic.operation('controller.settings', { workspaceId, sessionId, watchId: watch.id }, async () => {
       try { return await action(); }
       finally {
+        release();
         this.sending = false;
         this.settingOperation = undefined;
         finish();
@@ -1685,7 +1688,7 @@ export class Controller extends EventEmitter {
         if (result.kind !== menu.kind || !this.settingsCache.rememberApplied(handle, result)) throw new Error(t('controller.processChangedConfirm'));
         // Claude Code saves a one-step model switch and every effort switch as the default of new
         // sessions: the machine's lists say what a new chat starts with.
-        this.catalogs.refreshMachine(watch.workspace);
+        this.catalogs.refreshMachineSoon(watch.workspace);
         // Reproject the verified acknowledgement so even a caller reusing the
         // returned menu gets the current GUI handles, never the native ticket.
         return this.settingsCache.state(handle, catalog, this.watch === watch ? watch.snapshot.statusLine : undefined)!.menus[menu.kind]!;

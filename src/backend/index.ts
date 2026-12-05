@@ -2053,10 +2053,12 @@ sleep 0.1`, false, undefined, true), async () => {
         try {
           // An advisory can repaint after the paste echo. Re-read before each retry
           // and keep Enter bound to the full frame that still holds our draft.
+          // Pressed again while the input box still holds the command and no turn runs: background
+          // subagents keep Claude Code's record busy after its reply, with the prompt back on screen.
           await sendGuarded(() => submitCommand(command, paneId), async () => {
             const frame = await read(false);
             const status = last?.pane.native?.status;
-            if (!holdsCommand(frame) || (status !== undefined && status !== 'idle')) {
+            if (!holdsCommand(frame) || turnComposer(frame.viewport)?.running || (status !== undefined && status !== 'idle' && status !== 'busy')) {
               throw new SessionSettingError(t('native.composerBusyNoCommand'));
             }
           }, 4);

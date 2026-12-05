@@ -47,6 +47,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Rewind works with the menu of Claude Code 2.1.337 instead of stopping at a native command whose result was not confirmed.'],
       ['回复比终端窗口还高时，开头滚出屏幕后对话界面仍随输出实时更新，不再等整段写完才一次性出现。',
         'A reply taller than the terminal keeps updating in the chat as it streams once its start has scrolled off, instead of appearing only when complete.'],
+      ['后台子代理运行时切换模型或推理强度，不再因提示行重绘而报「画面一直在变化」并放弃切换。',
+        'Switching the model or effort while background subagents run no longer gives up with "the screen kept changing" when a hint above the input box is redrawn.'],
     ],
   },
   {

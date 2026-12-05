@@ -14,6 +14,8 @@ import type { SettingChoices } from '../src/backend/native-settings';
 const composer = '──────────────────────────\n❯ \n──────────────────────────\n  ? for shortcuts';
 const workspace: Workspace = { id: 'settings-test', name: 'Project A', kind: 'local', cwd: '/tmp' };
 const tick = () => new Promise(resolve => setImmediate(resolve));
+/** Past the harness's 10 ms wait for switches to settle (ModelCatalogs.settleMs). */
+const settle = () => new Promise(resolve => setTimeout(resolve, 40)).then(tick);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -71,6 +73,8 @@ async function harness(t: TestContext) {
     invalidateWorkspace() {}, resetRead() {}, async dispose() {},
   } as unknown as Backend;
   const controller = new Controller(store, backend);
+  // A switch reads the machine's lists again once switches settle: 10 ms here, not 1.5 s.
+  (controller as any).catalogs.settleMs = 10;
   const sibling = controller.sibling();
   t.after(async () => { await sibling.detach(); await controller.dispose(); await rm(directory, { recursive: true, force: true }); });
   const watch = (id = 'chat') => controller.watchSession(workspace.id, id);
@@ -156,6 +160,7 @@ test('cached options project only the watched business snapshot or verified appl
   assert.ok((await h.read('model', 'second')).options.every(option => !option.current));
   await assert.rejects(h.apply(h.latest().settings!.menus.model!, 0, 'chat'), /选择/);
   await assert.rejects(h.apply(model, 0, 'second'), /重新读取/);
+  await settle();
   assert.deepEqual(h.probes, [workspace.id, workspace.id], 'the verified switch reads the list again once; the status line showing it soon after does not');
   assert.deepEqual(h.writes, ['set:chat']);
 });
@@ -446,8 +451,9 @@ test('a switch in a conversation reads the machine\'s lists again: new chats get
     assert.deepEqual([h.probes.length, updates], [1, 1]);
     switched = true;
     await h.apply(model, 1);
-    await tick();
-    assert.equal(h.probes.length, 2, 'read again once the switch is verified');
+    assert.equal(h.probes.length, 1, 'not at once: another switch may follow');
+    await settle();
+    assert.equal(h.probes.length, 2, 'read again once the switch is verified and switches settled');
     const meanwhile = await h.controller.modelCatalog(workspace.id);
     assert.equal(meanwhile.status === 'ready' && meanwhile.catalog.defaults.model, 'query-code', 'the old list until the new one is in');
     // A new chat sent meanwhile is checked against the new defaults: high is not offered any more.
@@ -455,7 +461,7 @@ test('a switch in a conversation reads the machine\'s lists again: new chats get
     const started = h.controller.createSession(workspace.id, { effort: 'low' });
     // Switched again while the read runs: one more read after it.
     await h.apply(await h.read('model'), 1);
-    await tick();
+    await settle();
     assert.equal(h.probes.length, 2);
     pending.resolve();
     await refused;
@@ -469,6 +475,23 @@ test('a switch in a conversation reads the machine\'s lists again: new chats get
   } finally { pending.resolve(); }
 });
 
+test('switches in a row read the lists once, after the last; a new chat meanwhile reads them at once', async t => {
+  const h = await harness(t);
+  (h.controller as any).catalogs.settleMs = 300;
+  await h.watch();
+  await h.read('model');
+  for (const [kind, index] of [['effort', 1], ['model', 1], ['effort', 0]] as const) await h.apply(await h.read(kind), index);
+  await tick();
+  assert.equal(h.probes.length, 1, 'still settling');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(h.probes.length, 2, 'one read for the three switches');
+  await h.apply(await h.read('effort'), 1);
+  await h.controller.createSession(workspace.id, { effort: 'high' });
+  assert.equal(h.probes.length, 3, 'the new chat did not wait out the delay');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(h.probes.length, 3, 'and that read is not repeated');
+});
+
 test('a model or effort the status line shows changed (switched in the terminal) reads the lists again', async t => {
   const h = await harness(t);
   const line = { sessionId: 'chat', modelId: 'query-code', modelName: 'Query model', effort: 'low' };
@@ -479,10 +502,10 @@ test('a model or effort the status line shows changed (switched in the terminal)
   await h.poll();
   assert.equal(h.probes.length, 1, 'the same status line');
   h.states.set('chat', { ...idle('chat'), statusLineManaged: true, statusLine: { ...line, effort: 'high' } });
-  await h.poll(); await tick();
+  await h.poll(); await settle();
   assert.equal(h.probes.length, 2, 'effort switched with /effort in the terminal');
   h.states.set('chat', { ...idle('chat'), statusLineManaged: true, statusLine: { ...line, effort: 'low' } });
-  await h.poll(); await tick();
+  await h.poll(); await settle();
   assert.equal(h.probes.length, 2, 'not again within a few seconds');
   assert.deepEqual(h.writes, []);
 });
