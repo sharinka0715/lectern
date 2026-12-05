@@ -60,7 +60,7 @@ import type { AskedQuestion } from '../core/question-hook';
 import type { PermissionCall } from '../core/permission-hook';
 import { forkReceipt, hasForkLineage, submitNativeFork } from './native-fork';
 import type { TurnAction } from '../shared/turn-controls';
-import { turnComposer, rewindGuardLines } from '../core/turn-controls';
+import { boxHolds, turnComposer, rewindGuardLines } from '../core/turn-controls';
 import { parseAutoModeNudge, stripTerminalEscapes } from '../core/screen';
 import { parseDirectoryTrust } from '../core/trust-screen';
 import { focusedSettingCommandHistory, hasPendingSettingCommand, isIdleEmptyComposer, parseSettingScreen } from '../core/settings-screen';
@@ -1545,17 +1545,94 @@ ${after}`;
     return this.withInput(workspace, sessionId, () => this.submitText(workspace, sessionId, text, expectedEmptyPane));
     });
   }
-  /** The shell steps that type `text` into the pane (inputSteps), or undefined to paste it whole.
-   * A line pasted on its own goes through a private buffer, deleted however the script ends. */
-  private typedInput(paneId: string, text: string): string | undefined {
+  /** The shell steps that type `text` into the pane (inputSteps), or undefined to paste it whole:
+   * `head`, the first line when it is pasted on its own (through a private buffer, deleted however
+   * the script ends), and `rest`, the steps after it. */
+  private typedInput(paneId: string, text: string): { head?: string; rest: string } | undefined {
     const plan = inputSteps(text);
     if (!plan) return;
     const buffer = 'lectern-line-' + randomUUID();
-    const steps = plan.map(step => step.kind === 'newline' ? this.tmux('send-keys', '-t', paneId, 'C-j')
-      : step.kind === 'type' ? this.tmux('send-keys', '-t', paneId, '-l', '--', tmuxLiteral(step.text))
-      : `${this.tmux('set-buffer', '-b', buffer, '--', tmuxLiteral(step.text))} && ${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', buffer, '-t', paneId)}`);
-    const cleanup = plan.some(step => step.kind === 'paste') ? `trap ${q(this.tmux('delete-buffer', '-b', buffer) + ' 2>/dev/null || true')} 0\n` : '';
-    return cleanup + steps.join('\nsleep 0.01\n');
+    const script = (steps: typeof plan) => {
+      const cleanup = steps.some(step => step.kind === 'paste') ? `trap ${q(this.tmux('delete-buffer', '-b', buffer) + ' 2>/dev/null || true')} 0\n` : '';
+      return cleanup + steps.map(step => step.kind === 'newline' ? this.tmux('send-keys', '-t', paneId, 'C-j')
+        : step.kind === 'type' ? this.tmux('send-keys', '-t', paneId, '-l', '--', tmuxLiteral(step.text))
+        : `${this.tmux('set-buffer', '-b', buffer, '--', tmuxLiteral(step.text))} && ${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', buffer, '-t', paneId)}`).join('\nsleep 0.01\n');
+    };
+    const head = plan[0].kind === 'paste' && plan[1]?.kind === 'newline' ? plan[0] : undefined;
+    return head ? { head: script([head]), rest: script(plan.slice(1)) } : { rest: script(plan) };
+  }
+  /** The pane's visible screen with its styles (capture-pane -p -e). */
+  private async paneViewport(workspace: Workspace, paneId: string): Promise<{ plain: string; styled: string }> {
+    assertPaneId(paneId);
+    const { stdout } = await this.transport.run(workspace, this.tmux('capture-pane', '-p', '-e', '-t', paneId), { tag: 'tmux.capture-pane', maxBytes: 1024 * 1024 });
+    const styled = stdout.toString('utf8');
+    return { plain: stripTerminalEscapes(styled), styled };
+  }
+  /**
+   * Type `text` and wait until Claude Code's input box holds it (as boxHolds reads it), before
+   * Enter. A first line pasted on its own is awaited before the rest: Claude Code 2.1.321 once
+   * dropped it, the lines typed after it landed, and Enter sent them without it (CI, the matrix's
+   * multiline-idle-goal). Pasted again once into a box that stayed empty. A box that does not hold
+   * the text is cleared with Ctrl+C when it holds nothing else and no turn runs, and nothing is sent.
+   * A bash-mode command (`!`) is not checked: its box has no ❯ row; nor is a screen whose input box
+   * cannot be read (sent unchecked, as before).
+   */
+  private async typeChecked(workspace: Workspace, sessionId: string, paneId: string, text: string, typing: { head?: string; rest: string }) {
+    if (text.startsWith('!')) {
+      await this.sendPaneInput(workspace, sessionId, [typing.head, typing.rest].filter(Boolean).join('\n'));
+      return;
+    }
+    type Frame = { plain: string; styled: string };
+    const holds = (frame: Frame, wanted: string) => boxHolds(turnComposer(frame.plain, frame.styled), wanted);
+    // `ok` undefined: no input box could be read in five frames running (a screen this check does not
+    // know); the send then goes on unchecked, as it did before the check.
+    const waitFor = async (wanted: string, ms: number) => {
+      let unreadable = 0;
+      for (const end = Date.now() + ms; ; await new Promise(resolve => setTimeout(resolve, 60))) {
+        const frame = await this.paneViewport(workspace, paneId);
+        if (holds(frame, wanted)) return { ok: true, frame };
+        unreadable = turnComposer(frame.plain, frame.styled) ? 0 : unreadable + 1;
+        if (unreadable >= 5) { diagnostic.event('backend.send.box_unreadable', { paneId }, 'warn'); return { ok: undefined, frame }; }
+        if (Date.now() >= end) return { ok: false, frame };
+      }
+    };
+    const notSent = async (frame: Frame, stage: string) => {
+      const editor = turnComposer(frame.plain, frame.styled);
+      // Only what this send typed: each row of the box part of a line of `text`, in order (a long line
+      // wraps over several rows; a lost line leaves a gap), and no turn running.
+      const ours = !!editor && !editor.running && !editor.empty && (() => {
+        const lines = text.split('\n').map(line => line.replace(/\s+/gu, ''));
+        let at = 0;
+        for (const row of editor.text.split('\n').map(line => line.replace(/\s+/gu, '')).filter(Boolean)) {
+          while (at < lines.length && !lines[at].includes(row)) at++;
+          if (at >= lines.length) return false;
+        }
+        return true;
+      })();
+      let cleared = isIdleEmptyComposer(frame.plain, frame.styled);
+      if (!cleared && ours) {
+        await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'C-c'));
+        for (const end = Date.now() + 1500; !cleared && Date.now() < end; await new Promise(resolve => setTimeout(resolve, 60))) {
+          const after = await this.paneViewport(workspace, paneId);
+          cleared = isIdleEmptyComposer(after.plain, after.styled);
+        }
+      }
+      diagnostic.event('backend.send.not_held', { paneId, stage, cleared, box: summarize(editor?.text ?? '') }, 'warn');
+      return new Error(t(cleared ? 'backend.typedNotSentCleared' : 'backend.typedNotSentLeft'));
+    };
+    if (typing.head) {
+      const first = text.split('\n')[0];
+      for (let attempt = 1; ; attempt++) {
+        await this.sendPaneInput(workspace, sessionId, typing.head);
+        const { ok, frame } = await waitFor(first, 2000);
+        if (ok !== false) break;
+        diagnostic.event('backend.send.first_line_missing', { paneId, attempt }, 'warn');
+        if (attempt >= 2 || !isIdleEmptyComposer(frame.plain, frame.styled)) throw await notSent(frame, 'first-line');
+      }
+    }
+    await this.sendPaneInput(workspace, sessionId, typing.rest);
+    const { ok, frame } = await waitFor(text, 2000 + Math.ceil(text.length / 10));
+    if (ok === false) throw await notSent(frame, 'whole');
   }
   private async submitText(workspace: Workspace, sessionId: string, text: string, expectedPane?: string): Promise<void> {
     const bufferName = `lectern-${randomUUID()}`;
@@ -1567,9 +1644,8 @@ ${after}`;
       if (typing && await new NativeKeybindings(this.transport, workspace).permits((await this.locate(workspace)).claudeDir, 'ctrl+j', ['Chat'])) {
         // Recheck immediately before typing and before Enter. Never silently retry an uncertain send.
         if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
-        await this.sendPaneInput(workspace, sessionId, typing);
+        await this.typeChecked(workspace, sessionId, paneId, text, typing);
         diagnostic.event('backend.send.typed', { paneId, lines: text.split('\n').length, newlineKey: 'ctrl+j' });
-        await new Promise(resolve => setTimeout(resolve, 150));
         if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
         await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'Enter'));
         diagnostic.event('backend.send.enter_accepted', { paneId, receipt: 'tmux_command_completed', claudeAcknowledged: false, automaticRetry: false });
@@ -1979,7 +2055,8 @@ END {
         const tail = footerOnly && turnComposer(viewport)?.tailLines;
         const typing = this.typedInput(pane.id, text);
         if (typing && await bindings.permits(last.location.claudeDir, 'ctrl+j', ['Chat'])) {
-          const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput(typing, observeAfter), false, tail ? tail - 1 : undefined);
+          // The turn action checks the box holds the text before its Enter (native-turn-controls).
+          const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput([typing.head, typing.rest].filter(Boolean).join('\n'), observeAfter), false, tail ? tail - 1 : undefined);
           return observeAfter ? turnFrame(frame) : undefined;
         }
         try {

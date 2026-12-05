@@ -512,6 +512,7 @@ async function answer(text) {
 }
 process.stdin.setRawMode?.(true);
 process.stdin.setEncoding('utf8');
+let droppedPastes = 0;
 process.stdin.resume();
 process.stdout.write('\x1b[?2004h');
 process.stdin.on('data', chunk => {
@@ -519,6 +520,12 @@ process.stdin.on('data', chunk => {
   const clearDraft = () => { input = echoedInput = priorInput = ''; clearTimeout(echoTimer); };
   // tmux bracketed paste is delivered as a single write in this fixture.
   for (let i = 0; i < chunk.length;) {
+    // LECTERN_MOCK_DROP_SLASH_PASTES=n: the first n pastes that start with "/" are lost, as Claude Code
+    // 2.1.321 once lost the pasted first line of a /goal of several lines (the lines typed after it landed).
+    if (chunk.startsWith('\x1b[200~/', i) && droppedPastes < Number(process.env.LECTERN_MOCK_DROP_SLASH_PASTES ?? 0)) {
+      const end = chunk.indexOf('\x1b[201~', i);
+      if (end >= 0) { droppedPastes++; i = end + 6; continue; }
+    }
     if (chunk.startsWith('\x1b[200~', i)) { pasted = true; i += 6; continue; }
     if (chunk.startsWith('\x1b[201~', i)) { pasted = false; i += 6; continue; }
     if (permission && !pasted) {
@@ -551,7 +558,8 @@ process.stdin.on('data', chunk => {
       continue;
     }
     const char = chunk[i++];
-    if (char === '\x03') { process.exit(0); }
+    // Ctrl+C clears a draft, as Claude Code does; with none it exits.
+    if (char === '\x03') { if (!input) process.exit(0); clearDraft(); continue; }
     if (char === '\x1b') { generation++; busy = false; preview = ''; if (presence) setPresence(settled()); draw(); continue; }
     if (char === '\r' && !pasted) {
       const text = input.trim(); clearDraft();

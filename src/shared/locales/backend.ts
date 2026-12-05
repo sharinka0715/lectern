@@ -122,6 +122,8 @@ export const backend = {
   captureTmuxFailed: ['tmux 抓屏失败，终端可能已结束', 'tmux capture failed; the terminal may have ended.'],
   newUuidSelect: ['Claude 已切换到新的会话 UUID；请在会话列表中选择当前会话', 'Claude switched to a new conversation UUID; select the current one in the list.'],
   inputBusy: ['此会话正在发送输入或操作原生设置，请稍后重试', 'This conversation is sending input or changing a native setting. Try again shortly.'],
+  typedNotSentCleared: ['Claude Code 的输入框没有完整收到这条消息，没有发送，输入框已清空，可以重新发送', "Claude Code's input box did not receive the whole message, so it was not sent; the box was cleared and you can send it again."],
+  typedNotSentLeft: ['Claude Code 的输入框没有完整收到这条消息，没有发送；输入框里还留有部分内容，请在终端里清除后重新发送', "Claude Code's input box did not receive the whole message, so it was not sent; part of it is still in the box. Clear it in the terminal and send again."],
   settingPaneChangedNoCommand: ['设置会话的 tmux 绑定已改变，未输入命令', 'The tmux binding changed; the setting command was not typed.'],
   settingComposerChanged: ['设置输入前原生输入框或绑定已变化，未粘贴命令', 'The native input box or binding changed; the command was not pasted.'],
   settingProcessChanged: ['设置选择后会话的终端进程已变化，请重新选择', 'The terminal process changed after the selection. Choose again.'],

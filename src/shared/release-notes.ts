@@ -49,6 +49,8 @@ export const releaseNotes: ReleaseNote[] = [
         'A reply taller than the terminal keeps updating in the chat as it streams once its start has scrolled off, instead of appearing only when complete.'],
       ['后台子代理运行时切换模型或推理强度，不再因提示行重绘而报「画面一直在变化」并放弃切换。',
         'Switching the model or effort while background subagents run no longer gives up with "the screen kept changing" when a hint above the input box is redrawn.'],
+      ['多行消息按回车前先核对 Claude Code 输入框是否收全，首行没收到时自动重新粘贴，不再把残缺的提示词发出去。',
+        "Before pressing Enter on a message of several lines, Lectern checks that Claude Code's input box holds all of it, pastes a lost first line again, and never sends a partial prompt."],
     ],
   },
   {
