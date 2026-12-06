@@ -8,28 +8,55 @@ import { rich } from "./i18n";
 
 const number = { format: (value: number) => formatNumber(value, { maximumFractionDigits: 1 }) };
 
+/**
+ * The auto-compact window behind a native share. Claude Code rounds the share with `Math.round`, so `percent` puts the
+ * window in (tokens·100/(percent+0.5), tokens·100/(percent−0.5)]; configured windows are round numbers, so answer with the
+ * roundest value in that range. Below 10% the range is too wide, and 100% is clamped.
+ */
+export function autoCompactWindowEstimate(tokens: number, percent: number, capacity: number) {
+  if (!(percent >= 10 && percent < 100) || !(tokens > 0)) return;
+  const low = tokens * 100 / (percent + 0.5), high = tokens * 100 / (percent - 0.5), middle = tokens * 100 / percent;
+  const inside = (value: number) => value > low && value <= high && value < capacity;
+  for (const step of [1e6, 5e5, 1e5, 5e4, 1e4, 5e3, 1e3]) {
+    const found = [Math.round(middle / step) * step, Math.ceil(low / step) * step].find(inside);
+    if (found !== undefined) return found;
+  }
+  return inside(Math.round(middle)) ? Math.round(middle) : undefined;
+}
+
+const share = (percent: number) => percent > 0 && percent < 0.1 ? "<0.1%" : `${number.format(percent)}%`;
+
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
 }: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">) {
   if (statusLineManaged && statusLine) {
     const { usedPercentage, contextWindowSize: capacity, inputTokens } = statusLine;
     if (capacity !== undefined || inputTokens !== undefined || usedPercentage !== undefined) {
+      const exact = capacity !== undefined && capacity > 0 && inputTokens !== undefined ? Math.min(100, inputTokens / capacity * 100) : undefined;
       // Native percentages can be rounded. Only exact counters can supply a token count.
-      const percent = usedPercentage ?? (capacity !== undefined && capacity > 0 && inputTokens !== undefined
-        ? Math.min(100, inputTokens / capacity * 100) : undefined);
+      const percent = usedPercentage ?? exact;
+      // From 2.1.336, with auto-compact on, the native share is of the auto-compact window while the capacity stays the
+      // model's window. A share that the exact counters cannot round to is of that smaller window.
+      const autoCompact = usedPercentage !== undefined && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
       const counts = inputTokens !== undefined || capacity !== undefined
         ? `${inputTokens === undefined ? "—" : number.format(inputTokens)} / ${capacity === undefined ? "—" : number.format(capacity)} tokens`
         : t('telemetry.tokensUnknown');
-      const percentageLabel = percent === undefined ? undefined
-        : percent > 0 && percent < 0.1 ? "<0.1%" : `${number.format(percent)}%`;
+      const percentageLabel = percent === undefined ? undefined : share(percent);
       const label = percentageLabel ?? t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
+      const estimate = autoCompact ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       return {
-        inputTokens, percent, counts, label, caption: t('telemetry.context'),
+        inputTokens, percent, counts, label, caption: t('telemetry.context'), autoCompact,
         title: [
           t('telemetry.sourceStatusLine'),
           inputTokens === undefined ? t('telemetry.noInputYet') : t('telemetry.contextInput', { tokens: number.format(inputTokens) }),
-          capacity === undefined ? t('telemetry.windowUnknown') : t('telemetry.windowSize', { tokens: number.format(capacity) }),
-          percentageLabel ? t('telemetry.windowUsed', { percent: percentageLabel }) : null,
+          ...autoCompact ? [
+            t('telemetry.modelWindowUsed', { tokens: number.format(capacity!), percent: share(exact!) }),
+            estimate === undefined ? t('telemetry.autoCompactShareOnly', { percent: label })
+              : t('telemetry.autoCompactWindowUsed', { tokens: number.format(estimate), percent: label }),
+          ] : [
+            capacity === undefined ? t('telemetry.windowUnknown') : t('telemetry.windowSize', { tokens: number.format(capacity) }),
+            percentageLabel ? t('telemetry.windowUsed', { percent: percentageLabel }) : null,
+          ],
         ].filter(Boolean).join("\n"),
       };
     }
@@ -40,6 +67,7 @@ function contextDisplay({
       inputTokens: usage.totalInputTokens, percent: undefined,
       caption: t(statusLineManaged ? 'telemetry.lastInput' : 'telemetry.contextInputCaption'),
       label: t('telemetry.capacityUnknown'), counts: `${number.format(usage.totalInputTokens)} tokens`,
+      autoCompact: false,
       title: [
         t('telemetry.lastRequestInput', { tokens: number.format(usage.totalInputTokens) }),
         t('telemetry.inputBreakdown', { input: number.format(usage.inputTokens), read: number.format(usage.cacheReadInputTokens), write: number.format(usage.cacheCreationInputTokens) }),
@@ -47,7 +75,7 @@ function contextDisplay({
       ].join("\n"),
     };
   }
-  return { caption: t('telemetry.context'), label: t('telemetry.usageUnknown'), counts: undefined, title: t('telemetry.noContextUsage'), inputTokens: undefined, percent: undefined };
+  return { caption: t('telemetry.context'), label: t('telemetry.usageUnknown'), counts: undefined, title: t('telemetry.noContextUsage'), inputTokens: undefined, percent: undefined, autoCompact: false };
 }
 
 type Props = Pick<SessionSnapshot, 'executionMode' | 'executionModeLastObserved' | 'contextUsage' | 'statusLineManaged' | 'statusLine' | 'endpointBilling'> & {
@@ -187,10 +215,10 @@ export function SessionTelemetryDisplay({
       </span>
       <span className="telemetry-group">
       <span className="telemetry-item session-context-usage" data-context-input-tokens={context.inputTokens ?? ""}
-        {...tip(t('telemetry.contextTitle', { label: context.label }), `${context.title}\n${t('telemetry.contextHelp')}\n${t('telemetry.ringHelp')}`)}>
+        {...tip(t('telemetry.contextTitle', { label: context.label }), `${context.title}\n${t(context.autoCompact ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp')}\n${t('telemetry.ringHelp')}`)}>
         <span>{context.caption}</span>
         <UsageRing percent={context.percent} tone={usageLevel(context.percent)} />
-        {context.percent !== undefined && <progress className="telemetry-sr-only" aria-label={t('telemetry.contextUsedLabel')} max={100} value={context.percent}
+        {context.percent !== undefined && <progress className="telemetry-sr-only" aria-label={t(context.autoCompact ? 'telemetry.autoCompactUsedLabel' : 'telemetry.contextUsedLabel')} max={100} value={context.percent}
           aria-valuetext={context.counts ? t('telemetry.labelWithCounts', { label: context.label, counts: context.counts }) : context.label} />}
         <span className="context-number">{context.label}</span>
         {context.counts && <span className="telemetry-sr-only context-counts">{context.counts}</span>}

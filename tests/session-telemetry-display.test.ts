@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SessionTelemetryDisplay, usageLevel } from '../src/renderer/SessionTelemetryDisplay';
+import { autoCompactWindowEstimate, SessionTelemetryDisplay, usageLevel } from '../src/renderer/SessionTelemetryDisplay';
 import type { SessionSnapshot } from '../src/shared/types';
 import { setLocale } from '../src/shared/i18n';
 
@@ -158,4 +158,46 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
     assert.match(detail(english, '5h'), new RegExp(`\\nAs of (yesterday )?${clock} GMT\\+0\\.\\nThis is the usage as of this conversation's latest model request`));
     assert.match(detail(shown(undefined), '7d'), /As of: unknown, from before this conversation was opened\./);
   } finally { setLocale('zh-CN'); }
+});
+
+test('a share of the auto-compact window (2.1.336+) is told apart from the model window in the hover card', () => {
+  const tag = (html: string) => /<span[^>]*session-context-usage[^>]*>/.exec(html)![0];
+  const detail = (html: string) => /data-tip-detail="([^"]*)"/.exec(tag(html))![1];
+  // 300,562 of a 1M window is 30%; the native 75% is of a ~400K auto-compact window. The ring keeps the native share.
+  const autoCompact = native({ usedPercentage: 75, inputTokens: 300562 });
+  assert.match(autoCompact, /stroke-dasharray="75 100"/);
+  assert.match(autoCompact, /<progress[^>]*aria-label="自动压缩窗口已用比例"[^>]*value="75"/);
+  assert.match(autoCompact, /class="context-number">75%</);
+  assert.equal(detail(autoCompact).split('\n').slice(0, 4).join('\n'), [
+    '来源：Claude Code 状态栏', '本次上下文输入 300,562 tokens（含缓存）',
+    '模型窗口 1,000,000 tokens，已用 30.1%', '自动压缩窗口约 400,000 tokens，已用 75%',
+  ].join('\n'));
+  assert.match(detail(autoCompact), /\n圆环是自动压缩窗口的已用比例/);
+  assert.doesNotMatch(detail(autoCompact), /窗口容量|窗口已用|上下文窗口里已用的比例/);
+  // Before 2.1.336, or with auto-compact off, the share is of the model window: one window, as before.
+  const modelWindow = native({ usedPercentage: 30, inputTokens: 300562 });
+  assert.match(detail(modelWindow), /本次上下文输入 300,562 tokens（含缓存）\n窗口容量 1,000,000 tokens\n窗口已用 30%\n上下文窗口里已用的比例/);
+  assert.match(modelWindow, /aria-label="上下文窗口已用比例"/);
+  assert.doesNotMatch(detail(modelWindow), /自动压缩/);
+  // Too coarse to infer a size: the share alone.
+  assert.match(detail(native({ usedPercentage: 8, inputTokens: 16000 })), /模型窗口 1,000,000 tokens，已用 1.6%\n自动压缩窗口已用 8%（比例太粗，推算不出窗口大小）/);
+  assert.match(detail(native({ usedPercentage: 100, inputTokens: 400000 })), /自动压缩窗口已用 100%（比例太粗/);
+  setLocale('en');
+  try {
+    assert.match(detail(native({ usedPercentage: 75, inputTokens: 300562 })),
+      /Model window: 1,000,000 tokens, 30.1% used\nAuto-compact window: about 400,000 tokens, 75% used\nThe ring is the share of the auto-compact window/);
+  } finally { setLocale('zh-CN'); }
+});
+
+test('the auto-compact window is the roundest size that rounds to the reported share', () => {
+  assert.equal(autoCompactWindowEstimate(300562, 75, 1e6), 400000);
+  assert.equal(autoCompactWindowEstimate(150000, 75, 1e6), 200000);
+  assert.equal(autoCompactWindowEstimate(99000, 20, 1e6), 500000);
+  // An unround window still lands within the rounding range.
+  const odd = autoCompactWindowEstimate(250000, 75, 1e6)!;
+  assert.ok(odd > 250000 * 100 / 75.5 && odd <= 250000 * 100 / 74.5, String(odd));
+  for (const [tokens, percent] of [[5000, 9], [400000, 100], [0, 50]]) assert.equal(autoCompactWindowEstimate(tokens, percent, 1e6), undefined);
+  // Never the model window itself or more, even when the share would round there.
+  assert.ok(autoCompactWindowEstimate(750000, 75, 1e6)! < 1e6);
+  assert.equal(autoCompactWindowEstimate(750000, 75, 990000), undefined);
 });

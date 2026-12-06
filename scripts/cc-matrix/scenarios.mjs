@@ -62,6 +62,7 @@ export const FEATURES = [
   { id: 'hooks-off', title: 'Recording hooks turned off again: a new chat\'s --settings has no hooks, Settings says the screen is read' },
   { id: 'thinking', title: 'Thinking folded into a thought row' },
   { id: 'tasks', title: 'Task list tool (TodoWrite / TaskCreate)' },
+  { id: 'context-window', title: 'Context hover card with a 100K auto-compact window: from 2.1.336 the native share is of that window, shown beside the model window' },
   { id: 'queue', title: 'Queue a message during a reply' },
   { id: 'steer', title: 'Steer (send now) during a reply' },
   { id: 'interrupt', title: 'Interrupt a reply (stop button)' },
@@ -251,7 +252,10 @@ export async function prepareFolders(sandbox, phase = 'main') {
   const tasks = path.join(sandbox.root, 'tasks-work');
   // The task list tools: Claude Code offers them to the Claude 5 models only when opted in (2.1.310+).
   const todo = path.join(sandbox.root, 'todo-work');
-  for (const dir of [perm, fresh, path.join(tasks, '.claude'), path.join(todo, '.claude')]) await mkdir(dir, { recursive: true });
+  // The smallest auto-compact window Claude Code accepts; the lowest value across settings files wins.
+  const compact = path.join(sandbox.root, 'compact-work');
+  for (const dir of [perm, fresh, path.join(tasks, '.claude'), path.join(todo, '.claude'), path.join(compact, '.claude')]) await mkdir(dir, { recursive: true });
+  await writeFile(path.join(compact, '.claude', 'settings.json'), JSON.stringify({ autoCompactWindow: 100000 }));
   await writeFile(path.join(todo, '.claude', 'settings.json'), JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
     permissions: { allow: ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ToolSearch'] } }));
   await writeFile(path.join(tasks, '.claude', 'settings.json'), JSON.stringify({ permissions: { disableAutoMode: 'disable', allow: ['Bash', 'Monitor', 'ToolSearch', 'TaskStop'] } }));
@@ -267,6 +271,7 @@ export async function prepareFolders(sandbox, phase = 'main') {
   config.projects[perm] = { ...config.projects[main] };
   config.projects[tasks] = { ...config.projects[main] };
   config.projects[todo] = { ...config.projects[main] };
+  config.projects[compact] = { ...config.projects[main] };
   await writeFile(configFile, JSON.stringify(config, null, 2));
   const settingsFile = path.join(sandbox.config, 'settings.json'), settings = JSON.parse(await readFile(settingsFile, 'utf8'));
   await writeFile(settingsFile, JSON.stringify({ ...settings, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } }, null, 2));
@@ -277,6 +282,7 @@ export async function prepareFolders(sandbox, phase = 'main') {
     fresh: { id: 'ccm-fresh', name: 'ccm-fresh', cwd: fresh, historyScan: false },
     tasks: { id: 'ccm-tasks', name: 'ccm-tasks', cwd: tasks },
     todo: { id: 'ccm-todo', name: 'ccm-todo', cwd: todo },
+    compact: { id: 'ccm-compact', name: 'ccm-compact', cwd: compact },
   };
 }
 
@@ -1139,8 +1145,8 @@ export const SCENARIOS = [
   },
   {
     id: 'thinking-tasks',
-    features: ['thinking', 'tasks'],
-    timeoutMs: 150_000,
+    features: ['thinking', 'tasks', 'context-window'],
+    timeoutMs: 210_000,
     async run(ctx) {
       const { ui, page, api, folders, check } = ctx;
       api.script('think', () => ({ blocks: [
@@ -1187,6 +1193,29 @@ export const SCENARIOS = [
         const items = await page.locator('.conversation-tasks li').evaluateAll(rows => rows.map(row => [row.textContent.trim(), row.dataset.taskStatus]));
         ctx.note('task-list', items);
         assert.deepEqual(items, [['Check the matrix', 'in_progress'], ['Write the report', 'pending']]);
+      });
+      await check('context-window', async () => {
+        // 60,000 input tokens in a folder whose auto-compact window is 100,000.
+        api.script('window', () => ({ text: 'Counted (ccm-window-reply).', inputTokens: 1000, cacheWrite: 59000, cacheRead: 0 }));
+        await startChat(ctx, folders.compact, 'Count the context ccm:window');
+        await ui.waitReply('ccm-window-reply');
+        const meter = page.locator('.session-context-usage');
+        await page.waitForFunction(() => document.querySelector('.session-context-usage')?.getAttribute('data-context-input-tokens') === '60000', null, { timeout: 30_000 });
+        const [label, detail] = [(await meter.locator('.context-number').innerText()).trim(), await meter.getAttribute('data-tip-detail')];
+        ctx.note('context-window', { label, detail });
+        const model = Number(/(?:模型窗口|窗口容量) ([\d,]+) tokens/.exec(detail)?.[1].replace(/,/g, ''));
+        assert.ok(model > 100000, `the model window is named: ${detail}`);
+        const modelShare = `${Math.round(60000 / model * 1000) / 10}%`;
+        if (compareVersions(ctx.version, '2.1.336') >= 0) {
+          // The native share is of the auto-compact window; the ring keeps it and the card names both windows.
+          assert.equal(label, '60%');
+          assert.match(detail, new RegExp(`模型窗口 ${model.toLocaleString('en-US')} tokens，已用 ${modelShare.replace('.', '\\.')}\\n自动压缩窗口约 100,000 tokens，已用 60%\\n圆环是自动压缩窗口的已用比例`));
+        } else {
+          // Older versions report the share of the model window: one window, as before.
+          assert.equal(label, `${Math.round(60000 / model * 100)}%`);
+          assert.match(detail, new RegExp(`窗口容量 ${model.toLocaleString('en-US')} tokens\\n窗口已用 ${Math.round(60000 / model * 100)}%`));
+          assert.doesNotMatch(detail, /自动压缩/);
+        }
       });
     },
   },
