@@ -786,7 +786,7 @@ async function boot() {
     renameSession: (id, sid, title) => controllers.renameSession(id, sid, title),
     setTerminalVisible: (id, sid, visible, view) => controllers.setTerminalVisible(id, sid, visible, view),
     closeSession: (id, sid, pane, pid) => controllers.forSession(id, sid).closeSession(id, sid, pane, pid),
-    resumeSession: (id, sid, nonce) => controllers.resumeSession(id, sid, nonce),
+    resumeSession: (id, sid, nonce, options) => controllers.resumeSession(id, sid, nonce, { bypass: options?.bypass === true }),
     forkSession: (id, sid, pane, pid) => controllers.forSession(id, sid).forkSession(id, sid, pane, pid),
     bindSession: (id, sid, pane) => controller.bindSession(id, sid, pane),
     watchSession: (id, sid, view) => controllers.watch(id, sid, view),

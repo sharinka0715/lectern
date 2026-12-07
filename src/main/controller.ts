@@ -18,7 +18,7 @@ import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
-import type { TaskOutputRequest } from '../shared/types';
+import type { ResumeOptions, TaskOutputRequest } from '../shared/types';
 import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
@@ -360,9 +360,9 @@ export class Controller extends EventEmitter {
       if (this.watch === watch) this.schedulePoll(watch, 0, true);
     }
   }
-  async resumeSession(id: string, sessionId: string, nonce?: string) {
+  async resumeSession(id: string, sessionId: string, nonce?: string, options: ResumeOptions = {}) {
     const workspace = this.store.get(id);
-    const session = await this.backend.resumeSession(workspace, sessionId, nonce);
+    const session = await this.backend.resumeSession(workspace, sessionId, nonce, options);
     this.catalogs.warm(workspace, this.settingsFile({ workspace, sessionId }));
     return session;
   }

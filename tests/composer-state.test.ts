@@ -40,7 +40,7 @@ test('a disabled composer always states why', () => {
   const generic = new Set(['和 Claude 聊聊你的想法…', '给当前回复补充指引，或加入队列…']);
   const cases: [Partial<typeof placeholderBase> & { navigationStatus?: NavigationSessionStatus }, RegExp][] = [
     [{ settingBusy: true }, /切换模型或 effort/],
-    [{ trustBusy: true }, /目录信任/],
+    [{ trustBusy: true }, /确认提示/],
     [{ questionBusy: true }, /回答/],
     [{ rewind: true }, /回退/],
     [{ permission: true, status: 'waiting' }, /工具授权/],

@@ -1,6 +1,7 @@
 import type { DirectoryTrustDecision, DirectoryTrustResult, SessionSnapshot } from "../shared/types";
 
-/** Only a current backend-identified folder prompt can expose trust actions. */
+/** Only a current backend-identified folder prompt (or consent to full access, `kind: "bypass"`, with
+ * its exact choices) can expose trust actions. */
 export function activeDirectoryTrust(snapshot?: SessionSnapshot) {
   const prompt = snapshot?.directoryTrust;
   if (
@@ -10,7 +11,12 @@ export function activeDirectoryTrust(snapshot?: SessionSnapshot) {
     !prompt ||
     prompt.sessionId !== snapshot.sessionId ||
     prompt.paneId !== snapshot.paneId ||
-    !prompt.token ||
+    !prompt.token
+  )
+    return undefined;
+  if (prompt.kind === "bypass")
+    return prompt.acceptLabel === "Yes, I accept" && prompt.cancelLabel === "No, exit" && prompt.cancelDecision === "exit" ? prompt : undefined;
+  if (
     !prompt.cwd ||
     !prompt.acceptLabel ||
     !(prompt.cancelLabel === "No, exit" && (prompt.cancelDecision ?? "exit") === "exit"

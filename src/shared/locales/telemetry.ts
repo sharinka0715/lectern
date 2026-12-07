@@ -41,7 +41,7 @@ export const telemetry = {
   modeAuto: ['Claude 自行判断，直接执行大多数操作；只有看起来有风险的才停下来请你确认。', 'Claude decides for itself and does most things directly, stopping to ask only when something looks risky.'],
   modePlan: ['只读规划：Claude 先调研并写出方案，不改文件、不执行有副作用的命令，你批准方案后才动手。', 'Read-only planning: Claude researches and writes a plan without editing files or running commands with side effects, and acts only after you approve it.'],
   modeAcceptEdits: ['修改文件自动通过；运行命令等其他操作仍会请你确认。', 'File edits are accepted automatically; running commands and other actions still ask you.'],
-  modeBypass: ['跳过所有权限确认，任何工具调用都直接执行。只适合可信的隔离环境。', 'Skips every permission prompt and runs any tool call directly. Only for trusted, isolated environments.'],
+  modeBypass: ['完全放行（--dangerously-skip-permissions）：运行命令、修改文件都不再询问。少数危险操作（比如目标无法预先检查的 rm）仍会请求确认，约 2 分钟无人应答就自动拒绝。只适合可以随时恢复的隔离环境。', 'Full access (--dangerously-skip-permissions): commands and file edits no longer ask. A few dangerous actions still do (such as an rm whose target cannot be checked first), denied by themselves after about two minutes unanswered. Only for isolated environments you can restore.'],
   modeDontAsk: ['不弹出确认：没有被允许规则覆盖的操作直接拒绝，而不是询问你。', 'Never asks: anything not covered by an allow rule is refused instead of asking you.'],
   resetPassed: ['上报的重置时间已过，等待新的状态栏数据。', 'The reported reset time has passed; waiting for new status line data.'],
   windowUsage: ['订阅 {label} 窗口已用 {used}，剩余 {remaining}。', 'Subscription {label} window: {used} used, {remaining} left.'],

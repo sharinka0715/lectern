@@ -66,10 +66,13 @@ function toolDialog(lines: string[]): NativePermissionScreen | undefined {
   if (!title || title.length > 120) return;
   // Inside the box the lines keep their own indentation (diffs, file previews).
   const content = dashes.length ? body.slice(dashes[0] + 1, dashes[1]) : [];
-  // Below the box only a note may follow (auto mode asking after blocked actions, or because it can't check).
-  const notice = dashes.length ? quotedNotice(body.slice(dashes[1] + 1)) : undefined;
+  // Below the box only a note may follow (auto mode asking after blocked actions, or because it can't check),
+  // and the line saying the request ends by itself.
+  const { lines: below, autoDeny } = withoutAutoDeny(dashes.length ? body.slice(dashes[1] + 1) : []);
+  const notice = dashes.length ? quotedNotice(below) : undefined;
   if (notice === null) return;
-  return { title, subtitle: head.slice(1).map(line => line.trim()), content, question: question.join(' '), options, footer, ...(notice && { notice }) };
+  return { title, subtitle: head.slice(1).map(line => line.trim()), content, question: question.join(' '), options, footer, ...(notice && { notice }),
+    ...(autoDeny && { autoDeny }) };
 }
 
 /** A tool dialog's bottom rows: footer, choices and the row above them (`index`); null when the
@@ -107,6 +110,20 @@ function dialogBottom(lines: string[], end: number) {
   for (; index >= 0 && lines[index].startsWith(' ') && lines[index].trim() && !dashedRule.test(lines[index].trim()); index--) question.unshift(lines[index].trim());
   if (!question.length || !question.at(-1)!.endsWith('?')) return;
   return { options, footer, question, index };
+}
+
+/** "⚠ Claude Code will automatically block this request in 1:59, to avoid holding up an unattended session"
+ * (2.1.337; 2.1.300: "deny … to avoid blocking progress on an unattended session"), below the box of a
+ * request that ends by itself, e.g. a dangerous rm in bypass permissions mode. Its time counts down every
+ * second: read apart from the note, as `autoDeny`, and left out of the dialog's identity (the key guard
+ * compares that row as a fixed text, composer-frame-guard.ts). Wrapped, it goes on to a blank or quoted row. */
+export const AUTO_DENY_ROW = /^ *⚠ Claude Code will automatically (?:block|deny) this request in /u;
+function withoutAutoDeny(lines: string[]): { lines: string[]; autoDeny: boolean } {
+  const at = lines.findIndex(line => AUTO_DENY_ROW.test(line));
+  if (at < 0) return { lines, autoDeny: false };
+  let end = at + 1;
+  while (end < lines.length && lines[end].trim() && !/^│/u.test(lines[end])) end++;
+  return { lines: [...lines.slice(0, at), ...lines.slice(end)], autoDeny: true };
 }
 
 /** A note between the box and the question, as paragraphs: lines quoted with "│", or

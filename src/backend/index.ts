@@ -19,7 +19,7 @@ import { decodeTaskOutput, taskOutputScript, type TaskOutputRead, type TaskOutpu
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, posix } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import type { SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
+import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
 import { TERMINAL_KEYS } from '../shared/types';
 import type { SshConnectionPreferences, SshDisconnectResult } from '../shared/ssh-connections';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
@@ -63,6 +63,7 @@ import type { TurnAction } from '../shared/turn-controls';
 import { boxHolds, turnComposer, rewindGuardLines } from '../core/turn-controls';
 import { parseAutoModeNudge, stripTerminalEscapes } from '../core/screen';
 import { parseDirectoryTrust } from '../core/trust-screen';
+import { BYPASS_FLAG, bypassRefusal, bypassStartMode } from './bypass-launch';
 import { focusedSettingCommandHistory, hasPendingSettingCommand, isIdleEmptyComposer, parseSettingScreen } from '../core/settings-screen';
 import { NativeDirectoryTrust, DirectoryTrustError, TrustKeyNotSent, type TrustDriver, type TrustObservation } from './native-trust';
 import { t } from '../shared/i18n';
@@ -741,8 +742,8 @@ exit 1`;
     return { argv: [resolvedExecutable, ...(this.options.claudeArgs ?? [])], settingsArgs: arg ? ['--settings', arg] : [], environment, staged };
   }
   private async launchCommand(workspace: Workspace, location: Location, sessionId: string, resume: boolean,
-    title: string | undefined, choices: LaunchChoices, settingsFile: string | null, nonce?: string) {
-    const flags = resume || title !== undefined ? [] : launchChoiceArgs(choices);
+    title: string | undefined, choices: LaunchChoices, settingsFile: string | null, nonce?: string, bypass = false) {
+    const flags = resume || title !== undefined ? bypass && title === undefined ? [BYPASS_FLAG] : [] : launchChoiceArgs(choices);
     const invocation = await this.claudeInvocation(workspace, location, { statusLineFor: title === undefined ? sessionId : undefined, nonce, settingsFile, fileId: sessionId });
     const command = [...invocation.argv, ...invocation.settingsArgs, ...flags, resume ? '--resume' : '--session-id', sessionId, ...(title === undefined ? [] : ['--name', title])].map(q).join(' ');
     // The live preview uses Claude Code's 256-colour markers when available.
@@ -790,8 +791,9 @@ exit 1`;
       return catalog;
     });
   }
-  private async launch(workspace: Workspace, sessionId: string, resume: boolean, name?: string, choices: LaunchChoices = {}, selectedFile?: string | null, nonce?: string): Promise<SessionInfo> {
-    return diagnostic.operation('backend.launch', { workspaceId: workspace.id, sessionId, action: resume ? 'resume' : 'create' }, async () => {
+  private async launch(workspace: Workspace, sessionId: string, resume: boolean, name?: string, choices: LaunchChoices = {}, selectedFile?: string | null, nonce?: string,
+    bypass = false): Promise<ResumedSession> {
+    return diagnostic.operation('backend.launch', { workspaceId: workspace.id, sessionId, action: resume ? bypass ? 'resume-bypass' : 'resume' : 'create' }, async () => {
     // A new or resumed conversation needs both: refuse with what to install, not a shell error.
     await this.requireTools(workspace, ['tmux', 'claude']);
     const location = await this.locate(workspace);
@@ -816,25 +818,30 @@ exit 1`;
     if (existing?.paneId) return existing;
     if (resume && !existing?.path) throw new Error('Cannot resume a missing transcript');
     const file = normalizeSettingsPath(resume ? this.conversationSettings(workspace, sessionId)?.settingsFile ?? null : selectedFile ?? null);
-    const { command: shellCommand, staged } = await this.launchCommand(workspace, location, sessionId, resume, undefined, choices, file, nonce);
+    const { command: shellCommand, staged } = await this.launchCommand(workspace, location, sessionId, resume, undefined, choices, file, nonce, bypass);
     let paneId: string | undefined;
     try {
     // exec prevents a failed/exited Claude process from falling back into an interactive shell.
-    const script = `${this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', name ?? `lectern-${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`, '-c', location.cwd, `sh -c ${q(shellCommand)}`)}`;
+    // With full access the pane outlives a refusal (set in the same tmux command, before the server
+    // can see the process go), so that startBypass reads why.
+    const session = name ?? `lectern-${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
+    const script = this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', session, '-c', location.cwd, `sh -c ${q(shellCommand)}`,
+      ...(bypass ? [';', 'set-option', '-w', '-t', session, 'remain-on-exit', 'on'] : []));
     this.touchWorkspace(workspace.id);
     const revision = this.revision(workspace.id);
     const { stdout } = await this.transport.run(workspace, script);
     const created = stdout.toString('utf8').trim(); assertPaneId(created);
     paneId = created;
     await this.writeBinding(workspace, location, sessionId, paneId, 'exact', file);
+    const bypassUnavailable = bypass ? await this.startBypass(workspace, paneId) : undefined;
     if (staged) await this.waitForSettingsStartup(workspace, paneId);
     if (!resume) await this.options.conversationSettings?.save(workspace, sessionId, file);
     this.assertCurrentWorkspace(workspace, revision);
     this.touchWorkspace(workspace.id);
     const info: SessionInfo = { ...(existing ?? { id: sessionId, title: t('backend.newConversation') }), paneId, mapping: 'exact' };
     this.sessions.set(this.key(workspace, sessionId), info);
-    diagnostic.event('backend.launch.bound', { workspaceId: workspace.id, sessionId, paneId, cwd: location.cwd, mapping: 'exact', resume });
-    return info;
+    diagnostic.event('backend.launch.bound', { workspaceId: workspace.id, sessionId, paneId, cwd: location.cwd, mapping: 'exact', resume, bypass, ...(bypassUnavailable && { bypassUnavailable }) });
+    return bypassUnavailable ? { ...info, bypassUnavailable } : info;
     } catch (error) {
       if (paneId) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'settings.launch.failed' }).catch(() => {});
       throw error;
@@ -854,6 +861,47 @@ done
 exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch(() => {
       throw new Error(t('conversationSettings.launchReady'));
     });
+  }
+  /** A start with full access (`launch`, its pane kept once its process exits): a refusal (as root) shows
+   * a line and exits at once; the pane, its last screen read, then goes with the error. Otherwise Claude
+   * Code draws its consent (a card answers it) or the conversation, and from then on the pane goes with
+   * its process as usual. Without the consent, the footer then tells the mode it took: settings can turn
+   * full access off (bypass-launch.ts). A failed read leaves the pane as it is. */
+  private async startBypass(workspace: Workspace, paneId: string): Promise<ResumedSession['bypassUnavailable']> {
+    const capture = this.tmux('capture-pane', '-p', '-t', paneId), usual = this.tmux('set-option', '-w', '-t', paneId, 'remain-on-exit', 'off');
+    let output: string;
+    try {
+      output = (await this.transport.run(workspace, `for i in $(seq 1 300); do
+  dead=$(${this.tmux('display-message', '-p', '-t', paneId, '#{pane_dead}')} 2>/dev/null) || { echo gone; exit 0; }
+  if [ "$dead" = 1 ]; then
+    echo exited
+    printf 'uid=%s\n' "$(id -u)"
+    printf 'sandbox=%s\n' "$({ ${this.tmux('show-environment', '-t', paneId, 'IS_SANDBOX')} || ${this.tmux('show-environment', '-g', 'IS_SANDBOX')}; } 2>/dev/null | head -n 1)"
+    ${this.tmux('capture-pane', '-p', '-S', '-', '-t', paneId)} 2>/dev/null; exit 0
+  fi
+  case "$(${capture} 2>/dev/null)" in
+    (*'WARNING: Claude Code running in Bypass Permissions mode'*) ${usual} 2>/dev/null; echo consent; exit 0;;
+    (*❯*) ${usual} 2>/dev/null; echo started; exit 0;;
+  esac
+  sleep 0.1
+done
+${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45_000, maxBytes: 64 * 1024 })).stdout.toString('utf8');
+    } catch (error) {
+      diagnostic.event('backend.bypass.unread', { workspaceId: workspace.id, paneId, error: errorDetails(error) }, 'warn');
+      await this.transport.run(workspace, `${usual} 2>/dev/null; true`, { tag: 'bypass.launch.usual' }).catch(() => {});
+      return;
+    }
+    const [state = '', ...rest] = output.split('\n');
+    // Exited: who ran it and the pane's IS_SANDBOX (session, else global), then its screen and history.
+    const root = state === 'exited' && rest[0] === 'uid=0' && rest[1] !== 'sandbox=IS_SANDBOX=1';
+    diagnostic.event('backend.bypass.start', { workspaceId: workspace.id, paneId, state, ...(state === 'exited' && { root }) });
+    if (state === 'exited' || state === 'gone') throw new Error(bypassRefusal(rest.slice(state === 'exited' ? 2 : 0).join('\n'), root));
+    if (state !== 'started') return;
+    for (const end = Date.now() + 10_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 300))) {
+      const screen = await this.transport.run(workspace, capture, { tag: 'bypass.launch.mode', maxBytes: 256 * 1024 }).then(result => result.stdout.toString('utf8'), () => '');
+      const mode = bypassStartMode(screen);
+      if (mode) return mode.started ? undefined : { mode: mode.mode, ...(mode.notice && { notice: mode.notice }) };
+    }
   }
   /** A new conversation. Model and effort choices apply to this session only. */
   /** The working changes of the folder's git repository. A local macOS folder inside
@@ -916,7 +964,11 @@ exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch
       return updated;
     });
   }
-  async resumeSession(workspace: Workspace, sessionId: string, nonce?: string): Promise<SessionInfo> { assertSessionId(sessionId); return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce)); }
+  /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
+  async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
+    assertSessionId(sessionId);
+    return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
+  }
   pendingFork(workspace: Workspace, sessionId: string) {
     const scope = sessionSettingsTarget(workspace);
     for (const record of this.forks.values()) if (!record.completed && record.scope === scope && record.source.native?.sessionId === sessionId)

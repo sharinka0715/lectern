@@ -17,7 +17,7 @@ export const composer = {
   steerOrQueue: ['给当前回复补充指引，或加入队列…', 'Steer the current reply, or queue a message…'],
   chatPrompt: ['和 Claude 聊聊你的想法…', 'Tell Claude what you have in mind…'],
   switchingSetting: ['正在切换模型或 effort，完成后恢复输入…', 'Switching model or effort; input resumes when done…'],
-  handlingTrust: ['正在处理目录信任，完成后恢复输入…', 'Handling folder trust; input resumes when done…'],
+  handlingTrust: ['正在处理 Claude Code 的确认提示，完成后恢复输入…', 'Handling a Claude Code prompt; input resumes when done…'],
   submittingAnswer: ['正在提交提问的回答…', 'Submitting the answer…'],
   waitingPermission: ['Claude 在等待工具授权，请在上方选择…', 'Claude is waiting for tool permission; choose above…'],
   rewindOpen: ['原生回退菜单已打开，请先完成或取消回退…', 'The native rewind menu is open; finish or cancel the rewind first…'],

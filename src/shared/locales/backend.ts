@@ -140,6 +140,9 @@ export const backend = {
   unsupportedSettingCommand: ['不支持的设置命令', 'Unsupported setting command.'],
   composerNotEmpty: ['原生输入框不为空，未发送设置命令', 'The native input box is not empty; the setting command was not sent.'],
   settingScreenUnread: ['尚未读取原生设置画面', 'The native settings screen has not been read yet.'],
-  trustScreenUnreadable: ['无法读取原生目录确认画面', 'Cannot read the native folder trust screen.'],
-  trustKeysNotSent: ['目录确认画面已变化，未发送按键，请刷新后重新选择', 'The folder trust screen changed, so no keys were sent. Refresh and choose again.'],
+  trustScreenUnreadable: ['无法读取原生确认画面', 'Cannot read the native prompt.'],
+  trustKeysNotSent: ['确认画面已变化，未发送按键，请刷新后重新选择', 'The prompt changed, so no keys were sent. Refresh and choose again.'],
+  bypassRoot: ['Claude Code 不允许以 root 身份使用完全放行（--dangerously-skip-permissions），会话没有续接。除非目标机是隔离的沙箱（这时可以在那里设置 IS_SANDBOX=1），请改用普通续接。',
+    'Claude Code refuses full access (--dangerously-skip-permissions) as root, so the conversation was not resumed. Unless the machine is an isolated sandbox (there you can set IS_SANDBOX=1), resume it normally.'],
+  bypassExited: ['以完全放行方式启动后，Claude Code 立即退出了，会话没有续接。{detail}', 'Claude Code exited right after starting with full access, so the conversation was not resumed. {detail}'],
 } as const satisfies Namespace;

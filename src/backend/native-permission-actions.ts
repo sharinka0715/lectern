@@ -15,6 +15,11 @@ const changed = () => new Error(t('native.permissionChanged'));
 /** Claude Code ignores a keyed dialog's keys for a moment after it opens (Shift+Tab for 700 ms,
  * and a refused key holds off the next for a second); press only once it has been up this long. */
 const KEYED_SETTLE_MS = 1000;
+/** A request that ends by itself (`autoDeny`): the first key takes its countdown away, and Claude Code redraws
+ * the dialog and ignores keys for a moment (2.1.337, scripts/cc-matrix/probe-bypass.mjs: an Enter 100 ms after
+ * the arrow was lost and the dialog stayed, from 400 ms on it took). The next key waits until the redrawn
+ * dialog has been up this long, checked again. */
+const REDRAWN_SETTLE_MS = 1000;
 const equalScreen = (a: NativePermissionScreen, b: NativePermissionScreen) => samePermission(a, b) && focusedPermission(a) === focusedPermission(b);
 
 /**
@@ -32,6 +37,8 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
   // Keys are guarded on the dialog's own rows in the last frame read (permissionGuardLines):
   // the waiting call's row above it blinks.
   let guardLines: number | undefined;
+  // When the countdown of a request that ends by itself was first seen gone (REDRAWN_SETTLE_MS).
+  let redrawnAt: number | undefined;
   const inspect = async () => {
     check();
     const frame = await driver.frame();
@@ -41,6 +48,7 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
     const read = call ? (viewport: string) => readHookPermission(viewport, call) : (viewport: string) => parsePermissionScreen(viewport, { generic });
     const screen = read(frame.viewport);
     guardLines = screen && permissionGuardLines(frame.viewport, screen, { generic }, read);
+    if (expected.autoDeny && screen && !screen.autoDeny) redrawnAt ??= Date.now();
     return { frame, screen };
   };
   const initial = (await inspect()).screen;
@@ -48,6 +56,11 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
   const seen = Date.now();
   let current = initial, awaitingEffect = false;
   const key = async (value: 'Up' | 'Down' | 'Enter' | 'Escape' | 'BTab') => {
+    if (redrawnAt !== undefined && Date.now() - redrawnAt < REDRAWN_SETTLE_MS) {
+      await delay(REDRAWN_SETTLE_MS - (Date.now() - redrawnAt));
+      const again = (await inspect()).screen;
+      if (!again || !equalScreen(again, current)) throw changed();
+    }
     for (let attempt = 0; ; attempt++) {
       check();
       awaitingEffect = true;

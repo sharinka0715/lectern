@@ -3,6 +3,9 @@ import { inTranscriptExample } from './dialog-boundary';
 
 /** Observation only: consuming this value never authorizes trusting a directory. */
 export interface DirectoryTrustDialog {
+  /** The consent to run with --dangerously-skip-permissions (`parseBypassConsent`), not a folder:
+   * no `cwd`; "trust" is its "Yes, I accept", "exit" its "No, exit". */
+  kind?: 'bypass';
   cwd: string;
   /** Never infer persistence or home-directory behavior from the path alone. */
   scope: 'session' | 'unspecified';
@@ -85,5 +88,33 @@ export function parseDirectoryTrust(viewport: string): DirectoryTrustDialog | un
   const cancelDecision = cancel[3] === 'No, exit' ? 'exit' as const : 'continue' as const;
   const value = { cwd, scope, warnings, disclosure, cancelDecision, acceptLabel: accept[3], cancelLabel: cancel[3], focused: accept[1] ? 'trust' as const : cancelDecision,
     acceptIndex, cancelIndex, acceptOrdinal, cancelOrdinal, confirmKey: 'Enter' as const, cancelKey: 'Escape' as const };
+  return { ...value, signature: JSON.stringify(value) };
+}
+
+const BYPASS_TITLE = 'WARNING: Claude Code running in Bypass Permissions mode';
+/** Its text, whitespace removed: a narrow pane wraps it anywhere, the link too. */
+const bypassText = ('In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands. ' +
+  'This mode should only be used in a sandboxed container/VM that has restricted internet access and can easily be restored if damaged. ' +
+  'By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode. https://code.claude.com/docs/en/security').replace(/\s+/g, '');
+
+/** The consent Claude Code asks for the first time it starts with --dangerously-skip-permissions on a
+ * machine, before anything else (2.1.300–2.1.337, the same text): "No, exit", focused at first, or
+ * "Yes, I accept" (unnumbered; Enter confirms, Esc exits as well). Accepting writes
+ * `skipDangerousModePermissionPrompt` to the user's settings, and it is not asked again. */
+export function parseBypassConsent(viewport: string): DirectoryTrustDialog | undefined {
+  const lines = stripTerminalEscapes(viewport).split('\n').map(line => line.trim());
+  while (lines.length && !lines.at(-1)) lines.pop();
+  const start = lines.lastIndexOf(BYPASS_TITLE);
+  if (start < 0) return;
+  const before = lines.slice(0, start).filter(Boolean);
+  if (before.length && !rule.test(before.at(-1)!)) return;
+  if (inTranscriptExample(before)) return;
+  const section = lines.slice(start + 1).filter(Boolean);
+  if (section.length < 4 || !/^Enter to confirm\s*[·•]\s*Esc to cancel$/.test(section.at(-1)!)) return;
+  const choices = section.slice(-3, -1).map(line => /^(❯\s*)?(No, exit|Yes, I accept)$/.exec(line));
+  if (choices[0]?.[2] !== 'No, exit' || choices[1]?.[2] !== 'Yes, I accept' || !!choices[0][1] === !!choices[1][1]) return;
+  if (section.slice(0, -3).join('').replace(/\s+/g, '') !== bypassText) return;
+  const value = { kind: 'bypass' as const, cwd: '', scope: 'unspecified' as const, cancelDecision: 'exit' as const, acceptLabel: 'Yes, I accept', cancelLabel: 'No, exit',
+    focused: choices[1][1] ? 'trust' as const : 'exit' as const, acceptIndex: 1, cancelIndex: 0, confirmKey: 'Enter' as const, cancelKey: 'Escape' as const };
   return { ...value, signature: JSON.stringify(value) };
 }

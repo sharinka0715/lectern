@@ -944,6 +944,14 @@ code, pre, kbd { font-family: var(--font-mono); }
   font-weight: 560;
 }
 .resume-bar button:hover:not(:disabled) { background: var(--action-hover); }
+/* A saved conversation offers a usual resume and one with full access (--dangerously-skip-permissions),
+   the latter in the warning colours; a narrow pane puts them on a line of their own. */
+.resume-bar:has(.resume-bypass) { flex-wrap: wrap; row-gap: calc(6 * var(--ui-px)); }
+.resume-bar:has(.resume-bypass) > span { flex: 1 1 12em; min-width: 0; }
+.resume-bar button.resume-bypass { border: 1px solid var(--warning-line); background: var(--warning-bg); color: var(--warning); }
+.resume-bar button.resume-bypass:hover:not(:disabled) { background: color-mix(in srgb, var(--warning) 14%, var(--warning-bg)); }
+.notice-banner.bypass-notice { border-color: var(--warning-line); background: var(--warning-bg); color: var(--text); }
+.notice-banner.bypass-notice > svg { flex: none; color: var(--warning); }
 
 /* ───────── Terminal ───────── */
 /* The terminal may be wider than the reading column, up to the pane. */

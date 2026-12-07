@@ -1,6 +1,7 @@
 import { idleComposerAdvisoryRow, TMUX_FOCUS_HINT } from '../core/settings-screen';
 import { taskRowsStart } from '../core/native-task-screen';
 import { stripTerminalEscapes } from '../core/screen';
+import { AUTO_DENY_ROW } from '../core/permission-screen';
 import { turnComposer } from '../core/turn-controls';
 import { quoteShell } from './transport';
 
@@ -148,6 +149,14 @@ function noticeRowsBlanked(rows: string[]): string[] {
   }
   return out ?? rows;
 }
+// A permission request's auto-deny countdown (core/permission-screen.ts, AUTO_DENY_ROW: "⚠ Claude Code will
+// automatically block this request in 1:59, …") changes every second: its row is compared as a fixed text
+// here and on the target, and a key is not refused for the second that passed.
+const autoDenyAwk = `{ s = $0; gsub(/\\033\\[[0-9;:]*m/, "", s); gsub(/\\302\\240/, " ", s)
+  if (s ~ /${AUTO_DENY_ROW.source.replace(/\(\?:/g, '(')}/) $0 = "LECTERN_AUTO_DENY"; print }`;
+function autoDenyRowsFixed(rows: string[]): string[] {
+  return rows.some(row => AUTO_DENY_ROW.test(goalPlain(row))) ? rows.map(row => AUTO_DENY_ROW.test(goalPlain(row)) ? 'LECTERN_AUTO_DENY' : row) : rows;
+}
 /** `rows` of a capture split at '\n' (its trailing newline leaves a last empty element). */
 function goalRowsBlanked(rows: string[]): string[] {
   let out: string[] | undefined;
@@ -175,9 +184,11 @@ export function guardWindow(viewport: string, frame: { viewport: string; tailLin
   const window = frame.tailLines ? rows.slice(-frame.tailLines - 1) : rows;
   const kept = tasks ? [...window.slice(0, tasks.keep), ''] : window;
   const goal = goalRowsBlanked(kept);
+  const notices = noticeRowsBlanked(goal), fixed = autoDenyRowsFixed(notices);
   return {
     filter: (frame.tailLines ? ` | tail -n ${frame.tailLines}` : '') + frame.filter + (tasks?.filter ?? '') + border.filter
-      + (goal !== kept ? ` | LC_ALL=C awk ${quoteShell(goalRowAwk)}` : '') + ` | LC_ALL=C awk ${quoteShell(noticeAwk)}`,
-    expected: noticeRowsBlanked(goal).join('\n'),
+      + (goal !== kept ? ` | LC_ALL=C awk ${quoteShell(goalRowAwk)}` : '') + ` | LC_ALL=C awk ${quoteShell(noticeAwk)}`
+      + (fixed !== notices ? ` | LC_ALL=C awk ${quoteShell(autoDenyAwk)}` : ''),
+    expected: fixed.join('\n'),
   };
 }

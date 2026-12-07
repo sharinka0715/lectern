@@ -39,9 +39,11 @@ export const releaseNotes: ReleaseNote[] = [
     version: '0.3.3',
     features: [
       ['对话里按 Ctrl+F（macOS 为 ⌘F）可以搜索，所有结果高亮显示，Enter 和 Shift+Enter 在结果间跳转。', 'Press Ctrl+F (⌘F on macOS) to search the conversation: every match is highlighted, and Enter and Shift+Enter move between them.'],
+      ['已保存的会话可以「完全放行续接」，首次确认、root 下被拒、被设置关闭都有说明，并可改为普通续接。', 'Saved conversations can be resumed with full access (--dangerously-skip-permissions); its consent, a refusal as root or settings turning it off are shown, with a usual resume as the way back.'],
     ],
     fixes: [
       ['Claude Code 2.1.336 起上下文比例按自动压缩窗口计算，悬停说明现在分开显示模型窗口和自动压缩窗口各用了多少。', 'From Claude Code 2.1.336 the context share is of the auto-compact window; the hover card now shows the model and auto-compact windows separately.'],
+      ['带自动拒绝倒计时的权限请求（如完全放行下的危险 rm）现在能正常出卡和应答。', 'Permission requests counting down to an automatic denial (such as a dangerous rm with full access) show as cards and take answers again.'],
     ],
   },
   {

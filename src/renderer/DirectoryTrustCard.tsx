@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, ShieldQuestion, Terminal } from "lucide-react";
+import { Loader2, ShieldAlert, ShieldQuestion, Terminal } from "lucide-react";
 import type {
   DirectoryTrustDecision,
   DirectoryTrustSnapshot,
@@ -34,6 +34,8 @@ export function DirectoryTrustCard({
     };
   }, []);
   const decline = prompt.cancelDecision ?? "exit";
+  // Claude Code's consent to full access (--dangerously-skip-permissions), answered the same way.
+  const bypass = prompt.kind === "bypass";
   const disabled = !!busy || !!pending || !!completed;
 
   async function respond(decision: DirectoryTrustDecision) {
@@ -63,7 +65,7 @@ export function DirectoryTrustCard({
       if (!alive.current) return;
       setCompleted(decision);
     } catch (failure) {
-      reportActionError(failure, "目录信任确认失败");
+      reportActionError(failure, bypass ? "完全放行确认失败" : "目录信任确认失败");
       if (alive.current)
         setError(
           failure instanceof Error
@@ -82,21 +84,27 @@ export function DirectoryTrustCard({
   return (
     <section
       className="directory-trust-card"
-      aria-label={t('cards.trustLabel')}
+      aria-label={t(bypass ? 'cards.bypassLabel' : 'cards.trustLabel')}
+      data-directory-trust-kind={prompt.kind ?? "folder"}
       data-directory-trust-cwd={prompt.cwd}
       data-directory-trust-scope={prompt.scope}
       data-directory-trust-busy={disabled}
     >
       <div className="directory-trust-heading">
-        <ShieldQuestion size={18} aria-hidden="true" />
-        <strong>{t('cards.trustTitle')}</strong>
+        {bypass ? <ShieldAlert size={18} aria-hidden="true" /> : <ShieldQuestion size={18} aria-hidden="true" />}
+        <strong>{t(bypass ? 'cards.bypassTitle' : 'cards.trustTitle')}</strong>
         {prompt.scope === "session" && <span>{t('cards.sessionOnly')}</span>}
       </div>
       <div className="directory-trust-body">
+        {bypass ? <>
+          <p>{t('cards.bypassExplain')}</p>
+          <p className="directory-trust-scope">{t('cards.bypassRemembered')}</p>
+        </> : <>
         <code className="directory-trust-path">{prompt.cwd}</code>
         <p>
           {t('cards.trustExplain')}
         </p>
+        </>}
         {prompt.scope === "session" && (
           <p className="directory-trust-scope">
             {t('cards.sessionScopeNote')}
@@ -117,7 +125,7 @@ export function DirectoryTrustCard({
         {completed && (
           <p className="directory-trust-result" role="status">
             {completed === "trust"
-              ? t('cards.trusted')
+              ? t(bypass ? 'cards.bypassAccepted' : 'cards.trusted')
               : t('cards.declined')}
           </p>
         )}
@@ -140,7 +148,7 @@ export function DirectoryTrustCard({
             onClick={() => void respond(decline)}
           >
             {pending === decline && <Loader2 size={13} className="rotating" />}
-            {t(decline === "continue" ? 'cards.declineContinue' : 'cards.cancelExit')}
+            {t(bypass ? 'cards.bypassDecline' : decline === "continue" ? 'cards.declineContinue' : 'cards.cancelExit')}
           </button>
           <button
             className="primary-button"
@@ -150,7 +158,7 @@ export function DirectoryTrustCard({
             onClick={() => void respond("trust")}
           >
             {pending === "trust" && <Loader2 size={13} className="rotating" />}
-            {t('cards.trustContinue')}
+            {t(bypass ? 'cards.bypassAccept' : 'cards.trustContinue')}
           </button>
         </div>
       </div>

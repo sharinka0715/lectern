@@ -25,6 +25,9 @@ export interface NativePermissionScreen {
   /** A quoted note above the question, e.g. why auto mode asks ("Auto mode needs your
    * confirmation for this command. 3 consecutive actions were blocked. …"), one entry per paragraph. */
   notice?: string[];
+  /** Claude Code denies the request by itself if it stays unanswered (about two minutes, counting down
+   * on the screen): a dangerous rm in bypass permissions mode, for one. */
+  autoDeny?: boolean;
   /** 'native-dialog': what Esc does there ("cancel"), when its key hints offer Esc. */
   escape?: string;
   /** A tool's dialog read with Lectern's recording hook (core/permission-hook.ts): the tool and its

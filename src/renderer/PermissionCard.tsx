@@ -95,6 +95,7 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
       <pre>{p.content.map((line, index) => <span key={index} className={diffKind(line) ? `permission-${diffKind(line)}` : undefined}>{line}{'\n'}</span>)}</pre>
     </figure>}
     {p.notice?.map((line, index) => <p key={index} className="question-guidance permission-notice">{line}</p>)}
+    {p.autoDeny && <p className="question-guidance permission-notice permission-auto-deny" role="note">{t('cards.permissionAutoDeny')}</p>}
     {p.question && <h3>{p.question}</h3>}
     {generic && p.options.length > 0 && !p.options[0].key && <p className="question-guidance">{t('cards.nativeDialogChoices')}</p>}
     <ul className="question-options" aria-label={t('cards.options')}>

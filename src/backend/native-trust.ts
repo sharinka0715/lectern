@@ -1,7 +1,7 @@
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { randomUUID } from 'node:crypto';
 import { stripTerminalEscapes } from '../core/screen';
-import { parseDirectoryTrust, type DirectoryTrustDialog } from '../core/trust-screen';
+import { parseBypassConsent, parseDirectoryTrust, type DirectoryTrustDialog } from '../core/trust-screen';
 import { diagnostic, summarize } from '../diagnostics';
 import type { DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot } from '../shared/types';
 import { t } from '../shared/i18n';
@@ -22,7 +22,9 @@ export class DirectoryTrustError extends Error {
 export class TrustKeyNotSent extends DirectoryTrustError {}
 
 /** A visible trust dialog is only an observation. No method sends input until
- * respond is called with an explicit user decision and a valid observed token. */
+ * respond is called with an explicit user decision and a valid observed token.
+ * The consent to --dangerously-skip-permissions (`parseBypassConsent`, `kind: 'bypass'`) goes the same
+ * way: two choices, the first a refusal that ends Claude Code ("exit"), the other "trust". */
 export class NativeDirectoryTrust {
   private readonly tickets = new Map<string, Ticket>();
   /** Navigation and closure have separate budgets. Over SSH every observation is
@@ -36,7 +38,8 @@ export class NativeDirectoryTrust {
   private dialog(observation: TrustObservation): DirectoryTrustDialog | undefined {
     if (!observation.active || !observation.paneId) return;
     const dialog = parseDirectoryTrust(observation.viewport);
-    if (!dialog || !observation.cwdAliases.includes(dialog.cwd)) return;
+    if (!dialog) return parseBypassConsent(observation.viewport);
+    if (!observation.cwdAliases.includes(dialog.cwd)) return;
     return dialog;
   }
   /** Pure: use the already captured readSession viewport, without more SSH I/O. */
@@ -49,9 +52,9 @@ export class NativeDirectoryTrust {
     }
     this.discard(context);
     while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!);
-    const snapshot: DirectoryTrustSnapshot = { token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd: dialog.cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure };
+    const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd: dialog.cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure };
     this.tickets.set(snapshot.token, { context, snapshot, dialog, expires: Date.now() + this.tokenLifetimeMs });
-    diagnostic.event('directory_trust.observed', { workspaceId: context.workspaceId, sessionId: context.sessionId, paneId: snapshot.paneId, cwd: snapshot.cwd, scope: snapshot.scope, focused: dialog.focused, automaticInput: false });
+    diagnostic.event('directory_trust.observed', { workspaceId: context.workspaceId, sessionId: context.sessionId, paneId: snapshot.paneId, kind: dialog.kind ?? 'folder', cwd: snapshot.cwd, scope: snapshot.scope, focused: dialog.focused, automaticInput: false });
     return snapshot;
   }
   private async inspect(driver: TrustDriver, context: TrustContext, phase: string): Promise<TrustObservation> {
@@ -119,7 +122,8 @@ export class NativeDirectoryTrust {
           const closed = decision === 'exit' ? !observation.active : observation.active
             && observation.paneId === paneId && !!plain.trim()
             && (decision !== 'continue' || isIdleEmptyComposer(observation.viewport))
-            && !parseDirectoryTrust(observation.viewport) && !/^\s*Accessing workspace:\s*$/m.test(plain);
+            && !parseDirectoryTrust(observation.viewport) && !/^\s*Accessing workspace:\s*$/m.test(plain)
+            && !parseBypassConsent(observation.viewport) && !/^\s*WARNING: Claude Code running in Bypass Permissions mode\s*$/m.test(plain);
           streak = closed ? streak + 1 : 0;
           if (streak >= 2) {
             this.discard(context);

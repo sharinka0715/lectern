@@ -18,6 +18,7 @@ import { interruptScenario } from './interrupt-scenario.mjs';
 import { multilineInputScenario, rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
+import { bypassScenario } from './bypass-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -90,6 +91,12 @@ export const FEATURES = [
   { id: 'close-in-place', title: 'Close conversation: the transcript stays mounted and turns into history' },
   { id: 'history-paging', title: 'Reopen a closed session: first page, then older history' },
   { id: 'resume', title: 'Resume a closed session (--resume) and continue' },
+  { id: 'bypass-decline', title: 'Resume with full access (--dangerously-skip-permissions): the first-use consent as a card, declined: Claude Code ends, the banner resumes as usual (auto mode, no flag)' },
+  { id: 'bypass-accept', title: 'Resume with full access, the consent accepted from the card: bypass permissions mode, the flag, the consent in the user settings' },
+  { id: 'bypass-permission', title: 'In the mode a plain command runs without a card; a dangerous rm still asks: its card (with the automatic denial), denied through the key guard while the countdown ticks' },
+  { id: 'bypass-again', title: 'Resume with full access again: no consent, bypass permissions mode' },
+  { id: 'bypass-disabled', title: 'Resume with full access while settings turn it off (disableBypassPermissionsMode): auto mode, a notice saying so' },
+  { id: 'bypass-root', title: 'Resume with full access as root without IS_SANDBOX: Claude Code refuses, the banner says why and resumes as usual (local runs as root only)' },
   { id: 'auto-mode-resume', title: 'A resumed session starts in auto mode (status bar)' },
   { id: 'rename-inactive', title: 'Rename a closed session (temporary resume)' },
   { id: 'attachment', title: 'Image attachment (@path) sent and shown' },
@@ -1283,6 +1290,7 @@ export const SCENARIOS = [
   multilineInputScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),
   fileLinksScenario({ startChat, delay }),
+  bypassScenario({ startChat, waitMode }),
   {
     id: 'compact',
     features: ['compact'],

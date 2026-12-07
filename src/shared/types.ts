@@ -109,6 +109,13 @@ export interface SessionInfo {
   /** The reply is done but background shells, subagents, monitors or workflows still run. */
   background?: string;
 }
+export interface ResumeOptions {
+  /** Start Claude Code with --dangerously-skip-permissions ("full access"). */
+  bypass?: boolean;
+}
+/** A resumed conversation, and what its start said beyond that: with full access asked for, Claude Code
+ * started in another mode (the mode turned off by settings: `notice`, Claude Code's own words). */
+export type ResumedSession = SessionInfo & { bypassUnavailable?: { mode?: string; notice?: string } };
 export type NavigationSessionStatus = 'history' | 'idle' | 'working' | 'waiting' | 'error' | 'unknown';
 export interface ToolBlock {
   /** 调用之前的正文长度，单位与 String.slice 一致。null 表示调用位于尚未加载的历史页。 */
@@ -503,6 +510,9 @@ export interface TerminalFrame { paneId: string; ansi: string; cols: number; row
 export interface TerminalFrameEvent { workspaceId: string; sessionId: string; frame: TerminalFrame }
 export type DirectoryTrustDecision = 'trust' | 'exit' | 'continue';
 export interface DirectoryTrustSnapshot {
+  /** Claude Code's consent to --dangerously-skip-permissions, not a folder (`cwd` empty): the card asks to
+   * accept the mode ("trust") or to let Claude Code exit ("exit"). */
+  kind?: 'bypass';
   token: string;
   sessionId: string;
   paneId: string;
@@ -683,7 +693,8 @@ export interface DesktopAPI {
   inspectConversationSettings(workspaceId: string, file: string | null, options?: import('./conversation-settings').SettingsInspection): Promise<import('./conversation-settings').SettingsFileValidation>;
   validateConversationSettings(workspaceId: string, file: string | null): Promise<import('./conversation-settings').SettingsFileValidation>;
   saveConversationSettings(workspaceId: string, sessionId: string, file: string | null): Promise<void>;
-  resumeSession(workspaceId: string, sessionId: string, nonce?: string): Promise<SessionInfo>;
+  /** `bypass`: start Claude Code with --dangerously-skip-permissions ("full access"). */
+  resumeSession(workspaceId: string, sessionId: string, nonce?: string, options?: ResumeOptions): Promise<ResumedSession>;
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;
   bindSession(workspaceId: string, sessionId: string, paneId: string): Promise<void>;
   watchSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;

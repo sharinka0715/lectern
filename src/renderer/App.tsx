@@ -26,6 +26,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  ShieldOff,
   Square,
   SquarePen,
   Terminal,
@@ -62,6 +63,7 @@ import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
 import { commandKey } from "./conversation-search";
+import { executionModeLabel } from "../shared/execution-mode";
 import { TurnClockProvider } from "./TurnTiming";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { TerminalPanel, type TerminalPanelHandle } from "./TerminalPanel";
@@ -153,7 +155,9 @@ function mergeDraft(existing: string, text: string) {
   if (!text.trim() || existing.includes(text)) return existing;
   return `${text}\n\n${existing}`;
 }
-type ResumeState = 'pending' | { error: string };
+/** A resume under way (`bypass`: with full access); its error (`bypass`: one asked with full access, whose
+ * fallback is a usual resume); or, once resumed, why full access did not apply (`notice`). */
+type ResumeState = { pending: true; bypass?: boolean } | { error: string; bypass?: boolean } | { notice: string };
 
 const launchNonce = () => crypto.randomUUID().replace(/-/g, '');
 
@@ -288,7 +292,8 @@ function ChatPane({ view, resumes, setResume }: {
   }, []);
   const [actionBusy, setBusy] = useState(false);
   const resumeState = resumes.get(activityScope);
-  const resuming = resumeState === 'pending';
+  const resuming = !!resumeState && 'pending' in resumeState;
+  const resumingBypass = resuming && 'bypass' in resumeState && !!resumeState.bypass;
   const busy = actionBusy || resuming;
   const connectionOf = useMachineConnections();
   const navigated = useNavigated();
@@ -1011,7 +1016,8 @@ function ChatPane({ view, resumes, setResume }: {
     } catch (error) { setError(errorText(error), target); }
   }
 
-  async function resume() {
+  /** `bypass`: with full access (claude --dangerously-skip-permissions). */
+  async function resume(bypass = false) {
     markNavigated();
     if (!workspace || !sessionId || hostBlocked || busy || resuming) return;
     const shown = snapshot?.workspaceId === workspace.id && snapshot.sessionId === sessionId;
@@ -1020,7 +1026,7 @@ function ChatPane({ view, resumes, setResume }: {
     const selectionRequest = sessionRequest.current;
     const stillShowing = () => mounted.current && selected.current.workspaceId === workspace.id &&
       selected.current.sessionId === sessionId;
-    setResume(activityScope, 'pending');
+    setResume(activityScope, { pending: true, bypass });
     setError("");
     try {
       const record = await window.desktop.getConversationSettings?.(workspace.id, sessionId);
@@ -1032,7 +1038,7 @@ function ChatPane({ view, resumes, setResume }: {
       }
       const nonce = launchNonce();
       if (!await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
-      const resumed = await window.desktop.resumeSession(workspace.id, sessionId, nonce);
+      const { bypassUnavailable, ...resumed } = await window.desktop.resumeSession(workspace.id, sessionId, nonce, { bypass });
       if (stillShowing()) {
         patchWorkspace(workspace.id, (current) => ({
           ...(current ?? { workspace, panes: [] }),
@@ -1044,9 +1050,11 @@ function ChatPane({ view, resumes, setResume }: {
         // this pane never loaded the transcript and has not navigated.
         if (!shown && sessionRequest.current === selectionRequest) await openSession(workspace.id, sessionId);
       }
-      setResume(activityScope);
+      // Full access asked for, another mode taken (turned off by settings): said until dismissed.
+      const mode = bypassUnavailable && (executionModeLabel(bypassUnavailable.mode) ?? t('telemetry.modeUnknown'));
+      setResume(activityScope, mode ? { notice: t(bypassUnavailable.notice ? 'app.bypassDisabled' : 'app.bypassNotApplied', { mode }) } : undefined);
     } catch (e) {
-      setResume(activityScope, { error: errorText(e) });
+      setResume(activityScope, { error: errorText(e), bypass });
     }
   }
 
@@ -1584,7 +1592,10 @@ function ChatPane({ view, resumes, setResume }: {
   }, [view]);
   const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !paneId && !!session?.path;
   const currentError = error || snapshot?.error || workspaceError;
-  const resumeError = savedSessionReady && !currentError && resumeState && resumeState !== 'pending' ? resumeState.error : '';
+  const resumeError = savedSessionReady && !currentError && resumeState && 'error' in resumeState ? resumeState.error : '';
+  // After a refusal of full access (as root) or a declined consent, the way on is a usual resume.
+  const bypassFallback = !!resumeError && !!resumeState && 'error' in resumeState && !!resumeState.bypass;
+  const resumeNotice = !!paneId && resumeState && 'notice' in resumeState ? resumeState.notice : '';
   const bannerText = currentError || resumeError;
   const bannerOrigin = error ? errorState.origin ?? workspace : workspace;
   // At startup a machine that is not connected shows only in the sidebar: what
@@ -1795,7 +1806,8 @@ function ChatPane({ view, resumes, setResume }: {
               disabled={!!resumeError && (busy || hostBlocked)}
               onClick={() => {
                 if (resumeError) {
-                  void resume();
+                  // A refused or declined full access falls back to a usual resume.
+                  void resume(false);
                 } else if (error && errorState.origin && errorState.origin.id !== workspace?.id) {
                   setError("");
                   void refresh(errorState.origin.id);
@@ -1811,7 +1823,7 @@ function ChatPane({ view, resumes, setResume }: {
                 }
               }}
             >
-              {t('app.retry')}
+              {t(bypassFallback ? 'app.resumeNormally' : 'app.retry')}
             </button>
             <button
               className="icon-button"
@@ -1820,6 +1832,13 @@ function ChatPane({ view, resumes, setResume }: {
             >
               <X size={15} />
             </button>
+          </div>
+        )}
+        {resumeNotice && (
+          <div className="notice-banner bypass-notice" role="status">
+            <ShieldOff size={16} aria-hidden="true" />
+            <span>{resumeNotice}</span>
+            <button className="icon-button" aria-label={t('app.close')} onClick={() => setResume(activityScope)}><X size={15} /></button>
           </div>
         )}
         {promptConnection && (
@@ -1996,6 +2015,14 @@ function ChatPane({ view, resumes, setResume }: {
                   selected.current.sessionId !== sessionId ||
                   sessionRequest.current !== selectionGeneration
                 ) return;
+                // Full access declined: Claude Code ended, the conversation stays here to resume as usual.
+                // The controller stopped watching the ended process: read the saved conversation again.
+                if (directoryTrust.kind === "bypass" && launch?.sessionId !== sessionId) {
+                  setResume(activityScope, { error: t('app.bypassDeclined'), bypass: true });
+                  void refresh(workspace.id);
+                  void openSession(workspace.id, sessionId);
+                  return;
+                }
                 // "No, exit" before a new chat's first message: back to that new chat, message intact.
                 if (launch?.sessionId === sessionId) {
                   const { text, choices } = launch;
@@ -2020,13 +2047,15 @@ function ChatPane({ view, resumes, setResume }: {
           {savedSessionReady && (
             <div className="resume-bar">
               <span>{t('app.savedOnMachine')}</span>
-              <button onClick={() => void resume()} disabled={busy || hostBlocked} aria-busy={resuming || undefined}>
-                {resuming ? (
-                  <Loader2 size={14} className="rotating" />
-                ) : (
-                  <RefreshCw size={14} />
-                )}
+              <button onClick={() => void resume()} disabled={busy || hostBlocked} aria-busy={resuming && !resumingBypass || undefined}>
+                {resuming && !resumingBypass ? <Loader2 size={14} className="rotating" /> : <RefreshCw size={14} />}
                 {t('app.resume')}
+              </button>
+              {/* Full access: claude --dangerously-skip-permissions (backend/bypass-launch.ts). */}
+              <button className="resume-bypass" onClick={() => void resume(true)} disabled={busy || hostBlocked} aria-busy={resumingBypass || undefined}
+                {...tip(t('app.resumeBypass'), t('app.resumeBypassTip'))}>
+                {resumingBypass ? <Loader2 size={14} className="rotating" /> : <ShieldOff size={14} />}
+                {t('app.resumeBypass')}
               </button>
             </div>
           )}

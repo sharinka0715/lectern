@@ -1,4 +1,4 @@
-import type { SessionSnapshot, ChatView, SidebarStatusUpdate, TerminalFrameEvent } from '../shared/types';
+import type { ResumeOptions, SessionSnapshot, ChatView, SidebarStatusUpdate, TerminalFrameEvent } from '../shared/types';
 import { Controller } from './controller';
 import { t } from '../shared/i18n';
 
@@ -62,8 +62,8 @@ export class SessionViews {
   }
   /** The reader that already shows or caches this conversation keeps its
    * history; one immediate read binds it to the resumed pane. */
-  async resumeSession(workspace: string, session: string, nonce?: string) {
-    const resumed = await this.primary.resumeSession(workspace, session, nonce);
+  async resumeSession(workspace: string, session: string, nonce?: string, options: ResumeOptions = {}) {
+    const resumed = await this.primary.resumeSession(workspace, session, nonce, options);
     await this.find(workspace, session)?.controller.refresh(workspace, session);
     return resumed;
   }

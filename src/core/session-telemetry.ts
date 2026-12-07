@@ -1,5 +1,6 @@
 import { JsonlDecoder } from './jsonl';
 import { t, type MessageKey } from '../shared/i18n';
+import { executionModeLabels } from '../shared/execution-mode';
 import { TranscriptStore, type TranscriptChange } from './transcript-store';
 import type { ContextUsageObservation } from './request-usage';
 export type { ContextUsageObservation } from './request-usage';
@@ -21,12 +22,12 @@ const cycleHint = new RegExp(String.raw`^\((?:${stroke})(?: ${stroke})? to cycle
 const taskCount = String.raw`\d+ (?:shells?|agents?|monitors?|workflows?|(?:background )?tasks?)`;
 const taskHint = new RegExp(String.raw`^(?:${taskCount}(?:, ${taskCount})*|↓ to manage|← for agents|esc to interrupt|\? for shortcuts)$`, 'u');
 const modes: ReadonlyArray<{ mode: ExecutionMode; label: MessageKey; pattern: RegExp }> = [
-  { mode: 'auto', label: 'core.modeAuto', pattern: /^auto mode on\b/i },
-  { mode: 'acceptEdits', label: 'core.modeAcceptEdits', pattern: /^accept edits on\b/i },
-  { mode: 'plan', label: 'core.modePlan', pattern: /^plan mode on\b/i },
-  { mode: 'bypassPermissions', label: 'core.modeBypass', pattern: /^bypass permissions on\b/i },
-  { mode: 'dontAsk', label: 'core.modeDontAsk', pattern: /^don['’]t ask on\b/i },
-  { mode: 'default', label: 'core.modeManual', pattern: /^manual mode(?: on)?\b/i },
+  { mode: 'auto', label: executionModeLabels.auto, pattern: /^auto mode on\b/i },
+  { mode: 'acceptEdits', label: executionModeLabels.acceptEdits, pattern: /^accept edits on\b/i },
+  { mode: 'plan', label: executionModeLabels.plan, pattern: /^plan mode on\b/i },
+  { mode: 'bypassPermissions', label: executionModeLabels.bypassPermissions, pattern: /^bypass permissions on\b/i },
+  { mode: 'dontAsk', label: executionModeLabels.dontAsk, pattern: /^don['’]t ask on\b/i },
+  { mode: 'default', label: executionModeLabels.default, pattern: /^manual mode(?: on)?\b/i },
 ];
 
 /**
