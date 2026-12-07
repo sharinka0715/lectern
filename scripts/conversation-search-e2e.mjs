@@ -137,6 +137,10 @@ try {
   assert.equal(state.all + state.current, 5, "every loaded match is painted");
   assert.equal(state.current, 1, "one current match");
   assert.equal(state.turn, "58", "the match in view is current");
+  // The highlight colours come from the theme tokens on :root (styles.css).
+  report.colours = await page.evaluate(() => ["lectern-search", "lectern-search-current"].map(name =>
+    getComputedStyle(document.querySelector(".message-content"), `::highlight(${name})`).backgroundColor));
+  assert.deepEqual(report.colours, ["rgb(255, 227, 110)", "rgb(255, 154, 60)"]);
   assert.ok(state.inView && state.following, "already in view: nothing scrolled, the latest message still followed");
   await page.screenshot({ path: path.join(output, "typed.png") });
 

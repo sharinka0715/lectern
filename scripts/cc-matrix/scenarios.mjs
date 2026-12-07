@@ -197,6 +197,29 @@ async function acceptFixtureTrust(ui, folder, prompt) {
   await card.locator('[data-trust-decision="trust"]').click();
 }
 /** The permission mode the status bar reports for the active chat. */
+/** Put the turns so far on an older page: the first page holds at most 24 turns (backend/transcript-pages.ts,
+ * PAGE_TURNS), so 24 short turns follow, the last answered with `done`. A long reply did it only by its bytes,
+ * which vary: a record cut by the 128 KiB window keeps the 128 KiB before it, or the records after it are
+ * read with their whole turn, and what fell on the first page changed between runs (2.1.310, 2.1.334). Notes
+ * the bytes of these turns: they must fit the window, or the page is cut by bytes again. */
+async function pushOffFirstPage({ ui, api, sandbox, note }, name, done) {
+  // The newest prompt that names its turn (2.1.310 sends another message after it).
+  api.script(name, ({ messages }) => {
+    const n = messages.map(message => /Short turn (\d+) ccm:/.exec(textOf(message.content ?? ''))?.[1]).filter(Boolean).at(-1);
+    return { text: n === '24' ? `Last short turn (${done}).` : `Short turn ${n} (${name}-${n}).` };
+  });
+  const id = await ui.activeSessionId(), file = (await sandbox.projectFiles()).find(path => path.endsWith(`/${id}.jsonl`));
+  const before = file ? (await readFile(file)).length : 0;
+  for (let n = 1; n <= 24; n++) {
+    await ui.waitStatus('idle', 60_000);
+    await ui.send(`Short turn ${n} ccm:${name}`);
+    await ui.waitReply(n === 24 ? done : `${name}-${n})`, { timeout: 60_000 });
+  }
+  await ui.waitStatus('idle', 60_000);
+  const bytes = file ? (await readFile(file)).length - before : undefined;
+  note(`${name}-bytes`, bytes);
+  if (bytes !== undefined) assert.ok(bytes < 120 * 1024, `the 24 short turns fit the first page's 128 KiB window (${bytes} bytes)`);
+}
 async function waitMode(page, mode, timeout = 30_000) {
   await page.waitForFunction(wanted => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === wanted, mode, { timeout })
     .catch(async error => { throw new Error(`status bar mode ${await page.locator('.session-execution-mode').getAttribute('data-execution-mode').catch(() => '?')}, wanted ${mode}: ${error.message}`); });
@@ -1785,7 +1808,6 @@ export const SCENARIOS = [
         : { text: `More step ${step} (ccm-sa-more-${step}).` });
       api.script('sa-quick', () => ({ text: 'Quick report (ccm-sa-quick-report).' }));
       api.script('sa-hold', () => ({ gate: 'sa-hold', gateTimeoutMs: 200_000, text: 'Held report (ccm-sa-hold-report).' }));
-      api.script('sa-filler', () => ({ text: 'Filler (ccm-sa-filler-done). ' + 'lorem ipsum dolor sit amet '.repeat(6000) }));
       await check('subagent-listed', async () => {
         if (older) return { skip: older };
         await ui.waitStatus('idle', 60_000);
@@ -1806,8 +1828,7 @@ export const SCENARIOS = [
         // The quick one's notification gets its own reply before the long turn.
         await ui.waitReply('ccm-sa-more-2', { timeout: 60_000 });
         await ui.waitStatus('idle', 60_000);
-        await ui.send('Write a long note ccm:sa-filler');
-        await ui.waitReply('ccm-sa-filler-done', { timeout: 90_000 });
+        await pushOffFirstPage(ctx, 'sa-filler', 'ccm-sa-filler-done');
         const metas = {};
         for (const [name, agent] of Object.entries({ first: agentId, ...more })) metas[name] = JSON.parse(await readFile(await metaPath(agent), 'utf8'));
         note('meta', Object.fromEntries(Object.entries(metas).map(([name, meta]) => [name, { keys: Object.keys(meta).sort(), finished: meta.finished ?? null }])));
@@ -1931,7 +1952,6 @@ export const SCENARIOS = [
         return { blocks: [{ type: 'tool_use', name: 'TaskStop', input: { task_id: agentId } }] };
       });
       api.script('sa-stopme', () => ({ gate: 'sa-stopme', gateTimeoutMs: 200_000, text: 'Stopped helper report (ccm-sa-stopme-report).' }));
-      api.script('sa-stop-filler', () => ({ text: 'Filler (ccm-sa-stop-filler-done). ' + 'lorem ipsum dolor sit amet '.repeat(6000) }));
       const openRow = async () => {
         if (await page.locator(sel.subagentRow(agentId)).count()) return;
         if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
@@ -1982,8 +2002,7 @@ export const SCENARIOS = [
           if (older) return;
           // A fresh read with its launch and its stop on a page not loaded: the folder alone says it.
           await ui.waitStatus('idle', 60_000);
-          await ui.send('Write a long note ccm:sa-stop-filler');
-          await ui.waitReply('ccm-sa-stop-filler-done', { timeout: 90_000 });
+          await pushOffFirstPage(ctx, 'sa-stop-filler', 'ccm-sa-stop-filler-done');
           await page.reload();
           await ui.waitReply('ccm-sa-stop-filler-done', { timeout: 30_000 });
           await page.locator('.history-page-control button').waitFor({ timeout: 30_000 });

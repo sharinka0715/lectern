@@ -97,6 +97,11 @@
   --warning: light-dark(#7d5505, #f0c46c);
   --warning-bg: light-dark(#fbf1d9, #352c1b);
   --warning-line: light-dark(#ead5a3, #5c4b28);
+  /* Find in the conversation (conversation-search.css): Chromium's own find colours, the same in every theme. */
+  --search-hit: #ffe36e;
+  --search-hit-text: #1c1c1c;
+  --search-current: #ff9a3c;
+  --search-current-text: #111;
   --danger: light-dark(#b13a30, #ff9f92);
   --on-danger: light-dark(#fff, #fff);
   --danger-dot: light-dark(#cb4a3e, #f07d6f);

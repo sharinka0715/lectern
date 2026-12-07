@@ -53,7 +53,12 @@ test('resuming with full access: the flag, a refusal as root, the mode turned of
   const tmux = async (...args: string[]) => (await runCommand(target, ['tmux', ...privateServer.args(...args)].map(quoteShell).join(' '))).stdout.toString().trim();
   const panes = () => tmux('list-panes', '-a', '-F', '#{pane_id}').catch(() => '');
   const mode = (name: string) => writeFile(join(fixtures, 'mode'), name);
-  const argv = async () => (await readFile(join(fixtures, 'argv'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]).at(-1)!;
+  const starts = async () => (await readFile(join(fixtures, 'argv'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]);
+  /** The arguments of the next start: a usual resume returns before the process has begun. */
+  const argv = async (seen: number) => {
+    for (let n = 0; n < 100; n++) { const all = await starts(); if (all.length > seen) return all.at(-1)!; await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.fail('Claude Code was started');
+  };
   const close = async (paneId?: string) => { if (paneId) await tmux('kill-pane', '-t', paneId); };
   try {
     try { await runCommand(target, 'command -v tmux'); } catch { t.skip('tmux unavailable'); return; }
@@ -67,8 +72,9 @@ test('resuming with full access: the flag, a refusal as root, the mode turned of
 
     // As root: one line, then it exits. The pane, kept to read that line, goes; the conversation stays saved.
     await mode('root');
+    let seen = (await starts()).length;
     await assert.rejects(backend.resumeSession(target, id, undefined, { bypass: true }), error => (error as Error).message === translate('backend.bypassRoot'));
-    assert.deepEqual((await argv()).slice(-3), ['--dangerously-skip-permissions', '--resume', id]);
+    assert.deepEqual((await argv(seen)).slice(-3), ['--dangerously-skip-permissions', '--resume', id]);
     assert.equal(await panes(), '', 'no pane is left behind');
     assert.equal((await backend.discover(target)).sessions.find(session => session.id === id)?.paneId, undefined);
     if (process.getuid?.() === 0) {
@@ -97,8 +103,9 @@ test('resuming with full access: the flag, a refusal as root, the mode turned of
     const on = await backend.resumeSession(target, id, undefined, { bypass: true });
     assert.equal(on.bypassUnavailable, undefined);
     await close(on.paneId);
+    seen = (await starts()).length;
     const usual = await backend.resumeSession(target, id);
-    assert.ok(!(await argv()).includes('--dangerously-skip-permissions'));
+    assert.ok(!(await argv(seen)).includes('--dangerously-skip-permissions'));
     await close(usual.paneId);
 
     // The first use asks for consent: the resume returns with it on the screen, as a folder-trust-like

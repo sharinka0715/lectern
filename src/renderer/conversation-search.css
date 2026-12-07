@@ -28,5 +28,5 @@
 .conversation-search-older button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
 .conversation-search-older button[aria-disabled="true"] { cursor: default; opacity: .7; }
 /* The matches, as in Chromium's own find bar: the same in every theme, dark text on yellow, the current one orange. */
-::highlight(lectern-search) { background-color: #ffe36e; color: #1c1c1c; }
-::highlight(lectern-search-current) { background-color: #ff9a3c; color: #111; }
+::highlight(lectern-search) { background-color: var(--search-hit); color: var(--search-hit-text); }
+::highlight(lectern-search-current) { background-color: var(--search-current); color: var(--search-current-text); }
