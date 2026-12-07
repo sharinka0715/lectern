@@ -61,6 +61,7 @@ import { commandPolicy, goalCommand } from "../shared/native-commands";
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
+import { commandKey } from "./conversation-search";
 import { TurnClockProvider } from "./TurnTiming";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { TerminalPanel, type TerminalPanelHandle } from "./TerminalPanel";
@@ -885,6 +886,8 @@ function ChatPane({ view, resumes, setResume }: {
         event.preventDefault();setSidebarOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());return;
       }
       if (desktopState().active !== view) return;
+      // Find in this pane's conversation (ConversationSearch.tsx).
+      if (commandKey(event, "f") && !event.shiftKey && transcript.current?.openSearch()) { event.preventDefault(); return; }
       if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === "n" &&

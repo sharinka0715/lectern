@@ -37,7 +37,9 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.3',
-    features: [],
+    features: [
+      ['对话里按 Ctrl+F（macOS 为 ⌘F）可以搜索，所有结果高亮显示，Enter 和 Shift+Enter 在结果间跳转。', 'Press Ctrl+F (⌘F on macOS) to search the conversation: every match is highlighted, and Enter and Shift+Enter move between them.'],
+    ],
     fixes: [
       ['Claude Code 2.1.336 起上下文比例按自动压缩窗口计算，悬停说明现在分开显示模型窗口和自动压缩窗口各用了多少。', 'From Claude Code 2.1.336 the context share is of the auto-compact window; the hover card now shows the model and auto-compact windows separately.'],
     ],

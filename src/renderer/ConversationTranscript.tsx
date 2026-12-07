@@ -5,6 +5,7 @@ import type { ArtifactTarget } from "./ArtifactDrawer";
 import type { LineRange } from "./artifact-paths";
 import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
 import { MessageDisplay } from "./MessageDisplay";
+import { ConversationSearch } from "./ConversationSearch";
 import { ConversationTaskList } from './ConversationTaskList';
 import type { ReplyDetail } from "./desktop-state";
 import { DOCK_ITEMS, FADE_LEAVE_MS, FadeController, dockFades, prefersReducedMotion, transcriptFades, type PinnedBox } from "./content-fade";
@@ -37,6 +38,8 @@ interface State {
   readingEarlier: boolean;
   loading: boolean;
   error?: { cursor: string; message: string };
+  /** The search bar (Ctrl+F, ⌘F on macOS): `request` counts the presses, each focusing it again. */
+  search?: { request: number; seed?: string };
 }
 
 interface ScrollAnchor {
@@ -87,6 +90,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private dockEase?: number;
   private fadingUntil = -Infinity;
   private noteFading = () => { this.fadingUntil = performance.now() + FADE_LEAVE_MS + 100; };
+  /** Where the focus was before the search bar took it: it goes back there when the bar closes. */
+  private searchReturn?: HTMLElement;
 
   componentDidMount() {
     this.mounted = true;
@@ -366,6 +371,56 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (upwards && top < 120) void this.loadEarlier();
   };
 
+  /** Ctrl+F / ⌘F: open the search bar, or focus it again (text selected in the conversation becomes
+   * the query). False when no conversation is shown (a new chat, the welcome page). */
+  openSearch = () => {
+    const viewport = this.viewport.current, selection = window.getSelection();
+    if (!viewport?.querySelector(".conversation")) return false;
+    const selected = selection && !selection.isCollapsed && viewport.contains(selection.anchorNode) ? selection.toString().trim() : "";
+    const seed = selected && selected.length <= 200 && !/\n/u.test(selected) ? selected : undefined;
+    if (!this.state.search) this.searchReturn = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    this.setState(state => ({ search: { request: (state.search?.request ?? 0) + 1, seed } }));
+    return true;
+  };
+
+  private closeSearch = () => {
+    const back = this.searchReturn;
+    this.searchReturn = undefined;
+    const target = back?.isConnected && back !== document.body ? back : this.props.dock?.querySelector("textarea");
+    target?.focus({ preventScroll: true });
+    this.setState({ search: undefined });
+  };
+
+  private visibleArea = () => {
+    const box = this.viewport.current?.getBoundingClientRect();
+    return box ? { top: box.top, bottom: this.visibleBottom(box) } : { top: 0, bottom: 0 };
+  };
+
+  /** A search match into view: first inside a box that scrolls by itself (an opened tool output or
+   * thought, a wide formula), then up or down to the middle of the part of the conversation between
+   * the search bar (`below`) and the input area. As the reader's own scrolling: the conversation
+   * stops following the latest message. */
+  private revealMatch = (range: Range, below: number) => {
+    const viewport = this.viewport.current;
+    let box = range.getBoundingClientRect();
+    if (!viewport || (!box.width && !box.height)) return;
+    for (let element = range.startContainer.parentElement; element && element !== viewport; element = element.parentElement) {
+      const wide = element.scrollWidth > element.clientWidth + 1, tall = element.scrollHeight > element.clientHeight + 1;
+      if (!wide && !tall) continue;
+      const style = getComputedStyle(element), frame = element.getBoundingClientRect();
+      if (wide && /auto|scroll/u.test(style.overflowX) && (box.left < frame.left || box.right > frame.right))
+        element.scrollLeft += box.left - frame.left - (frame.width - box.width) / 2;
+      if (tall && /auto|scroll/u.test(style.overflowY) && (box.top < frame.top || box.bottom > frame.bottom))
+        element.scrollTop += box.top - frame.top - (frame.height - box.height) / 2;
+      box = range.getBoundingClientRect();
+    }
+    const frame = viewport.getBoundingClientRect(), top = Math.max(frame.top, below), bottom = this.visibleBottom(frame);
+    if (box.top >= top && box.bottom <= bottom) return;
+    this.noteIntent();
+    viewport.scrollTop += box.top - (top + bottom - box.height) / 2;
+    this.onScroll();
+  };
+
   private openPath = (path: string, lines?: LineRange) => this.props.openArtifact({ path, lines });
   private openAttachment = (attachment: MessageAttachment) =>
     this.props.openArtifact(attachment.path ? { path: attachment.path } : { attachment });
@@ -417,6 +472,9 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
           </div> : children}
         </div>
         {this.props.overlay}
+        {this.state.search && this.viewport.current && <ConversationSearch viewport={this.viewport.current} focusRequest={this.state.search.request}
+          seed={this.state.search.seed} hasOlder={!!historyPage?.hasOlder} loadingEarlier={this.state.loading} loadEarlier={() => void this.loadEarlier()}
+          visible={this.visibleArea} reveal={this.revealMatch} onClose={this.closeSearch} />}
         {this.state.readingEarlier && !!messages?.length && <button type="button" className="scroll-latest" aria-label={t('composer.scrollLatest')}
           onClick={this.scrollToLatest}><ArrowDown size={16} />{t('composer.latest')}</button>}
       </div>

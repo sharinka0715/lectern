@@ -1,0 +1,32 @@
+/* Find in the conversation (ConversationSearch.tsx): a bar at the top right of the conversation,
+   above the activity card (which moves down by --search-height, activity-float.css). */
+.conversation-search {
+  position: absolute; top: 12px; right: 14px; z-index: 7; display: flex; flex-direction: column; gap: calc(4 * var(--ui-px));
+  width: min(380px, calc(100% - 28px)); padding: calc(5 * var(--ui-px)) 5px calc(5 * var(--ui-px)) 11px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-raised); color: var(--text);
+  box-shadow: var(--shadow-pop); font-size: var(--text-meta);
+}
+/* The box shows the focus on the whole bar, as the input box does. */
+.conversation-search:focus-within { border-color: var(--accent); box-shadow: var(--shadow-pop), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.conversation-search input:focus-visible { outline: none; }
+.conversation-search-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.conversation-search-row > svg { flex: none; color: var(--muted); }
+.conversation-search input {
+  flex: 1; min-width: 0; height: calc(26 * var(--ui-px)); padding: 0 4px; border: 0; outline: none; background: transparent;
+  color: var(--text); font: inherit; font-size: var(--text-ui);
+}
+.conversation-search-count { flex: none; min-width: 3em; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.conversation-search-count[data-none] { color: var(--danger); }
+.conversation-search .icon-button { flex: none; width: calc(26 * var(--ui-px)); height: calc(26 * var(--ui-px)); padding: 0; }
+.conversation-search .icon-button:disabled { opacity: .4; }
+/* Older messages are not loaded yet: the search covers only what is. */
+.conversation-search-older { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 0 4px calc(2 * var(--ui-px)) 22px; color: var(--muted); font-size: var(--text-caption); }
+.conversation-search-older button {
+  padding: calc(1 * var(--ui-px)) 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent;
+  color: var(--secondary-text); font-size: var(--text-caption);
+}
+.conversation-search-older button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
+.conversation-search-older button[aria-disabled="true"] { cursor: default; opacity: .7; }
+/* The matches, as in Chromium's own find bar: the same in every theme, dark text on yellow, the current one orange. */
+::highlight(lectern-search) { background-color: #ffe36e; color: #1c1c1c; }
+::highlight(lectern-search-current) { background-color: #ff9a3c; color: #111; }
