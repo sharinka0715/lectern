@@ -32,8 +32,9 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.CC_MATR
 
 const keep = flag('--keep') || process.env.CC_MATRIX_KEEP === '1';
 // Each release gets a bounded run; scenarios past the budget are reported, not run. The slowest
-// releases take some 19 minutes on a GitHub runner: 28 leaves room within the job's 40.
-const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? 28 * 60) * 1000;
+// releases took up to 27 minutes on a GitHub runner (2026-12-07, with the bypass scenario and the
+// first-page turns: 1615-1692 s, past the old 28): 36 leaves room within the job's 50.
+const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? 36 * 60) * 1000;
 const executable = option('--executable');
 const output = path.resolve(option('--output') ?? path.join('test-results', 'cc-matrix'));
 const wanted = (option('--scenarios') ?? process.env.CC_MATRIX_SCENARIOS ?? '').split(/[\s,]+/).filter(Boolean);
