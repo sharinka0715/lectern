@@ -704,6 +704,11 @@ export class MessageDisplay {
     }
   }
 
+  /** Where the turns older than the loaded ones are listed from (TranscriptStore.unreadAncestor). */
+  unreadAncestor(): string | undefined { return this.transcript.unreadAncestor(); }
+  /** A persisted prompt record of this uuid starts a loaded turn. */
+  hasTurn(uuid: string): boolean { return this.turns.some(turn => turn.userUuid === uuid && !turn.optimistic && !!turn.user); }
+
   getMessages(): ChatMessage[] {
     const messages: ChatMessage[] = [];
     for (const turn of this.turns) {
@@ -713,6 +718,7 @@ export class MessageDisplay {
       const start = messages.length;
       if (turn.user) messages.push({ ...turn.user, tools: [],
         ...(this.rewindable(turn) && !turn.optimistic && { rewindUuid: turn.userUuid }),
+        ...(turn.userUuid && !turn.optimistic && { recordUuid: turn.userUuid }),
       });
       const canonical = this.canonicalText(turn);
       // An interrupted turn keeps only what Claude Code saved.

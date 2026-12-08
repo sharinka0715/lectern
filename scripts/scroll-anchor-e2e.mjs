@@ -230,7 +230,8 @@ try {
   const stop = page.locator(".interrupt-button");
   // The prompt is still being typed in (stop can be clicked meanwhile: it goes once the turn shows).
   assert.equal(await stop.getAttribute("data-pending-send"), "", "send is still awaiting a receipt");
-  await page.locator(".conversation-scroll").hover({ position: { x: 30, y: 80 } });
+  // Over the messages, clear of the turn rail in the left margin (its own wheel is forwarded, turn-rail-e2e).
+  await page.locator(".conversation-scroll").hover({ position: { x: 120, y: 80 } });
   await page.mouse.wheel(0, -500);
   const backToLatest = page.getByRole("button", { name: "滚动到最新消息", exact: true });
   await backToLatest.waitFor();

@@ -37,7 +37,9 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.4',
-    features: [],
+    features: [
+      ['对话左侧新增轮次导航：每轮一个圆点，悬停显示提问和回复的开头、时间与位置，点击跳到那一轮，未加载的更早轮次也能直接跳过去。', 'A turn rail down the left of the conversation: a dot per turn shows the opening of its prompt and reply, its time and place, and takes you there, older unloaded turns included.'],
+    ],
     fixes: [
       ['SSH 断线重连后，侧栏里的对话不再长时间显示「未确认」，网络恢复后约一秒内就更新。', 'After an SSH connection drops and comes back, sidebar chats no longer stay "Unconfirmed"; they update within about a second.'],
       ['回复正好结束时发出的 /goal 不再报「原生会话的状态记录已变化」，会在空闲的输入框里照常执行。', 'A /goal sent just as a reply ends no longer fails with "state record changed"; it runs from the idle input box.'],

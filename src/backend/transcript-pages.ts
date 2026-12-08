@@ -8,6 +8,7 @@ import { diagnostic } from '../diagnostics';
 import type { Workspace } from '../shared/types';
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
 import { quoteShell as q, type Transport } from './transport';
+import { isRecordUuid, parseTurnIndex, TURN_HEAD_BYTES, TURN_INDEX_AWK, TURN_SNIPPET_BYTES } from './turn-index';
 
 export interface HistoryCursor { before: number; inode: string; size: number; guard?: string; layout?: string; frozenStamp?: string }
 export interface HistoryPage { jsonl: Buffer; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; sourceSessionId?: string }
@@ -162,10 +163,10 @@ export class TranscriptPages {
     return !!row && isTranscriptTurnStart(row, this.sessionId);
   }
 
-  private async run(script: string, maxBytes: number, tag = 'session.history_page', expectedBytes = maxBytes) {
+  private async run(script: string, maxBytes: number, tag = 'session.history_page', expectedBytes = maxBytes, timeout?: number) {
     // Larger pages must allow the same transfer rate as a default page on SSH.
-    const timeoutMs = this.workspace.kind === 'ssh' && expectedBytes > DEFAULT_PAGE_BYTES
-      ? Math.ceil(20_000 * expectedBytes / DEFAULT_PAGE_BYTES) : undefined;
+    const timeoutMs = timeout ?? (this.workspace.kind === 'ssh' && expectedBytes > DEFAULT_PAGE_BYTES
+      ? Math.ceil(20_000 * expectedBytes / DEFAULT_PAGE_BYTES) : undefined);
     return (await this.transport.run(this.workspace, this.historyGuard + script, { maxBytes, tag, timeoutMs })).stdout;
   }
 
@@ -310,6 +311,18 @@ start=0; end=${cursor.before}
         if (goalStatusOf(record) && record.sessionId === this.sessionId && !record.isSidechain) return record;
       } catch { /* not a record */ }
     }
+  }
+
+  /** The selected branch's turns in the bytes before `cursor`, walked back from `tip` (turn-index.ts);
+   * offsets plus `base`. The target reads all those bytes once: 20 s plus one per 5 MB (a slow disk). */
+  async turnIndex(cursor: HistoryCursor, tip: string, base = 0) {
+    checkCursor(cursor);
+    if (!isRecordUuid(tip)) return { entries: [] };
+    const script = withTranscript(this.files, `${verified(cursor)}
+start=0; end=${cursor.before}
+{ ${range}; } | LC_ALL=C awk -v TIP=${q(tip)} -v HEAD=${TURN_HEAD_BYTES} -v SNIP=${TURN_SNIPPET_BYTES} ${q(TURN_INDEX_AWK)}`, noFile());
+    const output = await this.run(script, 64 * 1024 * 1024, 'session.turn_index', 0, 20_000 + Math.ceil(cursor.before / 5_000));
+    return parseTurnIndex(output.toString('utf8'), this.sessionId, base);
   }
 
   async page(window: FileWindow): Promise<HistoryPage & { skipPartial?: boolean }> {

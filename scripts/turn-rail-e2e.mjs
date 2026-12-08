@@ -1,0 +1,188 @@
+// npm run build && node scripts/turn-rail-e2e.mjs [packaged-executable]
+// The turn rail (TurnRail.tsx), offline in demo mode: a saved conversation of 60 turns (one prompt rewound,
+// its abandoned branch still in the file) whose first page leaves most of them unloaded. The rail has a dot
+// for every turn of the selected branch, the older ones from the target's turn index; hovering one shows the
+// opening of its prompt and reply, its place and time; clicking a loaded turn brings its prompt to the top and
+// stops following the latest reply; clicking an older one reads the history up to it first. The keys move along
+// the rail and go to a turn. A short conversation has round dots. Screenshots in test-results/turn-rail-*/.
+import { createPrivateTmux } from './fixtures/private-tmux.mjs';
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { _electron, resizeWindow } from "./fixtures/electron.mjs";
+import { refreshFolderUntil } from "./fixtures/sidebar-refresh.mjs";
+
+const root = await realpath(await mkdtemp(path.join(tmpdir(), "ttr-")));
+const privateServer = createPrivateTmux(root);
+const output = path.resolve("test-results", "turn-rail-" + Date.now());
+await mkdir(output, { recursive: true });
+const env = { ...privateServer.env, LECTERN_LOCALE: "zh-CN", TMPDIR: root,
+  LECTERN_USER_DATA: path.join(root, "profile"), CLAUDE_CONFIG_DIR: path.join(root, "claude"),
+  LECTERN_NODE_BINARY: process.execPath, LECTERN_LOG_DIR: path.join(output, "diagnostics"), LECTERN_DIAGNOSTIC_CONTENT: "0" };
+delete env.ELECTRON_RUN_AS_NODE; delete env.LECTERN_DEV_URL;
+let app, page;
+const report = {};
+const TURNS = 60, START = 1700000000000;
+
+/** 60 turns; before turn 30 an abandoned prompt on the same parent (a rewind), never on the rail. */
+async function seedArchive(workspace, turns = TURNS) {
+  const project = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "projects", workspace.cwd.replace(/[^a-z0-9-]/gi, "-"));
+  const sessionId = randomUUID(), lines = [], turnIds = [];
+  let parentUuid = null;
+  const add = (type, content, parent = parentUuid) => {
+    const uuid = randomUUID();
+    lines.push(JSON.stringify({ type, uuid, parentUuid: parent, sessionId, cwd: workspace.cwd, timestamp: new Date(START + lines.length * 60_000).toISOString(),
+      message: { role: type, content, ...(type === "assistant" && { id: uuid, stop_reason: "end_turn" }) } }));
+    return uuid;
+  };
+  for (let i = 0; i < turns; i++) {
+    if (i === 30) { const dropped = add("user", "被放弃的分支", parentUuid); add("assistant", [{ type: "text", text: "被放弃的回复" }], dropped); }
+    const prompt = parentUuid = add("user", `问题 ${i}：` + "请看一下这一轮的内容。".repeat(i === 0 ? 6 : 1));
+    parentUuid = add("assistant", [{ type: "text", text: `**回复 ${i}**：` + "这是一段普通的回复文字。".repeat(2 + (i % 3)) }]);
+    turnIds.push({ prompt, reply: parentUuid });
+  }
+  const file = path.join(project, sessionId + ".jsonl");
+  await writeFile(file, lines.join("\n") + "\n", { flag: "wx" });
+  return { sessionId, file, turnIds };
+}
+
+const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120)))));
+const rail = () => page.locator('.desk-pane[data-view="primary"] .turn-rail');
+const dot = index => rail().locator(".turn-dot").nth(index);
+const card = () => rail().locator(".turn-card");
+/** Hover the dot of turn `index` (the rail picks the nearest one to the pointer). */
+async function hover(index) {
+  const box = await dot(index).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await card().waitFor();
+  return card().evaluate(element => ({
+    prompt: element.querySelector(".turn-card-prompt")?.textContent, reply: element.querySelector(".turn-card-reply")?.textContent ?? null,
+    note: element.querySelector(".turn-card-note")?.textContent ?? null, foot: element.querySelector(".turn-card-foot")?.textContent }));
+}
+/** The prompt `text` against the top of the visible conversation (px), or null when it is not there. */
+const promptTop = text => page.evaluate(wanted => {
+  const viewport = document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll');
+  const message = [...viewport.querySelectorAll('article.message-user')].find(element => element.textContent.includes(wanted));
+  return message ? Math.round(message.getBoundingClientRect().top - viewport.getBoundingClientRect().top) : null;
+}, text);
+
+try {
+  const executable = process.argv[2];
+  app = await _electron.launch({ args: executable ? ["--demo"] : [".", "--demo"], env, ...(executable && { executablePath: path.resolve(executable) }) });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(20000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await resizeWindow(app, page, 1320, 840);
+  await page.locator('.session-row.active[data-session-live="true"]').waitFor();
+  const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());
+  const { sessionId: archiveId } = await seedArchive(workspace);
+  const row = page.locator(`.session-row[data-session-id="${archiveId}"]`);
+  await refreshFolderUntil(page, workspace.id, row);
+  await row.click();
+  await page.locator(".conversation-scroll").getByText(`问题 ${TURNS - 1}：`).waitFor();
+  await page.locator(".history-page-control").waitFor();
+  report.loadedTurns = await page.locator('.desk-pane[data-view="primary"] article.message-user').count();
+  assert.ok(report.loadedTurns < TURNS, "the first page leaves older turns unloaded");
+
+  // Every turn of the selected branch has a dot, the older ones from the index.
+  await page.waitForFunction(total => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === String(total), TURNS);
+  report.unloadedDots = await rail().locator(".turn-dot.unloaded").count();
+  assert.equal(report.unloadedDots, TURNS - report.loadedTurns);
+  const center = await rail().evaluate(element => {
+    const track = element.querySelector(".turn-rail-track").getBoundingClientRect(), area = element.getBoundingClientRect();
+    return { trackMiddle: Math.round(track.top + track.height / 2), railMiddle: Math.round(area.top + area.height / 2), left: Math.round(track.left) };
+  });
+  assert.ok(Math.abs(center.trackMiddle - center.railMiddle) <= 2, `centered beside the conversation: ${JSON.stringify(center)}`);
+
+  // An older turn: its openings from the index, not loaded yet.
+  const first = await hover(0);
+  report.first = first;
+  assert.match(first.prompt, /^问题 0：请看一下这一轮的内容。/);
+  assert.match(first.reply, /^回复 0：这是一段普通的回复文字。/, "Markdown marks dropped");
+  assert.equal(first.note, "还没加载，点击后读到这一轮");
+  assert.match(first.foot, /^1 \/ 60\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/);
+  await page.screenshot({ path: path.join(output, "hover-older.png") });
+  const abandoned = [];
+  for (const index of [29, 30, 31]) abandoned.push((await hover(index)).prompt);
+  assert.deepEqual(abandoned.map(text => text.split("：")[0]), ["问题 29", "问题 30", "问题 31"], "not the abandoned branch");
+  const last = await hover(TURNS - 1);
+  assert.equal(last.note, null, "a loaded turn");
+  assert.match(last.foot, /^60 \/ 60/);
+  await page.screenshot({ path: path.join(output, "hover-latest.png") });
+  // The wheel over the rail scrolls the conversation under it.
+  const scrollTop = () => page.evaluate(() => document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll').scrollTop);
+  const beforeWheel = await scrollTop();
+  await page.mouse.wheel(0, -300);
+  await page.waitForFunction(before => document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll').scrollTop <= before - 250, beforeWheel);
+
+  // A loaded turn: its prompt to the top; the conversation no longer follows the latest reply.
+  const loadedIndex = TURNS - 5;
+  await dot(loadedIndex).click();
+  await settle();
+  report.loadedTop = await promptTop(`问题 ${loadedIndex}：`);
+  assert.ok(report.loadedTop !== null && report.loadedTop >= 0 && report.loadedTop <= 60, `prompt brought to the top: ${report.loadedTop}`);
+  await page.locator(".scroll-latest").waitFor();
+  await page.waitForFunction(index => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[index]?.classList.contains("current"), loadedIndex);
+
+  // The first turn: the history is read up to it, then it comes into view.
+  await page.mouse.move(10, 10);
+  await dot(0).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.desk-pane[data-view="primary"] article.message-user')].some(element => element.textContent.includes("问题 0：")));
+  await settle();
+  report.firstTop = await promptTop("问题 0：");
+  assert.ok(report.firstTop !== null && report.firstTop >= 0 && report.firstTop <= 60, `the first prompt in view: ${report.firstTop}`);
+  assert.equal(await rail().getAttribute("data-turns"), String(TURNS), "the same 60 turns, all loaded now");
+  assert.equal(await rail().locator(".turn-dot.unloaded").count(), 0);
+  assert.equal(await page.locator(".conversation-scroll").getByText("被放弃的分支").count(), 0);
+  await page.screenshot({ path: path.join(output, "jumped-first.png") });
+
+  // Keys: along the rail from where the reader is, and Enter goes there.
+  const reading = await rail().evaluate(element => [...element.querySelectorAll(".turn-dot")].findIndex(item => item.classList.contains("current")));
+  assert.ok(reading >= 0 && reading <= 2, `the reader is at the first turns: ${reading}`);
+  await rail().locator(".turn-rail-track").focus();
+  await page.keyboard.press("ArrowDown");
+  assert.match((await card().locator(".turn-card-prompt").textContent()) ?? "", new RegExp(`^问题 ${reading + 1}：`));
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await settle();
+  // The last one cannot reach the top: the conversation ends below it, scrolled to the bottom.
+  report.endTop = await promptTop(`问题 ${TURNS - 1}：`);
+  const bottom = await page.evaluate(() => { const viewport = document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll');
+    return { gap: Math.round(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight), height: viewport.clientHeight }; });
+  assert.ok(report.endTop !== null && report.endTop >= 0 && report.endTop < bottom.height && bottom.gap <= 4, `the last prompt in view at the bottom: ${report.endTop} ${JSON.stringify(bottom)}`);
+  await page.waitForFunction(index => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[index]?.classList.contains("current"), TURNS - 1);
+
+  // A short conversation: round dots, all loaded, the latest one where the reader is.
+  const short = await seedArchive(workspace, 9), shortId = short.sessionId;
+  const shortRow = page.locator(`.session-row[data-session-id="${shortId}"]`);
+  await refreshFolderUntil(page, workspace.id, shortRow);
+  await shortRow.click();
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "9");
+  assert.equal(await rail().locator(".turn-rail-track.ticks").count(), 0, "dots, not ticks");
+  assert.equal(await rail().locator(".turn-dot.unloaded").count(), 0);
+  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[8]?.classList.contains("current"));
+  report.shortFirst = await hover(0);
+  assert.match(report.shortFirst.foot, /^1 \/ 9/);
+  assert.equal(report.shortFirst.note, null);
+  await page.screenshot({ path: path.join(output, "dots.png") });
+  // A rewind in the terminal cuts the last two turns off while the reader is at the latest: fewer dots, no error.
+  await page.mouse.move(10, 10);
+  await appendFile(short.file, JSON.stringify({ type: "last-prompt", leafUuid: short.turnIds[6].reply, explicit: true, rewound: true,
+    cutUuid: short.turnIds[7].prompt, sessionId: shortId, timestamp: new Date().toISOString() }) + "\n");
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "7");
+  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[6]?.classList.contains("current"));
+
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ success: true, report, output }));
+} catch (error) {
+  console.error(JSON.stringify({ report }));
+  await page?.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});
+  throw error;
+} finally {
+  await app?.close();
+  privateServer.killAll();
+  await rm(root, { recursive: true, force: true });
+}

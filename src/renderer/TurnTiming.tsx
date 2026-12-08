@@ -26,6 +26,9 @@ export function TurnClockProvider({ zone, children }: { zone: string; children: 
   return <ClockContext.Provider value={clock}>{children}</ClockContext.Provider>;
 }
 
+/** The clock's zone and day, for other times shown with the replies (the turn rail's card). */
+export function useTurnClock() { return useContext(ClockContext); }
+
 /** "12秒", "3分12秒", "1时5分" (seconds rounded, at least 1). */
 export function turnDurationText(ms: number) {
   const seconds = Math.max(1, Math.round(ms / 1000));

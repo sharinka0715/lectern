@@ -884,6 +884,21 @@ function ChatPane({ view, resumes, setResume }: {
     }
   }
 
+  /** A dot of the turn rail for an older turn: read older pages until it is in (TurnRail.tsx). */
+  async function loadThroughTurn(uuid: string) {
+    const revision = snapshotRevision.current;
+    const stillSelected = () => sessionRequest.current === selectionGeneration &&
+      selected.current.workspaceId === workspaceId && selected.current.sessionId === sessionId;
+    if (!stillSelected() || !workspaceId || !sessionId) return;
+    try {
+      const next = await window.desktop.loadThroughTurn(workspaceId, sessionId, uuid, prefs.historyPageMiB);
+      if (stillSelected() && snapshotRevision.current === revision &&
+        next.workspaceId === workspaceId && next.sessionId === sessionId) setSnapshot(next);
+    } catch (e) {
+      if (stillSelected()) throw new Error(errorText(e));
+    }
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
@@ -1889,6 +1904,7 @@ function ChatPane({ view, resumes, setResume }: {
         <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} workspace={workspace} sessionId={snapshot?.sessionId}
           replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
           tasks={snapshot?.tasks} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
+          turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
           onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
           onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
           overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}

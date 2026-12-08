@@ -383,6 +383,22 @@ export class TranscriptStore {
     return [...this.nodes.values()].filter(row => !shown.has(row.key));
   }
 
+  /** The record the selected branch reaches back to but which has not been read (it is in older history),
+   * from its oldest row along the raw parents; undefined once the branch is read to its root. Older turns
+   * are listed from there (backend/turn-index.ts). */
+  unreadAncestor(): string | undefined {
+    const active = this.activeRows();
+    let row: TranscriptRow | undefined = [...this.archivedBefore(active), ...active][0];
+    const seen = new Set<string>();
+    while (row && !seen.has(row.key)) {
+      seen.add(row.key);
+      if (!row.parent) return;
+      const next: TranscriptRow | undefined = this.nodes.get(row.parent);
+      if (!next) return row.parent;
+      row = next;
+    }
+  }
+
   /** The selected context branch. Only reads: the projection state stays as the
    * last change left it. */
   activeRows(): TranscriptRow[] {

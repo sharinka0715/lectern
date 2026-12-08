@@ -51,4 +51,29 @@ export class PhysicalHistoryPages {
     }
     throw new Error(stale());
   }
+
+  /** The turns before `cursor` in logical offsets: from the segment it is in back through the sealed ones,
+   * each continuing the walk where the later one left its bytes (`missing`). */
+  async turnIndex(t: Transport, w: Workspace, cursor: HistoryCursor, tip: string) {
+    if (cursor.layout !== this.key || !Number.isSafeInteger(cursor.before) || cursor.before <= 0 ||
+      !Number.isSafeInteger(cursor.size) || cursor.before > this.prefixBytes+cursor.size || cursor.inode !== this.source.file.inode) throw new Error(stale());
+    const guards = this.source.previous.map(({file}) => historyRevisionGuard(file.path,
+      {inode:file.inode,size:file.size,before:file.size,frozenStamp:physicalStamp(file)})).join('');
+    const parts = [...this.source.previous,{file:this.source.file,end:cursor.size}];
+    const bases: number[] = [];
+    parts.reduce((base, part) => { bases.push(base); return base + part.end; }, 0);
+    let index = parts.findIndex((part, i) => cursor.before <= bases[i] + part.end), next: string | undefined = tip;
+    const entries: Awaited<ReturnType<TranscriptPages['turnIndex']>>['entries'] = [];
+    for (; index >= 0 && next; index--) {
+      const {file,end} = parts[index], tipFile = file === this.source.file, before = Math.min(end, cursor.before - bases[index]);
+      if (before <= 0) continue;
+      const local: HistoryCursor = {before, inode:file.inode, size:tipFile ? cursor.size : file.size,
+        ...(tipFile ? {guard:cursor.guard} : {frozenStamp:physicalStamp(file)})};
+      const moreGuards = tipFile ? '' : historyRevisionGuard(this.source.file.path,cursor);
+      const found = await new TranscriptPages(t,w,file.id,[file.path],guards+moreGuards).turnIndex(local,next,bases[index]);
+      entries.unshift(...found.entries);
+      next = found.missing;
+    }
+    return entries;
+  }
 }

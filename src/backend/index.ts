@@ -19,7 +19,7 @@ import { decodeTaskOutput, taskOutputScript, type TaskOutputRead, type TaskOutpu
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, posix } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
+import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, TurnIndexEntry, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
 import { TERMINAL_KEYS } from '../shared/types';
 import type { SshConnectionPreferences, SshDisconnectResult } from '../shared/ssh-connections';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
@@ -1326,6 +1326,19 @@ remaining=$(list_target)
     }
     if (cursor.layout) throw new Error(t('backend.resumedHistoryChanged'));
     return new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).older(cursor, sizeMiB);
+  }
+  /** The selected branch's turns older than `cursor`, walked back from `tip`, the parent the oldest loaded
+   * record names (turn-index.ts): one pass on the target, a few KB on the wire. */
+  async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnIndexEntry[]> {
+    const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
+    const key = this.key(workspace, sessionId), layout = this.physicalPages.get(key);
+    if (layout) {
+      const entries = await layout.turnIndex(this.transport, workspace, cursor, tip);
+      if (this.physicalPages.get(key)?.key !== layout.key) throw new Error(t('backend.resumedHistoryChanged'));
+      return entries;
+    }
+    if (cursor.layout) throw new Error(t('backend.resumedHistoryChanged'));
+    return (await new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).turnIndex(cursor, tip)).entries;
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false): Promise<ReadResult> {
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {

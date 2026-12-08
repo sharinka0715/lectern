@@ -1,6 +1,7 @@
 import { Component, createRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Laptop, Server } from "lucide-react";
-import type { ChatMessage, MessageAttachment, SessionSnapshot, Workspace } from "../shared/types";
+import type { ChatMessage, MessageAttachment, SessionSnapshot, TurnIndexEntry, Workspace } from "../shared/types";
+import { TurnRail, type RailTurn } from "./TurnRail";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import type { LineRange } from "./artifact-paths";
 import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
@@ -21,6 +22,10 @@ interface Props {
   tasks?: SessionSnapshot['tasks'];
   historyPage?: SessionSnapshot["historyPage"];
   loadEarlier: (cursor: string) => Promise<void>;
+  /** The turns older than the loaded messages, for the turn rail (TurnRail.tsx), and reading older pages
+   * until one of them is loaded. */
+  turnIndex?: () => Promise<TurnIndexEntry[]>;
+  loadThroughTurn?: (uuid: string) => Promise<void>;
   onFollowLatest: (following: boolean) => void;
   onRewind?: (uuid: string) => void;
   /** Right-click t('composer.quote'): quote text into the composer. */
@@ -40,6 +45,10 @@ interface State {
   error?: { cursor: string; message: string };
   /** The search bar (Ctrl+F, ⌘F on macOS): `request` counts the presses, each focusing it again. */
   search?: { request: number; seed?: string };
+  /** The turn rail: the older turns, the one being read up to (its key) and one that could not be. */
+  older: TurnIndexEntry[];
+  turnLoading?: string;
+  turnFailed?: { key: string; message: string };
 }
 
 interface ScrollAnchor {
@@ -65,7 +74,10 @@ const introduce = (id: string) => {
 // reader can keep scrolling while an IPC request (or another pane's request)
 // is in flight, so its offset at request time would be stale.
 export class ConversationTranscript extends Component<Props, State, ScrollAnchor | null> {
-  state: State = { readingEarlier: false, loading: false };
+  state: State = { readingEarlier: false, loading: false, older: [] };
+  /** The latest turn index request, and the turn to bring into view once its page is in. */
+  private turnRequest = 0;
+  private revealUuid?: string;
   private area = createRef<HTMLDivElement>();
   private viewport = createRef<HTMLDivElement>();
   private followLatest = true;
@@ -115,6 +127,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     }
     window.addEventListener("pointerup", this.releasePointer);
     window.addEventListener("pointercancel", this.releasePointer);
+    this.readTurnIndex();
   }
 
   componentWillUnmount() {
@@ -305,6 +318,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.dockFade?.flush(true);
     this.dockBoxes.clear();
     this.observeDock();
+    const page = previous.historyPage, now = this.props.historyPage;
+    if ((page?.cursor ?? "") !== (now?.cursor ?? "") || !!page?.hasOlder !== !!now?.hasOlder) this.readTurnIndex();
     const viewport = this.viewport.current;
     if (!viewport || (previous.messages === this.props.messages && !layoutChanged && previousState.error === this.state.error)) return;
     this.observeContent();
@@ -315,6 +330,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     }
     this.lastScrollTop = viewport.scrollTop;
     this.recordBottom();
+    if (this.revealUuid) this.revealLoaded();
   }
 
   scrollToLatest = () => {
@@ -421,6 +437,55 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.onScroll();
   };
 
+  /** The older turns for the rail, again whenever the history cursor moves (the main process keeps the
+   * scan; pages read since only load some of those turns). A failed scan leaves the loaded turns alone. */
+  private readTurnIndex() {
+    const request = ++this.turnRequest, read = this.props.turnIndex;
+    if (!this.props.historyPage?.hasOlder || !read) {
+      if (this.state.older.length) this.setState({ older: [] });
+      return;
+    }
+    void (async () => {
+      try {
+        const older = await read();
+        if (this.mounted && request === this.turnRequest) this.setState({ older });
+      } catch { /* the rail shows the loaded turns */ }
+    })();
+  }
+
+  /** A dot of the rail: its prompt to the top of the view, reading older pages up to it first when needed.
+   * As the reader's own scrolling: the conversation stops following the latest message. */
+  private jumpToTurn = (turn: RailTurn) => {
+    if (turn.messageId) { this.revealUuid = undefined; this.revealMessage(turn.messageId); return; }
+    const uuid = turn.uuid, load = this.props.loadThroughTurn;
+    if (!uuid || !load || this.state.turnLoading) return;
+    if (this.followLatest) this.props.onFollowLatest(false);
+    this.followLatest = false;
+    this.revealUuid = uuid;
+    this.setState({ turnLoading: turn.key, turnFailed: undefined, readingEarlier: true });
+    Promise.resolve().then(() => load(uuid)).then(() => {
+      if (!this.mounted) return;
+      this.setState({ turnLoading: undefined });
+      this.revealLoaded();
+    }, error => {
+      if (this.revealUuid === uuid) this.revealUuid = undefined;
+      if (this.mounted) this.setState({ turnLoading: undefined, turnFailed: { key: turn.key, message: error instanceof Error ? error.message : String(error) } });
+    });
+  };
+  private revealLoaded() {
+    const uuid = this.revealUuid, message = uuid ? this.props.messages?.find(item => item.recordUuid === uuid) : undefined;
+    if (!message) return;
+    this.revealUuid = undefined;
+    this.revealMessage(message.id);
+  }
+  private revealMessage(id: string) {
+    const viewport = this.viewport.current, element = viewport?.querySelector(`.message[data-message-id="${CSS.escape(id)}"]`);
+    if (!viewport || !element) return;
+    this.noteIntent();
+    viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24;
+    this.onScroll();
+  }
+
   private openPath = (path: string, lines?: LineRange) => this.props.openArtifact({ path, lines });
   private openAttachment = (attachment: MessageAttachment) =>
     this.props.openArtifact(attachment.path ? { path: attachment.path } : { attachment });
@@ -471,6 +536,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
             <div className="conversation-end" />
           </div> : children}
         </div>
+        {!!messages?.length && <TurnRail messages={messages} older={this.state.older} viewport={this.viewport}
+          loading={this.state.turnLoading} failed={this.state.turnFailed} onJump={this.jumpToTurn} />}
         {this.props.overlay}
         {this.state.search && this.viewport.current && <ConversationSearch viewport={this.viewport.current} focusRequest={this.state.search.request}
           seed={this.state.search.seed} hasOlder={!!historyPage?.hasOlder} loadingEarlier={this.state.loading} loadEarlier={() => void this.loadEarlier()}

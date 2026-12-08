@@ -1,0 +1,52 @@
+/* The turn rail (TurnRail.tsx): a dot per turn down the left of the conversation, centered in the part above
+   the input area; the card of the hovered turn beside it. */
+.turn-rail {
+  position: absolute; z-index: 6; inset-block: 0 var(--dock-inset, 0px); left: 6px; width: 22px;
+  pointer-events: none;
+}
+.turn-rail-track {
+  position: absolute; left: 0; width: 22px; border-radius: 11px; outline: none;
+  pointer-events: auto; cursor: pointer;
+}
+.turn-rail-track:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.turn-dot {
+  position: absolute; left: 50%; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--line-strong); transform: translate(-50%, -50%);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.turn-dot.unloaded { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.turn-dot.current { background: var(--muted); box-shadow: none; }
+.turn-dot.hovered { background: var(--text); box-shadow: none; transform: translate(-50%, -50%) scale(1.4); }
+.turn-dot.loading { animation: turn-dot-pulse 900ms ease-in-out infinite; }
+/* Too many turns for dots: short ticks, as close as the height allows; loaded ones darker. */
+.turn-rail-track.ticks .turn-dot { width: 10px; height: 2px; border-radius: 1px; background: var(--muted); }
+.turn-rail-track.ticks .turn-dot.unloaded { background: var(--line-strong); box-shadow: none; }
+.turn-rail-track.ticks .turn-dot.current { background: var(--text); }
+.turn-rail-track.ticks .turn-dot.hovered { background: var(--text); transform: translate(-50%, -50%) scale(1.6, 1.5); }
+@keyframes turn-dot-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .turn-dot { transition: none; }
+  .turn-dot.loading { animation: none; }
+}
+
+.turn-card {
+  position: absolute; left: 30px; width: min(340px, calc(100cqi - 60px));
+  padding: calc(10 * var(--ui-px)) 14px calc(9 * var(--ui-px));
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface-raised); box-shadow: var(--shadow-pop);
+  color: var(--text); pointer-events: none;
+}
+.turn-card-prompt, .turn-card-reply {
+  display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.turn-card-prompt { -webkit-line-clamp: 2; font-size: var(--text-body); font-weight: 600; line-height: 1.4; }
+.turn-card-reply {
+  -webkit-line-clamp: 3; margin-top: calc(5 * var(--ui-px));
+  color: var(--secondary-text); font-size: var(--text-ui); line-height: 1.45;
+}
+.turn-card-note { margin-top: calc(5 * var(--ui-px)); color: var(--accent); font-size: var(--text-meta); }
+.turn-card-foot {
+  display: flex; justify-content: space-between; gap: 12px; margin-top: calc(8 * var(--ui-px));
+  color: var(--muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums;
+}
+/* Narrower, the margin beside the messages (at most 4% of the width, see .conversation) has no room for it. */
+@container conversation (max-width: 720px) { .turn-rail { display: none; } }

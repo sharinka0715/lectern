@@ -234,9 +234,21 @@ export interface TurnTiming {
   wallMs?: number;
   stopped?: boolean;
 }
+/** One turn of a conversation not loaded yet: its prompt record, where it starts, and the openings of the
+ * prompt and of the first reply text after it (the turn rail beside the conversation). */
+export interface TurnIndexEntry {
+  uuid: string;
+  /** Byte offset of the prompt record in the conversation's history (logical over resumed segments). */
+  offset: number;
+  timestamp?: string;
+  prompt: string;
+  reply?: string;
+}
 export interface ChatMessage {
   /** Active-branch, persisted human checkpoint; never a GUI turn index. */
   rewindUuid?: string;
+  /** A persisted prompt: the uuid of its record (TurnIndexEntry.uuid). */
+  recordUuid?: string;
   taskNotifications?: ReplyNotice[];
   peerMessages?: (PeerMessage & { textOffset: number; toolsBefore: number; notificationsBefore?: number })[];
   attachments?: MessageAttachment[];
@@ -701,6 +713,10 @@ export interface DesktopAPI {
   /** Read a conversation's first page in the background before it is opened (e.g. on hover). */
   prefetchSession(workspaceId: string, sessionId: string): Promise<void>;
   loadEarlierMessages(workspaceId: string, sessionId: string, cursor: string, sizeMiB?: number): Promise<SessionSnapshot>;
+  /** The turns of the selected branch older than the loaded messages, oldest first (backend/turn-index.ts). */
+  turnIndex(workspaceId: string, sessionId: string): Promise<TurnIndexEntry[]>;
+  /** Read older pages until the turn whose prompt record is `uuid` is loaded. */
+  loadThroughTurn(workspaceId: string, sessionId: string, uuid: string, sizeMiB?: number): Promise<SessionSnapshot>;
   readHandoffHistory(workspaceId: string, tipId: string, sourceId: string, cursor?: string, sizeMiB?: number, view?: ChatView): Promise<HandoffHistorySnapshot>;
   releaseHandoffHistory(workspaceId: string, tipId: string, view?: ChatView): Promise<void>;
   /** The subagent transcripts Claude Code wrote for this conversation. */

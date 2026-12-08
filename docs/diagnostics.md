@@ -97,6 +97,7 @@ Lectern 自己的 master 使用 OpenSSH 的 `ControlPersist`，最后一个 SSH 
 - `transport.session.unconfirmed`：超时或取消后，ssh 客户端在关闭输入 5 秒后仍未退出、只能杀掉，远端会话可能还在；这个名额再多占 `holdMs`（30 秒）才归还。正常情况下关闭输入后远端包装立即结束整个进程组，客户端随即退出，不会出现这一条。
 - `transport.session.hold_released`：上一条的名额提前归还。`reason: "master-gone"`：承载那个会话的 master 已经不在了（`master: "gone"` 表示 `ssh -O check` 找不到，或为其 PID：那个进程退出了），sshd 按连接计 `MaxSessions`，连接断了会话也就没了；`reason: "answered"`：名额全被这样占着时放行的那一个请求成功了，主机又能应答，被杀客户端的会话在同一条连接上先关掉了。断网或网络卡住后都会出现，避免网络恢复后所有名额还被占 30 秒、什么都读不了。
 - `transport.session.probe`：名额全被上一条占着（网络卡住，所有请求都超时被杀），放行一个排队的请求超出上限去试（同时只有一个；它也卡住被杀时才放下一个）。
+- `controller.turn_index`（操作）与 `controller.turn_index.read`：为轮次导航扫描历史游标之前的记录（目标机命令标签 `session.turn_index`），`before` 是游标位置，`turns` 是找到的轮数。`controller.history.through_turn`（操作）：点击未加载的轮次后逐页读到它，`sizeMiB` 是这一页的大小，`known` 为 1 表示按索引里的字节位置一次读到。
 - `controller.poll.revived`：同一台机器上的某个文件夹刚读成功，一个读取失败（`offline`）的对话立刻重读（`background` 表示它不在屏上；后台的读取器失败后不会自己再读）。
 - `transport.ssh.connection_setting`：切换了「复用已有的 SSH 连接」（`reuseUserMasters`）；`transport.ssh.private_master_stopped` 是重新开启复用时，对已有用户 master 的主机，Lectern 自己的 master 收到 `-O stop`（不再接新会话，现有终端接管结束后退出）。`transport.ssh.connection`（debug）逐条记录走用户 master 还是私有 master，`transport.channel.opened` 带当时的 `mode`。
 - `transport.ssh.persistence_unavailable`：固定套接字目录不可用，例如属主或权限校验失败。该实例改用临时私有目录，退出时关闭其中的 master。

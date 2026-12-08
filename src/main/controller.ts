@@ -18,7 +18,8 @@ import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
-import type { ResumeOptions, TaskOutputRequest } from '../shared/types';
+import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry } from '../shared/types';
+import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
@@ -77,6 +78,10 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   /** The fast path while the user controls the terminal; absent or closed means per-command input. */
   terminalLink?: TerminalLink;
   older?: { cursor: HistoryCursor; ticket: string; extending?: boolean; reading?: Promise<SessionSnapshot> };
+  /** The turns before `before` (turn-index.ts): still valid while the history cursor stays at or after it in the
+   * same file and layout (pages read since only load some of them). `reading` is the scan in flight. */
+  turnIndex?: { layout?: string; inode: string; before: number; entries: TurnIndexEntry[] };
+  turnIndexReading?: Promise<TurnIndexEntry[]>;
   /** The session's subagent folder as the poll last listed it, and when (core/subagent-status.ts). */
   subagents?: SubagentListing; subagentsAt?: number;
   /** Whether the latest read found the process that runs the session, and when that process started:
@@ -565,6 +570,50 @@ export class Controller extends EventEmitter {
     });
     try { return await older.reading; }
     finally { older.reading = undefined; }
+  }
+  /** The turns of the selected branch before the loaded messages, oldest first (backend/turn-index.ts): one
+   * scan on the target, kept while later pages only load some of those turns. */
+  async turnIndex(workspaceId: string, sessionId: string): Promise<TurnIndexEntry[]> {
+    const watch = this.watch;
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) throw new Error(t('controller.loadInOwnConversation'));
+    const cursor = watch.older?.cursor;
+    if (!cursor) return [];
+    const cached = watch.turnIndex;
+    if (cached && cached.layout === cursor.layout && cached.inode === cursor.inode && cursor.before <= cached.before) return cached.entries;
+    if (watch.turnIndexReading) return watch.turnIndexReading;
+    const tip = watch.display.unreadAncestor();
+    if (!tip) return [];
+    const reading = diagnostic.operation('controller.turn_index', { watchId: watch.id, before: cursor.before }, async () => {
+      const entries = await this.backend.turnIndex(watch.workspace, watch.sessionId, cursor, tip);
+      if (this.watch === watch) watch.turnIndex = { layout: cursor.layout, inode: cursor.inode, before: cursor.before, entries };
+      diagnostic.event('controller.turn_index.read', { watchId: watch.id, before: cursor.before, turns: entries.length });
+      return entries;
+    });
+    watch.turnIndexReading = reading;
+    try { return await reading; }
+    finally { if (watch.turnIndexReading === reading) watch.turnIndexReading = undefined; }
+  }
+  /** Read older pages until the turn of the prompt record `uuid` is loaded (a dot of the turn rail beside the
+   * conversation): at once when its start is within the largest page, else largest pages until it is; never
+   * past its start (a turn the conversation does not show stops there). */
+  async loadThroughTurn(workspaceId: string, sessionId: string, uuid: string, sizeMiB?: number): Promise<SessionSnapshot> {
+    const watch = this.watch;
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) throw new Error(t('controller.loadInOwnConversation'));
+    const target = watch.turnIndex?.entries.find(entry => entry.uuid === uuid);
+    for (;;) {
+      if (this.watch !== watch) throw new Error(t('controller.conversationSwitched'));
+      const older = watch.older;
+      if (!older || watch.display.hasTurn(uuid) || target && older.cursor.before <= target.offset) return watch.snapshot;
+      if (older.reading) { await older.reading.catch(() => {}); continue; }
+      const gap = target ? (older.cursor.before - target.offset) / 1048576 + 1 / 16 : 0;
+      const size = Math.min(MAX_HISTORY_PAGE_MIB, Math.max(historyPageSizeMiB(sizeMiB), gap));
+      older.reading = diagnostic.operation('controller.history.through_turn', { watchId: watch.id, sizeMiB: size, known: target ? 1 : 0 }, async () => {
+        if (!await this.readHistory(watch, older, true, size)) return watch.snapshot;
+        return this.publishEarlierMessages(watch);
+      });
+      try { await older.reading; }
+      finally { older.reading = undefined; }
+    }
   }
   private publishEarlierMessages(watch: Watch) {
     const { activity, listed } = activityOf(watch, watch.snapshot.cliVersion);

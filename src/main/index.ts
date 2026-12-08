@@ -798,6 +798,11 @@ async function boot() {
       if (workspace && !controller.backend.isSshDisconnected(workspace)) controllers.prefetch(id, sid, true);
     },
     loadEarlierMessages: (id, sid, cursor, sizeMiB) => controllers.forSession(id, sid).loadEarlierMessages(id, sid, cursor, sizeMiB),
+    turnIndex: (id, sid) => controllers.forSession(id, sid).turnIndex(id, sid),
+    loadThroughTurn: (id, sid, uuid, sizeMiB) => {
+      if (typeof uuid !== 'string') throw new Error('Invalid turn');
+      return controllers.forSession(id, sid).loadThroughTurn(id, sid, uuid, sizeMiB);
+    },
     readHandoffHistory: (ws, tip, source, cursor, size, view) => controllers.forSession(ws, tip).readHandoffHistory(ws, tip, source, cursor, size, view),
     releaseHandoffHistory: (ws, tip, view) => controllers.forSession(ws, tip).releaseHandoffHistory(view),
     listSubagents: (id, sid) => controllers.forSession(id, sid).listSubagents(id, sid),
@@ -844,7 +849,7 @@ async function boot() {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
       // Record method/context only. Argument bodies may contain prompts or credentials.
       if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return handler(...args);
-      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'loadEarlierMessages', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
       return diagnostic.operation(`ipc.${name}`, {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
         sessionId: sessionMethods.has(name) && typeof args[1] === 'string' ? args[1] : undefined,
