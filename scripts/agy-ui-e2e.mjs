@@ -88,6 +88,14 @@ try {
     await page.locator('form.composer .composer-turn-action').first().click();
     await page.locator('section.turn-queue:not([data-leaving])').waitFor({ timeout: 10000 });
     await waitReply('REPLY to: after the slow one', 30000);
+    step('switch the model from the picker');
+    await ready();
+    await page.waitForFunction(() => document.querySelector('.session-settings')?.getAttribute('data-setting-initialization') === 'ready', null, { timeout: 30000 });
+    await page.locator('button[data-setting-kind="model"]').click();
+    const other = page.locator('.setting-options button[role="option"]', { hasText: 'Other Model' });
+    await other.waitFor({ timeout: 30000 });
+    await other.click();
+    await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
     step('folder trust as a card, then the first message');
@@ -99,7 +107,7 @@ try {
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
   } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'trust'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();

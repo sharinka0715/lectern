@@ -546,6 +546,17 @@ export class NativeSettings {
    * receives opaque IDs and cannot supply a model label, value or terminal command.
    * Rows the native menu cannot tell apart (same name and description) stay
    * disabled: the menu flow could not confirm which one it chose. */
+  /** A bound row for a switch made another way (Antigravity CLI's own panel, agy/backend.ts): the ticket
+   * is consumed once, like a native switch's. Returns the menu as it reads after the switch. */
+  takeChoice(context: SettingContext, token: string, optionId: string) {
+    const ticket = this.tickets.get(token);
+    const choice = ticket?.choices.get(optionId);
+    if (!ticket || !choice || ticket.expires <= Date.now() || ticket.context.targetKey !== context.targetKey || ticket.context.sessionId !== context.sessionId) throw new SessionSettingError(t('native.optionExpired'));
+    this.tickets.delete(token);
+    const applied: SessionSettingSnapshot = { kind: ticket.kind, token: randomUUID(), sessionId: context.sessionId, paneId: ticket.paneId, observedAt: new Date().toISOString(),
+      command: ticket.command, complete: true, options: [...ticket.choices].map(([id, row]) => ({ id, label: row.label, description: row.description, current: id === optionId })), currentOptionId: optionId };
+    return { kind: ticket.kind, paneId: ticket.paneId, choice, applied };
+  }
   bindChoices(context: SettingContext, paneId: string, choices: SettingChoices): SessionSettingSnapshot {
     const options = choices.options.map((option, index) => ({ id: randomUUID(), label: option.label, description: option.description, current: false,
       disabled: !!option.disabled || choices.options.some((other, at) => at !== index && sameChoice(other, option)) }));

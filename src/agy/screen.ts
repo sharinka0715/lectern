@@ -212,3 +212,19 @@ export function agyPreview(screen: AgyScreen, lastTurn: AgyTurnOnScreen | undefi
   const anchored = !!lastTurn && !!userText && flat(lastTurn.prompt) === flat(userText);
   return anchored ? { text: lastTurn!.text, anchored, status, reason: 'prompt-anchor' } : { text: '', anchored: false, status, reason: 'missing-anchor-and-overlap' };
 }
+
+export interface AgyMenu { title: string; rows: { label: string; focused: boolean; current: boolean }[] }
+/** A list panel in place of the box ("Switch Model": Search, rows, "Keyboard: ↑/↓ Navigate …"). */
+export function parseAgyMenu(screen: string, title: string): AgyMenu | undefined {
+  const lines = screenLines(screen);
+  const top = lines.lastIndexOf(title);
+  if (top < 0) return undefined;
+  const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
+  if (footer < 0) return undefined;
+  const rows = lines.slice(top + 1, footer).flatMap(line => {
+    if (!line.trim() || RULE.test(line.trim()) || /^\s*Search:/u.test(line)) return [];
+    const match = /^(>| ) (\S.*?)( \(current\))?$/u.exec(line);
+    return match ? [{ label: match[2].trim(), focused: match[1] === '>', current: !!match[3] }] : [];
+  });
+  return rows.length && rows.filter(row => row.focused).length === 1 ? { title, rows } : undefined;
+}

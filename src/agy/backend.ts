@@ -8,9 +8,9 @@ import type { NativePermissionScreen, PermissionAction } from '../shared/native-
 import type { SessionInfo, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
-import { EFFORT_LEVELS, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
+import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
-import { agyLastTurn, parseAgyScreen, sameDialog, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, parseAgyMenu, parseAgyScreen, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { translateLines } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -131,21 +131,23 @@ export class AgyBackend {
     this.provisional.add(id);
     return this.launch(workspace, id, undefined, undefined, choices);
   }
-  async resumeSession(workspace: Workspace, sessionId: string): Promise<ResumedSession> {
+  /** `bypass`: agy's --dangerously-skip-permissions (no consent dialog; tools then run without asking). */
+  async resumeSession(workspace: Workspace, sessionId: string, bypass = false): Promise<ResumedSession> {
     const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
     if (existing?.paneId && existing.status !== 'history') return existing;
     const conversation = this.conversationOf(sessionId);
     if (!conversation) throw new Error('Cannot resume a missing transcript');
-    return this.launch(workspace, sessionId, conversation, existing?.title);
+    return this.launch(workspace, sessionId, conversation, existing?.title, {}, bypass);
   }
-  private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string, choices: LaunchChoices = {}): Promise<SessionInfo> {
+  private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string, choices: LaunchChoices = {}, bypass = false): Promise<SessionInfo> {
     return diagnostic.operation('agy.launch', { workspaceId: workspace.id, sessionId, action: conversation ? 'resume' : 'create' }, async () => {
       await this.requireTools(workspace, ['tmux', 'agy']);
       const location = await this.locate(workspace);
       const nonce = randomUUID().replace(/-/g, '');
       const { register, settings } = agyStatusLineLaunch(nonce, location.tmuxVersion);
       const argv = [this.command, '--settings', settings, ...(conversation ? [`--conversation=${conversation}`] : []),
-        ...(choices.model && choices.model !== 'default' ? ['--model', choices.model] : []), ...(choices.effort ? ['--effort', choices.effort] : [])];
+        ...(choices.model && choices.model !== 'default' ? ['--model', choices.model] : []), ...(choices.effort ? ['--effort', choices.effort] : []),
+        ...(bypass ? ['--dangerously-skip-permissions'] : [])];
       // exec: when agy exits the pane goes with it, never back to an interactive shell.
       const shell = `${register}; exec ${argv.map(q).join(' ')}`;
       const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
@@ -377,7 +379,8 @@ printf '\\0'
 if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models </dev/null 2>/dev/null; else ${q(this.command)} models </dev/null 2>/dev/null; fi`,
       { tag: 'agy.models', timeoutMs: 40_000, maxBytes: 256 * 1024 });
     const [version, list = ''] = stdout.toString('utf8').split('\0');
-    const efforts = [...EFFORT_LEVELS];
+    // agy's /effort says "Effort isn't adjustable for …" for gateway models; no effort row is offered.
+    const efforts: EffortLevel[] = [];
     const models: ModelChoice[] = list.split('\n').flatMap(line => {
       const match = /^(\S+)\t(.+)$/.exec(line.trim());
       return match ? [{ value: match[1], label: match[2].trim(), efforts }] : [];
@@ -385,5 +388,35 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
     if (!models.length) throw new Error(t('conversationSettings.cliFailed'));
     return { observedAt: new Date().toISOString(), ...(/^\d+\.\d+\.\d+/.test(version.trim()) && { version: version.trim() }),
       models: [{ value: 'default', label: 'Default', efforts }, ...models], defaults: {} };
+  }
+  /** Switch the running session's model in agy's own panel: /model, the row by its name (arrow keys,
+   * focus checked), Enter; done when the status line reports that model. Only from an idle, empty box. */
+  async switchModel(workspace: Workspace, sessionId: string, expectedPid: number | undefined, label: string): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId);
+    if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
+    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', '/model'), { tag: 'agy.model' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await this.keys(workspace, pane.id, 'Enter');
+    const menu = async () => parseAgyMenu(await this.capture(workspace, pane.id), 'Switch Model');
+    let shown: AgyMenu | undefined;
+    for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
+    if (!shown) throw new Error(t('agy.dialogChanged'));
+    const target = shown.rows.findIndex(row => row.label === label);
+    if (target < 0) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.nativeMenuChanged')); }
+    const focused = shown.rows.findIndex(row => row.focused);
+    if (target !== focused) await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(target - focused) }, () => target > focused ? 'Down' : 'Up'));
+    let ready = target === focused;
+    for (let attempt = 0; attempt < 20 && !ready; attempt++) { await new Promise(resolve => setTimeout(resolve, 80)); ready = !!(await menu())?.rows[target]?.focused; }
+    if (!ready) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    await this.keys(workspace, pane.id, 'Enter');
+    for (let attempt = 0; attempt < 50; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: 'agy.model.status' });
+      const status = decodeAgyStatus(stdout.toString('ascii').replace(/\0$/, ''));
+      if (status?.modelName === label || status?.modelId === label) return;
+    }
+    throw new Error(t('controller.processChangedConfirm'));
   }
 }

@@ -1,13 +1,16 @@
 // A loopback stand-in for an enterprise model gateway (AGY_LLM_GATEWAY_URL), Gemini format:
-// GET /v1beta/models lists one model; POST /v1beta/models/<m>:streamGenerateContent?alt=sse answers.
+// GET /v1beta/models lists two models; POST /v1beta/models/<m>:streamGenerateContent?alt=sse answers.
 // Replies are scripted by keyword: the newest typed request (agy wraps it in <USER_REQUEST>) picks a
 // plan; a plan is a list of steps, one per model call in that turn (a tool result brings the next).
 // A step: { text } | { chunks: [{ text, delay, thought }] } plus optional { calls: [{ name, args }] },
 // or { status, message } for an HTTP error. No real model is ever called.
 import { createServer } from 'node:http';
 
-export const MODEL = { name: 'models/gemini-fake', displayName: 'Fake Model', supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
-  inputTokenLimit: 1000000, outputTokenLimit: 65536 };
+const model = (id, displayName) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
+  inputTokenLimit: 1000000, outputTokenLimit: 65536 });
+export const MODEL = model('gemini-fake', 'Fake Model');
+/** A second model to switch to (/model, the model picker). */
+export const OTHER_MODEL = model('gemini-other', 'Other Model');
 
 const usage = { promptTokenCount: 12000, candidatesTokenCount: 5, totalTokenCount: 12005 };
 const chunk = (parts, finishReason) => ({ candidates: [{ content: { role: 'model', parts }, index: 0, ...(finishReason && { finishReason }) }], usageMetadata: usage, modelVersion: 'gemini-fake' });
@@ -26,7 +29,7 @@ export function startGateway({ port = 0, plans = {}, log = () => {} } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     const body = await new Promise(resolve => { let data = ''; req.on('data', part => data += part); req.on('end', () => resolve(data)); });
-    if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models: [MODEL] })); return; }
+    if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models: [MODEL, OTHER_MODEL] })); return; }
     let json = {};
     try { json = JSON.parse(body || '{}'); } catch { /* answered as an echo */ }
     const system = (json.systemInstruction?.parts ?? []).map(part => part.text ?? '').join('');

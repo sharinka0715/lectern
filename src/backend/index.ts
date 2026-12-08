@@ -979,7 +979,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   }
   /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
   async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
-    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId);
+    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass);
     assertSessionId(sessionId);
     return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
   }
@@ -2316,7 +2316,12 @@ sleep 0.1`, false, undefined, true), async () => {
       { workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, on));
   }
   async setSessionSetting(workspace: Workspace, sessionId: string, token: string, optionId: string, expected?: SettingRuntime, mode: SettingSwitchMode = 'menu'): Promise<SessionSettingSnapshot> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.withInput(workspace, sessionId, async () => {
+      const { kind, choice, applied } = this.settings.takeChoice({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, token, optionId);
+      if (kind !== 'model') throw new Error(t('agy.unsupported'));
+      await this.agyCli.switchModel(workspace, sessionId, expected?.panePid, choice.label);
+      return applied;
+    });
     return this.withInput(workspace, sessionId, async () => {
       const driver = this.settingDriver(workspace, sessionId, { expected }), context = { workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) };
       // Inline: one typed command. Choices without an inline name use the menu.

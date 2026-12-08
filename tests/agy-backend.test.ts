@@ -97,6 +97,12 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     const again = await read(id);
     assert.equal(again.active, true);
     assert.ok(replies().includes('REPLY to: hello agy'));
+    // The running session's model, switched in agy's own panel; the catalog lists the gateway's models.
+    const catalog = await backend.modelCatalog(workspace);
+    assert.deepEqual(catalog.models.map(model => model.label), ['Default', 'Fake Model', 'Other Model']);
+    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');
+    await backend.switchModel(workspace, id, again.panePid, 'Other Model');
+    assert.equal((await read(id)).statusLine?.modelName, 'Other Model');
     await backend.sendMessage(workspace, id, 'after resume');
     await until(async () => (await read(id), replies().includes('REPLY to: after resume') || undefined), 'a reply after resuming');
   } finally {

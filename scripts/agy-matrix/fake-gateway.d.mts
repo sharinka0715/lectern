@@ -12,4 +12,5 @@ export interface Gateway {
   close(): Promise<void>;
 }
 export const MODEL: { name: string; displayName: string };
+export const OTHER_MODEL: { name: string; displayName: string };
 export function startGateway(options?: { port?: number; plans?: Record<string, GatewayStep[]>; log?: (line: string) => void }): Promise<Gateway>;

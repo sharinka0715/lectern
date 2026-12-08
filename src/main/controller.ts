@@ -1116,7 +1116,8 @@ export class Controller extends EventEmitter {
       // rewinding (nativeInputReady) still wait for the background work.
       const busyInBackground = result.nativeStatus === 'busy' && result.session.status === 'idle' && !!result.session.background;
       const settingsPaneReady = paneCanAcceptInput || (result.active && !result.hasMore && busyInBackground && !editor?.running);
-      const settingsInputReady = settingsPaneReady && isIdleEmptyComposer(result.viewport ?? result.screen, result.styledViewport);
+      const settingsInputReady = result.agy ? paneCanAcceptInput && !!result.agy.screen.composer?.empty && !result.agy.screen.busy && !result.agy.screen.dialog
+        : settingsPaneReady && isIdleEmptyComposer(result.viewport ?? result.screen, result.styledViewport);
       const nativeInputReady = paneCanAcceptInput && settingsInputReady;
       // The machine answered: read its model list once (cached until the app quits).
       this.catalogs.warm(watch.workspace, this.settingsFile(watch));
