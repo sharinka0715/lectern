@@ -49,7 +49,7 @@ export const releaseNotes: ReleaseNote[] = [
     ],
   },
   {
-    version: '0.3.5-agy.3',
+    version: '0.3.5-agy.4',
     features: [
       ['agy 对话的子代理列在后台任务栏里，显示运行状态，并能打开子代理自己的对话。',
         "An agy conversation's subagents are listed in the task column with their state, and each one's own conversation opens there."],
@@ -71,6 +71,8 @@ export const releaseNotes: ReleaseNote[] = [
         "agy's command list under a typed /fork is no longer taken for a dialog."],
       ['回退面板在 Claude Code 重画列表之后点关闭，不再被当成过时的操作拒绝。',
         'Closing the rewind panel after Claude Code redraws its list is no longer refused as a stale action.'],
+      ['兼容 Claude Code 2.1.340 改版的权限、问答和回退确认等对话框，这些卡片在新版本上又能正常显示和作答。',
+        "Claude Code 2.1.340's redrawn permission, question and rewind dialogs show as cards and take answers again."],
     ],
   },
   {

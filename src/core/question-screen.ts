@@ -2,6 +2,7 @@ import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/nativ
 import { inTranscriptExample } from './dialog-boundary';
 import { stripTerminalEscapes, terminalCells } from './screen';
 import { namedEditorBorder } from './editor-border';
+import { hasHints, keyHints } from './key-hints';
 
 export const ruler = /^─{8,}$/u;
 // Claude Code wraps by terminal cells. A break between two wide (CJK) characters
@@ -49,7 +50,7 @@ export const namedRule = namedEditorBorder;
 const numberRow = /^(❯ |  )([1-9]\d*)\. (.+)$/u;
 // The footer names its keys between "Enter to select" and "Esc to cancel": the navigation
 // (arrows, Tab with several questions), notes, the editor; any other hint added there is kept.
-export const footerPattern = /^Enter to select(?: · [^·]+)+ · Esc to cancel$/u;
+export const footerPattern = { test: (row: string) => hasHints(row, 'Enter to select', 'Esc to cancel') && keyHints(row)!.length >= 3 };
 export const trimBlank = (lines: string[]) => {
   let i = 0, j = lines.length;
   while (i < j && !lines[i].trim()) i++;
@@ -120,10 +121,14 @@ export function questionReview(lines: string[], width: number) {
   }
   return { options, review: answers, incomplete };
 }
-export function standardRows(lines:string[], chat:string, hasAnswer:boolean, width:number): Pick<NativeQuestionScreen,'multiSelect'|'options'|'input'> | undefined {
+/** `chat`: the "Chat about this" row below the divider (up to 2.1.337); undefined in 2.1.340's layout, which has
+ * none and calls the free-text row "Type something else". */
+export function standardRows(lines:string[], chat:string | undefined, hasAnswer:boolean, width:number): Pick<NativeQuestionScreen,'multiSelect'|'options'|'input'> | undefined {
   const options: NativeQuestionOption[] = [], described = new Map<NativeQuestionOption, string[]>();
   let multiSelect: boolean | undefined, action: NativeQuestionOption | undefined;
-  const chatRow = /^(❯ |  )([1-9]\d*)\. Chat about this$/u.exec(chat); if (!chatRow) return;
+  const chatRow = chat === undefined ? undefined : /^(❯ |  )([1-9]\d*)\. Chat about this$/u.exec(chat); if (chat !== undefined && !chatRow) return;
+  // The row after the last option: the Chat row's number, or (2.1.340) the free-text row's plus one.
+  const after = () => chatRow ? Number(chatRow[2]) : options.length + 1;
   for (const line of lines) {
     const row = numberRow.exec(line);
     if (row) {
@@ -136,7 +141,7 @@ export function standardRows(lines:string[], chat:string, hasAnswer:boolean, wid
     } else {
       const submit = /^(❯ {4}| {5})(Submit|Next)$/u.exec(line);
       if (submit && multiSelect && !action) {
-        action = {number:Number(chatRow[2])+1,kind:submit[2]==='Next'?'next':'submit',label:submit[2],focused:submit[1][0]==='❯'};
+        action = {number:after()+(chatRow ? 1 : 0),kind:submit[2]==='Next'?'next':'submit',label:submit[2],focused:submit[1][0]==='❯'};
       } else {
         const last = options.at(-1);
         if (action || !last || !/^ {5,}\S/u.test(line)) return;
@@ -152,16 +157,16 @@ export function standardRows(lines:string[], chat:string, hasAnswer:boolean, wid
     return unwrap([...first ? [first] : [], ...rows.map(row => row.slice(indent))], width - indent);
   };
   for (const [option, rows] of described) if (option !== other) option.description = unwrapped(rows);
-  if (!other || options.length<3 || Number(chatRow[2])!==options.length+1 || !!action!==multiSelect
+  if (!other || options.length<3 || chatRow && Number(chatRow[2])!==options.length+1 || !!action!==multiSelect
     || (!multiSelect && options.filter(o=>o.checked).length>1)) return;
   other.kind = 'other';
-  const placeholder = multiSelect?'Type something':'Type something.', typed = described.get(other);
+  const placeholder = !chatRow ? 'Type something else' : multiSelect?'Type something':'Type something.', typed = described.get(other);
   let value = typed ? unwrapped(typed, other.label) : other.label;
   if (typed && !multiSelect && hasAnswer && value.endsWith(' ✔') && !other.checked) { value = value.slice(0, -2); other.checked = true; }
   const input = {kind:'other' as const,number:other.number,value:value===placeholder?'':value,focused:other.focused};
   other.label = placeholder;
   if (action) options.push(action);
-  options.push({number:Number(chatRow[2]),kind:'chat',label:'Chat about this',focused:chatRow[1]==='❯ '});
+  if (chatRow) options.push({number:Number(chatRow[2]),kind:'chat',label:'Chat about this',focused:chatRow[1]==='❯ '});
   return {multiSelect,options,input};
 }
 function previewChoices(lines: string[], hasAnswer: boolean) {
@@ -235,6 +240,100 @@ export function previewRows(lines:string[],chat:string,footer:string,hasAnswer:b
   return {options,multiSelect:false,canAmend:!chatFocused,...(body.join('\n')==='No preview available'?{}:{preview:body.join('\n')}),
     input:{kind:'notes',number:owner.number,focused,value:hint?'':notes}};
 }
+/** 2.1.340's tab row: "  Ask · Drink" (one question) or "  Ask  Drink ✔   Size   Submit" (several; ✔ on the
+ * answered ones, the current one in reverse video). */
+export function askStrip(line: string): { tabs: { label: string; answered: boolean }[]; hasReview: boolean } | undefined {
+  const one = /^ {2}Ask · (\S.*)$/u.exec(line);
+  if (one) return { tabs: [{ label: one[1].trim(), answered: false }], hasReview: false };
+  const many = /^ {2}Ask {2,}(\S.*?) {2,}Submit$/u.exec(line);
+  if (!many) return;
+  const tabs = many[1].split(/ {2,}/u).map(part => /^(.*?)( ✔)?$/u.exec(part.trim())!).map(match => ({ label: match[1], answered: !!match[2] }));
+  return tabs.length >= 2 && tabs.every(tab => tab.label) ? { tabs, hasReview: true } : undefined;
+}
+/** The tab drawn in reverse video on 2.1.340's tab row: a question's index, or `tabs.length` for Submit. */
+function askActiveTab(styled: string, tabs: { label: string }[]): number | undefined {
+  const runs: string[] = [];
+  let inverse = false, text = '';
+  const close = () => { if (inverse && text.trim()) runs.push(text.trim()); text = ''; };
+  for (const part of styled.split(/(\x1b\[[\d;]*m)/u)) {
+    const sgr = /^\x1b\[([\d;]*)m$/u.exec(part);
+    if (!sgr) { if (inverse) text += part; continue; }
+    const codes = sgr[1] ? sgr[1].split(';').map(Number) : [0];
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i];
+      if (code === 0 || code === 27) { close(); inverse = false; }
+      else if (code === 7) inverse = true;
+      if (code === 38 || code === 48) i += codes[i + 1] === 2 ? 4 : 2;
+    }
+  }
+  close();
+  if (runs.length !== 1) return;
+  const label = runs[0].replace(/ ✔$/u, '');
+  if (label === 'Submit') return tabs.length;
+  const index = tabs.findIndex(tab => tab.label === label);
+  return index >= 0 ? index : undefined;
+}
+/** 2.1.340's review page: "Header:  answer" rows ("Not answered" for the rest), then "1. Submit answers", "2. Cancel". */
+function askReview(section: string[]): (Pick<NativeQuestionScreen, 'options' | 'review'> & { incomplete: boolean }) | undefined {
+  const options: NativeQuestionOption[] = [];
+  const rows = trimBlank(section);
+  const [submit, cancel] = rows.slice(-2).map(line => numberRow.exec(line));
+  if (!submit || !cancel || submit[2] !== '1' || submit[3] !== 'Submit answers' || cancel[2] !== '2' || cancel[3] !== 'Cancel') return;
+  options.push({ number: 1, label: 'Submit answers', kind: 'submit', focused: submit[1] === '❯ ' }, { number: 2, label: 'Cancel', kind: 'cancel', focused: cancel[1] === '❯ ' });
+  if (options.filter(option => option.focused).length !== 1) return;
+  const answers: NonNullable<NativeQuestionScreen['review']> = [];
+  let incomplete = false;
+  for (const line of trimBlank(rows.slice(0, -2))) {
+    if (!line.trim()) continue;
+    if (/^⚠\s/u.test(line)) { incomplete = true; continue; }
+    const row = /^(\S.*?):\s{2,}(\S.*)$/u.exec(line) ?? /^(\S.*?):\s+(\S.*)$/u.exec(line);
+    if (!row) return;
+    // An unanswered question is listed too ("Not answered"): the review is the answers given, as before.
+    if (row[2] === 'Not answered') { incomplete = true; continue; }
+    answers.push({ question: row[1], answer: row[2] });
+  }
+  return answers.length ? { options, review: answers, incomplete } : undefined;
+}
+/**
+ * 2.1.340's AskUserQuestion dialog: a full-width rule, the tab row (askStrip), then everything indented two:
+ * the question (rows, or "│ " barred rows), the options right below it (numbered, descriptions under them, the
+ * free-text row "Type something else" last, "Submit" under a multi-select), a blank row and the key hints
+ * ("↑/↓ to navigate · Enter to select · Esc to cancel", with "←/→ to switch" for several questions, "Space to
+ * toggle", "Enter to submit · ctrl+g to edit in Vim" on the free-text row). No divider and no Chat row.
+ */
+function parseAskLayout(lines: string[], raw: string[], offset: number, evidence?: { pendingToolUse: true }): NativeQuestionScreen | undefined {
+  const end = lines.length - 1;
+  const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
+  if (!footer || !hasHints(footer, 'Esc to cancel') || !keyHints(footer)!.some(hint => /^(?:Enter to (?:select|submit|confirm)|Space to toggle)$/u.test(hint))) return;
+  let start = end - 1;
+  while (start >= 0 && !(ruler.test(lines[start]) && askStrip(lines[start + 1] ?? ''))) start--;
+  if (start < 0) return;
+  const before = lines.slice(0, start);
+  if (insideQuestionFence(before) || (inTranscriptExample(before) && !evidence?.pendingToolUse)) return;
+  const body = lines.slice(start + 2, end);
+  if (body.some(line => line && !line.startsWith('  '))) return;
+  const section = trimBlank(body.map(line => line.slice(2)));
+  // Two cells of margin on either side: rows wrap at the pane's width less four.
+  const width = terminalCells(lines[start]) - 4;
+  const { tabs, hasReview } = askStrip(lines[start + 1])!;
+  // Without styles (a plain frame) the current tab is unknown, as on the older tab strip.
+  const activeTab = tabs.length === 1 ? 0 : askActiveTab(raw[offset + start + 1] ?? '', tabs);
+  if (activeTab === tabs.length || activeTab === undefined && /^❯ 1\. Submit answers$|^ {2}1\. Submit answers$/mu.test(section.join('\n'))) {
+    const data = askReview(section);
+    // Like the older review page: its answers are those of the answered tabs.
+    return data && data.review!.length === tabs.filter(tab => tab.answered).length
+      ? { kind: 'review', tabs, activeTab: tabs.length, options: data.options, review: data.review, footer } : undefined;
+  }
+  let first = section.length - 1;
+  while (first >= 0 && !/^(?:❯ | {2})1\. /u.test(section[first])) first--;
+  if (first < 1) return;
+  const question = questionText(trimBlank(section.slice(0, first)), width);
+  if (!question.trim()) return;
+  const hasAnswer = activeTab === undefined ? tabs.some(tab => tab.answered) : tabs[activeTab].answered;
+  const data = standardRows(trimBlank(section.slice(first)), undefined, hasAnswer, width);
+  if (!data || data.options.filter(option => option.focused).length !== 1 || hasReview !== tabs.length > 1) return;
+  return { kind: 'question', tabs, ...(activeTab !== undefined && { activeTab }), question, ...data, footer };
+}
 /**
  * Read a native AskUserQuestion dialog at the bottom of the current viewport by its fixed frame,
  * never by what the question says. From the bottom: an optional rule (the input box's upper border,
@@ -255,7 +354,8 @@ export function parseQuestionScreen(viewport:string, evidence?:{pendingToolUse:t
   const lines = questionLines(viewport);
   let start = lines.length - 2;
   while (start >= 0 && !(ruler.test(lines[start]) && tabStrip(lines[start+1]))) start--;
-  if (start<0) return;
+  // 2.1.340 draws the dialog anew (parseAskLayout).
+  if (start<0) return parseAskLayout(lines, raw, offset, evidence);
   const before = lines.slice(0,start);
   if (insideQuestionFence(before) || (inTranscriptExample(before) && !evidence?.pendingToolUse)) return;
   // The rule spans the pane: the width Claude Code wrapped the question to.

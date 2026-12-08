@@ -903,7 +903,9 @@ export class Controller extends EventEmitter {
       const btwMain = !!btwPanel && btwMainWorking(result.viewport!, btwPanel);
       const btw = result.active && result.session.paneId && result.panePid
         ? this.observeBtwFrame(watch, result.session.paneId, result.panePid, btwPanel, composerOverlap) : undefined;
-      const questionViewport = result.viewport?.includes('✔ Submit  →') ? result.styledViewport ?? result.viewport : result.viewport;
+      // Several questions: the current tab is told by its highlight (the old tab strip, or 2.1.340's "Ask … Submit" row).
+      const tabbed = !!result.viewport && (result.viewport.includes('✔ Submit  →') || /^ {2}Ask {2,}\S.* {2,}Submit *$/mu.test(result.viewport));
+      const questionViewport = tabbed ? result.styledViewport ?? result.viewport : result.viewport;
       const questionScreen = result.active && questionViewport && !result.directoryTrust && !result.hasMore
         ? parseQuestionScreen(questionViewport) : undefined;
       const applyScreen = !questionScreen && !rewind && !btwPanel && !result.hasMore && !settingsOverlap && result.nativeStatus !== 'waiting';
