@@ -1,3 +1,4 @@
+import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { NativeStatusLineObservation } from '../shared/types';
 import { quoteShell as q } from '../backend/transport';
 
@@ -74,6 +75,11 @@ export interface AgyStatus {
   state?: string;
   confirmationPending: boolean;
   pendingInputs: number;
+  /** A signed-in account's: the model's effort, the permission mode, the plan's quota buckets. */
+  effort?: string;
+  mode?: string;
+  plan?: string;
+  quota?: Record<string, { remaining: number; resetsAt?: number }>;
 }
 
 function label(value: unknown): string | undefined {
@@ -102,6 +108,16 @@ export function decodeAgyStatus(frame: string): AgyStatus | undefined {
     set('contextWindowSize', count(context.context_window_size) || undefined); set('usedPercentage', percentage(context.used_percentage));
     set('inputTokens', input !== undefined ? input + (read ?? 0) + (write ?? 0) : undefined);
     set('state', label(data.agent_state));
+    set('effort', label(data.model?.effort)); set('mode', label(data.cycle_mode)); set('plan', label(data.plan_tier));
+    if (data.quota && typeof data.quota === 'object' && !Array.isArray(data.quota)) {
+      const quota: NonNullable<AgyStatus['quota']> = {};
+      for (const [id, bucket] of Object.entries(data.quota as Record<string, { remaining_fraction?: unknown; reset_time?: unknown }>)) {
+        const remaining = typeof bucket?.remaining_fraction === 'number' && bucket.remaining_fraction >= 0 && bucket.remaining_fraction <= 1 ? bucket.remaining_fraction : undefined;
+        const reset = typeof bucket?.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+        if (/^[\w-]{1,40}$/.test(id) && remaining !== undefined) quota[id] = { remaining, ...(reset > 0 && { resetsAt: Math.floor(reset / 1000) }) };
+      }
+      if (Object.keys(quota).length) status.quota = quota;
+    }
     return status;
   } catch { return; }
 }
@@ -114,12 +130,28 @@ export function agyNativeActivity(status: AgyStatus | undefined): { status?: 'id
   return { status: 'busy' };
 }
 
-/** The status line observation Lectern shows for Claude Code (model, context window). */
+/** The quota group of a model: agy's buckets are "gemini-5h", "gemini-weekly" and "3p-…" (Claude and GPT models). */
+function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiveHour' | 'sevenDay'> {
+  if (!status.quota) return {};
+  const group = /^(?:Claude|GPT)\b/u.test(status.modelName ?? status.modelId ?? '') ? '3p' : 'gemini';
+  const window = (bucket?: { remaining: number; resetsAt?: number }) => bucket && { usedPercentage: Math.round((1 - bucket.remaining) * 1000) / 10, ...(bucket.resetsAt && { resetsAt: bucket.resetsAt }) };
+  const fiveHour = window(status.quota[`${group}-5h`]), sevenDay = window(status.quota[`${group}-weekly`]);
+  return { ...(fiveHour && { fiveHour }), ...(sevenDay && { sevenDay }) };
+}
+/** The status line observation Lectern shows for Claude Code (model, effort, context window, quota). */
 export function agyStatusObservation(status: AgyStatus): NativeStatusLineObservation | undefined {
   if (!status.conversationId || !status.modelId) return;
-  return { sessionId: status.conversationId, modelId: status.modelId,
+  return { sessionId: status.conversationId, modelId: status.modelId, ...quotaWindows(status), ...(status.effort && { effort: status.effort }),
     ...(status.modelName && { modelName: status.modelName }), ...(status.version && { version: status.version }),
     ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),
     ...(status.usedPercentage !== undefined && { usedPercentage: status.usedPercentage }),
     ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }) };
+}
+
+/** agy's permission mode (cycle_mode, shift+tab) as Lectern's mode badge shows Claude Code's. */
+export function agyExecutionMode(status: AgyStatus | undefined): ExecutionModeObservation | undefined {
+  const mode = status?.mode?.toLowerCase().replace(/[^a-z]/g, '');
+  const known: Record<string, ExecutionModeObservation['mode']> = { auto: 'auto', plan: 'plan', acceptedits: 'acceptEdits', default: 'default', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions' };
+  const value = mode ? known[mode] : undefined;
+  return value && { mode: value, label: status!.mode!, source: 'native-footer', evidence: `cycle_mode=${status!.mode}` };
 }

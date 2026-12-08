@@ -9,6 +9,10 @@ test('agy screen: the input box, empty or holding a draft', () => {
   assert.deepEqual(parseAgyScreen(screen('idle-empty')).composer, { text: '', empty: true, folded: false });
   assert.deepEqual(parseAgyScreen(screen('idle-draft')).composer, { text: 'a draft message', empty: false, folded: false });
   assert.equal(parseAgyScreen(screen('idle-draft-multiline')).composer?.text, 'line one\nline two\n\nline four');
+  // A signed-in account's empty box shows the permission mode in grey: still empty.
+  const rule = '─'.repeat(120);
+  for (const hint of ['Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', 'Plan mode: research & plan only (shift+tab to cycle)'])
+    assert.deepEqual(parseAgyScreen(`${rule}\n> ${hint}\n${rule}\n`).composer, { text: '', empty: true, folded: false });
   const idle = parseAgyScreen(screen('after-echo'));
   assert.equal(idle.busy, undefined);
   assert.equal(idle.dialog, undefined);

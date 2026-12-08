@@ -58,8 +58,11 @@ function wideRules(lines: string[]): number[] {
 const FOLD = /^↑ \d+ more lines?$/u;
 const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/u;
 
+/** The grey hint agy shows in an empty box for the permission mode (none in the default mode). */
+const MODE_HINT = /^(?:Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/u;
 function readComposer(rows: string[]): AgyComposer | undefined {
   if (!rows.length || !/^>( |$)/u.test(rows[0])) return undefined;
+  if (rows.length === 1 && MODE_HINT.test(rows[0].slice(2).trim())) return { text: '', empty: true, folded: false };
   let folded = false;
   const text = rows.flatMap((row, index) => {
     const body = index === 0 ? row.slice(2) : row.startsWith('  ') ? row.slice(2) : row;

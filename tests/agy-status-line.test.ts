@@ -53,3 +53,23 @@ test('agy status line: the launch command keeps the latest sample in its own pan
     assert.equal(String(status?.pid), panePid);
   } finally { tmux.cleanup(); }
 });
+
+test('agy status line: a signed-in account adds effort, its permission mode and the quota of the model\'s group', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { agyExecutionMode } = await import('../src/agy/status-line');
+  const sample = JSON.parse(readFileSync(new URL('./fixtures/agy/subscription-status.json', import.meta.url), 'utf8'));
+  const status = decodeAgyStatus(frame({ ...sample, conversation_id: payload.conversation_id }))!;
+  assert.equal(status.effort, 'high');
+  assert.equal(status.plan, 'Google AI Pro');
+  assert.equal(agyExecutionMode(status)?.mode, 'auto');
+  const gemini = agyStatusObservation(status)!;
+  assert.equal(gemini.effort, 'high');
+  assert.ok(gemini.fiveHour!.usedPercentage >= 0 && gemini.fiveHour!.usedPercentage < 1);
+  assert.equal(gemini.sevenDay?.usedPercentage, 9.6);
+  assert.equal(gemini.sevenDay?.resetsAt, Date.parse('2026-12-14T01:12:15Z') / 1000);
+  // Claude and GPT models count against the other group; an unused 5h window has no reset time.
+  const claude = agyStatusObservation({ ...status, modelName: 'Claude Opus 5.5 (High)' })!;
+  assert.equal(claude.sevenDay?.usedPercentage, 1.4);
+  assert.equal(claude.fiveHour?.resetsAt, undefined);
+  assert.equal(agyStatusObservation(decodeAgyStatus(frame(payload))!)?.fiveHour, undefined);
+});

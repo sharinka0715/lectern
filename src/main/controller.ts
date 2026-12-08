@@ -26,6 +26,7 @@ import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
 import { agyPermissionScreen, agyPreview } from '../agy/screen';
 import { assertAgySendable } from '../agy/commands';
+import { agyExecutionMode } from '../agy/status-line';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
 import { addBtw, btwFor, btwPending, btwState, observeBtw, type BtwMemory } from './btw-memory';
 import type { BtwExchange } from '../shared/btw';
@@ -968,7 +969,7 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.hooks.status', { ...dialogHooks, enabled: (this.backend.dialogHooksEnabled?.() ?? false), records: result.dialogHooks?.records.length,
           rejected: result.dialogHooks?.rejected, started: result.dialogHooks?.started });
       }
-      const executionMode = result.active ? parseExecutionMode(result.viewport ?? result.screen) : undefined;
+      const executionMode = !result.active ? undefined : result.agy ? agyExecutionMode(result.agy.status) : parseExecutionMode(result.viewport ?? result.screen);
       if (executionMode && watch.settingsHandle) this.executionModes.set(watch.settingsHandle, executionMode);
       // The composer border shows Ultracode; a named session's title hides it (undefined).
       const ultracode = result.active && result.viewport && !result.directoryTrust ? observeUltracode(result.viewport) : undefined;
