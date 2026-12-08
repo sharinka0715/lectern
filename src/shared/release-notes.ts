@@ -49,6 +49,31 @@ export const releaseNotes: ReleaseNote[] = [
     ],
   },
   {
+    version: '0.3.5-agy.1',
+    features: [
+      ['预览：添加文件夹时可把命令行工具选为 Antigravity CLI，这个文件夹的对话改由 agy 运行。',
+        'Preview: choosing Antigravity CLI as a folder\'s CLI runs its conversations in agy.'],
+      ['agy 对话可以新建、续接和完全放行续接，并支持流式预览、停止、排队和立即发送。',
+        'agy conversations start, resume and resume with full access, with the streaming preview, stop, queueing and sending at once.'],
+      ['agy 的权限确认、提问和信任文件夹都以卡片显示，可以直接在 Lectern 里作答。',
+        'agy\'s permission prompts, questions and folder trust show as cards answered in Lectern.'],
+      ['agy 对话里可以切换模型、使用 /compact 和 /btw，并能回退到某条提问。',
+        'In agy conversations you can switch the model, use /compact and /btw, and rewind to a prompt.'],
+      ['用 Google 账号登录 agy 时，显示当前模型所在组的 5 小时和每周额度、推理强度与权限模式。',
+        'With agy signed in to a Google account, the quota of the current model\'s group, the effort and the permission mode show.'],
+    ],
+    changes: [
+      ['对话左侧的轮次导航只列出最近一次压缩之后的轮次（没有压缩过则从对话开头起）。',
+        'The turn rail beside the conversation lists only the turns since the last compaction (from the start when there was none).'],
+    ],
+    fixes: [
+      ['打开第一页只有一轮的长对话时，轮次导航挤在对话区顶部；现在会正常排开。',
+        'Opening a long conversation whose first page held one turn put the turn rail at the top; it now spreads down the side.'],
+      ['长对话里打字和回复进行中更流畅：没有变化的消息不再随每次按键和每次会话更新重新渲染。',
+        'Typing and running replies are smoother in long conversations: messages that did not change no longer render again on every key and every update.'],
+    ],
+  },
+  {
     version: '0.3.4',
     features: [
       ['对话左侧新增轮次导航：每轮一个圆点，悬停显示提问和回复的开头、时间与位置，点击跳到那一轮，未加载的更早轮次也能直接跳过去。', 'A turn rail down the left of the conversation: a dot per turn shows the opening of its prompt and reply, its time and place, and takes you there, older unloaded turns included.'],
