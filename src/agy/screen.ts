@@ -1,3 +1,4 @@
+import type { NativePermissionScreen } from '../shared/native-permission';
 /**
  * Antigravity CLI's terminal, read from a tmux capture (plain text, one row per line).
  *
@@ -185,4 +186,19 @@ export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
   }
   const text = segments.map(rows => rows.join('\n').trim()).filter(Boolean).join('\n\n');
   return { prompt, text, afterTool };
+}
+
+/** An agy dialog as Lectern's permission card shows it. Tool dialogs are permission dialogs; folder trust
+ * and questions use the common layout. A write-in answer needs typing: the terminal does that. */
+export function agyPermissionScreen(dialog: AgyDialog): NativePermissionScreen {
+  const tool = dialog.kind === 'command' || dialog.kind === 'create' || dialog.kind === 'edit';
+  return { ...(!tool && { kind: 'native-dialog' as const }), title: dialog.title, subtitle: [], content: dialog.content, question: dialog.question,
+    options: dialog.options.map((option, index) => ({ number: option.number ?? index + 1, label: option.label, focused: option.focused,
+      ...(/^Write-in\b/u.test(option.label) && { unavailable: true }) })),
+    footer: dialog.footer, ...(dialog.notes.length && { notice: dialog.notes }), ...(/\besc\b/iu.test(dialog.footer) && { escape: 'cancel' }) };
+}
+/** Whether a dialog on screen is still the one a card was made from. */
+export function sameDialog(dialog: AgyDialog, screen: Pick<NativePermissionScreen, 'question' | 'options'>): boolean {
+  return dialog.question === screen.question && dialog.options.length === screen.options.length
+    && dialog.options.every((option, index) => option.label === screen.options[index].label);
 }

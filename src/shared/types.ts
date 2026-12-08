@@ -16,6 +16,8 @@ export interface Workspace {
   /** false: saved conversations are not scanned until the user asks (new folders start this way).
    * Running Lectern panes in the folder are still listed. Absent means scanning is on. */
   historyScan?: false;
+  /** 'agy': this folder's conversations run in Antigravity CLI (src/agy) instead of Claude Code. */
+  agent?: 'agy';
 }
 export type WorkspaceEndpoint = Pick<Workspace, 'kind' | 'host' | 'port'>;
 /** An SSH machine to log in to; the alias or user@host as typed in the connection. */

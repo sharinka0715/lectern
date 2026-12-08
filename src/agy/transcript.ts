@@ -96,13 +96,14 @@ export function toolResultText(content: string): string {
   return content.replace(/^Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?/, '').replace(/\r\n/g, '\n');
 }
 
-export interface TranslateContext { conversation: string; cwd?: string }
+/** `sessionId`: the id Lectern shows the conversation under (a new chat's own id), written on every record. */
+export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string }
 
 /** One agy step as Claude-shaped records; the last one has stepId(step). */
 export function translateStep(step: AgyStep, context: TranslateContext): JsonRecord[] {
   const { conversation, cwd } = context, k = step.step_index;
   const base = (part?: string) => ({ uuid: part ? partId(conversation, k, part) : stepId(conversation, k), timestamp: step.created_at,
-    sessionId: conversation, isSidechain: false, ...(cwd && { cwd }) });
+    sessionId: context.sessionId ?? conversation, isSidechain: false, ...(cwd && { cwd }) });
   const chain = (records: JsonRecord[]): JsonRecord[] => records.map((record, index) =>
     ({ ...record, parentUuid: index === 0 ? (k > 0 ? stepId(conversation, k - 1) : null) : records[index - 1].uuid }));
   const meta = (): JsonRecord[] => chain([{ ...base(), type: 'system', subtype: 'agy_step', isMeta: true, agyType: step.type }]);
@@ -112,7 +113,7 @@ export function translateStep(step: AgyStep, context: TranslateContext): JsonRec
       return chain([{ ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' },
         message: { role: 'user', content: userRequest(step.content ?? '') } }]);
     }
-    case 'PLANNER_RESPONSE': return chain(plannerRecords(step, base));
+    case 'PLANNER_RESPONSE': return chain(plannerRecords(step, base, conversation));
     case 'GENERIC': {
       const failed = step.status === 'CANCELED' || step.status === 'INVALID' || step.status === 'ERROR';
       const text = step.error ? step.error : toolResultText(step.content ?? '');
@@ -128,8 +129,8 @@ export function translateStep(step: AgyStep, context: TranslateContext): JsonRec
 }
 
 type Base = (part?: string) => JsonRecord;
-function plannerRecords(step: AgyStep, base: Base): JsonRecord[] {
-  const k = step.step_index, conversation = String(base().sessionId);
+function plannerRecords(step: AgyStep, base: Base, conversation: string): JsonRecord[] {
+  const k = step.step_index;
   const calls = step.tool_calls ?? [];
   const content: JsonRecord[] = [];
   if (step.thinking?.trim()) content.push({ type: 'thinking', thinking: step.thinking, signature: '' });
