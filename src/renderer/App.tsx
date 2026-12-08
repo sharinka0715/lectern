@@ -2431,6 +2431,8 @@ function HelpDialog({ onClose }: { onClose(): void }) {
         <p>{t('app.helpInput')}</p>
         <h3>{t('app.helpRepliesTitle')}</h3>
         <p>{t('app.helpReplies')}</p>
+        <h3>{t('app.helpAgyTitle')}</h3>
+        <p>{t('app.helpAgy')}</p>
         <h3>{t('app.helpQuitTitle')}</h3>
         <p>{t('app.helpQuit')}</p>
       </div>
