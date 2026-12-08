@@ -2,6 +2,7 @@ import { stripTerminalEscapes } from './screen';
 import { parseAutoModeBillingNoticeLines, parseAutoModeUnavailableLines } from './auto-mode-screen';
 import { parseNativeDialogLines } from './native-dialog-screen';
 import { parseGoalPanelLines } from './goal-screen';
+import { hasHints, keyHints } from './key-hints';
 import type { NativePermissionOption, NativePermissionScreen } from '../shared/native-permission';
 
 /**
@@ -18,7 +19,7 @@ import type { NativePermissionOption, NativePermissionScreen } from '../shared/n
  *      2. Yes, and always allow access to /work
  *         from this project         (wrapped option)
  *      3. No
- *    Esc to cancel · Tab to amend
+ *    Esc to cancel · Tab to amend      (2.1.340: Tab to amend · Esc to cancel)
  */
 export type { NativePermissionOption, NativePermissionScreen } from '../shared/native-permission';
 
@@ -27,7 +28,9 @@ const dashedRule = /^╌{8,}$/u;
 const optionRow = /^(❯| ) ([1-9])\. (\S.*)$/u;
 // Unnumbered choices (2.1.321+ asking because auto mode can't check actions: "❯ No", "  Yes").
 const plainRow = /^(❯| ) (?![1-9]\. )(\S.*)$/u;
-const footerRow = /^Esc to cancel(?: · \S.*)?$/u;
+/** A tool dialog's key hints: "Esc to cancel", maybe "Tab to amend" (after it up to 2.1.337, before it from 2.1.340);
+ * never an Enter or arrow hint, which other dialogs have. */
+const toolFooter = (row: string) => hasHints(row, 'Esc to cancel') && !keyHints(row)!.some(hint => /^(?:Enter|↑\/↓|←\/→) to /u.test(hint));
 
 /** `generic`: when no known dialog matches, any native dialog in the common layout
  * (core/native-dialog-screen.ts). Only for a pane Claude Code itself reports waiting. */
@@ -80,7 +83,7 @@ function toolDialog(lines: string[]): NativePermissionScreen | undefined {
 function dialogBottom(lines: string[], end: number) {
   // The dialog occupies the bottom of the screen in place of the input box.
   const footer = lines[end]?.replace(/^ /u, '');
-  if (!footer || !lines[end].startsWith(' ') || !footerRow.test(footer)) return null;
+  if (!footer || !lines[end].startsWith(' ') || !toolFooter(footer)) return null;
   // Options, bottom-up: a numbered row, or a deeper-indented continuation of the row above;
   // or only unnumbered rows, numbered here in order (the driver moves by arrows, not digits).
   const options: NativePermissionOption[] = [];
@@ -182,8 +185,8 @@ function quotedNotice(lines: string[]): string[] | undefined | null {
 function questionTitled(lines: string[], end: number): NativePermissionScreen | undefined {
   const hints: string[] = [];
   while (end >= 0 && /^ {2}ctrl\+g to edit \S/u.test(lines[end])) { hints.unshift(lines[end].trim()); end--; }
-  const footer = /^ {2}(Esc to cancel(?: · \S.*)?)$/u.exec(lines[end] ?? '')?.[1];
-  if (!footer) return;
+  const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
+  if (!footer || !toolFooter(footer)) return;
   let index = end - 1;
   while (index >= 0 && !lines[index]) index--;
   const options: NativePermissionOption[] = [];

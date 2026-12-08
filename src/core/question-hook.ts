@@ -1,4 +1,5 @@
 import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/native-question';
+import { hasHints, keyHints } from './key-hints';
 import { firstQuestionOption, footerPattern, insideQuestionFence, parseQuestionScreen, previewRows, questionLines, questionReview, ruler, standardRows, tabStrip, trimBlank } from './question-screen';
 import { terminalCells } from './screen';
 
@@ -121,6 +122,35 @@ function fromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestionScr
   return withAsked({ kind: 'question', tabs: [], ...data, footer }, asked, found[0], answered);
 }
 
+/**
+ * 2.1.340's dialog by its bottom alone (taller than the pane: its top, rule and tab row are cut off, the
+ * question's rows end in "…", and "↑ N more lines" sits right above the key hints). From the bottom: the
+ * hints, that row, then the options (everything indented two) up to the last row numbered 1. The visible
+ * choices must be exactly one asked question's options.
+ */
+function askFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestionScreen | undefined {
+  const lines = questionLines(viewport);
+  let end = lines.length - 1;
+  const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
+  if (!footer || !hasHints(footer, 'Esc to cancel') || !keyHints(footer)!.some(hint => /^(?:Enter to (?:select|submit|confirm)|Space to toggle)$/u.test(hint))) return;
+  end--;
+  while (end >= 0 && (!lines[end].trim() || moreLines.test(lines[end]))) end--;
+  let first = end;
+  while (first >= 0 && !/^ {2}(?:❯ | {2})1\. /u.test(lines[first])) first--;
+  if (first < 0 || insideQuestionFence(lines.slice(0, first))) return;
+  const rows = lines.slice(first, end + 1);
+  if (rows.some(line => line && !line.startsWith('  '))) return;
+  const width = terminalCells(lines.find(line => ruler.test(line)) ?? '') || Math.max(...lines.map(line => terminalCells(line)));
+  const answeredBefore = rows.some(row => / ✔$/u.test(row));
+  const data = standardRows(trimBlank(rows.map(line => line.slice(2))), undefined, answeredBefore, width - 4);
+  if (!data || data.options.filter(o => o.focused).length !== 1) return;
+  const found = pages(data.options, data.multiSelect, asked);
+  if (found.length !== 1) return;
+  const answered = asked.map(() => false);
+  if (data.options.some(option => option.checked)) answered[found[0]] = true;
+  return withAsked({ kind: 'question', tabs: [], ...data, footer }, asked, found[0], answered);
+}
+
 /** An intact review body can still be associated with its call after the tabs scroll away. */
 function reviewFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestionScreen | undefined {
   if (asked.length === 1 && !asked[0].multiSelect) return;
@@ -154,5 +184,5 @@ function reviewFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuest
  */
 export function readHookQuestion(viewport: string, asked: AskedQuestion[]): NativeQuestionScreen | undefined {
   const whole = parseQuestionScreen(viewport, { pendingToolUse: true });
-  return whole ? fromWhole(whole, asked) : fromBottom(viewport, asked) ?? reviewFromBottom(viewport, asked);
+  return whole ? fromWhole(whole, asked) : fromBottom(viewport, asked) ?? askFromBottom(viewport, asked) ?? reviewFromBottom(viewport, asked);
 }

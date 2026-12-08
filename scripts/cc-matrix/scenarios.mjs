@@ -1050,7 +1050,8 @@ export const SCENARIOS = [
         await option(2).click();
         await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-pressed') === 'true', `${sel.question} button.question-option[data-question-number="2"]`, { timeout: 15_000 });
         await card.locator('nav.question-nav button').last().click();
-        assert.deepEqual((await reviewed()).map(squash), [cleanup.question, extras.question].map(squash));
+        // 2.1.340's review page names each question by its header only; the card shows what Claude Code shows.
+        assert.deepEqual((await reviewed()).map(squash), (compareVersions(ctx.version, '2.1.340') >= 0 ? [cleanup.header, extras.header] : [cleanup.question, extras.question]).map(squash));
         const screen = await ui.screen();
         ctx.note('review-layout', { quoteBars: /^ │ [●⏺] /mu.test(screen), nameRule: /─ 示例问答 ─+\s*$/u.test(screen.trimEnd()) });
         await card.locator('footer.question-actions button.primary-button').first().click();
@@ -1065,7 +1066,7 @@ export const SCENARIOS = [
         await option(2).click();
         await heading(extras.question);
         await card.locator('nav.question-nav button').last().click();
-        assert.deepEqual((await reviewed()).map(squash), [squash(cleanup.question)]);
+        assert.deepEqual((await reviewed()).map(squash), [squash(compareVersions(ctx.version, '2.1.340') >= 0 ? cleanup.header : cleanup.question)]);
         await card.locator('footer.question-actions button[data-question-number="2"]').click();
         await card.waitFor({ state: 'detached', timeout: 30_000 });
         let result;
@@ -1118,6 +1119,8 @@ export const SCENARIOS = [
         assert.ok(answers['ask-body'].includes(typed), answers['ask-body']);
       });
       await check('question-preview-multi', async () => {
+        // 2.1.340 refuses previews ("Only an option's label and description are shown here, not previews").
+        if (compareVersions(ctx.version, '2.1.340') >= 0) return { skip: 'AskUserQuestion takes no previews from 2.1.340' };
         const selected = [0, 1, 1];
         const nav = card.locator('nav.question-nav button');
         const rawPreview = card.locator('.question-preview pre');

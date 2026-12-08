@@ -1,0 +1,40 @@
+[31m▝▜[40m█████[49m█▀[39m  [2m[37mOpus 5.5 · API Usage Billing[0m[39m[49m
+[31m ▝▝   ▝▝ [39m  [2m[37m/tmp/ccm
+
+
+[37m[40m❯ [97mProbe question ccm:question[39m
+
+[37m[49m●[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? (Tea / Juice)[39m
+
+[37m[40m❯ [97mProbe question-type ccm:question-type[39m
+
+[37m[49m●[39m Answered Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? → Lemonade please[39m
+
+[97m●[39m Done question-type (ccm-question-type-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mWorked for 0s · done 9:20 PM[0m[39m[49m
+
+[37m[40m❯ [97mProbe question-multi ccm:question-multi[39m
+
+[37m[49m●[39m Answered Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which toppings? → Cheese, Olives[39m
+
+[97m●[39m Done question-multi (ccm-question-multi-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mCooked for 0s · done 9:20 PM[0m[39m[49m
+
+[37m[40m❯ [97mProbe question-two ccm:question-two[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[39m[49m [1;7m Drink [0m[39m[49m  Size   Submit
+
+  Which drink should we serve?
+  [97m❯[39m [2m[37m1.[0m[39m[49m [97mTea[39m
+       [2m[37mA warm infusion.[0m[39m[49m
+    [2m[37m2.[0m[39m[49m Juice
+       [2m[37mA cold drink.[0m[39m[49m
+    [2m[37m3. [0m[37m[49mType something else[39m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel[0m[39m[49m

@@ -1,0 +1,40 @@
+
+[31m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m[39m[49m [2m[37mv2.1.340[0m[39m[49m
+[31m▝▜[40m█████[49m█▀[39m  [2m[37mOpus 5.5 · API Usage Billing[0m[39m[49m
+[31m ▝▝   ▝▝ [39m  [2m[37m/tmp/ccm
+
+
+[37m[40m❯ [97mProbe question ccm:question[39m
+
+[37m[49m●[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? (Tea / Juice)[39m
+
+[37m[40m❯ [97mProbe question-type ccm:question-type[39m
+
+[37m[49m●[39m Answered Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? → Lemonade please[39m
+
+[97m●[39m Done question-type (ccm-question-type-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mWorked for 0s · done 9:20 PM
+
+[0m[37m[40m❯ [97mProbe question-multi ccm:question-multi[39m
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0;2m[37m[49m · [0m[39m[49mToppings
+
+  Which toppings?
+    [2m[37m1.[0m[39m[49m [32m[✔][39m Cheese
+           [37mMelted.[39m
+    [2m[37m2.[0m[39m[49m [32m[✔][39m Olives
+           [37mBlack.[39m
+    [2m[37m3.[0m[39m[49m [ ] Basil
+           [37mFresh.[39m
+  [97m❯[39m [2m[37m4. [0m[39m[49m[ ] [7mT[0;2m[39m[49mype something else[0m[39m[49m
+       [1mSubmit[0m[39m[49m
+
+  [2m[37m↑/↓ to navigate · Enter to confirm · ctrl+g to edit in Vim · Esc to cancel[0m[39m[49m

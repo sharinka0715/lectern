@@ -1,4 +1,5 @@
 import { classifySessionScreen, stripTerminalEscapes, withoutEditorNotices, withoutTaskRows } from './screen';
+import { hasHints, keyHints } from './key-hints';
 import { nativeTaskPanel } from './native-task-screen';
 import { namedEditorBorder } from './editor-border';
 import { withoutGoalIndicator } from './goal-screen';
@@ -196,8 +197,8 @@ export function rewindGuardLines(view: string) {
   return start < 0 ? undefined : lines.length - start - 1;
 }
 
-/** The list's key hints; 2.1.337 adds "↑/↓ to navigate" in front. */
-const rewindListFooter = /^(?:↑\/↓ to navigate · )?Enter to continue · Esc to cancel$/u;
+/** The list's key hints (2.1.337 adds "↑/↓ to navigate" in front; any order, key-hints.ts). */
+const rewindListFooter = { test: (row: string) => hasHints(row, 'Enter to continue', 'Esc to cancel') };
 const rewindChoice = /^(?:(❯)\s+)?(?:([↑↓])\s+)?(\d+)\. (Restore code and conversation|Restore conversation and code|Restore conversation|Restore code|Summarize from here|Summarize up to here|Never mind)(?:: (.*))?$/u;
 export function readRewind(view: string): RewindMenu | undefined {
   const lines = linesOf(view);
@@ -246,6 +247,8 @@ export function readRewind(view: string): RewindMenu | undefined {
         if (focus) { if (focused >= 0) return; focused = rows.length; }
         rows.push({ label, ...(input !== undefined && { input: input === 'add context (optional)' ? '' : input }) });
       } else if (!rows.length) notes.push(line);
+      // 2.1.340 puts key hints under the choices ("Enter to confirm · Esc to go back").
+      else if (keyHints(line) && hasHints(line, 'Enter to confirm')) continue;
       else if (line.startsWith('⚠')) warnings.push(line.replace(/^⚠\s*/u, ''));
       else if (warnings.length) warnings[warnings.length - 1] += ' ' + line;
       else return;

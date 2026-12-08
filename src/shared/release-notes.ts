@@ -49,6 +49,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Typing and running replies are smoother in long conversations: messages that did not change no longer render again on every key and every update.'],
       ['回退面板在 Claude Code 重画列表之后点关闭，不再被当成过时的操作拒绝。',
         'Closing the rewind panel after Claude Code redraws its list is no longer refused as a stale action.'],
+      ['兼容 Claude Code 2.1.340 改版的权限、问答和回退确认等对话框，这些卡片在新版本上又能正常显示和作答。',
+        "Claude Code 2.1.340's redrawn permission, question and rewind dialogs show as cards and take answers again."],
     ],
   },
   {
