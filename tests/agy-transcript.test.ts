@@ -66,3 +66,21 @@ test('agy transcript: every step links to the one before without reading it', ()
   assert.equal(userRequest('<USER_REQUEST>\na\n\nb\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>'), 'a\n\nb');
   assert.deepEqual(toolArgs({ a: '"x"', b: '12', c: 'not json', d: 3 }), { a: 'x', b: 12, c: 'not json', d: 3 });
 });
+
+test('agy transcript: /compact is the native command and agy\'s checkpoint is the compaction', () => {
+  const compact = readFileSync(new URL('./fixtures/agy/compact.transcript.jsonl', import.meta.url), 'utf8').split('\n');
+  const id = '9927bf22-a3e5-481c-b584-c36e4c9a8020';
+  const records = translateLines(compact, { conversation: id });
+  const boundary = records.find(record => record.subtype === 'compact_boundary')!;
+  assert.equal(boundary.parentUuid, null);
+  assert.equal(boundary.logicalParentUuid, stepId(id, 6));
+  assert.equal(records.at(-1)!.isCompactSummary, true);
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(records), true, false);
+  const messages = display.getMessages();
+  // The three prompts stay; /compact is no prompt bubble; the summary is not shown as a message.
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.text), ['message one', 'message two', 'message three']);
+  assert.ok(!messages.some(m => m.text.includes('Resuming from a compaction')));
+  assert.equal(messages.filter(m => m.beforeCompact).length, 1);
+  assert.equal(display.activity.compactRecords, 1);
+});

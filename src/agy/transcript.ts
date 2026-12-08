@@ -110,8 +110,17 @@ export function translateStep(step: AgyStep, context: TranslateContext): JsonRec
   switch (step.type) {
     case 'USER_INPUT': {
       if (step.source !== 'USER_EXPLICIT') return meta();
-      return chain([{ ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' },
-        message: { role: 'user', content: userRequest(step.content ?? '') } }]);
+      const text = userRequest(step.content ?? '');
+      // agy records a typed /compact as input; Claude Code's bare command record reads as the command.
+      if (/^\/compact(?:\s|$)/.test(text.trim())) return chain([{ ...base(), type: 'user', message: { role: 'user', content: text.trim() } }]);
+      return chain([{ ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: text } }]);
+    }
+    case 'CHECKPOINT': {
+      // A compaction (/compact or automatic): its summary for the model. Claude Code's boundary and summary records.
+      const boundary = { ...base('boundary'), type: 'system', subtype: 'compact_boundary', parentUuid: null,
+        logicalParentUuid: k > 0 ? stepId(conversation, k - 1) : null, compactMetadata: { trigger: 'manual' } };
+      return [boundary, { ...base(), type: 'user', parentUuid: boundary.uuid, isCompactSummary: true, isVisibleInTranscriptOnly: true,
+        message: { role: 'user', content: step.content ?? '' } }];
     }
     case 'PLANNER_RESPONSE': return chain(plannerRecords(step, base, conversation));
     case 'GENERIC': {
