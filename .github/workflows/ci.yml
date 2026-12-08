@@ -82,7 +82,7 @@ jobs:
       # image lacks and Claude Code (3-6 s) install while npm ci and the Electron download run;
       # the step before the tests waits for them. This hides them better than caches did
       # (restoring Claude Code took 6-7 s on macOS, more than installing it).
-      - name: Install tmux (Homebrew, apt) and Claude Code in the background
+      - name: Install tmux (Homebrew, apt), Claude Code and Antigravity CLI in the background
         if: runner.os != 'Windows'
         env:
           PREFIX: ${{ runner.temp }}/claude-code
@@ -100,7 +100,11 @@ jobs:
           }
           if [ "$RUNNER_OS" = macOS ]; then bg tools brew install tmux; else bg tools apt_missing; fi
           bg claude npm install -g --prefix "$PREFIX" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          # Antigravity CLI for the agy tests (official installer, into ~/.local/bin); its own
+          # auto-update stays off (AGY_CLI_DISABLE_AUTO_UPDATE below). Only the latest is tested.
+          bg agy sh -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
           echo "$PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Let Electron use its sandbox (Ubuntu 24.04 restricts user namespaces)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
@@ -115,16 +119,19 @@ jobs:
       - name: Audit production dependencies (reported, never blocks a release)
         if: matrix.id == 'linux-1'
         run: npm audit --omit=dev --audit-level=high || echo "::warning::npm audit reports high-severity advisories in production dependencies"
-      - name: Wait for tmux and Claude Code (no model requests; e2e point it at a loopback fake)
+      - name: Wait for tmux, Claude Code and agy (no model requests; e2e point them at loopback fakes)
         if: runner.os != 'Windows'
         run: |
-          for name in tools claude; do
+          for name in tools claude agy; do
             until [ -f "$RUNNER_TEMP/$name.exit" ]; do sleep 1; done
             [ ! -f "$RUNNER_TEMP/$name.log" ] || { echo "::group::$name"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"; }
             [ "$(cat "$RUNNER_TEMP/$name.exit")" = 0 ] || exit 1
           done
           DISABLE_AUTOUPDATER=1 claude --version
+          AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version
       - name: Tests (npm run test:all, shard ${{ matrix.shard }})
+        env:
+          AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
         run: npm run test:all -- --shard ${{ matrix.shard }} --jobs ${{ matrix.jobs || 1 }} --retries 1
       - name: Upload test logs
         if: always()

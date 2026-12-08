@@ -16,7 +16,7 @@
 
 - 单测用从真实 agy 采来的屏幕与记录样本（`tests/fixtures/agy/`）。
 - `scripts/agy-matrix/`：隔离 HOME + 本机假 Gemini 网关（`AGY_LLM_GATEWAY_URL`）+ 私有 tmux，跑真实 agy 的场景；CI 用官方安装脚本装最新版并关自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`）。
-- 桌面端到端测试用 `scripts/mock-agy.mjs` 模拟 agy 的界面和记录文件。
+- 桌面端到端测试 `scripts/agy-ui-e2e.mjs` 用真实 agy；没装 agy 的机器上跳过。
 
 ## 进度
 
@@ -26,7 +26,7 @@
 2. [x] 读屏解析（`src/agy/screen.ts`）：输入框、忙碌行、流式回复、排队区、权限框、信任框，样本单测。
 3. [x] 状态栏回调（`src/agy/status-line.ts`）：启动参数、pane 选项读取、换算原生状态。
 4. [x] `AgyBackend`：发现（会话索引 + 运行中的 pane）、新建、续接、读取、翻页、发送、停止、清框、关闭、权限按键。
-5. [ ] 文件夹选择 CLI（界面、存储、主机检查找 `agy`），控制器按 CLI 分流状态、预览、权限卡。
-6. [ ] `scripts/mock-agy.mjs` 与桌面端到端测试；`scripts/agy-matrix/` 真实 agy 场景；CI 接入。
+5. [x] 文件夹选择 CLI（界面、存储、主机检查找 `agy`），控制器按 CLI 分流状态、预览、权限卡。
+6. [x] 桌面端到端测试 `scripts/agy-ui-e2e.mjs`（真实 agy + 假网关）与后端集成测试 `tests/agy-backend.test.ts`；CI 用官方安装脚本装 agy 后照常跑（不需要模拟 agy）。
 7. [ ] 其余功能：模型 / effort 切换、上下文与额度、回退（/rewind）、压缩、/clear、旁问（/btw）、问答框、子代理等，逐项实测后适配，做不到的在界面上隐藏。
 8. [ ] 订阅模式（Google 账号登录）实测：额度、模型列表等企业网关没有的信息。
