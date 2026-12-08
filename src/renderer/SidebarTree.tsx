@@ -73,7 +73,9 @@ function MachineSection({ machine, searchOpen, demo, add, login, menu, connectio
   const disconnected = connection?.state === "disconnected";
   const problem = remote && connection && "message" in connection ? connection : undefined;
   // A machine without tmux or Claude Code (see host-tools.ts) is marked like a connection problem.
-  const lacks = hostMissing(useHostTools()(machine.endpoint));
+  // A machine with no folders yet is checked for Claude Code; otherwise for the CLIs its folders use.
+  const agents = [...new Set(machine.folders.map(folder => folder.agent ?? "claude"))];
+  const lacks = hostMissing(useHostTools()(machine.endpoint), agents.length ? agents : undefined);
   return <section className="machine-section" aria-label={machine.name} data-machine-key={machine.key} data-connection={remote ? connection?.state : undefined}
     data-missing-tools={lacks.join(" ") || undefined}>
     <div className="machine-heading" onContextMenu={menu && (event => {
@@ -539,6 +541,7 @@ export function SidebarTree({
               >
                 <Folder className="workspace-folder-icon" size={14} />
                 <span className="workspace-name">{workspace.name}</span>
+                {workspace.agent === "agy" && <span className="workspace-cli-tag" title={t('dialogs.cliAgy')}>agy</span>}
                 {folderStatus && <span className={`session-status-dot state-${folderStatus}`} aria-hidden="true" title={folderDetail} />}
               </button>
               <div className="workspace-row-actions">

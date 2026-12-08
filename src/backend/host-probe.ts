@@ -15,7 +15,7 @@ const elsewhere = ['$HOME/bin', '$HOME/.npm-global/bin', '$HOME/.bun/bin', '$HOM
 
 /** The probe script. `claude`: the executable sessions launch (a test double may stand in);
  * `version: false` skips running it (a double may not understand --version). */
-export function hostProbeScript({ claude = 'claude', version = true }: { claude?: string; version?: boolean } = {}): string {
+export function hostProbeScript({ claude = 'claude', agy = 'agy', version = true }: { claude?: string; agy?: string; version?: boolean } = {}): string {
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
   return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
 lectern_tool() {
@@ -46,6 +46,7 @@ for lectern_manager in brew port apt-get dnf yum zypper pacman apk npm; do
 done
 lectern_tool tmux tmux -V
 lectern_tool claude ${quoteShell(claude)} ${version ? '--version' : "''"}
+lectern_tool agy ${quoteShell(agy)} ${version ? '--version' : "''"}
 if [ -z "$(command -v ${quoteShell(claude)} 2>/dev/null)" ] && [ -n "$lectern_claude_path_error" ]; then
  for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do [ -x "$lectern_cli" ] && lectern_field claude.ambiguous "$lectern_cli"; done
 fi
@@ -80,7 +81,7 @@ export function parseHostProbe(output: string): HostTools {
   return {
     system: one('system') ?? '', ...(one('arch') && { arch: one('arch') }), ...(osVersion && { osVersion }),
     distro, ...(distroName && { distroName }), managers: values.get('manager') ?? [], root: one('uid') === '0',
-    tmux: tool('tmux'), claude: tool('claude'),
+    tmux: tool('tmux'), claude: tool('claude'), agy: tool('agy'),
   };
 }
 

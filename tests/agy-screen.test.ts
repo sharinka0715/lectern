@@ -60,3 +60,27 @@ test('agy screen: the last turn and its streaming text, read with styles', () =>
   assert.equal(agyLastTurn(screen('after-think', true))!.text, '思考后的回答。');
   assert.equal(agyLastTurn(screen('interrupted', true))!.text, '开始一个很慢的回复……');
 });
+
+test('agy screen: the preview is the reply below the turn it was sent with, and dialogs become cards', async () => {
+  const { agyPreview, agyPermissionScreen } = await import('../src/agy/screen');
+  const streaming = parseAgyScreen(screen('streaming'));
+  const turn = agyLastTurn(screen('streaming', true));
+  assert.deepEqual(agyPreview(streaming, turn, 'SLOW stream'), { text: '第一行流式输出', anchored: true, status: 'working', reason: 'prompt-anchor' });
+  assert.equal(agyPreview(streaming, turn, 'another prompt').text, '');
+  const card = agyPermissionScreen(parseAgyScreen(screen('permission-command')).dialog!);
+  assert.equal(card.kind, undefined);
+  assert.equal(card.question, 'Run this command?');
+  assert.deepEqual(card.options.map(option => option.number), [1, 2, 3, 4]);
+  const question = agyPermissionScreen(parseAgyScreen(screen('question')).dialog!);
+  assert.equal(question.kind, 'native-dialog');
+  assert.equal(question.options[3].unavailable, true);
+  assert.equal(question.escape, 'cancel');
+  const trust = agyPermissionScreen(parseAgyScreen(screen('trust-dialog')).dialog!);
+  assert.deepEqual(trust.options.map(option => [option.number, option.label]), [[1, 'Yes, I trust this folder'], [2, 'No, exit']]);
+});
+
+test('agy commands: messages and /compact, /clear go through; panel commands stay in the terminal', async () => {
+  const { assertAgySendable } = await import('../src/agy/commands');
+  for (const text of ['hello', '  /compact', '/clear', 'path /model in the middle']) assert.doesNotThrow(() => assertAgySendable(text));
+  for (const text of ['/model', '/statusline x', '/rewind', '/resume']) assert.throws(() => assertAgySendable(text));
+});

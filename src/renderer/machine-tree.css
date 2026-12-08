@@ -39,6 +39,7 @@
 .sidebar-tree .workspace-chevron { flex-shrink: 0; color: var(--rail-muted); }
 .sidebar-tree .workspace-folder-icon { flex-shrink: 0; color: var(--rail-secondary); }
 .sidebar-tree .workspace-row.active .workspace-folder-icon { color: var(--rail-ice); }
+.sidebar-tree .workspace-cli-tag { flex: none; margin-left: calc(6 * var(--ui-px)); padding: 0 calc(5 * var(--ui-px)); border: 1px solid var(--rail-line); border-radius: calc(4 * var(--ui-px)); color: var(--rail-muted); font-size: var(--text-caption); line-height: calc(16 * var(--ui-px)); }
 .sidebar-tree .workspace-name { overflow: hidden; color: var(--rail-text); font-size: var(--text-label); font-weight: 580; line-height: calc(30 * var(--ui-px)); white-space: nowrap; text-overflow: ellipsis; }
 .sidebar-tree .workspace-select > .session-status-dot { margin-left: auto; flex-shrink: 0; }
 .workspace-row-actions { display: flex; align-items: center; flex-shrink: 0; padding-right: 2px; opacity: 0; transition: opacity .12s ease; }

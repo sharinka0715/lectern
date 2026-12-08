@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isMissingToolsError, missingTools, type HostTool, type HostTools } from "../shared/host-tools";
+import { isMissingToolsError, missingTools, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import type { WorkspaceEndpoint } from "../shared/types";
 import { machineKey } from "./workspace-machines";
 import { reportMachineResult } from "./ssh-machines";
@@ -24,8 +24,8 @@ function set(key: string, status: HostToolsStatus) {
 
 export const hostToolsStatus = (endpoint: WorkspaceEndpoint) => statuses.get(machineKey(endpoint));
 /** The tools a machine lacks, also while it is being rechecked. */
-export function hostMissing(status: HostToolsStatus | undefined): HostTool[] {
-  return status && "tools" in status && status.tools ? missingTools(status.tools) : [];
+export function hostMissing(status: HostToolsStatus | undefined, agents?: readonly HostAgent[]): HostTool[] {
+  return status && "tools" in status && status.tools ? missingTools(status.tools, agents) : [];
 }
 export function useHostTools() {
   useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => version);

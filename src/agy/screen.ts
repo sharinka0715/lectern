@@ -1,3 +1,4 @@
+import type { ScreenPreview } from '../core/screen';
 import type { NativePermissionScreen } from '../shared/native-permission';
 /**
  * Antigravity CLI's terminal, read from a tmux capture (plain text, one row per line).
@@ -201,4 +202,13 @@ export function agyPermissionScreen(dialog: AgyDialog): NativePermissionScreen {
 export function sameDialog(dialog: AgyDialog, screen: Pick<NativePermissionScreen, 'question' | 'options'>): boolean {
   return dialog.question === screen.question && dialog.options.length === screen.options.length
     && dialog.options.every((option, index) => option.label === screen.options[index].label);
+}
+
+/** What the screen shows of the current turn's reply (MessageDisplay.ingestPreview): only below the prompt
+ * the turn was sent with, so another turn's text is never taken for it. */
+export function agyPreview(screen: AgyScreen, lastTurn: AgyTurnOnScreen | undefined, userText: string): ScreenPreview {
+  const status = screen.dialog ? 'waiting' : screen.busy ? 'working' : 'idle';
+  const flat = (text: string) => text.replace(/\s+/gu, '');
+  const anchored = !!lastTurn && !!userText && flat(lastTurn.prompt) === flat(userText);
+  return anchored ? { text: lastTurn!.text, anchored, status, reason: 'prompt-anchor' } : { text: '', anchored: false, status, reason: 'missing-anchor-and-overlap' };
 }

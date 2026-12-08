@@ -24,6 +24,8 @@ import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
+import { agyPermissionScreen, agyPreview } from '../agy/screen';
+import { assertAgySendable } from '../agy/commands';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
 import { addBtw, btwFor, btwPending, btwState, observeBtw, type BtwMemory } from './btw-memory';
 import type { BtwExchange } from '../shared/btw';
@@ -313,8 +315,8 @@ export class Controller extends EventEmitter {
     if (this.watch?.workspace.id === workspace.id) this.unwatchSession();
     this.backend.invalidateWorkspace(workspace.id);
     // Whitelist persisted fields; do not retain caller supplied extra properties.
-    const { id, name, kind, cwd, host, port, historyScan } = workspace;
-    return this.store.save({ id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }) });
+    const { id, name, kind, cwd, host, port, historyScan, agent } = workspace;
+    return this.store.save({ id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }), ...(agent === 'agy' && { agent }) });
   }
   /** Only the scan flag changes: open conversations and cached locations stay as they are. */
   async enableHistoryScan(id: string) {
@@ -986,7 +988,8 @@ export class Controller extends EventEmitter {
       if (!applyScreen) diagnostic.event('controller.screen.skipped', { reason: settingsOverlap ? 'native-input-transaction' : 'history-draining', screenCaptureId: watch.screenCaptureId });
       watch.display.activity.samples(result.activitySamples ?? []);
       // A viewport belongs to the latest turn. Do not attach it to an older history page.
-      if (applyScreen) watch.display.ingestScreen(previewScreen, result.viewport);
+      if (applyScreen && result.agy) { const agy = result.agy; watch.display.ingestPreview(userText => agyPreview(agy.screen, agy.lastTurn, userText)); }
+      else if (applyScreen) watch.display.ingestScreen(previewScreen, result.viewport);
       if (!result.active && watch.snapshot.paneId && (watch.snapshot.status === 'working' || watch.snapshot.status === 'waiting')) {
         // The pane may be closed from a normal terminal rather than our key bar.
         // Keep unsaved screen text visibly provisional, but stop its animation.
@@ -1054,7 +1057,8 @@ export class Controller extends EventEmitter {
         // text in the reply cannot. Before the transcript has the call, Claude Code's own record
         // of waiting for it vouches for it (earlyPermission); while it waits, a native dialog
         // Lectern does not know is read by its common layout (permissionDialog).
-        const dialog = (!result.nativeStatus || result.nativeStatus === 'waiting') && result.active && !result.directoryTrust && !result.hasMore && result.viewport
+        const dialog = result.agy ? result.active && !result.hasMore && result.agy.screen.dialog ? agyPermissionScreen(result.agy.screen.dialog) : undefined
+          : (!result.nativeStatus || result.nativeStatus === 'waiting') && result.active && !result.directoryTrust && !result.hasMore && result.viewport
           ? permissionDialog(result.viewport, result.nativeStatus) : undefined;
         // With the recording hooks on: a tool's dialog shows the call's whole input from its
         // PermissionRequest hook, and reads by its bottom rows when its top is out of the pane.
@@ -1150,7 +1154,11 @@ export class Controller extends EventEmitter {
           ? editor?.suggestion : undefined,
         question, questionBusy: !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: watch.question?.unconfirmed,
         permission, permissionBusy: !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: watch.permission?.unconfirmed,
-        turnControls: result.active && !result.directoryTrust && !question ? {
+        turnControls: result.active && result.agy && !question ? {
+          running: !result.hasMore && !composerOverlap && !!result.agy.screen.busy,
+          canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !!result.agy.screen.busy,
+          queued: result.hasMore ? [] : result.agy.screen.queued,
+        } : result.active && !result.directoryTrust && !question ? {
           running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && (btwPanel ? btwMain : !!editor?.running && editor.empty),
           // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
           canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !rewind && !restoredDraft &&
@@ -1566,6 +1574,7 @@ export class Controller extends EventEmitter {
   /** Native slash commands by allow-list; installed skills and commands pass. */
   private async assertSendable(workspaceId: string, text: unknown) {
     if (typeof text !== 'string') return;
+    if (this.store.get(workspaceId).agent === 'agy') { assertAgySendable(text); return; }
     const policy = commandPolicy(text);
     if (policy.kind === 'block') throw new Error(policy.message);
     if (policy.kind === 'route') throw new Error(t('controller.routedCommand', { name: policy.name, target: policy.target }));

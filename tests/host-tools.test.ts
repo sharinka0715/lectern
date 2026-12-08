@@ -18,7 +18,7 @@ test('the probe reply is parsed into the system, package managers and both tools
   assert.deepEqual(ubuntu, {
     system: 'Linux', arch: 'x86_64', osVersion: '24.04', distro: ['ubuntu', 'debian'], distroName: 'Ubuntu 24.04 LTS',
     managers: ['apt-get', 'npm'], root: false,
-    tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' },
+    tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' }, agy: {},
   });
   assert.equal(systemLabel(ubuntu), 'Ubuntu 24.04 LTS (x86_64)');
   const macOS = mac(['brew']);
@@ -36,6 +36,12 @@ test('a missing tool is reported with what was found outside the PATH, and sever
   assert.equal(bare.claude.ambiguous?.length, 2);
   // Only an absolute path counts as found.
   assert.deepEqual(missingTools(tools({ claude: 'claude' })), ['claude']);
+  // Antigravity CLI folders need agy instead of Claude Code; a machine with both kinds needs both.
+  const withAgy = tools({ extra: ['agy.path=/home/dev/.local/bin/agy', 'agy.version=1.5.26'] });
+  assert.deepEqual(withAgy.agy, { path: '/home/dev/.local/bin/agy', version: '1.5.26' });
+  assert.deepEqual(missingTools(tools({ claude: null }), ['agy']), ['agy']);
+  assert.deepEqual(missingTools(tools({ claude: null, extra: ['agy.path=/opt/agy'] }), ['agy']), []);
+  assert.deepEqual(missingTools(tools({ claude: null }), ['claude', 'agy']), ['claude', 'agy']);
 });
 
 test('an incomplete reply is a failed check, never a missing tool', () => {

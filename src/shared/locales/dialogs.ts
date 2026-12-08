@@ -2,6 +2,8 @@ import type { Namespace } from './types';
 
 /** History import and folder dialogs. */
 export const dialogs = {
+  cli: ['命令行工具', 'CLI'],
+  cliAgy: ['Antigravity CLI（agy）', 'Antigravity CLI (agy)'],
   discoverTitle: ['发现本机会话', 'Discover local conversations'],
   closeDiscover: ['关闭历史发现', 'Close history discovery'],
   discoverIntro: ['从本机 Claude Code 的历史记录找到工作目录。添加后即可阅读原有对话，需要继续时再续接会话。', 'Find folders in the Claude Code history on this computer. Once added you can read past conversations and resume them when needed.'],

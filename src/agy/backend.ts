@@ -7,6 +7,8 @@ import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
 import type { SessionInfo, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
+import type { HostTool } from '../shared/host-tools';
+import { EFFORT_LEVELS, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
 import { agyLastTurn, parseAgyScreen, sameDialog, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
@@ -40,7 +42,9 @@ export class AgyBackend {
   private readonly provisional = new Set<string>();
   private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string }>();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
-    private readonly socket?: string, private readonly command = 'agy') {}
+    private readonly socket?: string, private readonly command = 'agy',
+    /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
+    private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {}) {}
 
   private key(workspace: Workspace, sessionId: string) { return `${workspace.id}:${sessionId}`; }
 
@@ -122,10 +126,10 @@ export class AgyBackend {
     });
     return states;
   }
-  async createSession(workspace: Workspace, launch?: { id: string }): Promise<SessionInfo> {
+  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}): Promise<SessionInfo> {
     const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
     this.provisional.add(id);
-    return this.launch(workspace, id);
+    return this.launch(workspace, id, undefined, undefined, choices);
   }
   async resumeSession(workspace: Workspace, sessionId: string): Promise<ResumedSession> {
     const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
@@ -134,12 +138,14 @@ export class AgyBackend {
     if (!conversation) throw new Error('Cannot resume a missing transcript');
     return this.launch(workspace, sessionId, conversation, existing?.title);
   }
-  private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string): Promise<SessionInfo> {
+  private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string, choices: LaunchChoices = {}): Promise<SessionInfo> {
     return diagnostic.operation('agy.launch', { workspaceId: workspace.id, sessionId, action: conversation ? 'resume' : 'create' }, async () => {
+      await this.requireTools(workspace, ['tmux', 'agy']);
       const location = await this.locate(workspace);
       const nonce = randomUUID().replace(/-/g, '');
       const { register, settings } = agyStatusLineLaunch(nonce, location.tmuxVersion);
-      const argv = [this.command, '--settings', settings, ...(conversation ? [`--conversation=${conversation}`] : [])];
+      const argv = [this.command, '--settings', settings, ...(conversation ? [`--conversation=${conversation}`] : []),
+        ...(choices.model && choices.model !== 'default' ? ['--model', choices.model] : []), ...(choices.effort ? ['--effort', choices.effort] : [])];
       // exec: when agy exits the pane goes with it, never back to an interactive shell.
       const shell = `${register}; exec ${argv.map(q).join(' ')}`;
       const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
@@ -301,7 +307,7 @@ printf 'ok\\n'; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`, 
     await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
     diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length });
   }
-  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult> {
+  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
     if (action.kind === 'queue' || action.kind === 'steer') { await this.sendMessage(workspace, sessionId, action.text, action.kind === 'steer'); return {}; }
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
@@ -310,9 +316,10 @@ printf 'ok\\n'; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`, 
     if (screen.busy || screen.dialog) await this.keys(workspace, pane.id, 'Escape');
     return {};
   }
-  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<null> {
+  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false): Promise<null> {
     const pane = (await this.panes(workspace)).find(item => item.id === paneId);
     if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
+    if (pane && idleOnly && agyAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
     if (pane) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'agy.close' });
     this.resetRead(workspace.id, sessionId);
     return null;
@@ -342,5 +349,41 @@ printf 'ok\\n'; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`, 
     await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     await this.keys(workspace, pane.id, 'Enter');
     diagnostic.event('agy.dialog.answered', { workspaceId: workspace.id, sessionId, question: dialog.question, choice: dialog.options[target].label });
+  }
+  /** Running conversations of a folder with their pane PIDs (quitting). */
+  async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
+    const location = await this.locate(workspace);
+    const panes = (await this.panes(workspace)).filter(pane => agyAlive(pane) && this.belongs(pane, location) && pane.sessionId);
+    const states = await this.paneStates(workspace, panes);
+    return panes.map(pane => ({ id: pane.sessionId!, title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const,
+      status: states.get(pane.id) ?? 'unknown' }));
+  }
+  /** The pane keys may go to (terminal takeover): agy running there, the PID the caller verified. */
+  async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {
+    const pane = await this.livePane(workspace, sessionId);
+    if (pid !== undefined && pane.pid !== pid) throw new Error('Terminal pane process changed; enable control again before sending input');
+    return { id: pane.id, pid: pane.pid };
+  }
+  /** Whether the conversation is idle now (closing idle ones when quitting). */
+  async idle(workspace: Workspace, paneId: string): Promise<boolean> {
+    const screen = parseAgyScreen(await this.capture(workspace, paneId));
+    return !!screen.composer && !screen.busy && !screen.queued.length;
+  }
+  /** `agy models` (one "id<TAB>name" row each, from the user's login or gateway) and the version. */
+  async modelCatalog(workspace: Workspace): Promise<ModelCatalog> {
+    const { stdout } = await this.transport.run(workspace, `cd "$HOME" || exit 1
+${q(this.command)} --version 2>/dev/null | head -n 1
+printf '\\0'
+if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models </dev/null 2>/dev/null; else ${q(this.command)} models </dev/null 2>/dev/null; fi`,
+      { tag: 'agy.models', timeoutMs: 40_000, maxBytes: 256 * 1024 });
+    const [version, list = ''] = stdout.toString('utf8').split('\0');
+    const efforts = [...EFFORT_LEVELS];
+    const models: ModelChoice[] = list.split('\n').flatMap(line => {
+      const match = /^(\S+)\t(.+)$/.exec(line.trim());
+      return match ? [{ value: match[1], label: match[2].trim(), efforts }] : [];
+    });
+    if (!models.length) throw new Error(t('conversationSettings.cliFailed'));
+    return { observedAt: new Date().toISOString(), ...(/^\d+\.\d+\.\d+/.test(version.trim()) && { version: version.trim() }),
+      models: [{ value: 'default', label: 'Default', efforts }, ...models], defaults: {} };
   }
 }

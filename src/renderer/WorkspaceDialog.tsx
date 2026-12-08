@@ -35,6 +35,8 @@ export function WorkspaceDialog({
     endpoint?.kind || (sshOnly(platform) ? "ssh" : "local"),
   );
   const [name, setName] = useState(workspace?.name || "");
+  // Which CLI runs this folder's conversations: Claude Code, or Antigravity CLI (agy).
+  const [agent, setAgent] = useState<"claude" | "agy">(workspace?.agent ?? "claude");
   const [cwd, setCwd] = useState(workspace?.cwd || "");
   const [pickedPath, setPickedPath] = useState(workspace?.cwd);
   const [picker, setPicker] = useState<WorkspaceEndpoint>();
@@ -85,6 +87,7 @@ export function WorkspaceDialog({
         cwd: path,
         // A new folder starts without scanning its saved conversations; editing keeps the choice.
         ...(workspace ? workspace.historyScan === false && { historyScan: false as const } : { historyScan: false as const }),
+        ...(agent === "agy" && { agent: "agy" as const }),
       });
       onClose();
     } catch (e) {
@@ -155,6 +158,12 @@ export function WorkspaceDialog({
             placeholder={folderName && !['~', '.', '..'].includes(folderName) ? folderName : t('dialogs.useFolderName')}
             maxLength={120}
           />
+        </label>
+        <label className="field-label">{t('dialogs.cli')}
+          <select aria-label={t('dialogs.cli')} value={agent} data-testid="folder-cli" onChange={e => setAgent(e.target.value === "agy" ? "agy" : "claude")}>
+            <option value="claude">Claude Code</option>
+            <option value="agy">{t('dialogs.cliAgy')}</option>
+          </select>
         </label>
         {kind === "ssh" && !machine && (
           <>

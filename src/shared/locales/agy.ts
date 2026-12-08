@@ -8,5 +8,6 @@ export const agy = {
   notLanded: ['消息没有完整出现在 agy 的输入框里，Lectern 没有按回车。', "The message didn't fully appear in agy's input box, so Lectern didn't press Enter."],
   dialogChanged: ['agy 的对话框已经变化，请看最新的卡片。', "agy's dialog has changed; see the latest card."],
   unsupported: ['agy 对话暂不支持这个操作。', "This isn't supported for agy conversations yet."],
+  commandInTerminal: ['{name} 会打开 agy 自己的面板，请在终端里使用。', '{name} opens a panel of agy\'s own; use it in the terminal.'],
   startFailed: ['agy 没能启动：{reason}', "agy didn't start: {reason}"],
 } as const;

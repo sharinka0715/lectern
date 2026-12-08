@@ -31,6 +31,7 @@ export function validateWorkspace(value: Workspace): Workspace {
   if (!value || typeof value !== 'object') throw new Error('Invalid workspace');
   if (!/^[\w-]{1,100}$/.test(value.id)) throw new Error('Invalid workspace ID');
   if (!['local', 'ssh'].includes(value.kind)) throw new Error('Invalid connection type');
+  if (value.agent !== undefined && value.agent !== 'agy') throw new Error('Invalid CLI');
   const path = value.cwd;
   if (typeof path !== 'string' || !path || path.length > 4096 || path.includes('|~lectern~|') || /[\x00-\x1f\x7f]/.test(path) || !(path.startsWith('/') || path === '~' || path.startsWith('~/'))) {
     throw new Error('Working directory must be an absolute POSIX path or ~/path');

@@ -1883,7 +1883,7 @@ function ChatPane({ view, resumes, setResume }: {
             </button>
           </div>
         )}
-        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} onRecheck={() => recheckHost(workspace)}/>}
+        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[workspace.agent ?? "claude"]} onRecheck={() => recheckHost(workspace)}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)}/>}
