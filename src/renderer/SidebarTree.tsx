@@ -179,10 +179,9 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         onMouseLeave={() => hoverPrefetch.leave()}
         onBlur={() => hoverPrefetch.leave()}
         onContextMenu={menuActions && (event => showContextMenu(event, sessionMenu(workspace, session, { ...menuActions, rename }, state.unread, pinned), title))}
-        aria-keyshortcuts={workspace.agent === "agy" ? undefined : "F2"}
+        aria-keyshortcuts="F2"
         onKeyDown={event => {
-          // agy conversations are titled by agy; Lectern cannot rename them.
-          if (event.key === "F2" && workspace.agent !== "agy") {
+          if (event.key === "F2") {
             event.preventDefault();
             rename();
           }

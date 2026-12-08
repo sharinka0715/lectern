@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Coins, MessageSquareWarning, ShieldAlert, ShieldQuestion, Terminal, X } from 'lucide-react';
-import type { NativePermissionOption, PermissionAction, PermissionSnapshot } from '../shared/native-permission';
+import { WRITE_IN_LIMIT, type NativePermissionOption, type PermissionAction, type PermissionSnapshot } from '../shared/native-permission';
 import { LinkedText } from './LinkedText';
 import { ToolInput } from './ToolInput';
 import type { OpenPath } from './artifact-paths';
@@ -37,6 +37,8 @@ function keyedCopy(kind: PermissionSnapshot['kind'], option: NativePermissionOpt
 /** A projection of Claude Code's tool permission dialog; every click is checked against the live screen. */
 export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onViewTerminal, onOpenPath }: Props) {
   const [result, setResult] = useState<{ token: string; error?: string }>();
+  /** agy's "Write-in..." choice: the answer being typed, or undefined while closed. */
+  const [writing, setWriting] = useState<{ number: number; text: string }>();
   const inFlight = useRef(false);
   const root = useRef<HTMLElement>(null);
   const pending = result?.token === p.token && !result.error;
@@ -69,6 +71,8 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
     aria-busy={blocked} data-permission-token={p.token} data-permission-kind={p.kind} data-permission-call={p.toolUseId}
     onKeyDown={event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Typing a write-in answer: its keys are text.
+      if (event.target instanceof HTMLInputElement) return;
       // Number keys pick numbered native choices only; a keyed dialog has none.
       const option = !keyed && /^[1-9]$/u.test(event.key) ? p.options.find(row => row.number === Number(event.key)) : undefined;
       if (option) { event.preventDefault(); void act({ kind: 'choose', number: option.number }); }
@@ -104,14 +108,24 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
         return <li key={row.number}>
           <div className="question-option-row">
             <button type="button" className="question-option" aria-pressed={row.focused} disabled={blocked || row.unavailable}
-              data-permission-option={row.number} data-permission-key={row.key} onClick={() => void act({ kind: 'choose', number: row.number })}>
+              data-permission-option={row.number} data-permission-key={row.key} aria-expanded={row.writeIn ? writing?.number === row.number : undefined}
+              onClick={() => row.writeIn ? setWriting(writing?.number === row.number ? undefined : { number: row.number, text: '' })
+                : void act({ kind: 'choose', number: row.number })}>
               <span className={`question-mark${row.key ? ' key' : ''}`} aria-hidden="true">{row.key ? keyGlyph[row.key] : row.number}</span>
               {copy ? <span className="question-option-copy"><strong lang={copy.native ? 'en' : undefined}>{copy.label}</strong><small>{copy.hint}</small>
                 {!copy.native && <small lang="en" className="permission-native-label">{row.label}</small>}</span>
                 : <span className="question-option-copy"><strong>{row.label}</strong>
-                  {rejects(row.label) && <small>{t('cards.rejectHint')}</small>}</span>}
+                  {rejects(row.label) && <small>{t('cards.rejectHint')}</small>}
+                  {row.writeIn && <small>{t('cards.writeInHint')}</small>}</span>}
             </button>
           </div>
+          {row.writeIn && writing?.number === row.number && <form className="question-write-in" data-permission-write-in={row.number}
+            onSubmit={event => { event.preventDefault(); if (writing.text.trim()) void act({ kind: 'write', number: row.number, text: writing.text }); }}>
+            <input autoFocus value={writing.text} maxLength={WRITE_IN_LIMIT} disabled={blocked} aria-label={t('cards.writeInLabel')}
+              placeholder={t('cards.writeInLabel')} onChange={event => setWriting({ number: row.number, text: event.currentTarget.value.replace(/[\r\n\t]+/g, ' ') })}
+              onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(undefined); } }} />
+            <button type="submit" disabled={blocked || !writing.text.trim()}>{t('cards.writeInSubmit')}</button>
+          </form>}
         </li>;
       })}
       {/* The billing notice's footer is "Enter to continue · Esc to cancel": both are choices here, as

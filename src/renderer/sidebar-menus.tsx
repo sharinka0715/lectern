@@ -103,7 +103,7 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
 export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false, pinned = false): MenuEntry[] {
   const title = session.title || t('app.newChat'), running = !!session.paneId;
   const pinDisabled = !pinned && desktopState().pinnedSessions.length >= maxPinnedSessions;
-  // agy: the conversation a new chat became is in its path (agy:<conversation>); no rename or settings file there.
+  // agy: the conversation a new chat became is in its path (agy:<conversation>).
   const agy = workspace.agent === "agy", conversation = agy && session.path?.startsWith("agy:") ? session.path.slice(4) : session.id;
   const resume = agy ? `cd ${shellQuote(workspace.cwd)} && agy --conversation=${conversation}` : `cd ${shellQuote(workspace.cwd)} && claude --resume ${session.id}`;
   return [
@@ -124,8 +124,8 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
         else pinSession({ workspaceId: workspace.id, sessionId: session.id, title });
       } },
     "separator",
-    ...(agy ? [] : [{ label: t('sidebar.rename'), icon: icon(Pencil), hint: "F2", onSelect: actions.rename },
-      { label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) }]),
+    { label: t('sidebar.rename'), icon: icon(Pencil), hint: "F2", onSelect: actions.rename },
+    { label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) },
     { label: t('sidebar.copyTitle'), icon: icon(Copy), onSelect: () => copyWithToast(title) },
     { label: t('sidebar.copySessionId'), icon: icon(Hash), onSelect: () => copyWithToast(conversation) },
     { label: t('sidebar.copyResume'), icon: icon(SquareTerminal), onSelect: () => copyWithToast(resume, t('sidebar.copiedResume')) },

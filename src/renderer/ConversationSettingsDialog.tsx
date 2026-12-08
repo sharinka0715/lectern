@@ -9,8 +9,19 @@ type Mode = 'draft' | 'resume' | 'edit';
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 
+/** The settings file of an agy conversation: agy's own wording (its settings.json, its check). */
+const AGY_TEXT = {
+  'conversationSettings.title': 'agy.settingsTitle', 'conversationSettings.placeholder': 'agy.settingsPlaceholder',
+  'conversationSettings.help': 'agy.settingsHelp', 'conversationSettings.authorization': 'agy.settingsAuthorization',
+  'conversationSettings.checkingCli': 'agy.settingsChecking',
+} as const;
+type SwappedKey = keyof typeof AGY_TEXT;
+export const settingsText = (key: SwappedKey, agy?: boolean) => t(agy ? AGY_TEXT[key] : key);
+
 interface EditorProps {
   workspaceId: string;
+  /** The folder runs agy, not Claude Code. */
+  agy?: boolean;
   initial: string | null;
   mode: Mode;
   running?: boolean;
@@ -18,7 +29,7 @@ interface EditorProps {
   onClose?(): void;
 }
 
-export function SettingsFileEditor({ workspaceId, initial, mode, running, onApply, onClose }: EditorProps) {
+export function SettingsFileEditor({ workspaceId, agy, initial, mode, running, onApply, onClose }: EditorProps) {
   const [value, setValue] = useState(initial ?? '');
   const [validation, setValidation] = useState<SettingsFileValidation>();
   const [working, setWorking] = useState(false);
@@ -84,13 +95,13 @@ export function SettingsFileEditor({ workspaceId, initial, mode, running, onAppl
       event.stopPropagation();
     }
   }}>
-    {!draft && <div className="modal-header"><h2>{t(mode === 'resume' ? 'conversationSettings.resumeTitle' : 'conversationSettings.title')}</h2></div>}
+    {!draft && <div className="modal-header"><h2>{mode === 'resume' ? t('conversationSettings.resumeTitle') : settingsText('conversationSettings.title', agy)}</h2></div>}
     {mode === 'resume' && <p className="field-hint">{t('conversationSettings.resumeHint')}</p>}
     <div className="settings-file-content">
       <label className="field-label">
-        {!draft && mode === 'resume' && t('conversationSettings.title')}
-        <input ref={input} value={value} readOnly={working} aria-label={t('conversationSettings.title')}
-          autoComplete="off" spellCheck={false} placeholder={t('conversationSettings.placeholder')}
+        {!draft && mode === 'resume' && settingsText('conversationSettings.title', agy)}
+        <input ref={input} value={value} readOnly={working} aria-label={settingsText('conversationSettings.title', agy)}
+          autoComplete="off" spellCheck={false} placeholder={settingsText('conversationSettings.placeholder', agy)}
           onChange={event => { ++request.current; setValue(event.currentTarget.value); setValidation(undefined); }}
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={() => { composing.current = false; }}
@@ -102,11 +113,11 @@ export function SettingsFileEditor({ workspaceId, initial, mode, running, onAppl
             }
           }} />
       </label>
-      <p className="field-hint">{t('conversationSettings.help')}</p>
-      <p className="field-hint">{t('conversationSettings.authorization')}</p>
+      <p className="field-hint">{settingsText('conversationSettings.help', agy)}</p>
+      <p className="field-hint">{settingsText('conversationSettings.authorization', agy)}</p>
       {running && <p className="field-hint">{t('conversationSettings.runningHint')}</p>}
       <div className="settings-file-result" aria-live="polite">
-        {(working || checking) && <p role="status">{t(working ? 'conversationSettings.checkingCli' : 'conversationSettings.checking')}</p>}
+        {(working || checking) && <p role="status">{working ? settingsText('conversationSettings.checkingCli', agy) : t('conversationSettings.checking')}</p>}
         {!working && validation?.error && <p className="form-error" role="alert">{validation.error}</p>}
         {!working && !!validation?.issues?.length && <ul className="form-error" role="alert">
           {validation.issues.map((issue, index) => <li key={index}>
@@ -134,7 +145,7 @@ export function SettingsFileEditor({ workspaceId, initial, mode, running, onAppl
     </div>
   </div>;
 
-  return draft ? form : <dialog ref={dialog} className="modal settings-file-dialog" aria-label={t(mode === 'resume' ? 'conversationSettings.resumeTitle' : 'conversationSettings.title')}
+  return draft ? form : <dialog ref={dialog} className="modal settings-file-dialog" aria-label={mode === 'resume' ? t('conversationSettings.resumeTitle') : settingsText('conversationSettings.title', agy)}
     onCancel={event => { event.preventDefault(); if (!working && !composing.current) onClose?.(); }}><form onSubmit={apply}>{form}</form></dialog>;
 }
 

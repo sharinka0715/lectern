@@ -130,7 +130,8 @@ export function workingDirectory(current: string | undefined, folder: readonly s
 function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: string) {
   const live = watch.live ?? 'unknown', base = watch.display.activity.snapshot(live === 'alive');
   const files = watch.subagents?.files ?? [];
-  const listed = listsSubagents(cliVersion, files);
+  // agy lists every subagent with its state in its own index (agy/backend.ts subagentFile).
+  const listed = watch.workspace.agent === 'agy' || listsSubagents(cliVersion, files);
   const activity = listed ? mergeSubagents(base, files, { live, since: watch.nativeStartedAt }) : base;
   // A fresh viewport of the live process: the task rows' labels; otherwise the last ones.
   if (viewport !== undefined) watch.progressLabels = observeProgressLabels(watch.progressLabels ?? new Map(), activity, agentTaskRows(viewport), Date.now());
@@ -138,7 +139,7 @@ function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: str
 }
 /** The poll lists the subagent folder (at most once a second) unless the session's version predates meta states. */
 const listsFolder = (watch: Watch, now: number) =>
-  versionAtLeast(watch.snapshot.cliVersion, [2, 1, 310]) !== false && (watch.subagentsAt === undefined || now - watch.subagentsAt >= 900);
+  (watch.workspace.agent === 'agy' || versionAtLeast(watch.snapshot.cliVersion, [2, 1, 310]) !== false) && (watch.subagentsAt === undefined || now - watch.subagentsAt >= 900);
 /** With the listing, look for a process of the session outside Lectern's panes (a terminal of its own) when
  * no pane ran it at the last read and a subagent's state depends on it (one not finished, or none listed yet). */
 const looksElsewhere = (watch: Watch, listing: boolean) =>

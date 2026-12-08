@@ -54,7 +54,7 @@ const COLUMNS = 'conversation_id, title, preview, step_count, last_modified_time
 const QUERY = `select ${COLUMNS} from conversation_summaries where nesting_depth = 0 and coalesce(parent_conversation_id, '') = '' order by last_modified_time desc limit 2000`;
 /** The summaries index as JSON rows. sqlite3 (macOS always has it; -json from 3.33) first, then Python;
  * neither: "none", and only conversations Lectern started or sees running are listed. */
-export function agyConversationsScript(): string {
+export function agyConversationsScript(query = QUERY): string {
   const python = `import json, sqlite3, sys
 c = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
 cur = c.execute(sys.argv[2])
@@ -62,9 +62,39 @@ names = [d[0] for d in cur.description]
 print(json.dumps([dict(zip(names, row)) for row in cur]))`;
   return `db=${AGY_DIR}/conversation_summaries.db
 if [ ! -f "$db" ]; then printf '[]'
-elif command -v sqlite3 >/dev/null 2>&1 && sqlite3 -json "$db" ${q(QUERY)} 2>/dev/null; then :
-elif command -v python3 >/dev/null 2>&1 && [ "$(uname -s)" != Darwin ] && python3 -c ${q(python)} "$db" ${q(QUERY)} 2>/dev/null; then :
+elif command -v sqlite3 >/dev/null 2>&1 && sqlite3 -json "$db" ${q(query)} 2>/dev/null; then :
+elif command -v python3 >/dev/null 2>&1 && [ "$(uname -s)" != Darwin ] && python3 -c ${q(python)} "$db" ${q(query)} 2>/dev/null; then :
 else printf 'none'; fi`;
+}
+
+/** The index's times ("2026-12-08 18:02:11.750734516+00:00") as ISO strings. */
+function summaryTime(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const time = Date.parse(value.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/\+00:00$/, 'Z'));
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+}
+
+/** A subagent of a conversation as the summaries index lists it (its own conversation, `parent_conversation_id` set). */
+export interface AgySubagent { id: string; agentName: string; status: string; killed: boolean; updatedAt?: string; steps: number }
+/** The subagents a conversation launched (invoke_subagent), newest first. */
+export function agySubagentsScript(conversation: string): string {
+  if (!UUID.test(conversation)) throw new Error('Invalid agy conversation id');
+  return agyConversationsScript(`select conversation_id, agent_name, status, killed, last_modified_time, step_count from conversation_summaries
+where parent_conversation_id = '${conversation.toLowerCase()}' order by last_modified_time desc limit 200`);
+}
+export function parseAgySubagents(text: string): AgySubagent[] | undefined {
+  const trimmed = text.trim();
+  if (trimmed === 'none') return undefined;
+  let rows: unknown;
+  try { rows = JSON.parse(trimmed || '[]'); } catch { return undefined; }
+  if (!Array.isArray(rows)) return undefined;
+  return rows.flatMap(row => {
+    const item = row && typeof row === 'object' ? row as Record<string, unknown> : {};
+    if (typeof item.conversation_id !== 'string' || !UUID.test(item.conversation_id)) return [];
+    const updatedAt = summaryTime(item.last_modified_time);
+    return [{ id: item.conversation_id.toLowerCase(), agentName: String(item.agent_name ?? '').slice(0, 160), status: String(item.status ?? ''),
+      killed: item.killed === 1 || item.killed === true || item.killed === '1', steps: Number(item.step_count) || 0, ...(updatedAt && { updatedAt }) }];
+  });
 }
 
 function folderOf(uri: unknown): string | undefined {
@@ -82,9 +112,9 @@ export function parseAgyConversations(text: string): AgyConversation[] | undefin
     if (typeof item.conversation_id !== 'string' || !UUID.test(item.conversation_id)) return [];
     let uris: unknown = [];
     try { uris = JSON.parse(String(item.workspace_uris ?? '[]')); } catch { /* no folders */ }
-    const time = typeof item.last_modified_time === 'string' ? Date.parse(item.last_modified_time.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/\+00:00$/, 'Z')) : NaN;
+    const updatedAt = summaryTime(item.last_modified_time);
     return [{ id: item.conversation_id.toLowerCase(), title: String(item.title ?? '').trim(), preview: String(item.preview ?? '').trim(),
-      steps: Number(item.step_count) || 0, ...(Number.isFinite(time) && { updatedAt: new Date(time).toISOString() }),
+      steps: Number(item.step_count) || 0, ...(updatedAt && { updatedAt }),
       folders: Array.isArray(uris) ? uris.flatMap(uri => folderOf(uri) ?? []) : [], status: String(item.status ?? '') }];
   });
 }
@@ -93,4 +123,42 @@ export function parseAgyConversations(text: string): AgyConversation[] | undefin
 export function agyTranscriptPath(conversationId: string): string {
   if (!UUID.test(conversationId)) throw new Error('Invalid agy conversation id');
   return `${AGY_DIR}/brain/${conversationId.toLowerCase()}/.system_generated/logs/transcript.jsonl`;
+}
+
+/** Where agy's transcripts stand, for the sidebar's unread markers (sidebar-receipts.ts): each one's inode and
+ * size and, read from `after` (a line end the user has seen), where the newest finished reply ends (a done
+ * PLANNER_RESPONSE line without tool calls). One "<id> <inode> <size> <completed or ->" row per transcript. */
+export function agyReplyProgressScript(entries: { conversation: string; after?: number }[]): string {
+  const rows = entries.filter(entry => UUID.test(entry.conversation)).map(({ conversation, after }) => {
+    const from = after !== undefined && Number.isSafeInteger(after) && after >= 0 ? after : -1;
+    return `lectern_progress ${conversation.toLowerCase()} ${from}`;
+  });
+  if (!rows.length) return ':';
+  return `lectern_progress() {
+  f=${AGY_DIR}/brain/$1/.system_generated/logs/transcript.jsonl
+  [ -f "$f" ] || return 0
+  set -- "$1" "$2" "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
+  done=-
+  if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
+    if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi
+    done=$(tail -c +$((s + 1)) "$f" | LC_ALL=C awk -v o="$s" -v skip="$([ "$2" -gt 0 ] && echo 1 || echo 0)" ${q(REPLY_AWK)})
+  fi
+  printf '%s %s %s %s\\n' "$1" "$3" "$4" "$done"
+}
+${rows.join('\n')}`;
+}
+const REPLY_AWK = `NR == 1 && skip { o += length($0) + 1; next }
+{ e = o + length($0) + 1
+  if (index($0, "\\"type\\":\\"PLANNER_RESPONSE\\"") && index($0, "\\"status\\":\\"DONE\\"") && !index($0, "\\"tool_calls\\":[")) last = e
+  o = e }
+END { if (last) print last; else print "-" }`;
+export interface AgyReplyProgress { inode: string; size: number; completedThrough?: number }
+export function parseAgyReplyProgress(text: string): Map<string, AgyReplyProgress> {
+  const out = new Map<string, AgyReplyProgress>();
+  for (const line of text.split('\n')) {
+    const [id, inode, size, done] = line.trim().split(' ');
+    if (!id || !UUID.test(id) || !/^\d+$/.test(inode ?? '') || !/^\d+$/.test(size ?? '')) continue;
+    out.set(id, { inode: inode!, size: +size!, ...(/^\d+$/.test(done ?? '') && { completedThrough: Math.min(+done!, +size!) }) });
+  }
+  return out;
 }

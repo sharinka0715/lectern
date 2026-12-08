@@ -60,6 +60,10 @@ import { QuitPromptHost } from "./QuitDialog";
 import { needsSshLogin, openSshLogin } from "./ssh-login";
 import { checkSshMachines, connectSshMachine, machineDisconnected, markNavigated, setMachineConnection, sshConnectionError, sshMachineKey, sshMachines, useMachineConnections, useNavigated } from "./ssh-machines";
 import { commandPolicy, goalCommand } from "../shared/native-commands";
+import { agyCommandPolicy } from "../shared/agy-commands";
+
+/** What a slash command typed in the box means for the folder's CLI. */
+const policyFor = (workspace: Workspace, text: string) => workspace.agent === "agy" ? agyCommandPolicy(text) : commandPolicy(text);
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -575,7 +579,7 @@ function ChatPane({ view, resumes, setResume }: {
   const [draftFile, setDraftFile] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState(0);
   const [settingsEditor, setSettingsEditor] = useState<{
-    workspaceId: string; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
+    workspaceId: string; agy?: boolean; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
     onApply(file: string | null): void | Promise<void>; onClose(): void;
   }>();
   const [overrides, setOverrides] = useState<{ sources: SettingsOverrideSource[]; decide(decision: OverrideDecision): void }>();
@@ -1027,7 +1031,7 @@ function ChatPane({ view, resumes, setResume }: {
     return new Promise<string | null | undefined>(resolve => {
       let result: string | null | undefined;
       setSettingsEditor({
-        workspaceId: target.id, initial: null, mode: 'resume',
+        workspaceId: target.id, agy: target.agent === "agy", initial: null, mode: 'resume',
         onApply: async file => { await window.desktop.saveConversationSettings(target.id, sid, file); result = file; },
         onClose: () => { setSettingsEditor(undefined); resolve(result); },
       });
@@ -1038,7 +1042,7 @@ function ChatPane({ view, resumes, setResume }: {
     try {
       const record = await window.desktop.getConversationSettings(target.id, chat.id);
       setSettingsEditor({
-        workspaceId: target.id, initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
+        workspaceId: target.id, agy: target.agent === "agy", initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
         onApply: file => window.desktop.saveConversationSettings(target.id, chat.id, file),
         onClose: () => setSettingsEditor(undefined),
       });
@@ -1058,17 +1062,15 @@ function ChatPane({ view, resumes, setResume }: {
     setResume(activityScope, { pending: true, bypass });
     setError("");
     try {
-      // agy takes no Claude Code settings file: nothing to choose or approve.
-      const agy = workspace.agent === "agy";
-      const record = agy ? undefined : await window.desktop.getConversationSettings?.(workspace.id, sessionId);
+      const record = await window.desktop.getConversationSettings?.(workspace.id, sessionId);
       let file = record?.settingsFile ?? null;
-      if (!record && !agy) {
+      if (!record) {
         const chosen = await firstResumeSettings(workspace, sessionId);
         if (chosen === undefined) { setResume(activityScope); return; }
         file = chosen;
       }
       const nonce = launchNonce();
-      if (!agy && !await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
+      if (!await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
       const { bypassUnavailable, ...resumed } = await window.desktop.resumeSession(workspace.id, sessionId, nonce, { bypass });
       if (stillShowing()) {
         patchWorkspace(workspace.id, (current) => ({
@@ -1160,7 +1162,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function sendFromDraft() {
     const target = workspace;
     if (!target || sessionId || launch || busy || (hostBlocked && !disconnected) || !draft.trim()) return;
-    const text = draft, command = text.trim(), policy = commandPolicy(command);
+    const text = draft, command = text.trim(), policy = policyFor(target, command);
     if (policy.kind === 'block') { setError(policy.message, target); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
       setDraft(''); composerContext.current?.querySelector<HTMLButtonElement>(`button[data-setting-kind="${policy.target}"]`)?.click();
@@ -1263,7 +1265,7 @@ function ChatPane({ view, resumes, setResume }: {
       return;
     const text = draft;
     const command = text.trim();
-    const policy = commandPolicy(command);
+    const policy = policyFor(workspace, command);
     if (policy.kind === 'block') { setError(policy.message); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
       // Lectern drives these pickers itself; typing them would leave the chat waiting on a native menu.
@@ -2101,7 +2103,8 @@ function ChatPane({ view, resumes, setResume }: {
           {snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && <BtwPanel key={`btw:${activityScope}`} state={snapshot.btw}
             busy={sending || terminalLocked || busy} act={action => void actOnTurn(action)}/>}
           {snapshot?.goal && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId && <GoalStatus key={`goal:${activityScope}`} goal={snapshot.goal} open={goalOpen}
-            onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()} />}
+            onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()}
+            clearNote={workspace?.agent === "agy" ? t('agy.goalHowToEnd') : undefined} />}
           <TurnProgress snapshot={snapshot} />
           <form
             className={`composer${composerFocus.lock.disabled ? " composer-inactive" : ""}${attachments.dragging ? " composer-drop" : ""}`}
@@ -2176,7 +2179,7 @@ function ChatPane({ view, resumes, setResume }: {
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
             <div className="composer-settings" ref={composerContext}>
               {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} onChange={setDraftChoices}
-                file={draftFile} onFile={setDraftFile} noFile={workspace?.agent === "agy"}
+                file={draftFile} onFile={setDraftFile} agy={workspace?.agent === "agy"}
                 disabled={!!launch || busy || !!disconnected} /> : <SessionSettings key={settingScope} workspaceId={workspaceId} sessionId={sessionId} paneId={paneId} status={activeStatus}
                 navigationStatus={snapshot?.navigationStatus} nativeInputReady={snapshot?.settingsInputReady}
                 pendingSettingCommand={snapshot?.pendingSettingCommand} settings={snapshot?.settings}

@@ -7,7 +7,7 @@
 - **按文件夹选 CLI**：`Workspace.agent` 为 `'agy'` 时这个文件夹的对话都由 agy 运行，缺省为 Claude Code。同一目录可以各加一次。
 - **后端分流**：`Backend` 的公开方法遇到 agy 文件夹交给 `src/agy/backend.ts` 的 `AgyBackend`；它复用 Transport、tmux 辅助函数和 pane 绑定，只替换和 CLI 有关的部分。
 - **会话记录转换**：agy 的 `transcript.jsonl` 每一步在读取时转换成 Claude Code 形状的记录（`src/agy/transcript.ts`），控制器、`TranscriptStore`、`MessageDisplay` 及其上的分页、搜索、轮次导航照常工作。游标仍是 agy 文件的字节位置。
-- **状态**：状态以 agy 状态栏 JSON 为准（`agent_state`、`tool_confirmation_pending`、`pending_input_count`），换算成控制器已有的原生状态（idle / busy / waiting）。状态栏命令沿用 Lectern 的 pane 选项回调，经 `--settings` 只对 Lectern 启动的进程生效。
+- **状态**：以屏幕为准（转圈行 = 忙、对话框 = 等待、其余空闲），状态栏 JSON 的 `agent_state` 会滞后，只作补充；模型、上下文、额度取自状态栏。状态栏命令沿用 Lectern 的 pane 选项回调，经 `--settings` 只对 Lectern 启动的进程生效。
 - **读屏**：agy 的输入框、忙碌行、流式回复、排队区、权限框各有专用解析（`src/agy/screen.ts`），控制器按会话的 CLI 选用。
 - **新建对话**：agy 不接受预先指定的会话 id，启动后从状态栏回调读出 `conversation_id` 再绑定 pane。续接用 `--conversation=<id>`。
 - **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（间隔约 0.1 秒，只在空闲且框里有字时），绝不发 Ctrl+C（两次即退出 agy）。
@@ -28,8 +28,17 @@
 4. [x] `AgyBackend`：发现（会话索引 + 运行中的 pane）、新建、续接、读取、翻页、发送、停止、清框、关闭、权限按键。
 5. [x] 文件夹选择 CLI（界面、存储、主机检查找 `agy`），控制器按 CLI 分流状态、预览、权限卡。
 6. [x] 桌面端到端测试 `scripts/agy-ui-e2e.mjs`（真实 agy + 假网关）与后端集成测试 `tests/agy-backend.test.ts`；CI 用官方安装脚本装 agy 后照常跑（不需要模拟 agy）。
-7. [x] 其余功能：完全放行续接、运行中切换模型（agy 的 Switch Model 面板）、压缩（命令 + 边界 + 摘要）、回退（/rewind；回退到第一条时 agy 新开会话，对话跟过去）、旁问（/btw）、问答框（选项卡片，手写答案留给终端）、任务清单（update_steps）、权限模式徽标；改名、分叉、自定义设置文件、/goal、子代理栏不适用，界面上不提供。
+7. [x] 其余功能：完全放行续接、运行中切换模型（agy 的 Switch Model 面板）、压缩（命令 + 边界 + 摘要）、回退（/rewind；回退到第一条时 agy 新开会话，对话跟过去）、旁问（/btw）、问答框（选项卡片）、任务清单（update_steps）、权限模式徽标。
 8. [x] 订阅模式（Google 账号登录）实测：`agy models` 列出全部模型（推理强度体现在模型名里）；状态栏 JSON 多出 `model.effort`、`quota`（各模型组的 5 小时 / 每周剩余比例）、`cycle_mode`、`plan_tier`；当前模型所属组的额度接到 Lectern 的额度显示；空输入框里的权限模式提示认作空框。
+9. [x] 与 Claude Code 对齐的其余功能（`tests/agy-backend-features.test.ts`、`agy-subagents`、`agy-goal` 单测，e2e 的 write-in 到 settings file 各步）：
+   - **子代理**：`invoke_subagent` 转成后台 Agent 调用（结果里的 `conversationId` 即子代理 id），「has gone idle」系统消息转成任务通知；列表来自会话索引里 `parent_conversation_id` 为本会话的行（`killed` 算停止）；子代理对话按旁支记录读（发给它的 `[Message]` 是提问）。索引稍晚才写入，所以会话记录里启动过的子代理也可直接读。
+   - **改名**：运行中在空框键入 `/rename 标题`；已保存的在私有 tmux（独立 socket）里临时续接再改，等索引里出现新标题才结束（看到回执就关会丢）。
+   - **分叉**：`/fork`（裸命令会弹出补全列表，不是对话框）；pane 跟到新会话（状态栏报告的新 id），原会话在新 pane 续接。
+   - **/goal**：设置记录 → 每条「Stop hook blocked termination … Original request: 条件」系统消息算一次未达成 → 回复里的 `<!-- GOAL_COMPLETE -->` 达成、`<!-- GOAL_CANCELLED -->` 取消（标记不显示）；Esc 只是暂停，下一条消息继续；agy 没有 `/goal clear`（会被当成新目标），目标胶囊里改为说明。
+   - **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。
+   - **未读**：发现时对索引里有变化的会话在目标机取 inode、大小，并用 awk 找上次看到之后最后一条已完成回复（无工具调用的 DONE PLANNER_RESPONSE）的结束位置。
+   - **问答 Write-in**：卡片里填写，按回车打开 agy 的「Your answer:」栏、键入、核对后提交。
+   - **斜杠命令**：agy 文件夹用 `src/shared/agy-commands.ts` 的规则（不是 Claude Code 的）；打开 agy 面板的命令留给终端。
 
 ## agy 行为（1.5.26 实测）
 
@@ -44,5 +53,8 @@
 - **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 0.1 秒）清空有字的框，框空且有历史时打开回退列表；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
 - **/btw**：答案出现在输入框上方带竖线的块里，Tab 展开，Enter/Esc 收起，主回合不受影响。
 - **完全放行**：`--dangerously-skip-permissions` 没有确认框。
+- **子代理**：类型有 `self`、`research`、`image-generator`；状态栏 `subagents` 只有名称和状态，`role` 字段运行中常是别的文字，不可靠；被 `manage_subagents kill` 的子代理收不到消息，`send_message` 会报错。
+- **/goal 与 /rename**：见上面第 9 项；`/rename` 不写会话记录，`/goal 条件` 记成一条普通输入。
+- **--settings**：只接受 settings.json 里的键（`model`、`trustedWorkspaces`、`statusLine` 等），未知键报错退出，从不写回 settings.json。
 - **模型**：`agy models` 每行「id<TAB>名称」；推理强度体现在模型名里（如 Gemini 4 Neon (High)）。网关模型 `/effort` 不可调。
 - **额度**：`agy usage --json` 与状态栏 `quota` 一致：Gemini 一组、Claude/GPT 一组，各有 5 小时与每周的剩余比例和重置时间。

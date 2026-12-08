@@ -37,6 +37,8 @@ export interface AgyScreen {
   dialog?: AgyDialog;
   /** The last turn on screen ended with agy's "Interrupted" row. */
   interrupted: boolean;
+  /** agy's completion list is open under the box (a "/" command or an "@" file being typed). */
+  completion?: boolean;
 }
 
 const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
@@ -79,9 +81,13 @@ export function parseAgyScreen(screen: string): AgyScreen {
   const result: AgyScreen = { queued: [], interrupted: false };
   const [top, bottom] = wide.slice(-2);
   let above = lines.length;
-  if (wide.length >= 2 && bottom > top && lines.length - bottom <= 3) {
+  // Under the box: the hint row, or agy's completion list ("> /fork  Create a branch…" rows, then
+  // "↑/↓ Navigate · enter Select · tab Complete"), which is not a dialog.
+  const completion = wide.length >= 2 && lines.slice(bottom + 1).some(line => /↑\/↓ Navigate\b.*\btab Complete\b/u.test(line));
+  if (wide.length >= 2 && bottom > top && (lines.length - bottom <= 3 || completion)) {
     result.composer = readComposer(lines.slice(top + 1, bottom));
     if (result.composer) above = top;
+    if (result.composer && completion) result.completion = true;
   }
   if (!result.composer) result.dialog = readDialog(lines);
   // Busy row and queued messages sit right above the box.
@@ -193,13 +199,21 @@ export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
 }
 
 /** An agy dialog as Lectern's permission card shows it. Tool dialogs are permission dialogs; folder trust
- * and questions use the common layout. A write-in answer needs typing: the terminal does that. */
+ * and questions use the common layout. A question's "Write-in..." takes a typed answer (the card asks for it). */
 export function agyPermissionScreen(dialog: AgyDialog): NativePermissionScreen {
   const tool = dialog.kind === 'command' || dialog.kind === 'create' || dialog.kind === 'edit';
   return { ...(!tool && { kind: 'native-dialog' as const }), title: dialog.title, subtitle: [], content: dialog.content, question: dialog.question,
     options: dialog.options.map((option, index) => ({ number: option.number ?? index + 1, label: option.label, focused: option.focused,
-      ...(/^Write-in\b/u.test(option.label) && { unavailable: true }) })),
+      ...(/^Write-in\b/u.test(option.label) && { writeIn: true }) })),
     footer: dialog.footer, ...(dialog.notes.length && { notice: dialog.notes }), ...(/\besc\b/iu.test(dialog.footer) && { escape: 'cancel' }) };
+}
+/** agy's answer field after Enter on "Write-in...": "Your answer:" and what is typed below it, above "enter Submit". */
+export function writeInField(screen: string): string | undefined {
+  const rows = screen.replace(/\n$/, '').split('\n');
+  const last = (test: RegExp) => { for (let i = rows.length - 1; i >= 0; i--) if (test.test(rows[i])) return i; return -1; };
+  const label = last(/^\s*Your answer:\s*$/u), footer = last(/^\s*enter Submit\b/u);
+  if (label < 0 || footer <= label) return;
+  return rows.slice(label + 1, footer).map(row => row.trim()).join('\n').trim();
 }
 /** Whether a dialog on screen is still the one a card was made from. */
 export function sameDialog(dialog: AgyDialog, screen: Pick<NativePermissionScreen, 'question' | 'options'>): boolean {
@@ -249,13 +263,14 @@ export function parseAgyRewindMenu(screen: string): AgyMenu | undefined {
   });
   return rows.length && rows.filter(row => row.focused).length === 1 ? { title: 'Rewind Conversation', rows } : undefined;
 }
-/** Whether a rewind row is the prompt `text` (its first line; agy may cut a long one with "…"). Slash command
- * rows (/compact) are rows of agy's list that Lectern does not list. */
+/** Whether a rewind row is the prompt `text` (its first line; agy may cut a long one with "…"). A /compact row is
+ * one of agy's that Lectern does not list (it reads as a command, transcript.ts); `/goal …` and other typed
+ * commands are prompts in both lists. */
 export function rewindRowIs(label: string, text: string): boolean {
   const first = text.split('\n')[0].trim();
   return label === first || (label.endsWith('…') && first.startsWith(label.slice(0, -1).trimEnd()));
 }
-export const rewindCommandRow = (label: string) => label.startsWith('/');
+export const rewindCommandRow = (label: string) => /^\/compact(?:\s|…|$)/u.test(label);
 
 export interface AgyBtw { question: string; answer: string[]; expanded: boolean; complete: boolean }
 /** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question", a blank bar row, the answer

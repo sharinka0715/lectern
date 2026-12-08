@@ -41,6 +41,8 @@ export interface StepLink { id: string; parent: string | null; calls?: string[];
 /** A line as the topology sees it (a full line, or the awk index's summary of one). */
 export interface LineMeta { offset: number; step: number; type?: string; calls: number }
 export class AgyTopology {
+  /** The goal agy is working toward as of the lines read so far (from `/goal <condition>` or a continuation). */
+  goal?: string;
   private readonly latest = new Map<number, string>();
   private pending?: { planner: string; first: number; count: number };
   constructor(private readonly conversation: string) {}
@@ -92,6 +94,14 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
       return { name: 'Edit', input: { file_path: text('Path') ?? '', old_string: text('Target') ?? '', new_string: text('Replacement') ?? '' } };
     case 'search_web':
       return { name: 'WebSearch', input: { query: text('query') ?? '' } };
+    case 'invoke_subagent': {
+      // Always in the background: agy tells the agent when the subagent goes idle (a system message).
+      const model = text('Model');
+      return { name: 'Agent', input: { description: text('Role') ?? '', subagent_type: text('TypeName') ?? '', prompt: text('Prompt') ?? '',
+        run_in_background: true, ...(model && model !== 'inherit' && { model }) } };
+    }
+    case 'send_message':
+      return { name: 'SendMessage', input: { to: text('Recipient') ?? '', message: text('Message') ?? '' } };
     case 'update_steps': {
       const steps = Array.isArray(args.steps) ? args.steps : [];
       return { name: 'TodoWrite', input: { todos: steps.flatMap(step => {
@@ -119,24 +129,70 @@ export function toolResultText(content: string): string {
   return content.replace(/^Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?/, '').replace(/\r\n/g, '\n');
 }
 
-/** `sessionId`: the id Lectern shows the conversation under (a new chat's own id), written on every record. */
-export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string }
+/** `sessionId`: the id Lectern shows the conversation under (a new chat's own id), written on every record.
+ * `agentId`: the conversation is that subagent's own (records are a sidechain, as Claude Code's subagent files). */
+export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string; agentId?: string }
+
+const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** What agy hands an agent between turns: "[Message] timestamp=… sender=<conversation or system> priority=… content=…". */
+export function agyMessage(content: string): { sender: string; at?: string; text: string } | undefined {
+  const match = /<SYSTEM_MESSAGE>\n\[Message\] timestamp=(\S*) sender=(\S+) priority=\S+ content=([\s\S]*?)\n?<\/SYSTEM_MESSAGE>\s*$/.exec(content);
+  return match ? { at: match[1] || undefined, sender: match[2], text: match[3] } : undefined;
+}
+const xml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** A subagent's message or its going idle, as Claude Code's task notification (core/session-activity.ts reads it). */
+function subagentNotice(message: { sender: string; text: string }): string | undefined {
+  const idle = /^Subagent ([0-9a-f-]{36}) has gone idle\.(?: This was the subagent's most recent response: ([\s\S]*))?$/.exec(message.text);
+  if (message.sender === 'system' && idle && AGENT_ID.test(idle[1]))
+    return `<task-notification>\n<task-id>${idle[1]}</task-id>\n<status>completed</status>\n<summary>${xml(`Subagent ${idle[1]} has gone idle.`)}</summary>\n`
+      + `${idle[2] ? `<result>${xml(idle[2])}</result>\n` : ''}</task-notification>`;
+  if (AGENT_ID.test(message.sender))
+    return `<task-notification>\n<task-id>${message.sender}</task-id>\n<summary>${xml(`Message from subagent ${message.sender}`)}</summary>\n<result>${xml(message.text)}</result>\n</task-notification>`;
+}
+/** agy's goal loop: a stop hook blocks the end of each reply with this system message until the reply
+ * says <!-- GOAL_COMPLETE --> (or <!-- GOAL_CANCELLED -->, when the user asked to cancel). */
+export function goalContinuation(content: string): { condition: string; continuation?: number } | undefined {
+  if (!/<SYSTEM_MESSAGE>\nStop hook blocked termination: You are still working toward the user's goal\./.test(content)) return;
+  const condition = /\nOriginal request: ([\s\S]*?)\n?<\/SYSTEM_MESSAGE>\s*$/.exec(content)?.[1];
+  const continuation = Number(/\nContinuation: #(\d+)/.exec(content)?.[1]);
+  return condition === undefined ? undefined : { condition, ...Number.isSafeInteger(continuation) && { continuation } };
+}
+const GOAL_MARKER = /\s*<!-- GOAL_(COMPLETE|CANCELLED) -->\s*/g;
+/** The goal typed as `/goal <condition>` (agy runs the bare command too, as a goal with no condition). */
+export const goalSet = (text: string) => /^\/goal(?:\s+([\s\S]*\S))?\s*$/i.exec(text.trim())?.[1];
+
+/** A tool result that names a subagent: its launch (invoke_subagent) or a message that wakes it (send_message). */
+function subagentResult(text: string): JsonRecord | undefined {
+  const created = /^Created the following subagent:\n(\{[\s\S]*?\n\})/.exec(text);
+  if (created) {
+    let id: unknown;
+    try { id = (JSON.parse(created[1]) as JsonRecord).conversationId; } catch { return; }
+    return typeof id === 'string' && AGENT_ID.test(id) ? { agentId: id, status: 'async_launched', isAsync: true } : undefined;
+  }
+  const sent = /^Message sent to "([0-9a-f-]{36})"\.?\s*$/.exec(text);
+  if (sent && AGENT_ID.test(sent[1])) return { success: true, resumedAgentId: sent[1] };
+}
 
 /** One agy step as Claude-shaped records; the last one has the line's id. */
-export function translateStep(step: AgyStep, context: TranslateContext, link: StepLink): JsonRecord[] {
+export function translateStep(step: AgyStep, context: TranslateContext, link: StepLink, goal?: string): JsonRecord[] {
   const { cwd } = context;
   const base = (part?: string) => ({ uuid: part ? uuidFrom(`${link.id}:${part}`) : link.id, timestamp: step.created_at,
-    sessionId: context.sessionId ?? context.conversation, isSidechain: false, ...(cwd && { cwd }) });
+    sessionId: context.sessionId ?? context.conversation, isSidechain: !!context.agentId, ...(context.agentId && { agentId: context.agentId }), ...(cwd && { cwd }) });
   const chain = (records: JsonRecord[]): JsonRecord[] => records.map((record, index) =>
     ({ ...record, parentUuid: index === 0 ? link.parent : records[index - 1].uuid }));
   const meta = (): JsonRecord[] => chain([{ ...base(), type: 'system', subtype: 'agy_step', isMeta: true, agyType: step.type }]);
+  // Claude Code's goal records (core/goal-records.ts), which Lectern's goal pill and events read.
+  const goalStatus = (part: string | undefined, status: JsonRecord): JsonRecord => ({ ...base(part), type: 'attachment', attachment: { type: 'goal_status', ...status } });
   switch (step.type) {
     case 'USER_INPUT': {
       if (step.source !== 'USER_EXPLICIT') return meta();
       const text = userRequest(step.content ?? '');
       // agy records a typed /compact as input; Claude Code's bare command record reads as the command.
       if (/^\/compact(?:\s|$)/.test(text.trim())) return chain([{ ...base(), type: 'user', message: { role: 'user', content: text.trim() } }]);
-      return chain([{ ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: text } }]);
+      const prompt = { ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: text } };
+      const condition = goalSet(text);
+      // `/goal <condition>` sets the goal and starts working toward it in the same turn.
+      return chain(condition ? [goalStatus('goal', { met: false, sentinel: true, condition }), prompt] : [prompt]);
     }
     case 'CHECKPOINT': {
       // A compaction (/compact or automatic): its summary for the model. Claude Code's boundary and summary records.
@@ -145,12 +201,39 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       return [boundary, { ...base(), type: 'user', parentUuid: boundary.uuid, isCompactSummary: true, isVisibleInTranscriptOnly: true,
         message: { role: 'user', content: step.content ?? '' } }];
     }
-    case 'PLANNER_RESPONSE': return chain(plannerRecords(step, base, link));
+    case 'PLANNER_RESPONSE': {
+      const marker = [...(step.content ?? '').matchAll(GOAL_MARKER)].at(-1)?.[1];
+      if (!marker && step.status === 'CANCELED' && goal !== undefined) {
+        // Esc pauses agy's goal: the next message goes on with it (Claude Code's own notice for a paused goal).
+        const records = plannerRecords(step, base, link);
+        const paused = { ...base('paused'), type: 'system', subtype: 'informational', content: 'Goal paused · the next message continues it' };
+        return chain([...records.slice(0, -1), paused, records.at(-1)!]);
+      }
+      if (!marker) return chain(plannerRecords(step, base, link));
+      const stripped = { ...step, content: (step.content ?? '').replace(GOAL_MARKER, ' ').trim() };
+      if (goal === undefined || step.status === 'CANCELED') return chain(plannerRecords(stripped, base, link));
+      // The goal ends with this reply: met, or cancelled at the user's request. The goal record keeps the line's id.
+      return chain([...plannerRecords(stripped, part => base(part ?? 'reply'), link),
+        goalStatus(undefined, marker === 'COMPLETE' ? { met: true, condition: goal } : { met: true, sentinel: true, condition: goal })]);
+    }
     case 'GENERIC': {
       const failed = step.status === 'CANCELED' || step.status === 'INVALID' || step.status === 'ERROR';
       const text = step.error ? step.error : toolResultText(step.content ?? '');
+      const detail = failed ? undefined : subagentResult(text);
       return chain([{ ...base(), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: link.answers ?? `${link.id}:orphan`,
-        content: text, is_error: failed || /^Command exited with code [1-9]/.test(text) }] } }]);
+        content: text, is_error: failed || /^Command exited with code [1-9]/.test(text) }] }, ...(detail && { toolUseResult: detail })}]);
+    }
+    case 'SYSTEM_MESSAGE': {
+      const continued = goalContinuation(step.content ?? '');
+      // Not done yet: agy's stop hook sends the agent back to work on the goal.
+      if (continued) return chain([goalStatus(undefined, { met: false, condition: continued.condition })]);
+      const message = agyMessage(step.content ?? '');
+      if (!message) return meta();
+      // A subagent's own conversation starts with the message that launched it; later ones from the same agent wake it.
+      if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId)
+        return chain([{ ...base(), type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: message.text } }]);
+      const notice = subagentNotice(message);
+      return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }]) : meta();
     }
     case 'ERROR_MESSAGE':
       return chain([{ ...base(), type: 'assistant', isApiErrorMessage: true,
@@ -182,6 +265,14 @@ function plannerRecords(step: AgyStep, base: Base, link: StepLink): JsonRecord[]
     { ...base(), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
 }
 
+/** The goal after this step: set by `/goal <condition>`, named again by each continuation, ended by a marked reply. */
+function nextGoal(step: AgyStep, goal: string | undefined): string | undefined {
+  if (step.type === 'USER_INPUT' && step.source === 'USER_EXPLICIT') return goalSet(userRequest(step.content ?? '')) ?? goal;
+  if (step.type === 'SYSTEM_MESSAGE') return goalContinuation(step.content ?? '')?.condition ?? goal;
+  if (step.type === 'PLANNER_RESPONSE' && step.status !== 'CANCELED' && /<!-- GOAL_(?:COMPLETE|CANCELLED) -->/.test(step.content ?? '')) return undefined;
+  return goal;
+}
+
 /** A complete line and where it starts in the file. */
 export interface TranscriptLine { text: string; offset: number }
 /** Parsed steps as the topology sees them (also for lines read only to place later ones). */
@@ -195,6 +286,8 @@ export function translateLines(lines: TranscriptLine[], context: TranslateContex
     let step: AgyStep;
     try { step = JSON.parse(line.text) as AgyStep; } catch { return []; }
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index) || step.step_index < 0) return [];
-    return translateStep(step, context, topology.advance(lineMeta(line, step)));
+    const link = topology.advance(lineMeta(line, step)), goal = topology.goal;
+    topology.goal = nextGoal(step, goal);
+    return translateStep(step, context, link, goal);
   });
 }

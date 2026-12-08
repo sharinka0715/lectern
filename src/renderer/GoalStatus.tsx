@@ -60,8 +60,10 @@ function GoalFacts({ goal }: { goal: GoalObservation }) {
  * `/goal clear`, which Claude Code runs at once even during a reply). The selectors are the
  * compatibility matrix's: `data-goal-status`, `data-goal-phase` (active), `data-goal-condition`.
  */
-export function GoalStatus({ goal, open, onOpenChange, canClear, onClear }: {
+export function GoalStatus({ goal, open, onOpenChange, canClear, onClear, clearNote }: {
   goal: GoalObservation; open: boolean; onOpenChange: (open: boolean) => void; canClear: boolean; onClear: () => void;
+  /** A CLI without a command that clears the goal (agy): how to end it, in place of the button. */
+  clearNote?: string;
 }) {
   const active = goal.status === 'active';
   const phase = active ? phaseText(goal) : undefined;
@@ -82,7 +84,8 @@ export function GoalStatus({ goal, open, onOpenChange, canClear, onClear }: {
     </summary>
     <div className="turn-progress-facts goal-status-facts">
       <GoalFacts goal={goal} />
-      {active && !goal.history && <p><button type="button" className="goal-status-clear" data-goal-clear disabled={!canClear}
+      {active && !goal.history && clearNote && <p data-goal-clear-note>{clearNote}</p>}
+      {active && !goal.history && !clearNote && <p><button type="button" className="goal-status-clear" data-goal-clear disabled={!canClear}
         onClick={event => { event.preventDefault(); onClear(); }}>{t('telemetry.goalClear')}</button></p>}
     </div>
   </details>;

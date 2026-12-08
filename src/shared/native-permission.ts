@@ -7,6 +7,8 @@ export interface NativePermissionOption {
   key?: 'Enter' | 'BTab';
   /** Claude Code does not take this choice now (e.g. "needs a taller window"). */
   unavailable?: boolean;
+  /** The choice takes a typed answer (agy's "Write-in..."): the card asks for it (action `write`). */
+  writeIn?: boolean;
 }
 export interface NativePermissionScreen {
   /** Undefined for a tool's own permission dialog. Keyed dialogs that hold a tool call too
@@ -34,7 +36,9 @@ export interface NativePermissionScreen {
    * input as Claude Code handed them to the PermissionRequest hook, long text cut for display. */
   call?: { toolName: string; input: Record<string, unknown> };
 }
-export type PermissionAction = { kind: 'choose'; number: number } | { kind: 'cancel' };
+export type PermissionAction = { kind: 'choose'; number: number } | { kind: 'cancel' } | { kind: 'write'; number: number; text: string };
+/** The longest write-in answer Lectern types (one line). */
+export const WRITE_IN_LIMIT = 2000;
 /** The dialog as offered to the window, bound to the frame it was read from. */
 export interface PermissionSnapshot extends NativePermissionScreen {
   token: string;

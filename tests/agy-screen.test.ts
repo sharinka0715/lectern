@@ -77,7 +77,7 @@ test('agy screen: the preview is the reply below the turn it was sent with, and 
   assert.deepEqual(card.options.map(option => option.number), [1, 2, 3, 4]);
   const question = agyPermissionScreen(parseAgyScreen(screen('question')).dialog!);
   assert.equal(question.kind, 'native-dialog');
-  assert.equal(question.options[3].unavailable, true);
+  assert.equal(question.options[3].writeIn, true);
   assert.equal(question.escape, 'cancel');
   const trust = agyPermissionScreen(parseAgyScreen(screen('trust-dialog')).dialog!);
   assert.deepEqual(trust.options.map(option => [option.number, option.label]), [[1, 'Yes, I trust this folder'], [2, 'No, exit']]);
@@ -85,8 +85,15 @@ test('agy screen: the preview is the reply below the turn it was sent with, and 
 
 test('agy commands: messages and /compact, /clear go through; panel commands stay in the terminal', async () => {
   const { assertAgySendable } = await import('../src/agy/commands');
-  for (const text of ['hello', '  /compact', '/clear', 'path /model in the middle']) assert.doesNotThrow(() => assertAgySendable(text));
-  for (const text of ['/model', '/statusline x', '/rewind', '/resume']) assert.throws(() => assertAgySendable(text));
+  const { agyCommandPolicy } = await import('../src/shared/agy-commands');
+  for (const text of ['hello', '  /compact', '/clear', '/new', '/rename Better title', '/goal ship it', '/plan a refactor', '/antigravity-guide',
+    'path /model in the middle']) assert.doesNotThrow(() => assertAgySendable(text), text);
+  for (const text of ['/model', '/statusline x', '/rewind', '/undo', '/resume', '/fork', '/btw why', '/goal', '/goal clear', '/logout', '/exit'])
+    assert.throws(() => assertAgySendable(text), text);
+  assert.deepEqual(['/fork', '/branch', '/undo', '/goal', '/btw q', '/effort'].map(text => agyCommandPolicy(text)),
+    [{ kind: 'route', name: 'fork', target: 'fork' }, { kind: 'route', name: 'branch', target: 'fork' }, { kind: 'route', name: 'undo', target: 'rewind' },
+      { kind: 'route', name: 'goal', target: 'goal' }, { kind: 'route', name: 'btw', target: 'btw' }, { kind: 'route', name: 'effort', target: 'effort' }]);
+  assert.equal(agyCommandPolicy('/goal stop').kind, 'block');
 });
 
 test('agy screen: the rewind list, its window line and matching a row to a prompt', async () => {
@@ -101,5 +108,25 @@ test('agy screen: the rewind list, its window line and matching a row to a promp
   assert.equal(rewindRowIs('a long prompt that agy cut…', 'a long prompt that agy cut short here'), true);
   assert.equal(rewindRowIs('same words', 'other words'), false);
   assert.equal(rewindCommandRow('/compact'), true);
+  assert.equal(rewindCommandRow('/compact keep the tests'), true);
+  // A typed /goal is a prompt in Lectern's list too (transcript.ts translates it as one).
+  assert.equal(rewindCommandRow('/goal GOALX finish'), false);
+  assert.equal(rewindCommandRow('/compactness check'), false);
   assert.equal(parseAgyRewindMenu(screen.replace('> (current)', '  (current)')), undefined);
+});
+
+test('agy screen: the completion list under a typed "/fork" is not a dialog; the box still reads', () => {
+  const parsed = parseAgyScreen(screen('completion'));
+  assert.equal(parsed.dialog, undefined);
+  assert.equal(parsed.composer?.text, '/fork');
+  assert.equal(parsed.completion, true);
+  assert.equal(parseAgyScreen(screen('idle-empty')).completion, undefined);
+});
+
+test('agy screen: the write-in answer field', async () => {
+  const { writeInField } = await import('../src/agy/screen');
+  const field = (typed: string) => ['Question 1/1: Which color?', '  1. Blue', '> 2. Write-in...', '  Your answer:', ...(typed ? [`  ${typed}`] : []), '  enter Submit · esc Back'].join('\n');
+  assert.equal(writeInField(field('')), '');
+  assert.equal(writeInField(field('Purple with dots')), 'Purple with dots');
+  assert.equal(writeInField(screen('question')), undefined);
 });

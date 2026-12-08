@@ -19,6 +19,10 @@ const plans = {
   LAGGY: [{ chunks: [{ text: 'laggy one\n' }, { text: 'laggy two', delay: 4000 }] }],
   HOLD: [{ chunks: [{ text: 'Starting a slow reply…\n' }, { text: 'never shown', delay: 60000 }] }],
   TOOL_RUN: [{ chunks: [{ text: 'Running it.' }], calls: [{ name: 'run_command', args: { CommandLine: 'echo from-tool > tool.txt', toolSummary: 'Write tool.txt', WaitMsBeforeAsync: 10000 } }] }, { text: 'Command done.' }],
+  PICK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Pick a color?', options: ['Blue', 'Green', 'Red'] }] } }] }, { text: 'Picked.' }],
+  SUBAGENT: [{ text: 'Delegating.', calls: [{ name: 'invoke_subagent', args: { TypeName: 'self', Role: 'Greeting Helper', Prompt: 'CHILDJOB say hi' } }] }, { text: 'Main agent done.' }],
+  CHILDJOB: [{ text: 'Hi from the subagent.' }],
+  GOALX: [{ chunks: [{ text: 'working on it\n' }, { text: 'still going', delay: 5000 }] }, { text: 'all done <!-- GOAL_COMPLETE -->' }],
 };
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-ui-')));
 const gateway = await startGateway({ plans });
@@ -55,7 +59,8 @@ try {
     const id = pane();
     console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-20).join('\n'));
     console.error('UI', JSON.stringify(await page.evaluate(() => ({ status: document.querySelector('.session-row.active')?.getAttribute('data-status'),
-      banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner')].map(el => el.textContent?.slice(0, 160)),
+      banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner, [role="alert"]')].map(el => el.textContent?.slice(0, 160)),
+      dialogs: [...document.querySelectorAll('dialog[open]')].map(el => el.textContent?.slice(0, 200)),
       terminal: document.querySelector('.terminal-panel')?.textContent?.slice(-400) })).catch(() => ({}))));
   };
   try {
@@ -125,6 +130,55 @@ try {
     await question.locator('[data-permission-option="2"]').click();
     await waitReply('Got the answer.');
 
+    step('a written-in answer from the question card');
+    await send('PICK write');
+    const pick = page.locator('section.permission-card:not([data-leaving])');
+    await pick.waitFor({ timeout: 30000 });
+    await pick.locator('[data-permission-option="4"]').click();
+    // Digits are text in the field, not choices.
+    await pick.locator('[data-permission-write-in] input').fill('Purple 42');
+    await pick.locator('[data-permission-write-in] button[type="submit"]').click();
+    await waitReply('Picked.');
+    assert.match(tmux('capture-pane', '-p', '-t', pane()), /Purple 42/);
+
+    step('a subagent, opened in the subagent column');
+    await send('SUBAGENT go');
+    await waitReply('[SUBAGENT done]', 40000);
+    if (!await page.locator('.activity-float').isVisible()) await page.locator('.activity-float-pill').click();
+    const agents = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
+    await agents.waitFor({ timeout: 30000 });
+    await agents.locator('.activity-float-toggle').click();
+    const agentCard = page.locator('article.activity-card[data-activity-state="completed"]', { hasText: 'Greeting Helper' }).first();
+    await agentCard.locator('.activity-open-conversation').click();
+    const column = page.locator('[data-task-column]');
+    await column.locator('article.message-user', { hasText: 'CHILDJOB say hi' }).waitFor({ timeout: 30000 })
+      .catch(async error => { console.error('COLUMN', (await column.innerText().catch(() => '(none)')).slice(0, 800)); throw error; });
+    await column.locator('article.message-assistant', { hasText: 'Hi from the subagent.' }).waitFor();
+    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+    await column.waitFor({ state: 'detached' });
+    // Fold the activity card back so it covers nothing later.
+    const fold = page.locator('.activity-float-anchor button[aria-label="收起会话活动"]');
+    if (await fold.count()) await fold.click();
+
+    step('a goal: agy\'s way to end it while it runs, then met');
+    await send('/goal GOALX finish');
+    const goal = page.locator('details.goal-status[data-goal-status="active"]');
+    await goal.waitFor({ timeout: 30000 });
+    await goal.locator('summary').click();
+    await goal.locator('[data-goal-clear-note]').waitFor();
+    assert.equal(await goal.locator('[data-goal-clear]').count(), 0, 'no clear button: agy has no /goal clear');
+    await page.locator('details.goal-status[data-goal-status="met"]').waitFor({ timeout: 40000 });
+    assert.doesNotMatch(await lastReply(), /GOAL_COMPLETE/);
+
+    step('rename the running conversation from the sidebar');
+    await ready();
+    await page.locator('.session-row.active').press('F2');
+    const renaming = page.getByRole('dialog', { name: '重命名会话', exact: true });
+    await renaming.getByRole('textbox', { name: '会话名称' }).fill('agy 改名');
+    await renaming.getByRole('button', { name: '保存', exact: true }).click();
+    await renaming.waitFor({ state: 'hidden', timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('.session-row.active .session-title')?.textContent === 'agy 改名', null, { timeout: 30000 });
+
     step('close the conversation, then resume it');
     await ready();
     await page.locator('button.toolbar-button', { hasText: '关闭对话' }).first().click();
@@ -132,6 +186,12 @@ try {
     const resume = page.getByRole('button', { name: '续接会话', exact: true });
     await resume.waitFor({ timeout: 30000 });
     await resume.click();
+    // The first resume asks for a settings file, in agy's words.
+    const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
+    await firstResume.waitFor({ timeout: 30000 });
+    assert.match(await firstResume.locator('input').getAttribute('placeholder'), /antigravity-cli\/settings\.json/);
+    assert.match(await firstResume.innerText(), /agy/);
+    await firstResume.getByRole('button', { name: '续接', exact: true }).click();
     await ready(60000);
     await send('after resume');
     await waitReply('REPLY to: after resume');
@@ -146,18 +206,46 @@ try {
     await page.locator('form.composer .send-button').click();
     await waitReply('REPLY to: hello again');
     assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: 'SLOW stream' }).count(), 0, 'the turns after the rewind are gone');
+
+    step('/fork: the pane goes on with the fork, the original resumes beside it');
+    await ready();
+    const original = await page.locator('.session-row.active').getAttribute('data-session-id');
+    await send('/fork');
+    await page.waitForFunction(id => { const row = document.querySelector('.session-row.active'); return row && row.getAttribute('data-session-id') !== id; }, original, { timeout: 60000 });
+    const forked = await page.locator('.session-row.active').getAttribute('data-session-id');
+    await page.waitForFunction(id => ['idle', 'working'].includes(document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-status') ?? ''), original, { timeout: 60000 });
+    await send('after the fork');
+    await waitReply('REPLY to: after the fork');
+
+    step('a reply that ends while another conversation shows is unread');
+    await send('SLOW unread');
+    await waitReply('slow one', 15000);
+    await page.locator(`.session-row[data-session-id="${original}"]`).click();
+    await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') === 'true', forked, { timeout: 60000 });
+    await page.locator(`.session-row[data-session-id="${forked}"]`).click();
+    await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') !== 'true', forked, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
-    step('folder trust as a card, then the first message');
+    step('a settings file for a new chat, folder trust as a card, then the first message');
     await page.getByRole('button', { name: '在 agy 新目录 新建对话' }).click();
+    // agy checks the file (it refuses unknown keys); this one starts the chat on the other model.
+    const settingsFile = path.join(root, 'agy-settings.json');
+    await writeFile(settingsFile, JSON.stringify({ model: 'Other Model' }));
+    await page.locator('button[data-setting-kind="file"]').click();
+    const fileMenu = page.locator('.settings-file-menu');
+    await fileMenu.locator('input').fill(settingsFile);
+    await fileMenu.getByRole('button', { name: '应用', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('button[data-setting-kind="file"]')?.textContent?.includes('agy-settings.json'), null, { timeout: 30000 });
     await send('hello trust');
     const trust = page.locator('section.permission-card:not([data-leaving])');
     await trust.waitFor({ timeout: 30000 });
     assert.match(await trust.innerText(), /Do you trust the contents of this project\?/);
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
+    await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'close and resume', 'rewind', 'trust'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'write-in',
+    'subagent', 'goal', 'rename', 'close and resume', 'rewind', 'fork', 'unread', 'settings file', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();

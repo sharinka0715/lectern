@@ -1,14 +1,9 @@
 import { t } from '../shared/i18n';
+import { agyCommandPolicy } from '../shared/agy-commands';
 
-/** agy slash commands Lectern lets through as messages: they run without a panel of their own.
- * /clear starts a new conversation in the same terminal (the backend follows it). The rest open agy's
- * own panels (/model, /resume, /rewind, …) or would change how Lectern reads the terminal
- * (/statusline): those stay in the terminal. Plain text, and text with a "/" anywhere but at the
- * start, is a message. */
-const PASSED = new Set(['compact', 'clear', 'new']);
-
+/** The main process's check of what goes to agy as typed text (the chat box applies the same policy first). */
 export function assertAgySendable(text: string): void {
-  const command = /^\/([a-z][\w-]*)(?:\s|$)/i.exec(text.trimStart())?.[1]?.toLowerCase();
-  if (!command || PASSED.has(command)) return;
-  throw new Error(t('agy.commandInTerminal', { name: `/${command}` }));
+  const policy = agyCommandPolicy(text);
+  if (policy.kind === 'block') throw new Error(policy.message);
+  if (policy.kind === 'route') throw new Error(t('controller.routedCommand', { name: policy.name, target: policy.target }));
 }

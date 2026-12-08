@@ -49,6 +49,29 @@ export const releaseNotes: ReleaseNote[] = [
     ],
   },
   {
+    version: '0.3.5-agy.2',
+    features: [
+      ['agy 对话的子代理列在后台任务栏里，显示运行状态，并能打开子代理自己的对话。',
+        "An agy conversation's subagents are listed in the task column with their state, and each one's own conversation opens there."],
+      ['agy 对话可以改名（运行中或已保存都行），也可以用 /fork 分叉。',
+        'agy conversations can be renamed, running or saved, and forked with /fork.'],
+      ['agy 的 /goal 显示在目标状态里，包括未达成的检查、暂停和达成，并说明怎样结束目标。',
+        "agy's /goal shows in the goal status, with checks not yet met, pauses and the goal met, and how to end it."],
+      ['agy 对话也能使用自定义配置文件，Lectern 会先让 agy 校验这个文件。',
+        'agy conversations can use a custom settings file, which Lectern has agy check first.'],
+      ['agy 对话的回复在你看着别的对话时结束，侧栏会显示未读标记。',
+        'An agy reply that ends while another conversation shows marks it unread in the sidebar.'],
+      ['agy 提问卡片里的 Write-in 选项可以直接在卡片里填写答案。',
+        "A question's Write-in choice in agy takes the answer typed in the card."],
+    ],
+    fixes: [
+      ['agy 对话的输入框不再按 Claude Code 的规则拦下 /clear、/new 这些 agy 自己的命令。',
+        "The box in an agy conversation no longer refuses agy's own commands, such as /clear and /new, by Claude Code's rules."],
+      ['输入不带参数的 /fork 等命令时，agy 弹出的命令列表不再被误认成对话框。',
+        "agy's command list under a typed /fork is no longer taken for a dialog."],
+    ],
+  },
+  {
     version: '0.3.5-agy.1',
     features: [
       ['预览：添加文件夹时可把命令行工具选为 Antigravity CLI，这个文件夹的对话改由 agy 运行。',

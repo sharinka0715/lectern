@@ -555,7 +555,7 @@ exit 1`;
     return diagnostic.operation('backend.history_projects', { targetKind: target?.kind }, () => scanHistoryProjects(target, this.transport));
   }
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
-    if (workspace.agent === 'agy') return this.agyCli.discover(workspace);
+    if (workspace.agent === 'agy') return this.agyCli.discover(workspace, baselines);
     const outcome = (patch: { okAt?: number; failedAt?: number; error?: string }) =>
       this.discoveries.set(workspace.id, { ...this.discoveries.get(workspace.id), ...patch });
     return this.discoverNow(workspace, baselines).then(result => { outcome({ okAt: Date.now() }); return result; }, error => {
@@ -669,6 +669,12 @@ exit 1`;
   }
   private async getSession(workspace: Workspace, sessionId: string): Promise<SessionInfo> {
     assertSessionId(sessionId);
+    if (workspace.agent === 'agy') {
+      // An agy folder's conversations come from agy's own index and panes (settings files, for one).
+      const session = (await this.agyCli.discover(workspace)).sessions.find(item => item.id === sessionId);
+      if (!session) throw new Error('Session does not belong to this workspace');
+      return session;
+    }
     const locating = this.locate(workspace);
     const revision = this.revision(workspace.id);
     await locating;
@@ -713,7 +719,7 @@ exit 1`;
     return { callback, hooks, nonce, settings };
   }
   async inspectConversationSettings(workspace: Workspace, file: string | null, options: { launch?: boolean; sessionId?: string; nonce?: string } = {}): Promise<SettingsFileValidation> {
-    if (workspace.agent === 'agy') return file ? { settingsFile: null, overrides: [], error: t('agy.unsupported') } : { settingsFile: null, overrides: [] };
+    if (workspace.agent === 'agy') return this.agyCli.inspectSettings(workspace, file, !!options.launch);
     try {
       const normalized = normalizeSettingsPath(file);
       if (!normalized && !options.launch) return { settingsFile: null, overrides: [] };
@@ -782,7 +788,7 @@ exit 1`;
     } finally { await invocation.staged?.remove().catch(() => {}); }
   }
   async validateConversationSettings(workspace: Workspace, file: string | null) {
-    if (workspace.agent === 'agy') { if (file) throw new Error(t('agy.unsupported')); return { validation: { settingsFile: null, overrides: [] }, catalog: await this.agyCli.modelCatalog(workspace) }; }
+    if (workspace.agent === 'agy') return this.agyCli.validateSettings(workspace, file);
     const validation = await this.inspectConversationSettings(workspace, file);
     if (validation.error) return { validation };
     try {
@@ -928,12 +934,12 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     return uploadAttachment(this.transport, validateWorkspace(workspace), name, data);
   }
   async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }): Promise<SessionInfo> {
-    if (workspace.agent === 'agy') return this.agyCli.createSession(workspace, launch, choices);
+    if (workspace.agent === 'agy') return this.agyCli.createSession(workspace, launch, choices, file);
     if (launch) assertSessionId(launch.id);
     return this.launch(workspace, launch?.id ?? randomUUID(), false, undefined, choices, file, launch?.nonce);
   }
   async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.agyCli.renameSession(workspace, sessionId, value);
     const title = normalizeSessionTitle(value);
     return this.withInput(workspace, sessionId, async () => {
       const discovery = await this.discover(workspace);
@@ -979,7 +985,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   }
   /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
   async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
-    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass);
+    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null);
     assertSessionId(sessionId);
     return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
   }
@@ -989,7 +995,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
       return {paneId:record.source.id, panePid:record.source.pid};
   }
   async forkSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.agyCli.forkSession(workspace, sessionId, paneId, panePid);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1298,7 +1304,7 @@ remaining=$(list_target)
   }
   /** The subagent transcripts of a session, newest first, with their meta files. */
   async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
-    if (workspace.agent === 'agy') return [];
+    if (workspace.agent === 'agy') return this.agyCli.listSubagents(workspace, sessionId);
     const dirs = await this.subagentDirs(workspace, sessionId);
     const { stdout } = await this.transport.run(workspace, subagentListScript(dirs, sessionId), { tag: 'session.subagents', maxBytes: 4 * 1024 * 1024 });
     return decodeSubagentList(stdout);
@@ -1306,7 +1312,7 @@ remaining=$(list_target)
   /** A subagent's own transcript, read like the open conversation's: the newest
    * page first (reset), then appended bytes from `cursor`. */
   async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.agyCli.readSubagent(workspace, sessionId, agentId, cursor);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     const response = await this.transport.run(workspace, liveTranscriptScript(files, cursor, true), { tag: 'session.subagent', maxBytes: 2 * 1024 * 1024 });
     const window = decodeFileWindow(response.stdout);
@@ -1330,7 +1336,7 @@ remaining=$(list_target)
     return decodeTaskOutput(stdout);
   }
   async readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.agyCli.readSubagentOlder(workspace, sessionId, agentId, cursor, sizeMiB);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     return new TranscriptPages(this.transport, workspace, sessionId, files, '', agentId).older(cursor, sizeMiB);
   }
@@ -1368,7 +1374,7 @@ remaining=$(list_target)
     return (await new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).turnIndex(cursor, tip)).entries;
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false): Promise<ReadResult> {
-    if (workspace.agent === 'agy') return this.agyCli.readSession(workspace, sessionId);
+    if (workspace.agent === 'agy') return this.agyCli.readSession(workspace, sessionId, true, listSubagents);
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {
     const key = this.key(workspace, sessionId), generation = this.readGenerations.get(key) ?? 0;
     this.readGenerations.set(key, generation);
