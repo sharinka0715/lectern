@@ -16,14 +16,14 @@ function pair(n: number) {
 }
 const first: HistoryCursor = { before: 1234, size: 9876, inode: '71' };
 
-async function fixture(pages: Map<number, { jsonl: Buffer; olderCursor?: HistoryCursor }>, index: TurnIndexEntry[]) {
+async function fixture(pages: Map<number, { jsonl: Buffer; olderCursor?: HistoryCursor }>, index: TurnIndexEntry[], firstPage = pair(3)) {
   const directory = await mkdtemp(path.join(tmpdir(), 'lectern-turn-index-'));
   const store = new WorkspaceStore(directory);
   await store.save({ id: 'project', name: 'Turns', kind: 'local', cwd: '/tmp' });
   const scans: { before: number; tip: string }[] = [], reads: { before: number; sizeMiB?: number }[] = [];
   const backend = {
     readSession: async (): Promise<ReadResult> => ({ session: { id: 'session', title: 'Turns', mapping: 'manual' }, screen: '', active: false,
-      reset: true, jsonl: pair(3), hasMore: false, olderCursor: first }),
+      reset: true, jsonl: firstPage, hasMore: false, olderCursor: first }),
     readOlderHistory: async (_w: unknown, _s: string, cursor: HistoryCursor, sizeMiB?: number) => { reads.push({ before: cursor.before, sizeMiB }); return pages.get(cursor.before)!; },
     turnIndex: async (_w: unknown, _s: string, cursor: HistoryCursor, tip: string) => { scans.push({ before: cursor.before, tip }); return index; },
     resetRead() {}, async dispose() {},
@@ -69,4 +69,17 @@ test('loading through a far turn reads up to its start in one page; a turn never
     await ghost.controller.loadThroughTurn('project', 'session', 'gone');
     assert.deepEqual(ghost.reads.map(read => read.before), [first.before], 'read past its offset once, then stopped');
   } finally { await ghost.cleanup(); }
+});
+
+test('the rail goes back to the last compaction only: none is scanned once it is loaded', async () => {
+  // The first page starts at a compaction after the second turn: the summary, then the third turn.
+  const compaction = [JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', parentUuid: null, logicalParentUuid: 'a2', sessionId: 'session' }),
+    JSON.stringify({ type: 'user', uuid: 's', parentUuid: 'b', sessionId: 'session', isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'Summary' } })];
+  const third = pair(3).toString().replace('"parentUuid":"a2"', '"parentUuid":"s"');
+  const { controller, scans, cleanup } = await fixture(pages(), index, Buffer.from(compaction.join('\n') + '\n' + third));
+  try {
+    await controller.watchSession('project', 'session');
+    assert.deepEqual(await controller.turnIndex('project', 'session'), []);
+    assert.deepEqual(scans, [], 'no scan on the target');
+  } finally { await cleanup(); }
 });

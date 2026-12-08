@@ -1,7 +1,8 @@
 import { Component, createRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Laptop, Server } from "lucide-react";
 import type { ChatMessage, MessageAttachment, SessionSnapshot, TurnIndexEntry, Workspace } from "../shared/types";
-import { TurnRail, type RailTurn } from "./TurnRail";
+import { TurnRail } from "./TurnRail";
+import type { RailTurn } from "./turn-rail";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import type { LineRange } from "./artifact-paths";
 import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
@@ -486,6 +487,9 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.onScroll();
   }
 
+  // Stable for the memoized messages: the props are new functions on every render of the window.
+  private rewind = (uuid: string) => this.props.onRewind?.(uuid);
+  private quote = (text: string) => this.props.onQuote?.(text);
   private openPath = (path: string, lines?: LineRange) => this.props.openArtifact({ path, lines });
   private openAttachment = (attachment: MessageAttachment) =>
     this.props.openArtifact(attachment.path ? { path: attachment.path } : { attachment });
@@ -530,7 +534,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
             </div>}
             <ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
               {messages?.map(message => <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
-                onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onRewind={this.props.onRewind} onQuote={this.props.onQuote} />)}
+                onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onRewind={this.props.onRewind && this.rewind} onQuote={this.props.onQuote && this.quote} />)}
             </ArtifactReferenceScope>
             <ConversationTaskList tasks={this.props.tasks} />
             <div className="conversation-end" />

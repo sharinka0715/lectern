@@ -39,6 +39,8 @@ interface Turn {
   backgroundAgents?: number;
   backgroundWorkflows?: number;
   interrupted: boolean;
+  /** A compaction boundary was read after this turn (its last message is ChatMessage.beforeCompact). */
+  beforeCompact?: boolean;
   /** Claude Code recorded that the user interrupted this turn (Esc, or a refused tool). */
   stopped?: boolean;
   /** Lectern's stop button ended it and Claude Code kept the prompt: marked before the record comes. */
@@ -727,7 +729,11 @@ export class MessageDisplay {
       // Stopped before any answer and kept (a message was queued behind it, say): Claude Code shows
       // "Interrupted" under the prompt, and so does an empty reply marked interrupted.
       const stopped = !!turn.user && (!!turn.stopped || !!turn.userStopped);
-      if (!text && !tools.length && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped) && !stopped) continue;
+      if (!text && !tools.length && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped) && !stopped) {
+        // Nothing of this turn shows: the compaction after it comes after the message before it.
+        if (turn.beforeCompact && messages.length) messages[messages.length - 1] = { ...messages[messages.length - 1], beforeCompact: true };
+        continue;
+      }
       const provisional = !turn.finished && !turn.stopped && (text !== canonical || (!turn.userStopped && !canonical && !tools.length && !turn.peerMessages?.length && !turn.taskNotifications?.length));
       const cwds = this.textCwds(turn);
       messages.push({
@@ -744,6 +750,7 @@ export class MessageDisplay {
         status: this.status !== 'error' && !turn.finished && !turn.interrupted && !turn.stopped && isLast && (provisional || this.status === 'working' || this.status === 'waiting') ? 'streaming' : 'complete',
         timestamp: turn.timestamp,
         ...timingOf(turn),
+        ...(turn.beforeCompact && { beforeCompact: true }),
       });
       if (!isLast) this.settledMessages.set(turn, messages.slice(start));
     }
@@ -846,7 +853,13 @@ export class MessageDisplay {
       if (row.kind === 'command' && !set.command && /^\/goal\s+\S/u.test(row.text ?? '')) set.command = row.key;
       else if (!set.command || set.command !== this.command?.key || row.kind !== 'companion' && row.kind !== 'assistant') this.flushGoalSet();
     }
-    if (row.kind === 'compact') this.compacted = true;
+    if (row.kind === 'compact') {
+      this.compacted = true;
+      // The turn before the boundary: an automatic compaction can cut into a reply, whose prompt stays before it.
+      let before: Turn | undefined;
+      for (let i = this.turns.length - 1; i >= 0 && !before; i--) if (!this.turns[i].optimistic) before = this.turns[i];
+      if (before && !before.beforeCompact) { before.beforeCompact = true; this.settledMessages.delete(before); }
+    }
     else if (row.kind === 'user' || row.kind === 'assistant') this.compacted = false;
     const refs = row.attachments?.map(attachment => {
       this.attachments.set(attachment.ref.id, attachment);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from './i18n';
 import { ReplyCwd, useArtifactResolutions, useArtifactScope } from "./ArtifactReferenceScope";
 import { showContextMenu } from "./ContextMenu";
@@ -198,7 +198,9 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   return <><MessageAttachmentCards cards={layout.row} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />{content}</>;
 }
 
-export function MessageDisplay({ message, replyDetail, showThinkingAsText, onOpenPath, onOpenAttachment, onRewind, onQuote }: ReplyProps & {
+/** Memoized: a long conversation renders again on every key typed and every snapshot; a message renders only
+ * when its object changes (unchanged messages keep theirs, stable-messages.ts) or its options do. */
+export const MessageDisplay = memo(function MessageDisplay({ message, replyDetail, showThinkingAsText, onOpenPath, onOpenAttachment, onRewind, onQuote }: ReplyProps & {
   replyDetail: ReplyDetail;
   showThinkingAsText: boolean;
   onRewind?: (uuid: string) => void;
@@ -283,4 +285,4 @@ export function MessageDisplay({ message, replyDetail, showThinkingAsText, onOpe
       )}
     </article>
   );
-}
+});

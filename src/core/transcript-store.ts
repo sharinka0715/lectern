@@ -384,10 +384,12 @@ export class TranscriptStore {
   }
 
   /** The record the selected branch reaches back to but which has not been read (it is in older history),
-   * from its oldest row along the raw parents; undefined once the branch is read to its root. Older turns
-   * are listed from there (backend/turn-index.ts). */
+   * from its oldest row along the raw parents; undefined once the branch is read to its root or to a compaction.
+   * Older turns are listed from there (backend/turn-index.ts). */
   unreadAncestor(): string | undefined {
     const active = this.activeRows();
+    // The rail goes back to the last compaction only: none to list once one is loaded.
+    if (active.some(row => row.kind === 'compact')) return;
     let row: TranscriptRow | undefined = [...this.archivedBefore(active), ...active][0];
     const seen = new Set<string>();
     while (row && !seen.has(row.key)) {

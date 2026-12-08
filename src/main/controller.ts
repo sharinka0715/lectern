@@ -571,18 +571,19 @@ export class Controller extends EventEmitter {
     try { return await older.reading; }
     finally { older.reading = undefined; }
   }
-  /** The turns of the selected branch before the loaded messages, oldest first (backend/turn-index.ts): one
-   * scan on the target, kept while later pages only load some of those turns. */
+  /** The turns of the selected branch before the loaded messages and since the last compaction, oldest first
+   * (backend/turn-index.ts): one scan on the target, kept while later pages only load some of those turns. */
   async turnIndex(workspaceId: string, sessionId: string): Promise<TurnIndexEntry[]> {
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) throw new Error(t('controller.loadInOwnConversation'));
     const cursor = watch.older?.cursor;
     if (!cursor) return [];
+    // None once the last compaction is loaded (the rail stops there), even after a scan from before it.
+    const tip = watch.display.unreadAncestor();
+    if (!tip) return [];
     const cached = watch.turnIndex;
     if (cached && cached.layout === cursor.layout && cached.inode === cursor.inode && cursor.before <= cached.before) return cached.entries;
     if (watch.turnIndexReading) return watch.turnIndexReading;
-    const tip = watch.display.unreadAncestor();
-    if (!tip) return [];
     const reading = diagnostic.operation('controller.turn_index', { watchId: watch.id, before: cursor.before }, async () => {
       const entries = await this.backend.turnIndex(watch.workspace, watch.sessionId, cursor, tip);
       if (this.watch === watch) watch.turnIndex = { layout: cursor.layout, inode: cursor.inode, before: cursor.before, entries };

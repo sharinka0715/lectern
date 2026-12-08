@@ -1,60 +1,40 @@
 // The turns of the conversation as dots down its left side: one per prompt, the older ones not loaded yet
 // included (from the target's turn index, backend/turn-index.ts). Hovering shows the opening of the prompt
 // and of its reply, its time and place; clicking goes there, reading older history first when needed.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import { t } from "../shared/i18n";
-import { turnOpening } from "../shared/turn-opening";
 import type { ChatMessage, TurnIndexEntry } from "../shared/types";
+import { PAD, railLayout, railTurns, sameTurns, type RailTurn } from "./turn-rail";
 import { zonedPastTime } from "./quota-time";
 import { useTurnClock } from "./TurnTiming";
 import "./turn-rail.css";
 
-/** A turn on the rail: `messageId` once loaded (its prompt's message), else only the index entry's `uuid`. */
-export interface RailTurn { key: string; uuid?: string; messageId?: string; prompt: string; reply?: string; timestamp?: string }
-
-/** The older turns from the index, then the loaded ones; a loaded turn replaces its index entry. */
-export function railTurns(messages: readonly ChatMessage[], older: readonly TurnIndexEntry[]): RailTurn[] {
-  const loaded: RailTurn[] = [], shown = new Set<string>();
-  for (let i = 0; i < messages.length; i++) {
-    const message = messages[i];
-    if (message.role !== "user") continue;
-    if (message.recordUuid) shown.add(message.recordUuid);
-    let reply: string | undefined;
-    for (let j = i + 1; j < messages.length && messages[j].role !== "user" && reply === undefined; j++)
-      if (messages[j].role === "assistant" && messages[j].text.trim()) reply = turnOpening(messages[j].text);
-    loaded.push({ key: message.id, uuid: message.recordUuid, messageId: message.id, prompt: turnOpening(message.text), reply, timestamp: message.timestamp });
-  }
-  const earlier = older.filter(entry => !shown.has(entry.uuid))
-    .map(entry => ({ key: "index:" + entry.uuid, uuid: entry.uuid, prompt: entry.prompt, reply: entry.reply, timestamp: entry.timestamp }));
-  return [...earlier, ...loaded];
-}
-
-/** Dots this far apart (px) while they fit in 70% of the height; closer than DOT_GAP they turn into ticks. */
-const SPACING = 20, DOT_GAP = 10, FILL = 0.7, PAD = 8;
-/** Where each turn sits on a rail `space` px tall. */
-export function railLayout(count: number, space: number) {
-  const height = count > 1 ? Math.max(0, Math.min(space * FILL, (count - 1) * SPACING)) : 0;
-  const step = count > 1 ? height / (count - 1) : 0;
-  return { height, step, ticks: count > 1 && step < DOT_GAP };
-}
-
 /** Where the reader is: the last loaded turn whose prompt has reached the top of the view (a turn the rail
- * goes to lands just below it), or the latest one at the very bottom. */
+ * goes to lands just below it), or the latest one at the very bottom. The prompts are in order down the
+ * conversation: a binary search finds it in a few lookups on each scrolled frame. */
 function readingAt(viewport: HTMLElement, turns: readonly RailTurn[]): number | undefined {
-  if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 4) {
-    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].messageId) return i;
-  }
+  const loaded: number[] = [];
+  for (let i = 0; i < turns.length; i++) if (turns[i].messageId) loaded.push(i);
+  if (!loaded.length) return undefined;
+  if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 4) return loaded[loaded.length - 1];
   const line = viewport.getBoundingClientRect().top + 64;
-  let found: number | undefined;
-  for (let i = 0; i < turns.length; i++) {
-    const id = turns[i].messageId;
-    if (!id) continue;
-    const element = viewport.querySelector(`.message[data-message-id="${CSS.escape(id)}"]`);
-    if (!element) continue;
-    if (element.getBoundingClientRect().top > line) return found ?? i;
-    found = i;
+  const topOf = (index: number) => viewport.querySelector(`.message[data-message-id="${CSS.escape(turns[index].messageId!)}"]`)?.getBoundingClientRect().top;
+  let low = 0, high = loaded.length - 1, found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1, top = topOf(loaded[middle]);
+    if (top === undefined) break;
+    if (top <= line) { found = middle; low = middle + 1; } else high = middle - 1;
   }
-  return found;
+  if (low > high) return loaded[Math.max(0, found)];
+  // A prompt not drawn (none yet: the conversation renders after the rail's data): look at each in turn.
+  found = -1;
+  for (let k = 0; k < loaded.length; k++) {
+    const top = topOf(loaded[k]);
+    if (top === undefined) continue;
+    if (top > line) return loaded[found < 0 ? k : found];
+    found = k;
+  }
+  return found < 0 ? undefined : loaded[found];
 }
 
 interface Props {
@@ -67,23 +47,32 @@ interface Props {
   onJump(turn: RailTurn): void;
 }
 
-export function TurnRail({ messages, older, viewport, loading, failed, onJump }: Props) {
-  const turns = useMemo(() => railTurns(messages, older), [messages, older]);
-  const wrap = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null);
+/** Memoized: the conversation renders again on every key typed in the input box, the rail need not. */
+export const TurnRail = memo(function TurnRail({ messages, older, viewport, loading, failed, onJump }: Props) {
+  const previous = useRef<RailTurn[]>([]);
+  const turns = useMemo(() => {
+    const next = railTurns(messages, older);
+    return sameTurns(previous.current, next) ? previous.current : next;
+  }, [messages, older]);
+  previous.current = turns;
+  const track = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null);
+  // A callback ref: the rail appears only once there are two turns, often after the first render (a first
+  // page with one long turn, the older ones from the index later); measured from an effect run only on
+  // mount, it stayed 0 px tall with every dot at its top.
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [space, setSpace] = useState(0), [reading, setCurrent] = useState<number>(), [pointed, setHovered] = useState<number>();
   // Both are indices into `turns`, which can shrink before the effects catch up (a rewind cuts turns off).
   const current = reading !== undefined && reading < turns.length ? reading : undefined;
   const hovered = pointed !== undefined && pointed < turns.length ? pointed : undefined;
   const clock = useTurnClock();
   useLayoutEffect(() => {
-    const element = wrap.current;
-    if (!element) return;
-    const measure = () => setSpace(element.clientHeight);
+    if (!wrap) return;
+    const measure = () => setSpace(wrap.clientHeight);
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(wrap);
     return () => observer.disconnect();
-  }, []);
+  }, [wrap]);
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
@@ -102,6 +91,10 @@ export function TurnRail({ messages, older, viewport, loading, failed, onJump }:
     const h = element.offsetHeight;
     element.style.top = `${Math.max(PAD, Math.min(space - h - PAD, top + hovered * step - h / 2))}px`;
   });
+  // The dots change with the turns and the reader's place, not with the pointer (its mark is drawn over them).
+  const dots = useMemo(() => turns.map((item, index) => <span key={item.key} aria-hidden="true" style={{ top: PAD + index * step }}
+    className={["turn-dot", index === current && "current", !item.messageId && "unloaded", loading === item.key && "loading"].filter(Boolean).join(" ")} />),
+  [turns, step, current, loading]);
   if (turns.length < 2) return null;
   const pick = (clientY: number) => {
     const box = track.current?.getBoundingClientRect();
@@ -123,7 +116,7 @@ export function TurnRail({ messages, older, viewport, loading, failed, onJump }:
     : loading === turn.key ? t("composer.turnLoading") : turn.messageId ? undefined : t("composer.turnNotLoaded"));
   const label = (index: number) => t("composer.turnLabel", { index: index + 1, total: turns.length, prompt: turns[index].prompt || t("composer.turnNoText") });
   return (
-    <div className="turn-rail" ref={wrap} data-turns={turns.length}>
+    <div className="turn-rail" ref={setWrap} data-turns={turns.length}>
       <div ref={track} className={`turn-rail-track${ticks ? " ticks" : ""}`} style={{ top: top - PAD, height: height + 2 * PAD }}
         role="slider" tabIndex={0} aria-label={t("composer.turnRail")} aria-orientation="vertical"
         aria-valuemin={1} aria-valuemax={turns.length} aria-valuenow={(hovered ?? current ?? turns.length - 1) + 1}
@@ -137,9 +130,8 @@ export function TurnRail({ messages, older, viewport, loading, failed, onJump }:
           else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); jump(from); }
           else if (event.key === "Escape" && hovered !== undefined) { event.stopPropagation(); setHovered(undefined); }
         }}>
-        {turns.map((item, index) => <span key={item.key} aria-hidden="true" style={{ top: PAD + index * step }}
-          className={["turn-dot", index === current && "current", index === hovered && "hovered", !item.messageId && "unloaded",
-            loading === item.key && "loading"].filter(Boolean).join(" ")} />)}
+        {dots}
+        {hovered !== undefined && <span className="turn-hover" aria-hidden="true" style={{ top: PAD + hovered * step }} />}
       </div>
       {turn && <div ref={card} className="turn-card" role="tooltip">
         <div className="turn-card-prompt">{turn.prompt || t("composer.turnNoText")}</div>
@@ -152,4 +144,4 @@ export function TurnRail({ messages, older, viewport, loading, failed, onJump }:
       </div>}
     </div>
   );
-}
+});

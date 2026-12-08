@@ -38,6 +38,7 @@ import type {
   HistoryProject,
   HistoryTarget,
   SessionInfo,
+  ChatMessage,
   SessionSnapshot,
 
   Workspace,
@@ -116,6 +117,7 @@ import {
 import { t } from '../shared/i18n';
 import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
+import { reuseMessages, sameValue } from './stable-messages';
 
 // Message keys, translated when shown.
 const statusLabels = {
@@ -250,8 +252,16 @@ function ChatPane({ view, resumes, setResume }: {
   // Foreground shells appear in the transcript, as in Claude Code; background ones here.
   const items = useMemo(() => panelActivities(sessionActivity), [sessionActivity]);
   const shellScreen = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.viewport ?? snapshot.screen : '';
-  const liveShells = useMemo(() => new Map([...foregroundShells(sessionActivity)].map(([id, shell]) =>
-    [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined }])), [sessionActivity, shellScreen, snapshot?.status]);
+  // The previous map while the shells are the same: a new one changes the context under every message of the
+  // conversation (React then looks through all of them), and the activity is new with every snapshot.
+  const shownShells = useRef(new Map<string, unknown>());
+  const liveShells = useMemo(() => {
+    const next = new Map([...foregroundShells(sessionActivity)].map(([id, shell]) =>
+      [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined }]));
+    const previous = shownShells.current as typeof next;
+    if (previous.size === next.size && [...next].every(([id, shell]) => sameValue(previous.get(id), shell))) return previous;
+    return shownShells.current = next;
+  }, [sessionActivity, shellScreen, snapshot?.status]);
   const activeCount = items.filter(item => item.status === "running").length;
   // The floating activity card opens by itself where it fits; the user's choice wins for this chat.
   const activityAsked = activityChoice?.scope === activityScope ? activityChoice.open : undefined;
@@ -496,7 +506,11 @@ function ChatPane({ view, resumes, setResume }: {
   // A new chat has no transcript yet: its message bubble shows on its own.
   const displayedMessages = useMemo(() => withOutgoing(snapshot?.messages ?? (outgoing?.scope === outgoingScope ? [] : undefined), outgoingScope, outgoing),
     [snapshot?.messages, outgoingScope, outgoing]);
-  const shownMessages = useMemo(() => stopShown(displayedMessages, stopIntent, outgoingScope), [displayedMessages, stopIntent, outgoingScope]);
+  // The messages that did not change keep their objects across snapshots (stable-messages.ts): only those that
+  // did render again.
+  const keptMessages = useRef<ChatMessage[] | undefined>(undefined);
+  const shownMessages = useMemo(() => keptMessages.current = reuseMessages(keptMessages.current, stopShown(displayedMessages, stopIntent, outgoingScope)),
+    [displayedMessages, stopIntent, outgoingScope]);
   useEffect(() => {
     if (outgoing && outgoing.scope === outgoingScope && outgoingDelivered(snapshot?.messages, outgoing)) setOutgoing(undefined);
   }, [snapshot?.messages, outgoingScope, outgoing]);

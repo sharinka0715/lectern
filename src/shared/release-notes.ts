@@ -36,6 +36,20 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.5',
+    features: [],
+    changes: [
+      ['对话左侧的轮次导航只列出最近一次压缩之后的轮次（没有压缩过则从对话开头起）；往上翻到更早的内容时，导航不再包含它们。',
+        'The turn rail beside the conversation lists only the turns since the last compaction (from the start when there was none); earlier content scrolled up to is not on it.'],
+    ],
+    fixes: [
+      ['打开第一页只有一轮的长对话时，轮次导航挤在对话区顶部、圆点叠在一起；现在会正常排开。',
+        'Opening a long conversation whose first page held one turn put the turn rail at the top with all its dots in one place; they now spread down the side.'],
+      ['长对话里打字和回复进行中更流畅：没有变化的消息不再随每次按键和每次会话更新重新渲染。',
+        'Typing and running replies are smoother in long conversations: messages that did not change no longer render again on every key and every update.'],
+    ],
+  },
+  {
     version: '0.3.4',
     features: [
       ['对话左侧新增轮次导航：每轮一个圆点，悬停显示提问和回复的开头、时间与位置，点击跳到那一轮，未加载的更早轮次也能直接跳过去。', 'A turn rail down the left of the conversation: a dot per turn shows the opening of its prompt and reply, its time and place, and takes you there, older unloaded turns included.'],

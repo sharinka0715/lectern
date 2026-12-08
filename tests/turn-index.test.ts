@@ -51,7 +51,7 @@ function conversation() {
   const peer = add(user(id(), n1, 'From another session', { origin: { kind: 'peer', name: 'other' } }));
   const u4 = add(user(id(), peer, 'After the compaction'));
   const tip = add(reply(id(), u4, { type: 'text', text: 'Last answer' }));
-  return { records: r, tip, earlier, ids: { u1, c1, u2, kept, q1, u4 } };
+  return { records: r, tip, earlier, ids: { u1, c1, u2, kept, a3, boundary, summary, q1, u4 } };
 }
 
 async function scanned(records: Record<string, unknown>[], tip: string, before?: (bytes: number) => number) {
@@ -73,10 +73,15 @@ async function scanned(records: Record<string, unknown>[], tip: string, before?:
 
 test('the index walks the selected branch back from the tip: prompts, commands and queued prompts, their replies and times', { skip: process.platform === 'win32' }, async () => {
   const { records, tip, earlier, ids } = conversation();
-  const { text, entries, missing } = await scanned(records, tip);
-  assert.deepEqual(entries.map(entry => entry.uuid), [ids.u1, ids.c1, ids.u2, ids.kept, ids.q1, ids.u4], 'not the abandoned branch, meta, results, summaries, notices or peers');
+  // From the last reply before the compaction: everything up to the start of the file.
+  const { text, entries, missing } = await scanned(records, ids.a3);
+  assert.deepEqual(entries.map(entry => entry.uuid), [ids.u1, ids.c1, ids.u2, ids.kept], 'not the abandoned branch, meta or results');
   assert.equal(missing, earlier, 'the walk left the file for an earlier segment');
-  const byUuid = new Map(entries.map(entry => [entry.uuid, entry]));
+  // From the tip: back to the compaction only (the rail goes no further), not to the turns before it.
+  const after = await scanned(records, tip);
+  assert.deepEqual(after.entries.map(entry => entry.uuid), [ids.q1, ids.u4], 'not the summary, notices or peers, nor the turns before the compaction');
+  assert.equal(after.missing, undefined, 'the compaction ends the walk, not the file');
+  const byUuid = new Map([...entries, ...after.entries].map(entry => [entry.uuid, entry]));
   assert.equal(byUuid.get(ids.u1)?.prompt, 'First "prompt" with a second line');
   assert.equal(byUuid.get(ids.u1)?.reply, 'Answer one');
   assert.equal(byUuid.get(ids.u2)?.prompt, '第二个问题：看看这张图', 'the text after an image, from a record longer than its head');
@@ -86,7 +91,7 @@ test('the index walks the selected branch back from the tip: prompts, commands a
   assert.equal(byUuid.get(ids.q1)?.prompt, 'A queued question');
   assert.equal(byUuid.get(ids.u4)?.reply, 'Last answer');
   assert.equal(byUuid.get(ids.c1)?.reply, undefined, 'a command echo has no reply text');
-  for (const entry of entries) {
+  for (const entry of byUuid.values()) {
     assert.equal(Buffer.from(text).subarray(entry.offset).toString().startsWith(JSON.stringify(records.find(r => r.uuid === entry.uuid))), true, 'offset of its record');
     assert.match(entry.timestamp ?? '', /^2026-12-08T/);
   }
@@ -115,8 +120,14 @@ test('the branch reaches back to its first unread record', () => {
   const { records, ids } = conversation();
   const store = new TranscriptStore(SESSION);
   const from = records.findIndex(r => r.uuid === ids.kept);
-  store.append(records.slice(from) as never);
+  store.append(records.slice(from, records.findIndex(r => r.uuid === ids.boundary)) as never);
   assert.equal(store.unreadAncestor(), records.find(r => r.uuid === ids.kept)!.parentUuid, 'the meta record before the kept prompt');
+  const summary = new TranscriptStore(SESSION);
+  summary.append(records.slice(records.findIndex(r => r.uuid === ids.summary)) as never);
+  assert.equal(summary.unreadAncestor(), ids.boundary, 'the compaction itself is not read yet');
+  const compacted = new TranscriptStore(SESSION);
+  compacted.append(records.slice(records.findIndex(r => r.uuid === ids.boundary)) as never);
+  assert.equal(compacted.unreadAncestor(), undefined, 'nothing to list once the last compaction is read: the rail stops there');
 });
 
 /** A file as the history index records it: its stamp is what the target's stat prints (transcript-pages.ts). */

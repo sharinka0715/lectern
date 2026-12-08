@@ -48,6 +48,40 @@ async function seedArchive(workspace, turns = TURNS) {
   return { sessionId, file, turnIds };
 }
 
+/** `turns` short turns; a compaction (boundary, summary) after turn `compactAfter`; `longTail`: the last turns
+ * each carry a long tool output, so the first page holds the last turn only (the rail appears once the older
+ * turns come from the index, after its first render). */
+async function seedShaped(workspace, { turns, compactAfter, longTail = 0 }) {
+  const project = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "projects", workspace.cwd.replace(/[^a-z0-9-]/gi, "-"));
+  const sessionId = randomUUID(), lines = [];
+  let parentUuid = null;
+  const push = record => { lines.push(JSON.stringify({ sessionId, cwd: workspace.cwd, timestamp: new Date(START + lines.length * 60_000).toISOString(), ...record })); return record.uuid; };
+  const add = (type, content, stop = "end_turn") => parentUuid = push({ type, uuid: randomUUID(), parentUuid,
+    message: { role: type, content, ...(type === "assistant" && { id: randomUUID(), stop_reason: stop }) } });
+  for (let i = 0; i < turns; i++) {
+    add("user", `问题 ${i}：请看一下这一轮的内容。`);
+    if (i >= turns - longTail) {
+      const tool = randomUUID();
+      add("assistant", [{ type: "tool_use", id: tool, name: "Bash", input: { command: "cat big.log" } }], "tool_use");
+      add("user", [{ type: "tool_result", tool_use_id: tool, content: "日志行\n".repeat(60_000) }]);
+    }
+    add("assistant", [{ type: "text", text: `回复 ${i}：这是一段普通的回复文字。` }]);
+    if (i === compactAfter) {
+      const boundary = push({ type: "system", subtype: "compact_boundary", uuid: randomUUID(), parentUuid: null, logicalParentUuid: parentUuid, compactMetadata: { trigger: "manual" } });
+      parentUuid = push({ type: "user", uuid: randomUUID(), parentUuid: boundary, isCompactSummary: true, isVisibleInTranscriptOnly: true,
+        message: { role: "user", content: "之前对话的摘要" } });
+    }
+  }
+  await writeFile(path.join(project, sessionId + ".jsonl"), lines.join("\n") + "\n", { flag: "wx" });
+  return sessionId;
+}
+/** Open a seeded conversation from the sidebar. */
+async function open(workspace, sessionId) {
+  const row = page.locator(`.session-row[data-session-id="${sessionId}"]`);
+  await refreshFolderUntil(page, workspace.id, row);
+  await row.click();
+}
+
 const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120)))));
 const rail = () => page.locator('.desk-pane[data-view="primary"] .turn-rail');
 const dot = index => rail().locator(".turn-dot").nth(index);
@@ -174,6 +208,43 @@ try {
     cutUuid: short.turnIds[7].prompt, sessionId: shortId, timestamp: new Date().toISOString() }) + "\n");
   await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "7");
   await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[6]?.classList.contains("current"));
+
+  // A first page with only the last (long) turn: the rail shows up later, once the index came, and is still
+  // measured: its dots spread down its height (it stayed 0 px tall, every dot at its top).
+  await open(workspace, await seedShaped(workspace, { turns: 40, longTail: 3 }));
+  await page.locator(".conversation-scroll").getByText("问题 39：").waitFor();
+  report.longTailLoaded = await page.locator('.desk-pane[data-view="primary"] article.message-user').count();
+  assert.equal(report.longTailLoaded, 1, "the first page holds the last turn only");
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "40");
+  await settle();
+  report.longTailRail = await rail().evaluate(element => {
+    const dots = [...element.querySelectorAll(".turn-dot")].map(dot => dot.getBoundingClientRect());
+    return { track: Math.round(element.querySelector(".turn-rail-track").getBoundingClientRect().height), spread: Math.round(dots.at(-1).top - dots[0].top) };
+  });
+  assert.ok(report.longTailRail.track > 200 && report.longTailRail.spread > 200, `measured once it appears: ${JSON.stringify(report.longTailRail)}`);
+  assert.match((await hover(0)).prompt, /^问题 0：/);
+  await page.screenshot({ path: path.join(output, "late-rail.png") });
+
+  // A compaction after turn 20: the rail goes back to it only, from the index and then from the loaded
+  // messages; scrolling further up still shows the turns before it, the rail does not list them.
+  await page.mouse.move(10, 10);
+  await open(workspace, await seedShaped(workspace, { turns: 60, compactAfter: 19 }));
+  await page.locator(".conversation-scroll").getByText("问题 59：").waitFor();
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "40");
+  assert.ok(await rail().locator(".turn-dot.unloaded").count() > 0, "the older ones since the compaction from the index");
+  report.compactedFirst = await hover(0);
+  assert.match(report.compactedFirst.prompt, /^问题 20：/);
+  assert.match(report.compactedFirst.foot, /^1 \/ 40/);
+  await page.mouse.move(10, 10);
+  for (let i = 0; i < 20 && await page.locator(".history-page-control").count(); i++) {
+    await page.locator(".history-page-control button").click();
+    await page.waitForFunction(() => document.querySelector(".history-page-control")?.getAttribute("aria-busy") !== "true");
+  }
+  await page.locator(".conversation-scroll").getByText("问题 0：").waitFor();
+  assert.equal(await page.locator(".history-page-control").count(), 0, "the whole history is loaded");
+  assert.equal(await rail().getAttribute("data-turns"), "40", "still back to the compaction only");
+  assert.equal(await rail().locator(".turn-dot.unloaded").count(), 0);
+  assert.match((await hover(0)).prompt, /^问题 20：/);
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, report, output }));

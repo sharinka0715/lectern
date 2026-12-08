@@ -249,6 +249,9 @@ export interface ChatMessage {
   rewindUuid?: string;
   /** A persisted prompt: the uuid of its record (TurnIndexEntry.uuid). */
   recordUuid?: string;
+  /** A compaction comes after this message on the selected branch (the last message of the turn before it):
+   * the turn rail (TurnRail.tsx) lists only the turns after the last such message. */
+  beforeCompact?: boolean;
   taskNotifications?: ReplyNotice[];
   peerMessages?: (PeerMessage & { textOffset: number; toolsBefore: number; notificationsBefore?: number })[];
   attachments?: MessageAttachment[];

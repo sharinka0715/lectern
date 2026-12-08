@@ -9,13 +9,14 @@ import { turnOpening as opening } from '../shared/turn-opening';
  * a fraction of a second there and a few KB on the wire instead of the whole file. Most of such a file is
  * screenshots and API request blobs; the prompts are a tiny part of it.
  *
- * Every record's uuid and parent (a compaction boundary's logical parent, as TranscriptStore does) is
- * kept; at the end the selected branch is walked back from TIP (the parent the oldest loaded record
- * names but which is not loaded) and the prompt records on it are printed, oldest first:
+ * Every record's uuid and parent is kept; at the end the selected branch is walked back from TIP (the
+ * parent the oldest loaded record names but which is not loaded) to the last compaction boundary (the
+ * turn rail goes no further: its logical parent is not followed) and the prompt records on it are printed,
+ * oldest first:
  *   T <offset> <uuid> <timestamp> <whole: 1|0>   then the record's first HEAD bytes on a line of its own,
  *   P <the first SNIP bytes of its first text block>   for a record longer than HEAD (an image may come first),
  *   R <the first SNIP bytes of the first reply text after that prompt, still JSON-escaped>   (if any),
- *   M <uuid>   when the walk left these bytes (the rest is in an earlier, resumed segment).
+ *   M <uuid>   when the walk left these bytes before a compaction (the rest is in an earlier, resumed segment).
  * A prompt candidate is a user record without tool results that is not meta, a compaction summary or shown
  * only in the transcript (those flags come after the long text, past a cut head), nor delivered from elsewhere,
  * or a queued command the user typed (humanTurn); isTranscriptTurnStart
@@ -36,8 +37,7 @@ function relayed(s) {
 {
   len = length($0) + 1; u = key($0, "uuid")
   if (u != "" && !index($0, "\\"isSidechain\\":true")) {
-    p = substr($0, 1, 19) == "{\\"parentUuid\\":null," ? "" : key($0, "parentUuid")
-    if (index($0, "\\"subtype\\":\\"compact_boundary\\"")) { lp = key($0, "logicalParentUuid"); if (lp != "") p = lp }
+    p = (substr($0, 1, 19) == "{\\"parentUuid\\":null," || index($0, "\\"subtype\\":\\"compact_boundary\\"")) ? "" : key($0, "parentUuid")
     parent[u] = p
     if ((index($0, "\\"type\\":\\"user\\"") && !index($0, "\\"tool_result\\"") && !index($0, "\\"isMeta\\":true") \\
           && !index($0, "\\"isCompactSummary\\":true") && !index($0, "\\"isVisibleInTranscriptOnly\\":true") && !relayed($0)) \\

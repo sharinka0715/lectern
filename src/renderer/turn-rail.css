@@ -16,13 +16,17 @@
 }
 .turn-dot.unloaded { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .turn-dot.current { background: var(--muted); box-shadow: none; }
-.turn-dot.hovered { background: var(--text); box-shadow: none; transform: translate(-50%, -50%) scale(1.4); }
+/* The hovered turn: a mark over its dot, so moving the pointer redraws only the mark. */
+.turn-hover {
+  position: absolute; left: 50%; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--text); transform: translate(-50%, -50%) scale(1.4); pointer-events: none;
+}
 .turn-dot.loading { animation: turn-dot-pulse 900ms ease-in-out infinite; }
 /* Too many turns for dots: short ticks, as close as the height allows; loaded ones darker. */
 .turn-rail-track.ticks .turn-dot { width: 10px; height: 2px; border-radius: 1px; background: var(--muted); }
 .turn-rail-track.ticks .turn-dot.unloaded { background: var(--line-strong); box-shadow: none; }
 .turn-rail-track.ticks .turn-dot.current { background: var(--text); }
-.turn-rail-track.ticks .turn-dot.hovered { background: var(--text); transform: translate(-50%, -50%) scale(1.6, 1.5); }
+.turn-rail-track.ticks .turn-hover { width: 10px; height: 2px; border-radius: 1px; transform: translate(-50%, -50%) scale(1.6, 1.5); }
 @keyframes turn-dot-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
   .turn-dot { transition: none; }
