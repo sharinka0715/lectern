@@ -776,6 +776,8 @@ async function boot() {
         throw error;
       });
       if (!discovery || controller.backend.isSshDisconnected(workspace)) return undefined;
+      // The machine answers: conversations on it whose reads failed (a dropped connection) read again.
+      controllers.revive(workspace.kind === 'ssh' ? sshFolders({ host: workspace.host!, port: workspace.port }) : new Set([workspace.id]));
       // Running conversations start reading in the background, so opening one
       // shows its current turn instead of a loading state.
       for (const session of discovery.sessions.filter(s => s.paneId).slice(0, 6)) controllers.prefetch(id, session.id);

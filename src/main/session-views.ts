@@ -197,6 +197,12 @@ export class SessionViews {
   liveSnapshots(): SessionSnapshot[] {
     return [...this.readers.values()].map(reader => reader.controller.currentSnapshot).filter((snapshot): snapshot is SessionSnapshot => !!snapshot?.paneId);
   }
+  /** A folder of these was just read: their conversations whose reads failed read again (Controller.revive). */
+  revive(workspaces: Set<string>) {
+    for (const { controller } of this.readers.values()) {
+      if (workspaces.has(controller.currentSnapshot?.workspaceId ?? '')) controller.revive();
+    }
+  }
   setSshDisconnected(workspaces: Set<string>, disconnected: boolean) {
     for (const { controller } of this.readers.values()) {
       if (workspaces.has(controller.currentSnapshot?.workspaceId ?? '')) controller.setSshDisconnected(disconnected);

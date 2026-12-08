@@ -26,8 +26,9 @@ export const defaultSessionLimits: Record<ConnectionMode, { sessions: number; ch
   exclusive: { sessions: 8, channels: 3 },
 };
 
-/** A place held on the host; `release` frees it once (later calls do nothing). */
-export interface SessionPlace { readonly use: SessionUse; release(): void; yielding?: boolean }
+/** A place held on the host; `release` frees it once (later calls do nothing). `held`: its client had
+ * to be killed, so its session may still be open on the target (Transport keeps the place a while). */
+export interface SessionPlace { readonly use: SessionUse; release(): void; yielding?: boolean; held?: boolean; readonly probe?: boolean }
 export type SessionGrant<C> = { place: SessionPlace; channel?: undefined } | { channel: C; place?: undefined };
 
 interface Waiter<C> {
@@ -59,6 +60,10 @@ export class HostSessions<C> {
   channelLimit: number;
   readonly active: Record<SessionUse, number> = { channel: 0, terminal: 0, command: 0 };
   private yielding = 0;
+  /** Places taken only by sessions that may still be open (`held`), and whether one session runs past
+   * the limit to find out whether the host answers again (`probing`). */
+  private held = 0;
+  private probing = false;
   private readonly waiting: Waiter<C>[] = [];
 
   constructor(private readonly where: { host?: string; port?: number }, private readonly hooks: HostSessionHooks<C>,
@@ -124,6 +129,17 @@ export class HostSessions<C> {
         waiter.grant({ place: this.take(waiter.use) });
         continue;
       }
+      // Every place is held by a session that may still be open, which happens after the network
+      // stalled: every request timed out and its client was killed. Nothing would run until the holds
+      // expire, so one request runs past the limit. When it succeeds the host answers again, and the
+      // held sessions, closed in order on the same connection before it, are gone (Transport).
+      if (this.held && this.held === this.used && !this.probing) {
+        const waiter = this.waiting.shift()!;
+        this.probing = true;
+        diagnostic.event('transport.session.probe', { ...this.where, mode: this.mode, limit: this.limit, held: this.held, use: waiter.use });
+        waiter.grant({ place: this.take(waiter.use, true) });
+        continue;
+      }
       // Full: an idle channel gives its place up (it reopens once places are free).
       if (this.waiting.length > this.yielding) {
         const place = this.hooks.closeIdleChannel();
@@ -138,21 +154,34 @@ export class HostSessions<C> {
     }
   }
 
+  /** The session of this place may still be open: it counts until released, but when every place is
+   * held like this, one waiting request runs past the limit (see pump). */
+  hold(place: SessionPlace): void {
+    if (place.held) return;
+    place.held = true;
+    this.held++;
+    // A probe that stalled as well: the next one may try (the holds expire, or end with the master).
+    if (place.probe) this.probing = false;
+    this.pump();
+  }
+
   /** Wake every waiter with a place regardless of the limit (shutting down). */
   drain(): void {
     for (const waiter of this.waiting.splice(0)) waiter.grant({ place: this.take(waiter.use) });
   }
 
-  private take(use: SessionUse): SessionPlace {
+  private take(use: SessionUse, probe = false): SessionPlace {
     this.active[use]++;
     let released = false;
     const place: SessionPlace = {
-      use,
+      use, probe,
       release: () => {
         if (released) return;
         released = true;
         this.active[use]--;
         if (place.yielding) this.yielding--;
+        if (place.held) this.held--;
+        else if (probe) this.probing = false;
         this.pump();
       },
     };

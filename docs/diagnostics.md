@@ -41,7 +41,7 @@ npm run diagnostics:replay -- /absolute/path/to/saved-diagnostics --session SESS
 | 权限卡 | `controller.permission.card`：新卡片或卡片换了归属时记录 `cardId`、所属调用 `toolUseId`（会话记录还没有这次调用、只凭原屏出卡时为空）、`adopted`（会话记录跟上后原卡片认领调用）和原生的 `nativeWaitingFor` |
 | 问答卡 | `controller.question.card`：同上，`cardId` 是问答卡的 `interactionId`；会话记录还没有这次 AskUserQuestion、只凭原屏和原生的「input needed」出卡时 `toolUseId` 为空 |
 | 卡片被拒后重读 | `controller.card.reread`：问答卡或权限卡的点击恰在 Claude Code 往会话记录追加内容（只凭原屏出卡后写入的调用，或调用前后的请求、标题、模式等记录）时被版本守卫拒绝（未发送按键），重读一次后记录：`same` 为真表示重读仍是同一张卡（令牌不变，绑定到新位置，没有调用的卡认领了调用时 `toolUseId` 即该调用），同一个回答再发一次；为假时照旧报错 |
-| SSH 会话名额 | `transport.session.queued`（排队超过 1 秒）、`transport.session.channel_yielded`、`transport.session.unconfirmed`、`transport.ssh.connection_setting`，见下文「SSH 会话名额」 |
+| SSH 会话名额 | `transport.session.queued`（排队超过 1 秒）、`transport.session.channel_yielded`、`transport.session.unconfirmed`、`transport.session.hold_released`、`transport.session.probe`、`transport.ssh.connection_setting`，见下文「SSH 会话名额」 |
 | 展示与故障 | `controller.snapshot`、renderer 应用状态、渲染错误、未处理异常/拒绝、进程退出和 `incident.mark` |
 
 实际送入对话解析器的 JSONL 字节使用 base64 保存，避免中文/emoji 恰好在读取边界分片后失真。每页按原始字节读取，包含该页内嵌图片的 base64。原文件游标仍按目标 JSONL 的物理字节计数。抓屏只在哈希变化时写原文；未变化的轮询引用之前的 `captureId`。每次非空 JSONL 增量都会记录，即使其字节和上次完全相同，防止重放时遗漏重复出现但合法的记录。
@@ -95,6 +95,9 @@ Lectern 自己的 master 使用 OpenSSH 的 `ControlPersist`，最后一个 SSH 
 - `transport.session.queued`：一次排队超过 1 秒时在排到时记一条（超过 10 秒为 warn）。`host`、`port`、`mode`、`limit`、排队的用途 `use`（`command` / `terminal`）、结果 `outcome`（`place` 拿到名额，`channel` 改走变空闲的通道，`aborted` 被取消）、`waitedMs`，以及当时的占用 `channels`、`terminals`、`commands` 和仍在排队的 `waiting`。
 - `transport.session.channel_yielded`：名额已满且有请求在排队，一条空闲通道被关掉把名额让出来（随后在有空余时重开）。
 - `transport.session.unconfirmed`：超时或取消后，ssh 客户端在关闭输入 5 秒后仍未退出、只能杀掉，远端会话可能还在；这个名额再多占 `holdMs`（30 秒）才归还。正常情况下关闭输入后远端包装立即结束整个进程组，客户端随即退出，不会出现这一条。
+- `transport.session.hold_released`：上一条的名额提前归还。`reason: "master-gone"`：承载那个会话的 master 已经不在了（`master: "gone"` 表示 `ssh -O check` 找不到，或为其 PID：那个进程退出了），sshd 按连接计 `MaxSessions`，连接断了会话也就没了；`reason: "answered"`：名额全被这样占着时放行的那一个请求成功了，主机又能应答，被杀客户端的会话在同一条连接上先关掉了。断网或网络卡住后都会出现，避免网络恢复后所有名额还被占 30 秒、什么都读不了。
+- `transport.session.probe`：名额全被上一条占着（网络卡住，所有请求都超时被杀），放行一个排队的请求超出上限去试（同时只有一个；它也卡住被杀时才放下一个）。
+- `controller.poll.revived`：同一台机器上的某个文件夹刚读成功，一个读取失败（`offline`）的对话立刻重读（`background` 表示它不在屏上；后台的读取器失败后不会自己再读）。
 - `transport.ssh.connection_setting`：切换了「复用已有的 SSH 连接」（`reuseUserMasters`）；`transport.ssh.private_master_stopped` 是重新开启复用时，对已有用户 master 的主机，Lectern 自己的 master 收到 `-O stop`（不再接新会话，现有终端接管结束后退出）。`transport.ssh.connection`（debug）逐条记录走用户 master 还是私有 master，`transport.channel.opened` 带当时的 `mode`。
 - `transport.ssh.persistence_unavailable`：固定套接字目录不可用，例如属主或权限校验失败。该实例改用临时私有目录，退出时关闭其中的 master。
 

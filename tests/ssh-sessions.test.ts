@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFile, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import { t as translate } from '../src/shared/i18n';
 // (the user's ControlPath, no -o ControlPath) and Lectern's when `master-private`
 // does. Each session is counted from its start until this client exits, which is
 // what sshd's MaxSessions counts too: `counts` gets the number open at each start.
+// `master-pid` names the master's process (`-O check` prints it, as OpenSSH does).
 // `stubborn` makes the next session ignore its input; `linger` keeps a client a
 // moment after its remote shell has ended.
 const fakeSsh = `#!/bin/sh
@@ -20,7 +21,7 @@ state="$FAKE_SSH_STATE"
 printf '%s\\n' "$*" >> "$state/calls"
 case " $* " in *" -o ControlPath="*) socket=private;; *) socket=user;; esac
 case " $* " in
-  *" -O check "*) [ -f "$state/master-$socket" ] && exit 0; exit 255;;
+  *" -O check "*) [ -f "$state/master-$socket" ] || exit 255; [ -f "$state/master-pid" ] && printf 'Master running (pid=%s)\r\n' "$(cat "$state/master-pid")" >&2; exit 0;;
   *" -O exit "*) printf '%s %s\\n' "$socket" "$*" >> "$state/control"; rm -f "$state/master-$socket"; exit 0;;
   *" -O "*) printf '%s %s\\n' "$socket" "$*" >> "$state/control"; exit 0;;
 esac
@@ -174,18 +175,72 @@ test('a cancelled command ends on the target and keeps its place until its clien
   assert.deepEqual([...new Set(await counts())], [1], 'never two sessions at once');
 });
 
-test('a client that does not end when hung up is killed, and its place is held a while longer', { timeout: 30_000, ...posix }, async t => {
-  const { transport, state, counts, host } = await fixture(t, { channelKinds: [], hangUpGraceMs: 200, unconfirmedHoldMs: 700,
-    limits: { shared: { sessions: 1, channels: 0 }, exclusive: { sessions: 1, channels: 0 } } });
-  await transport.run(target, 'true');
+/** Until the host's places in use reach `count`; how long that took. */
+async function placesUsed(host: () => any, count: number, timeoutMs = 10_000) {
+  const started = Date.now();
+  while (host().sessions.used !== count) {
+    if (Date.now() - started > timeoutMs) throw new Error(`still ${host().sessions.used} places in use, not ${count}`);
+    await settle(20);
+  }
+  return Date.now() - started;
+}
+/** A command whose client ignores the hang-up: it times out, and its client is killed after the grace. */
+async function stuckCommand(transport: Transport, state: string) {
   await writeFile(join(state, 'stubborn'), '');
   await assert.rejects(transport.run(target, 'printf never', { timeoutMs: 100 }), /timed out/);
-  const rejected = Date.now();
+}
+
+test('a client that does not end when hung up is killed, and its place is held a while longer', { timeout: 30_000, ...posix }, async t => {
+  const { transport, state, host } = await fixture(t, { channelKinds: [], hangUpGraceMs: 200, unconfirmedHoldMs: 1500,
+    limits: { shared: { sessions: 2, channels: 0 }, exclusive: { sessions: 2, channels: 0 } } });
+  await transport.run(target, 'true');
+  await stuckCommand(transport, state);
+  await settle(500);
+  assert.equal(host().sessions.used, 1, 'killed after the grace, and still counted');
+  // The other place serves meanwhile; that is no reason to free the held one.
   assert.equal((await transport.run(target, 'printf later')).stdout.toString(), 'later');
-  const waited = Date.now() - rejected;
-  assert.ok(waited >= 850, `grace (200 ms) and hold (700 ms) passed first: ${waited} ms`);
-  assert.equal(host().sessions.used, 0);
-  void counts;
+  assert.equal(host().sessions.used, 1);
+  const freed = await placesUsed(host, 0);
+  assert.ok(freed >= 600, `held for the whole 1.5 s: freed ${freed} ms after the check`);
+});
+
+test('when every place is held, one request runs past the limit, and its success frees them all', { timeout: 30_000, ...posix }, async t => {
+  const { transport, state, host } = await fixture(t, { channelKinds: [], hangUpGraceMs: 200, unconfirmedHoldMs: 20_000,
+    limits: { shared: { sessions: 1, channels: 0 }, exclusive: { sessions: 1, channels: 0 } } });
+  await transport.run(target, 'true');
+  await stuckCommand(transport, state);
+  const started = Date.now();
+  // The network was stalled and is back: the request waiting for the held place finds out.
+  assert.equal((await transport.run(target, 'printf later')).stdout.toString(), 'later');
+  assert.ok(Date.now() - started < 5000, 'not after the 20 s hold');
+  assert.equal(host().sessions.used, 0, 'the held place is freed with it');
+});
+
+test('a killed client\'s place is freed at once when its master has gone (a dropped connection)', { timeout: 30_000, ...posix }, async t => {
+  const { transport, state, host } = await fixture(t, { channelKinds: [], hangUpGraceMs: 200, unconfirmedHoldMs: 20_000,
+    limits: { shared: { sessions: 2, channels: 0 }, exclusive: { sessions: 2, channels: 0 } } });
+  await transport.run(target, 'true');
+  await writeFile(join(state, 'stubborn'), '');
+  const timedOut = assert.rejects(transport.run(target, 'printf never', { timeoutMs: 100 }), /timed out/);
+  // The network drops: the master the session ran on exits (its keep-alive gave up).
+  await rm(join(state, 'master-user'));
+  await timedOut;
+  assert.ok(await placesUsed(host, 0) < 3000, 'freed after the grace, not held for 20 s');
+});
+
+test('a held place is freed as soon as the master that carried it exits', { timeout: 30_000, ...posix }, async t => {
+  const { transport, state, host } = await fixture(t, { channelKinds: [], hangUpGraceMs: 200, unconfirmedHoldMs: 20_000,
+    limits: { shared: { sessions: 2, channels: 0 }, exclusive: { sessions: 2, channels: 0 } } });
+  const master = spawn('sleep', ['30'], { stdio: 'ignore' });
+  t.after(() => { master.kill('SIGKILL'); });
+  await writeFile(join(state, 'master-pid'), String(master.pid));
+  await transport.run(target, 'true');
+  await stuckCommand(transport, state);
+  // While the master runs, the place stays taken (its session may still be open on the target).
+  await settle(1200);
+  assert.equal(host().sessions.used, 1);
+  master.kill('SIGKILL');
+  assert.ok(await placesUsed(host, 0) < 3000, 'freed when the master exited, not after 20 s');
 });
 
 test('switching off reuse moves new connections to Lectern\'s own master; a busy channel finishes first; switching back stops that master', { timeout: 30_000, ...posix }, async t => {

@@ -184,3 +184,54 @@ test('after launch, the folders on screen are read first, each machine with its 
   assert.deepEqual(plan({ l1: read(500), l2: read(60_000), s1: read(10_000), s2: read(1_000), o1: read(99_000) }, ['l2']),
     ['l3', 's3', 'l1', 's2']);
 });
+
+test('a failed folder is read again after 5 s, then every 10 s (live or on screen) or after 10, 20, 40 s and every minute', () => {
+  const folder = (id: string): Workspace => ({ id, name: id, cwd: '/' + id, kind: 'ssh', host: 'gpu-' + id });
+  const workspaces = ['a', 'b'].map(folder);
+  const failed = (failures: number, live: boolean): WorkspaceDiscoveryState => ({ loading: false, updatedAt: 1000, error: 'SSH command timed out', failures,
+    data: { ...result('x'), sessions: [{ id: 's', title: 's', mapping: 'exact', ...(live && { paneId: '%1' }) }] } });
+  // Seconds after the failed read.
+  const due = (state: WorkspaceDiscoveryState, after: number) => plannedReads(workspaces, id => id === 'a' ? state : undefined,
+    { now: 1000 + after, slots: 2, expanded: new Set(), visible: true, focus: [] }).includes('a');
+  for (const [failures, seconds] of [[1, 5], [2, 10], [3, 20]] as const) {
+    assert.equal(due(failed(failures, false), seconds * 1000 - 1), false, `${failures} failures: not before ${seconds} s`);
+    assert.equal(due(failed(failures, false), seconds * 1000), true, `${failures} failures: after ${seconds} s`);
+  }
+  // A folder with running chats keeps trying every 10 s; one with saved history only every minute.
+  assert.equal(due(failed(6, true), 9_999), false);
+  assert.equal(due(failed(6, true), 10_000), true);
+  assert.equal(due(failed(6, false), 59_999), false);
+  assert.equal(due(failed(6, false), 60_000), true);
+});
+
+test('when the machine was out of reach, its failed folders are read at once after another of its folders reads fine', () => {
+  const folder = (id: string): Workspace => ({ id, name: id, cwd: '/' + id, kind: 'ssh', host: 'gpu' });
+  const workspaces = ['a', 'b', 'c'].map(folder);
+  const plan = (states: Record<string, WorkspaceDiscoveryState>, now: number) =>
+    plannedReads(workspaces, id => states[id], { now, slots: 2, expanded: new Set(), visible: true, focus: [] });
+  const fine = (updatedAt: number): WorkspaceDiscoveryState => ({ loading: false, updatedAt, data: result('x') });
+  const failed = (updatedAt: number, outage: boolean): WorkspaceDiscoveryState => ({ loading: false, updatedAt, data: result('x'), error: 'timed out', failures: 4, outage });
+  // b answered after a and c failed: a (the machine seemed down) is read now, c (only its folder failed) waits out its 40 s.
+  assert.deepEqual(plan({ a: failed(10_000, true), b: fine(12_000), c: failed(10_000, false) }, 13_000), ['a']);
+  // Nothing of the machine answered since: a waits too.
+  assert.deepEqual(plan({ a: failed(10_000, true), b: fine(9_000), c: failed(10_000, false) }, 13_000), []);
+});
+
+test('a failure counts up until a read succeeds, and notes whether the machine\'s previous read failed too', async () => {
+  const failing = new Set(['a', 'b']);
+  // Reads a few milliseconds apart, as they always are.
+  const cache = new WorkspaceDiscoveryCache(async id => { await new Promise(resolve => setTimeout(resolve, 3)); if (failing.has(id)) throw new Error('SSH command timed out'); return result(id); }, () => {},
+    { lane: () => 'ssh:gpu:' });
+  await cache.refresh('c');
+  await cache.refresh('a');
+  // c, the machine's previous read, was fine: a's own folder failed.
+  assert.deepEqual([cache.get('a')?.failures, cache.get('a')?.outage], [1, false]);
+  await cache.refresh('b');
+  assert.deepEqual([cache.get('b')?.failures, cache.get('b')?.outage], [1, true]);
+  await cache.refresh('a');
+  assert.deepEqual([cache.get('a')?.failures, cache.get('a')?.outage], [2, true]);
+  failing.clear();
+  await cache.refresh('a');
+  assert.deepEqual([cache.get('a')?.error, cache.get('a')?.failures, cache.get('a')?.outage], [undefined, undefined, undefined]);
+  cache.dispose();
+});

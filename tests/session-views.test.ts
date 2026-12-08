@@ -20,6 +20,8 @@ class Reader extends EventEmitter {
   setBackground(value: boolean) { this.background = value; }
   refreshed = 0;
   async refresh() { this.refreshed++; return this.currentSnapshot; }
+  revived = 0;
+  revive() { this.revived++; }
   async resumeSession(_workspace: string, id: string) { return { id }; }
   async detach() { this.detached = true; this.currentSnapshot = undefined; }
   releaseHandoffHistory() {}
@@ -223,4 +225,16 @@ test('a closed conversation keeps its one reader, and once out of the pane it is
   assert.equal(primary.created.length, 49, 'one reader per conversation');
   assert.equal(closed.detached, true, 'saved history goes before running conversations');
   assert.ok(primary.created.slice(1).every(reader => !reader.detached));
+});
+
+test('a folder read revives the conversations of the folders named, shown or cached, and no others', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  await views.watch('gpu-a', 'shown', 'primary');
+  views.prefetch('gpu-b', 'cached');
+  views.prefetch('laptop', 'elsewhere');
+  await new Promise(resolve => setImmediate(resolve));
+  views.revive(new Set(['gpu-a', 'gpu-b']));
+  const revived = Object.fromEntries(primary.created.map(reader => [reader.currentSnapshot?.sessionId, reader.revived]));
+  assert.deepEqual(revived, { shown: 1, cached: 1, elsewhere: 0 });
 });

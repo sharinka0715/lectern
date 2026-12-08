@@ -290,6 +290,16 @@ export class Controller extends EventEmitter {
     else this.schedulePoll(watch, 0);
   }
   private readsInBackground(watch: Watch) { return !!watch.snapshot.paneId && !watch.failures; }
+  /** Its machine answers again (a folder there was just read): a read that failed (the network
+   * dropped) is tried now. Off screen a failed reader otherwise stops until it is shown, and on
+   * screen it waits out its back-off (up to 15 s); either way its chat kept the stale
+   * "offline" state after the connection was back. */
+  revive(): void {
+    const watch = this.watch;
+    if (!watch || !watch.failures || watch.sshPaused || watch.snapshot.status !== 'offline' || watch.reading) return;
+    diagnostic.event('controller.poll.revived', { watchId: watch.id, failures: watch.failures, background: this.background });
+    this.schedulePoll(watch, 0);
+  }
   sibling() { return new Controller(this.store, this.backend, this.settingsCache, this.turnMemory, this.catalogs, this.quotaSightings, this.btwMemory); }
   async saveWorkspace(workspace: Workspace) {
     validateWorkspace(workspace);

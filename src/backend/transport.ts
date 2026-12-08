@@ -285,6 +285,26 @@ function sshControl(args: string[]): Promise<boolean> {
   });
 }
 
+/** `ssh -O check`: the PID of the running master (OpenSSH prints "Master running (pid=N)"; 0 when
+ * it runs but says no PID), 'gone' when no master answers, undefined when the check itself timed out. */
+function sshMasterPid(args: string[]): Promise<number | 'gone' | undefined> {
+  return new Promise(resolve => {
+    const child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let output = '', timedOut = false;
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { if (output.length < 4096) output += chunk; });
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, 2000);
+    child.on('error', () => { clearTimeout(timer); resolve(undefined); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      resolve(timedOut ? undefined : code === 0 ? Number(/pid=(\d+)/.exec(output)?.[1] ?? 0) : 'gone');
+    });
+  });
+}
+const processRuns = (pid: number) => {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+};
+
 function controlSocket(path: string, operation: 'check' | 'exit'): Promise<boolean> {
   return sshControl(['-F', '/dev/null', '-S', path, '-O', operation, 'lectern-private']);
 }
@@ -301,6 +321,8 @@ interface HostState {
   /** A command has succeeded over Lectern's own master, so the master is up. Until then a channel would
    * race the first command to create it: the loser opens a connection of its own (and logs in again). */
   connected: boolean;
+  /** Places kept after their client had to be killed (releaseWhenEnded): each one's early release. */
+  held: Set<(reason: 'master-gone' | 'answered') => void>;
 }
 /** How the next session to a host connects. */
 interface Route { controlPath?: string; controlPersist?: number; reuseExistingMaster: boolean; mode: ConnectionMode }
@@ -385,7 +407,7 @@ export class Transport {
       // Kinds that are not counted (a local target) never wait; they keep the channel count.
       const limits = this.sessionKinds.has(workspace.kind) ? this.limits
         : { shared: { sessions: Infinity, channels: this.limits.shared.channels }, exclusive: { sessions: Infinity, channels: this.limits.exclusive.channels } };
-      const created: HostState = { abort: new AbortController(), clients: new Set(), channels: new Map(), opening: 0, failures: 0, retryAt: 0, connected: false, sessions: undefined! };
+      const created: HostState = { abort: new AbortController(), clients: new Set(), channels: new Map(), opening: 0, failures: 0, retryAt: 0, connected: false, held: new Set(), sessions: undefined! };
       setMaxListeners(0, created.abort.signal);
       created.sessions = new HostSessions<CommandChannel>({ host: workspace.host, port: workspace.port }, {
         takeIdleChannel: () => this.takeIdleChannel(created),
@@ -485,14 +507,46 @@ export class Transport {
     this.disconnected.delete(key);
     return result;
   }
-  /** Frees a stream's or command's place once its client is gone. A client that had to
-   * be killed may leave its session open on the target: that place is kept a while longer. */
-  private releaseWhenEnded(place: SessionPlace, workspace: Workspace) {
+  /** Frees a stream's or command's place once its client is gone. A client that had to be killed
+   * may leave its session open on the target: that place is kept a while longer (`unconfirmedHoldMs`),
+   * unless the session is known to be gone first:
+   * - the master that carried it has exited (the network dropped: its keep-alive gave up, or the target
+   *   closed the connection). sshd counts sessions per connection (MaxSessions), so a new master starts
+   *   from zero;
+   * - every place was held like this (the network stalled: every request timed out), so one request ran
+   *   past the limit (HostSessions.pump) and succeeded. The killed clients' sessions were closed on the
+   *   same connection before it, and their remote wrappers end at that EOF.
+   * Without this, after a dropped or stalled connection every place stayed taken for another 30 seconds
+   * once the network was back, and nothing could be read meanwhile. */
+  private releaseWhenEnded(place: SessionPlace, workspace: Workspace, state: HostState, route?: Route) {
     return (confirmed: boolean) => {
       if (confirmed) { place.release(); return; }
       diagnostic.event('transport.session.unconfirmed', { host: workspace.host, port: workspace.port, use: place.use, holdMs: this.unconfirmedHoldMs }, 'warn');
-      setTimeout(() => place.release(), this.unconfirmedHoldMs).unref?.();
+      let watch: NodeJS.Timeout | undefined;
+      const release = (reason?: 'master-gone' | 'answered', master?: number | 'gone') => {
+        if (!state.held.delete(release)) return;
+        clearTimeout(hold); clearInterval(watch);
+        if (reason) diagnostic.event('transport.session.hold_released', { host: workspace.host, port: workspace.port, use: place.use, reason, master });
+        place.release();
+      };
+      const hold = setTimeout(() => release(), this.unconfirmedHoldMs);
+      hold.unref?.();
+      state.held.add(release);
+      state.sessions.hold(place);
+      if (workspace.kind !== 'ssh' || !route || process.platform === 'win32') return;
+      void sshMasterPid(this.controlArgs(workspace, route.reuseExistingMaster ? undefined : route.controlPath, 'check')).then(master => {
+        if (master === 'gone') { release('master-gone', master); return; }
+        // Unknown (the check timed out) or no PID given: the other ways decide.
+        if (!master || !state.held.has(release)) return;
+        watch = setInterval(() => { if (!processRuns(master)) release('master-gone', master); }, 500);
+        watch.unref?.();
+      });
     };
+  }
+  /** A request that ran past the limit while every place was held succeeded: the host answers again. */
+  private answered(state: HostState, place?: SessionPlace) {
+    if (!place?.probe) return;
+    for (const release of [...state.held]) release('answered');
   }
   /**
    * Whether commands reuse a master the user's ssh_config already runs (shared with their
@@ -523,11 +577,15 @@ export class Transport {
   }
   /** `ssh -O <operation>` for one of Lectern's masters. */
   private controlMaster(workspace: Workspace, controlPath: string | undefined, operation: 'check' | 'exit' | 'stop'): Promise<boolean> {
+    return sshControl(this.controlArgs(workspace, controlPath, operation));
+  }
+  /** ssh's arguments for `-O <operation>` on the user's configured master, or on ours at `controlPath`. */
+  private controlArgs(workspace: Workspace, controlPath: string | undefined, operation: 'check' | 'exit' | 'stop'): string[] {
     const invocation = commandInvocation(workspace, '', undefined, this.sshConfigPath, true);
     invocation.args.pop();
     if (controlPath) invocation.args.splice(-1, 0, '-o', `ControlPath=${controlPath}`);
     invocation.args.splice(-1, 0, '-O', operation);
-    return sshControl(invocation.args);
+    return invocation.args;
   }
   /** How the next session to this host connects; the host's limits follow it. */
   private async route(workspace: Workspace, state: HostState): Promise<Route> {
@@ -695,7 +753,7 @@ export class Transport {
     try { child = spawn(invocation.file, invocation.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (error) { place.release(); throw error; }
     const abort = () => hangUp(child, this.hangUpGraceMs);
-    const release = this.releaseWhenEnded(place, workspace);
+    const release = this.releaseWhenEnded(place, workspace, state, route);
     if (workspace.kind === 'ssh') state.abort.signal.addEventListener('abort', abort, { once: true });
     void this.trackClient(state, new Promise<void>(resolve => whenGone(child, confirmed => {
       state.abort.signal.removeEventListener('abort', abort);
@@ -773,12 +831,13 @@ export class Transport {
       if (workspace.kind === 'ssh') diagnostic.event('transport.ssh.connection', { host: workspace.host, port: workspace.port, mode: route.reuseExistingMaster ? 'existing-user-master' : 'private-master' }, 'debug');
       try {
         // The place is freed when the session has ended on the target, which may be after this settles.
-        const release = this.releaseWhenEnded(place!, workspace);
+        const release = this.releaseWhenEnded(place!, workspace, state, route);
         let end!: () => void;
         if (workspace.kind === 'ssh') void this.trackClient(state, new Promise<void>(resolve => { end = resolve; }));
         const result = await runCommand(workspace, script, { ...options, signal, controlPath: route.controlPath, controlPersist: route.controlPersist, reuseExistingMaster: route.reuseExistingMaster,
           sshConfigPath: this.sshConfigPath, hangUpGraceMs: this.hangUpGraceMs, onSessionEnd: confirmed => { release(confirmed); end?.(); } });
         state.connected = true;
+        this.answered(state, place);
         return result;
       } catch (error) {
         // A user may authenticate a new master after a failed attempt, or their
@@ -865,6 +924,7 @@ export class Transport {
       if (this.disposed || state.abort.signal.aborted || generation !== this.generation) { channel.close('connection retired'); return; }
       state.channels.set(channel, { place, generation, claimed: false });
       state.failures = 0;
+      this.answered(state, place);
       this.sweeper ??= setInterval(() => this.closeIdleChannels(), Math.min(60_000, this.channelIdleMs));
       this.sweeper.unref?.();
       diagnostic.event('transport.channel.opened', { ...where, durationMs: Math.round(performance.now() - started), channels: state.channels.size, mode: state.sessions.mode });

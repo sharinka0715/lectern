@@ -11,6 +11,11 @@ export interface WorkspaceDiscoveryState {
   data?: WorkspaceDiscovery;
   loading: boolean;
   error?: string;
+  /** Consecutive failed reads (cleared by a successful one): how soon to try again. */
+  failures?: number;
+  /** The machine's previous read, of another folder, failed too: the machine, not the folder, may be
+   * out of reach, so this folder is read again as soon as another one of the machine reads fine. */
+  outage?: boolean;
   updatedAt?: number;
   unreadSessionIds?: ReadonlySet<string>;
 }
@@ -172,10 +177,16 @@ export class WorkspaceDiscoveryCache {
       } else this.settle(request);
     } catch (error) {
       if (this.isCurrent(request)) {
+        const previous = this.states.get(request.id);
+        let latest: WorkspaceDiscoveryState | undefined;
+        for (const [id, other] of this.states)
+          if (id !== request.id && (this.options.lane?.(id) ?? "") === lane && other.updatedAt && other.updatedAt > (latest?.updatedAt ?? 0)) latest = other;
         this.states.set(request.id, {
-          ...this.states.get(request.id),
+          ...previous,
           loading: false,
           error: error instanceof Error ? error.message : String(error),
+          failures: (previous?.failures ?? 0) + 1,
+          outage: !!latest?.error,
           updatedAt: Date.now(),
         });
         this.publish();
@@ -209,19 +220,30 @@ export class WorkspaceDiscoveryCache {
  * Folders never read come first, those on screen (an open chat's folder or an
  * expanded one) ahead of the rest; then refreshes, longest overdue first (on
  * screen first when equally due). Equal ones keep the sidebar order. On-screen and live folders refresh every 5 s,
- * others every 30 s, failed ones every minute.
+ * others every 30 s. A failed folder tries again after 5 s, then every 10 s (on screen or live: half its
+ * usual pace) or after 10, 20, 40 s and every minute; and, when the machine seemed out of reach (`outage`),
+ * at once after another folder of the machine has been read fine. After a dropped connection the folders
+ * used to wait out a whole minute, their chats shown as unconfirmed meanwhile.
  */
 export function plannedReads(workspaces: readonly Workspace[], state: (id: string) => WorkspaceDiscoveryState | undefined,
   { now, slots, expanded, visible, focus }: { now: number; slots: number; expanded: ReadonlySet<string>; visible: boolean; focus: readonly string[] }): string[] {
   const free = new Map<string, number>(), due: { id: string; lane: string; at: number; shown: boolean }[] = [];
+  // The latest successful read on each machine.
+  const answered = new Map<string, number>();
+  for (const workspace of workspaces) {
+    const entry = state(workspace.id), lane = discoveryLane(workspace);
+    if (entry?.data && !entry.error && entry.updatedAt) answered.set(lane, Math.max(answered.get(lane) ?? 0, entry.updatedAt));
+  }
   for (const workspace of workspaces) {
     const lane = discoveryLane(workspace), entry = state(workspace.id);
     if (!free.has(lane)) free.set(lane, slots);
     if (entry?.loading) { free.set(lane, free.get(lane)! - 1); continue; }
     const shown = focus.includes(workspace.id) || visible && expanded.has(workspace.id);
     const live = entry?.data?.sessions.some(session => session.paneId);
-    const interval = entry?.error ? 60000 : live || shown ? 5000 : 30000;
-    const at = entry?.updatedAt ? entry.updatedAt + interval : 0;
+    const failures = entry?.error ? Math.max(1, entry.failures ?? 1) : 0;
+    const interval = failures ? Math.min(live || shown ? 10000 : 60000, 5000 * 2 ** (failures - 1)) : live || shown ? 5000 : 30000;
+    let at = entry?.updatedAt ? entry.updatedAt + interval : 0;
+    if (entry?.outage && entry.updatedAt && (answered.get(lane) ?? 0) > entry.updatedAt) at = Math.min(at, now);
     if (at <= now) due.push({ id: workspace.id, lane, at, shown });
   }
   const rank = (item: typeof due[number]) => [item.at ? 1 : 0, item.at, item.shown ? 0 : 1];

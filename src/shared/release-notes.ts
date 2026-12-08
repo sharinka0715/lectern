@@ -36,6 +36,13 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.4',
+    features: [],
+    fixes: [
+      ['SSH 断线重连后，侧栏里的对话不再长时间显示「未确认」，网络恢复后约一秒内就更新。', 'After an SSH connection drops and comes back, sidebar chats no longer stay "Unconfirmed"; they update within about a second.'],
+    ],
+  },
+  {
     version: '0.3.3',
     features: [
       ['对话里按 Ctrl+F（macOS 为 ⌘F）可以搜索，所有结果高亮显示，Enter 和 Shift+Enter 在结果间跳转。', 'Press Ctrl+F (⌘F on macOS) to search the conversation: every match is highlighted, and Enter and Shift+Enter move between them.'],

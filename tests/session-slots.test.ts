@@ -147,3 +147,31 @@ test('a wait longer than a second is recorded with the host, mode, limit and wha
     assert.ok(queued[0].data.waitedMs >= 1000);
   } finally { await closeDiagnostics(); configureDiagnostics(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('when every place is held (sessions that may still be open), one request at a time runs past the limit', async () => {
+  const { hooks } = pool();
+  const sessions = new HostSessions<string>({ host: 'gpu' }, hooks, { shared: { sessions: 2, channels: 0 }, exclusive: { sessions: 2, channels: 0 } });
+  const [a, b] = [sessions.tryReserve('command')!, sessions.tryReserve('command')!];
+  const granted: string[] = [];
+  const wait = (name: string) => sessions.acquire('command').then(grant => { granted.push(name); return grant.place!; });
+  const first = wait('first'), second = wait('second');
+  sessions.hold(a);
+  await settled();
+  assert.deepEqual(granted, [], 'one place still serves a session that runs: no probe');
+  sessions.hold(b);
+  const probe = await first;
+  assert.equal(probe.probe, true);
+  assert.equal(sessions.used, 3, 'one past the limit');
+  await settled();
+  assert.deepEqual(granted, ['first'], 'only one at a time');
+  // The probe stalled as well (its client was killed): the next one may try.
+  sessions.hold(probe);
+  const next = await second;
+  assert.equal(next.probe, true);
+  assert.equal(sessions.used, 4);
+  // It answered: Transport frees the held places, and the line moves on within the limit.
+  next.release(); a.release(); b.release(); probe.release();
+  assert.equal(sessions.used, 0);
+  const plain = await sessions.acquire('command');
+  assert.equal(plain.place?.probe, false);
+});
