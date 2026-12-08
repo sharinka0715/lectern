@@ -137,12 +137,14 @@ export function rewindScenario({ startChat, delay }) {
         assert.deepEqual(await shownChoices(), plain);
         // Claude Code warns about Bash changes from 2.1.326; before, the page says nothing about them.
         if (compareVersions(ctx.version, '2.1.326') >= 0) assert.match((await panelText('.rewind-warning')).join(), /命令运行时改动的文件无法恢复/u);
+        // Each wait names itself when it fails (the three gave the same message once and the cause stayed unclear).
+        const step = (what, wait) => wait.catch(error => { throw new Error(`${what}: ${String(error?.message ?? error).split('\n')[0]}`); });
         await choose('Never mind');
-        await page.locator(`${panel} .rewind-choices button[data-checkpoint]`).first().waitFor({ timeout: 30_000 });
+        await step('the list after "Never mind"', page.locator(`${panel} .rewind-choices button[data-checkpoint]`).first().waitFor({ timeout: 30_000 }));
         note('bash-only.details', await panelText('.rewind-choices [data-rewind-detail]'));
         await page.locator(`${panel} header button`).click();
-        await page.locator(panel).waitFor({ state: 'detached', timeout: 30_000 });
-        await ui.ready(30_000);
+        await step('the panel closing', page.locator(panel).waitFor({ state: 'detached', timeout: 30_000 }));
+        await step('the box ready again', ui.ready(30_000));
         assert.deepEqual((await prompts()).filter(text => text.includes('ccm:bo')), p, 'nothing changed');
       });
       await settle();

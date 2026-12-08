@@ -51,7 +51,7 @@ export async function writeWorkspaces(sandbox, folders) {
 export async function launchApp(sandbox, { output, executable } = {}) {
   await mkdir(output, { recursive: true });
   // The scenarios' few text selectors are Chinese; pin the UI language (the sandbox LANG is en_US).
-  const env = { ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: sandbox.profile, LECTERN_LOG_DIR: path.join(output, 'diagnostics'), LECTERN_DIAGNOSTIC_CONTENT: '1' };
+  const env = { ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: sandbox.profile, LECTERN_LOG_DIR: path.join(output, 'diagnostics'), LECTERN_LOG_MAX_FILES: '40', LECTERN_DIAGNOSTIC_CONTENT: '1' };
   // macOS: Chromium must not reach for the login keychain from a temporary HOME.
   const switches = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
   const app = await _electron.launch({ args: [...(executable ? [] : ['.']), ...switches], ...(executable && { executablePath: path.resolve(executable) }), env, cwd: process.cwd(), timeout: 60_000 });
