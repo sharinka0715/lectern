@@ -11,8 +11,8 @@ import type { HostTool } from '../shared/host-tools';
 import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
 import { agyLastTurn, parseAgyMenu, parseAgyScreen, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
-import { completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
-import { translateLines } from './transcript';
+import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
+import { AgyTopology, translateLines } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { AGY_SESSION_PREFIX, PANE_CONVERSATION, PANE_CWD, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyTranscriptPath,
   parseAgyConversations, parseAgyPanes, type AgyConversation, type AgyPane } from './discovery';
@@ -40,7 +40,7 @@ export class AgyBackend {
   private readonly aliases = new Map<string, string>();
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
-  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string }>();
+  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology }>();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -222,10 +222,14 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor)
     const window = decodeWindow(stdout.subarray(at + separator.length));
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
     const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
-    const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0);
-    const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId }) : [];
+    // Every line before this chunk places the lines in it (a rewind reuses step indices): the live state,
+    // or on a first read the index of the lines before the window.
+    let topology = reset ? undefined : state!.topology;
+    if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); }
+    const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId }, topology) : [];
     const end = window.start + window.data.length;
-    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation });
+    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology });
     const olderCursor: HistoryCursor | undefined = reset && !window.missing && window.start + skipped > 0 ? { before: window.start + skipped, inode: window.inode, size: window.size } : undefined;
     const screen = parseAgyScreen(capture.replace(SGR, ''));
     const lastTurn = live ? agyLastTurn(capture) : undefined;
@@ -258,13 +262,19 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor)
     const bytes = Math.max(128 * 1024, Math.min(16 * 1024 * 1024, Math.round(sizeMiB * 1024 * 1024)));
     const start = Math.max(0, cursor.before - bytes);
     const inode = cursor.inode.replace(/[^0-9]/g, '');
+    // The page and the index of every line before it (which places the page's lines), in one command.
     const { stdout } = await this.transport.run(workspace, `f=${agyTranscriptPath(conversation)}
 [ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
-printf 'ok\\n'; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
+printf 'ok %s\\n' ${cursor.before - start}; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}
+${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
     const newline = stdout.indexOf(10);
-    if (stdout.subarray(0, newline).toString('ascii') !== 'ok') throw new Error(t('backend.aliasCopyChanged'));
-    const { lines, skipped } = completeLines(Buffer.concat([stdout.subarray(newline + 1), Buffer.from('\n')]), start === 0);
-    const records = translateLines(lines, { conversation, cwd: location.cwd, sessionId });
+    const header = stdout.subarray(0, newline).toString('ascii').split(' ');
+    if (header[0] !== 'ok') throw new Error(t('backend.aliasCopyChanged'));
+    const window = decodeWindow(Buffer.concat([Buffer.from(`${inode} ${cursor.size} ${start} ${header[1]}\n`), stdout.subarray(newline + 1)]));
+    const topology = new AgyTopology(conversation);
+    for (const meta of window.index) topology.advance(meta);
+    const { lines, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
+    const records = translateLines(lines, { conversation, cwd: location.cwd, sessionId }, topology);
     return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')),
       ...(start + skipped > 0 && { olderCursor: { before: start + skipped, inode: cursor.inode, size: cursor.size } }) };
   }

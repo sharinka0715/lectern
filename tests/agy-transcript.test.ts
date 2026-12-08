@@ -2,10 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MessageDisplay } from '../src/core/message-display';
-import { stepId, toolArgs, translateLines, userRequest } from '../src/agy/transcript';
+import { lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
 
 const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
-const lines = readFileSync(new URL('./fixtures/agy/basic.transcript.jsonl', import.meta.url), 'utf8').split('\n');
+/** A fixture's lines with their byte offsets, as the backend reads them. */
+function fileLines(name: string): TranscriptLine[] {
+  const lines: TranscriptLine[] = [];
+  let offset = 0;
+  for (const text of readFileSync(new URL(`./fixtures/agy/${name}`, import.meta.url), 'utf8').split('\n')) {
+    if (text) lines.push({ text, offset });
+    offset += Buffer.byteLength(text) + 1;
+  }
+  return lines;
+}
+const lines = fileLines('basic.transcript.jsonl');
 const jsonl = (records: object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
 
 function project(source = lines) {
@@ -56,24 +66,31 @@ test('agy transcript: thinking folds, update_steps is the task list, ask_questio
   assert.equal(JSON.parse(ask.input).questions[0].options[0].label, '(Recommended) Blue');
 });
 
-test('agy transcript: every step links to the one before without reading it', () => {
+test('agy transcript: every line links to the latest line of the step before it', () => {
   const records = translateLines(lines, { conversation });
   const ids = new Set(records.map(record => record.uuid));
   for (const record of records.slice(1)) assert.ok(ids.has(record.parentUuid as string), `parent of ${record.uuid}`);
-  // A later page alone points at the step before it by id.
-  const later = translateLines(lines.slice(10), { conversation });
-  assert.equal(later[0].parentUuid, stepId(conversation, 9));
+  assert.equal(records.at(-1)!.uuid, lineId(conversation, lines.at(-1)!.offset));
   assert.equal(userRequest('<USER_REQUEST>\na\n\nb\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>'), 'a\n\nb');
   assert.deepEqual(toolArgs({ a: '"x"', b: '12', c: 'not json', d: 3 }), { a: 'x', b: 12, c: 'not json', d: 3 });
 });
 
+test('agy transcript: after a rewind agy reuses step indices; the new branch replaces the old one', () => {
+  const id = 'b1b30285-7984-486f-92b4-e42bb7abdb24';
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(translateLines(fileLines('rewind.transcript.jsonl'), { conversation: id })), true, false);
+  const users = display.getMessages().filter(m => m.role === 'user').map(m => m.text);
+  assert.deepEqual(users, ['rewind test alpha', 'rewind test beta']);
+  assert.deepEqual(display.getMessages().filter(m => m.role === 'assistant').map(m => m.text), ['REPLY to: rewind test alpha', 'REPLY to: rewind test beta']);
+});
+
 test('agy transcript: /compact is the native command and agy\'s checkpoint is the compaction', () => {
-  const compact = readFileSync(new URL('./fixtures/agy/compact.transcript.jsonl', import.meta.url), 'utf8').split('\n');
+  const compact = fileLines('compact.transcript.jsonl');
   const id = '9927bf22-a3e5-481c-b584-c36e4c9a8020';
   const records = translateLines(compact, { conversation: id });
   const boundary = records.find(record => record.subtype === 'compact_boundary')!;
   assert.equal(boundary.parentUuid, null);
-  assert.equal(boundary.logicalParentUuid, stepId(id, 6));
+  assert.equal(boundary.logicalParentUuid, lineId(id, compact[6].offset));
   assert.equal(records.at(-1)!.isCompactSummary, true);
   const display = new MessageDisplay(id);
   display.ingestJsonl(jsonl(records), true, false);
