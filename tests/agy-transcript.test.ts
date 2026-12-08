@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { MessageDisplay } from '../src/core/message-display';
+import { stepId, toolArgs, translateLines, userRequest } from '../src/agy/transcript';
+
+const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
+const lines = readFileSync(new URL('./fixtures/agy/basic.transcript.jsonl', import.meta.url), 'utf8').split('\n');
+const jsonl = (records: object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+
+function project(source = lines) {
+  const display = new MessageDisplay(conversation);
+  display.ingestJsonl(jsonl(translateLines(source, { conversation, cwd: '/home/user/project' })), true, false);
+  return display.getMessages();
+}
+
+test('agy transcript: prompts, replies, thinking and the interruption read as chat turns', () => {
+  const messages = project();
+  const users = messages.filter(m => m.role === 'user').map(m => m.text);
+  assert.deepEqual(users.slice(0, 6), ['hello there', 'THINK first', 'SLOW stream', 'queued while busy', 'HOLD then stop', 'TOOL_RUN cmd']);
+  const replies = messages.filter(m => m.role === 'assistant');
+  assert.equal(replies[0].text, 'REPLY to: hello there');
+  assert.equal(replies[2].text, '第一行流式输出\n第二行流式输出\n第三行流式输出\n最后一行。');
+  const stopped = replies[4];
+  assert.match(stopped.text, /开始一个很慢的回复/);
+  assert.equal(stopped.interrupted, true);
+});
+
+test('agy transcript: tool calls become Bash, Write, Edit and Read cards with their results', () => {
+  const messages = project();
+  const tools = messages.filter(m => m.role === 'assistant').flatMap(m => m.tools.filter(tool => !tool.thought));
+  const byName = (name: string) => tools.filter(tool => tool.name === name);
+  const bash = byName('Bash')[0];
+  assert.equal(JSON.parse(bash.input).command, 'echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye');
+  assert.equal(bash.result, 'Command exited with code 0.\n\nCommand output:\nhi-from-tool\nbye\n');
+  assert.equal(bash.isError, false);
+  assert.equal(JSON.parse(byName('Write')[0].input).file_path, '/home/user/project/hello.txt');
+  assert.equal(byName('Write')[0].result, 'Created file.');
+  assert.deepEqual([JSON.parse(byName('Edit')[0].input).old_string, JSON.parse(byName('Edit')[0].input).new_string], ['hello', 'HELLO']);
+  assert.equal(byName('Read').length, 2);
+  assert.match(byName('Read')[1].result ?? '', /HELLO from write_file/);
+  // The chained reads stay in one reply, in order, with the text between them.
+  const chain = messages.find(m => m.role === 'assistant' && m.text.includes('链式调用结束'))!;
+  assert.deepEqual(chain.tools.map(tool => tool.name), ['Read', 'Read']);
+  assert.equal(chain.text.indexOf('第一步读完') < chain.text.indexOf('链式调用结束'), true);
+});
+
+test('agy transcript: thinking folds, update_steps is the task list, ask_question waits as AskUserQuestion', () => {
+  const messages = project();
+  const think = messages.find(m => m.role === 'assistant' && m.text === '思考后的回答。')!;
+  assert.equal(think.tools.filter(tool => tool.thought).length, 1);
+  const todo = messages.flatMap(m => m.tools).find(tool => tool.name === 'TodoWrite')!;
+  assert.deepEqual(JSON.parse(todo.input).todos.map((item: { status: string }) => item.status), ['completed', 'in_progress', 'pending']);
+  const ask = messages.flatMap(m => m.tools).find(tool => tool.name === 'AskUserQuestion')!;
+  assert.equal(ask.result, undefined);
+  assert.equal(JSON.parse(ask.input).questions[0].options[0].label, '(Recommended) Blue');
+});
+
+test('agy transcript: every step links to the one before without reading it', () => {
+  const records = translateLines(lines, { conversation });
+  const ids = new Set(records.map(record => record.uuid));
+  for (const record of records.slice(1)) assert.ok(ids.has(record.parentUuid as string), `parent of ${record.uuid}`);
+  // A later page alone points at the step before it by id.
+  const later = translateLines(lines.slice(10), { conversation });
+  assert.equal(later[0].parentUuid, stepId(conversation, 9));
+  assert.equal(userRequest('<USER_REQUEST>\na\n\nb\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>'), 'a\n\nb');
+  assert.deepEqual(toolArgs({ a: '"x"', b: '12', c: 'not json', d: 3 }), { a: 'x', b: 12, c: 'not json', d: 3 });
+});
