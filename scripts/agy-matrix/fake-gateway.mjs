@@ -25,11 +25,13 @@ function request(contents) {
   return { text, step: contents.slice(last.index + 1).filter(content => content.role === 'model').length };
 }
 
-export function startGateway({ port = 0, plans = {}, log = () => {} } = {}) {
+/** `extraModels`: more models after the two (Model Number 1…n), for a model list long enough to scroll. */
+export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels = 0 } = {}) {
+  const models = [MODEL, OTHER_MODEL, ...Array.from({ length: extraModels }, (_, index) => model(`gemini-m${index + 1}`, `Model Number ${index + 1}`))];
   const requests = [];
   const server = createServer(async (req, res) => {
     const body = await new Promise(resolve => { let data = ''; req.on('data', part => data += part); req.on('end', () => resolve(data)); });
-    if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models: [MODEL, OTHER_MODEL] })); return; }
+    if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models })); return; }
     let json = {};
     try { json = JSON.parse(body || '{}'); } catch { /* answered as an echo */ }
     const system = (json.systemInstruction?.parts ?? []).map(part => part.text ?? '').join('');

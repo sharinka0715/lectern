@@ -27,7 +27,7 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
 };
 
 test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
-  const gateway = await startGateway({ plans });
+  const gateway = await startGateway({ plans, extraModels: 20 });
   const sandbox = agySandbox({ gatewayPort: gateway.port });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
@@ -106,8 +106,13 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     assert.ok(replies().includes('REPLY to: hello agy'));
     // The running session's model, switched in agy's own panel; the catalog lists the gateway's models.
     const catalog = await backend.modelCatalog(workspace);
-    assert.deepEqual(catalog.models.map(model => model.label), ['Default', 'Fake Model', 'Other Model']);
+    assert.deepEqual(catalog.models.slice(0, 4).map(model => model.label), ['Default', 'Fake Model', 'Other Model', 'Model Number 1']);
+    assert.equal(catalog.models.length, 23);
     await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');
+    // Far down a list that scrolls: found through the panel's search box.
+    await backend.switchModel(workspace, id, again.panePid, 'Model Number 17');
+    assert.equal((await read(id)).statusLine?.modelName, 'Model Number 17');
+    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box after the switch');
     await backend.switchModel(workspace, id, again.panePid, 'Other Model');
     assert.equal((await read(id)).statusLine?.modelName, 'Other Model');
     // A side question: answered above the box, read, dismissed; nothing typed stays behind.

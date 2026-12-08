@@ -225,7 +225,7 @@ export function parseAgyMenu(screen: string, title: string): AgyMenu | undefined
   const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
   if (footer < 0) return undefined;
   const rows = lines.slice(top + 1, footer).flatMap(line => {
-    if (!line.trim() || RULE.test(line.trim()) || /^\s*Search:/u.test(line)) return [];
+    if (!line.trim() || RULE.test(line.trim()) || /^\s*Search:/u.test(line) || /^\s*\[\d+-\d+ of \d+ items?\]$/u.test(line)) return [];
     const match = /^(>| ) (\S.*?)( \(current\))?$/u.exec(line);
     return match ? [{ label: match[2].trim(), focused: match[1] === '>', current: !!match[3] }] : [];
   });

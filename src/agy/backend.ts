@@ -437,13 +437,21 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
     let shown: AgyMenu | undefined;
     for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
     if (!shown) throw new Error(t('agy.dialogChanged'));
-    const target = shown.rows.findIndex(row => row.label === label);
-    if (target < 0) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.nativeMenuChanged')); }
+    // A long list scrolls: typing the name into its search box leaves the row (and few others) on screen.
+    const leave = async () => { await this.keys(workspace, pane.id, 'Escape'); await new Promise(resolve => setTimeout(resolve, 150)); await this.keys(workspace, pane.id, 'Escape'); };
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', label), { tag: 'agy.model.search' });
+    let target = -1;
+    for (let attempt = 0; attempt < 20 && target < 0; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      shown = await menu() ?? shown;
+      target = shown.rows.findIndex(row => row.label === label);
+    }
+    if (target < 0) { await leave(); throw new Error(t('controller.nativeMenuChanged')); }
     const focused = shown.rows.findIndex(row => row.focused);
     if (target !== focused) await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(target - focused) }, () => target > focused ? 'Down' : 'Up'));
     let ready = target === focused;
     for (let attempt = 0; attempt < 20 && !ready; attempt++) { await new Promise(resolve => setTimeout(resolve, 80)); ready = !!(await menu())?.rows[target]?.focused; }
-    if (!ready) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    if (!ready) { await leave(); throw new Error(t('agy.dialogChanged')); }
     await this.keys(workspace, pane.id, 'Enter');
     for (let attempt = 0; attempt < 50; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 200));
