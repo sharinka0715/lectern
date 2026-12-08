@@ -103,6 +103,10 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');
     await backend.switchModel(workspace, id, again.panePid, 'Other Model');
     assert.equal((await read(id)).statusLine?.modelName, 'Other Model');
+    // A side question: answered above the box, read, dismissed; nothing typed stays behind.
+    const asked = await read(id);
+    assert.deepEqual(await backend.askBtw(workspace, id, asked.session.paneId!, asked.panePid!, 'what is two plus two'), ['REPLY to: what is two plus two']);
+    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'the box after /btw');
     await backend.sendMessage(workspace, id, 'after resume');
     await until(async () => (await read(id), replies().includes('REPLY to: after resume') || undefined), 'a reply after resuming');
   } finally {

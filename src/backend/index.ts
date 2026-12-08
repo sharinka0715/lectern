@@ -1857,6 +1857,11 @@ ${after}`;
       });
     });
   }
+  /** agy folders: ask a /btw side question and read its answer (agy/backend.ts askBtw). */
+  agyBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string) {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.agyCli.askBtw(workspace, sessionId, paneId, panePid, question);
+  }
   /** agy folders: rewind to the first of `prompts` (the rest are the prompts after it) in agy's own menu. */
   agyRewind(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]) {
     if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));

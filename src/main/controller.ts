@@ -1577,6 +1577,14 @@ export class Controller extends EventEmitter {
     this.settingRevision++;
     try {
       const restored = watch.snapshot.turnControls?.restoredDraft;
+      if (watch.workspace.agent === 'agy') {
+        // agy answers above its box; the whole exchange is read in one step (no fork or clearing there).
+        if (action.kind !== 'btw') throw new Error(t('agy.unsupported'));
+        const answer = await this.backend.agyBtw(watch.workspace, watch.sessionId, pane, pid, question!);
+        Object.assign(exchange!, { status: 'done', answer: answer.map(text => ({ indent: /^ */u.exec(text)![0].length, runs: [{ text: text.trimStart() }] })) });
+        diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind, agy: true });
+        return;
+      }
       await this.backend.btwStep(watch.workspace, watch.sessionId, pane, pid, action.kind === 'btw' ? { kind: 'ask', question: question!, ...(restored !== undefined && { restored }) }
         : { kind: action.kind === 'btwFork' ? 'fork' : 'clear', question: question! });
       // The prompt put back is gone from Claude Code's box (Lectern's box had the question instead).

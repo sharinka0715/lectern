@@ -10,7 +10,7 @@ import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
-import { agyLastTurn, parseAgyMenu, parseAgyRewindMenu, parseAgyScreen, rewindRow, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, parseAgyBtw, parseAgyMenu, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindRow, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { AgyTopology, translateLines } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -481,5 +481,28 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
       if (!cleared) throw new Error(t('agy.draftInBox'));
     }
     await this.sendMessage(workspace, sessionId, text);
+  }
+  /** agy's /btw: the side question typed and entered, its answer read once complete (expanded with Tab), then
+   * dismissed with Esc. The main turn goes on meanwhile. */
+  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    if (!before.composer?.empty || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    const line = question.replace(/\s+/gu, ' ').trim();
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', `/btw ${line}`), { tag: 'agy.btw' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await this.keys(workspace, pane.id, 'Enter');
+    let last: AgyBtw | undefined, stable = 0, expanded = false;
+    for (let attempt = 0; attempt < 600 && stable < 2; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const block = parseAgyBtw(await this.capture(workspace, pane.id));
+      if (!block?.complete) { stable = 0; last = block; continue; }
+      if (!block.expanded && !expanded) { expanded = true; await this.keys(workspace, pane.id, 'Tab'); stable = 0; continue; }
+      stable = last && JSON.stringify(last.answer) === JSON.stringify(block.answer) ? stable + 1 : 0;
+      last = block;
+    }
+    if (!last?.complete) throw new Error(t('controller.btwNoAnswer'));
+    await this.keys(workspace, pane.id, 'Escape');
+    return last.answer;
   }
 }

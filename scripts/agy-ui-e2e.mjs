@@ -96,6 +96,12 @@ try {
     await other.waitFor({ timeout: 30000 });
     await other.click();
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
+    step('a /btw side question');
+    await send('/btw what is two plus two');
+    const panel = page.locator('section.btw-panel[data-btw-status="done"]');
+    await panel.waitFor({ timeout: 40000 });
+    assert.match(await panel.innerText(), /REPLY to: what is two plus two/);
+    await ready();
     step('rewind to an earlier prompt, then send it edited');
     await ready();
     const first = page.locator('article.message-user:not([data-leaving])', { hasText: 'hello agy' }).first();
@@ -118,7 +124,7 @@ try {
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
   } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'rewind', 'trust'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'btw', 'rewind', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();

@@ -257,3 +257,25 @@ export function rewindRow(menu: AgyMenu, prompts: string[]): number | undefined 
   });
   return found.length === 1 ? found[0] : undefined;
 }
+
+export interface AgyBtw { question: string; answer: string[]; expanded: boolean; complete: boolean }
+/** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question", a blank bar row, the answer
+ * (indented two more), then "┃ Tab to expand · Enter/Esc to dismiss" once it is there. */
+export function parseAgyBtw(screen: string): AgyBtw | undefined {
+  const lines = screenLines(screen);
+  let start = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (/^ ┃ \/btw\b/u.test(lines[i])) { start = i; break; }
+  if (start < 0) return undefined;
+  const rows: string[] = [];
+  let footer: string | undefined;
+  for (const line of lines.slice(start + 1)) {
+    if (!/^ ┃/u.test(line)) break;
+    const body = line.replace(/^ ┃ ?/u, '');
+    if (/^Tab to (?:expand|collapse) · Enter\/Esc to dismiss$/u.test(body.trim())) { footer = body.trim(); break; }
+    rows.push(body);
+  }
+  while (rows.length && !rows[0].trim()) rows.shift();
+  const answer = rows.map(row => row.replace(/^ {2}/u, ''));
+  while (answer.length && !answer.at(-1)!.trim()) answer.pop();
+  return { question: lines[start].replace(/^ ┃ \/btw\s*/u, '').trim(), answer, expanded: !!footer && footer.startsWith('Tab to collapse'), complete: !!footer && answer.length > 0 };
+}
