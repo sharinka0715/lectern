@@ -30,3 +30,19 @@
 6. [x] 桌面端到端测试 `scripts/agy-ui-e2e.mjs`（真实 agy + 假网关）与后端集成测试 `tests/agy-backend.test.ts`；CI 用官方安装脚本装 agy 后照常跑（不需要模拟 agy）。
 7. [x] 其余功能：完全放行续接、运行中切换模型（agy 的 Switch Model 面板）、压缩（命令 + 边界 + 摘要）、回退（/rewind；回退到第一条时 agy 新开会话，对话跟过去）、旁问（/btw）、问答框（选项卡片，手写答案留给终端）、任务清单（update_steps）、权限模式徽标；改名、分叉、自定义设置文件、/goal、子代理栏不适用，界面上不提供。
 8. [x] 订阅模式（Google 账号登录）实测：`agy models` 列出全部模型（推理强度体现在模型名里）；状态栏 JSON 多出 `model.effort`、`quota`（各模型组的 5 小时 / 每周剩余比例）、`cycle_mode`、`plan_tier`；当前模型所属组的额度接到 Lectern 的额度显示；空输入框里的权限模式提示认作空框。
+
+## agy 行为（1.5.26 实测）
+
+- **会话记录**：`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`，一行一步（`step_index`、`type`、`status`、`content`，模型步另有 `thinking`、`tool_calls`、用量）。提问发出即写，模型回复整段结束才写，工具结果在工具结束后写。
+- **回退**：agy 不改写文件，从回退点起重复使用步骤编号往后追加；回退到第一条时则新开一个会话。所以记录 id 取行的字节位置，父记录取此前最近一行、编号小 1 的那行（`AgyTopology`），只读尾部时用 awk 索引补齐前面各行。
+- **压缩**：`/compact` 写一条输入和一条 `CHECKPOINT`（给模型的摘要）。
+- **会话 id**：第一条消息发出后才有；传一个不存在的 `--conversation` id 会被忽略并新建。`/clear` 立刻换新 id。
+- **会话索引**：`conversation_summaries.db`（SQLite，WAL），有标题、预览、步数、工作目录、状态。
+- **状态栏 JSON**：`conversation_id`、`model`、`context_window`、`agent_state`（initializing、authenticating、idle、working、tool_use）、`tool_confirmation_pending`、`pending_input_count`；登录账号另有 `model.effort`、`quota`、`cycle_mode`、`plan_tier`、`email`（Lectern 不读邮箱）。`transcript_path` 少了 `-cli`，不可用。命令只是时不时运行，状态以屏幕为准。
+- **屏幕**：不用备用屏；提问行粗体蓝，回复不带样式；输入框上下各一条整宽横线，回合之间是半宽横线；忙碌行是盲文转圈字符加说明；排队行 `▸ 文本 (alt+m to send immediately)`；中断 `⎿  Interrupted · …`；登录账号的空框里有灰色的模式提示。
+- **对话框**：命令权限（4 个选项）、新建文件、修改文件（带差异）、提问（编号选项 + Write-in）、信任文件夹；页脚 `↑/↓ Navigate · …`。回退列表和 Switch Model 面板的页脚是 `Keyboard: ↑/↓ Navigate …`，长列表下方有 `[a-b of n items]`。
+- **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 0.1 秒）清空有字的框，框空且有历史时打开回退列表；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
+- **/btw**：答案出现在输入框上方带竖线的块里，Tab 展开，Enter/Esc 收起，主回合不受影响。
+- **完全放行**：`--dangerously-skip-permissions` 没有确认框。
+- **模型**：`agy models` 每行「id<TAB>名称」；推理强度体现在模型名里（如 Gemini 4 Neon (High)）。网关模型 `/effort` 不可调。
+- **额度**：`agy usage --json` 与状态栏 `quota` 一致：Gemini 一组、Claude/GPT 一组，各有 5 小时与每周的剩余比例和重置时间。
