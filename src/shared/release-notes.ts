@@ -10,6 +10,7 @@
 // English readers then see the Chinese. Released versions need both languages
 // (tests/release-notes.test.ts).
 import type { Locale } from './i18n';
+import { compareVersions } from './update-check';
 
 /** One change: Chinese and English, or (pending only) Chinese alone. */
 export type ReleaseItem = string | readonly [zh: string, en: string];
@@ -26,12 +27,10 @@ export function releaseItemText(item: ReleaseItem, locale: Locale): string {
   return typeof item === 'string' ? item : locale === 'en' && item[1] ? item[1] : item[0];
 }
 
-const order = (version: string) => version.split('.').map(Number);
-/** True when version a is later than version b (both "major.minor.patch"). */
+/** True when version a is later than version b ("major.minor.patch", a pre-release such as 0.3.5-agy.1
+ * coming before its release). */
 export function isLaterVersion(a: string, b: string): boolean {
-  const [x, y] = [order(a), order(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
+  return compareVersions(a, b) > 0;
 }
 
 export const releaseNotes: ReleaseNote[] = [

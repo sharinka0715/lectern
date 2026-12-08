@@ -24,11 +24,7 @@ test('the current version has release notes: features and fixes listed separatel
   assert.equal(releaseNotes[current]?.version, version, `add an entry for ${version} at the top of src/shared/release-notes.ts`);
   const versions = releaseNotes.map(note => note.version);
   assert.equal(new Set(versions).size, versions.length, 'one entry per version');
-  const order = (v: string) => v.split('.').map(Number);
-  for (let i = 1; i < versions.length; i++) {
-    const [a, b] = [order(versions[i - 1]), order(versions[i])];
-    assert.ok(a[0] > b[0] || a[0] === b[0] && (a[1] > b[1] || a[1] === b[1] && a[2] > b[2]), `${versions[i - 1]} before ${versions[i]}`);
-  }
+  for (let i = 1; i < versions.length; i++) assert.ok(isLaterVersion(versions[i - 1], versions[i]), `${versions[i - 1]} before ${versions[i]}`);
   for (const note of releaseNotes) {
     assert.ok(note.features.length + (note.changes?.length ?? 0) + note.fixes.length > 0, `${note.version} lists something`);
     for (const item of [...note.features, ...(note.changes ?? []), ...note.fixes]) assertChinese(typeof item === 'string' ? item : item[0]);
@@ -60,4 +56,8 @@ test('version order helper compares numerically', () => {
   assert.equal(isLaterVersion('0.2.0', '0.1.99'), true);
   assert.equal(isLaterVersion('0.1.16', '0.1.16'), false);
   assert.equal(isLaterVersion('0.1.15', '0.1.16'), false);
+  // A pre-release (a temporary build such as 0.3.5-agy.1) comes after the last release and before its own.
+  assert.equal(isLaterVersion('0.3.5-agy.1', '0.3.4'), true);
+  assert.equal(isLaterVersion('0.3.5', '0.3.5-agy.1'), true);
+  assert.equal(isLaterVersion('0.3.5-agy.2', '0.3.5-agy.1'), true);
 });

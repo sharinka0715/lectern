@@ -103,8 +103,11 @@ export class AgyBackend {
     }
     // Saved conversations of this folder; one a new chat became stays under the chat's id.
     const owner = new Map([...this.aliases].map(([session, conversation]) => [conversation, session]));
+    // A folder whose saved conversations are not scanned (historyScan: false) lists only what runs or Lectern
+    // started this run; their titles still come from the index.
     for (const row of index ?? []) {
       if (!row.folders.some(folder => location.aliases.includes(folder))) continue;
+      if (workspace.historyScan === false && !owner.has(row.id)) continue;
       const id = owner.get(row.id) ?? row.id;
       if (listed.has(id) || listed.has(row.id)) continue;
       listed.add(id);
