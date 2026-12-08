@@ -138,3 +138,22 @@ test('restore moves to Restore conversation one row at a time, each move read ba
   assert.deepEqual(calls, ['down', 'accept']);
   assert.equal(result?.restoredDraft, 'repeat');
 });
+
+test('closing the list does not need the frame it was clicked on: a redrawn list still closes', async () => {
+  // The panel showed one frame; Claude Code redrew the list (another focus, as after "Never mind") before the click.
+  const shown = page(1, ['repeat', 'repeat', 'last'], 1, 0), redrawn = page(1, ['repeat', 'repeat', 'last'], 1, 1);
+  assert.notEqual(readRewind(shown)!.signature, readRewind(redrawn)!.signature);
+  let viewport = redrawn;
+  const calls: string[] = [];
+  const frame = () => ({ paneId: '%1', panePid: 7, viewport });
+  const driver: TurnDriver = {
+    frame: async () => frame(),
+    pasteForTurn: async () => assert.fail(),
+    keyForTurn: async key => { calls.push(key); viewport = draft([], ''); return frame(); },
+  };
+  await performTurnAction(driver, '%1', 7, { kind: 'cancelRewind', signature: readRewind(shown)!.signature });
+  assert.deepEqual(calls, ['cancel']);
+  // The other choices stay bound to their frame.
+  viewport = redrawn;
+  await assert.rejects(performTurnAction(driver, '%1', 7, { kind: 'next', signature: readRewind(shown)!.signature }));
+});

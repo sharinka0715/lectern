@@ -87,6 +87,8 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   turnIndexReading?: Promise<TurnIndexEntry[]>;
   /** The session's subagent folder as the poll last listed it, and when (core/subagent-status.ts). */
   subagents?: SubagentListing; subagentsAt?: number;
+  /** The rewind panel's stage as last read (diagnostics: controller.rewind.view). */
+  rewindView?: string;
   /** Whether the latest read found the process that runs the session, and when that process started:
    * from a Lectern pane (`paneLive`), else from the native record of a process elsewhere. */
   live?: SessionLiveness; nativeStartedAt?: number; paneLive?: boolean;
@@ -889,6 +891,12 @@ export class Controller extends EventEmitter {
         memory = undefined;
       }
       const rewind = result.active && memory?.pickerOpen ? readRewind(result.viewport ?? '') : undefined;
+      // What the rewind panel shows (its stage), each time it changes: a panel that stops following the native menu shows here.
+      const rewindView = memory?.pickerOpen ? rewind?.stage ?? 'unread' : undefined;
+      if (rewindView !== watch.rewindView) {
+        diagnostic.event('controller.rewind.view', { watchId: watch.id, sessionId: watch.sessionId, from: watch.rewindView, to: rewindView, hasMore: result.hasMore });
+        watch.rewindView = rewindView;
+      }
       const editor = result.active ? turnComposer(result.viewport ?? '', result.styledViewport) : undefined;
       // Claude Code's /btw panel in place of the input box: the reply, if any, runs on above it.
       const btwPanel = result.active && result.viewport ? readBtw(result.viewport) : undefined;
@@ -1383,6 +1391,9 @@ export class Controller extends EventEmitter {
   }
   async turnAction(workspaceId: string, sessionId: string, pane: string, pid: number, action: TurnAction) {
     const watch = this.watch;
+    // Content-free: the action's kind (a rewind choice is a native label), and what the panel showed when it came.
+    diagnostic.event('controller.turn.action', { sessionId, kind: typeof action?.kind === 'string' ? action.kind : typeof action,
+      ...(action?.kind === 'restore' && { choice: action.choice }), panel: watch?.snapshot.turnControls?.rewind?.stage, busy: this.sending || this.turnBusy });
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.failures ||
         watch.snapshot.paneId !== pane || watch.snapshot.panePid !== pid) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (!action || typeof action !== 'object') throw new Error(t('controller.invalidTurnAction'));
@@ -1397,7 +1408,8 @@ export class Controller extends EventEmitter {
     const currentMemory = this.turnMemory.get(turnKey);
     const memory: TurnMemory = currentMemory?.pane === pane && currentMemory.pid === pid ? currentMemory : {pane,pid};
     const menu = watch.snapshot.turnControls?.rewind;
-    if ('signature' in action && (!memory.pickerOpen || menu?.signature !== action.signature)) throw new Error(t('controller.rewindMenuUpdated'));
+    // A close only needs the panel open; the other choices are bound to the list they were made on.
+    if ('signature' in action && (!memory.pickerOpen || action.kind !== 'cancelRewind' && menu?.signature !== action.signature)) throw new Error(t('controller.rewindMenuUpdated'));
     if (action.kind === 'sendRestored' && (!watch.snapshot.turnControls?.restoredDraft || watch.snapshot.turnControls.restoredDraft !== action.original)) throw new Error(t('controller.nativeDraftChanged'));
     if (watch.workspace.agent === 'agy' && action.kind === 'rewindTo') return this.agyRewind(watch, sessionId, pane, pid, action.uuid, turnKey);
     this.sending = this.turnBusy = true;

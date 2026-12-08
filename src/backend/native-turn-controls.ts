@@ -447,8 +447,10 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   }
   if (!('signature' in action)) throw changed();
   let menu = readRewind(initial.viewport);
+  // Closing does not depend on what the list shows: Claude Code redraws it after "Never mind" (the focused row's
+  // code changes come a moment later), and a close clicked on the earlier frame was refused and left the menu open.
+  if (action.kind === 'cancelRewind' && menu) { await press('cancel', undefined, onMenu(menu)); return; }
   if (!menu || menu.signature !== action.signature) throw changed();
-  if (action.kind === 'cancelRewind') { await press('cancel', undefined, onMenu(menu)); return; }
   if (action.kind === 'previous' || action.kind === 'next') {
     if (menu.stage !== 'checkpoint') throw changed();
     await press(action.kind === 'previous' ? 'up' : 'down', undefined, onMenu(menu));

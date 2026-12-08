@@ -109,7 +109,10 @@ async function initializeDiagnostics() {
   }
   if (process.env.LECTERN_DIAGNOSTIC_CONTENT === '0') captureContent = false;
   if (process.env.LECTERN_DIAGNOSTIC_CONTENT === '1') captureContent = true;
-  configureDiagnostics({ directory: process.env.LECTERN_LOG_DIR || path.join(app.getPath('userData'), 'diagnostics'), captureContent });
+  // LECTERN_LOG_MAX_FILES: how many rotated files to keep (the compatibility matrix keeps a whole run's).
+  const maxFiles = Number(process.env.LECTERN_LOG_MAX_FILES);
+  configureDiagnostics({ directory: process.env.LECTERN_LOG_DIR || path.join(app.getPath('userData'), 'diagnostics'), captureContent,
+    ...(Number.isSafeInteger(maxFiles) && maxFiles > 0 && { maxFiles }) });
   diagnostic.event('app.start', {
     version: app.getVersion(), platform: process.platform, arch: process.arch,
     electron: process.versions.electron, node: process.versions.node,
