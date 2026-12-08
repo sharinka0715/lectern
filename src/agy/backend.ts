@@ -244,7 +244,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor)
     const screen = parseAgyScreen(capture.replace(SGR, ''));
     const lastTurn = live ? agyLastTurn(capture) : undefined;
     const activity = agyNativeActivity(status);
-    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting' : activity.status ?? 'idle';
+    // The screen decides: a dialog waits, the spinner row works. The status line can lag (agy runs the command
+    // now and then) and reports initializing or authenticating while the box already takes input.
+    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting' : 'idle';
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
     const observation = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),

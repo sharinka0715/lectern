@@ -49,9 +49,14 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     assert.ok(created.paneId);
     const id = created.id;
     display = new MessageDisplay(id);
-    const idle = await read(id);
-    assert.equal(idle.active, true);
-    assert.equal(idle.agy?.screen.composer?.empty, true);
+    // agy may still be drawing right after the box first showed: wait for an idle, empty box.
+    let seen = '';
+    const idle = await until(async () => {
+      const result = await read(id);
+      seen = result.terminalFrame?.ansi.replace(/\x1b\[[0-9;:]*m/g, '') ?? '(no frame)';
+      return result.active && result.agy?.screen.composer?.empty ? result : undefined;
+    }, 'an idle box').catch(error => { throw new Error(`${error.message}; the pane showed:\n${seen}`); });
+    assert.equal(idle.nativeStatus, 'idle');
     // The first message names the conversation; the session keeps the new chat's id.
     await backend.sendMessage(workspace, id, 'hello agy');
     await until(async () => (await read(id), replies().includes('REPLY to: hello agy') || undefined), 'the first reply');

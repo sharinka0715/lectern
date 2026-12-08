@@ -31,7 +31,7 @@ test('agy status line: the sample decodes to the conversation, model, context an
   assert.equal(decodeAgyStatus(frame({ ...payload, product: 'claude' })), undefined);
 });
 
-test('agy status line: the launch command keeps the latest sample in its own pane', async () => {
+test('agy status line: the launch command keeps the latest sample in its own pane', { skip: process.platform === 'win32' && 'tmux does not run on Windows' }, async () => {
   const tmux = isolateTmux('agystatus');
   try {
     const version = execFileSync('tmux', ['-V']).toString().trim();
