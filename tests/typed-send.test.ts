@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Backend, quoteShell, runCommand } from '../src/backend';
@@ -87,5 +87,36 @@ test('part of the message in the box (a pasted line lost further down): cleared 
     await pause(300);
     assert.deepEqual(prompts(root), []);
     assert.match(await capture(paneId), /^❯ *$/m);
+  });
+});
+
+// During a reply (and when sending a prompt a stop or rewind put back) the text goes through the turn
+// driver's pasteForTurn, which waits for its first line the same way (the matrix's multiline-rewind-goal
+// on 2.1.300 left the other lines in the box without it).
+const GOAL = '/goal Finish tonight\n1. run the evaluation\n2. start the training';
+async function heldReply(backend: Backend, workspace: Workspace, root: string, capture: (pane: string) => Promise<string>) {
+  const { session, paneId } = await ready(backend, workspace, capture);
+  await backend.sendMessage(workspace, session.id, 'Hold this reply mock-hold');
+  for (let i = 0; i < 200 && !/esc to interrupt/u.test(await capture(paneId)); i++) await pause(25);
+  const { panePid } = await backend.readSession(workspace, session.id, true);
+  return { session, paneId, pid: panePid!, release: () => writeFile(join(root, 'config', 'mock-release'), '') };
+}
+
+test('a /goal of several lines during a reply: a lost first line is pasted again before the others', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+  await withMock(t, 1, async (backend, workspace, root, capture) => {
+    const { session, paneId, pid, release } = await heldReply(backend, workspace, root, capture);
+    await backend.turnAction(workspace, session.id, paneId, pid, { kind: 'command', text: GOAL });
+    await release();
+  });
+});
+
+test('a /goal whose first line never lands during a reply: the other lines are not typed, nothing is left in the box', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+  await withMock(t, 99, async (backend, workspace, root, capture) => {
+    const { session, paneId, pid, release } = await heldReply(backend, workspace, root, capture);
+    await assert.rejects(backend.turnAction(workspace, session.id, paneId, pid, { kind: 'command', text: GOAL }), /没有完整收到这条消息，没有发送，输入框已清空/);
+    const screen = await capture(paneId);
+    assert.doesNotMatch(screen, /run the evaluation|start the training/u, 'no line of it in the box');
+    assert.match(screen, /esc to interrupt/u, 'the reply goes on');
+    await release();
   });
 });

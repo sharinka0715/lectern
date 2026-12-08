@@ -2107,8 +2107,27 @@ END {
         const tail = footerOnly && turnComposer(viewport)?.tailLines;
         const typing = this.typedInput(pane.id, text);
         if (typing && await bindings.permits(last.location.claudeDir, 'ctrl+j', ['Chat'])) {
-          // The turn action checks the box holds the text before its Enter (native-turn-controls).
-          const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput([typing.head, typing.rest].filter(Boolean).join('\n'), observeAfter), false, tail ? tail - 1 : undefined);
+          // The turn action checks the box holds the text before its Enter (native-turn-controls). A first
+          // line pasted on its own is awaited before the rest is typed, as typeChecked does: 2.1.300 and
+          // 2.1.321 drop that paste now and then, and the lines typed after it landed without it (the
+          // matrix's multiline-rewind-goal left them in the box). Pasted again once into a box still empty.
+          if (typing.head) {
+            const first = text.split('\n')[0];
+            for (let attempt = 1; ; attempt++) {
+              const headTail = footerOnly && turnComposer(last.viewport)?.tailLines;
+              await input(pane.id, 'ctrl+j', ['Chat'], typing.head, false, headTail ? headTail - 1 : undefined);
+              let editor: ReturnType<typeof turnComposer>;
+              for (const end = Date.now() + 2000; ; await new Promise(resolve => setTimeout(resolve, 60))) {
+                editor = turnComposer((await read(false)).viewport);
+                if (boxHolds(editor, first) || Date.now() >= end) break;
+              }
+              if (boxHolds(editor, first)) break;
+              diagnostic.event('backend.turn.first_line_missing', { paneId: pane.id, attempt, empty: !!editor?.empty }, 'warn');
+              if (attempt >= 2 || !editor?.empty) throw new Error(t(editor?.empty ? 'backend.typedNotSentCleared' : 'backend.typedNotSentLeft'));
+            }
+          }
+          const restTail = footerOnly && turnComposer(last.viewport)?.tailLines;
+          const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput(typing.rest, observeAfter), false, restTail ? restTail - 1 : undefined);
           return observeAfter ? turnFrame(frame) : undefined;
         }
         try {
