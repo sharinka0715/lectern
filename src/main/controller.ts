@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { TurnAction } from '../shared/turn-controls';
 import { checkpointPosition, RewindRecordChanged, type RewindTarget } from '../backend/native-turn-controls';
 import { boxHolds, canInterruptTurn, readRewind, turnComposer } from '../core/turn-controls';
-import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage } from '../backend';
+import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage, type ReadResult } from '../backend';
 import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
 import { observeGoal, type GoalInputs } from './goal-observation';
 import { repairSlices } from '../backend/transcript-pages';
@@ -1012,6 +1012,8 @@ export class Controller extends EventEmitter {
       // A stop that kept the prompt still waits a moment for Claude Code to put one back; a summary, until written.
       const awaitingTakeBack = !memory?.restoredDraft && (!!stopped && Date.now() - stopped.at < 5000 || !!summary && Date.now() - summary.at < SUMMARY_TAKE_BACK_MS);
       if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty && !awaitingTakeBack) this.turnMemory.delete(turnKey);
+      // agy: a prompt a rewind put back is gone from its box once sent or cleared.
+      if (memory && result.agy && !this.turnBusy && result.agy.screen.composer?.empty) this.turnMemory.delete(turnKey);
       watch.inactiveHistory = inactiveFilter = !result.active && !result.hasMore;
       watch.nativeTasks = result.active && !result.hasMore ? result.nativeTasks : undefined;
       const messages = presentedMessages(watch);
@@ -1155,11 +1157,11 @@ export class Controller extends EventEmitter {
           ? editor?.suggestion : undefined,
         question, questionBusy: !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: watch.question?.unconfirmed,
         permission, permissionBusy: !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: watch.permission?.unconfirmed,
-        turnControls: result.active && result.agy && !question ? {
+        turnControls: result.active && result.agy && !question ? agyTurnControls(result.agy, memory, {
           running: !result.hasMore && !composerOverlap && !!result.agy.screen.busy,
           canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !!result.agy.screen.busy,
           queued: result.hasMore ? [] : result.agy.screen.queued,
-        } : result.active && !result.directoryTrust && !question ? {
+        }) : result.active && !result.directoryTrust && !question ? {
           running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && (btwPanel ? btwMain : !!editor?.running && editor.empty),
           // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
           canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !rewind && !restoredDraft &&
@@ -1356,6 +1358,27 @@ export class Controller extends EventEmitter {
       if (this.watch === watch) this.schedulePoll(watch, 0, true);
     }
   }
+  /** agy's rewind is one step in its own menu: the prompt (and the prompts after it, to find its row) goes
+   * back into agy's box, and from there into Lectern's (turnControls.restoredDraft). */
+  private async agyRewind(watch: Watch, sessionId: string, pane: string, pid: number, uuid: string, turnKey: string) {
+    const prompts = watch.display.getMessages().filter(message => message.role === 'user' && message.source === 'jsonl');
+    const at = prompts.findIndex(message => message.rewindUuid === uuid);
+    if (at < 0 || prompts.filter(message => message.rewindUuid === uuid).length !== 1) throw new Error(t('controller.rewindTargetUnverified'));
+    const texts = prompts.slice(at).map(message => message.text);
+    this.sending = this.turnBusy = true;
+    this.settingRevision++;
+    try {
+      await this.backend.agyRewind(watch.workspace, sessionId, pane, pid, texts);
+      const restoredUuid = watch.display.confirmNativeRewind(texts[0], uuid);
+      this.turnMemory.set(turnKey, { pane, pid, restoredDraft: texts[0], restoredUuid });
+      diagnostic.event('controller.agy.rewind', { watchId: watch.id, sessionId, rewound: !!restoredUuid });
+      return {};
+    } finally {
+      this.sending = this.turnBusy = false;
+      this.settingRevision++;
+      if (this.watch === watch) this.schedulePoll(watch, 0, true);
+    }
+  }
   async turnAction(workspaceId: string, sessionId: string, pane: string, pid: number, action: TurnAction) {
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.failures ||
@@ -1374,6 +1397,7 @@ export class Controller extends EventEmitter {
     const menu = watch.snapshot.turnControls?.rewind;
     if ('signature' in action && (!memory.pickerOpen || menu?.signature !== action.signature)) throw new Error(t('controller.rewindMenuUpdated'));
     if (action.kind === 'sendRestored' && (!watch.snapshot.turnControls?.restoredDraft || watch.snapshot.turnControls.restoredDraft !== action.original)) throw new Error(t('controller.nativeDraftChanged'));
+    if (watch.workspace.agent === 'agy' && action.kind === 'rewindTo') return this.agyRewind(watch, sessionId, pane, pid, action.uuid, turnKey);
     this.sending = this.turnBusy = true;
     this.settingRevision++;
     // The prompt a stop is about, as Lectern knows it before the key.
@@ -1941,4 +1965,12 @@ export class Controller extends EventEmitter {
     await this.catalogs.dispose();
     await this.backend.dispose();
   }
+}
+
+/** An agy session's turn controls: its busy row and queue, and a prompt a rewind put back while agy's box
+ * still holds it (folded or wrapped there); other text in agy's box keeps Lectern from sending over it. */
+function agyTurnControls(read: NonNullable<ReadResult['agy']>, memory: TurnMemory | undefined, controls: { running: boolean; canStop: boolean; queued: string[] }) {
+  const box = read.screen.composer, flat = (text: string) => text.replace(/\s+/gu, '');
+  const restoredDraft = memory?.restoredDraft && box && !box.empty && !read.screen.busy && (box.folded || flat(box.text) === flat(memory.restoredDraft)) ? memory.restoredDraft : undefined;
+  return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy };
 }

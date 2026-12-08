@@ -1857,6 +1857,11 @@ ${after}`;
       });
     });
   }
+  /** agy folders: rewind to the first of `prompts` (the rest are the prompts after it) in agy's own menu. */
+  agyRewind(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]) {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.agyCli.rewindTo(workspace, sessionId, paneId, panePid, prompts);
+  }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void, position?: TranscriptPosition, instanceId?: string) {
     if (workspace.agent === 'agy') return this.agyCli.turnAction(workspace, sessionId, paneId, panePid, action);
     assertPaneId(paneId);

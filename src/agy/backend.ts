@@ -10,7 +10,7 @@ import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
-import { agyLastTurn, parseAgyMenu, parseAgyScreen, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, parseAgyMenu, parseAgyRewindMenu, parseAgyScreen, rewindRow, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { AgyTopology, translateLines } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -38,6 +38,8 @@ export class AgyBackend {
   private readonly locations = new Map<string, AgyLocation>();
   /** A new chat's own id (the pane's) → the conversation agy named once the first message went out. */
   private readonly aliases = new Map<string, string>();
+  /** Panes Lectern is rewinding (until when): a new conversation id there is the rewind's, not a /clear. */
+  private readonly rewinding = new Map<string, number>();
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
   private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology }>();
@@ -208,6 +210,14 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor)
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
     const reported = status && status.pid === pane!.pid ? status.conversationId : '';
+    const rewound = !!pane && (this.rewinding.get(pane.id) ?? 0) > Date.now();
+    if (pane && live && reported && pane.conversationId && reported !== pane.conversationId && rewound) {
+      // Rewinding to the first prompt starts a new conversation: the session follows it.
+      await this.rebind(workspace, pane.id, sessionId, reported);
+      this.aliases.set(sessionId, reported);
+      this.rewinding.delete(pane.id);
+      return again ? this.readSession(workspace, sessionId, false) : this.unread(sessionId);
+    }
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
       // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history.
       await this.rebind(workspace, pane.id, reported, reported);
@@ -321,6 +331,7 @@ ${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`
   }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
     if (action.kind === 'queue' || action.kind === 'steer') { await this.sendMessage(workspace, sessionId, action.text, action.kind === 'steer'); return {}; }
+    if (action.kind === 'sendRestored') { await this.sendRestored(workspace, sessionId, action.text); return {}; }
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     const screen = parseAgyScreen(await this.capture(workspace, pane.id));
@@ -428,5 +439,47 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
       if (status?.modelName === label || status?.modelId === label) return;
     }
     throw new Error(t('controller.processChangedConfirm'));
+  }
+  /** agy's rewind (chat only): /rewind, the prompt's row found by its words and the prompts after it, the arrow
+   * keys up to it (focus checked), Enter. agy puts the prompt back into its box and forgets what came after. */
+  async rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', '/rewind'), { tag: 'agy.rewind' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await this.keys(workspace, pane.id, 'Enter');
+    const menu = async () => parseAgyRewindMenu(await this.capture(workspace, pane.id));
+    let shown: AgyMenu | undefined;
+    for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
+    if (!shown) throw new Error(t('agy.dialogChanged'));
+    const target = rewindRow(shown, prompts), focused = shown.rows.findIndex(row => row.focused);
+    if (target === undefined) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
+    if (target !== focused) await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(focused - target) }, () => target < focused ? 'Up' : 'Down'));
+    let ready = target === focused;
+    for (let attempt = 0; attempt < 20 && !ready; attempt++) { await new Promise(resolve => setTimeout(resolve, 80)); ready = !!(await menu())?.rows[target]?.focused; }
+    if (!ready) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    this.rewinding.set(pane.id, Date.now() + 15_000);
+    await this.keys(workspace, pane.id, 'Enter');
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
+      if (box && !box.empty) return { restoredDraft: prompts[0] };
+    }
+    throw new Error(t('controller.restoreDraftUnchecked'));
+  }
+  /** Send what Lectern's box holds in place of a prompt a rewind put back: agy's box emptied (two Esc), then sent. */
+  async sendRestored(workspace: Workspace, sessionId: string, text: string): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId);
+    const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
+    if (box && !box.empty) {
+      await this.keys(workspace, pane.id, 'Escape');
+      await new Promise(resolve => setTimeout(resolve, 120));
+      await this.keys(workspace, pane.id, 'Escape');
+      let cleared = false;
+      for (let attempt = 0; attempt < 15 && !cleared; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); cleared = !!parseAgyScreen(await this.capture(workspace, pane.id)).composer?.empty; }
+      if (!cleared) throw new Error(t('agy.draftInBox'));
+    }
+    await this.sendMessage(workspace, sessionId, text);
   }
 }

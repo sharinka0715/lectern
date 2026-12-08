@@ -96,6 +96,17 @@ try {
     await other.waitFor({ timeout: 30000 });
     await other.click();
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
+    step('rewind to an earlier prompt, then send it edited');
+    await ready();
+    const first = page.locator('article.message-user:not([data-leaving])', { hasText: 'hello agy' }).first();
+    await first.hover();
+    await first.locator('button.message-rewind').click();
+    await page.waitForFunction(() => document.querySelector('form.composer textarea')?.value === 'hello agy', null, { timeout: 30000 });
+    await page.waitForFunction(() => ![...document.querySelectorAll('article.message-user:not([data-leaving])')].some(el => el.innerText.includes('SLOW stream')), null, { timeout: 30000 });
+    await input.fill('hello again');
+    await page.locator('form.composer .send-button').click();
+    await waitReply('REPLY to: hello again');
+    assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: 'SLOW stream' }).count(), 0, 'the turns after the rewind are gone');
   } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
     step('folder trust as a card, then the first message');
@@ -107,7 +118,7 @@ try {
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
   } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'trust'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'rewind', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();
