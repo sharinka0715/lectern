@@ -15,8 +15,10 @@ const errorText = (error: unknown) => String(error instanceof Error ? error.mess
  * machine's (read once per run, and again when a switch in a conversation saved
  * new defaults); the choice applies to this chat's launch only and is never saved
  * as a default. */
-export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile }: {
+export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile, noFile }: {
   workspaceId: string; choices: LaunchChoices; onChange(next: LaunchChoices): void; disabled?: boolean; file: string | null; onFile(next: string | null): void;
+  /** No settings file to choose (Antigravity CLI folders). */
+  noFile?: boolean;
 }) {
   const [state, setState] = useState<ModelCatalogState>({ status: "loading" });
   const [openKind, setOpenKind] = useState<Kind | "file">();
@@ -101,12 +103,12 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}
     </button>)}
-    <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
+    {!noFile && <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
       data-setting-kind="file" aria-label={t('conversationSettings.title')} aria-haspopup="dialog" aria-expanded={openKind === "file"}
       disabled={disabled} {...tip(file ?? t('conversationSettings.default'), t('conversationSettings.help'))}
       onClick={() => setOpenKind(openKind === "file" ? undefined : "file")}>
       <span>{file ? file.split("/").at(-1) : t('conversationSettings.default')}</span><ChevronDown size={11} />
-    </button>
+    </button>}
     {openKind === "file" && <section ref={fileMenu} className="session-setting-menu settings-file-menu" role="dialog" aria-label={t('conversationSettings.title')} data-setting-menu="file">
       <div className="setting-menu-heading"><strong>{t('conversationSettings.title')}</strong>
         <button className="icon-button" type="button" aria-label={t('settings.closeMenu')} onClick={() => setOpenKind(undefined)}><X size={14} /></button>

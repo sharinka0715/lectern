@@ -2065,7 +2065,7 @@ function ChatPane({ view, resumes, setResume }: {
             />
           )}
           {launch && launch.phase !== "creating" && launch.sessionId === sessionId && <div className="resume-bar first-message-bar" role="status">
-            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t('app.firstQueued')}</span>
+            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t(workspace?.agent === "agy" ? 'app.firstQueuedAgy' : 'app.firstQueued')}</span>
             {launch.phase === "waiting" && <button type="button" onClick={cancelFirstMessage}>{t('app.cancelSend')}</button>}
           </div>}
           {snapshot?.pendingFork && <div className="resume-bar">
@@ -2109,7 +2109,7 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="composer-input">
             <textarea
               ref={inputRef}
-              aria-label={t('app.messageLabel')}
+              aria-label={t(workspace?.agent === "agy" ? 'app.messageLabelAgy' : 'app.messageLabel')}
               placeholder={promptSuggestion ?? composerPlaceholder({
                 workspace: !!workspace, sessionId: !!sessionId, snapshot: !!snapshot, paneId: !!paneId,
                 canSend, inTurn, compacting, terminalLocked, draftOccupied: !!controls?.draftOccupied,
@@ -2169,7 +2169,7 @@ function ChatPane({ view, resumes, setResume }: {
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
             <div className="composer-settings" ref={composerContext}>
               {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} onChange={setDraftChoices}
-                file={draftFile} onFile={setDraftFile}
+                file={draftFile} onFile={setDraftFile} noFile={workspace?.agent === "agy"}
                 disabled={!!launch || busy || !!disconnected} /> : <SessionSettings key={settingScope} workspaceId={workspaceId} sessionId={sessionId} paneId={paneId} status={activeStatus}
                 navigationStatus={snapshot?.navigationStatus} nativeInputReady={snapshot?.settingsInputReady}
                 pendingSettingCommand={snapshot?.pendingSettingCommand} settings={snapshot?.settings}
