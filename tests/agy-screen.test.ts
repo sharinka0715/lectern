@@ -89,19 +89,17 @@ test('agy commands: messages and /compact, /clear go through; panel commands sta
   for (const text of ['/model', '/statusline x', '/rewind', '/resume']) assert.throws(() => assertAgySendable(text));
 });
 
-test('agy screen: the rewind list and finding a prompt\'s row by its words and the prompts after it', async () => {
-  const { parseAgyRewindMenu, rewindRow } = await import('../src/agy/screen');
+test('agy screen: the rewind list, its window line and matching a row to a prompt', async () => {
+  const { parseAgyRewindMenu, rewindRowIs, rewindCommandRow } = await import('../src/agy/screen');
   const rule = '─'.repeat(120);
-  const screen = [rule, '>', rule, 'Rewind Conversation', '  message one', '    (9m ago)', '  same words', '    (9m ago)', '  same words', '    (9m ago)',
-    '  /compact', '    (9m ago)', '  last one', '    (1m ago)', '> (current)', 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel', 'SL'].join('\n');
+  const screen = [rule, '>', rule, 'Rewind Conversation', '  message one', '    (9m ago)', '  same words', '    (9m ago)',
+    '  /compact', '    (9m ago)', '  last one', '    (1m ago)', '> (current)', '  [3-6 of 6 items]', 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel', 'SL'].join('\n');
   const menu = parseAgyRewindMenu(screen)!;
-  assert.deepEqual(menu.rows.map(row => row.label), ['message one', 'same words', 'same words', '/compact', 'last one', '(current)']);
+  assert.deepEqual(menu.rows.map(row => row.label), ['message one', 'same words', '/compact', 'last one', '(current)']);
   assert.equal(menu.rows.at(-1)!.focused, true);
-  assert.equal(rewindRow(menu, ['message one', 'same words', 'same words', 'last one']), 0);
-  // Repeated words: the prompts after it tell the rows apart (slash command rows are skipped).
-  assert.equal(rewindRow(menu, ['same words', 'same words', 'last one']), 1);
-  assert.equal(rewindRow(menu, ['same words', 'last one']), 2);
-  assert.equal(rewindRow(menu, ['last one\nsecond line']), 4);
-  assert.equal(rewindRow(menu, ['not there']), undefined);
+  assert.equal(rewindRowIs('last one', 'last one\nsecond line'), true);
+  assert.equal(rewindRowIs('a long prompt that agy cut…', 'a long prompt that agy cut short here'), true);
+  assert.equal(rewindRowIs('same words', 'other words'), false);
+  assert.equal(rewindCommandRow('/compact'), true);
   assert.equal(parseAgyRewindMenu(screen.replace('> (current)', '  (current)')), undefined);
 });

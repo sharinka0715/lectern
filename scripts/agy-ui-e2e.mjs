@@ -15,6 +15,7 @@ const agy = findAgy();
 if (!agy) { console.log('SKIP agy-ui-e2e: agy is not installed'); process.exit(0); }
 const plans = {
   SLOW: [{ chunks: [{ text: 'slow one\n' }, { text: 'slow two', delay: 3000 }] }],
+  ASK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Which color do you prefer?', options: ['(Recommended) Blue', 'Green', 'Red'] }] } }] }, { text: 'Got the answer.' }],
   LAGGY: [{ chunks: [{ text: 'laggy one\n' }, { text: 'laggy two', delay: 4000 }] }],
   HOLD: [{ chunks: [{ text: 'Starting a slow reply…\n' }, { text: 'never shown', delay: 60000 }] }],
   TOOL_RUN: [{ chunks: [{ text: 'Running it.' }], calls: [{ name: 'run_command', args: { CommandLine: 'echo from-tool > tool.txt', toolSummary: 'Write tool.txt', WaitMsBeforeAsync: 10000 } }] }, { text: 'Command done.' }],
@@ -34,7 +35,7 @@ try {
   await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([
     { id: 'agy', name: 'agy 项目', kind: 'local', cwd: trusted, agent: 'agy' },
     { id: 'agy-new', name: 'agy 新目录', kind: 'local', cwd: untrusted, agent: 'agy' }]));
-  const env = { ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0' };
+  const env = { ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOG_DIR: path.join(root, 'diagnostics') };
   delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
   const exe = process.argv[2];
   app = await _electron.launch({ args: [...(exe ? [] : ['.']), ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], ...(exe && { executablePath: path.resolve(exe) }), env });
@@ -47,8 +48,15 @@ try {
   const lastReply = () => assistant.last().innerText().catch(() => '');
   const waitReply = async (needle, timeout = 30000) => page.waitForFunction(text => [...document.querySelectorAll('article.message-assistant:not([data-leaving])')].some(el => el.innerText.includes(text)), needle, { timeout });
   const send = async text => { await ready(); await input.fill(text); await page.locator('form.composer .send-button').click(); };
-  const pane = () => privateServer.tmux('list-panes', '-a', '-F', '#{pane_id} #{session_name}').split('\n').find(line => / lectern-agy-/.test(line))?.split(' ')[0];
-  const dump = async () => { const id = pane(); console.error('PANE\n' + (id ? privateServer.tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-20).join('\n')); };
+  const tmux = (...args) => { try { return privateServer.tmux(...args); } catch { return ''; } };
+  const pane = () => tmux('list-panes', '-a', '-F', '#{pane_id} #{session_name}').split('\n').find(line => / lectern-agy-/.test(line))?.split(' ')[0];
+  const dump = async error => {
+    console.error('FAILED', error?.message ?? error);
+    const id = pane();
+    console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-20).join('\n'));
+    console.error('UI', JSON.stringify(await page.evaluate(() => ({ status: document.querySelector('.session-row.active')?.getAttribute('data-status'),
+      banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner')].map(el => el.textContent?.slice(0, 160)) })).catch(() => ({}))));
+  };
   try {
     step('new chat and a first reply');
     await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
@@ -102,6 +110,24 @@ try {
     await panel.waitFor({ timeout: 40000 });
     assert.match(await panel.innerText(), /REPLY to: what is two plus two/);
     await ready();
+    step('a question card');
+    await send('ASK which');
+    const question = page.locator('section.permission-card:not([data-leaving])');
+    await question.waitFor({ timeout: 30000 });
+    assert.match(await question.innerText(), /Which color do you prefer\?/);
+    await question.locator('[data-permission-option="2"]').click();
+    await waitReply('Got the answer.');
+
+    step('close the conversation, then resume it');
+    await ready();
+    await page.locator('button.toolbar-button', { hasText: '关闭对话' }).first().click();
+    await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
+    const resume = page.getByRole('button', { name: '续接会话', exact: true });
+    await resume.waitFor({ timeout: 30000 });
+    await resume.click();
+    await ready(60000);
+    await send('after resume');
+    await waitReply('REPLY to: after resume');
     step('rewind to an earlier prompt, then send it edited');
     await ready();
     const first = page.locator('article.message-user:not([data-leaving])', { hasText: 'hello agy' }).first();
@@ -113,7 +139,7 @@ try {
     await page.locator('form.composer .send-button').click();
     await waitReply('REPLY to: hello again');
     assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: 'SLOW stream' }).count(), 0, 'the turns after the rewind are gone');
-  } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
+  } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
     step('folder trust as a card, then the first message');
     await page.getByRole('button', { name: '在 agy 新目录 新建对话' }).click();
@@ -123,8 +149,8 @@ try {
     assert.match(await trust.innerText(), /Do you trust the contents of this project\?/);
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
-  } catch (error) { await dump(); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'btw', 'rewind', 'trust'] }));
+  } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'btw', 'question', 'close and resume', 'rewind', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();

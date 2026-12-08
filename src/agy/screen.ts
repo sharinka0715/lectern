@@ -241,25 +241,21 @@ export function parseAgyRewindMenu(screen: string): AgyMenu | undefined {
   if (top < 0) return undefined;
   const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
   if (footer < 0) return undefined;
+  // A long list shows a window of it and "[8-15 of 15 items]" under it.
   const rows = lines.slice(top + 1, footer).flatMap(line => {
+    if (/^\s*\[\d+-\d+ of \d+ items?\]$/u.test(line)) return [];
     const match = /^(>| ) (\S.*)$/u.exec(line);
     return match ? [{ label: match[2].trim(), focused: match[1] === '>', current: match[2].trim() === '(current)' }] : [];
   });
-  return rows.length && rows.at(-1)!.current && rows.filter(row => row.focused).length === 1 ? { title: 'Rewind Conversation', rows } : undefined;
+  return rows.length && rows.filter(row => row.focused).length === 1 ? { title: 'Rewind Conversation', rows } : undefined;
 }
-/** Which row of a rewind list is `prompts[0]`: its first line, with the prompts after it (`prompts[1…]`) in the
- * rows below (slash command rows such as /compact skipped, as Lectern does not list them). */
-export function rewindRow(menu: AgyMenu, prompts: string[]): number | undefined {
-  const first = (text: string) => text.split('\n')[0].trim();
-  const same = (label: string, text: string) => label === first(text) || (label.endsWith('…') && first(text).startsWith(label.slice(0, -1).trimEnd()));
-  const rows = menu.rows.slice(0, -1);
-  const found = rows.flatMap((row, index) => {
-    if (!same(row.label, prompts[0])) return [];
-    const after = rows.slice(index + 1).filter(item => !item.label.startsWith('/'));
-    return after.length === prompts.length - 1 && after.every((item, at) => same(item.label, prompts[at + 1])) ? [index] : [];
-  });
-  return found.length === 1 ? found[0] : undefined;
+/** Whether a rewind row is the prompt `text` (its first line; agy may cut a long one with "…"). Slash command
+ * rows (/compact) are rows of agy's list that Lectern does not list. */
+export function rewindRowIs(label: string, text: string): boolean {
+  const first = text.split('\n')[0].trim();
+  return label === first || (label.endsWith('…') && first.startsWith(label.slice(0, -1).trimEnd()));
 }
+export const rewindCommandRow = (label: string) => label.startsWith('/');
 
 export interface AgyBtw { question: string; answer: string[]; expanded: boolean; complete: boolean }
 /** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question", a blank bar row, the answer

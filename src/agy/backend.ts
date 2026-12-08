@@ -10,7 +10,7 @@ import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { diagnostic } from '../diagnostics';
-import { agyLastTurn, parseAgyBtw, parseAgyMenu, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindRow, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, parseAgyBtw, parseAgyMenu, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { AgyTopology, translateLines } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -339,13 +339,16 @@ ${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`
     if (screen.busy || screen.dialog) await this.keys(workspace, pane.id, 'Escape');
     return {};
   }
-  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false): Promise<null> {
+  /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it. */
+  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false): Promise<SessionInfo | null> {
     const pane = (await this.panes(workspace)).find(item => item.id === paneId);
-    if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
+    // A negative PID: closing a listed conversation when quitting, the pane's own PID not known.
+    if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (pane && idleOnly && agyAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
     if (pane) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'agy.close' });
-    this.resetRead(workspace.id, sessionId);
-    return null;
+    const conversation = pane?.conversationId ?? this.conversationOf(sessionId);
+    if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+    return conversation ? { id: sessionId, title: t('backend.newConversation'), path: `agy:${conversation}`, mapping: 'unbound', status: 'history' } : null;
   }
   /** Answer the dialog a card shows: focus the chosen row with the arrow keys, check the focus, then Enter; Esc to cancel. */
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<void> {
@@ -453,12 +456,28 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
     let shown: AgyMenu | undefined;
     for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
     if (!shown) throw new Error(t('agy.dialogChanged'));
-    const target = rewindRow(shown, prompts), focused = shown.rows.findIndex(row => row.focused);
-    if (target === undefined) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
-    if (target !== focused) await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(focused - target) }, () => target < focused ? 'Up' : 'Down'));
-    let ready = target === focused;
-    for (let attempt = 0; attempt < 20 && !ready; attempt++) { await new Promise(resolve => setTimeout(resolve, 80)); ready = !!(await menu())?.rows[target]?.focused; }
-    if (!ready) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    // From "(current)" one row up at a time (a long list scrolls): the prompt is the prompts.length-th prompt row
+    // from the bottom (slash command rows, which Lectern does not list, are passed over); its words must match.
+    let menuNow = shown, prompt = 0, steps = 0;
+    const focusedRow = () => menuNow.rows.find(row => row.focused);
+    if (!focusedRow()?.current) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    // The focus moved when the visible rows or the focused one changed (rows can repeat words).
+    const shape = (list: AgyMenu) => JSON.stringify(list.rows.map(row => [row.label, row.focused]));
+    while (prompt < prompts.length) {
+      const before = shape(menuNow);
+      await this.keys(workspace, pane.id, 'Up');
+      let moved: AgyMenu | undefined;
+      for (let attempt = 0; attempt < 20 && !moved; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 60));
+        const next = await menu();
+        if (next && shape(next) !== before) moved = next;
+      }
+      // Not moved: the top of the list, so the prompt is not in it.
+      if (!moved || ++steps > 1000) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
+      menuNow = moved;
+      if (!rewindCommandRow(focusedRow()?.label ?? '')) prompt++;
+    }
+    if (!rewindRowIs(focusedRow()?.label ?? '', prompts[0])) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
     this.rewinding.set(pane.id, Date.now() + 15_000);
     await this.keys(workspace, pane.id, 'Enter');
     for (let attempt = 0; attempt < 30; attempt++) {

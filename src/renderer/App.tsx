@@ -555,7 +555,7 @@ function ChatPane({ view, resumes, setResume }: {
   // A machine without tmux or Claude Code: no new chat or resume starts there (a live pane still works).
   const hostOf = useHostTools();
   const hostStatus = workspace ? hostOf(workspace) : undefined;
-  const hostLacks = hostMissing(hostStatus);
+  const hostLacks = hostMissing(hostStatus, workspace ? [workspace.agent ?? "claude"] : undefined);
   const hostName = workspace?.kind === "ssh" ? machineLabel(workspace) : undefined;
   const hostBlocked = !!workspace && hostLacks.length > 0 && !paneId;
   const canType = canSend || (isDraft && !launch && !busy && (!hostBlocked || disconnected)) || !!(disconnected && paneId && !busy);
@@ -1058,15 +1058,17 @@ function ChatPane({ view, resumes, setResume }: {
     setResume(activityScope, { pending: true, bypass });
     setError("");
     try {
-      const record = await window.desktop.getConversationSettings?.(workspace.id, sessionId);
+      // agy takes no Claude Code settings file: nothing to choose or approve.
+      const agy = workspace.agent === "agy";
+      const record = agy ? undefined : await window.desktop.getConversationSettings?.(workspace.id, sessionId);
       let file = record?.settingsFile ?? null;
-      if (!record) {
+      if (!record && !agy) {
         const chosen = await firstResumeSettings(workspace, sessionId);
         if (chosen === undefined) { setResume(activityScope); return; }
         file = chosen;
       }
       const nonce = launchNonce();
-      if (!await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
+      if (!agy && !await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
       const { bypassUnavailable, ...resumed } = await window.desktop.resumeSession(workspace.id, sessionId, nonce, { bypass });
       if (stillShowing()) {
         patchWorkspace(workspace.id, (current) => ({
