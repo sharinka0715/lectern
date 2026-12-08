@@ -69,6 +69,7 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     await backend.sendMessage(workspace, id, 'TOOL_RUN now');
     const dialog = await until(async () => (await read(id)).agy?.screen.dialog, 'the permission dialog');
     assert.equal(dialog.kind, 'command');
+    assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'waiting');
     const { agyPermissionScreen } = await import('../src/agy/screen');
     const pane = (await read(id));
     await backend.answerPermission(workspace, id, pane.session.paneId!, pane.panePid!, agyPermissionScreen(dialog), { kind: 'choose', number: 1 });
@@ -79,6 +80,7 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     await backend.sendMessage(workspace, id, 'HOLD please');
     const busy = await until(async () => { const r = await read(id); return r.agy?.screen.busy && r.agy?.lastTurn?.text.includes('Starting a slow reply') ? r : undefined; }, 'the slow reply');
     assert.equal(busy.nativeStatus, 'busy');
+    assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'working');
     await backend.turnAction(workspace, id, busy.session.paneId!, busy.panePid!, { kind: 'stop' });
     await until(async () => (await read(id), display.getMessages().filter(message => message.role === 'assistant').at(-1)?.interrupted || undefined), 'the interruption');
     // A message sent during a reply waits in agy's queue and goes out after it.

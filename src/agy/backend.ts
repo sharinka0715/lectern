@@ -121,15 +121,17 @@ export class AgyBackend {
     diagnostic.event('agy.discovered', { workspaceId: workspace.id, panes: panes.length, sessions: sessions.length, indexed: index ? index.length : 'unavailable' });
     return { workspace, sessions, panes: paneInfos, ...(!index && { diagnostic: t('agy.indexUnavailable') }) };
   }
-  /** The sidebar state of running panes, from their status line samples. */
+  /** The sidebar state of running panes: their screens (a dialog waits, the spinner row works), as in the chat. */
   private async paneStates(workspace: Workspace, panes: AgyPane[]): Promise<Map<string, SessionInfo['status']>> {
     const states = new Map<string, SessionInfo['status']>();
     if (!panes.length) return states;
-    const { stdout } = await this.transport.run(workspace, panes.map(pane => readAgyStatusSample(pane.id, this.socket)).join('\n'), { tag: 'agy.states' }).catch(() => ({ stdout: Buffer.alloc(0) }));
-    stdout.toString('ascii').split('\0').forEach((frame, index) => {
-      const status = panes[index] && decodeAgyStatus(frame);
-      if (!status?.state) return;
-      states.set(panes[index].id, status.confirmationPending ? 'waiting' : status.state === 'idle' ? 'idle' : 'working');
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const script = panes.map(pane => `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null; printf '%s' ${q(separator)}`).join('\n');
+    const { stdout } = await this.transport.run(workspace, script, { tag: 'agy.states' }).catch(() => ({ stdout: Buffer.alloc(0) }));
+    stdout.toString('utf8').split(separator).forEach((screen, index) => {
+      if (!panes[index] || !screen.trim()) return;
+      const parsed = parseAgyScreen(screen);
+      states.set(panes[index].id, parsed.dialog ? 'waiting' : parsed.busy ? 'working' : parsed.composer ? 'idle' : 'unknown');
     });
     return states;
   }
