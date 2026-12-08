@@ -512,7 +512,7 @@ async function answer(text) {
 }
 process.stdin.setRawMode?.(true);
 process.stdin.setEncoding('utf8');
-let droppedPastes = 0;
+let droppedPastes = 0, rewrittenRecords = 0;
 process.stdin.resume();
 process.stdout.write('\x1b[?2004h');
 process.stdin.on('data', chunk => {
@@ -525,6 +525,17 @@ process.stdin.on('data', chunk => {
     if (chunk.startsWith('\x1b[200~/', i) && droppedPastes < Number(process.env.LECTERN_MOCK_DROP_SLASH_PASTES ?? 0)) {
       const end = chunk.indexOf('\x1b[201~', i);
       if (end >= 0) { droppedPastes++; i = end + 6; continue; }
+    }
+    // LECTERN_MOCK_RECORD_AFTER_SLASH_PASTE=n: after each of the first n pastes that start with "/", the
+    // session record is written again and again for 600 ms, as Claude Code does several times when a reply
+    // ends while a /goal is being typed: Lectern's next guarded key is refused unsent.
+    if (chunk.startsWith('\x1b[200~/', i) && presence && rewrittenRecords < Number(process.env.LECTERN_MOCK_RECORD_AFTER_SLASH_PASTE ?? 0)) {
+      rewrittenRecords++;
+      const until = Date.now() + 600, rewrite = setInterval(() => {
+        if (Date.now() >= until) { clearInterval(rewrite); return; }
+        presence = { ...presence, rewrites: (presence.rewrites ?? 0) + 1 };
+        setPresence(busy ? 'busy' : settled());
+      }, 5);
     }
     if (chunk.startsWith('\x1b[200~', i)) { pasted = true; i += 6; continue; }
     if (chunk.startsWith('\x1b[201~', i)) { pasted = false; i += 6; continue; }

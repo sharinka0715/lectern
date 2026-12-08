@@ -17,7 +17,8 @@ const TEXT = '/tmp/notes.txt is where the results go\nline two of the request\nl
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function withMock(t: { skip(message: string): void; after(fn: () => void): void }, drops: number,
-  body: (backend: Backend, workspace: Workspace, root: string, capture: (pane: string) => Promise<string>) => Promise<void>) {
+  body: (backend: Backend, workspace: Workspace, root: string, capture: (pane: string) => Promise<string>) => Promise<void>,
+  rehearsal?: (tag?: string) => { delayMs?: number } | undefined) {
   const previous = process.env.LECTERN_MOCK_DROP_SLASH_PASTES;
   process.env.LECTERN_MOCK_DROP_SLASH_PASTES = String(drops);
   t.after(() => { if (previous === undefined) delete process.env.LECTERN_MOCK_DROP_SLASH_PASTES; else process.env.LECTERN_MOCK_DROP_SLASH_PASTES = previous; });
@@ -26,7 +27,7 @@ async function withMock(t: { skip(message: string): void; after(fn: () => void):
   fixtureClaudeConfig(join(root, 'config'));
   const socket = 'typed-' + randomUUID().slice(0, 8);
   const privateServer = isolateTmux(socket);
-  const backend = new Backend({ tmuxSocket: socket, claudeCommand: process.execPath, claudeArgs: [resolve('scripts/mock-claude.mjs'), '--fixture-config', join(root, 'config')] });
+  const backend = new Backend({ tmuxSocket: socket, rehearsal, claudeCommand: process.execPath, claudeArgs: [resolve('scripts/mock-claude.mjs'), '--fixture-config', join(root, 'config')] });
   try {
     try { await runCommand(workspace, 'command -v tmux'); } catch { t.skip('tmux unavailable'); return; }
     const capture = async (pane: string) => (await runCommand(workspace, ['tmux', ...privateServer.args('capture-pane', '-p', '-t', pane)].map(quoteShell).join(' '))).stdout.toString();
@@ -119,4 +120,35 @@ test('a /goal whose first line never lands during a reply: the other lines are n
     assert.match(screen, /esc to interrupt/u, 'the reply goes on');
     await release();
   });
+});
+
+test('a /goal during a reply that ends after its first line: the refused rest is typed again on the new frame', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+  // The mock keeps a session record from the start (LECTERN_MOCK_PRESENCE), which every key is bound to.
+  for (const [key, value] of [['LECTERN_MOCK_RECORD_AFTER_SLASH_PASTE', '1'], ['LECTERN_MOCK_PRESENCE', '1']]) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  // Each guarded key reaches the target 300 ms after the record it is bound to was read, so the
+  // rewrites refuse the first try of the rest for certain.
+  await withMock(t, 0, async (backend, workspace, root, capture) => {
+    const { session, paneId, pid, release } = await heldReply(backend, workspace, root, capture);
+    await backend.turnAction(workspace, session.id, paneId, pid, { kind: 'command', text: GOAL });
+    await release();
+  }, tag => tag === 'settings.input_observe' ? { delayMs: 300 } : undefined);
+});
+
+test('an idle send of several lines whose session record changes after the first line: the rest is typed again', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+  for (const [key, value] of [['LECTERN_MOCK_RECORD_AFTER_SLASH_PASTE', '1'], ['LECTERN_MOCK_PRESENCE', '1']]) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  // The keys (untagged commands) reach the target 300 ms after the record they are bound to was read.
+  await withMock(t, 0, async (backend, workspace, root, capture) => {
+    const { session } = await ready(backend, workspace, capture);
+    await backend.sendMessage(workspace, session.id, TEXT);
+    for (let i = 0; i < 80 && !prompts(root).length; i++) await pause(50);
+    assert.deepEqual(prompts(root), [TEXT]);
+  }, tag => tag === undefined ? { delayMs: 300 } : undefined);
 });

@@ -42,6 +42,7 @@ export const releaseNotes: ReleaseNote[] = [
       ['SSH 断线重连后，侧栏里的对话不再长时间显示「未确认」，网络恢复后约一秒内就更新。', 'After an SSH connection drops and comes back, sidebar chats no longer stay "Unconfirmed"; they update within about a second.'],
       ['回复正好结束时发出的 /goal 不再报「原生会话的状态记录已变化」，会在空闲的输入框里照常执行。', 'A /goal sent just as a reply ends no longer fails with "state record changed"; it runs from the idle input box.'],
       ['回复中或回退后发送多行的 /goal 等消息时，首行偶尔丢失会先重新粘贴，不再在原生输入框里留下缺首行的残片。', 'Multi-line messages such as a /goal sent during a reply or after a rewind paste a lost first line again instead of leaving the rest in the input box.'],
+      ['多行消息键入到一半时回复正好结束，剩下的行会重新键入，不再报「状态记录已变化」并在输入框里留下首行。', 'When a reply ends halfway through typing a multi-line message, the remaining lines are typed again instead of failing and leaving the first line in the box.'],
     ],
   },
   {

@@ -205,7 +205,7 @@ process.stdout.write('❯\\r\\n? for shortcuts\\r\\n');`);
       }
       return run(...args);
     };
-    await assert.rejects(backend.sendKey(workspace, nextId, 'Enter'), /身份或状态/);
+    await assert.rejects(backend.sendKey(workspace, nextId, 'Enter'), /状态记录已变化，未发送按键/);
     assert.ok(swapped);
     await assert.rejects(readFile(join(dir, 'keys')), { code: 'ENOENT' });
     transport.run = run;

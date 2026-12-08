@@ -1540,7 +1540,8 @@ ${after}`;
     if ((expected?.panePid !== undefined && pane.pid !== expected.panePid) ||
         (expected?.instanceId !== undefined && runtimeIdentity(workspace, location, pane) !== expected.instanceId))
       throw new Error('Terminal pane process changed; enable control again before sending input');
-    this.inputGuards.set(this.key(workspace, sessionId), this.nativeGuard(pane, location));
+    // Refused before any key of the command: callers may read again and retry (keysNotSent).
+    this.inputGuards.set(this.key(workspace, sessionId), this.nativeGuard(pane, location, t('native.presenceChangedNoKeys')));
     return pane.id;
   }
   private nativeGuard(pane: InternalPane, location: Location, message?: string): string {
@@ -1682,7 +1683,21 @@ ${after}`;
         if (attempt >= 2 || !isIdleEmptyComposer(frame.plain, frame.styled)) throw await notSent(frame, 'first-line');
       }
     }
-    await this.sendPaneInput(workspace, sessionId, typing.rest);
+    // Claude Code may rewrite its session record after the first line (background work ending), which
+    // refuses the rest unsent: while the box holds just that line, type the rest against the record as it
+    // is now (as pasteForTurn does during a reply).
+    for (let attempt = 1; ; attempt++) {
+      try { await this.sendPaneInput(workspace, sessionId, typing.rest); break; }
+      catch (error) {
+        if (!typing.head || !keysNotSent(error)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+        const frame = await this.paneViewport(workspace, paneId);
+        if (!holds(frame, text.split('\n')[0])) throw error;
+        // livePane binds the next input to the record as it is now (and checks the pane is still this one).
+        if (await this.livePane(workspace, sessionId) !== paneId) throw error;
+        if (attempt >= 3) throw await notSent(frame, 'rest');
+      }
+    }
     const { ok, frame } = await waitFor(text, 2000 + Math.ceil(text.length / 10));
     if (ok === false) throw await notSent(frame, 'whole');
   }
@@ -2111,8 +2126,8 @@ END {
           // line pasted on its own is awaited before the rest is typed, as typeChecked does: 2.1.300 and
           // 2.1.321 drop that paste now and then, and the lines typed after it landed without it (the
           // matrix's multiline-rewind-goal left them in the box). Pasted again once into a box still empty.
+          const first = text.split('\n')[0];
           if (typing.head) {
-            const first = text.split('\n')[0];
             for (let attempt = 1; ; attempt++) {
               const headTail = footerOnly && turnComposer(last.viewport)?.tailLines;
               await input(pane.id, 'ctrl+j', ['Chat'], typing.head, false, headTail ? headTail - 1 : undefined);
@@ -2126,9 +2141,29 @@ END {
               if (attempt >= 2 || !editor?.empty) throw new Error(t(editor?.empty ? 'backend.typedNotSentCleared' : 'backend.typedNotSentLeft'));
             }
           }
-          const restTail = footerOnly && turnComposer(last.viewport)?.tailLines;
-          const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput(typing.rest, observeAfter), false, restTail ? restTail - 1 : undefined);
-          return observeAfter ? turnFrame(frame) : undefined;
+          // The first line is in. A reply that ends meanwhile makes Claude Code rewrite its session record,
+          // which refuses the next key unsent (the matrix's multiline-reply-goal): while the box holds just
+          // that line, type the rest on the frame as it is now; failing that, take the line out again.
+          const footer = () => { const lines = footerOnly && turnComposer(last!.viewport)?.tailLines; return lines ? lines - 1 : undefined; };
+          for (let attempt = 1; ; attempt++) {
+            try {
+              const frame = await input(pane.id, 'ctrl+j', ['Chat'], afterTurnInput(typing.rest, observeAfter), false, footer());
+              return observeAfter ? turnFrame(frame) : undefined;
+            } catch (error) {
+              if (!typing.head || !keysNotSent(error)) throw error;
+              await new Promise(resolve => setTimeout(resolve, 100 * attempt));
+              const firstOnly = boxHolds(turnComposer((await read(false)).viewport), first);
+              if (firstOnly && attempt < 3) continue;
+              let cleared = false;
+              if (firstOnly) try {
+                await input(pane.id, 'ctrl+u', ['Chat'], this.tmux('send-keys', '-t', pane.id, 'C-u'), false, footer(), false, false, false);
+                await new Promise(resolve => setTimeout(resolve, 100));
+                cleared = turnComposer((await read(false)).viewport)?.empty === true;
+              } catch { /* reported below */ }
+              diagnostic.event('backend.turn.rest_refused', { paneId: pane.id, attempt, firstOnly, cleared }, 'warn');
+              throw new Error(t(cleared ? 'backend.typedNotSentCleared' : 'backend.typedNotSentLeft'));
+            }
+          }
         }
         try {
           await this.transport.run(workspace, this.tmux('load-buffer','-b',name,'-'), { input: text });
