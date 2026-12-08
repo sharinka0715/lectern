@@ -1,0 +1,125 @@
+import type { NativeStatusLineObservation } from '../shared/types';
+import { quoteShell as q } from '../backend/transport';
+
+/**
+ * agy hands a custom status line command a JSON object on stdin, much like Claude Code: the
+ * conversation id (as soon as the process starts, and a new one after /clear), the model, the
+ * context window and agent_state. Lectern starts agy with `--settings` naming a command that keeps
+ * the latest object, base64-encoded, in a tmux option of its own pane; the session poll reads it.
+ * The user's settings.json is not touched, and agy processes Lectern did not start are not affected.
+ */
+const limit = 24 * 1024;
+const encodedLimit = Math.ceil(limit / 3) * 4;
+export const agyLaunchMarker = '@lectern_agy_launch';
+const samplePrefix = '@lectern_agy_status_';
+const noncePattern = /^[0-9a-f]{32}$/;
+const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Shell run before `exec agy` in the pane (marks the pane and the process), and the --settings value. */
+export function agyStatusLineLaunch(nonce: string, tmuxVersion: string) {
+  if (!noncePattern.test(nonce)) throw new Error('Invalid status line registration');
+  const option = samplePrefix + nonce;
+  // Starting in 3.1, source-file reads the invoking client's stdin as "-"; keep JSON out of process arguments.
+  const version = /^tmux (\d+)\.(\d+)[a-z]?$/.exec(tmuxVersion);
+  const stdinSource = version && (+version[1] > 3 || (+version[1] === 3 && +version[2] >= 1));
+  const publish = stdinSource ? 'status_record | tmux source-file -' : `umask 077
+    tmp=$(mktemp /tmp/lectern-status.XXXXXXXXXX) || exit 0
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 0' HUP INT TERM
+    status_record > "$tmp" && tmux source-file "$tmp"`;
+  const command = `(
+    export LC_ALL=C
+    pane=\${TMUX_PANE:-}
+    case "$pane" in (%*) ;; (*) exit 0;; esac
+    case "\${pane#%}" in (''|*[!0-9]*) exit 0;; esac
+    sample=$(head -c ${limit + 1} | base64 | tr -d '\\r\\n')
+    if [ -z "$sample" ] || [ "\${#sample}" -gt ${encodedLimit} ]; then sample=invalid; fi
+    status_record() { printf 'set-option -p -t %s ${option} %s\\n' "$pane" "$sample"; }
+    ${publish}
+  ) >/dev/null 2>&1`;
+  const register = `tmux set-option -p -t "$TMUX_PANE" ${agyLaunchMarker} "${nonce},$$"`;
+  return { register, settings: JSON.stringify({ statusLine: { type: 'command', command } }) };
+}
+
+/** Prints "nonce,pid,<base64 sample>" for a pane Lectern started, else nothing; ends with NUL. */
+export function readAgyStatusSample(paneId: string, socket?: string): string {
+  if (!/^%\d+$/.test(paneId)) return "printf '\\0'";
+  const show = ['tmux', ...(socket ? ['-L', socket] : []), 'show-options', '-pqv', '-t', paneId].map(q).join(' ');
+  return `(
+  marker=$(${show} ${agyLaunchMarker} 2>/dev/null | head -c 128)
+  nonce=\${marker%%,*}
+  case "$nonce" in (''|*[!0-9a-f]*) exit 0;; esac
+  [ "\${#nonce}" -eq 32 ] || exit 0
+  printf '%s,' "$marker"
+  ${show} "${samplePrefix}$nonce" 2>/dev/null | head -c ${encodedLimit + 9}
+)
+printf '\\0'`;
+}
+
+export interface AgyStatus {
+  nonce: string;
+  /** The process the marker names (agy, exec'd from the launch shell). */
+  pid: number;
+  /** Empty until agy has a conversation (a resume of an unknown id starts without one). */
+  conversationId: string;
+  title?: string;
+  cwd?: string;
+  modelId?: string;
+  modelName?: string;
+  version?: string;
+  contextWindowSize?: number;
+  usedPercentage?: number;
+  inputTokens?: number;
+  /** idle, working, tool_use, authenticating, … */
+  state?: string;
+  confirmationPending: boolean;
+  pendingInputs: number;
+}
+
+function label(value: unknown): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  return typeof value === 'string' && value.trim() && value.length <= 512 && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(value) ? value.trim() : undefined;
+}
+const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const percentage = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : undefined;
+
+export function decodeAgyStatus(frame: string): AgyStatus | undefined {
+  const [nonce, pid, ...rest] = frame.replace(/\n$/, '').split(',');
+  const encoded = rest.join(',');
+  if (!noncePattern.test(nonce ?? '') || !/^[1-9]\d*$/.test(pid ?? '')) return;
+  if (!encoded || encoded.length > encodedLimit || encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
+  try {
+    const data = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    if (!data || typeof data !== 'object' || data.product !== undefined && data.product !== 'antigravity') return;
+    const conversationId = typeof data.conversation_id === 'string' && CONVERSATION.test(data.conversation_id) ? data.conversation_id.toLowerCase() : '';
+    const context = data.context_window ?? {}, usage = context.current_usage;
+    const input = count(usage?.input_tokens), read = count(usage?.cache_read_input_tokens), write = count(usage?.cache_creation_input_tokens);
+    const status: AgyStatus = { nonce, pid: +pid, conversationId, confirmationPending: data.tool_confirmation_pending === true, pendingInputs: count(data.pending_input_count) ?? 0 };
+    const set = <K extends keyof AgyStatus>(key: K, value: AgyStatus[K] | undefined) => { if (value !== undefined) status[key] = value; };
+    set('title', label(data.conversation_title)); set('cwd', label(data.cwd));
+    set('modelId', label(data.model?.id)); set('modelName', label(data.model?.display_name));
+    set('version', typeof data.version === 'string' && /^\d+\.\d+\.\d+[\w.+-]{0,24}$/.test(data.version) ? data.version : undefined);
+    set('contextWindowSize', count(context.context_window_size) || undefined); set('usedPercentage', percentage(context.used_percentage));
+    set('inputTokens', input !== undefined ? input + (read ?? 0) + (write ?? 0) : undefined);
+    set('state', label(data.agent_state));
+    return status;
+  } catch { return; }
+}
+
+/** The native activity the controller already knows from Claude Code's session records. */
+export function agyNativeActivity(status: AgyStatus | undefined): { status?: 'idle' | 'busy' | 'waiting'; waitingFor?: string } {
+  if (!status?.state) return {};
+  if (status.confirmationPending) return { status: 'waiting', waitingFor: 'permission prompt' };
+  if (status.state === 'idle') return { status: 'idle' };
+  return { status: 'busy' };
+}
+
+/** The status line observation Lectern shows for Claude Code (model, context window). */
+export function agyStatusObservation(status: AgyStatus): NativeStatusLineObservation | undefined {
+  if (!status.conversationId || !status.modelId) return;
+  return { sessionId: status.conversationId, modelId: status.modelId,
+    ...(status.modelName && { modelName: status.modelName }), ...(status.version && { version: status.version }),
+    ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),
+    ...(status.usedPercentage !== undefined && { usedPercentage: status.usedPercentage }),
+    ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }) };
+}

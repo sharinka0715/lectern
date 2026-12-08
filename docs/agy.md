@@ -24,7 +24,7 @@
 
 1. [x] 会话记录转换（`src/agy/transcript.ts`）与样本单测。
 2. [x] 读屏解析（`src/agy/screen.ts`）：输入框、忙碌行、流式回复、排队区、权限框、信任框，样本单测。
-3. [ ] 状态栏回调（`src/agy/status-line.ts`）：启动参数、pane 选项读取、换算原生状态。
+3. [x] 状态栏回调（`src/agy/status-line.ts`）：启动参数、pane 选项读取、换算原生状态。
 4. [ ] `AgyBackend`：发现（会话索引 + 运行中的 pane）、新建、续接、读取、翻页、发送、停止、清框、关闭、权限按键。
 5. [ ] 文件夹选择 CLI（界面、存储、主机检查找 `agy`），控制器按 CLI 分流状态、预览、权限卡。
 6. [ ] `scripts/mock-agy.mjs` 与桌面端到端测试；`scripts/agy-matrix/` 真实 agy 场景；CI 接入。

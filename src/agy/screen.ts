@@ -37,7 +37,7 @@ export interface AgyScreen {
   interrupted: boolean;
 }
 
-const SPINNER = /^[⠀-⣿]\s{2}(\S.*)$/u;
+const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
 const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
 const RULE = /^─+$/u;
 
