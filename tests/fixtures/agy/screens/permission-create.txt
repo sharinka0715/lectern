@@ -1,0 +1,40 @@
+  第一行流式输出
+  第二行流式输出
+  第三行流式输出
+  最后一行。
+
+────────────────────────────────────────────────────────────
+> queued while busy
+
+  REPLY to: queued while busy
+
+────────────────────────────────────────────────────────────
+> HOLD then stop
+
+  开始一个很慢的回复……
+
+────────────────────────────────────────────────────────────
+> TOOL_RUN cmd
+
+  我先运行一个命令。
+
+● Ran (echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye) (ctrl+o to expand)
+
+  命令跑完了。
+
+────────────────────────────────────────────────────────────
+> TOOL_WRITE file
+
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Create file
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/home/user/project/hello.txt  +1
+  1  +  hello from write_file
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
