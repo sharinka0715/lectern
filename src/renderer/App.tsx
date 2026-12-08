@@ -1622,6 +1622,11 @@ function ChatPane({ view, resumes, setResume }: {
     return () => window.removeEventListener("lectern-return-to-chat", returnToChat);
   }, [view]);
   const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !paneId && !!session?.path;
+  // A saved chat's resume bar that comes with opening it (its first read and the folder list in, which a slow
+  // machine takes a while for) is not news: the input area keeps it still (ConversationTranscript dockQuiet).
+  const openedAt = useRef({ key: "", at: 0 }), openKey = `${workspaceId}:${sessionId ?? ""}`;
+  if (openedAt.current.key !== openKey) openedAt.current = { key: openKey, at: Date.now() };
+  const dockQuiet = savedSessionReady && Date.now() - openedAt.current.at < 10_000 ? `saved:${openKey}` : undefined;
   const currentError = error || snapshot?.error || workspaceError;
   const resumeError = savedSessionReady && !currentError && resumeState && 'error' in resumeState ? resumeState.error : '';
   // After a refusal of full access (as root) or a declined consent, the way on is a usual resume.
@@ -1917,7 +1922,7 @@ function ChatPane({ view, resumes, setResume }: {
         <div className="conversation-stage">
         <LiveShells.Provider value={liveShells}>
         <TurnClockProvider zone={prefs.quotaTimeZone}>
-        <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} workspace={workspace} sessionId={snapshot?.sessionId}
+        <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} dockQuiet={dockQuiet} workspace={workspace} sessionId={snapshot?.sessionId}
           replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
           tasks={snapshot?.tasks} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
           turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
