@@ -401,10 +401,16 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   if (action.kind === 'command') {
     // `/goal …` (goalCommand): Claude Code runs it at once while it replies; it is never queued.
     // A condition of several lines is typed, its first line pasted (inputSteps): never collapsed.
+    // The reply may end before the first key: Claude Code then rewrites its session record, which
+    // refuses that key unsent, and the idle box runs the command all the same (the matrix's
+    // multiline-reply-goal on a slow CI runner used to fail with "state record changed").
     const text = action.text;
     if (!validText(text) || !goalCommand(text)) throw new Error(t('native.enterValidMessage'));
-    if (!running(initial) || !editor?.empty) throw changed();
-    await paste(text, true, f => turnComposer(f.viewport)?.empty === true && running(f));
+    const idle = (frame: TurnFrame) => { const current = turnComposer(frame.viewport);
+      return !!current && !current.running && frame.nativeStatus !== 'waiting' && classifySessionScreen(frame.viewport).status !== 'waiting' && !readRewind(frame.viewport); };
+    const empty = (frame: TurnFrame) => turnComposer(frame.viewport)?.empty === true && (running(frame) || idle(frame));
+    if (!empty(initial)) throw changed();
+    await paste(text, true, empty);
     // The reply may end meanwhile: Enter runs the command in an idle input box all the same.
     const typed = (frame: TurnFrame) => { const actual = turnComposer(frame.viewport);
       return !!actual && !actual.empty && sameDraft(actual.text, text) && frame.nativeStatus !== 'waiting' && classifySessionScreen(frame.viewport).status !== 'waiting'; };

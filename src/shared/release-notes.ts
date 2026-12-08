@@ -40,6 +40,7 @@ export const releaseNotes: ReleaseNote[] = [
     features: [],
     fixes: [
       ['SSH 断线重连后，侧栏里的对话不再长时间显示「未确认」，网络恢复后约一秒内就更新。', 'After an SSH connection drops and comes back, sidebar chats no longer stay "Unconfirmed"; they update within about a second.'],
+      ['回复正好结束时发出的 /goal 不再报「原生会话的状态记录已变化」，会在空闲的输入框里照常执行。', 'A /goal sent just as a reply ends no longer fails with "state record changed"; it runs from the idle input box.'],
     ],
   },
   {

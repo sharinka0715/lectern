@@ -10,6 +10,7 @@ import { isIdleEmptyComposer, observeEffortFooter, priorComposerHistory } from '
 import { parsePermissionScreen, permissionGuardLines } from '../src/core/permission-screen';
 import { performTurnAction, type TurnDriver } from '../src/backend/native-turn-controls';
 import { paintBullets } from './helpers/claude-screen';
+import { t } from '../src/shared/i18n';
 
 // Real screens of Claude Code's native /goal in a 120-column tmux pane, nine versions
 // (tests/fixtures/goal-<version>/, placeholder conditions "… ccm:g", sandbox paths).
@@ -135,4 +136,28 @@ test('/goal clear during a reply: typed into the empty running box and entered a
   view = frames.pasted;
   await assert.rejects(performTurnAction(driver, '%9', 21, { kind: 'command', text: '/goal clear' }));
   assert.deepEqual(keys, []);
+});
+
+test('/goal during a reply that ends before the first key: refused unsent, then typed into the idle box and entered', async () => {
+  const running = screen('2.1.331', 'active'), pasted = screen('2.1.331', 'busy-pasted');
+  // The reply is over: no spinner, no "esc to interrupt", the empty box.
+  const idle = running.replace(/^✻ Whirlpooling.*\n/mu, '').replace(' · esc to interrupt', '');
+  assert.ok(turnComposer(idle)?.empty && !turnComposer(idle)?.running);
+  let view = running, status: 'busy' | 'idle' = 'busy', refused = 0;
+  const keys: string[] = [];
+  const driver: TurnDriver = {
+    frame: async () => ({ paneId: '%9', panePid: 21, viewport: view, nativeStatus: status }),
+    pasteForTurn: async text => {
+      if (status === 'busy') {
+        // Claude Code rewrote its session record as the reply ended: the guard sent nothing.
+        refused++; view = idle; status = 'idle';
+        throw new Error(t('native.presenceChangedNoKeys'));
+      }
+      keys.push(`paste ${text}`); view = pasted;
+    },
+    keyForTurn: async key => { keys.push(key); view = idle; },
+  };
+  await performTurnAction(driver, '%9', 21, { kind: 'command', text: '/goal clear' });
+  assert.equal(refused, 1);
+  assert.deepEqual(keys, ['paste /goal clear', 'submit']);
 });
