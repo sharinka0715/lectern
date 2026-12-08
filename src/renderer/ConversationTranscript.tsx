@@ -37,6 +37,9 @@ interface Props {
   /** The input area floating over the bottom of the conversation: the messages
    * scroll under it (the scrollbar runs to the bottom) and end above it. */
   dock?: HTMLElement | null;
+  /** Changes when the input area gets what opening the conversation brings (a saved chat's resume bar once the
+   * first read and the folder list are in, late on a slow machine): what comes with it shows as it is. */
+  dockQuiet?: string;
   children: ReactNode;
 }
 
@@ -316,6 +319,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const quiet = layoutChanged || (previous.historyPage?.cursor ?? "") !== (this.props.historyPage?.cursor ?? "") ||
       (head(previous.messages) !== undefined && head(previous.messages) !== head(this.props.messages));
     this.fade?.flush(!quiet);
+    if (previous.dockQuiet !== this.props.dockQuiet && this.props.dockQuiet) this.dockFade?.settle();
     this.dockFade?.flush(true);
     this.dockBoxes.clear();
     this.observeDock();
