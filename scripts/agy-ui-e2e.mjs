@@ -55,7 +55,8 @@ try {
     const id = pane();
     console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-20).join('\n'));
     console.error('UI', JSON.stringify(await page.evaluate(() => ({ status: document.querySelector('.session-row.active')?.getAttribute('data-status'),
-      banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner')].map(el => el.textContent?.slice(0, 160)) })).catch(() => ({}))));
+      banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner')].map(el => el.textContent?.slice(0, 160)),
+      terminal: document.querySelector('.terminal-panel')?.textContent?.slice(-400) })).catch(() => ({}))));
   };
   try {
     step('new chat and a first reply');
@@ -104,6 +105,12 @@ try {
     await other.waitFor({ timeout: 30000 });
     await other.click();
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
+    step('the terminal view shows agy\'s own screen');
+    await page.getByTitle('查看终端原屏').click();
+    await page.locator('.terminal-panel pre').waitFor();
+    await page.waitForFunction(() => /REPLY to: after the slow one/.test(document.querySelector('.terminal-panel pre')?.textContent ?? ''), null, { timeout: 15000 });
+    await page.getByTitle('查看终端原屏').click();
+    await page.locator('.terminal-panel').waitFor({ state: 'detached' });
     step('a /btw side question');
     await send('/btw what is two plus two');
     const panel = page.locator('section.btw-panel[data-btw-status="done"]');
@@ -150,7 +157,7 @@ try {
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'btw', 'question', 'close and resume', 'rewind', 'trust'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'close and resume', 'rewind', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   privateServer.kill();

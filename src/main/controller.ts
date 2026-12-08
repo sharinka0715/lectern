@@ -1149,7 +1149,7 @@ export class Controller extends EventEmitter {
         backgroundWork: result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed) : undefined,
         lastCompact: result.hasMore ? undefined : watch.compactSamples.receipt(watch.display.activity.currentCompact), turnProgress, goal,
         tasks: watch.nativeTasks ?? watch.display.tasks.list,
-        messages, historyPage: historyPage(watch), screen: result.screen, viewport: result.viewport,
+        messages, historyPage: historyPage(watch), screen: result.agy?.display ?? result.screen, viewport: result.agy?.display ?? result.viewport,
         // While the fast link runs, its captures are newer than this poll's.
         terminalFrame: watch.terminalLink && !watch.terminalLink.closed ? watch.snapshot.terminalFrame : result.terminalFrame, screenCapturedAt: result.screen ? result.screenCapturedAt ?? new Date().toISOString() : undefined,
         navigationStatus: result.session.status, navigationStatusDetail: result.session.statusDetail,

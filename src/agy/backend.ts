@@ -31,7 +31,9 @@ function frame(pane: AgyPane, capture: string): TerminalFrame {
   const rows = capture.replace(/\n$/, '').split('\n');
   return { paneId: pane.id, ansi: rows.slice(-pane.height).join('\n'), cols: pane.width, rows: pane.height, cursorX: pane.cursorX, cursorY: pane.cursorY, cursorVisible: pane.cursorVisible };
 }
-export interface AgyRead { screen: AgyScreen; lastTurn?: AgyTurnOnScreen; status?: AgyStatus; conversationId?: string }
+/** `display`: the pane's visible rows as plain text, for the read-only terminal view only (the Claude Code
+ * screen readers get empty screens for agy sessions). */
+export interface AgyRead { screen: AgyScreen; lastTurn?: AgyTurnOnScreen; status?: AgyStatus; conversationId?: string; display?: string }
 
 /** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
 export class AgyBackend {
@@ -258,7 +260,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor)
       hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }),
-      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }) } };
+      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }),
+        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
     });
   }
   /** Name the pane's session and conversation (a new chat's first message, or /clear). */
