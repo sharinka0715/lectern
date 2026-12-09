@@ -1,6 +1,7 @@
 import { classifySessionScreen, stripTerminalEscapes, terminalCells } from './screen';
 import { styledRows, type CellStyle, type StyledRow } from './screen-styles';
 import type { BtwLine, BtwRun } from '../shared/btw';
+import { sgrTone } from '../shared/ansi-runs';
 
 /**
  * Claude Code's /btw panel, which takes the place of the input box (2.1.300–2.1.332):
@@ -136,24 +137,6 @@ export function btwScrollShift(before: string[], after: string[], max: number): 
   return -1;
 }
 
-const basicTones: Record<string, BtwRun['tone']> = { 1: 'red', 2: 'green', 3: 'yellow', 4: 'blue', 5: 'magenta', 6: 'cyan' };
-/** A colour family for an SGR foreground (named, 256-colour or RGB); none for greys, black and white. */
-function toneOf(fg: string): BtwRun['tone'] {
-  const parts = fg.split(';').map(Number);
-  let rgb: number[] | undefined;
-  if (parts[0] === 38 && parts[1] === 5) {
-    const n = parts[2];
-    if (n < 16) return basicTones[n % 8];
-    if (n >= 232) return;
-    rgb = [Math.floor((n - 16) / 36), Math.floor((n - 16) / 6) % 6, (n - 16) % 6].map(v => v * 51);
-  } else if (parts[0] === 38 && parts[1] === 2) rgb = parts.slice(2, 5);
-  else return basicTones[parts[0] % 10];
-  const [r, g, b] = rgb, max = Math.max(r, g, b), min = Math.min(r, g, b);
-  if (max - min < 48) return;
-  const hue = (max === r ? (g - b) / (max - min) : max === g ? 2 + (b - r) / (max - min) : 4 + (r - g) / (max - min)) * 60;
-  const h = (hue + 360) % 360;
-  return h < 20 || h >= 330 ? 'red' : h < 70 ? 'yellow' : h < 160 ? 'green' : h < 200 ? 'cyan' : h < 260 ? 'blue' : 'magenta';
-}
 function runOf(text: string, cell: CellStyle | undefined): BtwRun {
   const run: BtwRun = { text };
   if (cell?.bold) run.bold = true;
@@ -161,7 +144,7 @@ function runOf(text: string, cell: CellStyle | undefined): BtwRun {
   if (cell?.underline) run.underline = true;
   if (cell?.dim) run.dim = true;
   if (cell?.fg === '97' || cell?.fg === '38;5;15' || cell?.fg === '38;5;231' || cell?.fg === '38;2;255;255;255') run.code = true;
-  else if (cell?.fg) { const tone = toneOf(cell.fg); if (tone) run.tone = tone; }
+  else if (cell?.fg) { const tone = sgrTone(cell.fg); if (tone) run.tone = tone; }
   return run;
 }
 const sameLook = (a: BtwRun, b: BtwRun) => a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.dim === b.dim && a.code === b.code && a.tone === b.tone;

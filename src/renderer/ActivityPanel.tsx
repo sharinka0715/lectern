@@ -28,6 +28,8 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
     : item.status === 'stopped' ? <Square size={10} /> : item.status === 'interrupted' ? <Unplug size={11} /> : <i />;
   const description = [item.background ? t('activity.background') : '', item.agentType, item.startedAt && time(item.startedAt),
     item.resumes ? t('activity.resumedCount', { count: item.resumes }) : ''].filter(Boolean).join(' · ');
+  // A background shell a subagent started: which one (its description, else its ID).
+  const owner = item.subagent && (item.subagent.title ?? item.subagent.id);
   // Running time across the launch and every resume, without the pauses between them.
   const ran = runningMs(item, now);
   return <article className="activity-card" data-activity-id={item.id} data-activity-state={item.status} data-activity-kind={item.kind}
@@ -52,7 +54,8 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
     </button>
     {item.progress && item.status === 'running' && <p className="activity-progress" data-activity-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
       <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
-    <div className="activity-card-subhead"><span className="activity-state">{statusIcon}{t(states[item.status])}</span><span>{description}</span>
+    <div className="activity-card-subhead"><span className="activity-state">{statusIcon}{t(states[item.status])}</span><span>{description}
+      {owner && <>{description && ' · '}<span className="activity-card-subagent" data-activity-subagent={item.subagent!.id}>{t('activity.fromSubagent', { title: owner })}</span></>}</span>
       {onOpen && <button type="button" className="activity-open-conversation" data-open-task={item.id}
         title={t(item.kind === 'agent' ? 'activity.viewConversationTitle' : 'activity.viewDetailsTitle', { title: item.title })} onClick={onOpen}>
         {item.kind === 'agent' ? <MessagesSquare size={12} aria-hidden="true" /> : <PanelRight size={12} aria-hidden="true" />}

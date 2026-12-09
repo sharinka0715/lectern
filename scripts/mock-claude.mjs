@@ -3,7 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 const args = process.argv.slice(2);
 const arg = name => args[args.indexOf(name) + 1];
 const config = arg('--fixture-config');
@@ -214,8 +214,12 @@ const draw = () => {
     // The goal indicator (or a busy clear's notice) right-aligned on the row on top of the input box.
     goalIndicatorShown = goalIndicator();
     if (goalIndicatorShown) lines.push(goalIndicatorShown.padStart(64));
-    lines.push('────────────────────────────────────────────────────────────────', `❯ ${entry}`, '────────────────────────────────────────────────────────────────',
-      ['progress', 'compacting'].includes(fixtureState) ? '  ⏸ manual mode on · esc to interrupt' : '  ⏸ manual mode on · ? for shortcuts'
+    // A draft that starts with `!` is in bash mode: `!` in place of ❯ (Claude Code takes the `!` as the mode).
+    const shellDraft = draft.startsWith('!');
+    lines.push('────────────────────────────────────────────────────────────────', shellDraft ? `! ${draft.slice(1).replace(/\n/g, '\n  ')}` : `❯ ${entry}`,
+      '────────────────────────────────────────────────────────────────',
+      shellDraft && !busy ? '  ! for shell mode'
+        : ['progress', 'compacting'].includes(fixtureState) ? '  ⏸ manual mode on · esc to interrupt' : '  ⏸ manual mode on · ? for shortcuts'
         + (typeof fixtureAgents === 'number' && !draft ? ' · ↓ to manage' : ''));
     if (fixtureAgents) lines.push(...agentRows());
   }
@@ -456,6 +460,37 @@ async function goalTurn(condition) {
 const markdownReply = '先显示的文字，**这段加粗要到后面才闭合**，然后接着写完下去吧。\n\n1. 第一项：日本語のテキスト\n2. 第二项 emoji 🧭👨\u200d👩\u200d👧' +
   '\n\n| 列 A | 列 B |\n| --- | --- |\n| 甲 | 乙 |\n\n```bash\necho 你好\n```\n\n最后一句。';
 
+// `!command`, Claude Code's bash mode (src/shared/shell-command.ts): it runs the command itself (here with
+// sh in the current directory), writing nothing meanwhile ("⎿ Running…" above the box); once it ends, two user
+// records: `<bash-input>`, then `<bash-stdout>…<bash-stderr>` (all it printed under stdout, or under stderr
+// when it failed; "(Bash completed with no output)"). With `mock-hold` in it, it runs until the test writes mock-release or
+// Esc stops it: then, as Claude Code, only a caveat record, and the command back in the box in bash mode.
+// With `mock-bang-reply` in it the model answers it afterwards, as in the cc-matrix sandbox.
+async function bash(command) {
+  busy = true;
+  if (presence) setPresence('busy');
+  const token = ++generation, started = now(), shown = { role: 'note', text: `! ${command}\n  ⎿  Running…` };
+  history.push(shown); draw();
+  if (command.includes('mock-hold') && !await held(token)) {
+    metaUser('<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It\'s recorded here as context for later messages.</local-command-caveat>');
+    history.splice(history.indexOf(shown), 1);
+    input = echoedInput = '!' + command;
+    draw();
+    return;
+  }
+  const { code, stdout, stderr } = await new Promise(resolve => execFile('/bin/sh', ['-c', command], { cwd: current, timeout: 60_000, maxBuffer: 4 << 20 },
+    (error, out, err) => resolve({ code: error ? error.code ?? 1 : 0, stdout: String(out), stderr: String(err) })));
+  if (token !== generation) return;
+  const output = code ? { stdout: '', stderr: stdout + stderr } : { stdout: (stdout + stderr).replace(/\n$/, '') || '(Bash completed with no output)', stderr: '' };
+  append({ ...record('user', `<bash-input>${command}</bash-input>`), timestamp: started });
+  append({ ...record('user', `<bash-stdout>${output.stdout}</bash-stdout><bash-stderr>${output.stderr}</bash-stderr>`), turnOrigin: 'human' });
+  shown.text = `! ${command}\n  ⎿  ${(output.stdout || output.stderr).split('\n')[0]}`;
+  if (command.includes('mock-bang-reply') && await speak('看到了这条命令的输出。', token)) { endTurn(); return; }
+  busy = false;
+  if (presence) setPresence(settled());
+  draw();
+}
+
 async function answer(text) {
   busy = true;
   if (presence) setPresence('busy');
@@ -569,8 +604,10 @@ process.stdin.on('data', chunk => {
       continue;
     }
     const char = chunk[i++];
-    // Ctrl+C clears a draft, as Claude Code does; with none it exits.
-    if (char === '\x03') { if (!input) process.exit(0); clearDraft(); continue; }
+    // Ctrl+C clears a draft, as Claude Code does (a `!` draft stays in bash mode: "!" left); with none it exits.
+    if (char === '\x03') { if (!input) process.exit(0); const shell = input.length > 1 && input.startsWith('!'); clearDraft(); if (shell) input = echoedInput = priorInput = '!'; continue; }
+    // Esc in the empty bash-mode box leaves bash mode.
+    if (char === '\x1b' && !busy && input === '!') { input = echoedInput = ''; draw(); continue; }
     if (char === '\x1b') { generation++; busy = false; preview = ''; if (presence) setPresence(settled()); draw(); continue; }
     if (char === '\r' && !pasted) {
       const text = input.trim(); clearDraft();
@@ -594,8 +631,9 @@ process.stdin.on('data', chunk => {
       } else if (text && !busy && /\bpermission-(?:late(?::\d+)?|first)\b/.test(text)) {
         const [, mode, ms] = /\bpermission-(late|first)(?::(\d+))?/.exec(text);
         askPermission(text, mode, Number(ms ?? 4000));
-      } else if (text && !busy) void answer(text);
-    } else if (!pasted && char === '\x15') clearDraft(); // Ctrl+U clears this fixture's single-line draft.
+      } else if (text.startsWith('!') && !busy) void bash(text.slice(1));
+      else if (text && !busy) void answer(text);
+    } else if (!pasted && char === '\x15') { const shell = input.startsWith('!'); clearDraft(); if (shell) input = echoedInput = '!'; } // Ctrl+U clears this fixture's single-line draft.
     else if (char === '\x7f') input = input.slice(0, -1);
     // Like Claude Code's paste handler, which saves a pasted tab as four spaces.
     else input += pasted && char === '\t' ? '    ' : char;

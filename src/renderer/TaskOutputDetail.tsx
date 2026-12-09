@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Copy, FileText, Loader2 } from 'lucide-react';
+import { Bot, Copy, FileText, Loader2 } from 'lucide-react';
 import { runningMs, type ActivityState, type SessionActivity } from '../shared/activity';
 import type { ChatView, TaskOutput, Workspace } from '../shared/types';
 import type { ArtifactTarget } from './ArtifactDrawer';
@@ -53,8 +53,10 @@ function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, t
  * task printed nothing and its command wrote to a file, that file is the output (the main
  * process decides, task-output-reader.ts); the other sources stay one click away.
  */
-export function TaskOutputDetail({ item, now, workspace, sessionId, view, openArtifact }: {
+export function TaskOutputDetail({ item, now, workspace, sessionId, view, openArtifact, onOpenSubagent }: {
   item: SessionActivity; now: number; workspace: Workspace; sessionId: string; view: ChatView; openArtifact(target: ArtifactTarget): void;
+  /** A shell a subagent started: shows that subagent in the column. */
+  onOpenSubagent?(): void;
 }) {
   const words = agentWords(workspace.agent);
   const [choice, setChoice] = useState<string>();
@@ -66,6 +68,7 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
   const ended = item.status !== 'running';
   const exitCode = ended ? item.exitCode ?? data?.exitCode : undefined;
   const ran = runningMs(item, now);
+  const owner = item.subagent && (item.subagent.title ?? item.subagent.id);
   const facts = [t(item.kind === 'monitor' ? 'activity.panelMonitor' : 'activity.panelShell'), item.startedAt && t('activity.startedAt', { time: time(item.startedAt)! }),
     ran !== undefined && t('activity.elapsedFor', { time: elapsed(ran) }),
     item.timeoutMs !== undefined && (item.timeoutMs ? t('activity.timeoutFor', { time: elapsed(item.timeoutMs) }) : t('activity.keepsWatching'))].filter(Boolean).join(' · ');
@@ -106,6 +109,10 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
         {exitCode !== undefined && <em data-exit-code={exitCode}>{t('activity.exitCodeShort', { code: exitCode })}</em>}
         {ended && exitCode === undefined && data?.killed && <em>{t('activity.killed')}</em>}</span>
       {facts && <small>{facts}</small>}
+      {owner && (onOpenSubagent
+        ? <button type="button" className="task-subagent" data-task-subagent={item.subagent!.id} title={t('activity.showStartingSubagent', { title: owner })}
+          onClick={onOpenSubagent}><Bot size={12} aria-hidden="true" />{t('activity.startedBySubagent', { title: owner })}</button>
+        : <small className="task-subagent" data-task-subagent={item.subagent!.id}><Bot size={12} aria-hidden="true" />{t('activity.startedBySubagent', { title: owner })}</small>)}
     </div>
     <div className="task-detail-command">
       <div className="task-detail-label"><span>{t('activity.command')}</span>

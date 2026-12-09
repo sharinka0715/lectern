@@ -85,7 +85,10 @@ function composerPlaceholder(text: string, rows: string[], painted: string[], vi
   return fixed || !full ? 'fixed' : 'suggestion';
 }
 
-/** The current boxed editor only. Ignore identical text printed above it by tools or assistants. */
+/** The current boxed editor only. Ignore identical text printed above it by tools or assistants.
+ * In bash mode (a draft typed after `!`, or a command Claude Code put back after a stop) the box's first
+ * row starts with `!` instead of ❯: `shell`, its text with the `!` in front as the chat would send it,
+ * never empty (Ctrl+C and Ctrl+U keep bash mode; Esc or Backspace in the empty box leave it, 2.1.300–2.1.340). */
 export function turnComposer(view: string, paintedView = view) {
   const lines = composerLines(view);
   let end = lines.length - 1;
@@ -98,13 +101,14 @@ export function turnComposer(view: string, paintedView = view) {
   // A draft taller than the box (2.1.326+) scrolls: "↑ N more" in the upper border, and its
   // first row shown is no longer the ❯ one. Such a box shows only part of its text.
   const partial = top >= 0 && scrolledRule.test(lines[top]);
-  const first = partial ? /^ {2}(.*)$/u.exec(lines[top + 1] ?? '') : lines[top + 1]?.match(/^❯(?: (.*))?$/u);
+  const shell = !partial && /^!(?: |$)/u.test(lines[top + 1] ?? '');
+  const first = partial ? /^ {2}(.*)$/u.exec(lines[top + 1] ?? '') : lines[top + 1]?.match(shell ? /^!(?: (.*))?$/u : /^❯(?: (.*))?$/u);
   if (top < 0 || !first || bottom <= top + 1) return;
   const continuation = lines.slice(top + 2, bottom);
   if (!continuation.every(line => !line || line.startsWith('  '))) return;
-  const text = [first[1] ?? '', ...continuation.map(line => line.slice(2))].join('\n');
+  const text = (shell ? '!' : '') + [first[1] ?? '', ...continuation.map(line => line.slice(2))].join('\n');
   const mismatch = paintedView !== view && stripTerminalEscapes(paintedView) !== view;
-  const placeholder = !text || mismatch ? undefined
+  const placeholder = !text || mismatch || shell ? undefined
     : composerPlaceholder(text, lines.slice(top + 1, bottom), paintedView.split('\n').slice(top + 1, bottom), paintedView);
   const footer = lines.slice(bottom + 1, end + 1).join('\n');
   // A prompt appearing below a previous editor supersedes that editor. Only
@@ -138,7 +142,7 @@ export function turnComposer(view: string, paintedView = view) {
   // it to the end of the capture, task rows included, for the input guard's `tail -n`; the
   // guard then compares only the rows down to the footer (composer-frame-guard.ts, taskRowsGuard).
   return { text, empty: !mismatch && (!text || !!placeholder), placeholder, suggestion: !running && placeholder === 'suggestion' ? text : undefined,
-    running, queued, top, tailLines: linesOf(view).length - top, ...(partial && { partial: true as const }) };
+    running, queued, top, tailLines: linesOf(view).length - top, ...(partial && { partial: true as const }), ...(shell && { shell: true as const }) };
 }
 
 /** The description of the focused slash completion right beside the boxed draft `command`:

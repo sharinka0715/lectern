@@ -7,6 +7,7 @@ import { recordForkParent } from './native-fork';
 import { SESSION_UUID } from './native-presence';
 import { nativeSessionHint, provePhysicalHistory } from './physical-history';
 import { expandPastes } from '../shared/native-prompt';
+import { bashInputCommand } from '../shared/shell-command';
 
 type Titles = { custom?: string; ai?: string; summary?: string };
 type TitleSource = keyof Titles | 'prompt';
@@ -19,7 +20,7 @@ function reusable(metadata?: Metadata) {
 }
 
 // Command echoes such as <command-name>/model</command-name> and synthetic
-// replies are bookkeeping; a typed prompt or a model reply is a conversation.
+// replies are bookkeeping; a typed prompt, a `!` command or a model reply is a conversation.
 function userPrompt(r: any): string | undefined {
   if (r.isCompactSummary || r.isVisibleInTranscriptOnly) return;
   const content = r.message?.content;
@@ -38,7 +39,8 @@ function readSection(text: string, id: string) {
     let r: any;
     try { r = JSON.parse(line); } catch { continue; } // A bounded head or tail can split a record.
     // A copy may carry its source's turns under the source's session ID.
-    if (r && !r.isSidechain && (r.type === 'assistant' && r.message?.model !== '<synthetic>' || r.type === 'user' && !r.isMeta && userPrompt(r))) conversation = true;
+    if (r && !r.isSidechain && (r.type === 'assistant' && r.message?.model !== '<synthetic>' || r.type === 'user' && !r.isMeta && (userPrompt(r)
+      || !r.origin && typeof r.message?.content === 'string' && bashInputCommand(r.message.content) !== undefined))) conversation = true;
     if (!r || r.sessionId && r.sessionId !== id || r.isSidechain) continue;
     if (r.type === 'continued-in') {
       const target = r.continuedInSessionId;

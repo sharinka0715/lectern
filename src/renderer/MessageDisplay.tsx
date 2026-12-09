@@ -24,6 +24,7 @@ import { useAgent, useAgentWords } from './agents';
 import { goalDurationText } from './GoalStatus';
 import { TurnTimingLabel } from './TurnTiming';
 import { LiveShellOutput } from './LiveShellCard';
+import { ShellOutput, ShellPrompt, shellOutputText } from './ShellRunView';
 
 function ChangeCount({ changes, partial }: { changes?: LineChanges; partial?: boolean }) {
   if (!changes || !changes.added && !changes.removed) return null;
@@ -180,8 +181,12 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   }, located) : undefined, [user, message.text, message.attachments, workspaceId, found, located]);
   // Their mentions pasted into the input box are chips there too.
   useEffect(() => { if (workspaceId) for (const chip of layout?.chips ?? []) if (!isAttachedPath(chip.path)) confirmFile(workspaceId, chip.path); }, [layout, workspaceId]);
+  // A `!` command: the prompt is the command; the reply starts with what it printed (or that it runs).
+  if (user && message.shell) return <ShellPrompt command={message.shell.command} onOpen={onOpenPath} />;
+  const shell = !user && message.shell
+    && <ShellOutput key="shell" shell={message.shell} running={message.status === 'streaming' && message.shell.stdout === undefined} />;
   // A stand-in: the reply's first block that replaces it fades in (content-fade.ts).
-  if (!parts.length && message.status === 'streaming') return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude', words)}</div>;
+  if (!parts.length && message.status === 'streaming' && !shell) return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude', words)}</div>;
   let offset = 0;
   const content = parts.map(part => {
     if (part.kind === 'image') return <AttachmentImage key={part.key} attachment={part.attachment} onOpen={onOpenAttachment} />;
@@ -200,7 +205,7 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
     return part.rows.length === 1 ? <ActivityRow key={part.key} row={part.rows[0]} compact={compact} onOpenPath={onOpenPath} />
       : <ActivityGroup key={part.key} rows={part.rows} onOpenPath={onOpenPath} />;
   });
-  if (!layout?.row.length) return content;
+  if (!layout?.row.length) return shell ? <>{shell}{content}</> : content;
   return <><MessageAttachmentCards cards={layout.row} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />{content}</>;
 }
 
@@ -223,7 +228,9 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
   // ReplyContent shows a user message's files as chips and cards, leaving only inline images here.
   const parts = useMemo(() => replyParts(isUser ? { ...message, attachments: message.attachments?.filter(file => file.image && !file.path) } : message,
     compact, showThoughts), [message, message.text, message.attachments, isUser, compact, showThoughts, locale]);
-  const markdown = useMemo(() => showThoughts ? replyMarkdown(parts) : message.text, [showThoughts, parts, message.text]);
+  // A `!` command's reply copies what it printed, then the model's answer to it (if any).
+  const markdown = useMemo(() => [!isUser && message.shell ? shellOutputText(message.shell) : '', showThoughts ? replyMarkdown(parts) : message.text]
+    .filter(Boolean).join('\n\n'), [showThoughts, parts, message.text, message.shell, isUser]);
   const files = isUser ? undefined : message.attachments?.filter(ref => !ref.image);
   async function copy() {
     try {
@@ -249,7 +256,8 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
             <SquareTerminal size={17} strokeWidth={1.7} />
           </span>
           <strong>
-            {message.peerMessages?.length && !message.text && !message.tools.length ? t('chat.peerConversation') : message.role === 'assistant' ? assistantName(agent) : t('chat.sessionNotice')}
+            {message.peerMessages?.length && !message.text && !message.tools.length ? t('chat.peerConversation')
+              : message.shell && !message.text && !message.tools.length ? t('chat.shellHeading') : message.role === 'assistant' ? assistantName(agent) : t('chat.sessionNotice')}
           </strong>
           {message.source === "preview" && (
             <span className="preview-label">

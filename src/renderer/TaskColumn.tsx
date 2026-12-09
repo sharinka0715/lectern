@@ -76,6 +76,9 @@ export function TaskColumn(props: Props) {
   }, [props.focusToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const listed = TASK_KINDS.filter(kind => groups[kind].length);
+  // A shell a subagent started: that subagent's row, when the column lists it.
+  const owner = entry?.item?.subagent && groups.agent.find(row => row.agent?.agentId === entry.item!.subagent!.id);
+  const ownerName = (item?: SessionActivity) => item?.subagent && (item.subagent.title ?? item.subagent.id);
   return <aside className="task-column" aria-label={t('activity.taskColumn')} data-task-column>
     <header className="task-column-bar">
       <ListChecks size={15} aria-hidden="true" /><span className="task-column-title">{t('activity.taskColumn')}</span>
@@ -89,7 +92,9 @@ export function TaskColumn(props: Props) {
           <h3><Icon size={12} aria-hidden="true" /><span className="task-group-label">{t(groupLabels[kind])}</span><Tally items={groups[kind]} /></h3>
           <ul>{groups[kind].map(row => <li key={row.key}>
             <button type="button" aria-current={row.key === entry?.key} data-task-key={row.key} data-kind={kind} data-agent-id={row.agent?.agentId} data-state={row.status}
-              title={[row.title, row.note, row.progress && t('activity.progressNow', { ...words, label: row.progress })].filter(Boolean).join('\n')} onClick={() => props.onSelect(row.key)}>
+              data-subagent-id={row.item?.subagent?.id}
+              title={[row.title, row.note, row.progress && t('activity.progressNow', { ...words, label: row.progress }),
+                ownerName(row.item) && t('activity.startedBySubagent', { title: ownerName(row.item)! })].filter(Boolean).join('\n')} onClick={() => props.onSelect(row.key)}>
               <span className="task-dot" data-state={row.status} aria-hidden="true" />
               <span className="task-text">
                 <span className="task-name">{row.title}{row.note && <small>{row.note}</small>}</span>
@@ -104,6 +109,6 @@ export function TaskColumn(props: Props) {
     {entry?.agent && <SubagentDetail entry={entry.agent} now={now} workspace={workspace} sessionId={sessionId} view={view} replyDetail={props.replyDetail}
       showThinkingAsText={props.showThinkingAsText} sizeMiB={props.sizeMiB} openArtifact={props.openArtifact} />}
     {entry?.item && entry.kind !== 'agent' && <TaskOutputDetail key={entry.key} item={entry.item} now={now} workspace={workspace} sessionId={sessionId} view={view}
-      openArtifact={props.openArtifact} />}
+      openArtifact={props.openArtifact} onOpenSubagent={owner ? () => props.onSelect(owner.key) : undefined} />}
   </aside>;
 }

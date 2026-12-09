@@ -435,6 +435,10 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
     const unchanged = restored && text === original;
     if (restored && !unchanged) {
       await press('clear', true, frame => idleBox(frame) && holds(frame, original));
+      // A `!` command put back stays in bash mode once cleared: Esc in the empty box leaves it.
+      const shellLeft = (frame: TurnFrame) => { const current = turnComposer(frame.viewport); return idleBox(frame) && !!current?.shell && current.text === '!'; };
+      const cleared = await waitFor(frame => idleBox(frame) && turnComposer(frame.viewport)?.empty === true || shellLeft(frame));
+      if (shellLeft(cleared)) await press('cancel', true, shellLeft);
       await waitFor(frame => idleBox(frame) && turnComposer(frame.viewport)?.empty === true);
     }
     if (!unchanged) {

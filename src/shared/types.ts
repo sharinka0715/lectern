@@ -288,6 +288,9 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   /** The user interrupted this reply (Esc, or a refused tool permission). */
   interrupted?: boolean;
+  /** A bash-mode command (`!cmd`, shared/shell-command.ts): on the prompt, the command; on its reply, also
+   * what it printed (none yet: it still runs). The model's answer to it, if any, is the reply's text. */
+  shell?: ShellRun;
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
@@ -301,6 +304,8 @@ export interface ChatMessage {
   timestamp?: string;
   timing?: TurnTiming;
 }
+/** A command Claude Code ran itself in bash mode, as recorded (ANSI codes kept). */
+export interface ShellRun { command: string; stdout?: string; stderr?: string }
 export type SessionStatus = 'connecting' | 'idle' | 'working' | 'waiting' | 'offline' | 'error';
 export type { ExecutionModeObservation, ContextUsageObservation } from '../core/session-telemetry';
 export type EndpointBilling = 'subscription' | 'api' | 'third-party' | 'signed-out' | 'unknown';
@@ -406,6 +411,9 @@ export interface SubagentFile {
 
 /** Every subagent of a session as the poll lists them (subagent-files.ts): changes only when a meta file or the set of transcripts does. */
 export interface SubagentListing { revision: number; files: SubagentFile[] }
+/** The background shells the session's subagents started, as their own transcripts record them
+ * (backend/subagent-shells.ts): changes only when one of them does. */
+export interface SubagentShellListing { revision: number; shells: import('./activity').SessionActivity[] }
 
 /** One subagent's own conversation, read incrementally like the main transcript. */
 export interface SubagentTranscript {

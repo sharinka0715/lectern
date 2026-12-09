@@ -65,6 +65,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Antigravity commands that go on in the background show in the activity card and task column with live output, are marked finished or failed, and their end shows in the chat.'],
       ['Antigravity 前台命令的运行卡片显示已输出的行数。',
         "An Antigravity foreground command's running card shows how many lines it has printed."],
+      ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',
+        'Commands starting with ! show as a turn: the command in monospace with shell highlighting, its output as the result, folded when long.'],
     ],
     changes: [
       ['通过 SSH 回答 Antigravity 的权限、问答和信任卡片更快：每个按键一次往返，对话框关闭后卡片立即消失。',
@@ -73,6 +75,10 @@ export const releaseNotes: ReleaseNote[] = [
         'Adding a folder no longer asks for a CLI: it belongs to the tab it was added on, and the interface says Antigravity or Antigravity CLI throughout.'],
     ],
     fixes: [
+      ['! 命令的输出返回后，对话末尾不再一直显示「正在等待 Claude…」；运行中可以停止并把命令放回输入框。',
+        'Once a ! command has printed its output, the chat no longer waits for Claude, and a running one can be stopped back into the input box.'],
+      ['子代理启动的后台终端显示在活动卡片和任务栏，标明由哪个子代理启动、运行状态和输出，侧栏也把它们计入后台任务。',
+        'Background shells started by a subagent appear in the activity card and task column with that subagent, their state and output, and count as background tasks in the sidebar.'],
       ['在 Antigravity 对话里切换模型或推理强度后，新对话的默认值随之更新。',
         'After a model or effort switch in an Antigravity conversation, new chats start on the new defaults.'],
       ['同一台机器上的 Claude Code 和 Antigravity 不再共用一份模型列表。',

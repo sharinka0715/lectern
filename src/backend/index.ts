@@ -13,8 +13,9 @@ export type { HistoryCursor, HistoryPage, LiveCursor } from './transcript-pages'
 import { WorkspaceArtifacts } from './artifacts';
 import { ComposerCompletions } from './composer-completions';
 import { EndpointBillingCache } from './endpoint-billing';
-import type { EndpointBilling, GitChangesResult, SubagentFile, SubagentListing } from '../shared/types';
+import type { EndpointBilling, GitChangesResult, SubagentFile, SubagentListing, SubagentShellListing } from '../shared/types';
 import { applySubagentPoll, decodeSubagentList, subagentListScript, subagentPaths, subagentPollScript, subagentPollState, type SubagentPollState } from './subagent-files';
+import { applySubagentShells, subagentShellListing, subagentShellScript, subagentShellState, type SubagentShellState } from './subagent-shells';
 import { decodeTaskOutput, taskOutputScript, type TaskOutputRead, type TaskOutputWindow } from './task-output-files';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, posix } from 'node:path';
@@ -114,7 +115,7 @@ export interface ReadResult { /** Asked for with `listSubagents`: every subagent
   /** The verified registration time of a process launched for this transcript. */
   rewindStartedAt?: number;
   /** The folder's absolute paths on the target (physical first, then as written): where its conversations start. */
-  folderPaths?: string[]; nativeTasks?: ConversationTask[]; endpointBilling?: EndpointBilling; transcriptPosition?: TranscriptPosition; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; activitySamples?: ActivitySample[]; statusLineManaged?: boolean; statusLine?: NativeStatusLineObservation; session: SessionInfo; screen: string; styledScreen?: string; viewport?: string; styledViewport?: string; terminalFrame?: TerminalFrame; jsonl: Buffer; reset: boolean; active: boolean; hasMore: boolean; panePid?: number; runtimeInstanceId?: string; screenCapturedAt?: string; nativeStatus?: NativeStatus; nativeWaitingFor?: string; nativeStartedAt?: number; directoryTrust?: DirectoryTrustSnapshot;
+  folderPaths?: string[]; nativeTasks?: ConversationTask[]; endpointBilling?: EndpointBilling; transcriptPosition?: TranscriptPosition; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; activitySamples?: ActivitySample[]; subagentShells?: SubagentShellListing; statusLineManaged?: boolean; statusLine?: NativeStatusLineObservation; session: SessionInfo; screen: string; styledScreen?: string; viewport?: string; styledViewport?: string; terminalFrame?: TerminalFrame; jsonl: Buffer; reset: boolean; active: boolean; hasMore: boolean; panePid?: number; runtimeInstanceId?: string; screenCapturedAt?: string; nativeStatus?: NativeStatus; nativeWaitingFor?: string; nativeStartedAt?: number; directoryTrust?: DirectoryTrustSnapshot;
   /** An Antigravity CLI session (agy/backend.ts): its screen read by agy's layout, its status line sample. */
   agy?: import('../agy/backend').AgyRead }
 export class SessionMappingError extends Error {
@@ -209,6 +210,7 @@ export class Backend {
   private readonly cursors = new Map<string, LiveCursor>();
   /** What the session polls have read of each session's subagent folder (at most 64 sessions). */
   private readonly subagentPolls = new Map<string, SubagentPollState>();
+  private readonly subagentShells = new Map<string, SubagentShellState>();
   private readonly readGenerations = new Map<string, number>();
   private screenCache?: { identity: string; checksum: string; screen: string; styledScreen?: string; viewport: string; nativeTasks?: ConversationTask[]; capturedAt: number; scrollbackAt: number };
   // Once a pane publishes native identity, a torn/missing record cannot
@@ -1324,6 +1326,14 @@ remaining=$(list_target)
     if (this.subagentPolls.size > 64) this.subagentPolls.delete(this.subagentPolls.keys().next().value!);
     return state;
   }
+  /** What the poll follows of a session's subagent transcripts for their background shells (subagent-shells.ts), like subagentPoll. */
+  private subagentShellPoll(key: string): SubagentShellState {
+    const state = this.subagentShells.get(key) ?? subagentShellState();
+    this.subagentShells.delete(key);
+    this.subagentShells.set(key, state);
+    if (this.subagentShells.size > 64) this.subagentShells.delete(this.subagentShells.keys().next().value!);
+    return state;
+  }
   /** The subagent transcripts of a session, newest first, with their meta files. */
   async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
     if (workspace.agent === 'agy') return this.agyCli.listSubagents(workspace, sessionId);
@@ -1396,7 +1406,7 @@ remaining=$(list_target)
     const { entries, compaction } = await new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).turnIndex(cursor, tip);
     return { entries, ...(compaction && { compaction }) };
   }
-  async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false): Promise<ReadResult> {
+  async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false, scanSubagentShells = false): Promise<ReadResult> {
     if (workspace.agent === 'agy') {
       const result = await this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
       // A new chat's gateway launch also under the conversation agy named, which lists it once this app no longer
@@ -1416,13 +1426,17 @@ remaining=$(list_target)
     const activitySeparator = activityTargets.length ? `__LECTERN_ACTIVITY_${randomUUID()}__` : '';
     // The subagent folder, in the same command (subagent-files.ts): `=` alone when nothing changed.
     const subagentSeparator = listSubagents ? `__LECTERN_SUBAGENTS_${randomUUID()}__` : '';
+    // The background shells the session's subagents started (subagent-shells.ts), in the same command.
+    const shellSeparator = scanSubagentShells ? `__LECTERN_SUBAGENT_SHELLS_${randomUUID()}__` : '';
     // A live Claude Code process of this session outside Lectern's panes (native-presence.ts).
     const processSeparator = findSessionProcess ? `__LECTERN_PROCESS_${randomUUID()}__` : '';
+    const shellPoll = scanSubagentShells ? this.subagentShellPoll(key) : undefined;
     const subagentPoll = listSubagents ? this.subagentPoll(key) : undefined, bsd = /^(Darwin|.*BSD)$/.test(location.os ?? '');
     const subagentDirs = [...(session.path ? [posix.dirname(session.path)] : []), ...location.projectDirs];
     const pollScript = `${readStatusLineSample(session.paneId, this.options.tmuxSocket)}
 ${activitySeparator ? readActivityFiles(sessionId, location.projectDirs, activityTargets) + '\nprintf %s ' + q(activitySeparator) : ''}
 ${subagentPoll ? subagentPollScript(subagentDirs, sessionId, subagentPoll, bsd) + '\nprintf %s ' + q(subagentSeparator) : ''}
+${shellPoll ? subagentShellScript(subagentDirs, sessionId, shellPoll, bsd) + '\nprintf %s ' + q(shellSeparator) : ''}
 ${processSeparator ? '(\n' + sessionPresenceScript(location.claudeDir, sessionId) + '\n)\nprintf %s ' + q(processSeparator) : ''}
 (
 ${this.probeScript(location)}
@@ -1443,7 +1457,12 @@ ${script}`;
     if (subagentsEnd < 0 || subagentsEnd > boundary) throw new Error('Incomplete subagent poll response');
     if (subagentPoll) applySubagentPoll(response.stdout.subarray(subagentsStart, subagentsEnd), subagentPoll, bsd);
     const subagents = subagentPoll && { revision: subagentPoll.revision, files: subagentPoll.files };
-    const processStart = subagentsEnd + subagentSeparator.length;
+    const shellsStart = subagentsEnd + subagentSeparator.length;
+    const shellsEnd = shellSeparator ? response.stdout.indexOf(shellSeparator, shellsStart) : shellsStart;
+    if (shellsEnd < 0 || shellsEnd > boundary) throw new Error('Incomplete subagent shell poll response');
+    if (shellPoll) applySubagentShells(response.stdout.subarray(shellsStart, shellsEnd), shellPoll, sessionId);
+    const subagentShells = shellPoll && subagentShellListing(shellPoll);
+    const processStart = shellsEnd + shellSeparator.length;
     const processEnd = processSeparator ? response.stdout.indexOf(processSeparator, processStart) : processStart;
     if (processEnd < 0 || processEnd > boundary) throw new Error('Incomplete session process response');
     const elsewhere = processSeparator ? sessionProcess(response.stdout.subarray(processStart, processEnd).toString('ascii').split('\0'), sessionId) : undefined;
@@ -1464,7 +1483,7 @@ ${script}`;
       // The tip may have appended between sidebar discovery and opening it.
       // Reverify the edge once; a replacement must not inherit the old prefix.
       await this.discover(workspace);
-      return this.readSession(workspace,sessionId,forceViewport,activityTargets,tailFirst,terminalVisible,false,listSubagents,findSessionProcess);
+      return this.readSession(workspace,sessionId,forceViewport,activityTargets,tailFirst,terminalVisible,false,listSubagents,findSessionProcess,scanSubagentShells);
     }
     if (layout && layout.source.file.id !== sessionId && !layout.matchesTip(window)) throw new Error(t('backend.aliasCopyChanged'));
     const page = reset && tailFirst
@@ -1607,7 +1626,7 @@ ${after}`;
     // trust the launch time for the UUID this pane was started for.
     const rewindStartedAt = runtimeInstanceId && pane?.managed && pane.boundSessionId === sessionId && !pane.forkOrigin
       ? pane.native?.startedAt : undefined;
-    return { dialogHooks, subagents, sessionProcess: elsewhere, rewindStartedAt, folderPaths: location.cwdAliases, nativeTasks, endpointBilling: this.endpointBilling?.observe(workspace, location.claudeDir, Date.now(), pane?.processSettings ? pane.processSettings.settingsFile : this.conversationSettings(workspace, sessionId)?.settingsFile), transcriptPosition: { inode, offset: nextOffset }, olderCursor: page?.olderCursor, skippedHistoryRecords: page?.skippedHistoryRecords, activitySamples, statusLineManaged: !!registration, statusLine, session: currentSession, screen, styledScreen, viewport, styledViewport, terminalFrame, jsonl, reset, active: pane?.active ?? false, hasMore: nextOffset < size, panePid: pane?.pid, runtimeInstanceId, screenCapturedAt: capturedAt ? new Date(capturedAt).toISOString() : undefined, nativeStatus: btwPresence(pane?.native, viewport)?.status, nativeWaitingFor: btwPresence(pane?.native, viewport)?.waitingFor, nativeStartedAt: pane?.native?.startedAt, directoryTrust };
+    return { dialogHooks, subagents, subagentShells, sessionProcess: elsewhere, rewindStartedAt, folderPaths: location.cwdAliases, nativeTasks, endpointBilling: this.endpointBilling?.observe(workspace, location.claudeDir, Date.now(), pane?.processSettings ? pane.processSettings.settingsFile : this.conversationSettings(workspace, sessionId)?.settingsFile), transcriptPosition: { inode, offset: nextOffset }, olderCursor: page?.olderCursor, skippedHistoryRecords: page?.skippedHistoryRecords, activitySamples, statusLineManaged: !!registration, statusLine, session: currentSession, screen, styledScreen, viewport, styledViewport, terminalFrame, jsonl, reset, active: pane?.active ?? false, hasMore: nextOffset < size, panePid: pane?.pid, runtimeInstanceId, screenCapturedAt: capturedAt ? new Date(capturedAt).toISOString() : undefined, nativeStatus: btwPresence(pane?.native, viewport)?.status, nativeWaitingFor: btwPresence(pane?.native, viewport)?.waitingFor, nativeStartedAt: pane?.native?.startedAt, directoryTrust };
     });
   }
   private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime): Promise<string> {

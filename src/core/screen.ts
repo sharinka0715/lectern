@@ -104,6 +104,10 @@ const activity = /^\s*[✶✻✽✢✳✺·*]\s+.+(?:…|\.\.\.|\(.*(?:token|esc
 // Waiting to send a failed request again ("✻ API error · Retrying in 2s · attempt 2/10"): the
 // turn still runs, and up to 2.1.321 nothing else on the screen says so.
 const retrying = /^\s*[✶✻✽✢✳✺·*]\s+API error · retrying in \d+\s*s · attempt \d+\/\d+\s*$/iu;
+// A `!` command running ("! cmd", its further lines two spaces in, then this row): 2.1.300 shows no spinner and
+// (in Lectern's pane) no "esc to interrupt" either; 2.1.340 adds "(1s)".
+const running = /^\s*⎿\s+Running…(?:\s+\(\d[^)]*\))?\s*$/u;
+const shellRow = /^! \S/u;
 // The native input box: a box-drawing rule (optionally titled with the session
 // name) directly above the ❯ prompt row. Only this pair ends an open code block.
 const composerRule = /^\s*[─━]{8,}(?: \S(?:.*\S)? [─━]+)?\s*$/u;
@@ -204,6 +208,10 @@ function classifyLines(allLines: string[]): SessionScreenClassification {
   if (has(28, /^\s*❯\s*(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)\s*$/i)) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*(?:Do you (?:want to (?:proceed|allow)|trust)|Allow (?:this|Claude)|Permission required|(?:❯\s*)?1\. Yes\b)/i)) return { status: 'waiting', detail: t('core.waitingConfirmation') };
   if (has(14, activity) || has(14, retrying) || has(14, /^\s*(?:esc|Esc) to interrupt\s*$/)) return { status: 'working', detail: t('core.generating') };
+  const run = lines.findIndex((line, index) => index >= lines.length - 14 && native[index] && running.test(line));
+  let command = run - 1;
+  while (command > 0 && /^ {2}\S/u.test(lines[command])) command--;
+  if (run > 0 && shellRow.test(lines[command])) return { status: 'working', detail: t('core.shellRunning') };
 
   // Native Claude can render API failures with the same bullet as assistant
   // prose. Its exact boxed retry placeholder provides independent evidence;

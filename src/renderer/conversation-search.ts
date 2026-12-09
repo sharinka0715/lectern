@@ -7,14 +7,15 @@
  * Searched: the messages' content (prompts, replies, the rows of tool calls and notices, what the
  * reader opened) and the task list. A tool call's input and output, and a thought, are in the DOM
  * only while open, so only then. Rows folded inside a closed group are, and a match there opens it.
- * "Body only" (the default) keeps to the prompts and replies (with the questions answered in them):
+ * "Body only" (the default) keeps to the prompts and replies (with the questions answered in them, and a
+ * `!` command and its output):
  * no tool rows, notices, thoughts, subagent reports or task list.
  */
 
 /** Where a match may be: the messages' content and the task list. */
 const SCOPE = '.message-content, .conversation-tasks';
-/** Body only: the text of the prompts and replies, and the questions answered in them… */
-const BODY = '.message-content .user-text, .message-content .markdown, .message-content .answered-question';
+/** Body only: the text of the prompts and replies, the questions answered in them and what a `!` command printed… */
+const BODY = '.message-content .user-text, .message-content .markdown, .message-content .answered-question, .message-content .shell-output-text';
 /** …not that of a thought shown as text, a stand-in, or anything inside a tool row, notice or report. */
 const NOT_BODY = '.reply-thought, [data-fade-placeholder], .tool-block, .peer-delivery';
 /** Text not shown: KaTeX's MathML copy, content fading out, hidden or decorative elements. */

@@ -17,8 +17,10 @@ import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
 import { multilineInputScenario, rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
+import { bangScenario } from './bang-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
 import { bypassScenario } from './bypass-scenario.mjs';
+import { subagentShellsScenario } from './subagent-shells-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -72,6 +74,8 @@ export const FEATURES = [
   { id: 'rewind-renamed', title: 'Rewind past one-step /model and /effort switches, right after renaming the session to a name too wide for the input box border, with a wrapped skill description among the /rewind completions' },
   { id: 'rewind-compact', title: 'Rewind to a prompt before /compact in the same Claude Code process' },
   { id: 'rewind-shell-paste', title: 'Rewind past a bash-mode command and a collapsed long paste typed in the terminal; neither shows its record tags in the chat' },
+  { id: 'bang-output', title: 'A `!` command sent from Lectern or typed in the terminal: its bubble (claimed by its record, monospace, coloured as shell), what it printed as the reply (stdout and stderr apart) above the model\'s answer, never "waiting for Claude"; a prompt after it pairs with its own answer' },
+  { id: 'bang-stop', title: 'A running `!` command shows as running; stopped from Lectern it goes back to the input box (Claude Code puts it back in bash mode) and leaves the chat; sent changed, it runs' },
   { id: 'session-settings', title: 'Switch model and effort in a running session' },
   { id: 'new-chat-defaults', title: "A new chat's pickers show the defaults a switch in a conversation saved (Claude Code saves a one-step model switch and the effort for new sessions)" },
   { id: 'statusline', title: 'Status line: model, context usage, billing route' },
@@ -85,6 +89,9 @@ export const FEATURES = [
   { id: 'subagent-process-gone', title: 'A running subagent is no longer shown running once its conversation\'s process is gone (2.1.310+)' },
   { id: 'subagent-elsewhere', title: 'A subagent of the session resumed outside Lectern\'s panes shows running while that process lives (2.1.310+)' },
   { id: 'subagent-stopped', title: 'A subagent the main agent stops mid-run with TaskStop shows stopped while the session runs, also once its launch is on a page not loaded (2.1.310+)' },
+  { id: 'subagent-shells', title: 'Background shells a subagent started: in the activity card and the task column with that subagent, one still running after it reported, its output; counted in the sidebar as a background task' },
+  { id: 'subagent-shell-restart', title: 'Lectern quit and opened again while a subagent\'s background shell runs: still listed running from the subagent\'s transcript' },
+  { id: 'subagent-shell-ended', title: 'A subagent\'s background shell ends: finished with its exit code and full output, no background work shown' },
   { id: 'task-shell-output', title: "Task column: a background shell's command and its output file, appended while it runs" },
   { id: 'task-redirect-output', title: 'Task column: a background shell that redirected into a file shows that file' },
   { id: 'task-monitor-output', title: "Task column: a monitor's output file (where Monitor is offered)" },
@@ -274,6 +281,12 @@ export async function prepareFolders(sandbox, phase = 'main') {
     const settingsFile = path.join(sandbox.config, 'settings.json'), settings = JSON.parse(await readFile(settingsFile, 'utf8'));
     await writeFile(settingsFile, JSON.stringify({ ...settings, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } }, null, 2));
     return { git: { id: 'ccm-rewind-git', name: 'ccm-rewind-git', cwd: git }, plain: { id: 'ccm-rewind-plain', name: 'ccm-rewind-plain', cwd: plain } };
+  }
+  // Its own app: the subagent-shells scenario quits Lectern and opens it again. Background shells run without questions.
+  if (phase === 'subshells') {
+    await mkdir(path.join(sandbox.work, '.claude'), { recursive: true });
+    await writeFile(path.join(sandbox.work, '.claude', 'settings.json'), JSON.stringify({ permissions: { disableAutoMode: 'disable', allow: ['Bash', 'ToolSearch', 'TaskStop'] } }));
+    return { main: { id: 'ccm-subshells', name: 'ccm-subshells', cwd: sandbox.work } };
   }
   const main = sandbox.work;
   const perm = path.join(sandbox.root, 'perm-work');
@@ -1312,11 +1325,13 @@ export const SCENARIOS = [
   interruptScenario({ startChat, poll, delay, nativeStatus }),
   rewindScenario({ startChat, delay }),
   rewindShellPasteScenario({ startChat, delay }),
+  bangScenario({ startChat, delay }),
   rewindAfterStopScenario({ startChat, delay }),
   multilineInputScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),
   fileLinksScenario({ startChat, delay }),
   bypassScenario({ startChat, waitMode }),
+  subagentShellsScenario({ startChat, poll }),
   {
     id: 'compact',
     features: ['compact'],

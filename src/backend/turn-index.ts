@@ -23,8 +23,9 @@ import { turnOpening as opening } from '../shared/turn-opening';
  * cut head), nor delivered from elsewhere, or a queued command the user typed (humanTurn); isTranscriptTurnStart
  * decides on its whole record here (heads cut short are judged by their text, see parseTurnIndex). Each one
  * says whether the model answered it (`answered`: an assistant or companion record after it on the branch,
- * before the next candidate): a slash command it did not answer (/model, /compact's echo after the boundary,
- * a `!` command) is no turn of the conversation (MessageDisplay), so none on the rail either.
+ * before the next candidate): a slash command it did not answer (/model, /compact's echo after the boundary)
+ * is no turn of the conversation (MessageDisplay), so none on the rail either. A `!` command is a turn whether
+ * or not the model answered it (its output is its result).
  * The top-level uuid is the first "uuid" key (records never nest one, 2.1.325–2.1.337); a wrong one only
  * ends the walk early, never jumps elsewhere: parseTurnIndex checks it against the parsed record.
  */
@@ -107,22 +108,25 @@ export { turnOpening as opening } from '../shared/turn-opening';
 // Records that never start a turn, recognizable from the opening of a record cut short.
 const NOT_A_PROMPT = /^\s*(?:<local-command-(?:caveat|stdout|stderr)>|<bash-(?:stdout|stderr)>|<task-notification>|<system-reminder>|\[Request interrupted by user|Caveat: The messages below)/;
 
-// A slash command's or `!` command's record, from its opening.
-const COMMAND = /^\s*<(?:command-(?:name|message)|bash-input)>/;
+// From a record's opening: a slash command's, a `!` command's.
+const COMMAND = /^\s*<command-(?:name|message)>/;
+const SHELL = /^<bash-input>/;
 
-/** The prompt's opening, and whether it is a command (a turn only once the model answered it). */
-function promptOf(head: string, whole: boolean, uuid: string, sessionId: string, said?: string): { prompt: string; command: boolean } | undefined {
+/** The prompt's opening, and whether it is a command (a turn only once the model answered it) or a `!` command (always one). */
+function promptOf(head: string, whole: boolean, uuid: string, sessionId: string, said?: string): { prompt: string; command: boolean; shell?: boolean } | undefined {
   if (whole) {
     let record: JsonRecord;
     try { record = JSON.parse(head) as JsonRecord; } catch { return; }
     if (record.uuid !== uuid || !isTranscriptTurnStart(record, sessionId)) return;
     const row = recordRow(record);
-    return { prompt: opening(row.text ?? ''), command: row.kind === 'command' };
+    return { prompt: opening(row.text ?? ''), command: row.kind === 'command', ...(row.shell !== undefined && { shell: true }) };
   }
   // A long paste or an image: judged by its opening only (text content, else its first text block, else a
   // queued command's prompt).
   const field = (name: string) => { const at = head.indexOf(name); return at < 0 ? undefined : decodeJsonPrefix(head.slice(at + name.length)); };
   const text = field('"content":"') ?? (said === undefined ? undefined : decodeJsonPrefix(said)) ?? field('"prompt":"') ?? '';
+  // A long `!` command, as its chat bubble and rewind row show it ("! ls").
+  if (SHELL.test(text)) return { prompt: opening(`! ${text.slice('<bash-input>'.length).replace(/<\/bash-input>$/u, '')}`), command: true, shell: true };
   return NOT_A_PROMPT.test(text) ? undefined : { prompt: opening(text), command: COMMAND.test(text) };
 }
 
@@ -150,14 +154,14 @@ export function parseTurnIndex(output: string, sessionId: string, base = 0): { e
   }
   // Newest first: what follows a candidate that is no turn (a command's output, an unanswered command)
   // belongs to the turn before it, its answer and its first reply too. A command the model did not answer
-  // is no turn (MessageDisplay shows none: /model, /compact's echo after the boundary, a `!` command).
+  // is no turn (MessageDisplay shows none: /model, /compact's echo after the boundary); a `!` command is.
   const entries: TurnIndexEntry[] = [];
   let answered = false, reply = '';
   for (let k = candidates.length - 1; k >= 0; k--) {
     const candidate = candidates[k], found = candidate.found;
     answered ||= candidate.answered;
     reply = candidate.reply || reply;
-    if (!found || found.command && !answered) continue;
+    if (!found || found.command && !found.shell && !answered) continue;
     entries.unshift({ uuid: candidate.uuid, offset: candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }), prompt: found.prompt, ...(reply && { reply }) });
     answered = false; reply = '';
   }
