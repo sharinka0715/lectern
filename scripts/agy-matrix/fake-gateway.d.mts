@@ -7,7 +7,8 @@ export interface GatewayStep {
 }
 export interface Gateway {
   port: number;
-  requests: { url: string; title: boolean; request: string; step: number; plan?: string }[];
+  /** `media`: the types of images or files sent with the newest typed request. */
+  requests: { url: string; title: boolean; request: string; step: number; plan?: string; media: string[] }[];
   plans: Record<string, GatewayStep[]>;
   close(): Promise<void>;
 }

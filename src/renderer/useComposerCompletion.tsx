@@ -5,17 +5,21 @@ import type { ChatView, CompletionItem } from '../shared/types';
 import { applyCompletion, completionAction, completionAt } from './completion-input';
 import { imeOwnsKey } from './enter-key';
 import { builtinCommandNotes, matchingCommands } from '../shared/completion-commands';
+import { agyCommandNotes, agyMatchingCommands } from '../shared/agy-commands';
 import './composer-completion.css';
 
 interface Options {
   workspaceId: string; sessionId: string; view: ChatView; enabled: boolean;
+  /** The folder's CLI: an Antigravity CLI folder lists agy's own commands and skills, not Claude Code's. */
+  agent?: 'agy';
   value: string; onValue(value: string, inputType?: string): void; inputRef: RefObject<HTMLTextAreaElement | null>;
   /** A file picked from the @ list replaces the mention typed so far (`start`…`end`) itself (a chip); false to insert its text instead. */
   onFile?(start: number, end: number, path: string): boolean;
 }
 const sources = { builtin: 'composer.sourceBuiltin', user: 'composer.sourceUser', project: 'composer.sourceProject', plugin: 'composer.sourcePlugin', workspace: 'composer.sourceWorkspace' } as const;
 
-export function useComposerCompletion({ workspaceId, sessionId, view, enabled, value, onValue, inputRef, onFile }: Options) {
+export function useComposerCompletion({ workspaceId, sessionId, view, enabled, agent, value, onValue, inputRef, onFile }: Options) {
+  const commands = agent === 'agy' ? agyMatchingCommands : matchingCommands, notes = agent === 'agy' ? agyCommandNotes : builtinCommandNotes;
   const id = useId(), [focused, setFocused] = useState(false), [composing, setComposing] = useState(false);
   const [range, setRange] = useState([0, 0]), [dismissed, setDismissed] = useState('');
   const [loadingKey, setLoadingKey] = useState('');
@@ -25,7 +29,7 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, v
   // Include the selection and view identity even when two sessions have identical drafts.
   const key = token ? JSON.stringify([workspaceId, sessionId, view, token.kind, token.start, token.end, token.prefix]) : '';
   const open = !!key && key !== dismissed;
-  const items = !open ? [] : result?.key === key ? result.items : token?.kind === 'slash' ? matchingCommands(token.prefix) : [];
+  const items = !open ? [] : result?.key === key ? result.items : token?.kind === 'slash' ? commands(token.prefix) : [];
   const index = items.length && result?.key === key ? result.index : 0;
   const kind = token?.kind, prefix = token?.prefix;
   // A shown conversation (or new chat) indexes its folder for `@` ahead of the first keystroke.
@@ -49,7 +53,7 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, v
       pending = true; setLoadingKey(key);
       void window.desktop.completeComposer(workspaceId, view, request, { kind, prefix }).then(next => {
         if (live) setResult(old => ({ key, items: next, index: old?.key === key ? Math.max(0, next.findIndex(i => i.value === old.items[old.index]?.value)) : 0 }));
-      }).catch(() => { if (live) setResult({ key, items: kind === 'slash' ? matchingCommands(prefix) : [], index: 0 }); }).finally(() => { pending = false; if (live) asking.current = false; });
+      }).catch(() => { if (live) setResult({ key, items: kind === 'slash' ? commands(prefix) : [], index: 0 }); }).finally(() => { pending = false; if (live) asking.current = false; });
     }, 85);
     return () => {
       live = false; asking.current = false; clearTimeout(timer);
@@ -110,7 +114,7 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, v
         return <div role="option" id={`${id}-option-${i}`} aria-selected={index === i} key={item.kind + item.value}
           onMouseDown={e => e.preventDefault()} onClick={() => accept(item)}>
           <Icon size={14} aria-hidden="true"/><span title={item.value}>{item.kind === 'command' ? '/' : ''}{item.value}{item.kind === 'directory' ? '/' : ''}</span>
-          {item.source === 'builtin' && builtinCommandNotes[item.value] && <em className="composer-completion-note">{t(builtinCommandNotes[item.value]!)}</em>}
+          {item.source === 'builtin' && notes[item.value] && <em className="composer-completion-note">{t(notes[item.value]!)}</em>}
           <small>{t(item.kind === 'directory' ? 'composer.directory' : item.kind === 'file' ? 'composer.file' : sources[item.source])}</small>
         </div>;
       })}

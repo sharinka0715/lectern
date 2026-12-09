@@ -1641,7 +1641,16 @@ export class Controller extends EventEmitter {
   /** Native slash commands by allow-list; installed skills and commands pass. */
   private async assertSendable(workspaceId: string, text: unknown) {
     if (typeof text !== 'string') return;
-    if (this.store.get(workspaceId).agent === 'agy') { assertAgySendable(text); return; }
+    const workspace = this.store.get(workspaceId);
+    if (workspace.agent === 'agy') {
+      const skill = assertAgySendable(text);
+      if (!skill) return;
+      let found = false;
+      try { found = await this.backend.completions.isInstalled(workspace, skill); }
+      catch { throw new Error(t('agy.skillsUnverified', { name: skill })); }
+      if (!found) throw new Error(t('agy.commandUnknown', { name: skill }));
+      return;
+    }
     const policy = commandPolicy(text);
     if (policy.kind === 'block') throw new Error(policy.message);
     if (policy.kind === 'route') throw new Error(t('controller.routedCommand', { name: policy.name, target: policy.target }));

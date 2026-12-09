@@ -32,7 +32,9 @@ function request(contents) {
   if (!last) return { text: '', step: 0 };
   const text = typed ? /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(last.text)?.[1] ?? ''
     : /\bcontent=([\s\S]*?)\n?<\/SYSTEM_MESSAGE>/.exec(last.text)?.[1] ?? '';
-  return { text, step: contents.slice(last.index + 1).filter(content => content.role === 'model').length };
+  // Images and files sent with the request (an image attached in agy's box): their types.
+  const media = (contents[last.index].parts ?? []).flatMap(part => part.inlineData ? [part.inlineData.mimeType] : part.fileData ? [part.fileData.mimeType] : []);
+  return { text, step: contents.slice(last.index + 1).filter(content => content.role === 'model').length, media };
 }
 /** "$SUBAGENT" in a call's arguments: the conversation of the subagent launched last in this conversation. */
 function withSubagent(calls, contents) {
@@ -52,11 +54,11 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     let json = {};
     try { json = JSON.parse(body || '{}'); } catch { /* answered as an echo */ }
     const system = (json.systemInstruction?.parts ?? []).map(part => part.text ?? '').join('');
-    const { text, step } = request(json.contents ?? []);
+    const { text, step, media = [] } = request(json.contents ?? []);
     const title = system.includes('title generator');
     const key = title ? undefined : Object.keys(plans).find(name => text.includes(name));
     const answer = title ? { text: 'Fake title' } : key ? plans[key][step] ?? { text: `[${key} done]` } : { text: `REPLY to: ${text.slice(0, 60)}` };
-    requests.push({ url: req.url, title, request: text, step, plan: key });
+    requests.push({ url: req.url, title, request: text, step, plan: key, media });
     log(`gateway ${title ? 'title' : key ?? 'echo'} step ${step}`);
     if (answer.status) { res.writeHead(answer.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: answer.status, message: answer.message ?? 'fake failure', status: 'INTERNAL' } })); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });

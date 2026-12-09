@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
 import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
 import { quoteShell as q } from '../backend/transport';
@@ -6,11 +7,13 @@ import type { ReadResult, SubagentRead } from '../backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import { WRITE_IN_LIMIT, type NativePermissionScreen, type PermissionAction } from '../shared/native-permission';
-import type { HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
+import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
 import { agyModelCatalog, agyModelName } from './models';
+import { agySkillItems } from '../shared/agy-commands';
+import { agyImageMentions, agyPastedPath } from './attachments';
 import { diagnostic } from '../diagnostics';
 import { normalizeSessionTitle } from '../shared/session-title';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
@@ -543,7 +546,8 @@ ${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`
   }
   /** Paste the text into agy's box (bracketed: lines, blank lines and tabs stay; a long paste folds into a
    * placeholder but goes out whole), check it landed, then Enter. Busy, agy queues it. `steer`: alt+m instead
-   * (agy sends it at once). A box already holding text is left alone. */
+   * (agy sends it at once). A box already holding text or attachments is left alone. Images the text @-mentions are
+   * attached first (attachments.ts); the mentions stay in the text. */
   async sendMessage(workspace: Workspace, sessionId: string, text: string, steer = false): Promise<void> {
     if (!text.trim()) throw new Error(t('controller.invalidMessage'));
     // eslint-disable-next-line no-control-regex
@@ -553,19 +557,60 @@ ${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`
     if (before.dialog) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer.empty) throw new Error(t('agy.draftInBox'));
-    const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
-    await this.transport.run(workspace, `${this.tmux('load-buffer', '-b', buffer, '-')} && ${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)}`,
-      { tag: 'agy.paste', input: text.replace(/\r\n/g, '\n') });
+    if (before.attachments) throw new Error(t('agy.attachmentsInBox'));
+    const images = agyImageMentions(text, (await this.locate(workspace)).cwd);
+    for (const [index, path] of images.entries()) await this.attachImage(workspace, pane.id, path, index);
+    // A text ending in an @-mention leaves agy's @ list open, where Enter picks a file instead of sending: a space
+    // after it closes the list (agy trims it).
+    await this.paste(workspace, pane.id, text.replace(/\r\n/g, '\n') + (/(?:^|\s)@\S*$/u.test(text) ? ' ' : ''));
     const want = squash(text);
     for (let attempt = 0; ; attempt++) {
-      const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
-      if (box && (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0 && box.text.includes('\n')))) break;
-      if (attempt >= 15) throw new Error(t('agy.notLanded'));
+      const screen = parseAgyScreen(await this.capture(workspace, pane.id)), box = screen.composer;
+      // A list still open (other than a slash command's, where Enter runs it) would take the Enter.
+      if (box && (screen.attachments ?? 0) === images.length && (!screen.completion || text.trimStart().startsWith('/')) &&
+        (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0 && box.text.includes('\n')))) break;
+      if (attempt >= 15) {
+        if (images.length && box?.empty) await this.discardDraft(workspace, pane.id);
+        throw new Error(t('agy.notLanded'));
+      }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
     await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
-    diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length });
+    diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length, images: images.length });
+  }
+  private paste(workspace: Workspace, paneId: string, text: string) {
+    const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
+    return this.transport.run(workspace, `${this.tmux('load-buffer', '-b', buffer, '-')} && ${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', paneId)}`,
+      { tag: 'agy.paste', input: text });
+  }
+  /** Paste the image's path alone; agy attaches it (`index` were before it). One agy keeps as text instead (missing,
+   * unreadable) is taken back with the images attached so far, and the message is not sent. */
+  private async attachImage(workspace: Workspace, paneId: string, path: string, index: number) {
+    await this.paste(workspace, paneId, agyPastedPath(path));
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const screen = parseAgyScreen(await this.capture(workspace, paneId));
+      if ((screen.attachments ?? 0) > index && screen.composer?.empty) return;
+      if (screen.composer && !screen.composer.empty) break;
+    }
+    await this.discardDraft(workspace, paneId);
+    throw new Error(t('agy.imageNotAttached', { name: posix.basename(path) }));
+  }
+  /** Take back what Lectern put in agy's box for a message it does not send: a line of text (Ctrl+U; two Esc leave a
+   * box starting with "/" as it is), then the attachments (two Esc on a box with attachments and no text; not while
+   * a reply runs, where Esc stops it). */
+  private async discardDraft(workspace: Workspace, paneId: string) {
+    const read = async () => parseAgyScreen(await this.capture(workspace, paneId));
+    let screen = await read();
+    if (screen.composer && !screen.composer.empty && !screen.composer.text.includes('\n')) {
+      await this.keys(workspace, paneId, 'C-u');
+      for (let attempt = 0; attempt < 15 && !screen.composer?.empty; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); screen = await read(); }
+    }
+    if (!screen.composer?.empty || !screen.attachments || screen.busy) return;
+    await this.keys(workspace, paneId, 'Escape');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await this.keys(workspace, paneId, 'Escape');
   }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
     // `command` (a /goal during a reply): agy queues it like a message.
@@ -673,6 +718,17 @@ ${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}`,
     const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined);
     if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed'));
     return catalog;
+  }
+  /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
+   * answers without an agent turn or quota, run in the folder as agy finds skills from there up to the repository. */
+  async skillCatalog(workspace: Workspace): Promise<CompletionItem[]> {
+    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 40 ${command}; else ${command}; fi`;
+    const { stdout } = await this.transport.run(workspace, `cd ${expandPath(workspace.cwd)} || exit 1
+printf '%s\\0' "$HOME"
+${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/null`)}`, { tag: 'agy.skills', timeoutMs: 50_000, maxBytes: 4 * 1024 * 1024 });
+    const text = stdout.toString('utf8'), at = text.indexOf('\0');
+    if (at < 0) throw new Error(t('agy.skillsUnreadable'));
+    return agySkillItems(text.slice(at + 1), text.slice(0, at));
   }
   /** "发现会话": the folders agy's conversations on a machine worked in (its summaries index), and which still exist. */
   async scanHistory(target: Pick<Workspace, 'kind' | 'host' | 'port'>): Promise<HistoryScan> {

@@ -237,7 +237,7 @@ export class Backend {
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
     if (!options.claudeCommand) this.endpointBilling = new EndpointBillingCache(this.transport);
     this.artifacts = new WorkspaceArtifacts(this.transport);
-    this.completions = new ComposerCompletions(this.transport, this.artifacts);
+    this.completions = new ComposerCompletions(this.transport, this.artifacts, workspace => this.agyCli.skillCatalog(workspace));
     if (options.tmuxSocket && !/^[A-Za-z0-9_.-]{1,80}$/.test(options.tmuxSocket)) throw new Error('Invalid tmux socket name');
     this.agyCli = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
       (workspace, needs) => this.requireTools(workspace, needs));

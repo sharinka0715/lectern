@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { JsonRecord } from '../core/jsonl';
+import { agyImageMentions } from './attachments';
 
 /**
  * Antigravity CLI writes one JSON object per step to
@@ -25,6 +26,8 @@ export interface AgyStep {
   output_tokens?: number;
   cache_read_tokens?: number;
   tool_calls?: { name?: string; args?: Record<string, unknown> }[];
+  /** Files attached to a prompt (images pasted or dropped in the box): agy's own copies on the machine. */
+  media?: { mime_type?: string; uri?: string }[];
 }
 
 function uuidFrom(text: string): string {
@@ -189,7 +192,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       const text = userRequest(step.content ?? '');
       // agy records a typed /compact as input; Claude Code's bare command record reads as the command.
       if (/^\/compact(?:\s|$)/.test(text.trim())) return chain([{ ...base(), type: 'user', message: { role: 'user', content: text.trim() } }]);
-      const prompt = { ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: text } };
+      const prompt = { ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: promptContent(text, step.media) } };
       const condition = goalSet(text);
       // `/goal <condition>` sets the goal and starts working toward it in the same turn.
       return chain(condition ? [goalStatus('goal', { met: false, sentinel: true, condition }), prompt] : [prompt]);
@@ -241,6 +244,18 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
     default:
       return meta();
   }
+}
+
+/** A prompt's text and the files attached to it, as Claude Code's file-backed blocks (core/transcript-attachments.ts).
+ * When there are as many as images the text @-mentions, Lectern attached them for those mentions (agy/attachments.ts),
+ * which already show them; otherwise (attached in the terminal) each shows as its own. */
+function promptContent(text: string, media: AgyStep['media']): string | JsonRecord[] {
+  const files = (Array.isArray(media) ? media : []).filter(file => typeof file?.uri === 'string' && file.uri.startsWith('/'));
+  if (!files.length || files.length === agyImageMentions(text).length) return text;
+  return [{ type: 'text', text }, ...files.map(file => {
+    const mime = typeof file.mime_type === 'string' ? file.mime_type.toLowerCase() : 'application/octet-stream';
+    return { type: mime.startsWith('image/') ? 'image' : 'document', path: file.uri, source: { type: 'file', media_type: mime } };
+  })];
 }
 
 type Base = (part?: string) => JsonRecord;

@@ -39,10 +39,15 @@ export interface AgyScreen {
   interrupted: boolean;
   /** agy's completion list is open under the box (a "/" command or an "@" file being typed). */
   completion?: boolean;
+  /** Files attached to the draft (an image path pasted alone): "▸ 📎 2 media attached" right above the box. */
+  attachments?: number;
 }
 
 const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
 const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
+/** The draft's attachments, and a tip agy shows under the busy row: neither ends the rows above the box. */
+const ATTACHED = /^\s*▸ 📎 (\d+) media attached\b/u;
+const TIP = /^└ Tip: /u;
 const RULE = /^─+$/u;
 
 export function screenLines(screen: string): string[] {
@@ -62,9 +67,11 @@ const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/u;
 
 /** The grey hint agy shows in an empty box for the permission mode (none in the default mode). */
 const MODE_HINT = /^(?:Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/u;
+/** The grey note in an empty box after attaching an image agy converted ("GIF converted to PNG (first frame only) — …"). */
+const CONVERTED_HINT = /^[A-Za-z0-9]+ converted to [A-Za-z0-9]+ \(.*\) — /u;
 function readComposer(rows: string[]): AgyComposer | undefined {
   if (!rows.length || !/^>( |$)/u.test(rows[0])) return undefined;
-  if (rows.length === 1 && MODE_HINT.test(rows[0].slice(2).trim())) return { text: '', empty: true, folded: false };
+  if (rows.length === 1 && [MODE_HINT, CONVERTED_HINT].some(hint => hint.test(rows[0].slice(2).trim()))) return { text: '', empty: true, folded: false };
   let folded = false;
   const text = rows.flatMap((row, index) => {
     const body = index === 0 ? row.slice(2) : row.startsWith('  ') ? row.slice(2) : row;
@@ -94,6 +101,9 @@ export function parseAgyScreen(screen: string): AgyScreen {
   let index = above - 1;
   const queued: string[] = [];
   for (; index >= 0; index--) {
+    const attached = ATTACHED.exec(lines[index]);
+    if (attached) { result.attachments ??= Number(attached[1]); continue; }
+    if (TIP.test(lines[index])) continue;
     const match = QUEUED.exec(lines[index]);
     if (!match) break;
     queued.unshift(match[1]);
@@ -179,7 +189,7 @@ export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
   let end = plain.length;
   const wide = wideRules(plain);
   if (parsed.composer && wide.length >= 2) end = wide[wide.length - 2];
-  while (end > 0 && (!plain[end - 1] || SPINNER.test(plain[end - 1]) || QUEUED.test(plain[end - 1]))) end--;
+  while (end > 0 && (!plain[end - 1] || [SPINNER, QUEUED, ATTACHED, TIP].some(row => row.test(plain[end - 1])))) end--;
   let start = -1;
   for (let i = end - 1; i >= 0; i--) if (/^> /u.test(plain[i]) && promptStyled(raw[i])) { start = i; break; }
   if (start < 0) return undefined;

@@ -651,7 +651,7 @@ function ChatPane({ view, resumes, setResume }: {
     stash: (ws, sid, update) => { const key = draftKey(ws, sid); unsentDrafts.set(key, update(unsentDrafts.get(key) ?? "")); },
     usedNames: () => snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? messageFileNames(snapshot.messages) : [],
     onError: showToast });
-  const completion = useComposerCompletion({ workspaceId, sessionId: sessionId || (isDraft ? "draft" : ""), view,
+  const completion = useComposerCompletion({ workspaceId, sessionId: sessionId || (isDraft ? "draft" : ""), view, agent: workspace?.agent,
     enabled: typing && !sending && !rewindOpen, value: attachments.text, onValue: attachments.setText, inputRef, onFile: attachments.chooseFile });
   const uploading = attachments.pending.length > 0;
   const promptSuggestion = canSend && !sending && !launch && !inTurn && activeStatus === 'idle' &&
@@ -2162,6 +2162,7 @@ function ChatPane({ view, resumes, setResume }: {
                 draft: isDraft, folderResolving: !!workspace && !sessionId && folderResolving,
                 launching: launch?.phase === "creating", pendingFirst: !!launch && launch.phase !== "creating",
                 hostBlocked: hostBlocked ? t('hostTools.composerBlocked', { ...machineParams(hostName), tools: toolList(hostLacks) }) : undefined,
+                agy: workspace?.agent === "agy",
               })}
               {...attachments.inputProps(completion.inputProps)}
               onPaste={attachments.onPaste}
