@@ -37,6 +37,10 @@ export function privateTmux(directory, { name = 'default', env = process.env, ex
       // The last pane can exit between checking the socket and reaching tmux.
       if (error.status !== 1 || !/no server running|Connection refused|No such file/.test(String(error.stderr))) throw error;
     }
+    // kill-server returns before the server has gone; it removes its socket on the way out. A command in between
+    // reaches a server that is exiting ("server exited unexpectedly", seen on CI), so wait for the socket to go.
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    for (let waited = 0; waited < 2000 && lstatSync(target, { throwIfNoEntry: false })?.isSocket(); waited += 20) Atomics.wait(pause, 0, 0, 20);
   };
   const kill = () => killSocket(socket);
   return {
