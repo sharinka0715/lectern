@@ -56,15 +56,21 @@ const QUERY = `select ${COLUMNS} from conversation_summaries where nesting_depth
 /** The summaries index as JSON rows. sqlite3 (macOS always has it; -json from 3.33) first, then Python;
  * neither: "none", and only conversations Lectern started or sees running are listed. */
 export function agyConversationsScript(query = QUERY): string {
+  return agySqliteScript(`${AGY_DIR}/conversation_summaries.db`, q(query));
+}
+/** The rows of the SQL `sql` (a shell word; given on stdin, so of any length) from the SQLite file `db` (a shell word)
+ * as JSON, the way the summaries index is read: sqlite3 first, then Python (not macOS's stub); "[]" without the file,
+ * "none" when neither can read it. */
+export function agySqliteScript(db: string, sql: string): string {
   const python = `import json, sqlite3, sys
 c = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
-cur = c.execute(sys.argv[2])
+cur = c.execute(sys.stdin.read())
 names = [d[0] for d in cur.description]
 print(json.dumps([dict(zip(names, row)) for row in cur]))`;
-  return `db=${AGY_DIR}/conversation_summaries.db
+  return `db=${db}
 if [ ! -f "$db" ]; then printf '[]'
-elif command -v sqlite3 >/dev/null 2>&1 && sqlite3 -json "$db" ${q(query)} 2>/dev/null; then :
-elif command -v python3 >/dev/null 2>&1 && [ "$(uname -s)" != Darwin ] && python3 -c ${q(python)} "$db" ${q(query)} 2>/dev/null; then :
+elif command -v sqlite3 >/dev/null 2>&1 && printf '%s;\\n' ${sql} | sqlite3 -json "$db" 2>/dev/null; then :
+elif command -v python3 >/dev/null 2>&1 && [ "$(uname -s)" != Darwin ] && printf '%s;\\n' ${sql} | python3 -c ${q(python)} "$db" 2>/dev/null; then :
 else printf 'none'; fi`;
 }
 

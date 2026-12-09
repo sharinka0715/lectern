@@ -1368,7 +1368,7 @@ remaining=$(list_target)
   /** The selected branch's turns older than `cursor`, walked back from `tip`, the parent the oldest loaded
    * record names (turn-index.ts): one pass on the target, a few KB on the wire. */
   async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
-    if (workspace.agent === 'agy') return { entries: [] };
+    if (workspace.agent === 'agy') return this.agyCli.turnIndex(workspace, sessionId, cursor, tip);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const key = this.key(workspace, sessionId), layout = this.physicalPages.get(key);
     if (layout) {

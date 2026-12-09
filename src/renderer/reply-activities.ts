@@ -75,10 +75,13 @@ The user wants to clarify these questions.
     Questions asked:
 - `;
 
+// Antigravity CLI's cancelled step: a question still open when the turn ended (agy/transcript.ts).
+const agyCancelled = 'Step was canceled';
+
 export function toolDisplayState(tool: ToolBlock) {
   if (tool.isError) {
     if (tool.name === 'AskUserQuestion') {
-      if (tool.result === askCancelled) return 'cancelled';
+      if (tool.result === askCancelled || tool.result === agyCancelled) return 'cancelled';
       if (tool.result?.startsWith(askClarified)) return 'discussion';
     }
     return 'error';

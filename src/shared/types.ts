@@ -149,6 +149,11 @@ export interface QuestionAnswer {
   header?: string;
   answer?: string;
   notes?: string;
+  /** Antigravity CLI: the part of `answer` the user typed in ("Write-in…"), and the options picked with it. */
+  written?: string;
+  choices?: string[];
+  /** Antigravity CLI: the user skipped this question (Esc), no answer. */
+  skipped?: boolean;
 }
 /** One changed file of a git working tree (paths relative to its root). */
 export interface GitChange {

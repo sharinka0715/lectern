@@ -49,6 +49,7 @@ export const e2eScripts = [
   'agy-ui-e2e',
   'agy-models-e2e',
   'agy-composer-e2e',
+  'agy-transcript-e2e',
   'agent-tabs-e2e',
 ];
 const needsClaude = new Set(['foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',

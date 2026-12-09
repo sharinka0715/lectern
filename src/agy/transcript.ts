@@ -35,8 +35,20 @@ function uuidFrom(text: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${(8 | parseInt(hex[16], 16) & 3).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** The id of a line's last record. */
-export function lineId(conversation: string, offset: number): string { return uuidFrom(`agy:${conversation}:@${offset}`); }
+/** The id of a line's last record: a hash of the conversation and the line's byte offset, the offset itself in its
+ * last 12 hex digits (lineOffset reads it back: the turn rail's scan walks back from such a record, turn-index.ts). */
+export function lineId(conversation: string, offset: number): string {
+  const hash = uuidFrom(`agy:${conversation}:@${offset}`);
+  return `${hash.slice(0, 24)}${offset.toString(16).padStart(12, '0')}`;
+}
+/** The byte offset of the line `id` names (lineId), if it is one of this conversation's line ids. */
+export function lineOffset(conversation: string, id: string): number | undefined {
+  const match = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-([0-9a-f]{12})$/.exec(id);
+  const offset = match ? parseInt(match[1], 16) : NaN;
+  return Number.isSafeInteger(offset) && lineId(conversation, offset) === id ? offset : undefined;
+}
+/** The compaction boundary record of the CHECKPOINT line at `offset` (translateStep). */
+export const boundaryId = (conversation: string, offset: number) => uuidFrom(`${lineId(conversation, offset)}:boundary`);
 const toolId = (planner: string, index: number) => `toolu_agy_${planner.replace(/-/g, '').slice(0, 16)}_${index}`;
 
 /** What a line needs from the lines before it: its id, its parent's, the ids of the tool calls it makes or answers. */
@@ -127,14 +139,22 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
   }
 }
 
-/** A tool step's body without agy's "Created At / Completed At" header; terminal line ends become \n. */
+/** A tool step's body without agy's "Created At / Completed At / Duration" header; terminal line ends become \n. */
 export function toolResultText(content: string): string {
-  return content.replace(/^Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?/, '').replace(/\r\n/g, '\n');
+  return content.replace(/^Created At: [^\n]*\n(?:Completed At: [^\n]*\n(?:Duration: [^\n]*\n)?)?/, '').replace(/\r\n/g, '\n');
+}
+/** When a tool step ended (its "Completed At" header, local time with offset), as an ISO time. */
+export function toolCompletedAt(content: string): string | undefined {
+  const at = /^Created At: [^\n]*\nCompleted At: ([^\n]+)\n/.exec(content)?.[1];
+  const time = at ? Date.parse(at) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
 /** `sessionId`: the id Lectern shows the conversation under (a new chat's own id), written on every record.
  * `agentId`: the conversation is that subagent's own (records are a sidechain, as Claude Code's subagent files). */
-export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string; agentId?: string }
+export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string; agentId?: string;
+  /** When a reply step ended (ISO), when known: agy's database (step-times.ts); the transcript has only start times. */
+  endOf?: (step: AgyStep) => string | undefined }
 
 const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** What agy hands an agent between turns: "[Message] timestamp=… sender=<conversation or system> priority=… content=…". */
@@ -208,23 +228,37 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       const marker = [...(step.content ?? '').matchAll(GOAL_MARKER)].at(-1)?.[1];
       if (!marker && step.status === 'CANCELED' && goal !== undefined) {
         // Esc pauses agy's goal: the next message goes on with it (Claude Code's own notice for a paused goal).
-        const records = plannerRecords(step, base, link);
+        const records = plannerRecords(step, base, link, context.endOf?.(step));
         const paused = { ...base('paused'), type: 'system', subtype: 'informational', content: 'Goal paused · the next message continues it' };
         return chain([...records.slice(0, -1), paused, records.at(-1)!]);
       }
-      if (!marker) return chain(plannerRecords(step, base, link));
+      // A reply with no tool call left ends the turn (with a goal, only the one that ends it: agy's stop hook sends the
+      // others back to work): Claude Code's turn_duration record, which the reply's end time and duration come from.
+      // Only when the step's end is known (the transcript says when steps start); a subagent's conversation has none,
+      // as Claude Code's subagent transcripts.
+      const endAt = context.endOf?.(step);
+      const ends = !!endAt && !context.agentId && step.status === 'DONE' && !step.tool_calls?.length && (goal === undefined || !!marker);
+      const end = (part?: string): JsonRecord[] => ends ? [{ ...base(part), timestamp: endAt, type: 'system', subtype: 'turn_duration' }] : [];
+      const reply: Base = ends ? part => base(part ?? 'reply') : base;
+      if (!marker) return chain([...plannerRecords(step, reply, link, endAt), ...end()]);
       const stripped = { ...step, content: (step.content ?? '').replace(GOAL_MARKER, ' ').trim() };
-      if (goal === undefined || step.status === 'CANCELED') return chain(plannerRecords(stripped, base, link));
+      if (goal === undefined || step.status === 'CANCELED') return chain([...plannerRecords(stripped, reply, link, endAt), ...end()]);
       // The goal ends with this reply: met, or cancelled at the user's request. The goal record keeps the line's id.
-      return chain([...plannerRecords(stripped, part => base(part ?? 'reply'), link),
+      return chain([...plannerRecords(stripped, part => base(part ?? 'reply'), link), ...end('duration'),
         goalStatus(undefined, marker === 'COMPLETE' ? { met: true, condition: goal } : { met: true, sentinel: true, condition: goal })]);
     }
     case 'GENERIC': {
       const failed = step.status === 'CANCELED' || step.status === 'INVALID' || step.status === 'ERROR';
       const text = step.error ? step.error : toolResultText(step.content ?? '');
       const detail = failed ? undefined : subagentResult(text);
-      return chain([{ ...base(), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: link.answers ?? `${link.id}:orphan`,
-        content: text, is_error: failed || /^Command exited with code [1-9]/.test(text) }] }, ...(detail && { toolUseResult: detail })}]);
+      // A tool step cancelled (Esc while it ran, a question left open when agy quit) or refused at its permission prompt
+      // (1.5.27: an error saying so) ends the turn: agy shows "Interrupted", at the time the step ended.
+      const stopped = step.status === 'CANCELED' || step.status === 'ERROR' && /\bdenied permission\b/i.test(step.error ?? '');
+      const result: JsonRecord = { ...base(stopped ? 'result' : undefined), type: 'user', message: { role: 'user', content: [{ type: 'tool_result',
+        tool_use_id: link.answers ?? `${link.id}:orphan`, content: text, is_error: failed || /^Command exited with code [1-9]/.test(text) }] }, ...(detail && { toolUseResult: detail }) };
+      if (!stopped) return chain([result]);
+      const at = toolCompletedAt(step.content ?? '');
+      return chain([result, { ...base(), ...(at && { timestamp: at }), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }]);
     }
     case 'SYSTEM_MESSAGE': {
       const continued = goalContinuation(step.content ?? '');
@@ -259,7 +293,8 @@ function promptContent(text: string, media: AgyStep['media']): string | JsonReco
 }
 
 type Base = (part?: string) => JsonRecord;
-function plannerRecords(step: AgyStep, base: Base, link: StepLink): JsonRecord[] {
+/** `endAt`: when the step ended, if known: a cancelled one's interruption is at that time, else at none (no time shown). */
+function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: string): JsonRecord[] {
   const calls = step.tool_calls ?? [];
   const content: JsonRecord[] = [];
   if (step.thinking?.trim()) content.push({ type: 'thinking', thinking: step.thinking, signature: '' });
@@ -277,7 +312,7 @@ function plannerRecords(step: AgyStep, base: Base, link: StepLink): JsonRecord[]
   if (!canceled) return [reply];
   // agy keeps what had streamed and marks the step canceled; Claude Code's own marker shows "Interrupted".
   return [...(content.length ? [reply] : []),
-    { ...base(), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
+    { ...base(), timestamp: endAt, type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
 }
 
 /** The goal after this step: set by `/goal <condition>`, named again by each continuation, ended by a marked reply. */

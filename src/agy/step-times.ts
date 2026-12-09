@@ -1,0 +1,118 @@
+import { quoteShell as q } from '../backend/transport';
+import { AGY_DIR, agySqliteScript } from './discovery';
+import type { AgyStep } from './transcript';
+
+/**
+ * When agy's steps ended. The transcript has only when each step started (`created_at`, whole seconds); agy's own
+ * database of the conversation (`conversations/<id>.db`, SQLite, table `steps`, one row per step index of the current
+ * branch: a rewind replaces the rows from there) keeps each step's metadata as protobuf, where field 1 is when the step
+ * was created and field 7 when it completed (8: when it last changed, the same for a reply), each a Timestamp
+ * { 1: seconds, 2: nanos }. agy 1.5.27 writes them before the transcript line.
+ *
+ * The query rides along each transcript read (read.ts): the replies in the lines read that end a turn (no tool call
+ * left) or were interrupted, by step index; a row counts only when its creation is the line's `created_at` (a rewound
+ * line's index names another step now). Without sqlite3 or Python, or an unreadable file: no end times.
+ */
+export interface StepTime { created: number; ended?: number }
+
+function varint(bytes: Uint8Array, at: number): [number, number] {
+  let value = 0, scale = 1;
+  for (;;) {
+    if (at >= bytes.length) throw new Error('truncated varint');
+    const byte = bytes[at++];
+    value += (byte & 0x7f) * scale;
+    if (byte < 0x80) return [value, at];
+    scale *= 128;
+    if (scale > 2 ** 63) throw new Error('varint too long');
+  }
+}
+/** The top-level fields of a protobuf message: varints as numbers, length-delimited ones as bytes (first of each). */
+function fields(bytes: Uint8Array): Map<number, number | Uint8Array> {
+  const out = new Map<number, number | Uint8Array>();
+  for (let at = 0; at < bytes.length;) {
+    const [key, next] = varint(bytes, at);
+    const field = Math.floor(key / 8), wire = key % 8;
+    let value: number | Uint8Array;
+    at = next;
+    if (wire === 0) [value, at] = varint(bytes, at);
+    else if (wire === 1 || wire === 5) { value = bytes.subarray(at, at + (wire === 1 ? 8 : 4)); at += wire === 1 ? 8 : 4; }
+    else if (wire === 2) { const [length, start] = varint(bytes, at); value = bytes.subarray(start, start + length); at = start + length; }
+    else throw new Error(`protobuf wire type ${wire}`);
+    if (at > bytes.length) throw new Error('truncated field');
+    if (!out.has(field)) out.set(field, value);
+  }
+  return out;
+}
+/** A Timestamp field as milliseconds since the epoch. */
+function timestamp(value: number | Uint8Array | undefined): number | undefined {
+  if (!(value instanceof Uint8Array)) return;
+  const parts = fields(value), seconds = parts.get(1), nanos = parts.get(2) ?? 0;
+  return typeof seconds === 'number' && typeof nanos === 'number' && seconds > 0 ? seconds * 1000 + Math.floor(nanos / 1e6) : undefined;
+}
+
+/** A step's times from its metadata (hex, as SQLite's hex() prints it): created, and ended once it completed. */
+export function stepTime(hex: string): StepTime | undefined {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return;
+  try {
+    const meta = fields(Buffer.from(hex, 'hex'));
+    const created = timestamp(meta.get(1)), ended = timestamp(meta.get(7)) ?? timestamp(meta.get(8));
+    return created === undefined ? undefined : { created, ...(ended !== undefined && ended >= created && { ended }) };
+  } catch { return; }
+}
+
+/** The query's JSON rows ({ idx, m: hex(metadata) }) by step index; undefined when the database could not be read
+ * ("none": neither sqlite3 nor Python; or output that is no such rows). */
+export function parseStepTimes(text: string): Map<number, StepTime> | undefined {
+  const trimmed = text.trim();
+  if (trimmed === 'none') return;
+  let rows: unknown;
+  try { rows = JSON.parse(trimmed || '[]'); } catch { return; }
+  if (!Array.isArray(rows)) return;
+  const times = new Map<number, StepTime>();
+  for (const row of rows) {
+    const item = row && typeof row === 'object' ? row as Record<string, unknown> : {};
+    const index = Number(item.idx), time = typeof item.m === 'string' ? stepTime(item.m) : undefined;
+    if (Number.isSafeInteger(index) && index >= 0 && time) times.set(index, time);
+  }
+  return times;
+}
+
+/** When the step of this transcript line ended (ISO), if the database row at its index is this step: created in the
+ * same second as the line says (a rewind reuses indices; the database keeps only the current branch). */
+export function stepEnd(times: ReadonlyMap<number, StepTime> | undefined, step: Pick<AgyStep, 'step_index' | 'created_at'>): string | undefined {
+  const time = times?.get(step.step_index), created = Date.parse(step.created_at ?? '');
+  if (!time?.ended || !Number.isFinite(created) || Math.floor(time.created / 1000) * 1000 !== created) return;
+  return new Date(time.ended).toISOString();
+}
+
+/** agy's database of a conversation, as a shell word. */
+export function agyDatabasePath(conversation: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversation)) throw new Error('Invalid agy conversation id');
+  return `${AGY_DIR}/conversations/${conversation.toLowerCase()}.db`;
+}
+
+/** Over transcript lines: the query for the rows of the replies that end a turn (DONE without a tool call) or were
+ * interrupted (CANCELED), by step index; nothing without one. Many of them (an old page of a long conversation): the
+ * range from the first to the last instead of a list. Top-level keys come before the content (as AGY_INDEX_AWK). */
+export const STEP_ENDS_AWK = `
+{
+  if (!match($0, /"type":"[A-Z_]+"/) || substr($0, RSTART + 8, RLENGTH - 9) != "PLANNER_RESPONSE") next
+  if (!match($0, /"step_index":[0-9]+/)) next
+  s = substr($0, RSTART + 13, RLENGTH - 13) + 0
+  st = match($0, /"status":"[A-Z_]+"/) ? substr($0, RSTART + 10, RLENGTH - 11) : ""
+  if (st != "CANCELED" && (st != "DONE" || index($0, "\\"tool_calls\\":[{"))) next
+  if (s in seen) next
+  seen[s] = 1; list = list (n++ ? "," : "") s
+  if (n == 1 || s < lo) lo = s
+  if (n == 1 || s > hi) hi = s
+}
+END { if (n) printf "select idx, hex(metadata) as m from steps where %s", (n > 4000 ? "idx between " lo " and " hi : "idx in (" list ")") }`;
+
+/** The rows (JSON, or "none") of the steps that end a turn in the transcript lines `lines` (a shell command printing
+ * them) from the conversation's database: one sqlite3 (or Python) call in the same command as the read. */
+export function stepEndsScript(conversation: string, lines: string): string {
+  return `lectern_ends=$(${lines} | LC_ALL=C awk ${q(STEP_ENDS_AWK)})
+if [ -n "$lectern_ends" ]; then
+${agySqliteScript(agyDatabasePath(conversation), '"$lectern_ends"')}
+else printf '[]'; fi`;
+}
