@@ -28,7 +28,8 @@ export function planStop(messages: readonly ChatMessage[] | undefined, scope: st
   while (index >= 0 && list[index].role !== 'user') index--;
   const user = index >= 0 ? list[index] : undefined;
   const replies = list.slice(index + 1).filter(message => message.role === 'assistant');
-  const answered = replies.some(message => !!message.text.trim() || message.tools.some(tool => !tool.thought));
+  // A `!` command still running is no answer either (Claude Code puts it back); its output is.
+  const answered = replies.some(message => !!message.text.trim() || message.tools.some(tool => !tool.thought) || message.shell?.stdout !== undefined);
   const keepPrompt = !!input.draft.trim();
   return {
     scope, keepPrompt, takeBack: !!user && !answered && !keepPrompt && !input.queued,

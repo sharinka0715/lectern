@@ -33,9 +33,12 @@ export class HandoffReader {
     const messages: ChatMessage[] = [];
     for (const row of this.display.otherHistoryRows()) {
       const tools = row.tools ?? row.results?.map(result => ({ ...result, name: t('main.toolResult'), input: '' })) ?? [];
-      if (!row.text && !tools.length && !row.attachments?.length && !row.peers?.length) continue;
+      if (!row.text && !tools.length && !row.attachments?.length && !row.peers?.length && !row.shellOutput) continue;
+      // A `!` command and its output, as in the chat.
+      const shell = row.shell !== undefined ? { command: row.shell } : row.shellOutput && { command: '', ...row.shellOutput };
       messages.push({ id: `${this.scope}record:${row.key}`, role: ['user', 'command'].includes(row.kind) ? 'user' : 'assistant',
         source: 'jsonl', status: 'complete', timestamp: row.timestamp, text: row.text ?? '', tools, ...(row.kind === 'assistant' && row.cwd && { cwds: [{ textOffset: 0, cwd: row.cwd }] }),
+        ...(shell && { shell }),
         attachments: row.attachments?.map(item => this.scopedAttachment(item)),
         peerMessages: row.peers?.map(peer => ({ ...peer, textOffset: 0, toolsBefore: 0 })) });
     }

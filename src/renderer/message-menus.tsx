@@ -49,7 +49,8 @@ export function messageMenu(event: { currentTarget: Element; target: EventTarget
     "separator",
     !!options.markdown && { label: t(user ? 'composer.copyMessage' : 'composer.copyMarkdown'), icon: icon(Copy), onSelect: () => copyWithToast(options.markdown) },
     !user && !!plain && { label: t('composer.copyPlain'), icon: icon(FileText), onSelect: () => copyWithToast(plain) },
-    !!options.onQuote && !!(selected || message.text) && { label: t('composer.quote'), icon: icon(Quote), onSelect: () => options.onQuote!(selected || message.text) },
+    // A `!` command's reply may be only what it printed (in `markdown`).
+    !!options.onQuote && !!(selected || message.text || options.markdown) && { label: t('composer.quote'), icon: icon(Quote), onSelect: () => options.onQuote!(selected || message.text || options.markdown) },
     "separator",
     user && !!options.onRewind && !!message.rewindUuid && { label: t('composer.rewindHere'), icon: icon(CornerDownLeft), onSelect: () => options.onRewind!(message.rewindUuid!) },
   ].filter(Boolean) as MenuEntry[];

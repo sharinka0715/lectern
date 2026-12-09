@@ -278,6 +278,9 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   /** The user interrupted this reply (Esc, or a refused tool permission). */
   interrupted?: boolean;
+  /** A bash-mode command (`!cmd`, shared/shell-command.ts): on the prompt, the command; on its reply, also
+   * what it printed (none yet: it still runs). The model's answer to it, if any, is the reply's text. */
+  shell?: ShellRun;
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
@@ -291,6 +294,8 @@ export interface ChatMessage {
   timestamp?: string;
   timing?: TurnTiming;
 }
+/** A command Claude Code ran itself in bash mode, as recorded (ANSI codes kept). */
+export interface ShellRun { command: string; stdout?: string; stderr?: string }
 export type SessionStatus = 'connecting' | 'idle' | 'working' | 'waiting' | 'offline' | 'error';
 export type { ExecutionModeObservation, ContextUsageObservation } from '../core/session-telemetry';
 export type EndpointBilling = 'subscription' | 'api' | 'third-party' | 'signed-out' | 'unknown';

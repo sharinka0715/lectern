@@ -1,5 +1,6 @@
 import type { ChatMessage } from "../shared/types";
 import { samePrompt } from "../shared/native-prompt";
+import { sentShellCommand } from "../shared/shell-command";
 
 /**
  * A chat message the user just sent, shown at once while the main process
@@ -32,5 +33,7 @@ export function outgoingDelivered(messages: ChatMessage[] | undefined, outgoing:
 
 export function withOutgoing(messages: ChatMessage[] | undefined, scope: string, outgoing?: OutgoingMessage): ChatMessage[] | undefined {
   if (!messages || !outgoing || outgoing.scope !== scope || outgoingDelivered(messages, outgoing)) return messages;
-  return [...messages, { id: outgoing.id, role: "user", text: outgoing.text, tools: [], source: "pending", status: "complete" }];
+  // A `!` command shows as one at once.
+  const command = sentShellCommand(outgoing.text);
+  return [...messages, { id: outgoing.id, role: "user", text: outgoing.text, tools: [], source: "pending", status: "complete", ...(command !== undefined && { shell: { command } }) }];
 }

@@ -5,6 +5,7 @@ import type { ConversationTask, PeerMessage, QuestionAnswer, ToolBlock } from '.
 import { readTaskList } from './conversation-tasks';
 import { editPatch } from '../shared/edit-patch';
 import { expandPastes } from '../shared/native-prompt';
+import { bashInputCommand, bashOutputText } from '../shared/shell-command';
 import type { JsonRecord } from './jsonl';
 import { transcriptAttachments, type TranscriptAttachment } from './transcript-attachments';
 import { requestUsage, type ContextUsageObservation } from './request-usage';
@@ -12,7 +13,7 @@ import { isFoldedThought, isNarration } from './thinking';
 import { goalCheckinRecord, goalEventOf, goalSetEcho } from './goal-records';
 import type { GoalEvent } from '../shared/types';
 
-type Kind = 'user' | 'assistant' | 'command' | 'companion' | 'result' | 'duration' | 'compact' | 'attachment' | 'notification' | 'interruption' | 'hidden';
+type Kind = 'user' | 'assistant' | 'command' | 'companion' | 'result' | 'duration' | 'compact' | 'attachment' | 'notification' | 'interruption' | 'shellOutput' | 'hidden';
 interface Preservation { anchor?: string; ids?: string[]; head?: string; tail?: string; all: string[] }
 
 export interface TranscriptRow {
@@ -44,6 +45,10 @@ export interface TranscriptRow {
   goal?: GoalEvent;
   /** The set event comes from the "Goal set: …" echo, which stands in for a set record not read. */
   goalEcho?: boolean;
+  /** A bash-mode command's record (kind command): the command ('' without bodies). */
+  shell?: string;
+  /** What that command printed (kind shellOutput, with bodies). */
+  shellOutput?: { stdout: string; stderr: string };
 }
 
 export interface TranscriptChange {
@@ -108,14 +113,6 @@ function commandText(text: string): string | undefined {
   const args = fields.get('command-args');
   return args ? `${name} ${args}` : name;
 }
-
-/** A bash-mode command (`!echo hi`): Claude Code saves the command and then its output as two user
- * records without a prompt's origin; /rewind lists the command once, as "! echo hi". */
-function bashInput(text: string): string | undefined {
-  const match = /^<bash-input>([\s\S]*)<\/bash-input>$/u.exec(text);
-  return match && !match[1].includes('<bash-input>') ? `! ${match[1]}` : undefined;
-}
-const bashOutput = (text: string) => /^<bash-stdout>[\s\S]*<\/bash-stdout><bash-stderr>[\s\S]*<\/bash-stderr>$/u.test(text);
 
 function taskNoticeText(text: string): string {
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1]?.trim();
@@ -277,7 +274,9 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       const text = expandPastes(contentText(content, !!row.attachments));
       const command = commandText(text);
       const native = record.origin === undefined && record.promptSource === undefined && !row.attachments?.length;
-      const bash = native ? bashInput(text) : undefined;
+      // A bash-mode command (`!echo hi`, shared/shell-command.ts): /rewind lists it once, as "! echo hi".
+      const bash = native ? bashInputCommand(text) : undefined;
+      const output = native && bash === undefined ? bashOutputText(text) : undefined;
       if (object(record.origin).kind === 'task-notification') {
         row.kind = 'notification';
         // The native producer is authoritative. Identical XML typed by a human
@@ -288,11 +287,14 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
         // Claude Code's own marker after Esc or a refused tool; its TUI shows
         // "Interrupted", not a prompt. A typed prompt carries its origin.
         row.kind = 'interruption';
-      } else if (command || bash) {
+      } else if (command || bash !== undefined) {
         row.kind = 'command';
-        row.text = bodies ? command ?? bash : undefined;
-      } else if (native && bashOutput(text)) {
-        // The bash-mode command's output: part of the command, never a prompt or a /rewind row.
+        row.text = bodies ? command ?? `! ${bash}` : undefined;
+        if (bash !== undefined) row.shell = bodies ? bash : '';
+      } else if (output) {
+        // The bash-mode command's output: the result of its turn, never a prompt or a /rewind row.
+        row.kind = 'shellOutput';
+        if (bodies) row.shellOutput = output;
       } else if (/^\/compact(?:\s[\s\S]*)?$/.test(text.trim()) && !row.attachments?.length && record.origin === undefined && record.promptSource === undefined) {
         // Claude Code 2.1.316 writes the bare command when /compact starts (a typed
         // prompt carries its origin) and the wrapped echo after the boundary.

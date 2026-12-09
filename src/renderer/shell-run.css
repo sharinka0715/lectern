@@ -1,0 +1,37 @@
+/* A `!` command (ShellRunView.tsx): the prompt in a monospace, coloured line; its output as the reply. */
+.shell-prompt { display: flex; align-items: baseline; gap: .6ch; min-width: 0; white-space: normal; }
+.shell-prompt-mark { flex: none; color: var(--accent); font-family: var(--font-mono); font-weight: 700; }
+.shell-prompt .shell-prompt-code {
+  min-width: 0; margin: 0; padding: 0; background: none; border: 0; font-family: var(--font-mono); font-size: var(--text-label);
+  line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.shell-output { display: grid; gap: calc(8 * var(--ui-px)); min-width: 0; margin-bottom: calc(10 * var(--ui-px)); }
+.shell-output[data-shell-state="running"] {
+  display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--text-meta);
+}
+.shell-output-none { margin: 0; color: var(--muted); font-size: var(--text-meta); font-style: italic; }
+.shell-stream { display: grid; gap: calc(4 * var(--ui-px)); min-width: 0; }
+.shell-stream-label { color: var(--danger); font-size: var(--text-caption); }
+.shell-output-text {
+  margin: 0; padding: calc(7 * var(--ui-px)) 11px; overflow: auto; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-sunken); color: var(--text); font-family: var(--font-mono); font-size: calc(var(--text-meta) * .94);
+  line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* A long output scrolls in a box of about 16 lines until opened. */
+.shell-output-text[data-folded] { max-height: calc(24em + 14 * var(--ui-px)); }
+.shell-stream[data-stream="stderr"] .shell-output-text { border-color: var(--danger-line); background: var(--danger-bg); }
+.shell-output-fold {
+  justify-self: start; padding: calc(2 * var(--ui-px)) 8px; border-radius: 6px; background: transparent;
+  color: var(--secondary-text); font-size: var(--text-caption);
+}
+.shell-output-fold:hover { background: var(--hover); color: var(--text); }
+.shell-output-text .ansi-b { font-weight: 650; }
+.shell-output-text .ansi-dim { opacity: .7; }
+.shell-output-text .ansi-i { font-style: italic; }
+.shell-output-text .ansi-u { text-decoration: underline; }
+.shell-output-text .tone-red { color: var(--code-keyword); }
+.shell-output-text .tone-green { color: var(--code-string); }
+.shell-output-text .tone-yellow { color: var(--code-number); }
+.shell-output-text .tone-blue { color: var(--code-title); }
+.shell-output-text .tone-magenta { color: var(--code-type); }
+.shell-output-text .tone-cyan { color: var(--code-attr); }

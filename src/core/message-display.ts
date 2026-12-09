@@ -4,7 +4,7 @@ import { goalStatusOf } from './goal-records';
 import { adoptSidechain } from './subagent-records';
 import { ConversationTasks } from './conversation-tasks';
 import type { RewindMenu } from '../shared/turn-controls';
-import type { ChatMessage, GoalObservation, MessageAttachment, SessionStatus, ToolBlock, TurnTiming } from '../shared/types';
+import type { ChatMessage, GoalObservation, MessageAttachment, SessionStatus, ShellRun, ToolBlock, TurnTiming } from '../shared/types';
 import type { TranscriptAttachment } from './transcript-attachments';
 import { JsonlDecoder, type JsonRecord } from './jsonl';
 import { isTranscriptTurnStart, recordRow, TranscriptStore, type TranscriptChange, type TranscriptRow } from './transcript-store';
@@ -13,6 +13,7 @@ import { alignPreview, extractPreview, matchText } from './screen';
 import { diagnostic, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { joinList, t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
+import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
 
 interface Part { text: string; tools: ToolBlock[]; cwd?: string }
 interface Turn {
@@ -47,15 +48,18 @@ interface Turn {
   /** Lectern's stop button ended it and Claude Code kept the prompt: marked before the record comes. */
   userStopped?: boolean;
   timestamp?: string;
+  /** A bash-mode command's turn: the command, and once its output record is read what it printed and when. */
+  shell?: ShellRun & { at?: string };
 }
 
 /** The prompt a stop was about (`MessageDisplay.stoppedPrompt`). */
 export interface StoppedPrompt { text: string; uuid?: string; since: number }
 
-/** The end of a reply that finished (its turn_duration) or was interrupted; nothing while it runs. */
+/** The end of a reply that finished (its turn_duration) or was interrupted; nothing while it runs. A `!`
+ * command no model reply followed ends with its output record (only a wall-clock time). */
 function timingOf(turn: Turn): { timing?: TurnTiming } {
   const stopped = !turn.durationComplete && !!turn.stopped;
-  const at = turn.durationComplete ? turn.durationAt : stopped ? turn.stoppedAt : undefined;
+  const at = turn.durationComplete ? turn.durationAt : stopped ? turn.stoppedAt : !turn.parts.size ? turn.shell?.at : undefined;
   const end = Date.parse(at ?? ''), start = Date.parse(turn.user?.timestamp ?? '');
   if (!at || !Number.isFinite(end)) return {};
   const work = !stopped && turn.durations?.size ? [...turn.durations.values()].reduce((sum, ms) => sum + ms, 0) : undefined;
@@ -106,8 +110,9 @@ export class MessageDisplay {
     if (!this.tipUsers) return;
     for (const r of rows) if (r.type === 'user' && typeof r.uuid === 'string' && (!r.sessionId || r.sessionId === this.sessionId)) this.tipUsers.add(r.uuid);
   }
+  // A `!` command is a row of Claude Code's /rewind list, but no prompt to rewind to from the chat.
   private rewindable(turn: Turn) {
-    return !!turn.userUuid && (!turn.archivedUser || this.rewindArchiveUsers.has(turn.userUuid))
+    return !!turn.userUuid && !turn.shell && (!turn.archivedUser || this.rewindArchiveUsers.has(turn.userUuid))
       && (!this.tipUsers || this.tipUsers.has(turn.userUuid));
   }
 
@@ -406,7 +411,7 @@ export class MessageDisplay {
   get answeredHistoryHead(): string | undefined {
     const turn = this.turns[0];
     if (!turn?.userUuid || turn.optimistic) return;
-    if (turn.attachments?.length || turn.taskNotifications?.length || turn.peerMessages?.length) return turn.userUuid;
+    if (turn.attachments?.length || turn.taskNotifications?.length || turn.peerMessages?.length || turn.shell?.stdout !== undefined) return turn.userUuid;
     for (const part of turn.parts.values()) if (part.text || part.tools.length) return turn.userUuid;
   }
 
@@ -553,7 +558,8 @@ export class MessageDisplay {
   /**
    * Claude Code's /rewind list for the current branch, oldest first: every prompt Lectern
    * offers to rewind to, and between them the local commands it lists too, for which Lectern
-   * shows no message. A one-step `/model sonnet` or `/effort low` (how Lectern switches) and an
+   * shows no message, and the `!` commands ("! ls", shown as turns but not offered to rewind to).
+   * A one-step `/model sonnet` or `/effort low` (how Lectern switches) and an
    * `/effort` slider closed with Esc write a `<command-name>` user record that no reply follows;
    * Claude Code lists it as "/model sonnet", "/effort low", "/effort" (2.1.300–2.1.330), while
    * /rename, /context and a /model picker closed with Esc write system records it does not list.
@@ -562,7 +568,8 @@ export class MessageDisplay {
    */
   rewindPoints(): { uuid: string; text: string }[] | undefined {
     const prompts = new Map(this.turns.filter(turn => turn.user && this.rewindable(turn)).map(turn => [turn.userUuid!, turn.user!.text]));
-    const turnUsers = new Set(this.turns.map(turn => turn.userUuid));
+    // A `!` command's turn is listed as its command row (it is no rewindable prompt).
+    const turnUsers = new Set(this.turns.filter(turn => !turn.shell).map(turn => turn.userUuid));
     const points: { uuid: string; text: string }[] = [];
     for (const row of this.transcript.rewindRows(this.rewindStartedAt)) {
       const prompt = prompts.get(row.key);
@@ -659,6 +666,8 @@ export class MessageDisplay {
 
   optimisticUser(text: string): void {
     const turn = this.newTurn(text, true);
+    const command = sentShellCommand(text);
+    if (command !== undefined) turn.shell = { command };
     this.terminalStatus = 'working';
     // Keep current pointing to the last canonical turn until the user's JSONL
     // arrives, so a delayed previous answer cannot populate this new bubble.
@@ -679,7 +688,7 @@ export class MessageDisplay {
     const canonical = turn ? this.canonicalText(turn) : '';
     const preview = extractPreview(screen, turn?.user?.text ?? '', turn?.preview || canonical, viewport);
     this.terminalStatus = preview.status;
-    if (turn?.finished && !turn.durationComplete && preview.status === 'working' && canonical && preview.anchored) {
+    if (turn?.finished && !turn.durationComplete && !turn.shell && preview.status === 'working' && canonical && preview.anchored) {
       // A stop hook or continuation can produce a new response in the same
       // human turn. Admit only a fresh suffix aligned to the durable answer.
       const durable = matchText(canonical);
@@ -690,7 +699,8 @@ export class MessageDisplay {
       diagnostic.event('display.preview.skipped', { reason: !turn ? 'no-turn' : turn.finished ? 'canonical-finished' : 'interrupted', turn: turn?.index, status: preview.status, extraction: preview.reason });
       return;
     }
-    if (preview.text) {
+    // A `!` command's screen (its "⎿ Running…", then its output) is no reply: what it printed comes from its record.
+    if (preview.text && !turn.shell) {
       // Repaints can expose a shorter prefix for one capture. Keep the already
       // observed suffix until disk supplies the canonical correction.
       const older = matchText(turn.preview);
@@ -730,6 +740,7 @@ export class MessageDisplay {
       if (cached) { messages.push(...cached); continue; }
       const start = messages.length;
       if (turn.user) messages.push({ ...turn.user, tools: [],
+        ...(turn.shell && { shell: { command: turn.shell.command } }),
         ...(this.rewindable(turn) && !turn.optimistic && { rewindUuid: turn.userUuid }),
         ...(turn.userUuid && !turn.optimistic && { recordUuid: turn.userUuid }),
       });
@@ -740,12 +751,15 @@ export class MessageDisplay {
       // Stopped before any answer and kept (a message was queued behind it, say): Claude Code shows
       // "Interrupted" under the prompt, and so does an empty reply marked interrupted.
       const stopped = !!turn.user && (!!turn.stopped || !!turn.userStopped);
-      if (!text && !tools.length && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped) && !stopped) {
+      if (!text && !tools.length && !turn.shell && !turn.attachments?.length && !turn.taskNotifications?.length && !turn.peerMessages?.length && !(isLast && turn.user && !turn.finished && !turn.stopped) && !stopped) {
         // Nothing of this turn shows: the compaction after it comes after the message before it.
         if (turn.beforeCompact && messages.length) messages[messages.length - 1] = { ...messages[messages.length - 1], beforeCompact: true, ...(turn.compactAfter && { compactAfter: turn.compactAfter }) };
         continue;
       }
-      const provisional = !turn.finished && !turn.stopped && (text !== canonical || (!turn.userStopped && !canonical && !tools.length && !turn.peerMessages?.length && !turn.taskNotifications?.length));
+      // A running `!` command shows as running, not as a reply on its way.
+      const provisional = !turn.finished && !turn.stopped && (text !== canonical || (!turn.userStopped && !canonical && !tools.length && !turn.shell && !turn.peerMessages?.length && !turn.taskNotifications?.length));
+      // Its output read, the model may still be asked about it (Claude Code is working then): its answer comes in this reply.
+      const answering = !!turn.shell && turn.shell.stdout !== undefined && !turn.durationComplete && !turn.stopped && !turn.interrupted && this.status === 'working';
       const cwds = this.textCwds(turn);
       messages.push({
         id: `${this.idBase}:turn:${turn.index}:assistant`,
@@ -758,7 +772,8 @@ export class MessageDisplay {
         tools,
         ...(cwds && { cwds }),
         source: provisional ? 'preview' : 'jsonl',
-        status: this.status !== 'error' && !turn.finished && !turn.interrupted && !turn.stopped && isLast && (provisional || this.status === 'working' || this.status === 'waiting') ? 'streaming' : 'complete',
+        ...(turn.shell && { shell: { command: turn.shell.command, ...(turn.shell.stdout !== undefined && { stdout: turn.shell.stdout, stderr: turn.shell.stderr ?? '' }) } }),
+        status: this.status !== 'error' && isLast && (answering || !turn.finished && !turn.interrupted && !turn.stopped && (provisional || this.status === 'working' || this.status === 'waiting')) ? 'streaming' : 'complete',
         timestamp: turn.timestamp,
         ...timingOf(turn),
         ...(turn.beforeCompact && { beforeCompact: true, ...(turn.compactAfter && { compactAfter: turn.compactAfter }) }),
@@ -883,7 +898,7 @@ export class MessageDisplay {
       return attachment.ref;
     });
     if (row.kind === 'compact' || row.kind === 'command' && /^\/compact(?:\s|$)/.test(row.text ?? '')) this.restoring = true;
-    else if (row.kind !== 'attachment' && row.kind !== 'hidden' && row.kind !== 'command' && row.kind !== 'duration') this.restoring = false;
+    else if (row.kind !== 'attachment' && row.kind !== 'hidden' && row.kind !== 'command' && row.kind !== 'shellOutput' && row.kind !== 'duration') this.restoring = false;
     if (row.kind === 'attachment' && this.restoring) return;
     if (row.kind === 'attachment' && refs) {
       const turn = this.current;
@@ -897,8 +912,26 @@ export class MessageDisplay {
       if (images.length) this.appendReplyAttachments(this.current ??= this.newTurn(), images);
       return;
     }
+    if (row.kind === 'command' && row.shell !== undefined) {
+      // A `!` command is a turn of its own at once: its output is its result, a model reply may follow.
+      this.command = undefined;
+      this.applyUser(row, existingUsers, allowPending);
+      return;
+    }
     if (row.kind === 'command') {
       this.command = row;
+      return;
+    }
+    if (row.kind === 'shellOutput') {
+      // The page read may start at the output, its command on an older page (as a tool result can).
+      if (!this.current && this.transcript.partialStart) this.current = this.newTurn(undefined, false, undefined, row.timestamp);
+      const turn = this.current;
+      if (!turn || turn.parts.size || turn.shell?.stdout !== undefined || turn.user && !turn.shell) return;
+      turn.shell = { command: turn.shell?.command ?? '', stdout: row.shellOutput?.stdout ?? '', stderr: row.shellOutput?.stderr ?? '', ...(row.timestamp && { at: row.timestamp }) };
+      // Written once the command ended: whatever a stop marked, it ran to the end.
+      turn.finished = true;
+      turn.interrupted = turn.userStopped = false;
+      turn.preview = '';
       return;
     }
     if (row.kind === 'interruption') {
@@ -1035,7 +1068,9 @@ export class MessageDisplay {
   private applyUser(row: TranscriptRow, existingUsers: Set<string | undefined> | undefined, allowPending: boolean): void {
     const text = row.text ?? '';
     const sent = allowPending && this.pendingCount && !existingUsers?.has(row.key) ? this.turns.slice(-this.pendingCount) : [];
-    const pending = sent.find(turn => samePrompt(turn.user?.text ?? '', text));
+    // A `!` command sent from the chat ("!ls") is recorded as its command ("ls", shown "! ls").
+    const shell = row.shell;
+    const pending = sent.find(turn => shell !== undefined ? sameShellCommand(turn.user?.text ?? '', shell) : samePrompt(turn.user?.text ?? '', text));
     const turn = pending ?? this.newTurn(text, false, row.key, row.timestamp);
     if (pending) {
       this.retireUnmatched(sent.slice(0, sent.indexOf(pending)), row.key);
@@ -1046,6 +1081,8 @@ export class MessageDisplay {
     turn.optimistic = false;
     turn.userUuid = row.key;
     turn.timestamp ??= row.timestamp;
+    if (shell !== undefined) turn.shell = { command: shell };
+    else delete turn.shell;
     if (turn.user) {
       turn.user.source = 'jsonl'; turn.user.text = text; turn.user.timestamp = row.timestamp;
       // Claude Code reads the prompt's @-mentions from this directory.

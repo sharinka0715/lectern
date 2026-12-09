@@ -17,6 +17,7 @@ import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
 import { multilineInputScenario, rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
+import { bangScenario } from './bang-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
 import { bypassScenario } from './bypass-scenario.mjs';
 import { subagentShellsScenario } from './subagent-shells-scenario.mjs';
@@ -73,6 +74,8 @@ export const FEATURES = [
   { id: 'rewind-renamed', title: 'Rewind past one-step /model and /effort switches, right after renaming the session to a name too wide for the input box border, with a wrapped skill description among the /rewind completions' },
   { id: 'rewind-compact', title: 'Rewind to a prompt before /compact in the same Claude Code process' },
   { id: 'rewind-shell-paste', title: 'Rewind past a bash-mode command and a collapsed long paste typed in the terminal; neither shows its record tags in the chat' },
+  { id: 'bang-output', title: 'A `!` command sent from Lectern or typed in the terminal: its bubble (claimed by its record, monospace, coloured as shell), what it printed as the reply (stdout and stderr apart) above the model\'s answer, never "waiting for Claude"; a prompt after it pairs with its own answer' },
+  { id: 'bang-stop', title: 'A running `!` command shows as running; stopped from Lectern it goes back to the input box (Claude Code puts it back in bash mode) and leaves the chat; sent changed, it runs' },
   { id: 'session-settings', title: 'Switch model and effort in a running session' },
   { id: 'new-chat-defaults', title: "A new chat's pickers show the defaults a switch in a conversation saved (Claude Code saves a one-step model switch and the effort for new sessions)" },
   { id: 'statusline', title: 'Status line: model, context usage, billing route' },
@@ -1322,6 +1325,7 @@ export const SCENARIOS = [
   interruptScenario({ startChat, poll, delay, nativeStatus }),
   rewindScenario({ startChat, delay }),
   rewindShellPasteScenario({ startChat, delay }),
+  bangScenario({ startChat, delay }),
   rewindAfterStopScenario({ startChat, delay }),
   multilineInputScenario({ startChat, delay }),
   btwScenario({ startChat, poll, delay }),

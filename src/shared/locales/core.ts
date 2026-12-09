@@ -14,6 +14,7 @@ export const core = {
   waitingTrust: ['等待工作目录信任确认', 'Waiting for folder trust confirmation'],
   waitingConfirmation: ['等待 Claude 终端确认', 'Waiting for confirmation in the Claude terminal'],
   generating: ['Claude 正在生成', 'Claude is generating'],
+  shellRunning: ['正在运行 ! 命令', 'Running a ! command'],
   apiError: ['Claude API 返回错误', 'The Claude API returned an error'],
   loginNeeded: ['Claude 登录状态需要处理', 'Claude needs you to sign in'],
   waitingMessage: ['Claude 等待消息', 'Claude is waiting for a message'],
