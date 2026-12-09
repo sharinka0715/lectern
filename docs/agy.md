@@ -42,6 +42,17 @@
    - **问答 Write-in**：卡片里填写，按回车打开 agy 的「Your answer:」栏、键入、核对后提交。
    - **斜杠命令**：agy 文件夹用 `src/shared/agy-commands.ts` 的规则（不是 Claude Code 的）；打开 agy 面板的命令留给终端。
 
+10. [x] 第二批（1.5.27，四个分支并行开发后合并）：
+   - **网关推理强度**：网关模式以目标机 `AGY_LLM_GATEWAY_URL` 非空判定（模型列表探测时查一次，启动时 pane 的 shell 也查并写 pane 选项 `@lectern_agy_gateway`）。`--effort` 只在启动时生效（中途 `/effort` 不生效、agy 也不报告启动档位，`-p /model` 仍写默认的「(Medium)」），续接加 `--effort` 可用；新对话与续接给 low / medium / high，运行中显示 Lectern 记下的启动档位（pane 选项 `@lectern_agy_model/effort/bypass`，按对话存在 `conversation-settings.json` 的 `agyLaunch` 段），换强度在空闲时确认后关 pane 再用 `--conversation` 续接（`AgyBackend.relaunch`）。
+   - **界面文字**：词条用 `{cli}`、`{assistant}` 占位（不传即 Claude Code / Claude），渲染端经 `AgentContext` / `useAgentWords()` 取名，e2e 用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude 字样。
+   - **斜杠命令与附件**：「/」列 agy 内置命令（Lectern 能发或自己处理的）加 `agy -p /skills --output-format json` 读到的技能（`AgyBackend.skillCatalog`，打开对话时预读、缓存一分钟）；agy 回车时把不认识的名字换成菜单里最接近的命令，所以其他名字须是这台机器的技能才发。agy 不读 @ 引用：单独粘贴的图片路径才会附加（「▸ 📎 N media attached」），Lectern 先逐个粘贴 @ 到的图片路径、核对数量再贴正文（`agy/attachments.ts`）；以 @ 引用结尾的正文补一个空格，否则回车会选中 agy 的 @ 列表。
+   - **轮次导航**：未加载部分来自 `agy/turn-index.ts` 的 awk，按步骤拓扑沿当前分支走到最近的 CHECKPOINT，只算真人提问，未被回答的 `/compact` 不算。
+   - **用时**：会话记录只有步骤开始时间（秒），结束时间取 `conversations/<id>.db` 的 steps.metadata（protobuf：1 创建、6 首个输出、7 完成、8 最后修改），与读会话记录同一条命令经 `agySqliteScript`（sqlite3 → Python → 无）查（`agy/step-times.ts`）；读不到就不显示。
+   - **已答问答卡**：结果 `A<n>: …`（多选以「, 」连接、自填在末尾、`User Skipped` 为跳过），未答就退出为 CANCELED「Step was canceled」；agy 没有备注。
+   - **后台命令**：`run_command` 超过 WaitMsBeforeAsync 仍在跑就转成后台任务，日志在 `brain/<id>/.system_generated/tasks/task-N.log`，结束时写 SYSTEM_MESSAGE；转成 `backgroundTaskId` 和任务通知，任务栏读日志。前台命令的输出不上屏，存在 db 的 `steps.step_payload`（字段 4），轮询时读出行数。
+   - **按键**：问答、权限、信任卡片每键一条目标命令（`agy/dialog-keys.ts`：核对 pane 与对话框行的 sha256 → 发键 → 等画面变化 → 回读），对话框关闭即收卡。
+   - 测试：`agy-gateway-effort-e2e`、`agy-composer-e2e`、`agy-transcript-e2e`、`agy-commands-e2e`，以及对应的 `tests/agy-*.test.ts`。
+
 ## agy 行为（1.5.26 实测）
 
 - **会话记录**：`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`，一行一步（`step_index`、`type`、`status`、`content`，模型步另有 `thinking`、`tool_calls`、用量）。提问发出即写，模型回复整段结束才写，工具结果在工具结束后写。
@@ -60,3 +71,14 @@
 - **--settings**：只接受 settings.json 里的键（`model`、`trustedWorkspaces`、`statusLine` 等），未知键报错退出，从不写回 settings.json。
 - **模型**：`agy models` 每行「id<TAB>名称」；推理强度体现在模型名里（如 Gemini 4 Neon (High)）。网关模型 `/effort` 不可调。
 - **额度**：`agy usage --json` 与状态栏 `quota` 一致：Gemini 一组、Claude/GPT 一组，各有 5 小时与每周的剩余比例和重置时间。
+
+## agy 行为（1.5.27 补充）
+
+- **会话数据库** `conversations/<id>.db`（SQLite，WAL）：`steps` 表每步一行（当前分支；回退从该编号起改写，压缩不删），`metadata` 为 protobuf（时间戳见上），`step_payload` 字段 4 是前台命令已输出的内容（约每秒更新）。先写库再写会话记录行。
+- **时间**：会话记录的 `created_at` 是步骤开始时间（秒），回复整段结束才写这一行，所以会话记录里没有回复的结束时间；工具步内容头有 `Created At / Completed At / Duration`。
+- **自动压缩**（`AGY_CLI_AUTO_COMPACT_OVERRIDE` 可调阈值）只写 CHECKPOINT，位于触发它的提问之后、回复之前，屏上不画分隔线。
+- **排队**：回复中排队的多条消息合成一条 USER_INPUT（换行连接）；续接后下一条消息前多一条 SYSTEM_MESSAGE「[Notice] … stopped due to server restart」。
+- **拒绝权限**：有时是 `GENERIC status ERROR`（"user denied permission"），有时是 CANCELED「Step was canceled」，两种都按中断处理。
+- **后台任务**：输入框和下一条整宽横线之间列出运行中的后台任务（`● [时间] 命令 running`，超过 4 个为 `↓ N more`）；忙碌行下偶尔出现 `└ Tip: …`。
+- **两下 Esc** 清不掉以「/」开头且弹出补全列表的框，Lectern 撤回自己键入的 `/model`、`/effort` 用 Ctrl+U 并读屏确认。
+- **技能**：`-p /skills --output-format json` 含 name、path、builtin；`.agents/workflows` 与 `commands/` 不是斜杠命令。USER_INPUT 的 `media` 是 agy 存的图片副本。
