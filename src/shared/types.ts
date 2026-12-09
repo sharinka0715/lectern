@@ -390,6 +390,9 @@ export interface SubagentFile {
 
 /** Every subagent of a session as the poll lists them (subagent-files.ts): changes only when a meta file or the set of transcripts does. */
 export interface SubagentListing { revision: number; files: SubagentFile[] }
+/** The background shells the session's subagents started, as their own transcripts record them
+ * (backend/subagent-shells.ts): changes only when one of them does. */
+export interface SubagentShellListing { revision: number; shells: import('./activity').SessionActivity[] }
 
 /** One subagent's own conversation, read incrementally like the main transcript. */
 export interface SubagentTranscript {

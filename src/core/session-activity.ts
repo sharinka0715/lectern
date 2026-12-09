@@ -7,6 +7,11 @@ import type { CompactReceipt } from '../shared/types';
 
 export interface ActivityReadTarget { kind: ActivityKind; taskId: string; stamp?: string }
 export interface ActivitySample { taskId: string; stamp: string; tail: string; clipped: boolean }
+/** A shell's or monitor's recent output, as the activity card shows it: the sampled tail of its output file. */
+export function outputTail(frame: ActivitySample): string {
+  const text = frame.tail.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+  return (frame.clipped ? '…\n' : '') + text.slice(-4096);
+}
 export const activityTaskId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
 const object = (v: unknown): JsonRecord => v && typeof v === 'object' && !Array.isArray(v) ? v as JsonRecord : {};
 const TRANSCRIPT_OUTPUT = 64 * 1024;
@@ -33,6 +38,21 @@ const monitorExpiryNotice = /^\[Monitor (?:expired after [^\n]+? with (?:no even
  * (`finished` in its meta file) and no longer counts it as pending. */
 const interimNotice = (summary?: string, note?: string) =>
   /\bwaiting on its own background work\b/i.test(summary ?? '') || /\bmay be interim\b/i.test(note ?? '');
+/** The notices a record carries. Claude Code joins notices that arrive together (a blank line
+ * between them) and, in a subagent's transcript, puts a preamble before them ("[SYSTEM
+ * NOTIFICATION - NOT USER INPUT]…", 2.1.300–2.1.340). A queued command (`strict`) is notices
+ * only: a prompt that merely quotes one is not. */
+function notices(text: string, strict: boolean): string[] {
+  const raw = text.trim(), start = raw.indexOf('<task-notification>');
+  if (start < 0 || strict && start > 0 || !raw.endsWith('</task-notification>')) return [];
+  return raw.slice(start).match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? [];
+}
+/** A notice about a task this transcript did not start, as first observed. */
+export interface UnclaimedNotice { status: ActivityState; at?: string; summary?: string; exitCode?: number }
+const exitCodeOf = (summary: string) => {
+  const code = /\bexit(?:ed with)? code\s+(-?\d+)\)?\s*$/i.exec(summary);
+  return code ? Number(code[1]) : undefined;
+};
 const parsed = (text: string): JsonRecord => {
   if (!text.trimStart().startsWith('{')) return {};
   try { return object(JSON.parse(text)); } catch { return {}; }
@@ -54,6 +74,9 @@ export class SessionActivityStore {
   /** SendMessage calls by tool_use id and the agent they address: the notification
    * that ends a resumed run names the call that resumed it, not the launch. */
   private messageCalls = new Map<string, string>();
+  /** Notices for tasks this transcript did not start, by task ID: a subagent's background shells
+   * (Claude Code queues their notices in the session's queue, which this transcript records). */
+  private unclaimed = new Map<string, UnclaimedNotice>();
   private readStart = 0;
   // A historical operation receipt, never a claim that the current turn compacted.
   lastCompact?: CompactReceipt;
@@ -142,14 +165,16 @@ export class SessionActivityStore {
       const at = timestamp(r.timestamp);
       const message = object(r.message);
       if (r.type === 'queue-operation' && (r.operation === 'enqueue' || r.operation === 'remove')) {
-        this.notification(contentText(r.content), at, r.operation);
+        for (const notice of notices(contentText(r.content), true)) this.notification(notice, at, r.operation);
       }
-      if (r.type === 'user' && object(r.origin).kind === 'task-notification') this.notification(contentText(message.content), at, 'delivery');
+      if (r.type === 'user' && object(r.origin).kind === 'task-notification') {
+        for (const notice of notices(contentText(message.content), false)) this.notification(notice, at, 'delivery');
+      }
       // Absorbed into a running turn: some versions keep only this record (with the enqueue time).
       const attached = object(r.attachment);
       if (r.type === 'attachment' && attached.type === 'queued_command' &&
           (attached.commandMode === 'task-notification' || object(attached.origin).kind === 'task-notification')) {
-        this.notification(contentText(attached.prompt), timestamp(attached.timestamp) ?? at, 'delivery');
+        for (const notice of notices(contentText(attached.prompt), false)) this.notification(notice, timestamp(attached.timestamp) ?? at, 'delivery');
       }
       if (r.type === 'progress') {
         const data = object(r.data);
@@ -233,6 +258,18 @@ export class SessionActivityStore {
   /** What the transcript recorded of a shell's or monitor's output (not the sampled tail of its file). */
   transcriptOutput(id: string): string | undefined {
     return this.entries.get(id)?.transcript || undefined;
+  }
+  /** How a task this transcript did not start ended, as its first notice here says (core/subagent-shells.ts). */
+  unclaimedNotice(taskId: string): UnclaimedNotice | undefined {
+    return this.unclaimed.get(taskId);
+  }
+  private unclaim(task: string, raw: string, at: string | undefined) {
+    const status = statusFor(xmlValue(raw, 'status')), summary = xmlValue(raw, 'summary');
+    const known = this.unclaimed.get(task);
+    if (!status || status === 'running' || known && (!at || !known.at || known.at <= at)) return;
+    const exitCode = summary ? exitCodeOf(summary) : undefined;
+    this.unclaimed.set(task, { status, ...(at && { at }), ...(summary && { summary: summary.slice(0, 3072) }), ...(exitCode !== undefined && { exitCode }) });
+    if (this.unclaimed.size > 256) this.unclaimed.delete(this.unclaimed.keys().next().value!);
   }
   private finish(entry: Entry, status: ActivityState, at?: string) {
     if (status === 'running' || entry.item.status !== 'running') return false;
@@ -329,7 +366,8 @@ export class SessionActivityStore {
     const task = xmlValue(raw, 'task-id'), tool = xmlValue(raw, 'tool-use-id');
     if (!activityTaskId(task)) return;
     const entry = this.byTask.get(task) ?? (tool ? this.entries.get(tool) : undefined);
-    if (!entry || tool && tool !== entry.item.id && this.messageCalls.get(tool) !== task || entry.item.taskId && entry.item.taskId !== task) return;
+    if (!entry) { if (source !== 'remove') this.unclaim(task, raw, at); return; }
+    if (tool && tool !== entry.item.id && this.messageCalls.get(tool) !== task || entry.item.taskId && entry.item.taskId !== task) return;
     const fingerprint = raw.length + ':' + raw.slice(0, 2048);
     const pending = entry.notices ??= [];
     if (source === 'enqueue') {
@@ -363,10 +401,8 @@ export class SessionActivityStore {
     }
     if (this.finish(entry, status, at)) entry.waiting = interim;
     item.summary = expiry ?? (result || summary)?.slice(0, 3072) ?? item.summary;
-    if (summary && item.kind !== 'agent') {
-      const code = /\bexit(?:ed with)? code\s+(-?\d+)\)?\s*$/i.exec(summary);
-      if (code) item.exitCode = Number(code[1]);
-    }
+    const exitCode = summary && item.kind !== 'agent' ? exitCodeOf(summary) : undefined;
+    if (exitCode !== undefined) item.exitCode = exitCode;
     const usage = xmlValue(raw, 'usage');
     if (usage) {
       item.toolUses = number(Number(/<tool_uses>(\d+)<\/tool_uses>/.exec(usage)?.[1])) ?? item.toolUses;
@@ -382,8 +418,7 @@ export class SessionActivityStore {
       if (entry.item.status !== 'running') entry.settledRead = true;
       if (!frame.tail) continue;
       if (entry.item.kind !== 'agent') {
-        const text = frame.tail.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
-        entry.item.output = (frame.clipped ? '…\n' : '') + text.slice(-4096);
+        entry.item.output = outputTail(frame);
         continue;
       }
       for (const line of frame.tail.split('\n')) {

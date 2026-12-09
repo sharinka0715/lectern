@@ -42,7 +42,10 @@ const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || !body?.stream) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
   const last = [...(body.messages ?? [])].reverse().find(message => message.role === 'user')?.content;
   const text = typeof last === 'string' ? last : (last ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-  const prompt = [...plans.keys()].find(key => text.includes(key) && !served.has(key));
+  // Only the main loop (it offers Bash) gets a plan: Claude Code (2.1.337) also asks for a title with the
+  // prompt's text, without tools, and that request can come first.
+  const mainLoop = (body.tools ?? []).some(tool => tool?.name === 'Bash');
+  const prompt = mainLoop ? [...plans.keys()].find(key => text.includes(key) && !served.has(key)) : undefined;
   const calls = plans.get(prompt);
   if (prompt) served.add(prompt);
   const send = (type, fields = {}) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`);

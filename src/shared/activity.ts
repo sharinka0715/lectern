@@ -39,6 +39,9 @@ export interface SessionActivity {
   /** A running subagent: Claude Code's progress label ("正在编辑 hp.py"), read off the task rows
    * below the input box, where it updates about every 30 s (core/agent-progress.ts). */
   progress?: string;
+  /** A background shell a subagent started (its own transcript records it, not the main one):
+   * that subagent's agent ID and, where known, its description (core/subagent-shells.ts). */
+  subagent?: { id: string; title?: string };
   events: { key: string; text: string; at?: string }[];
 }
 

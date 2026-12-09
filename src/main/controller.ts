@@ -22,6 +22,7 @@ import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan } from 
 import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
+import { mergeSubagentShells, SubagentShellSamples } from '../core/subagent-shells';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
@@ -48,7 +49,7 @@ import { ModelCatalogs } from './model-catalogs';
 import { sightQuota, type QuotaSighting } from './quota-as-of';
 import { effortsFor, isEffortLevel, isModelValue, type LaunchChoices, type ModelCatalogState } from '../shared/model-catalog';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
-import type { DirectoryTrustDecision, GoalObservation, ReplyBaselines, SessionSettingKind, SessionSettingSnapshot, SettingSwitchMode, SessionSnapshot, SubagentListing, TerminalControl, TerminalInput, TerminalKey, Workspace } from '../shared/types';
+import type { DirectoryTrustDecision, GoalObservation, ReplyBaselines, SessionSettingKind, SessionSettingSnapshot, SettingSwitchMode, SessionSnapshot, SubagentListing, SubagentShellListing, TerminalControl, TerminalInput, TerminalKey, Workspace } from '../shared/types';
 import { WorkspaceStore } from './store';
 import { commandPolicy } from '../shared/native-commands';
 import { samePrompt } from '../shared/native-prompt';
@@ -84,6 +85,10 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   turnIndexReading?: Promise<TurnScan>;
   /** The session's subagent folder as the poll last listed it, and when (core/subagent-status.ts). */
   subagents?: SubagentListing; subagentsAt?: number;
+  /** The background shells the session's subagents started, as the poll last read them, and when (core/subagent-shells.ts). */
+  subagentShells?: SubagentShellListing; shellsAt?: number; shellSamples?: SubagentShellSamples;
+  /** Claude Code's own state of the process at the last read of a live pane ("idle": no background shells). */
+  nativeStatus?: string;
   /** The rewind panel's stage as last read (diagnostics: controller.rewind.view). */
   rewindView?: string;
   /** Whether the latest read found the process that runs the session, and when that process started:
@@ -130,7 +135,9 @@ function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: str
   const live = watch.live ?? 'unknown', base = watch.display.activity.snapshot(live === 'alive');
   const files = watch.subagents?.files ?? [];
   const listed = listsSubagents(cliVersion, files);
-  const activity = listed ? mergeSubagents(base, files, { live, since: watch.nativeStartedAt }) : base;
+  const merged = listed ? mergeSubagents(base, files, { live, since: watch.nativeStartedAt }) : base;
+  const activity = mergeSubagentShells(merged, watch.subagentShells?.shells ?? [], { live, since: watch.nativeStartedAt, native: watch.nativeStatus,
+    notice: taskId => watch.display.activity.unclaimedNotice(taskId), output: taskId => watch.shellSamples?.output(taskId), files });
   // A fresh viewport of the live process: the task rows' labels; otherwise the last ones.
   if (viewport !== undefined) watch.progressLabels = observeProgressLabels(watch.progressLabels ?? new Map(), activity, agentTaskRows(viewport), Date.now());
   return { activity: withProgressLabels(activity, watch.progressLabels), listed };
@@ -138,6 +145,10 @@ function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: str
 /** The poll lists the subagent folder (at most once a second) unless the session's version predates meta states. */
 const listsFolder = (watch: Watch, now: number) =>
   versionAtLeast(watch.snapshot.cliVersion, [2, 1, 310]) !== false && (watch.subagentsAt === undefined || now - watch.subagentsAt >= 900);
+/** The poll follows the background shells of the session's subagents (at most once a second), every version. */
+const scansShells = (watch: Watch, now: number) => watch.shellsAt === undefined || now - watch.shellsAt >= 900;
+/** The subagents' shells as the last snapshot shows them (their output is sampled with the session's own). */
+const shownSubagentShells = (watch: Watch) => (watch.snapshot.activity ?? []).filter(item => item.kind === 'shell' && item.subagent);
 /** With the listing, look for a process of the session outside Lectern's panes (a terminal of its own) when
  * no pane ran it at the last read and a subagent's state depends on it (one not finished, or none listed yet). */
 const looksElsewhere = (watch: Watch, listing: boolean) =>
@@ -838,10 +849,12 @@ export class Controller extends EventEmitter {
     const settingBusyAtRead = operationAtRead || !!watch.manualRecovery;
     try {
       const forceViewport = !!(freshViewport || watch.terminalVisible || watch.snapshot.terminalControl || settingBusyAtRead || watch.snapshot.status === 'working');
-      const listing = listsFolder(watch, Date.now()), elsewhere = looksElsewhere(watch, listing);
+      const listing = listsFolder(watch, Date.now()), elsewhere = looksElsewhere(watch, listing), shellScan = scansShells(watch, Date.now());
       // Before the read: figures it returns are no newer than they were then (quota-as-of.ts).
       const readAt = Date.now();
-      const result = await this.backend.readSession(watch.workspace, watch.sessionId, forceViewport, watch.display.activity.targets(), true, !!watch.terminalVisible, true, listing, elsewhere);
+      const ownTargets = watch.display.activity.targets(), samples = watch.shellSamples ??= new SubagentShellSamples();
+      const targets = [...ownTargets, ...samples.targets(shownSubagentShells(watch), 8 - ownTargets.length)];
+      const result = await this.backend.readSession(watch.workspace, watch.sessionId, forceViewport, targets, true, !!watch.terminalVisible, true, listing, elsewhere, shellScan);
       if (watch.sshPaused) return;
       const applied = this.watch === watch;
       // Incremental chunks must not be deduplicated by hash: two equal byte
@@ -926,6 +939,11 @@ export class Controller extends EventEmitter {
       const subagentsChanged = !!result.subagents && result.subagents.revision !== watch.subagents?.revision;
       if (result.subagents) { watch.subagentsAt = Date.now(); watch.subagents = result.subagents; }
       if (subagentsChanged) diagnostic.event('controller.subagents.listed', { files: result.subagents!.files.length, revision: result.subagents!.revision });
+      const shellsChanged = !!result.subagentShells && result.subagentShells.revision !== watch.subagentShells?.revision;
+      if (result.subagentShells) { watch.shellsAt = Date.now(); watch.subagentShells = result.subagentShells; }
+      if (shellsChanged) diagnostic.event('controller.subagent_shells', { shells: result.subagentShells!.shells.length,
+        running: result.subagentShells!.shells.filter(item => item.status === 'running').length, revision: result.subagentShells!.revision });
+      watch.nativeStatus = result.active ? result.nativeStatus : undefined;
       // No pane: a process found elsewhere is alive too; not looked for this time, the last finding stands
       // while no pane has run the session since.
       const found = result.sessionProcess, kept = !result.active && !found && watch.paneLive === false;
@@ -936,7 +954,7 @@ export class Controller extends EventEmitter {
       watch.live = live;
       watch.nativeStartedAt = since;
       watch.paneLive = result.active;
-      if (watch.inactiveHistory && !result.active && !result.reset && !result.hasMore && !result.jsonl.length && !subagentsChanged && !liveChanged && !watch.goalProbe?.settled &&
+      if (watch.inactiveHistory && !result.active && !result.reset && !result.hasMore && !result.jsonl.length && !subagentsChanged && !shellsChanged && !liveChanged && !watch.goalProbe?.settled &&
           !watch.failures && watch.snapshot.endpointBilling === result.endpointBilling && watch.snapshot.status === 'idle' && watch.snapshot.settingBusy === settingBusy &&
           watch.snapshot.trustBusy === trustBusy && watch.snapshot.navigationStatus === result.session.status &&
           watch.snapshot.navigationStatusDetail === result.session.statusDetail && watch.snapshot.screen === result.screen) {
@@ -998,6 +1016,7 @@ export class Controller extends EventEmitter {
         active: result.active, paneId: result.session.paneId, panePid: result.panePid, rewindStartedAt: result.rewindStartedAt });
       if (!applyScreen) diagnostic.event('controller.screen.skipped', { reason: settingsOverlap ? 'native-input-transaction' : 'history-draining', screenCaptureId: watch.screenCaptureId });
       watch.display.activity.samples(result.activitySamples ?? []);
+      watch.shellSamples?.apply(result.activitySamples ?? [], shownSubagentShells(watch));
       // A viewport belongs to the latest turn. Do not attach it to an older history page.
       if (applyScreen) watch.display.ingestScreen(previewScreen, result.viewport);
       if (!result.active && watch.snapshot.paneId && (watch.snapshot.status === 'working' || watch.snapshot.status === 'waiting')) {
