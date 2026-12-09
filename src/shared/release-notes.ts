@@ -41,6 +41,10 @@ export const releaseNotes: ReleaseNote[] = [
       ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',
         'Commands starting with ! show as a turn: the command in monospace with shell highlighting, its output as the result, folded when long.'],
     ],
+    changes: [
+      ['目标机的 Claude Code 早于 2.1.321 时提示版本过旧，兼容测试不再覆盖 2.1.300 和 2.1.310。',
+        'Lectern warns when a machine\'s Claude Code is older than 2.1.321, as the compatibility tests no longer cover 2.1.300 and 2.1.310.'],
+    ],
     fixes: [
       ['! 命令的输出返回后，对话末尾不再一直显示「正在等待 Claude…」；运行中可以停止并把命令放回输入框。',
         'Once a ! command has printed its output, the chat no longer waits for Claude, and a running one can be stopped back into the input box.'],
