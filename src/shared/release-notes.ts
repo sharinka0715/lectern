@@ -47,6 +47,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Opening a long conversation whose first page held one turn put the turn rail at the top with all its dots in one place; they now spread down the side.'],
       ['长对话里打字和回复进行中更流畅：没有变化的消息不再随每次按键和每次会话更新重新渲染。',
         'Typing and running replies are smoother in long conversations: messages that did not change no longer render again on every key and every update.'],
+      ['在较慢的电脑上打开已保存的对话时，续接条直接出现，不再慢慢淡入。',
+        'Opening a saved conversation on a slow machine shows its resume bar at once instead of fading it in.'],
       ['回退面板在 Claude Code 重画列表之后点关闭，不再被当成过时的操作拒绝。',
         'Closing the rewind panel after Claude Code redraws its list is no longer refused as a stale action.'],
       ['兼容 Claude Code 2.1.340 改版的权限、问答和回退确认等对话框，这些卡片在新版本上又能正常显示和作答。',
