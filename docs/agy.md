@@ -10,12 +10,13 @@
 - **状态**：以屏幕为准（转圈行 = 忙、对话框 = 等待、其余空闲），状态栏 JSON 的 `agent_state` 会滞后，只作补充；模型、上下文、额度取自状态栏。状态栏命令沿用 Lectern 的 pane 选项回调，经 `--settings` 只对 Lectern 启动的进程生效。
 - **读屏**：agy 的输入框、忙碌行、流式回复、排队区、权限框各有专用解析（`src/agy/screen.ts`），控制器按会话的 CLI 选用。
 - **新建对话**：agy 不接受预先指定的会话 id，启动后从状态栏回调读出 `conversation_id` 再绑定 pane。续接用 `--conversation=<id>`。
+- **模型与推理强度**：`agy models` 每个推理强度一行（`gemini-4-neon-high<TAB>Gemini 4 Neon (High)`），Lectern 像 agy 自己的 /model 面板一样按模型合并成一行、强度另选（`src/agy/models.ts`）；名称后缀不是强度的（`Orchestrator (Neon)`）或只有一个变体的保持原样。新对话默认值取 `agy -p /model --output-format json`（不开回合、不耗额度），启动用 `--model <基础 id> --effort <强度>`。运行中切换用 `/model <id>`、`/effort <强度>` 一步命令，以状态栏为准确认；agy 拒绝时把它在命令下方的回答报出来。两种切换 agy 都存为新对话的默认值，Lectern 随后重读这台机器的列表。状态栏的模型名带强度后缀，`modelFamily` 是去掉后缀的名字，用来对上菜单行。模型列表按机器和 CLI 分开缓存。
 - **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（间隔约 0.1 秒，只在空闲且框里有字时），绝不发 Ctrl+C（两次即退出 agy）。
 
 ## 测试
 
 - 单测用从真实 agy 采来的屏幕与记录样本（`tests/fixtures/agy/`）。
-- `scripts/agy-matrix/`：隔离 HOME + 本机假 Gemini 网关（`AGY_LLM_GATEWAY_URL`）+ 私有 tmux，跑真实 agy 的场景；CI 用官方安装脚本装最新版并关自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`）。
+- `scripts/agy-matrix/`：隔离 HOME + 本机假 Gemini 网关（`AGY_LLM_GATEWAY_URL`）+ 私有 tmux，跑真实 agy 的场景；网关模型的推理强度 agy 不让调，所以另有 ADC 登录（`agySandbox({ adc })`）：假服务账号的 `token_uri` 指向假网关，agy 发往 Vertex AI 的请求经 `HTTPS_PROXY` 到假网关，由它用沙箱自签 CA（`vertexCertificates`，`AGY_CA_CERT`）结束 TLS 并照常按计划回复，其余主机一律拒绝；这时 agy 给出和 Google 账号一样的带强度的模型列表、/effort 和 /model 面板（`tests/agy-backend-models.test.ts`、`scripts/agy-models-e2e.mjs`）。CI 用官方安装脚本装最新版并关自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`）。
 - 桌面端到端测试 `scripts/agy-ui-e2e.mjs` 用真实 agy；没装 agy 的机器上跳过。
 
 ## 进度

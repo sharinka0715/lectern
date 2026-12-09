@@ -2352,8 +2352,7 @@ sleep 0.1`, false, undefined, true), async () => {
   async setSessionSetting(workspace: Workspace, sessionId: string, token: string, optionId: string, expected?: SettingRuntime, mode: SettingSwitchMode = 'menu'): Promise<SessionSettingSnapshot> {
     if (workspace.agent === 'agy') return this.withInput(workspace, sessionId, async () => {
       const { kind, choice, applied } = this.settings.takeChoice({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, token, optionId);
-      if (kind !== 'model') throw new Error(t('agy.unsupported'));
-      await this.agyCli.switchModel(workspace, sessionId, expected?.panePid, choice.label);
+      await this.agyCli.switchSetting(workspace, sessionId, expected?.panePid, kind, choice.value ?? choice.label, choice.label);
       return applied;
     });
     return this.withInput(workspace, sessionId, async () => {

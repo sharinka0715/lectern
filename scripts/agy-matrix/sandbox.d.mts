@@ -7,4 +7,5 @@ export interface AgySandbox {
   folder(name: string, trusted?: boolean): { path: string; trusted: boolean };
   trust(paths: string[]): void;
 }
-export function agySandbox(options: { gatewayPort: number; root?: string }): AgySandbox;
+export function vertexCertificates(dir?: string): { ca: string; key: Buffer; cert: Buffer };
+export function agySandbox(options: { gatewayPort: number; root?: string; adc?: { ca: string } }): AgySandbox;

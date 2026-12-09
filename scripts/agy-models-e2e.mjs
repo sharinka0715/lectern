@@ -1,0 +1,97 @@
+// npm run build && node scripts/agy-models-e2e.mjs [packaged-executable]
+// Models and reasoning efforts of an Antigravity CLI folder, with agy signed in as an account (Application Default
+// Credentials: a fake service account, Vertex AI behind the loopback gateway; see scripts/agy-matrix/sandbox.mjs):
+// a new chat's lists and defaults, the running conversation's model and effort shown and switched, and the new
+// defaults a later new chat starts with. No real model request; nothing reads the real ~/.gemini.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { createPrivateTmux } from './fixtures/private-tmux.mjs';
+import { startGateway } from './agy-matrix/fake-gateway.mjs';
+import { agySandbox, findAgy, vertexCertificates } from './agy-matrix/sandbox.mjs';
+
+const agy = findAgy();
+if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
+try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { console.log('SKIP agy-models-e2e: openssl is missing'); process.exit(0); }
+const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-models-')));
+const certificates = vertexCertificates(path.join(root, 'ca'));
+const gateway = await startGateway({ tls: certificates });
+const sandbox = agySandbox({ gatewayPort: gateway.port, root, adc: { ca: certificates.ca } });
+const privateServer = createPrivateTmux(path.join(root, 'tmux'));
+const profile = path.join(root, 'profile'), folder = sandbox.folder('agy-models').path;
+sandbox.trust([folder]);
+let app;
+const step = name => console.log(`STEP ${name}`);
+try {
+  await mkdir(profile, { recursive: true });
+  await mkdir(path.join(sandbox.home, '.local', 'bin'), { recursive: true });
+  await symlink(agy, path.join(sandbox.home, '.local', 'bin', 'agy'));
+  await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([{ id: 'agy', name: 'agy 模型', kind: 'local', cwd: folder, agent: 'agy' }]));
+  const env = { ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOG_DIR: path.join(root, 'diagnostics') };
+  delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
+  const exe = process.argv[2];
+  app = await _electron.launch({ args: [...(exe ? [] : ['.']), ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], ...(exe && { executablePath: path.resolve(exe) }), env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(30000);
+  await resizeWindow(app, page, 1400, 900).catch(() => {});
+  const input = page.locator('form.composer textarea');
+  const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout: 30000 });
+  const trigger = kind => page.locator(`.session-settings button[data-setting-kind="${kind}"]`);
+  const shows = (kind, text, timeout = 30000) => page.waitForFunction(([kind, text]) =>
+    document.querySelector(`.session-settings button[data-setting-kind="${kind}"]`)?.textContent?.includes(text), [kind, text], { timeout });
+  const options = () => page.locator('.setting-options button[role="option"]').allInnerTexts();
+  const option = label => page.locator('.setting-options button[role="option"]').filter({ has: page.locator('strong', { hasText: new RegExp(`^${label.replace(/[.()]/g, '\\$&')}$`) }) });
+  const pickExact = async (kind, label) => { await trigger(kind).click(); await option(label).first().click(); };
+  const newChat = async () => { await page.getByRole('button', { name: '在 agy 模型 新建对话' }).click(); await page.locator('.draft-settings[data-draft-settings="ready"]').waitFor(); };
+  try {
+    step('a new chat: agy\'s models, one row each, its default model and effort');
+    await newChat();
+    await shows('model', '默认 · Gemini 4 Carbon');
+    await shows('effort', '默认 · medium');
+    await trigger('model').click();
+    const models = await options();
+    for (const name of ['Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 4 Argon', 'Gemini 3 Flash']) assert.ok(models.some(text => text.split('\n')[0] === name), `${name} in ${models.join(' | ')}`);
+    // Variants are efforts of one row (a lone one, "Gemini 3.1 Pro (Low)", stays whole as in agy's picker).
+    assert.ok(!models.some(text => /^Gemini 4 .*\(/.test(text.split('\n')[0])), models.join(' | '));
+    await option('Gemini 4 Neon').click();
+    await trigger('effort').click();
+    assert.deepEqual((await options()).map(text => text.split('\n')[0]), ['默认', 'low', 'medium', 'high', 'xhigh']);
+    await option('high').click();
+    await shows('effort', 'high');
+
+    step('the conversation runs on the chosen model and effort, both shown');
+    await ready();
+    await input.fill('hello models');
+    await page.locator('form.composer .send-button').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].some(el => el.innerText.includes('REPLY to: hello models')), null, { timeout: 40000 });
+    await page.waitForFunction(() => document.querySelector('.session-settings')?.getAttribute('data-setting-initialization') === 'ready', null, { timeout: 30000 });
+    await shows('model', 'Gemini 4 Neon');
+    await shows('effort', 'high');
+
+    step('switch the effort, then the model, while it runs');
+    await ready();
+    await pickExact('effort', 'low');
+    await shows('effort', 'low');
+    await ready();
+    await pickExact('model', 'Gemini 4 Hydrogen');
+    await shows('model', 'Gemini 4 Hydrogen');
+    assert.ok(!(await page.locator('article.message-user').allInnerTexts()).some(text => /\/(model|effort)\b/.test(text)), 'no /model or /effort prompt');
+
+    step('a later new chat starts on the defaults agy saved');
+    await newChat();
+    await shows('model', '默认 · Gemini 4 Hydrogen');
+  } catch (error) {
+    console.error('FAILED', error?.message ?? error);
+    await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
+    throw error;
+  }
+  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'switch', 'new defaults'] }));
+} finally {
+  await app?.close().catch(() => {});
+  privateServer.kill();
+  await gateway.close();
+  if (!process.env.LECTERN_KEEP_E2E) await rm(root, { recursive: true, force: true });
+}

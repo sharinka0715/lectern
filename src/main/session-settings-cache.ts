@@ -40,10 +40,11 @@ export function currentModelIndex(catalog: ModelCatalog, selection?: Selection, 
   const unique = (matches: number[]) => matches.length === 1 ? matches[0] : undefined;
   const rows = catalog.models.map((row, index) => ({ row, index }));
   if (selection) return unique(rows.filter(({ row }) => row.label === selection.label && row.description === selection.description).map(({ index }) => index));
-  if (!line?.modelId && !line?.modelName) return;
+  if (!line?.modelId && !line?.modelName && !line?.modelFamily) return;
   for (const test of [
     ({ row }: typeof rows[number]) => !!line.modelId && row.value === line.modelId,
     ({ row }: typeof rows[number]) => !!line.modelName && row.label === line.modelName,
+    ({ row }: typeof rows[number]) => !!line.modelFamily && row.efforts.length > 0 && row.label === line.modelFamily,
     ({ row }: typeof rows[number]) => !!line.modelId && row.value !== 'default' && !!row.resolvedModel && withoutContext(row.resolvedModel) === withoutContext(line.modelId),
   ]) {
     const matches = rows.filter(test).map(({ index }) => index);

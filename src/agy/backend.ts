@@ -9,13 +9,14 @@ import { WRITE_IN_LIMIT, type NativePermissionScreen, type PermissionAction } fr
 import type { ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
-import { type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
+import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
+import { agyModelCatalog, agyModelName } from './models';
 import { diagnostic } from '../diagnostics';
 import { normalizeSessionTitle } from '../shared/session-title';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrides, settingsPathExpression, writePrivateSettings, type PrivateSettingsFile } from '../backend/conversation-settings';
 import { renameReceipts, renameSavedConversation } from './rename';
-import { writeInField, agyLastTurn, parseAgyBtw, parseAgyMenu, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { writeInField, agyLastTurn, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { AgyTopology, translateLines, type TranslateContext } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -265,7 +266,7 @@ export class AgyBackend {
     const { stdout } = await this.transport.run(workspace, `${q(this.command)} --settings ${settingsPathExpression(validation.settingsFile)} changelog >/dev/null 2>"\${TMPDIR:-/tmp}/lectern-agy-check.$$" && printf ok || { head -c 2000 "\${TMPDIR:-/tmp}/lectern-agy-check.$$"; }
 rm -f "\${TMPDIR:-/tmp}/lectern-agy-check.$$"`, { tag: 'agy.settings.check', privateContent: true, timeoutMs: 30_000, maxBytes: 4096 });
     const reply = stdout.toString('utf8').trim();
-    if (reply === 'ok') return { validation, catalog: await this.modelCatalog(workspace) };
+    if (reply === 'ok') return { validation, catalog: await this.modelCatalog(workspace, validation.settingsFile) };
     const message = reply.replace(/^Error:\s*/, '').split('\n')[0] || t('conversationSettings.cliFailed');
     return { validation: { ...validation, issues: [{ file: validation.settingsFile, path: '', message }] } };
   }
@@ -654,59 +655,61 @@ ${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}`
     const screen = parseAgyScreen(await this.capture(workspace, paneId));
     return !!screen.composer && !screen.busy && !screen.queued.length;
   }
-  /** `agy models` (one "id<TAB>name" row each, from the user's login or gateway) and the version. */
-  async modelCatalog(workspace: Workspace): Promise<ModelCatalog> {
+  /** `agy models` (one "id<TAB>name" row per variant, from the user's login or gateway), grouped into models with
+   * their reasoning efforts, and `agy -p /model` (no agent turn, no quota): the model and effort a new session
+   * starts with. `file`: a conversation's settings file, whose `model` a launch with it starts on. */
+  async modelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
+    const settings = normalizeSettingsPath(file);
+    const agy = `${q(this.command)}${settings ? ` --settings ${settingsPathExpression(settings)}` : ''}`;
+    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 30 ${command}; else ${command}; fi`;
     const { stdout } = await this.transport.run(workspace, `cd "$HOME" || exit 1
 ${q(this.command)} --version 2>/dev/null | head -n 1
 printf '\\0'
-if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models </dev/null 2>/dev/null; else ${q(this.command)} models </dev/null 2>/dev/null; fi`,
-      { tag: 'agy.models', timeoutMs: 40_000, maxBytes: 256 * 1024 });
-    const [version, list = ''] = stdout.toString('utf8').split('\0');
-    // agy's /effort says "Effort isn't adjustable for …" for gateway models; no effort row is offered.
-    const efforts: EffortLevel[] = [];
-    const models: ModelChoice[] = list.split('\n').flatMap(line => {
-      const match = /^(\S+)\t(.+)$/.exec(line.trim());
-      return match ? [{ value: match[1], label: match[2].trim(), efforts }] : [];
-    });
-    if (!models.length) throw new Error(t('conversationSettings.cliFailed'));
-    return { observedAt: new Date().toISOString(), ...(/^\d+\.\d+\.\d+/.test(version.trim()) && { version: version.trim() }),
-      models: [{ value: 'default', label: 'Default', efforts }, ...models], defaults: {} };
+${bounded(`${agy} models </dev/null 2>/dev/null`)}
+printf '\\0'
+${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}`,
+      { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 256 * 1024 });
+    const [version, list = '', current = ''] = stdout.toString('utf8').split('\0');
+    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined);
+    if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed'));
+    return catalog;
   }
-  /** Switch the running session's model in agy's own panel: /model, the row by its name (arrow keys,
-   * focus checked), Enter; done when the status line reports that model. Only from an idle, empty box. */
-  async switchModel(workspace: Workspace, sessionId: string, expectedPid: number | undefined, label: string): Promise<void> {
+  /** Switch the running session's model or reasoning effort with agy's one-step commands: `/model <id>` (a base
+   * model id takes the family's default effort, as agy's picker does) or `/effort <level>`, typed into the idle,
+   * empty box and checked there before Enter; done when the status line reports it. agy saves either as the default
+   * of new sessions. */
+  async switchSetting(workspace: Workspace, sessionId: string, expectedPid: number | undefined, kind: 'model' | 'effort', value: string, label: string): Promise<void> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(value)) throw new Error(t('controller.nativeMenuChanged'));
     const pane = await this.livePane(workspace, sessionId);
     if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
     const before = parseAgyScreen(await this.capture(workspace, pane.id));
     if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
-    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', '/model'), { tag: 'agy.model' });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await this.keys(workspace, pane.id, 'Enter');
-    const menu = async () => parseAgyMenu(await this.capture(workspace, pane.id), 'Switch Model');
-    let shown: AgyMenu | undefined;
-    for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
-    if (!shown) throw new Error(t('agy.dialogChanged'));
-    // A long list scrolls: typing the name into its search box leaves the row (and few others) on screen.
-    const leave = async () => { await this.keys(workspace, pane.id, 'Escape'); await new Promise(resolve => setTimeout(resolve, 150)); await this.keys(workspace, pane.id, 'Escape'); };
-    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', label), { tag: 'agy.model.search' });
-    let target = -1;
-    for (let attempt = 0; attempt < 20 && target < 0; attempt++) {
+    const command = `/${kind} ${value}`;
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', command), { tag: `agy.${kind}` });
+    let typed = false, box = '', echoes = 0;
+    for (let attempt = 0; attempt < 20 && !typed; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 100));
-      shown = await menu() ?? shown;
-      target = shown.rows.findIndex(row => row.label === label);
+      const frame = await this.capture(workspace, pane.id), screen = parseAgyScreen(frame);
+      echoes = switchEchoes(frame, kind);
+      box = screen.composer?.text.trim() ?? '';
+      typed = !screen.dialog && !screen.busy && box === command;
     }
-    if (target < 0) { await leave(); throw new Error(t('controller.nativeMenuChanged')); }
-    const focused = shown.rows.findIndex(row => row.focused);
-    if (target !== focused) await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(target - focused) }, () => target > focused ? 'Down' : 'Up'));
-    let ready = target === focused;
-    for (let attempt = 0; attempt < 20 && !ready; attempt++) { await new Promise(resolve => setTimeout(resolve, 80)); ready = !!(await menu())?.rows[target]?.focused; }
-    if (!ready) { await leave(); throw new Error(t('agy.dialogChanged')); }
+    if (!typed) {
+      // Only what was typed here is taken back.
+      if (box && command.startsWith(box)) await this.clearBox(workspace, pane.id);
+      throw new Error(t('agy.dialogChanged'));
+    }
     await this.keys(workspace, pane.id, 'Enter');
+    const matches = (status: AgyStatus | undefined) => kind === 'effort' ? status?.effort?.toLowerCase() === value
+      : !!status && [status.modelId, status.modelName, status.modelName && agyModelName(status.modelName).base].includes(label)
+        || status?.modelId === value;
     for (let attempt = 0; attempt < 50; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 200));
-      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: 'agy.model.status' });
-      const status = decodeAgyStatus(stdout.toString('ascii').replace(/\0$/, ''));
-      if (status?.modelName === label || status?.modelId === label) return;
+      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: `agy.${kind}.status` });
+      if (matches(decodeAgyStatus(stdout.toString('ascii').replace(/\0$/, '')))) return;
+      // agy answers a refused switch under the command's echo ("gemini-4-carbon has no "xhigh" effort …").
+      const refusal = switchRefusal(await this.capture(workspace, pane.id), kind, echoes);
+      if (refusal) throw new Error(refusal);
     }
     throw new Error(t('controller.processChangedConfirm'));
   }
@@ -758,15 +761,20 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
   async sendRestored(workspace: Workspace, sessionId: string, text: string): Promise<void> {
     const pane = await this.livePane(workspace, sessionId);
     const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
-    if (box && !box.empty) {
-      await this.keys(workspace, pane.id, 'Escape');
-      await new Promise(resolve => setTimeout(resolve, 120));
-      await this.keys(workspace, pane.id, 'Escape');
-      let cleared = false;
-      for (let attempt = 0; attempt < 15 && !cleared; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); cleared = !!parseAgyScreen(await this.capture(workspace, pane.id)).composer?.empty; }
-      if (!cleared) throw new Error(t('agy.draftInBox'));
-    }
+    if (box && !box.empty && !await this.clearBox(workspace, pane.id)) throw new Error(t('agy.draftInBox'));
     await this.sendMessage(workspace, sessionId, text);
+  }
+  /** Empty agy's box with two Escapes about 0.1 s apart (never Ctrl+C: twice quits agy). Only for a box with
+   * text in it: an empty one with history opens the rewind list instead. */
+  private async clearBox(workspace: Workspace, paneId: string): Promise<boolean> {
+    await this.keys(workspace, paneId, 'Escape');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await this.keys(workspace, paneId, 'Escape');
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (parseAgyScreen(await this.capture(workspace, paneId)).composer?.empty) return true;
+    }
+    return false;
   }
   /** agy's /btw: the side question typed and entered, its answer read once complete (expanded with Tab), then
    * dismissed with Esc. The main turn goes on meanwhile. */
@@ -792,3 +800,15 @@ if command -v timeout >/dev/null 2>&1; then timeout 30 ${q(this.command)} models
     return last.answer;
   }
 }
+
+/** The answer under the last `/model` or `/effort` echo when it is not a switch ("Model set to …"), once there are
+ * more echoes on screen than `before` (an older refusal is not this one's). */
+export function switchRefusal(screen: string, kind: 'model' | 'effort', before: number): string | undefined {
+  const lines = screen.split('\n').map(line => line.trimEnd());
+  const echoes = lines.flatMap((line, index) => line.trim() === `> /${kind}` ? [index] : []);
+  if (echoes.length <= before) return;
+  const answer = /^\s*⎿\s+(.+)$/.exec(lines[echoes[echoes.length - 1] + 1] ?? '')?.[1].trim();
+  return answer && !/^(?:Model|Effort) (?:already )?set to\b/.test(answer) ? answer : undefined;
+}
+/** How many `/model` or `/effort` echoes a screen shows. */
+export const switchEchoes = (screen: string, kind: 'model' | 'effort') => screen.split('\n').filter(line => line.trim() === `> /${kind}`).length;

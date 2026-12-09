@@ -104,17 +104,23 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     const again = await read(id);
     assert.equal(again.active, true);
     assert.ok(replies().includes('REPLY to: hello agy'));
-    // The running session's model, switched in agy's own panel; the catalog lists the gateway's models.
+    // The catalog lists the gateway's models (no efforts: agy does not adjust a gateway model's) and the default.
     const catalog = await backend.modelCatalog(workspace);
-    assert.deepEqual(catalog.models.slice(0, 4).map(model => model.label), ['Default', 'Fake Model', 'Other Model', 'Model Number 1']);
-    assert.equal(catalog.models.length, 23);
+    assert.deepEqual(catalog.models.slice(0, 3).map(model => [model.value, model.label, model.efforts]),
+      [['gemini-fake', 'Fake Model', []], ['gemini-other', 'Other Model', []], ['gemini-m1', 'Model Number 1', []]]);
+    assert.equal(catalog.models.length, 22);
+    assert.deepEqual(catalog.defaults, { settingModel: 'gemini-fake', model: 'gemini-fake' });
     await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');
-    // Far down a list that scrolls: found through the panel's search box.
-    await backend.switchModel(workspace, id, again.panePid, 'Model Number 17');
+    // The running session's model, switched by agy's /model <id> (far down a list that would scroll in its panel).
+    await backend.switchSetting(workspace, id, again.panePid, 'model', 'gemini-m17', 'Model Number 17');
     assert.equal((await read(id)).statusLine?.modelName, 'Model Number 17');
     await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box after the switch');
-    await backend.switchModel(workspace, id, again.panePid, 'Other Model');
+    await backend.switchSetting(workspace, id, again.panePid, 'model', 'gemini-other', 'Other Model');
     assert.equal((await read(id)).statusLine?.modelName, 'Other Model');
+    // agy saved the switch as the default of new sessions.
+    assert.equal((await backend.modelCatalog(workspace)).defaults.settingModel, 'gemini-other');
+    // Neither command is a prompt in the conversation.
+    assert.ok(!display.getMessages().some(message => message.role === 'user' && /^\/(model|effort)\b/.test(message.text)));
     // A side question: answered above the box, read, dismissed; nothing typed stays behind.
     const asked = await read(id);
     assert.deepEqual(await backend.askBtw(workspace, id, asked.session.paneId!, asked.panePid!, 'what is two plus two'), ['REPLY to: what is two plus two']);

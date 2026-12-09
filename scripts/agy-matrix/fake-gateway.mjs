@@ -5,7 +5,11 @@
 // A step: { text } | { chunks: [{ text, delay, thought }] } plus optional { calls: [{ name, args }] },
 // or { status, message } for an HTTP error. A subagent's conversation picks its plan from the message that
 // launched or woke it; "$SUBAGENT" in a call's arguments is the subagent launched last. No real model is ever called.
+// `tls` (a sign-in with Application Default Credentials, see sandbox.mjs): the server is also the HTTPS proxy agy
+// uses, answers the service account's token request, and serves Vertex AI (aiplatform.googleapis.com) with the
+// same scripted replies; every other host is refused.
 import { createServer } from 'node:http';
+import { TLSSocket } from 'node:tls';
 
 const model = (id, displayName) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
   inputTokenLimit: 1000000, outputTokenLimit: 65536 });
@@ -37,12 +41,14 @@ function withSubagent(calls, contents) {
 }
 
 /** `extraModels`: more models after the two (Model Number 1…n), for a model list long enough to scroll. */
-export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels = 0 } = {}) {
+export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels = 0, tls } = {}) {
   const models = [MODEL, OTHER_MODEL, ...Array.from({ length: extraModels }, (_, index) => model(`gemini-m${index + 1}`, `Model Number ${index + 1}`))];
   const requests = [];
   const server = createServer(async (req, res) => {
     const body = await new Promise(resolve => { let data = ''; req.on('data', part => data += part); req.on('end', () => resolve(data)); });
     if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models })); return; }
+    if (req.method === 'POST' && req.url === '/token') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ access_token: 'fake-access-token', token_type: 'Bearer', expires_in: 3600 })); return; }
+    if (!/:(?:stream)?[gG]enerateContent\b/.test(req.url)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: 404, message: 'not faked', status: 'NOT_FOUND' } })); return; }
     let json = {};
     try { json = JSON.parse(body || '{}'); } catch { /* answered as an echo */ }
     const system = (json.systemInstruction?.parts ?? []).map(part => part.text ?? '').join('');
@@ -63,6 +69,11 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     if (answer.calls?.length) send(chunk(withSubagent(answer.calls, json.contents ?? []).map(call => ({ functionCall: call }))));
     send(chunk([{ text: '' }], 'STOP'));
     res.end();
+  });
+  // CONNECT: only Vertex AI, ended here with the sandbox's certificate; nothing leaves the machine.
+  server.on('connect', (req, socket) => {
+    if (!tls || req.url !== 'aiplatform.googleapis.com:443') { log(`proxy refused ${req.url}`); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n', () => server.emit('connection', new TLSSocket(socket, { isServer: true, key: tls.key, cert: tls.cert })));
   });
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, close: () => new Promise(done => server.close(done)) })));
 }

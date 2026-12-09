@@ -1,5 +1,6 @@
 import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { NativeStatusLineObservation } from '../shared/types';
+import { agyModelName } from './models';
 import { quoteShell as q } from '../backend/transport';
 
 /**
@@ -141,8 +142,9 @@ function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiv
 /** The status line observation Lectern shows for Claude Code (model, effort, context window, quota). */
 export function agyStatusObservation(status: AgyStatus): NativeStatusLineObservation | undefined {
   if (!status.conversationId || !status.modelId) return;
+  const family = status.modelName && agyModelName(status.modelName).effort ? agyModelName(status.modelName).base : undefined;
   return { sessionId: status.conversationId, modelId: status.modelId, ...quotaWindows(status), ...(status.effort && { effort: status.effort }),
-    ...(status.modelName && { modelName: status.modelName }), ...(status.version && { version: status.version }),
+    ...(status.modelName && { modelName: status.modelName }), ...(family && { modelFamily: family }), ...(status.version && { version: status.version }),
     ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),
     ...(status.usedPercentage !== undefined && { usedPercentage: status.usedPercentage }),
     ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }) };

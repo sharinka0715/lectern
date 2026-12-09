@@ -312,6 +312,9 @@ export interface NativeStatusLineObservation {
   sessionId: string;
   modelId: string;
   modelName?: string;
+  /** Antigravity CLI: the model without its effort suffix ("Gemini 4 Neon" for "Gemini 4 Neon (High)"), as
+   * Lectern's model menu lists it. */
+  modelFamily?: string;
   effort?: string;
   contextWindowSize?: number;
   usedPercentage?: number;
