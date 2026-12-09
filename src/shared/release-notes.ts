@@ -46,6 +46,8 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['通过 SSH 回答问答和权限卡片快了许多：每按一个键只走一趟网络，对话框一关卡片就消失。',
         'Answering question and permission cards over SSH is much faster: one round trip a key, and the card goes as soon as the dialog closes.'],
+      ['对话左侧的轮次导航不再把 /compact、/model 这类没有模型回复的命令算成一轮。',
+        'The turn rail beside the conversation no longer counts commands the model did not answer, such as /compact and /model, as turns.'],
       ['网络或目标机较慢时，问答卡片不再因为等待画面更新超时而显示「未确认」。',
         'On a slow link or a busy machine, a question card no longer shows "unconfirmed" because the screen took a while to update.'],
     ],
