@@ -98,7 +98,9 @@ test('versions older than the oldest tested Claude Code only warn', () => {
   assert.ok(compareVersions('2.2.0', '2.1.300') > 0);
   assert.equal(compareVersions('2.1.300', '2.1.300'), 0);
   assert.equal(outdatedClaude(tools({ claudeVersion: '2.1.250 (Claude Code)' })), '2.1.250');
-  assert.equal(outdatedClaude(tools({ claudeVersion: '2.1.300 (Claude Code)' })), undefined);
+  // The oldest version the compatibility matrix runs is 2.1.321 (2.1.300 and 2.1.310 dropped, 2026-12-10).
+  assert.equal(outdatedClaude(tools({ claudeVersion: '2.1.310 (Claude Code)' })), '2.1.310');
+  assert.equal(outdatedClaude(tools({ claudeVersion: '2.1.321 (Claude Code)' })), undefined);
   assert.equal(outdatedClaude(tools({ claudeVersion: 'garbled' })), undefined, 'an unreadable version is not a warning');
   assert.equal(outdatedClaude(tools({ claude: null })), undefined);
 });

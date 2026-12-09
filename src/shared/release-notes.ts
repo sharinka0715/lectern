@@ -35,6 +35,15 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7-antigravity.2',
+    features: [],
+    changes: [
+      ['目标机的 Claude Code 早于 2.1.321 时提示版本过旧，兼容测试不再覆盖 2.1.300 和 2.1.310。',
+        'Lectern warns when a machine\'s Claude Code is older than 2.1.321, as the compatibility tests no longer cover 2.1.300 and 2.1.310.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.3.7-antigravity.1',
     features: [
       ['侧栏顶部新增 Claude Code 和 Antigravity 页签，两边的机器、文件夹和「发现会话」各自管理，同一个文件夹可以在两边各加一次。',

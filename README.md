@@ -65,7 +65,7 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 ## Requirements
 
 - **Lectern** runs on macOS (Apple silicon or Intel), Windows 10 or later (x64) and Linux (x64).
-- **Each machine that runs sessions**, whether this computer or an SSH machine, needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing) and [Claude Code](https://code.claude.com/docs/en/setup). Run `claude` once in an ordinary terminal there to sign in and finish the first-run setup. Claude Code 2.1.300 or later is recommended; it is the oldest version tested.
+- **Each machine that runs sessions**, whether this computer or an SSH machine, needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing) and [Claude Code](https://code.claude.com/docs/en/setup). Run `claude` once in an ordinary terminal there to sign in and finish the first-run setup. Claude Code 2.1.321 or later is recommended; it is the oldest version tested.
 - **SSH** uses the system's OpenSSH client and your existing configuration. Nothing else is installed on the remote side.
 - **Windows:** Lectern for Windows connects only to macOS or Linux machines over SSH; it has no local sessions and does not use WSL. It has no in-app SSH sign-in either, so use key-based authentication and connect once in a terminal to accept a new host key.
 

@@ -11,7 +11,7 @@ export type HostAgent = 'claude' | 'agy';
 export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
 export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : tool === 'agy' ? 'Antigravity CLI' : 'tmux';
 /** The oldest Claude Code release the compatibility matrix tests (scripts/cc-matrix). */
-export const OLDEST_TESTED_CLAUDE = '2.1.300';
+export const OLDEST_TESTED_CLAUDE = '2.1.321';
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
