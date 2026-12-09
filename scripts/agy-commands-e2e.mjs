@@ -23,7 +23,7 @@ const plans = {
   BGRUN: [{ text: 'Starting it.', calls: [{ name: 'run_command', args: { CommandLine: background, toolSummary: 'Bg counter', WaitMsBeforeAsync: 500 } }] },
     { text: 'It runs in the background.' }],
 };
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-commands-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-commands-')));
 const gateway = await startGateway({ plans });
 const sandbox = agySandbox({ gatewayPort: gateway.port, root });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));

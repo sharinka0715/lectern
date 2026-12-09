@@ -17,7 +17,7 @@ import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-composer-e2e: agy is not installed'); process.exit(0); }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-composer-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-composer-')));
 const gateway = await startGateway();
 const sandbox = agySandbox({ gatewayPort: gateway.port, root });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));

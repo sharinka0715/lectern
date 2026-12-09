@@ -72,7 +72,7 @@ const plans = {
   RUNCMD: [{ text: 'Running.', calls: [{ name: 'run_command', args: { CommandLine: 'echo probe-ran', toolSummary: 'Probe command', WaitMsBeforeAsync: 5000 } }] }, { text: 'Done (runcmd).' }],
 };
 await mkdir(output, { recursive: true });
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-latency-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-latency-')));
 const gateway = await startGateway({ plans });
 const sandbox = agySandbox({ gatewayPort: gateway.port, root });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));

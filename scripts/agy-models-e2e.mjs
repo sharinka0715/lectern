@@ -16,7 +16,7 @@ import { agySandbox, findAgy, vertexCertificates, stopAgyServer } from './agy-ma
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { console.log('SKIP agy-models-e2e: openssl is missing'); process.exit(0); }
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-models-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-models-')));
 const certificates = vertexCertificates(path.join(root, 'ca'));
 const gateway = await startGateway({ tls: certificates });
 const sandbox = agySandbox({ gatewayPort: gateway.port, root, adc: { ca: certificates.ca } });

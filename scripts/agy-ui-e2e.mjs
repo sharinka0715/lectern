@@ -25,7 +25,7 @@ const plans = {
   CHILDJOB: [{ text: 'Hi from the subagent.' }],
   GOALX: [{ chunks: [{ text: 'working on it\n' }, { text: 'still going', delay: 5000 }] }, { text: 'all done <!-- GOAL_COMPLETE -->' }],
 };
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-ui-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-ui-')));
 const gateway = await startGateway({ plans });
 const sandbox = agySandbox({ gatewayPort: gateway.port, root });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));

@@ -54,7 +54,7 @@ function history(first) {
   return lines.join('\n') + '\n';
 }
 
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-agy-transcript-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-transcript-')));
 const gateway = await startGateway({ plans });
 const sandbox = agySandbox({ gatewayPort: gateway.port, root });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));
