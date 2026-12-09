@@ -89,7 +89,9 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     await until(async () => (await read(id)).agy?.screen.busy, 'the second slow reply');
     const queued = await read(id);
     await backend.turnAction(workspace, id, queued.session.paneId!, queued.panePid!, { kind: 'queue', text: 'after the slow one' });
-    assert.deepEqual((await read(id)).agy?.screen.queued, ['after the slow one']);
+    // agy draws the queued row on its next frame after the Enter, which a read right away can miss (seen on CI).
+    const waiting = await until(async () => { const rows = (await read(id)).agy?.screen.queued; return rows?.length ? rows : undefined; }, 'the queued row');
+    assert.deepEqual(waiting, ['after the slow one']);
     await until(async () => (await read(id), replies().includes('REPLY to: after the slow one') || undefined), 'the queued reply');
     assert.ok(replies().includes('slow one\nslow two'));
     // Closed: the conversation stays listed under the new chat's id, as history, and resumes from there.
