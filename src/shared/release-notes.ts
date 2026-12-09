@@ -36,6 +36,19 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7',
+    features: [
+      ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',
+        'Commands starting with ! show as a turn: the command in monospace with shell highlighting, its output as the result, folded when long.'],
+    ],
+    fixes: [
+      ['! 命令的输出返回后，对话末尾不再一直显示「正在等待 Claude…」；运行中可以停止并把命令放回输入框。',
+        'Once a ! command has printed its output, the chat no longer waits for Claude, and a running one can be stopped back into the input box.'],
+      ['子代理启动的后台终端显示在活动卡片和任务栏，标明由哪个子代理启动、运行状态和输出，侧栏也把它们计入后台任务。',
+        'Background shells started by a subagent appear in the activity card and task column with that subagent, their state and output, and count as background tasks in the sidebar.'],
+    ],
+  },
+  {
     version: '0.3.6',
     features: [
       ['对话搜索新增「只搜索正文」选项（默认勾选），只搜提问和回复，不搜工具调用、子代理结果、思考和任务清单。',
