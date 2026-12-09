@@ -11,12 +11,14 @@ import { reportActionError } from "./diagnostics";
 import { desktopState } from "./desktop-state";
 import { settingMenuNeedsRefresh } from "../shared/session-setting-ticket";
 import { tip } from "./Tooltip";
+import { confirmAction } from "./ContextMenu";
 import {
   confirmedSettingOption,
   settingAvailability,
   validateSettingMenu,
 } from "./session-settings-state";
-import { localeTag, t } from '../shared/i18n';
+import { agentWords, cliName, localeTag, t } from '../shared/i18n';
+import { useAgent } from './agents';
 
 /** "Model" / "Effort", in the current language. */
 const names = (kind: SessionSettingKind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -43,6 +45,7 @@ export function SessionSettings({
   settings,
   statusLineManaged,
   statusLine,
+  relaunchBlocked,
   onBusyChange,
 }: {
   workspaceId: string;
@@ -56,9 +59,12 @@ export function SessionSettings({
   settings?: SessionSettingsState;
   statusLineManaged?: boolean;
   statusLine?: NativeStatusLineObservation;
+  /** Antigravity CLI through a gateway: why another effort (a restart) is refused now, before asking to confirm. */
+  relaunchBlocked?: string;
   onBusyChange(busy: boolean): void;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const agent = useAgent(), words = agentWords(agent);
   const alive = useRef(true);
   const generation = useRef(0);
   const busyCallback = useRef(onBusyChange);
@@ -178,29 +184,35 @@ export function SessionSettings({
     // The effective level in statusLine can also come from an Auto selection.
     // Skip a write only when this pane previously confirmed the exact menu row.
     const observed = settings?.observed?.[kind];
-    if (confirmedSettingOption(source)?.id === optionId && observed?.label === sourceOption.label
-      && observed.description === sourceOption.description) {
+    if (confirmedSettingOption(source)?.id === optionId && (source.relaunch || observed?.label === sourceOption.label
+      && observed.description === sourceOption.description)) {
       setOpenKind(undefined);
       return;
     }
+    // Antigravity CLI through an enterprise model gateway: another effort restarts the conversation, idle only.
+    if (source.relaunch && relaunchBlocked) { setFailure({ kind, action: "apply", text: relaunchBlocked }); return; }
+    if (source.relaunch && !await confirmAction({ title: t('agy.relaunchTitle', { level: sourceOption.label }),
+      message: t('agy.relaunchMessage', { level: sourceOption.label }), confirmLabel: t('agy.relaunchConfirm') })) return;
     const request = ++generation.current;
     setFailure(undefined);
     setPending({ kind, action: "apply", optionId });
     busyCallback.current(true);
     try {
-      const next = validateSettingMenu(
-        await window.desktop.setSessionSetting(
-          workspaceId,
-          sessionId,
-          source.token,
-          optionId,
-          desktopState().settingSwitch,
-        ),
-        kind,
+      const result = await window.desktop.setSessionSetting(
+        workspaceId,
         sessionId,
-        paneId,
+        source.token,
+        optionId,
+        desktopState().settingSwitch,
       );
+      // A restart runs the conversation in a new pane.
+      const next = validateSettingMenu(result, kind, sessionId, source.relaunch ? result.paneId : paneId);
       if (!alive.current || generation.current !== request) return;
+      if (source.relaunch) {
+        setAnnouncement(t('agy.relaunched', { level: sourceOption.label }));
+        setOpenKind(undefined);
+        return;
+      }
       const selected = confirmedSettingOption(next);
       // A write succeeds only with confirmation from the selected business pane.
       if (!selected)
@@ -251,8 +263,12 @@ export function SessionSettings({
         const active = pending?.kind === kind;
         const reported = reportedValue(kind);
         const label = reported || confirmed?.label || restored?.label || names(kind);
-        const title = reported
-          ? t('settings.reportedBy', { kind, value: kind === "model" ? statusLine?.modelId || reported : reported })
+        // Antigravity CLI through an enterprise model gateway: the level it was started with, changed by a restart.
+        const launched = kind === "effort" && statusLineManaged && !!statusLine?.agyGateway;
+        const title = launched
+          ? confirmed ? t('agy.gatewayEffortTip', { value: confirmed.label }) : t('settings.notReported', { kind })
+          : reported
+          ? t('settings.reportedBy', { ...words, kind, value: kind === "model" ? statusLine?.modelId || reported : reported })
           : confirmed || restored
             ? t('settings.lastConfirmed', { kind, value: confirmed?.label || restored?.label })
             : t('settings.notReported', { kind });
@@ -278,9 +294,9 @@ export function SessionSettings({
             }}
             {...tip(label === names(kind) ? names(kind) : t('settings.labelWithValue', { name: names(kind), value: label }), [
               t('settings.sentence', { text: title }),
-              t(kind === "model" ? 'settings.modelHelp' : 'settings.effortHelp'),
+              t(kind === "model" ? 'settings.modelHelp' : 'settings.effortHelp', words),
               kind === "effort" && settings?.ultracode ? t('settings.ultracodeActive') : "",
-              t('settings.switchModeHelp'),
+              launched ? t('agy.gatewayEffortNote') : t('settings.switchModeHelp'),
             ].filter(Boolean).join("\n"))}
           >
             {kind === "model" && (
@@ -424,7 +440,7 @@ export function SessionSettings({
                     </p>
                   )}
                   <div className="setting-menu-source" title={t('settings.listSourceTitle')}>
-                    {t('settings.listSource', { cli: settings?.cliVersion ? `Claude Code ${settings.cliVersion}` : "Claude Code" })}
+                    {t('settings.listSource', { cli: settings?.cliVersion ? `${cliName(agent)} ${settings.cliVersion}` : cliName(agent) })}
                     <time dateTime={menu.observedAt}>
                       {observedTime(menu.observedAt)}
                     </time>
@@ -448,6 +464,7 @@ export function SessionSettings({
                     : reading ? t('settings.readingModels')
                     : !availability.allowed ? availability.reason
                     : needsRefresh ? t('settings.optionsNotReady')
+                    : menu?.relaunch ? t('agy.relaunchFooter')
                     : t(desktopState().settingSwitch === "inline" ? 'settings.inlineFooter' : 'settings.menuFooter')}
                 </span>
                 {needsRefresh && !pending && (

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { rewindChoices, type RewindChoice, type RewindMenu, type TurnAction } from '../shared/turn-controls';
 import { t } from '../shared/i18n';
+import { useAgentWords } from './agents';
 
 const keys = {
   'Restore code and conversation': 'Both', 'Restore conversation': 'Conversation', 'Restore code': 'Code',
@@ -28,6 +29,7 @@ export function rewindText(text: string): string {
 
 /** The rewind confirmation: Claude Code's choices in its order, each with what it does. */
 export function RewindConfirm({ menu, busy, act }: { menu: RewindMenu; busy: boolean; act: (action: TurnAction) => void }) {
+  const words = useAgentWords();
   const [context, setContext] = useState('');
   // The code line shows only while a code choice is focused: keep the one seen for this prompt.
   const seen = useRef(new Map<string, string>());
@@ -38,7 +40,7 @@ export function RewindConfirm({ menu, busy, act }: { menu: RewindMenu; busy: boo
   const summary = (choice: RewindChoice) => choice.startsWith('Summarize');
   return <>
     <blockquote>{menu.message}</blockquote>
-    <p>{t('settings.rewindChooseNote')}</p>
+    <p>{t('settings.rewindChooseNote', words)}</p>
     {code && <p className="rewind-code-note" data-rewind-code>{code}</p>}
     <div className="rewind-options">{choices.map(choice => <button type="button" key={choice} disabled={busy} data-rewind-choice={choice}
       className={choice === 'Restore conversation' ? 'rewind-choice rewind-confirm' : 'rewind-choice'}

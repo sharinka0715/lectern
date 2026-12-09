@@ -105,10 +105,12 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     const again = await read(id);
     assert.equal(again.active, true);
     assert.ok(replies().includes('REPLY to: hello agy'));
-    // The catalog lists the gateway's models (no efforts: agy does not adjust a gateway model's) and the default.
+    // The catalog lists the gateway's models and the default; efforts are given at launch only (agy does not adjust
+    // a gateway model's mid-conversation), and models agy doesn't know have no default level.
     const catalog = await backend.modelCatalog(workspace);
-    assert.deepEqual(catalog.models.slice(0, 3).map(model => [model.value, model.label, model.efforts]),
-      [['gemini-fake', 'Fake Model', []], ['gemini-other', 'Other Model', []], ['gemini-m1', 'Model Number 1', []]]);
+    assert.equal(catalog.gateway, true);
+    assert.deepEqual(catalog.models.slice(0, 3).map(model => [model.value, model.label, model.efforts.join(','), model.defaultEffort]),
+      [['gemini-fake', 'Fake Model', 'low,medium,high', undefined], ['gemini-other', 'Other Model', 'low,medium,high', undefined], ['gemini-m1', 'Model Number 1', 'low,medium,high', undefined]]);
     assert.equal(catalog.models.length, 22);
     assert.deepEqual(catalog.defaults, { settingModel: 'gemini-fake', model: 'gemini-fake' });
     await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');

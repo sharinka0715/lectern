@@ -93,7 +93,7 @@ export function summarizeRunning(input: { workspaces: Workspace[]; known: Map<st
         workspaceId: workspace.id, sessionId: row.id, title, ...(!title && { prompt: firstPrompt(snapshot) }), folder: workspace.name, endpoint,
         paneId: row.paneId, panePid: row.panePid ?? (snapshot?.panePid || undefined), activity: activityOf(row, snapshot),
         ...(background ? { background } : (snapshot?.background || row.background) && { backgroundUnknown: true }),
-        ...(unconfirmed && { unconfirmed: true }),
+        ...(unconfirmed && { unconfirmed: true }), ...(workspace.agent === 'agy' && { agent: 'agy' as const }),
       });
     }
   }

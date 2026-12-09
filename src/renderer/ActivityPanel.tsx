@@ -6,6 +6,7 @@ import { activityTallyParts, runningMs, type SessionActivity } from '../shared/a
 import { ShellCode } from './ShellCode';
 import './activity.css';
 import { localeTag, t } from '../shared/i18n';
+import { useAgentWords } from './agents';
 
 const labels = { agent: 'activity.panelAgent', shell: 'activity.panelShell', monitor: 'activity.panelMonitor' } as const;
 const states = { running: 'activity.stateRunning', completed: 'activity.stateCompleted', failed: 'activity.stateFailed', stopped: 'activity.stateStopped', interrupted: 'activity.stateInterrupted', unobserved: 'activity.stateUnobserved' } as const;
@@ -20,6 +21,7 @@ function elapsed(ms: number) {
 /** One subagent, shell or monitor; the floating activity card lists them per kind.
  * `onOpen` shows it in the pane's task column: a subagent's conversation, a shell's or monitor's output. */
 export function ActivityCard({ item, now, expand = item.status === 'running', onOpen }: { item: SessionActivity; now: number; expand?: boolean; onOpen?: () => void }) {
+  const words = useAgentWords();
   const [expanded, setExpanded] = useState(expand);
   const Icon = icons[item.kind];
   const statusIcon = item.status === 'completed' ? <Check size={12} /> : item.status === 'failed' ? <CircleAlert size={12} />
@@ -48,7 +50,7 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
       <span className="activity-title"><small>{t(labels[item.kind])}</small><strong>{item.title}</strong></span>
       <ChevronDown size={14} className={'activity-chevron' + (expanded ? ' open' : '')} />
     </button>
-    {item.progress && item.status === 'running' && <p className="activity-progress" data-activity-progress title={t('activity.progressNow', { label: item.progress })}>
+    {item.progress && item.status === 'running' && <p className="activity-progress" data-activity-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
       <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
     <div className="activity-card-subhead"><span className="activity-state">{statusIcon}{t(states[item.status])}</span><span>{description}</span>
       {onOpen && <button type="button" className="activity-open-conversation" data-open-task={item.id}

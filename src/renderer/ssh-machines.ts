@@ -5,7 +5,7 @@ import type { ConnectionProfile } from "./desktop-state";
 import { needsSshLogin, openSshLogin } from "./ssh-login";
 import { isUnsupportedTarget } from "../shared/supported-targets";
 import { confirmAction, showToast } from "./ContextMenu";
-import { t } from "../shared/i18n";
+import { agentWords, t } from "../shared/i18n";
 
 export interface SshMachine {
   /** Same key as the sidebar's machine group (workspace-machines.ts). */
@@ -108,13 +108,14 @@ export function sshDisconnectHint(state: SshMasterState) {
   return state === "user" ? t('prefs.sshDisconnectUser') : state === "none" ? t('prefs.sshDisconnectNone') : undefined;
 }
 
-export async function disconnectSshMachine(target: SshLoginTarget, name: string) {
+/** `agent`: the sidebar tab it was asked from (its CLI is named). */
+export async function disconnectSshMachine(target: SshLoginTarget, name: string, agent?: string) {
   let result = await window.desktop.disconnectSsh(target);
   if (typeof result === "object") {
     const { terminal, input } = result;
     if (!await confirmAction({ title: t('prefs.sshDisconnectTitle', { name }), danger: true, confirmLabel: t('prefs.sshDisconnect'),
       message: t(terminal && input ? 'prefs.sshDisconnectBoth' : terminal ? 'prefs.sshDisconnectTerminal' : 'prefs.sshDisconnectInput'),
-      detail: t('prefs.sshDisconnectRemote') })) return;
+      detail: t('prefs.sshDisconnectRemote', agentWords(agent)) })) return;
     result = await window.desktop.disconnectSsh(target, true);
   }
   if (result === "disconnected") setMachineConnection(sshMachineKey(target.host, target.port), { state: "disconnected" });

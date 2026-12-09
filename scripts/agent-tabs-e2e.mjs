@@ -85,6 +85,9 @@ try {
     await page.locator('form.composer textarea').fill('hello agy');
     await page.locator('form.composer .send-button').click();
     await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].some(el => el.innerText.includes('REPLY to: hello agy')), null, { timeout: 40000 });
+    // agy lists the conversation in its index about 0.7 s after the reply (agy 1.5.27); its title comes from there.
+    // Discovery below reads that index once, so it waits for it.
+    await page.waitForFunction(() => document.querySelector('.session-row.active')?.textContent?.includes('Fake title'), null, { timeout: 30000 });
 
     step('a split: the saved Claude Code conversation beside it, the tab following the pane in front');
     await tab('Claude Code').click();

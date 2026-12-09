@@ -4,6 +4,7 @@ import { btwText, type BtwLine, type BtwRun, type BtwState } from '../shared/btw
 import type { TurnAction } from '../shared/turn-controls';
 import { copyWithToast } from './ContextMenu';
 import { t } from '../shared/i18n';
+import { useAgentWords } from './agents';
 import './btw-panel.css';
 
 const runClass = (run: BtwRun) => ['btw-run', run.bold && 'b', run.italic && 'i', run.underline && 'u', run.dim && 'dim', run.code && 'code',
@@ -24,6 +25,7 @@ function AnswerLine({ line }: { line: BtwLine }) {
  * the earlier ones. The conversation goes on meanwhile; nothing of this goes into it.
  */
 export function BtwPanel({ state, busy, act }: { state?: BtwState; busy: boolean; act: (action: TurnAction) => void }) {
+  const words = useAgentWords();
   const exchanges = state?.exchanges ?? [];
   const [index, setIndex] = useState(exchanges.length - 1);
   // A new side question shows at once.
@@ -53,7 +55,7 @@ export function BtwPanel({ state, busy, act }: { state?: BtwState; busy: boolean
     </header>
     <blockquote className="btw-question" data-btw-question>{exchange.question}</blockquote>
     <div className="btw-answer" data-btw-answer aria-live="polite">
-      {exchange.status === 'asking' || exchange.status === 'answering' ? <p className="btw-note"><Loader2 size={13} className="rotating"/>{t(exchange.status === 'asking' ? 'composer.btwAsking' : 'composer.btwAnswering')}</p>
+      {exchange.status === 'asking' || exchange.status === 'answering' ? <p className="btw-note"><Loader2 size={13} className="rotating"/>{t(exchange.status === 'asking' ? 'composer.btwAsking' : 'composer.btwAnswering', words)}</p>
         : exchange.status === 'failed' ? <p className="btw-note btw-error">{exchange.error ?? t('composer.btwFailed')}</p>
         : exchange.status === 'cancelled' ? <p className="btw-note">{t('composer.btwCancelled')}</p>
         : <div className="btw-lines">{(exchange.answer ?? []).map((line, i) => <AnswerLine key={i} line={line}/>)}</div>}

@@ -2,7 +2,7 @@
 // looked up with the same PATH Lectern launches sessions with (shellEnvironment in
 // src/backend/transport.ts). The backend probes each machine once (host-probe.ts);
 // this module says what is missing and which install commands fit its system.
-import { allTranslations, joinList, t, type MessageKey, type MessageParams } from './i18n';
+import { allTranslations, joinList, t, type MessageKey, type MessageParams, agentWords } from './i18n';
 
 export type HostTool = 'tmux' | 'claude' | 'agy';
 /** Which CLI a folder's conversations run in (Workspace.agent); Claude Code when absent. */
@@ -59,11 +59,12 @@ export function toolList(tools: readonly HostTool[]): string {
 export const machineParams = (machine?: string) => ({ where: machine ? 'ssh' : 'local', machine: machine ?? '' });
 /** The error a session operation fails with on a machine that lacks a tool it needs (`machine`: an SSH name, or none for this computer). */
 export function missingToolsMessage(machine: string | undefined, missing: readonly HostTool[]): string {
-  return t('hostTools.missingError', { ...machineParams(machine), tools: toolList(missing), note: t('hostTools.missingNote') });
+  const note = t('hostTools.missingNote', agentWords(missing.includes('agy') ? 'agy' : undefined));
+  return t('hostTools.missingError', { ...machineParams(machine), tools: toolList(missing), note });
 }
 /** That error, in either language (a backend error may be worded before a language switch). */
 export const isMissingToolsError = (message: string | undefined) =>
-  !!message && allTranslations('hostTools.missingNote').some(note => message.includes(note));
+  !!message && [...allTranslations('hostTools.missingNote'), ...allTranslations('hostTools.missingNote', agentWords('agy'))].some(note => message.includes(note));
 
 /** "2.1.329" from "2.1.329 (Claude Code)"; undefined when there is no x.y.z. */
 export function versionNumber(text: string | undefined): string | undefined {

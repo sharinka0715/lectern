@@ -11,6 +11,11 @@
 // a branch by value. Braces that do not open such a placeholder (code samples,
 // JSON) stay literal.
 //
+// `{cli}` and `{assistant}` name the coding agent a message is about: Claude Code
+// and Claude unless given, so a Claude Code conversation reads them as before; an
+// Antigravity CLI conversation passes `agentWords('agy')` (Antigravity CLI,
+// Antigravity) and never reads "Claude".
+//
 // The current locale is process-wide. The main process sets it at startup and
 // when the user switches language; the renderer sets it before its first render.
 // It starts as zh-CN, the source language, so unit tests read Chinese.
@@ -74,6 +79,17 @@ export function resolveLocale(options: { env?: string; preference?: unknown; sys
   return options.system;
 }
 
+/** The coding agent's names when a message is given none: Claude Code's. */
+const AGENT_DEFAULTS: MessageParams = { cli: 'Claude Code', assistant: 'Claude' };
+/** The names `{cli}` and `{assistant}` take for a conversation's agent (Workspace.agent; absent: Claude Code). */
+export function agentWords(agent?: string): MessageParams {
+  return agent === 'agy' ? { cli: 'Antigravity CLI', assistant: 'Antigravity' } : {};
+}
+/** The program's name as shown: Antigravity CLI or Claude Code. */
+export const cliName = (agent?: string) => agent === 'agy' ? 'Antigravity CLI' : 'Claude Code';
+/** Who replies, as shown: Antigravity or Claude. */
+export const assistantName = (agent?: string) => agent === 'agy' ? 'Antigravity' : 'Claude';
+
 /** The message for `key` in the current locale. Unknown keys return the key itself. */
 export function t(key: MessageKey, params?: MessageParams): string {
   return translate(current, key, params);
@@ -85,7 +101,10 @@ export function translate(locale: Locale, key: MessageKey, params?: MessageParam
   const entry = space?.[key.slice(dot + 1)];
   if (!entry) return key;
   const template = (locale === 'en' ? entry[1] : entry[0]) || entry[0];
-  return template.includes('{') ? formatMessage(template, params ?? {}, locale) : template;
+  if (!template.includes('{')) return template;
+  const filled: MessageParams = { ...AGENT_DEFAULTS };
+  for (const [name, value] of Object.entries(params ?? {})) if (value !== undefined) filled[name] = value;
+  return formatMessage(template, filled, locale);
 }
 
 /** Every translation of `key`, for matching text that may come from either language. */

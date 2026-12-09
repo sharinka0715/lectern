@@ -2,7 +2,7 @@
 // signed-in account's models come in reasoning-effort variants ("gemini-4-neon-high<TAB>Gemini 4 Neon (High)"),
 // which agy's own /model picker shows as one row with an effort gauge. Lectern does the same: one row per base
 // model (`--model gemini-4-neon`, which agy accepts with `--effort`), its variants' levels as the efforts.
-import { EFFORT_LEVELS, isEffortLevel, type EffortLevel, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
+import { EFFORT_LEVELS, defaultModelChoice, isEffortLevel, type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 
 const SUFFIX = /^(.*\S)\s+\((low|medium|high|xhigh|max)\)$/i;
 
@@ -59,11 +59,45 @@ export function agyModelRow(models: ModelChoice[], model: { id?: string; label?:
     ?? (model.id ? models.find(row => row.efforts.some(level => `${row.value}-${level}` === model.id)) : undefined);
 }
 
-export function agyModelCatalog(list: string, current: string, version?: string): ModelCatalog {
-  const models = agyModelChoices(parseAgyModelList(list));
+/** The levels `--effort` sets through an enterprise model gateway (agy 1.5.27: sent as thinkingLevel LOW/MEDIUM/HIGH
+ * for every model, even ones it does not know; `none`, `xhigh` and `max` are refused for most). */
+export const AGY_GATEWAY_EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high'];
+
+/** An enterprise model gateway's models: one row each ("gemini-4-carbon<TAB>Gemini 4 Carbon (Medium)" for a model agy
+ * knows, its default level in the name; others plain), every one taking the gateway levels at launch only. */
+export function agyGatewayModelChoices(list: { id: string; label: string }[]): ModelChoice[] {
+  return list.map(row => {
+    const { base, effort } = agyModelName(row.label);
+    const known = effort && AGY_GATEWAY_EFFORTS.includes(effort) ? effort : undefined;
+    return { value: row.id, label: known ? base : row.label, efforts: [...AGY_GATEWAY_EFFORTS], ...(known && { defaultEffort: known }) };
+  });
+}
+
+/** `gateway`: agy runs through an enterprise model gateway (AGY_LLM_GATEWAY_URL set where it runs). */
+export function agyModelCatalog(list: string, current: string, version?: string, gateway = false): ModelCatalog {
+  const models = gateway ? agyGatewayModelChoices(parseAgyModelList(list)) : agyModelChoices(parseAgyModelList(list));
   const now = parseAgyCurrentModel(current);
   const row = now && agyModelRow(models, now);
-  const effort = now?.effort ?? (now?.label ? agyModelName(now.label).effort : undefined);
-  return { observedAt: new Date().toISOString(), ...(version && { version }), models,
+  const effort = gateway ? row?.defaultEffort : now?.effort ?? (now?.label ? agyModelName(now.label).effort : undefined);
+  return { observedAt: new Date().toISOString(), ...(version && { version }), models, ...(gateway && { gateway }),
     defaults: { ...(row && { settingModel: row.value }), ...(now?.id && { model: now.id }), ...(row && effort && row.efforts.includes(effort) && { effort }) } };
+}
+
+/** A gateway launch's `--model` and `--effort`: the chosen ones, else the default model and its default level (agy
+ * would pick the same) so the pane records what it runs at. `remembered`: a resume's, checked against the list now: a
+ * model it no longer offers gives no flags (agy's default model), a level the model no longer takes its default. */
+export function agyGatewayLaunch(catalog: ModelCatalog, choices: LaunchChoices, remembered = false): LaunchChoices {
+  const chosen = choices.model !== undefined ? catalog.models.find(row => row.value === choices.model) : undefined;
+  const row = chosen ?? (remembered && choices.model !== undefined ? undefined : defaultModelChoice(catalog));
+  if (!row) return {};
+  const effort = choices.effort && row.efforts.includes(choices.effort) ? choices.effort : row.defaultEffort;
+  return { model: row.value, ...(effort && { effort }) };
+}
+
+/** The level a gateway conversation runs at: what Lectern started it with while it runs that model (agy applies
+ * `--effort` to the launch model only), else the model's own default. */
+export function agyGatewayEffort(models: ModelChoice[], current: number | undefined, launch: { model?: string; effort?: EffortLevel }): EffortLevel | undefined {
+  const row = current === undefined ? undefined : models[current];
+  if (!row) return launch.model === undefined ? launch.effort : undefined;
+  return launch.effort && (launch.model === undefined || launch.model === row.value) ? launch.effort : row.defaultEffort;
 }

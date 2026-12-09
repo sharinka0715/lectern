@@ -31,6 +31,15 @@ test('agy discovery: Lectern\'s agy panes with their session, conversation and f
   assert.equal(agyAlive(panes[0]), true);
   assert.equal(agyAlive(panes[1]), false);
   assert.equal(panes[1].conversationId, '79b8729e-f219-4232-a8e5-a19147b248c5');
+  // A pane from before the launch options: nothing known about how it started.
+  assert.deepEqual(panes[0].launch, { bypass: false, gateway: false });
+  // Started through a gateway with a model, an effort and full access (the options tmux fills in after the fourteen).
+  const [launched] = parseAgyPanes(line(['%5', '4444', '/p', 'lectern-agy-1', 'agy', '0', '67a3835f-baf3-4fa8-ab29-e8ca28e36a38', '', '/p', '120', '40', '0', '0', '1',
+    'gemini-4-carbon', 'high', '1', '1']));
+  assert.deepEqual(launched.launch, { model: 'gemini-4-carbon', effort: 'high', bypass: true, gateway: true });
+  // Anything else in those options is ignored, never passed on.
+  const [odd] = parseAgyPanes(line(['%6', '4545', '/p', 'lectern-agy-2', 'agy', '0', '', '', '/p', '120', '40', '0', '0', '1', '--model', 'turbo', 'yes', '']));
+  assert.deepEqual(odd.launch, { bypass: false, gateway: false });
   assert.match(agyTranscriptPath('79b8729e-f219-4232-a8e5-a19147b248c5'), /brain\/79b8729e-f219-4232-a8e5-a19147b248c5\/\.system_generated\/logs\/transcript\.jsonl$/);
   assert.throws(() => agyTranscriptPath('../../etc'));
 });

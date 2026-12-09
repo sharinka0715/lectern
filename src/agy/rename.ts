@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Transport } from '../backend/transport';
 import { quoteShell as q } from '../backend/transport';
 import type { Workspace } from '../shared/types';
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import { parseAgyScreen } from './screen';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -50,7 +50,7 @@ exit 1`;
     const deadline = Date.now() + 40_000;
     while (!ended && Date.now() < deadline) {
       const text = await screen(), parsed = parseAgyScreen(text);
-      if (parsed.dialog?.kind === 'trust') throw new Error(t('backend.renameNeedsTrust'));
+      if (parsed.dialog?.kind === 'trust') throw new Error(t('backend.renameNeedsTrust', agentWords('agy')));
       if (!sent && parsed.composer?.empty && !parsed.busy && !parsed.dialog) {
         receipts = renameReceipts(text, title);
         const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
@@ -76,7 +76,7 @@ exit 1`;
       await delay(200);
     }
     if (failure) throw failure;
-    throw new Error(t('backend.renameUnverified'));
+    throw new Error(t('backend.renameUnverified', agentWords('agy')));
   } finally {
     try { await transport.run(workspace, close, { tag: 'agy.rename.close', timeoutMs: 8_000 }); }
     finally { await supervisor; }

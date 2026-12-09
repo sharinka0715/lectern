@@ -392,6 +392,7 @@ export function SidebarTree({
       selected: isSelected(workspace, session),
       scanError: entry?.error,
       unread: entry?.unreadSessionIds?.has(session.id),
+      agent: workspace.agent,
     });
   };
   const [readable, setReadable] = useState<boolean>();

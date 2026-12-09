@@ -38,6 +38,8 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
   const status = async (id: string) => (await backend.readSession(workspace, id)).statusLine;
   try {
     const catalog = await backend.modelCatalog(workspace);
+    // Signed in, not through a gateway: efforts switch mid-conversation (/effort), not at launch only.
+    assert.equal(catalog.gateway, undefined);
     const neon = catalog.models.find(row => row.value === 'gemini-4-neon');
     assert.deepEqual(neon && [neon.label, neon.efforts], ['Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh']]);
     assert.ok(catalog.defaults.settingModel && catalog.defaults.effort, JSON.stringify(catalog.defaults));
@@ -47,7 +49,10 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
     await until(async () => (await backend.readSession(workspace, id)).agy?.screen.composer?.empty || undefined, 'an idle box');
     await backend.sendMessage(workspace, id, 'hello adc');
     await until(async () => { const line = await status(id); return line?.modelFamily === 'Gemini 4 Neon' && line.effort === 'high' ? line : undefined; }, 'Gemini 4 Neon at high');
-    const pid = (await backend.readSession(workspace, id)).panePid;
+    const started = await backend.readSession(workspace, id);
+    assert.deepEqual(started.agy?.launch, { model: 'gemini-4-neon', effort: 'high', bypass: false, gateway: false });
+    assert.equal(started.statusLine?.agyGateway, undefined);
+    const pid = started.panePid;
     const idle = () => until(async () => { const read = await backend.readSession(workspace, id); return read.agy?.screen.composer?.empty && !read.agy.screen.busy || undefined; }, 'an idle box');
     await idle();
     // The effort, then the model (a base id: agy keeps the family's default effort), while it runs.

@@ -19,8 +19,10 @@ test('every message has Chinese and English with the same placeholders', () => {
   for (const { key, zh, en } of entries) {
     assert.ok(zh.trim() && en.trim(), `${key} has both languages`);
     const [inZh, inEn] = [placeholders(zh), placeholders(en)];
-    const missing = [...inZh.filter(name => !inEn.includes(name) && !pluralOnly(zh).includes(name)),
-      ...inEn.filter(name => !inZh.includes(name) && !pluralOnly(en).includes(name))];
+    // The agent's names ({cli}, {assistant}) have defaults: one language may name it where the other does not.
+    const agentName = (name: string) => name === 'cli' || name === 'assistant';
+    const missing = [...inZh.filter(name => !inEn.includes(name) && !pluralOnly(zh).includes(name) && !agentName(name)),
+      ...inEn.filter(name => !inZh.includes(name) && !pluralOnly(en).includes(name) && !agentName(name))];
     assert.deepEqual(missing, [], `${key} uses the same placeholders in both languages (zh: ${inZh}, en: ${inEn})`);
   }
 });

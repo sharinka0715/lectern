@@ -2,6 +2,7 @@ import { Target } from 'lucide-react';
 import type { GoalObservation } from '../shared/types';
 import { dateTimeText, formatNumber, t, type MessageKey } from '../shared/i18n';
 import { tip } from './Tooltip';
+import { useAgentWords } from './agents';
 import './turn-progress.css';
 import './goal-status.css';
 
@@ -31,25 +32,25 @@ function phaseText(goal: GoalObservation): string | undefined {
 
 /** The goal's facts under its pill: what it is, how its checks went, and Claude Code's own notices. */
 function GoalFacts({ goal }: { goal: GoalObservation }) {
-  const { result, deferred } = goal;
+  const { result, deferred } = goal, words = useAgentWords();
   const active = goal.status === 'active';
   return <>
     <p className="goal-status-condition"><span>{t('telemetry.goalCondition')}</span>{goal.condition
       ? <q>{goal.condition}</q> : <em>{t(goal.source === 'screen' ? 'telemetry.goalScreenOnly' : 'telemetry.goalConditionUnknown')}</em>}</p>
     {goal.setAt && <p>{t('telemetry.goalSetAt', { time: dateTimeText(goal.setAt) })}</p>}
-    {active && !goal.setAt && goal.source === 'transcript' && <p>{t('telemetry.goalRestated')}</p>}
+    {active && !goal.setAt && goal.source === 'transcript' && <p>{t('telemetry.goalRestated', words)}</p>}
     {active && goal.source === 'probe' && <p>{t('telemetry.goalChecksUnknown')}</p>}
     {goal.source === 'transcript' && goal.checks > 0 && <p>{t('telemetry.goalChecks', { count: goal.checks })}</p>}
     {goal.lastReason && goal.status !== 'met' && <p>{t('telemetry.goalLastReason', { reason: goal.lastReason })}</p>}
-    {active && goal.phase === 'checking' && <p>{t('telemetry.goalCheckingNote')}</p>}
+    {active && goal.phase === 'checking' && <p>{t('telemetry.goalCheckingNote', words)}</p>}
     {active && goal.phase === 'deferred' && <p>{t('telemetry.goalDeferredNote')}{deferred?.minutes !== undefined && t('telemetry.goalDeferredFor', { minutes: deferred.minutes })}</p>}
     {active && goal.phase === 'deferred' && !!deferred?.tasks.length && <ul className="goal-status-tasks">{deferred.tasks.map((task, i) => <li key={i}><code>{task}</code></li>)}</ul>}
-    {active && goal.phase === 'retrying' && <p>{t('telemetry.goalRetryingNote')}</p>}
+    {active && goal.phase === 'retrying' && <p>{t('telemetry.goalRetryingNote', words)}</p>}
     {active && goal.phase === 'paused' && <p>{t('telemetry.goalPausedNote')}</p>}
-    {goal.notice && <p className="goal-status-native" lang="en">{t('telemetry.goalNativeNotice', { notice: goal.notice })}</p>}
-    {goal.status === 'cleared' && goal.notice && <p>{t('telemetry.goalClearedByError')}</p>}
+    {goal.notice && <p className="goal-status-native" lang="en">{t('telemetry.goalNativeNotice', { ...words, notice: goal.notice })}</p>}
+    {goal.status === 'cleared' && goal.notice && <p>{t('telemetry.goalClearedByError', words)}</p>}
     {result?.reason && <p>{t('telemetry.goalReason', { reason: result.reason })}</p>}
-    {goal.history && active && <p>{t('telemetry.goalHistoryNote')}</p>}
+    {goal.history && active && <p>{t('telemetry.goalHistoryNote', words)}</p>}
   </>;
 }
 
@@ -65,7 +66,7 @@ export function GoalStatus({ goal, open, onOpenChange, canClear, onClear, clearN
   /** A CLI without a command that clears the goal (agy): how to end it, in place of the button. */
   clearNote?: string;
 }) {
-  const active = goal.status === 'active';
+  const active = goal.status === 'active', words = useAgentWords();
   const phase = active ? phaseText(goal) : undefined;
   const time = active ? goal.screen?.elapsed && goalElapsedText(goal.screen.elapsed)
     : goal.result?.durationMs !== undefined ? goalDurationText(goal.result.durationMs) : undefined;
@@ -74,7 +75,7 @@ export function GoalStatus({ goal, open, onOpenChange, canClear, onClear, clearN
   return <details className="turn-progress turn-progress-receipt goal-status" open={open} onToggle={event => onOpenChange(event.currentTarget.open)}
     data-goal-status={goal.status} data-goal-phase={active ? goal.phase ?? 'set' : undefined} data-goal-condition={goal.condition}
     data-goal-source={goal.source} data-goal-history={goal.history || undefined}>
-    <summary {...tip(t(statusLabel[goal.status]), t('telemetry.goalHelp'))}>
+    <summary {...tip(t(statusLabel[goal.status]), t('telemetry.goalHelp', words))}>
       <Target size={13} aria-hidden="true" className="goal-status-icon" />
       <span className="goal-status-label">{t(statusLabel[goal.status])}</span>
       {phase && <span className="goal-status-phase">{phase}</span>}

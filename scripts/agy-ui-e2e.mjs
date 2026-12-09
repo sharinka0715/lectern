@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
+import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
 
@@ -56,6 +57,8 @@ try {
   const send = async text => { await ready(); await input.fill(text); await page.locator('form.composer .send-button').click(); };
   const tmux = (...args) => { try { return privateServer.tmux(...args); } catch { return ''; } };
   const pane = () => tmux('list-panes', '-a', '-F', '#{pane_id} #{session_name}').split('\n').find(line => / lectern-agy-/.test(line))?.split(' ')[0];
+  /** An Antigravity conversation never reads "Claude" (fixtures/agent-wording.mjs). */
+  const noClaude = async where => assert.deepEqual(await claudeMentions(page), [], `no "Claude" in the Antigravity conversation (${where})`);
   const dump = async error => {
     console.error('FAILED', error?.message ?? error);
     const id = pane();
@@ -87,6 +90,7 @@ try {
     assert.match(await card.innerText(), /echo from-tool > tool\.txt/);
     const labels = await card.locator('[data-permission-option] strong').allInnerTexts();
     assert.equal(labels[0], 'Yes, run command');
+    await noClaude('a permission card');
     await card.locator('[data-permission-option="1"]').click();
     await waitReply('Command done.');
     await page.locator('details.tool-block[data-tool-name="Bash"]').first().waitFor();
@@ -123,12 +127,14 @@ try {
     const panel = page.locator('section.btw-panel[data-btw-status="done"]');
     await panel.waitFor({ timeout: 40000 });
     assert.match(await panel.innerText(), /REPLY to: what is two plus two/);
+    await noClaude('a side question answered');
     await ready();
     step('a question card');
     await send('ASK which');
     const question = page.locator('section.permission-card:not([data-leaving])');
     await question.waitFor({ timeout: 30000 });
     assert.match(await question.innerText(), /Which color do you prefer\?/);
+    await noClaude('a question card');
     await question.locator('[data-permission-option="2"]').click();
     await waitReply('Got the answer.');
 
@@ -156,6 +162,7 @@ try {
     await column.locator('article.message-user', { hasText: 'CHILDJOB say hi' }).waitFor({ timeout: 30000 })
       .catch(async error => { console.error('COLUMN', (await column.innerText().catch(() => '(none)')).slice(0, 800)); throw error; });
     await column.locator('article.message-assistant', { hasText: 'Hi from the subagent.' }).waitFor();
+    await noClaude('a subagent in the task column');
     await column.getByRole('button', { name: '关闭后台任务栏' }).click();
     await column.waitFor({ state: 'detached' });
     // Fold the activity card back so it covers nothing later.
@@ -168,6 +175,7 @@ try {
     await goal.waitFor({ timeout: 30000 });
     await goal.locator('summary').click();
     await goal.locator('[data-goal-clear-note]').waitFor();
+    await noClaude('a goal running');
     assert.equal(await goal.locator('[data-goal-clear]').count(), 0, 'no clear button: agy has no /goal clear');
     await page.locator('details.goal-status[data-goal-status="met"]').waitFor({ timeout: 40000 });
     assert.doesNotMatch(await lastReply(), /GOAL_COMPLETE/);
@@ -187,6 +195,7 @@ try {
     await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
     const resume = page.getByRole('button', { name: '续接会话', exact: true });
     await resume.waitFor({ timeout: 30000 });
+    await noClaude('closed, the resume bar shown');
     await resume.click();
     // The first resume asks for a settings file, in agy's words.
     const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
@@ -243,6 +252,7 @@ try {
     const trust = page.locator('section.permission-card:not([data-leaving])');
     await trust.waitFor({ timeout: 30000 });
     assert.match(await trust.innerText(), /Do you trust the contents of this project\?/);
+    await noClaude('folder trust as a card');
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });

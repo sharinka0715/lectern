@@ -25,7 +25,7 @@ export const conversationSettings = {
   stage: ['无法在目标机器上创建私有配置文件。', 'Could not create a private settings file on the target machine.'],
   launchFile: ['无法使用自定义配置文件 {file}。{reason} 可在侧栏右键这段对话修改配置路径。', 'Could not use the custom settings file {file}. {reason} Right-click the conversation in the sidebar to change its settings path.'],
   launchReady: ['未能确认 Claude Code 已读取私有配置文件。', 'Could not confirm that Claude Code read the private settings file.'],
-  cliFailed: ['Claude Code 无法校验配置文件并读取模型列表。', 'Claude Code could not validate the settings file and read the model list.'],
+  cliFailed: ['{cli} 无法校验配置文件并读取模型列表。', '{cli} could not validate the settings file and read the model list.'],
   overrideTitle: ['Lectern 会覆盖你的部分设置', 'Lectern will override some of your settings'],
   overrideIntro: ['以下设置在 Lectern 启动的对话里不起作用。', 'The following values will have no effect in conversations started by Lectern.'],
   userValue: ['你的值', 'Your value'],

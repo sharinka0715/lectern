@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
 import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
-import { t } from "../shared/i18n";
+import { agentWords, t } from "../shared/i18n";
 import "./host-tools.css";
 
 /** One command with a copy button (the system clipboard through the main process). */
@@ -32,7 +32,7 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
       <strong>{t('hostTools.title', { ...machineParams(machine), tools: toolList(missing) })}</strong>
       <span className="host-tools-system">{t('hostTools.system', { system: systemLabel(tools) })}</span>
     </div>
-    <p>{t('hostTools.explain')}</p>
+    <p>{t('hostTools.explain', agentWords(agents?.length && agents.every(agent => agent === "agy") ? "agy" : undefined))}</p>
     {missing.map(tool => <ToolSteps key={tool} tool={tool} tools={tools}/>)}
     <div className="host-tools-actions">
       <button type="button" onClick={onRecheck} disabled={checking}>
@@ -50,14 +50,14 @@ function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
       <span>{t(hint.label, hint.params)}</span>
       <CommandLine command={hint.command}/>
     </div>) : <span>{t('hostTools.noHint')}</span>}
-    {(tool === "claude" || tool === "agy") && <p className="host-tools-note">{t('hostTools.signInAfter')}</p>}
+    {(tool === "claude" || tool === "agy") && <p className="host-tools-note">{t(tool === "agy" ? 'agy.signInAfter' : 'hostTools.signInAfter')}</p>}
   </div>;
 }
 
 /** A check that could not run (not a missing tool): said quietly, with Recheck. */
-export function HostCheckFailed({ machine, message, onRecheck }: { machine?: string; message: string; onRecheck(): void }) {
+export function HostCheckFailed({ machine, message, onRecheck, agent }: { machine?: string; message: string; onRecheck(): void; agent?: string }) {
   return <div className="notice-banner host-check-failed" role="status">
-    <span>{t('hostTools.checkFailed', { ...machineParams(machine), message })}</span>
+    <span>{t('hostTools.checkFailed', { ...agentWords(agent), ...machineParams(machine), message })}</span>
     <button type="button" onClick={onRecheck}>{t('hostTools.recheck')}</button>
   </div>;
 }

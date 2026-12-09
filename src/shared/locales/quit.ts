@@ -3,8 +3,8 @@ import type { Namespace } from './types';
 /** Quitting while conversations still run in tmux (src/renderer/QuitDialog.tsx, src/main/quit-guard.ts). */
 export const quit = {
   title: ['{count} 个对话仍在运行', '{count, plural, one {# conversation is} other {# conversations are}} still running'],
-  message: ['这些对话由各自机器上的 tmux 托管。只退出 Lectern 时，它们继续运行，下次打开 Lectern 可以接着看；关闭对话会退出其中的 Claude Code，已落盘的历史会保留，之后可以续接。',
-    'They run in tmux on their machines. If you only quit Lectern, they keep running and you can pick them up next time. Closing them quits Claude Code in each; the saved history stays and can be resumed later.'],
+  message: ['这些对话由各自机器上的 tmux 托管。只退出 Lectern 时，它们继续运行，下次打开 Lectern 可以接着看；关闭对话会退出其中的 {cli}，已落盘的历史会保留，之后可以续接。',
+    'They run in tmux on their machines. If you only quit Lectern, they keep running and you can pick them up next time. Closing them quits {cli} in each; the saved history stays and can be resumed later.'],
   listLabel: ['运行中的对话', 'Running conversations'],
   machineCount: ['{count} 个对话', '{count, plural, one {# conversation} other {# conversations}}'],
   leave: ['只退出 Lectern', 'Quit Lectern Only'],
@@ -14,8 +14,9 @@ export const quit = {
   closeIdleHint: ['回复完成、没有后台任务的', 'Done, nothing running'],
   noIdle: ['没有闲置的对话：每个对话都在回复、等你确认或有后台任务', 'No idle conversations: each is replying, waiting for you or working in the background'],
   idleTitle: ['关闭这 {count} 个闲置对话并退出？', '{count, plural, one {Close this idle conversation} other {Close these # idle conversations}} and quit?'],
-  idleMessage: ['下面标为「将关闭」的对话回复已完成、没有后台任务，关闭会退出其中的 Claude Code，历史保留、之后可以续接；其余 {kept} 个继续在各自机器上运行。关闭前会逐个再确认一次仍然闲置，已经开始工作的不会关闭。',
-    'The conversations marked "Will close" have finished replying and run nothing in the background: closing them quits Claude Code in each, and their history stays, to resume later. The other {kept} keep running on their machines. Each is checked to be still idle just before it closes; one that started working meanwhile is left running.'],
+  bothClis: ['Claude Code 或 Antigravity CLI', 'Claude Code or Antigravity CLI'],
+  idleMessage: ['下面标为「将关闭」的对话回复已完成、没有后台任务，关闭会退出其中的 {cli}，历史保留、之后可以续接；其余 {kept} 个继续在各自机器上运行。关闭前会逐个再确认一次仍然闲置，已经开始工作的不会关闭。',
+    'The conversations marked "Will close" have finished replying and run nothing in the background: closing them quits {cli} in each, and their history stays, to resume later. The other {kept} keep running on their machines. Each is checked to be still idle just before it closes; one that started working meanwhile is left running.'],
   willClose: ['将关闭', 'Will close'],
   keepRunning: ['继续运行', 'Keeps running'],
   closeIdleConfirm: ['关闭这 {count} 个并退出', '{count, plural, one {Close It} other {Close These #}} and Quit'],

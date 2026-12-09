@@ -1,5 +1,6 @@
 import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { NativeStatusLineObservation } from '../shared/types';
+import type { EffortLevel } from '../shared/model-catalog';
 import { agyModelName } from './models';
 import { quoteShell as q } from '../backend/transport';
 
@@ -148,6 +149,15 @@ export function agyStatusObservation(status: AgyStatus): NativeStatusLineObserva
     ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),
     ...(status.usedPercentage !== undefined && { usedPercentage: status.usedPercentage }),
     ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }) };
+}
+
+/** Through an enterprise model gateway agy names the model by its default variant ("Gemini 4 Carbon (Medium)") at
+ * whatever level it runs, and reports no effort: the model without that suffix, plus how Lectern started it. */
+export function agyGatewayObservation(line: NativeStatusLineObservation, launch: { model?: string; effort?: EffortLevel }): NativeStatusLineObservation {
+  const { effort: _reported, ...rest } = line;
+  const name = line.modelFamily ?? line.modelName;
+  return { ...rest, ...(name && { modelName: name }), ...(name && line.modelId === line.modelName && { modelId: name }),
+    agyGateway: { ...(launch.model && { model: launch.model }), ...(launch.effort && { effort: launch.effort }) } };
 }
 
 /** agy's permission mode (cycle_mode, shift+tab) as Lectern's mode badge shows Claude Code's. */

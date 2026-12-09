@@ -6,7 +6,8 @@ import { ActivityCard, Tally } from "./ActivityPanel";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { shouldAutoFoldActivity } from "./activity-fold";
 import "./activity-float.css";
-import { t, type MessageKey } from '../shared/i18n';
+import { agentWords, cliName, t, type MessageKey } from '../shared/i18n';
+import { useAgent } from './agents';
 
 type GitState = { loading: boolean; result?: GitChangesResult; error?: string };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
@@ -99,6 +100,7 @@ interface Props {
  * and attachments. Each part opens in place; the card folds into a small pill.
  */
 export function ActivityFloat(props: Props) {
+  const agent = useAgent(), words = agentWords(agent);
   const { items, attachments, terminalOpen, manuallyExpanded } = props;
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
@@ -173,7 +175,7 @@ export function ActivityFloat(props: Props) {
 
   if (!open) return <div ref={root} className="activity-float-anchor">
     {(hasContent || temporarilyFolded) && <button type="button" className="activity-float-pill" aria-label={t('activity.expand')}
-      title={props.cliVersion ? t('activity.expandWithVersion', { version: props.cliVersion }) : t('activity.expand')} onClick={() => props.onChoice(true)}>
+      title={props.cliVersion ? t('activity.expandWithVersion', { ...words, version: props.cliVersion }) : t('activity.expand')} onClick={() => props.onChoice(true)}>
       <Activity size={14} aria-hidden="true" />{t('activity.pill')}
       {running > 0 && <b>{running}</b>}
       {!!repo?.total && <small>{t('activity.changeCount', { count: repo.total })}</small>}
@@ -191,7 +193,7 @@ export function ActivityFloat(props: Props) {
         <button type="button" className="icon-button" aria-label={t('activity.collapse')} title={t('activity.collapseShort')} onClick={() => props.onChoice(false)}><Minus size={14} /></button>
         {(repo?.branch || props.cliVersion) && <div className="activity-float-meta">
           {repo?.branch && <span className="activity-float-branch" title={t('activity.branch', { branch: repo.branch })}><GitBranch size={11} aria-hidden="true" />{repo.branch}</span>}
-          {props.cliVersion && <span className="activity-float-version" title={t('activity.versionTitle')}>Claude Code {props.cliVersion}</span>}
+          {props.cliVersion && <span className="activity-float-version" title={t('activity.versionTitle', words)}>{cliName(agent)} {props.cliVersion}</span>}
         </div>}
       </header>
       {git.result?.kind === "guarded" && !repo && <Section icon={<FileDiff size={14} />} title={t('activity.changes')} open={false} summary={t('activity.guarded')}

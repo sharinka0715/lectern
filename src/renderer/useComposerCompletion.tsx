@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
-import { joinList, t } from '../shared/i18n';
+import { joinList, t, type MessageKey } from '../shared/i18n';
+import { useAgentWords } from './agents';
 import { File, Folder, Slash } from 'lucide-react';
 import type { ChatView, CompletionItem } from '../shared/types';
 import { applyCompletion, completionAction, completionAt } from './completion-input';
@@ -17,6 +18,11 @@ interface Options {
   onFile?(start: number, end: number, path: string): boolean;
 }
 const sources = { builtin: 'composer.sourceBuiltin', user: 'composer.sourceUser', project: 'composer.sourceProject', plugin: 'composer.sourcePlugin', workspace: 'composer.sourceWorkspace' } as const;
+
+/** A built-in's note, naming the conversation's CLI (the list renders inside its chat pane). */
+function CommandNote({ note }: { note: MessageKey }) {
+  return <em className="composer-completion-note">{t(note, useAgentWords())}</em>;
+}
 
 export function useComposerCompletion({ workspaceId, sessionId, view, enabled, agent, value, onValue, inputRef, onFile }: Options) {
   const commands = agent === 'agy' ? agyMatchingCommands : matchingCommands, notes = agent === 'agy' ? agyCommandNotes : builtinCommandNotes;
@@ -114,7 +120,7 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, a
         return <div role="option" id={`${id}-option-${i}`} aria-selected={index === i} key={item.kind + item.value}
           onMouseDown={e => e.preventDefault()} onClick={() => accept(item)}>
           <Icon size={14} aria-hidden="true"/><span title={item.value}>{item.kind === 'command' ? '/' : ''}{item.value}{item.kind === 'directory' ? '/' : ''}</span>
-          {item.source === 'builtin' && notes[item.value] && <em className="composer-completion-note">{t(notes[item.value]!)}</em>}
+          {item.source === 'builtin' && notes[item.value] && <CommandNote note={notes[item.value]!} />}
           <small>{t(item.kind === 'directory' ? 'composer.directory' : item.kind === 'file' ? 'composer.file' : sources[item.source])}</small>
         </div>;
       })}

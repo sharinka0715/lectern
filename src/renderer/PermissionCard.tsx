@@ -6,6 +6,7 @@ import { ToolInput } from './ToolInput';
 import type { OpenPath } from './artifact-paths';
 import './question-card.css';
 import { t } from '../shared/i18n';
+import { useAgentWords } from './agents';
 
 interface Props {
   permission: PermissionSnapshot;
@@ -36,6 +37,7 @@ function keyedCopy(kind: PermissionSnapshot['kind'], option: NativePermissionOpt
 
 /** A projection of Claude Code's tool permission dialog; every click is checked against the live screen. */
 export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onViewTerminal, onOpenPath }: Props) {
+  const words = useAgentWords();
   const [result, setResult] = useState<{ token: string; error?: string }>();
   /** agy's "Write-in..." choice: the answer being typed, or undefined while closed. */
   const [writing, setWriting] = useState<{ number: number; text: string }>();
@@ -48,8 +50,8 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
   const keyed = !!p.kind, billing = p.kind === 'auto-mode-billing', generic = p.kind === 'native-dialog';
   // Esc is a choice of its own where the dialog's key hints name it ("Esc to cancel").
   const escapeRow = billing || (generic && p.escape !== undefined);
-  const heading = generic ? t('cards.nativeDialog') : billing ? t('cards.autoModeBilling') : keyed ? t('cards.autoModeUnavailable') : t('cards.permission');
-  const intro = generic ? t('cards.nativeDialogIntro') : billing ? t('cards.autoModeBillingIntro') : t('cards.autoModeUnavailableIntro');
+  const heading = generic ? t('cards.nativeDialog', words) : billing ? t('cards.autoModeBilling') : keyed ? t('cards.autoModeUnavailable') : t('cards.permission');
+  const intro = generic ? t('cards.nativeDialogIntro', words) : billing ? t('cards.autoModeBillingIntro') : t('cards.autoModeUnavailableIntro');
   // The card takes the keyboard only when nothing has it (the element that had it was removed or
   // disabled) or another card of this chat had it: never from an input box someone is typing in (an
   // Enter would answer the card) nor from the other split pane, the sidebar, the terminal or a dialog.
@@ -85,7 +87,7 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
     </header>
     {keyed && <p className="permission-intro">{intro}</p>}
     {keyed ? <figure className="question-preview permission-native">
-      <figcaption>{t('cards.autoModeNative')}</figcaption>
+      <figcaption>{t('cards.autoModeNative', words)}</figcaption>
       <p lang="en"><strong>{p.title}</strong></p>
       {p.subtitle.map((line, index) => <p key={index} lang="en"><LinkedText text={line} /></p>)}
       {generic && <p lang="en" className="permission-native-footer">{p.footer}</p>}
@@ -115,7 +117,7 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
               {copy ? <span className="question-option-copy"><strong lang={copy.native ? 'en' : undefined}>{copy.label}</strong><small>{copy.hint}</small>
                 {!copy.native && <small lang="en" className="permission-native-label">{row.label}</small>}</span>
                 : <span className="question-option-copy"><strong>{row.label}</strong>
-                  {rejects(row.label) && <small>{t('cards.rejectHint')}</small>}
+                  {rejects(row.label) && <small>{t('cards.rejectHint', words)}</small>}
                   {row.writeIn && <small>{t('cards.writeInHint')}</small>}</span>}
             </button>
           </div>

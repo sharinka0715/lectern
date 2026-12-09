@@ -19,7 +19,8 @@ import { Check, ChevronRight, Copy, CornerDownLeft, Mail, Paperclip, SquareTermi
 import type { ChatMessage, GoalEvent, MessageAttachment, PeerMessage } from "../shared/types";
 import { reportActionError } from "./diagnostics";
 import type { ReplyDetail } from "./desktop-state";
-import { formatNumber, t } from '../shared/i18n';
+import { assistantName, formatNumber, t } from '../shared/i18n';
+import { useAgent, useAgentWords } from './agents';
 import { goalDurationText } from './GoalStatus';
 import { TurnTimingLabel } from './TurnTiming';
 import { LiveShellOutput } from './LiveShellCard';
@@ -86,6 +87,7 @@ function checkinText(goal: GoalEvent) {
 /** Claude Code's native /goal in the chat (core/goal-records.ts): set, each check, the end, Claude Code's
  * own notices and check-ins, as rows like a background task's notice that open to the details. */
 function GoalNotice({ goal }: { goal: GoalEvent }) {
+  const words = useAgentWords();
   const [open, setOpen] = useState(false);
   const verb = goal.kind === 'not-met' && (goal.count ?? 1) > 1 ? t('chat.goalNotMetTimes', { count: goal.count! }) : t(goalVerbs[goal.kind]);
   const stats = goal.kind === 'met' || goal.kind === 'failed' ? [goal.durationMs !== undefined && goalDurationText(goal.durationMs),
@@ -100,7 +102,7 @@ function GoalNotice({ goal }: { goal: GoalEvent }) {
       {goal.kind === 'not-met' && reasons.length > 1 ? <ol>{reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ol>
         : reasons.length > 0 && <p>{t('chat.goalReason', { reason: reasons[0] })}</p>}
       {stats && goal.kind === 'failed' && <p>{stats}</p>}
-      {goal.notice && <p lang="en">{t('chat.goalNative', { notice: goal.notice })}</p>}
+      {goal.notice && <p lang="en">{t('chat.goalNative', { ...words, notice: goal.notice })}</p>}
       {!!goal.tasks?.length && <><p>{t('chat.goalTasks')}</p><ul>{goal.tasks.map((task, i) => <li key={i}><code>{task}</code></li>)}</ul></>}
     </div>}
   </details>;
@@ -121,10 +123,11 @@ function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }
 
 /** Reasoning folded as in Claude Code ("Thought for Ns"); the text opens on demand. */
 function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
+  const words = useAgentWords();
   const [open, setOpen] = useState(false);
   return <details className="tool-block activity-row thought-row" data-tool-id={row.tool.id} data-thought
     onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary title={t('chat.thinkingTitle')}><span className="activity-verb">{t('chat.verbThink')}</span>
+    <summary title={t('chat.thinkingTitle', words)}><span className="activity-verb">{t('chat.verbThink')}</span>
       {row.subject && <span className="activity-subject">{row.subject}</span>}<ChevronRight size={13} aria-hidden="true" /></summary>
     {open && <div className="tool-detail thought-text"><div className="markdown"><ReplyCwd cwd={row.tool.cwd}><ArtifactMarkdown onOpen={onOpenPath} text={row.tool.result ?? ''} /></ReplyCwd></div></div>}
   </details>;
@@ -152,6 +155,7 @@ function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: Ope
 type ReplyProps = { message: ChatMessage; onOpenPath: OpenPath; onOpenAttachment: (attachment: MessageAttachment) => void };
 
 function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean }) {
+  const words = useAgentWords();
   // A user message shows the files its @-mentions name as chips in their place, like the input box,
   // with its images (and attached files it does not name) in a row above the text. A mention
   // counts when the transcript recorded the file, Lectern attached or knows it, or the reference
@@ -177,7 +181,7 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   // Their mentions pasted into the input box are chips there too.
   useEffect(() => { if (workspaceId) for (const chip of layout?.chips ?? []) if (!isAttachedPath(chip.path)) confirmFile(workspaceId, chip.path); }, [layout, workspaceId]);
   // A stand-in: the reply's first block that replaces it fades in (content-fade.ts).
-  if (!parts.length && message.status === 'streaming') return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude')}</div>;
+  if (!parts.length && message.status === 'streaming') return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude', words)}</div>;
   let offset = 0;
   const content = parts.map(part => {
     if (part.kind === 'image') return <AttachmentImage key={part.key} attachment={part.attachment} onOpen={onOpenAttachment} />;
@@ -208,6 +212,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
   onRewind?: (uuid: string) => void;
   onQuote?: (text: string) => void;
 }) {
+  const agent = useAgent();
   const [copied, setCopied] = useState(false);
   const scope = useArtifactScope();
   const isUser = message.role === "user";
@@ -244,7 +249,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
             <SquareTerminal size={17} strokeWidth={1.7} />
           </span>
           <strong>
-            {message.peerMessages?.length && !message.text && !message.tools.length ? t('chat.peerConversation') : message.role === 'assistant' ? 'Claude' : t('chat.sessionNotice')}
+            {message.peerMessages?.length && !message.text && !message.tools.length ? t('chat.peerConversation') : message.role === 'assistant' ? assistantName(agent) : t('chat.sessionNotice')}
           </strong>
           {message.source === "preview" && (
             <span className="preview-label">

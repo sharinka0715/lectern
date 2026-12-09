@@ -4,6 +4,7 @@ import { settingKinds, type CatalogEntry } from './model-catalogs';
 import { EFFORT_LEVELS, type EffortLevel, type ModelCatalog } from '../shared/model-catalog';
 import type { SessionSettingsDiskStore, VerifiedSelections } from './session-settings-disk-store';
 import { t } from '../shared/i18n';
+import { agyGatewayEffort } from '../agy/models';
 
 export interface SessionSettingsHandle {
   readonly targetKey: string;
@@ -112,7 +113,9 @@ export class SessionSettingsCache {
       const modelOptions = catalog.models.map((row, index) => ({ id: source.rowIds[index], label: row.label, description: row.description, current: index === modelIndex }));
       const levels = effortLevels(catalog, modelIndex);
       const effortSelection = selection('effort');
-      const effortCurrent = effortSelection ? levels.filter(level => level === effortSelection.label)
+      // Through an enterprise model gateway agy reports no effort: the level Lectern started it with on that model.
+      const gateway = live?.agyGateway, gatewayEffort = gateway && agyGatewayEffort(catalog.models, modelIndex, gateway);
+      const effortCurrent = gateway ? levels.filter(level => level === gatewayEffort) : effortSelection ? levels.filter(level => level === effortSelection.label)
         : live?.effort ? levels.filter(level => level === live.effort!.toLowerCase()) : [];
       const effortOptions = levels.map(level => ({ id: source.effortIds[level], label: level, current: effortCurrent.length === 1 && effortCurrent[0] === level }));
       const common = { source: 'catalog' as const, sessionId: handle.sessionId, paneId: handle.paneId, observedAt: catalog.observedAt, complete: true };
@@ -121,7 +124,8 @@ export class SessionSettingsCache {
       menus.effort = { ...common, kind: 'effort', token: entry.tokens.effort, command: '/effort', options: effortOptions,
         currentOptionId: effortOptions.find(option => option.current)?.id,
         ...(catalog.defaults.ultracodeAvailable !== undefined && { ultracodeAvailable: catalog.defaults.ultracodeAvailable }),
-        ...(!levels.length && { detail: t('main.noEffortLevels') }), ...entry.receipts.effort };
+        ...(!levels.length && { detail: t('main.noEffortLevels') }), ...entry.receipts.effort,
+        ...(gateway && { relaunch: true, detail: [t('agy.gatewayEffortNote'), ...(levels.length && !gatewayEffort && modelIndex !== undefined ? [t('agy.gatewayEffortUnknown')] : [])].join(' ') }) };
     }
     const error = !catalog ? source?.error : undefined;
     return {

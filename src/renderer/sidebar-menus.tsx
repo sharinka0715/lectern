@@ -6,7 +6,7 @@ import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, 
 import { agentField, profileAgent } from "./agents";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import { connectSshMachine, disconnectSshMachine, sshDisconnectHint } from './ssh-machines';
 
 /** Everything a sidebar right-click can do; App supplies the implementations. */
@@ -49,7 +49,7 @@ export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActio
     remote && (master === "disconnected"
       ? { label: t('prefs.sshConnect'), icon: icon(Plug), onSelect: () => connectSshMachine(target, machine.name) }
       : { label: t('sidebar.disconnectSsh'), icon: icon(Unplug), disabled: actions.demo || master !== "private",
-        hint: master && sshDisconnectHint(master), onSelect: () => disconnectSshMachine(target, machine.name) }),
+        hint: master && sshDisconnectHint(master), onSelect: () => disconnectSshMachine(target, machine.name, actions.agent) }),
     { label: t('sidebar.discoverLocal'), icon: icon(History), disabled: actions.demo, onSelect: () => actions.importHistory(machine) },
     "separator",
     remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profile, actions.connections, actions.agent) },
@@ -71,7 +71,7 @@ async function renameMachine(machine: WorkspaceMachine, profile: ConnectionProfi
 async function removeMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, actions: SidebarMenuActions) {
   const folders = machine.folders.length;
   const ok = await confirmAction({ title: t('sidebar.removeMachineTitle', { name: machine.name }), danger: true, confirmLabel: t('sidebar.remove'),
-    message: t('sidebar.removeMachineSafe', { what: folders ? t('sidebar.removeMachineFolders', { count: folders }) : t('sidebar.removeMachineOnly') }) });
+    message: t('sidebar.removeMachineSafe', { ...agentWords(actions.agent), what: folders ? t('sidebar.removeMachineFolders', { count: folders }) : t('sidebar.removeMachineOnly') }) });
   if (!ok) return;
   for (const folder of machine.folders) await actions.removeWorkspace(folder.id);
   if (profile) setDesktop({ connections: actions.connections.filter(c => c !== profile) });
@@ -98,7 +98,7 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
     "separator",
     { label: t('sidebar.removeFromSidebar'), icon: icon(Trash2), danger: true, disabled: actions.demo, onSelect: async () => {
       const ok = await confirmAction({ title: t('sidebar.removeFolderTitle', { name: workspace.name }), danger: true, confirmLabel: t('sidebar.remove'),
-        message: t('sidebar.removeFolderMessage') });
+        message: t('sidebar.removeFolderMessage', agentWords(workspace.agent)) });
       if (ok) await actions.removeWorkspace(workspace.id);
     } },
   ].filter(Boolean) as MenuEntry[];

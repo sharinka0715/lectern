@@ -78,7 +78,7 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
-import { agentConnections, agentWorkspaces, workspaceAgent } from "./agents";
+import { AgentContext, agentConnections, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
 import { AgentTabs } from "./AgentTabs";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
 import { HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
@@ -121,7 +121,7 @@ import {
   reportSnapshotApplied,
   setDiagnosticContext,
 } from "./diagnostics";
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
 import { reuseMessages, sameValue } from './stable-messages';
@@ -184,6 +184,13 @@ export default function App() {
   return <ChatPane view="primary" resumes={resumes} setResume={setResume} />;
 }
 
+/** Why an Antigravity CLI gateway conversation can't restart for another effort now (SessionSettings asks before
+ * confirming): messages queued, or background commands or subagents still running. */
+function relaunchBlocked(snapshot: SessionSnapshot | undefined | null): string | undefined {
+  const work = snapshot?.backgroundWork;
+  return snapshot?.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.unknownShells)
+    ? t('agy.relaunchBusy') : undefined;
+}
 function ChatPane({ view, resumes, setResume }: {
   view: ChatView;
   resumes: ReadonlyMap<string, ResumeState>;
@@ -482,6 +489,7 @@ function ChatPane({ view, resumes, setResume }: {
         snapshot,
         selected: true,
         scanError: workspaceStates[workspaceId]?.error,
+        agent: workspace?.agent,
       })
     : undefined;
   const [stopIntent, setStopIntent] = useState<StopIntent>();
@@ -1110,7 +1118,7 @@ function ChatPane({ view, resumes, setResume }: {
     const selectionRequest = sessionRequest.current, panePid = snapshot.panePid;
     // Closing ends this pane's Claude Code: always confirm, naming the work it stops.
     const replying = activeStatus === "working" || !!snapshot.turnControls?.running;
-    if (!await confirmAction(closeConfirmation(replying, snapshot.backgroundWork, !!navigationState?.background))) return;
+    if (!await confirmAction(closeConfirmation(replying, snapshot.backgroundWork, !!navigationState?.background, workspace.agent))) return;
     // Another chat or pane by now: this confirmation was not about it.
     if (sessionRequest.current !== selectionRequest || selected.current.sessionId !== sessionId) return;
     setBusy(true);
@@ -1418,7 +1426,7 @@ function ChatPane({ view, resumes, setResume }: {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid) return;
     if (!question) {
       setDraft(current => current === text ? '' : current);
-      if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage'));
+      if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage', words));
       return;
     }
     setDraft(current => current === text ? '' : current);
@@ -1604,6 +1612,9 @@ function ChatPane({ view, resumes, setResume }: {
   const visibleSelection = prefs.panes[prefs.active];
   // The sidebar's tab: Claude Code's machines and folders, or Antigravity's (agents.ts).
   const tab = prefs.sidebarAgent;
+  // The CLI this pane's messages name: its folder's, or (no folder yet) the sidebar tab's.
+  const paneAgent = workspace ? workspaceAgent(workspace) : tab;
+  const words = agentWords(paneAgent);
   const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
   // The sidebar follows the conversation in front: a split may show a Claude Code conversation beside an Antigravity
   // one, and the active pane's decides the tab (the user can still switch it by hand).
@@ -1653,7 +1664,8 @@ function ChatPane({ view, resumes, setResume }: {
     window.addEventListener("lectern-return-to-chat", returnToChat);
     return () => window.removeEventListener("lectern-return-to-chat", returnToChat);
   }, [view]);
-  const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !paneId && !!session?.path;
+  // Not while a switch runs: an Antigravity CLI gateway effort restarts the conversation (no pane for a moment).
+  const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !snapshot.settingBusy && !paneId && !!session?.path;
   // A saved chat's resume bar that comes with opening it (its first read and the folder list in, which a slow
   // machine takes a while for) is not news: the input area keeps it still (ConversationTranscript dockQuiet).
   const openedAt = useRef({ key: "", at: 0 }), openKey = `${workspaceId}:${sessionId ?? ""}`;
@@ -1708,7 +1720,7 @@ function ChatPane({ view, resumes, setResume }: {
             title={
               info.demo
                 ? t('app.discoverDemo')
-                : t('app.discoverTitle')
+                : t('app.discoverTitle', agentWords(tab))
             }
           >
             <History size={15} />
@@ -1829,7 +1841,7 @@ function ChatPane({ view, resumes, setResume }: {
                     className="toolbar-button"
                     disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
                     onClick={() => void closeConversation()}
-                    title={t('app.closeChatTitle')}
+                    title={t('app.closeChatTitle', words)}
                     aria-label={t('app.closeChatLabel')}
                   >
                     <Unplug size={16} />
@@ -1928,8 +1940,8 @@ function ChatPane({ view, resumes, setResume }: {
         {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[workspace.agent ?? "claude"]} onRecheck={() => recheckHost(workspace)}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
-          <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)}/>}
-        {workspace && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
+          <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
+        {workspace && workspace.agent !== "agy" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
         {discovery?.diagnostic && (
           <div className="notice-banner">{discovery.diagnostic}</div>
         )}
@@ -1937,7 +1949,7 @@ function ChatPane({ view, resumes, setResume }: {
           .length &&
           !discovery.sessions.length && (
             <div className="notice-banner">
-              {t('app.unboundTerminal')}
+              {t('app.unboundTerminal', words)}
             </div>
           )}
         {snapshot?.notice && (
@@ -1947,7 +1959,7 @@ function ChatPane({ view, resumes, setResume }: {
           <div className="waiting-banner">
             <Terminal size={16} />
             <span>
-              {t('app.waitingTakeOver', { detail: snapshot?.navigationStatus === "waiting" && snapshot.navigationStatusDetail || t('app.waitingInput') })}
+              {t('app.waitingTakeOver', { detail: snapshot?.navigationStatus === "waiting" && snapshot.navigationStatusDetail || t('app.waitingInput', words) })}
             </span>
             <button onClick={() => setTerminalOpen(true)}>{t('app.viewTerminal')}</button>
           </div>
@@ -1972,9 +1984,9 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="welcome">
               <LecternMark className="welcome-symbol" />
               <h1>{workspace ? t('app.startNewChat') : primary ? t('app.addProjectFolder') : t('app.chooseSplitChat')}</h1>
-              <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint'))
+              <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
                 : primary ? (sshOnly(info.platform) ? t('app.welcomeWindows')
-                  : t('app.welcomeIntro')) : t('app.splitHint')}</p>
+                  : t('app.welcomeIntro', words)) : t('app.splitHint')}</p>
               {workspace ? (
                 <div className="welcome-workspace">
                   <span>
@@ -2012,7 +2024,7 @@ function ChatPane({ view, resumes, setResume }: {
                 <div className="welcome-connect-actions">
                   {!sshOnly(info.platform) && <>
                   <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
-                    title={t('app.scanTitle')}>
+                    title={t('app.scanTitle', words)}>
                     <History size={17} />
                     {t('app.scanLocal')}
                   </button>
@@ -2125,7 +2137,7 @@ function ChatPane({ view, resumes, setResume }: {
               </button>
               {/* Full access: claude --dangerously-skip-permissions (backend/bypass-launch.ts). */}
               <button className="resume-bypass" onClick={() => void resume(true)} disabled={busy || hostBlocked} aria-busy={resumingBypass || undefined}
-                {...tip(t('app.resumeBypass'), t('app.resumeBypassTip'))}>
+                {...tip(t('app.resumeBypass'), t(paneAgent === "agy" ? 'agy.resumeBypassTip' : 'app.resumeBypassTip'))}>
                 {resumingBypass ? <Loader2 size={14} className="rotating" /> : <ShieldOff size={14} />}
                 {t('app.resumeBypass')}
               </button>
@@ -2207,7 +2219,7 @@ function ChatPane({ view, resumes, setResume }: {
             <button type="button" className="composer-attach" aria-label={t('app.addFile')} disabled={!canType || rewindOpen}
               {...tip(t('app.addFile'), workspace?.kind === "ssh"
                 ? t('app.addFileSshTip')
-                : t('app.addFileLocalTip'))}
+                : t('app.addFileLocalTip', words))}
               onClick={attachments.choose}><Plus size={18} /></button>
             {attachments.fileInput}
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
@@ -2219,6 +2231,7 @@ function ChatPane({ view, resumes, setResume }: {
                 pendingSettingCommand={snapshot?.pendingSettingCommand} settings={snapshot?.settings}
                 statusLineManaged={statusLineManaged} statusLine={statusLine}
                 settingBusy={!!question || questionBusy || sending || busy || snapshot?.settingBusy || snapshot?.trustBusy || terminalLocked}
+                relaunchBlocked={relaunchBlocked(snapshot)}
                 onBusyChange={value => setSettingOperationBusy(settingScope, value)}/>}
             </div>
             <div className="composer-controls">
@@ -2226,10 +2239,10 @@ function ChatPane({ view, resumes, setResume }: {
                 {turnDraft && <>
                   <button type="button" className="composer-turn-action" aria-label={t('app.queue')}
                     {...(compacting ? tip(t('app.queue'), t('app.queueCompactingTip'))
-                      : tip(t('app.queue'), t('app.queueTip')))}
+                      : tip(t('app.queue'), t('app.queueTip', words)))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("queue")}><ListEnd size={17} /></button>
                   {!compacting && <button type="button" className="composer-turn-action" aria-label={t('app.steer')}
-                    {...tip(t('app.steer'), t('app.steerTip'))}
+                    {...tip(t('app.steer'), t('app.steerTip', words))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("steer")}><Navigation size={15} /></button>}
                 </>}
                 {/* A prompt a stop put back is sent from here, even while Claude Code stays busy with background work. */}
@@ -2241,7 +2254,7 @@ function ChatPane({ view, resumes, setResume }: {
                     data-stopping={stopIntent ? '' : undefined}
                     data-pending-send={sendingPrompt ? '' : undefined}
                     disabled={!!stopIntent || !(controls?.canStop || sendingPrompt) || !paneId || !snapshot?.panePid || terminalLocked || (sending && !sendingPrompt) || busy || settingUIBusy}
-                    {...tip(t('app.stop'), t('app.stopTip'))}
+                    {...tip(t('app.stop'), t('app.stopTip', words))}
                     aria-label={t('app.stop')}
                   >
                     <Square size={13} fill="currentColor" />
@@ -2360,12 +2373,14 @@ function ChatPane({ view, resumes, setResume }: {
       )}
     </div>
   );
-  if (!primary) return content;
+  // Messages in this pane name its conversation's CLI (agents.ts AgentContext).
+  const provided = <AgentContext.Provider value={paneAgent}>{content}</AgentContext.Provider>;
+  if (!primary) return provided;
   return (
     <div className="desktop-window">
       <WindowTitlebar workspaces={workspaces} platform={info.platform}
 />
-      {content}
+      {provided}
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />
     </div>
@@ -2386,6 +2401,7 @@ function BindingDialog({
   onBind(id: string): Promise<void>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const words = useAgentWords();
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -2405,7 +2421,7 @@ function BindingDialog({
         </button>
       </div>
       <p className="modal-description">
-        {t('app.bindIntro')}
+        {t('app.bindIntro', words)}
       </p>
       <div className="binding-list">
         {discovery?.panes
@@ -2433,7 +2449,7 @@ function BindingDialog({
           ))}
         {!discovery?.panes.some((pane) => pane.active) && (
           <p className="empty-binding">
-            {rich('app.noPanes', { command: <code>{t('app.bindCommand')}</code> })}
+            {rich('app.noPanes', { command: <code>{t('app.bindCommand')}</code> }, words)}
           </p>
         )}
       </div>

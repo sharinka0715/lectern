@@ -1,5 +1,6 @@
 import type { CompactReceipt, SessionSnapshot } from '../shared/types';
 import { tip } from './Tooltip';
+import { useAgentWords } from './agents';
 import './turn-progress.css';
 import { dateTimeText, formatNumber, t } from '../shared/i18n';
 
@@ -37,13 +38,13 @@ function CompactSummary({ receipt }: { receipt: CompactReceipt }) {
 export function TurnProgress({ snapshot }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact'> | null }) {
   const live = snapshot?.turnProgress;
   if (!live) return snapshot?.lastCompact ? <CompactSummary key={`${snapshot.sessionId}:${snapshot.lastCompact.id}`} receipt={snapshot.lastCompact} /> : null;
-  const { activity, compactPhase, elapsed, tokens, detail } = live;
+  const { activity, compactPhase, elapsed, tokens, detail } = live, words = useAgentWords();
   const label = compactPhase === 'compacting' ? 'Compacting session' : activity;
   const title = [t('telemetry.screenActivity', { activity }), elapsed ? t('telemetry.screenElapsed', { elapsed }) : t('telemetry.noScreenElapsed'),
     t(tokens ? 'telemetry.tokensEstimated' : 'telemetry.noScreenTokens')].join('\n');
   return <div className="turn-progress turn-progress-live" data-turn-progress={compactPhase ?? 'running'}
     {...tip(t(compactPhase === 'compacting' ? 'telemetry.compacting' : 'telemetry.turnProgress'),
-      `${t(compactPhase === 'compacting' ? 'telemetry.compactingHelp' : 'telemetry.progressHelp')}\n${title}`)}>
+      `${t(compactPhase === 'compacting' ? 'telemetry.compactingHelp' : 'telemetry.progressHelp', words)}\n${title}`)}>
     <svg viewBox="0 0 16 16" width="16" height="16" focusable="false" aria-hidden="true" className="turn-progress-dots">
       <circle cx="8" cy="2.5" r="1.6" /><circle cx="4" cy="4.3" r="1.35" opacity=".7" /><circle cx="2.6" cy="8.3" r="1" opacity=".48" />
     </svg>

@@ -115,6 +115,8 @@ export interface SessionInfo {
 export interface ResumeOptions {
   /** Start Claude Code with --dangerously-skip-permissions ("full access"). */
   bypass?: boolean;
+  /** Main process only (never from the renderer): an Antigravity CLI gateway conversation's model and effort. */
+  agyChoices?: import('./model-catalog').LaunchChoices;
 }
 /** A resumed conversation, and what its start said beyond that: with full access asked for, Claude Code
  * started in another mode (the mode turned off by settings: `notice`, Claude Code's own words). */
@@ -322,6 +324,9 @@ export interface NativeStatusLineObservation {
    * Lectern's model menu lists it. */
   modelFamily?: string;
   effort?: string;
+  /** Antigravity CLI through an enterprise model gateway, which reports no effort and can't change it mid-conversation:
+   * the model and effort Lectern started this process with (the menus work out the level from them). */
+  agyGateway?: { model?: string; effort?: import('./model-catalog').EffortLevel };
   contextWindowSize?: number;
   usedPercentage?: number;
   /** Current request's input, including cache reads and writes, when supplied. */
@@ -615,6 +620,9 @@ export interface SessionSettingSnapshot {
   detail?: string;
   /** Exact override or cap acknowledgement for this native effort selection. */
   nativeFeedback?: string;
+  /** Antigravity CLI through an enterprise model gateway: choosing an effort restarts the conversation with it
+   * (agy can't change it mid-conversation; agy/backend.ts relaunch). */
+  relaunch?: boolean;
 }
 export interface AppInfo { platform: string; version: string; demo: boolean }
 /** The app language: what is shown, what the user picked and what the OS asks for. */

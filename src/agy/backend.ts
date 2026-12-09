@@ -8,7 +8,7 @@ import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcri
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
 import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, TurnScan, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
 import { agyModelCatalog, agyModelName } from './models';
@@ -31,9 +31,9 @@ import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '..
 import { AgyTopology, lineOffset, translateLines, type AgyStep, type TranslateContext } from './transcript';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
-import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
-import { AGY_SESSION_PREFIX, PANE_CONVERSATION, PANE_CWD, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
-  agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
+import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
+import { AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
+  agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
 /** agy's own settings (what a conversation's settings file adds to or replaces). */
@@ -53,7 +53,9 @@ function frame(pane: AgyPane, capture: string): TerminalFrame {
 }
 /** `display`: the pane's visible rows as plain text, for the read-only terminal view only (the Claude Code
  * screen readers get empty screens for agy sessions). */
-export interface AgyRead { screen: AgyScreen; lastTurn?: AgyTurnOnScreen; status?: AgyStatus; conversationId?: string; display?: string }
+export interface AgyRead { screen: AgyScreen; lastTurn?: AgyTurnOnScreen; status?: AgyStatus; conversationId?: string; display?: string;
+  /** How Lectern started the running agy (pane options): model, effort, full access, enterprise model gateway. */
+  launch?: AgyLaunch }
 
 /** A subagent as the subagent panel lists it (core/subagent-status.ts): idle or killed has finished; a killed one was stopped. */
 export function subagentFile(row: AgySubagent): SubagentFile {
@@ -213,13 +215,40 @@ export class AgyBackend {
     this.provisional.add(id);
     return this.launch(workspace, id, undefined, undefined, choices, false, file);
   }
-  /** `bypass`: agy's --dangerously-skip-permissions (no consent dialog; tools then run without asking). */
-  async resumeSession(workspace: Workspace, sessionId: string, bypass = false, file: string | null = null): Promise<ResumedSession> {
+  /** `bypass`: agy's --dangerously-skip-permissions (no consent dialog; tools then run without asking). `choices`: the
+   * model and effort (through an enterprise model gateway, what the conversation ran with). */
+  async resumeSession(workspace: Workspace, sessionId: string, bypass = false, file: string | null = null, choices: LaunchChoices = {}): Promise<ResumedSession> {
     const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
     if (existing?.paneId && existing.status !== 'history') return existing;
     const conversation = this.conversationOf(sessionId);
     if (!conversation) throw new Error('Cannot resume a missing transcript');
-    return this.launch(workspace, sessionId, conversation, existing?.title, {}, bypass, file);
+    return this.launch(workspace, sessionId, conversation, existing?.title, choices, bypass, file);
+  }
+  /**
+   * Through an enterprise model gateway agy can't change the effort mid-conversation: quit agy in its pane and resume
+   * the same conversation with the new `--effort` (and the model, full access and settings file it ran with). Only
+   * while it is idle: no reply, nothing queued, the box empty, no dialog and no subagent at work.
+   */
+  async relaunch(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }, choices: LaunchChoices, bypass: boolean, file: string | null): Promise<SessionInfo> {
+    return diagnostic.operation('agy.relaunch', { workspaceId: workspace.id, sessionId, effort: choices.effort }, async () => {
+      const pane = await this.livePane(workspace, sessionId, expected);
+      const conversation = this.conversationOf(sessionId, pane);
+      if (!conversation) throw new Error(t('agy.relaunchFirstMessage'));
+      const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+      if (!screen.composer?.empty || screen.busy || screen.dialog || screen.queued.length) throw new Error(t('agy.relaunchBusy'));
+      const { stdout } = await this.transport.run(workspace, agySubagentsScript(conversation), { tag: 'agy.relaunch.subagents', maxBytes: 4 * 1024 * 1024 });
+      if (parseAgySubagents(stdout.toString('utf8'))?.some(row => !subagentFile(row).finished)) throw new Error(t('agy.relaunchBusy'));
+      await this.livePane(workspace, sessionId, expected);
+      await this.transport.run(workspace, this.tmux('kill-pane', '-t', pane.id), { tag: 'agy.relaunch.close' });
+      // The old process lets go of the conversation before the new one opens it.
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const { stdout: alive } = await this.transport.run(workspace, `kill -0 ${pane.pid} 2>/dev/null && printf 1 || printf 0`, { tag: 'agy.relaunch.exit' });
+        if (alive.toString('ascii').trim() !== '1') break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      // The transcript read goes on where it was: the same conversation's file.
+      return this.launch(workspace, sessionId, conversation, undefined, choices, bypass, file);
+    });
   }
   /** `file`: the conversation's own settings file (conversation settings), merged with Lectern's status line into a
    * private file for this launch only; agy has read it once its box shows. */
@@ -237,13 +266,17 @@ export class AgyBackend {
         catch (error) { throw new Error(t('conversationSettings.launchFile', { file: custom, reason: error instanceof Error ? error.message : t('conversationSettings.unreadable') })); }
       }
       try {
+        const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
         const argv = [this.command, '--settings', staged?.path ?? settings, ...(conversation ? [`--conversation=${conversation}`] : []),
-          ...(choices.model && choices.model !== 'default' ? ['--model', choices.model] : []), ...(choices.effort ? ['--effort', choices.effort] : []),
+          ...(model ? ['--model', model] : []), ...(choices.effort ? ['--effort', choices.effort] : []),
           ...(bypass ? ['--dangerously-skip-permissions'] : [])];
-        // exec: when agy exits the pane goes with it, never back to an interactive shell.
-        const shell = `${register}; exec ${argv.map(q).join(' ')}`;
+        // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
+        // whether its environment, which agy gets, names an enterprise model gateway.
+        const gateway = `case "\${AGY_LLM_GATEWAY_URL:-}" in ('') ;; (*) tmux set-option -p -t "$TMUX_PANE" ${PANE_GATEWAY} 1 ;; esac`;
+        const shell = `${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
         const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
-        const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(conversation ? [[PANE_CONVERSATION, conversation]] : [])]
+        const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(conversation ? [[PANE_CONVERSATION, conversation]] : []),
+          ...(model ? [[PANE_MODEL, model]] : []), ...(choices.effort ? [[PANE_EFFORT, choices.effort]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
           .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);
         const { stdout } = await this.transport.run(workspace, this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', name,
           '-c', location.cwd, `sh -c ${q(shell)}`, ...options), { tag: 'agy.launch' });
@@ -283,7 +316,7 @@ export class AgyBackend {
 rm -f "\${TMPDIR:-/tmp}/lectern-agy-check.$$"`, { tag: 'agy.settings.check', privateContent: true, timeoutMs: 30_000, maxBytes: 4096 });
     const reply = stdout.toString('utf8').trim();
     if (reply === 'ok') return { validation, catalog: await this.modelCatalog(workspace, validation.settingsFile) };
-    const message = reply.replace(/^Error:\s*/, '').split('\n')[0] || t('conversationSettings.cliFailed');
+    const message = reply.replace(/^Error:\s*/, '').split('\n')[0] || t('conversationSettings.cliFailed', agentWords('agy'));
     return { validation: { ...validation, issues: [{ file: validation.settingsFile, path: '', message }] } };
   }
   /** Until agy shows its input box or a startup dialog (folder trust); the pane gone is a failed start. */
@@ -397,14 +430,16 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // now and then) and reports initializing or authenticating while the box already takes input.
     const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting' : 'idle';
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
-    const observation = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
+    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
+    const launch = live ? pane!.launch : undefined;
+    const observation = line && launch?.gateway ? agyGatewayObservation(line, launch) : line;
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
         ...(pane && { paneId: pane.id }), mapping: pane ? 'exact' : 'unbound', status: live ? nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle' : 'history' },
       screen: '', viewport: '', jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
       hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
-      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }),
+      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
     });
   }
@@ -532,7 +567,7 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     const renamed = { ...session, title, titleSource: 'custom' as const };
     if (await this.titleOf(workspace, conversation) === title) return renamed;
     if (session.paneId && session.status !== 'history') {
-      if (session.status !== 'idle') throw new Error(t('backend.renameWhenIdle'));
+      if (session.status !== 'idle') throw new Error(t('backend.renameWhenIdle', agentWords('agy')));
       const receipts = renameReceipts(await this.capture(workspace, session.paneId), title);
       await this.sendMessage(workspace, sessionId, `/rename ${title}`);
       const deadline = Date.now() + 10_000;
@@ -775,7 +810,9 @@ exit 0`, { tag: 'agy.dialog_key' });
   }
   /** `agy models` (one "id<TAB>name" row per variant, from the user's login or gateway), grouped into models with
    * their reasoning efforts, and `agy -p /model` (no agent turn, no quota): the model and effort a new session
-   * starts with. `file`: a conversation's settings file, whose `model` a launch with it starts on. */
+   * starts with. `file`: a conversation's settings file, whose `model` a launch with it starts on. An enterprise
+   * model gateway is what agy itself goes by: AGY_LLM_GATEWAY_URL set and not empty in its environment (agy 1.5.27
+   * reads no .env file or setting for it, and takes it over any sign-in). */
   async modelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
     const settings = normalizeSettingsPath(file);
     const agy = `${q(this.command)}${settings ? ` --settings ${settingsPathExpression(settings)}` : ''}`;
@@ -785,11 +822,13 @@ ${q(this.command)} --version 2>/dev/null | head -n 1
 printf '\\0'
 ${bounded(`${agy} models </dev/null 2>/dev/null`)}
 printf '\\0'
-${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}`,
+${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}
+printf '\\0'
+case "\${AGY_LLM_GATEWAY_URL:-}" in ('') printf none ;; (*) printf gateway ;; esac`,
       { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 256 * 1024 });
-    const [version, list = '', current = ''] = stdout.toString('utf8').split('\0');
-    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined);
-    if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed'));
+    const [version, list = '', current = '', route = ''] = stdout.toString('utf8').split('\0');
+    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined, route.trim() === 'gateway');
+    if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed', agentWords('agy')));
     return catalog;
   }
   /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
@@ -836,8 +875,9 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
       typed = !screen.dialog && !screen.busy && box === command;
     }
     if (!typed) {
-      // Only what was typed here is taken back.
-      if (box && command.startsWith(box)) await this.clearBox(workspace, pane.id);
+      // Only what was typed here is taken back (a narrow box wraps it), with Ctrl+U: agy 1.5.27 keeps a slash command
+      // whose completion list is open through two Esc. Seen gone from the box, or said to be still there.
+      if (box && squash(command).startsWith(squash(box)) && !await this.clearLine(workspace, pane.id)) throw new Error(t('agy.commandLeftInBox', { command }));
       throw new Error(t('agy.dialogChanged'));
     }
     await this.keys(workspace, pane.id, 'Enter');
@@ -907,6 +947,15 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
   }
   /** Empty agy's box with two Escapes about 0.1 s apart (never Ctrl+C: twice quits agy). Only for a box with
    * text in it: an empty one with history opens the rewind list instead. */
+  /** Ctrl+U empties agy's box (a slash command with its completion list open too); true once the screen shows it empty. */
+  private async clearLine(workspace: Workspace, paneId: string): Promise<boolean> {
+    await this.keys(workspace, paneId, 'C-u');
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (parseAgyScreen(await this.capture(workspace, paneId)).composer?.empty) return true;
+    }
+    return false;
+  }
   private async clearBox(workspace: Workspace, paneId: string): Promise<boolean> {
     await this.keys(workspace, paneId, 'Escape');
     await new Promise(resolve => setTimeout(resolve, 120));

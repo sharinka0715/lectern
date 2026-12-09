@@ -102,7 +102,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
@@ -805,7 +805,7 @@ exit 1`;
     }
   }
   async probeModelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
-    if (workspace.agent === 'agy') return this.agyCli.modelCatalog(workspace);
+    if (workspace.agent === 'agy') return this.agyCli.modelCatalog(workspace, file);
     return diagnostic.operation('backend.model_probe', { workspaceId: workspace.id, kind: workspace.kind, host: workspace.host }, async () => {
       const { catalog } = await this.probeSettings(workspace, file);
       if (!catalog) throw new Error(t('conversationSettings.cliFailed'));
@@ -991,9 +991,25 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   }
   /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
   async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
-    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null);
+    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null, options.agyChoices);
     assertSessionId(sessionId);
     return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
+  }
+  /** Antigravity CLI through an enterprise model gateway: restart the running conversation with another effort
+   * (agy/backend.ts relaunch), its settings file as before; `choices` and `bypass` are how it ran. */
+  async agyRelaunch(workspace: Workspace, sessionId: string, paneId: string, panePid: number, choices: LaunchChoices, bypass: boolean): Promise<SessionInfo> {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.withInput(workspace, sessionId, () => this.agyCli.relaunch(workspace, sessionId, { paneId, pid: panePid }, choices, bypass,
+      this.conversationSettings(workspace, sessionId)?.settingsFile ?? null));
+  }
+  /** What an Antigravity CLI gateway conversation runs with, remembered for its next resume. */
+  async saveAgyLaunch(workspace: Workspace, sessionId: string, choices: LaunchChoices) {
+    assertSessionId(sessionId);
+    await this.options.conversationSettings?.saveAgyLaunch?.(workspace, sessionId, choices);
+  }
+  agyLaunch(workspace: Workspace, sessionId: string): LaunchChoices | undefined {
+    assertSessionId(sessionId);
+    return this.options.conversationSettings?.agyLaunch?.(workspace, sessionId);
   }
   pendingFork(workspace: Workspace, sessionId: string) {
     const scope = sessionSettingsTarget(workspace);
@@ -1381,7 +1397,14 @@ remaining=$(list_target)
     return { entries, ...(compaction && { compaction }) };
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false): Promise<ReadResult> {
-    if (workspace.agent === 'agy') return this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
+    if (workspace.agent === 'agy') {
+      const result = await this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
+      // A new chat's gateway launch also under the conversation agy named, which lists it once this app no longer
+      // knows the chat's own id.
+      const conversation = result.agy?.conversationId;
+      if (conversation && conversation !== sessionId) await this.options.conversationSettings?.inherit?.(workspace, sessionId, conversation);
+      return result;
+    }
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {
     const key = this.key(workspace, sessionId), generation = this.readGenerations.get(key) ?? 0;
     this.readGenerations.set(key, generation);

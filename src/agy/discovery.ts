@@ -1,5 +1,6 @@
 import type { HistoryProject, HistoryScan } from '../shared/types';
 import { quoteShell as q } from '../backend/transport';
+import { isEffortLevel, isModelValue, type EffortLevel } from '../shared/model-catalog';
 
 /** agy's own directory on the target: conversations, transcripts and the summaries index. */
 export const AGY_DIR = '"$HOME/.gemini/antigravity-cli"';
@@ -11,8 +12,18 @@ const SEP = '|~lectern~|';
 export const PANE_SESSION = '@lectern_agy_session';
 export const PANE_CONVERSATION = '@lectern_agy_conversation';
 export const PANE_CWD = '@lectern_agy_cwd';
+/** How Lectern started agy in the pane: `--model`, `--effort`, `--dangerously-skip-permissions` ("1"), and "1" when the
+ * pane's own environment names an enterprise model gateway (the launch shell sets it from AGY_LLM_GATEWAY_URL, which
+ * is all agy goes by: no .env file, no settings key, the API key optional). */
+export const PANE_MODEL = '@lectern_agy_model';
+export const PANE_EFFORT = '@lectern_agy_effort';
+export const PANE_BYPASS = '@lectern_agy_bypass';
+export const PANE_GATEWAY = '@lectern_agy_gateway';
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}',
-  `#{${PANE_SESSION}}`, `#{${PANE_CONVERSATION}}`, `#{${PANE_CWD}}`, '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{cursor_flag}'].join(SEP);
+  `#{${PANE_SESSION}}`, `#{${PANE_CONVERSATION}}`, `#{${PANE_CWD}}`, '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{cursor_flag}',
+  `#{${PANE_MODEL}}`, `#{${PANE_EFFORT}}`, `#{${PANE_BYPASS}}`, `#{${PANE_GATEWAY}}`].join(SEP);
+/** The pane's launch as its options record it (panes started before these options: nothing known). */
+export interface AgyLaunch { model?: string; effort?: EffortLevel; bypass: boolean; gateway: boolean }
 
 export interface AgyPane {
   id: string; pid: number; cwd: string; sessionName: string; command: string; dead: boolean;
@@ -21,6 +32,7 @@ export interface AgyPane {
   conversationId?: string;
   boundCwd?: string;
   width: number; height: number; cursorX: number; cursorY: number; cursorVisible: boolean;
+  launch: AgyLaunch;
 }
 
 export function agyPaneProbe(tmux: (...args: string[]) => string): string {
@@ -32,10 +44,11 @@ export function parseAgyPanes(text: string): AgyPane[] {
   return text.split('\n').flatMap(line => {
     const parts = line.split(SEP);
     if (parts.length < 14 || !/^%\d+$/.test(parts[0])) return [];
-    const [id, pid, cwd, sessionName, command, dead, session, conversation, boundCwd, width, height, cursorX, cursorY, cursorFlag] = parts;
+    const [id, pid, cwd, sessionName, command, dead, session, conversation, boundCwd, width, height, cursorX, cursorY, cursorFlag, model = '', effort = '', bypass, gateway] = parts;
+    const launch: AgyLaunch = { ...(isModelValue(model) && { model }), ...(isEffortLevel(effort) && { effort }), bypass: bypass === '1', gateway: gateway === '1' };
     return [{ id, pid: +pid, cwd, sessionName, command, dead: dead === '1',
       ...(UUID.test(session) && { sessionId: session.toLowerCase() }), ...(UUID.test(conversation) && { conversationId: conversation.toLowerCase() }),
-      ...(boundCwd && { boundCwd }), width: +width, height: +height, cursorX: +cursorX, cursorY: +cursorY, cursorVisible: cursorFlag === '1' }];
+      ...(boundCwd && { boundCwd }), width: +width, height: +height, cursorX: +cursorX, cursorY: +cursorY, cursorVisible: cursorFlag === '1', launch }];
   });
 }
 /** agy runs as the pane's own process (the launch shell execs it). */

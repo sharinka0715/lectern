@@ -9,7 +9,7 @@ import { reportActionError } from './diagnostics';
 import { states, SubagentDetail, useSubagentFiles } from './SubagentDetail';
 import { shownTask, TASK_KINDS, taskEntries } from './task-entries';
 import { TaskOutputDetail } from './TaskOutputDetail';
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import './task-column.css';
 
 const groupLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor' } as const;
@@ -42,6 +42,7 @@ interface Props {
  * conversation, or a shell's or monitor's command and output, updated while it runs.
  */
 export function TaskColumn(props: Props) {
+  const words = agentWords(props.workspace.agent);
   const { workspace, sessionId, view, items } = props;
   const agents = useMemo(() => items.filter(item => item.kind === 'agent'), [items]);
   const agentsKey = agents.map(item => `${item.id}:${item.taskId ?? ''}:${item.status}:${item.resumes ?? 0}`).join(',');
@@ -88,7 +89,7 @@ export function TaskColumn(props: Props) {
           <h3><Icon size={12} aria-hidden="true" /><span className="task-group-label">{t(groupLabels[kind])}</span><Tally items={groups[kind]} /></h3>
           <ul>{groups[kind].map(row => <li key={row.key}>
             <button type="button" aria-current={row.key === entry?.key} data-task-key={row.key} data-kind={kind} data-agent-id={row.agent?.agentId} data-state={row.status}
-              title={[row.title, row.note, row.progress && t('activity.progressNow', { label: row.progress })].filter(Boolean).join('\n')} onClick={() => props.onSelect(row.key)}>
+              title={[row.title, row.note, row.progress && t('activity.progressNow', { ...words, label: row.progress })].filter(Boolean).join('\n')} onClick={() => props.onSelect(row.key)}>
               <span className="task-dot" data-state={row.status} aria-hidden="true" />
               <span className="task-text">
                 <span className="task-name">{row.title}{row.note && <small>{row.note}</small>}</span>

@@ -21,6 +21,9 @@ export interface ModelChoice {
   description?: string;
   /** Effort levels the model accepts, in the native slider's order. Empty: no effort control. */
   efforts: EffortLevel[];
+  /** Antigravity CLI through an enterprise model gateway: the level it uses when started without `--effort` (the
+   * variant its model list names, "Gemini 4 Carbon (Medium)"). Absent: agy's own default, no level. */
+  defaultEffort?: EffortLevel;
 }
 
 export interface ModelCatalog {
@@ -38,6 +41,9 @@ export interface ModelCatalog {
     effort?: EffortLevel;
     ultracodeAvailable?: boolean;
   };
+  /** Antigravity CLI through an enterprise model gateway (AGY_LLM_GATEWAY_URL): the effort is chosen when it starts
+   * (`--effort`); agy can neither change nor report it mid-conversation. */
+  gateway?: boolean;
 }
 
 /** A renderer request for a machine's lists, and what it gets back. */

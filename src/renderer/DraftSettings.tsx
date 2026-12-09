@@ -4,7 +4,7 @@ import { Box, Check, ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
 import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
 import { tip } from "./Tooltip";
 import { reportActionError } from "./diagnostics";
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 
 type Kind = "model" | "effort";
 const names = (kind: Kind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -79,7 +79,9 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
   const defaultRow = catalog && defaultModelChoice(catalog);
   const modelRow = catalog?.models.find(row => row.value === choices.model);
   const levels = catalog ? effortsFor(catalog, choices.model) : [];
-  const defaultEffort = catalog?.defaults.effort && levels.includes(catalog.defaults.effort) ? catalog.defaults.effort : undefined;
+  // Antigravity CLI through an enterprise model gateway: each model's own default level (none for one it doesn't know).
+  const fallback = catalog?.gateway ? (modelRow ?? defaultRow)?.defaultEffort : catalog?.defaults.effort;
+  const defaultEffort = fallback && levels.includes(fallback) ? fallback : undefined;
   const label = (kind: Kind) => kind === "model"
     ? modelRow?.label ?? (defaultRow ? t('settings.defaultValue', { value: defaultRow.label }) : names("model"))
     : choices.effort ?? (defaultEffort ? t('settings.defaultValue', { value: defaultEffort }) : names("effort"));
@@ -98,7 +100,7 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       data-setting-kind={kind} aria-label={t('settings.choose', { kind })} aria-haspopup="dialog" aria-expanded={openKind === kind}
       disabled={disabled || (kind === "effort" && !!catalog && !levels.length)}
       {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length ? t('settings.effortUnsupported')
-        : `${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp')}\n${t('settings.draftScope')}`)}
+        : `${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`)}
       onClick={() => setOpenKind(openKind === kind ? undefined : kind)}>
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}

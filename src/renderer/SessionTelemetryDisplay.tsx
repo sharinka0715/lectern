@@ -3,7 +3,8 @@ import { BellOff, CircleHelp, Clock, FilePen, Hand, ListChecks, RotateCw, Shield
 import type { EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
 import { fullResetTime, quotaCountdown, zonedAsOf, zonedReset } from "./quota-time";
 import { tip } from "./Tooltip";
-import { formatNumber, t, type MessageKey } from "../shared/i18n";
+import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from "../shared/i18n";
+import { useAgent } from "./agents";
 import { rich } from "./i18n";
 
 const number = { format: (value: number) => formatNumber(value, { maximumFractionDigits: 1 }) };
@@ -28,7 +29,7 @@ const share = (percent: number) => percent > 0 && percent < 0.1 ? "<0.1%" : `${n
 
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
-}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">) {
+}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">, words: MessageParams) {
   if (statusLineManaged && statusLine) {
     const { usedPercentage, contextWindowSize: capacity, inputTokens } = statusLine;
     if (capacity !== undefined || inputTokens !== undefined || usedPercentage !== undefined) {
@@ -47,7 +48,7 @@ function contextDisplay({
       return {
         inputTokens, percent, counts, label, caption: t('telemetry.context'), autoCompact,
         title: [
-          t('telemetry.sourceStatusLine'),
+          t('telemetry.sourceStatusLine', words),
           inputTokens === undefined ? t('telemetry.noInputYet') : t('telemetry.contextInput', { tokens: number.format(inputTokens) }),
           ...autoCompact ? [
             t('telemetry.modelWindowUsed', { tokens: number.format(capacity!), percent: share(exact!) }),
@@ -91,11 +92,11 @@ function countdown(seconds: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function cacheState(line: NativeStatusLineObservation | undefined, context: SessionSnapshot['contextUsage'], now: number) {
+function cacheState(line: NativeStatusLineObservation | undefined, context: SessionSnapshot['contextUsage'], now: number, words: MessageParams) {
   const cache = line?.promptCache;
   if (cache) {
     const ttl = cache.ttl ? t('telemetry.prefixTtl', { ttl: cache.ttl }) : '';
-    const title = t('telemetry.cacheSource', { ttl });
+    const title = t('telemetry.cacheSource', { ...words, ttl });
     if (cache.cachingObserved === false) return { label: t('telemetry.notObserved'), title: t('telemetry.notObservedTitle') };
     if (cache.warm === false && (cache.expiresAt === undefined || cache.expiresAt > now)) return { label: t('telemetry.cold'), title };
     if (cache.expiresAt !== undefined) return { expires: cache.expiresAt, title };
@@ -148,7 +149,7 @@ function resetTime(label: string, seconds: number, now: number, zone?: string) {
 }
 
 /** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. */
-function quotaMeter(label: string, window: SubscriptionWindow, now: number, zone?: string, asOf?: number) {
+function quotaMeter(label: string, window: SubscriptionWindow, now: number, words: MessageParams, zone?: string, asOf?: number) {
   const expired = window.resetsAt !== undefined && now >= window.resetsAt;
   const percent = Math.min(100, Math.max(0, window.usedPercentage));
   const used = `${number.format(percent)}%`, remaining = `${number.format(100 - percent)}%`;
@@ -156,8 +157,8 @@ function quotaMeter(label: string, window: SubscriptionWindow, now: number, zone
     expired ? t('telemetry.resetPassed') : t('telemetry.windowUsage', { label, used, remaining }),
     !expired && (window.resetsAt === undefined ? t('telemetry.resetUnknown') : t('telemetry.resetsAt', { time: fullResetTime(window.resetsAt, zone), left: countdown(window.resetsAt - now) })),
     asOf === undefined ? t('telemetry.asOfUnknown') : t('telemetry.asOf', { time: zonedAsOf(asOf, now, zone) }),
-    t('telemetry.asOfHelp'),
-    t(label === '5h' ? 'telemetry.fiveHourHelp' : 'telemetry.sevenDayHelp'),
+    t('telemetry.asOfHelp', words),
+    t(label === '5h' ? 'telemetry.fiveHourHelp' : 'telemetry.sevenDayHelp', words),
     t('telemetry.ringHelp'),
   ].filter(Boolean).join('\n');
   return <span key={label} className="telemetry-item session-quota-usage" data-quota-window={label} data-quota-as-of={asOf ?? ""}
@@ -176,10 +177,11 @@ function quotaMeter(label: string, window: SubscriptionWindow, now: number, zone
 export function SessionTelemetryDisplay({
   executionMode, executionModeLastObserved, endpointBilling, showCacheTtl = true, showSubscriptionQuota = true, timeZone, ...usage
 }: Props) {
-  const context = contextDisplay(usage);
+  const agent = useAgent(), words = agentWords(agent);
+  const context = contextDisplay(usage, words);
   const line = usage.statusLineManaged ? usage.statusLine : undefined;
   const now = Date.now() / 1000;
-  const cache = cacheState(line, usage.contextUsage, now);
+  const cache = cacheState(line, usage.contextUsage, now, words);
   const billing = line?.nonSubscriptionRoute ? 'third-party'
     : endpointBilling === 'api' || endpointBilling === 'third-party' ? endpointBilling
     : line?.fiveHour || line?.sevenDay ? 'subscription' : endpointBilling ?? 'unknown';
@@ -196,8 +198,8 @@ export function SessionTelemetryDisplay({
     : <>{cache.estimated && t('telemetry.estimated')}<Clock size={12} role="img" aria-label={t('telemetry.remaining')} />{countdown(cache.expires - now)}</>;
   const ModeIcon = (executionMode && modeIcons[executionMode.mode]) || CircleHelp;
   const sourceTitle = line?.nonSubscriptionRoute ? t('telemetry.sourceCustomRoute')
-    : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription')
-    : t('telemetry.sourceLogin');
+    : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription', words)
+    : t('telemetry.sourceLogin', words);
   const billingText = line?.nonSubscriptionRoute === 'custom' ? t('telemetry.customRoute') : t(billingLabels[billing]);
   return (
     // Three groups that wrap as units on narrow chats: mode, context and cache, subscription.
@@ -205,8 +207,8 @@ export function SessionTelemetryDisplay({
       <span className="telemetry-group">
       <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
         {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'), [
-          executionMode ? (modeHelp[executionMode.mode] ? t(modeHelp[executionMode.mode]) : undefined) : t('telemetry.modeNotShown'),
-          executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : 'telemetry.modeFromFooter'),
+          executionMode ? (modeHelp[executionMode.mode] ? t(modeHelp[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown'),
+          executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : agent === 'agy' ? 'agy.modeFromStatusLine' : 'telemetry.modeFromFooter'),
           t('telemetry.modeSwitchHint'),
         ].filter(Boolean).join("\n"))}>
         <ModeIcon size={12} aria-hidden="true" />
@@ -215,7 +217,7 @@ export function SessionTelemetryDisplay({
       </span>
       <span className="telemetry-group">
       <span className="telemetry-item session-context-usage" data-context-input-tokens={context.inputTokens ?? ""}
-        {...tip(t('telemetry.contextTitle', { label: context.label }), `${context.title}\n${t(context.autoCompact ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp')}\n${t('telemetry.ringHelp')}`)}>
+        {...tip(t('telemetry.contextTitle', { label: context.label }), `${context.title}\n${t(context.autoCompact && agent !== 'agy' ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp', words)}\n${t('telemetry.ringHelp')}`)}>
         <span>{context.caption}</span>
         <UsageRing percent={context.percent} tone={usageLevel(context.percent)} />
         {context.percent !== undefined && <progress className="telemetry-sr-only" aria-label={t(context.autoCompact ? 'telemetry.autoCompactUsedLabel' : 'telemetry.contextUsedLabel')} max={100} value={context.percent}
@@ -229,9 +231,9 @@ export function SessionTelemetryDisplay({
       </span>
       {showSubscriptionQuota && <span className="telemetry-group telemetry-quota">
       <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
-        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp')}`)}>{billingText}</span>
-      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, timeZone, line.quotaAsOf)}
-      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, timeZone, line.quotaAsOf)}
+        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`)}>{billingText}</span>
+      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, words, timeZone, line.quotaAsOf)}
+      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, words, timeZone, line.quotaAsOf)}
       {showLimits && !line?.fiveHour && !line?.sevenDay && <span className="telemetry-item telemetry-chip" {...tip(t('telemetry.quotaMissing'), t('telemetry.quotaMissingHelp'))}>{t('telemetry.quotaMissing')}</span>}
       </span>}
     </div>
