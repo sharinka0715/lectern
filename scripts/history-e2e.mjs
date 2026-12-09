@@ -36,7 +36,8 @@ try {
   app = await _electron.launch({ args: ['.'], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(20000);
-  await page.getByRole('button', { name: '发现本机会话', exact: true }).first().click();
+  await page.getByRole('button', { name: '发现会话', exact: true }).first().click();
+  await page.locator('.discover-machine[data-machine="local"]').click();
   await page.waitForFunction(() => document.querySelectorAll('.history-project-row[data-cwd]').length === 3);
   const scan = await page.evaluate(() => window.desktop.discoverHistoryProjects({ kind: 'local' }));
   assert.equal(scan.scannedFiles, 4);
@@ -84,7 +85,8 @@ try {
   assert.match(await page.locator('.terminal-panel pre').innerText(), /没有运行中的终端/);
   await page.getByRole('button', { name: '关闭终端原屏', exact: true }).click();
   await page.screenshot({ path: path.join(resultDirectory, 'imported-history.png') });
-  await page.getByRole('button', { name: '发现本机会话', exact: true }).first().click();
+  await page.getByRole('button', { name: '发现会话', exact: true }).first().click();
+  await page.locator('.discover-machine[data-machine="local"]').click();
   await page.waitForFunction(() => document.querySelectorAll('.history-project-row[data-cwd]').length === 3);
   assert.equal(await page.locator('.history-project-row[data-cwd] input[type="checkbox"]:enabled').count(), 0, 'Imported and missing directories cannot be imported again');
   for (const [file, digest] of originals) assert.equal(createHash('sha256').update(await readFile(file)).digest('hex'), digest, 'Importing and viewing never changes source JSONL');

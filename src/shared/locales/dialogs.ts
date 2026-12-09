@@ -2,9 +2,21 @@ import type { Namespace } from './types';
 
 /** History import and folder dialogs. */
 export const dialogs = {
-  discoverTitle: ['发现本机会话', 'Discover local conversations'],
+  discoverTitle: ['发现会话', 'Discover conversations'],
+  pickMachineIntro: ['选择一台机器：读取它的 Claude Code 历史，找到其中的工作目录，勾选后添加到侧栏。', 'Choose a machine: its Claude Code history is read for the folders in it, and the ones you check are added to the sidebar.'],
+  machines: ['可发现会话的机器', 'Machines to discover conversations on'],
+  thisComputer: ['本机', 'This computer'],
+  machineReady: ['已连接', 'Connected'],
+  machineChecking: ['正在检查连接…', 'Checking the connection…'],
+  machineOffline: ['未连接', 'Not connected'],
+  machineLogin: ['需要登录', 'Needs signing in'],
+  machineUnreachable: ['无法连接', 'Cannot be reached'],
+  machineUnsupported: ['不支持这台机器的系统', "This machine's system is not supported"],
+  connectMachine: ['连接', 'Connect'],
+  noRemoteMachines: ['还没有远程机器。在侧栏「+ SSH」添加并连接后，也能在这里发现它上面的会话。', 'No remote machines yet. Add and connect one with "+ SSH" in the sidebar to discover its conversations here too.'],
+  otherMachine: ['换一台机器', 'Another machine'],
   closeDiscover: ['关闭历史发现', 'Close history discovery'],
-  discoverIntro: ['从本机 Claude Code 的历史记录找到工作目录。添加后即可阅读原有对话，需要继续时再续接会话。', 'Find folders in the Claude Code history on this computer. Once added you can read past conversations and resume them when needed.'],
+  discoverIntro: ['从这台机器上 Claude Code 的历史记录找到工作目录。添加后即可阅读原有对话，需要继续时再续接会话。', 'Find folders in the Claude Code history on this machine. Once added you can read past conversations and resume them when needed.'],
   scanning: ['正在查找已有会话…', 'Finding existing conversations…'],
   readOnlyScan: ['只读取会话历史，不启动 Claude Code。', 'Only the history is read; Claude Code is not started.'],
   scanSummary: ['{folders} 个工作目录 · {sessions} 个会话', '{folders, plural, one {# folder} other {# folders}} · {sessions, plural, one {# conversation} other {# conversations}}'],

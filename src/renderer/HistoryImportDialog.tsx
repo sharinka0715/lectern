@@ -7,6 +7,8 @@ import type {
   Workspace,
 } from "../shared/types";
 import { findImportedWorkspace } from "./history-import";
+import { DiscoverMachinePicker, type DiscoverMachine } from "./DiscoverMachinePicker";
+import type { SshMachine } from "./ssh-machines";
 import { reportActionError } from "./diagnostics";
 import { localeTag, t } from '../shared/i18n';
 
@@ -22,13 +24,22 @@ function timestampLabel(value?: string) {
       });
 }
 
+/** "Discover conversations": first the machine (this computer or an SSH one; skipped when opened for one),
+ * then the folders in its Claude Code history, the ones checked added to the sidebar. */
 export function HistoryImportDialog({
   workspaces,
+  local,
+  machines,
+  initial,
   onClose,
   onImport,
   onView,
 }: {
   workspaces: Workspace[];
+  /** This computer can be chosen (not on Windows, where Lectern works over SSH only). */
+  local: boolean;
+  machines: SshMachine[];
+  initial?: DiscoverMachine;
   onClose(): void;
   onImport(
     target: HistoryTarget,
@@ -40,12 +51,14 @@ export function HistoryImportDialog({
   const request = useRef(0);
   const currentWorkspaces = useRef(workspaces);
   currentWorkspaces.current = workspaces;
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!!initial);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
   const [scan, setScan] = useState<HistoryScan>();
   const [scannedTarget, setScannedTarget] = useState<HistoryTarget>();
   const [chosen, setChosen] = useState(new Set<string>());
+  const [machine, setMachine] = useState<DiscoverMachine | undefined>(initial);
+  const choices = (local ? 1 : 0) + machines.length;
   const scanProjects = useCallback(async (target: HistoryTarget) => {
     const generation = ++request.current;
     setLoading(true);
@@ -84,11 +97,14 @@ export function HistoryImportDialog({
   }, []);
   useEffect(() => {
     dialog.current?.showModal();
-    void scanProjects({ kind: "local" });
     return () => {
       ++request.current;
     };
-  }, [scanProjects]);
+  }, []);
+  useEffect(() => {
+    if (machine) void scanProjects(machine.target);
+    else { ++request.current; setScan(undefined); setScannedTarget(undefined); setError(""); setLoading(false); }
+  }, [machine, scanProjects]);
 
   const importedWorkspace = (project: HistoryProject) =>
     scannedTarget &&
@@ -147,6 +163,12 @@ export function HistoryImportDialog({
           <h2 id="history-import-title">
             {t('dialogs.discoverTitle')}
           </h2>
+          {machine && <p className="history-import-machine" data-history-target={machine.target.kind}
+            {...(machine.target.kind === "ssh" && { "data-history-host": machine.target.host })}>
+            {machine.name}
+            {choices > 1 && <button type="button" className="text-button" disabled={importing} onClick={() => setMachine(undefined)}>
+              {t('dialogs.otherMachine')}</button>}
+          </p>}
         </div>
         <button
           className="icon-button"
@@ -158,9 +180,11 @@ export function HistoryImportDialog({
         </button>
       </div>
       <p className="modal-description">
-        {t('dialogs.discoverIntro')}
+        {t(machine ? 'dialogs.discoverIntro' : 'dialogs.pickMachineIntro')}
       </p>
-      {loading ? (
+      {!machine ? (
+        <DiscoverMachinePicker local={local} machines={machines} onPick={setMachine} />
+      ) : loading ? (
         <div className="history-scan-loading" role="status">
           <Loader2 className="rotating" size={20} />
           <strong>{t('dialogs.scanning')}</strong>
@@ -292,7 +316,7 @@ export function HistoryImportDialog({
           {error}
           <button
             className="text-button"
-            onClick={() => void scanProjects({ kind: "local" })}
+            onClick={() => machine && void scanProjects(machine.target)}
             disabled={loading || importing}
           >
             {t('dialogs.rescan')}
@@ -311,7 +335,7 @@ export function HistoryImportDialog({
         >
           {t('dialogs.close')}
         </button>
-        <button
+        {machine && <button
           className="primary-button"
           aria-label={t('dialogs.addSelected')}
           onClick={() => void importSelected()}
@@ -325,7 +349,7 @@ export function HistoryImportDialog({
           ) : (
             t('dialogs.addCount', { count: selection.length })
           )}
-        </button>
+        </button>}
       </div>
     </dialog>
   );

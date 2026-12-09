@@ -17,7 +17,8 @@ export interface SidebarMenuActions {
   addFolder(machine: WorkspaceMachine): void;
   login(machine: WorkspaceMachine): void;
   editConnections(): void;
-  importHistory(): void;
+  /** Discover the conversations on this machine (HistoryImportDialog). */
+  importHistory(machine: WorkspaceMachine): void;
   newSession(workspace: Workspace): void;
   refresh(workspace: Workspace): void;
   scanHistory(workspace: Workspace): void;
@@ -46,7 +47,7 @@ export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActio
       ? { label: t('prefs.sshConnect'), icon: icon(Plug), onSelect: () => connectSshMachine(target, machine.name) }
       : { label: t('sidebar.disconnectSsh'), icon: icon(Unplug), disabled: actions.demo || master !== "private",
         hint: master && sshDisconnectHint(master), onSelect: () => disconnectSshMachine(target, machine.name) }),
-    !remote && { label: t('sidebar.discoverLocal'), icon: icon(History), disabled: actions.demo, onSelect: actions.importHistory },
+    { label: t('sidebar.discoverLocal'), icon: icon(History), disabled: actions.demo, onSelect: () => actions.importHistory(machine) },
     "separator",
     remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profile, actions.connections) },
     remote && { label: t('sidebar.copyHost'), icon: icon(Copy), onSelect: () => copyWithToast(address(machine)) },

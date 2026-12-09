@@ -1,5 +1,6 @@
 import { joinList, t, type MessageKey } from '../shared/i18n';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import type { HistoryScan, HistoryTarget, Workspace } from '../shared/types';
 import { diagnostic } from '../diagnostics';
 import { quoteShell as q, Transport, validateWorkspace } from './transport';
@@ -191,8 +192,19 @@ else
  done
 fi
 printf 'END\\0%s %s %s %s\\0' "$files" "$skipped" "$truncated" "$skipped_dirs"`;
-  const scan = await transport.run(workspace, script, { tag: 'history.projects_scan', maxBytes: maxFiles * (Math.ceil((8192 + 16384) * 1.4) + 4096 + 3) + 16384, timeoutMs: 30_000 });
-  const sections = scan.stdout.toString('utf8').split('\0'), resolvedConfig = sections.shift()!;
+  const maxBytes = maxFiles * (Math.ceil((8192 + 16384) * 1.4) + 4096 + 3) + 16384;
+  // Over SSH the answer (base64 of each file's ends) is gzipped where the target has gzip: a few hundred
+  // conversations are some MB, under half of it compressed, and a slow link gets longer to bring it.
+  const remote = kind === 'ssh';
+  const command = remote ? `lectern_scan() {\n${script}\n}\nif command -v gzip >/dev/null 2>&1; then printf G; lectern_scan | gzip -1 -c; else printf P; lectern_scan; fi` : script;
+  const scan = await transport.run(workspace, command, { tag: 'history.projects_scan', maxBytes, timeoutMs: remote ? 120_000 : 30_000 });
+  let output = scan.stdout;
+  if (remote) {
+    const flag = String.fromCharCode(output[0] ?? 0);
+    if (flag !== 'G' && flag !== 'P') throw new Error('Invalid history discovery response');
+    output = flag === 'G' ? gunzipSync(output.subarray(1), { maxOutputLength: maxBytes }) : output.subarray(1);
+  }
+  const sections = output.toString('utf8').split('\0'), resolvedConfig = sections.shift()!;
   if (!validCwd(resolvedConfig)) throw new Error('History configuration directory must resolve to an absolute POSIX path');
   const frames: MetadataFrame[] = [];
   let footer: string[] | undefined;

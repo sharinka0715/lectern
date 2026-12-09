@@ -57,7 +57,7 @@ try {
   await choose('复制路径');
   assert.equal(await clipboard(), workspace.cwd);
   await page.locator('.machine-heading').first().click({ button: 'right' });
-  assert.deepEqual(await items(), ['添加项目文件夹 [disabled]', '发现本机会话 [disabled]']);
+  assert.deepEqual(await items(), ['添加项目文件夹 [disabled]', '发现这台机器上的会话 [disabled]']);
   await page.keyboard.press('Escape');
 
   // File preview: directory entries and the panel itself.

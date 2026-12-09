@@ -30,7 +30,7 @@ export const sidebar = {
   addFolder: ['添加项目文件夹', 'Add project folder'],
   loginMachine: ['登录这台机器', 'Sign in to this machine'],
   disconnectSsh: ['断开 SSH 连接', 'Disconnect SSH'],
-  discoverLocal: ['发现本机会话', 'Discover local conversations'],
+  discoverLocal: ['发现这台机器上的会话', 'Discover conversations on this machine'],
   rename: ['重命名…', 'Rename…'],
   copyHost: ['复制主机地址', 'Copy host address'],
   editSsh: ['编辑 SSH 连接…', 'Edit SSH connection…'],

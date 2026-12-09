@@ -1274,6 +1274,25 @@ dialog:modal { animation: dialog-in .16s ease-out; }
 
 /* ───────── History import ───────── */
 .history-import-modal { width: min(680px, calc(100vw - 40px)); }
+/* The machine the conversations are discovered on, and the way back to the machine step. */
+.history-import-machine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: calc(3 * var(--ui-px)) 0 0; color: var(--secondary-text); font-size: var(--text-label); }
+.history-import-machine .text-button { color: var(--accent); font-size: var(--text-meta); }
+/* The machine step: this computer and each SSH machine, a connect button beside one not connected. */
+.discover-machines { display: grid; gap: calc(6 * var(--ui-px)); max-height: 340px; overflow-y: auto; }
+.discover-machine-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.discover-machine {
+  display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; padding: calc(11 * var(--ui-px)) 13px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; cursor: pointer;
+}
+.discover-machine:hover:not(:disabled) { border-color: color-mix(in srgb, var(--action) 40%, var(--line)); background: color-mix(in srgb, var(--action) 5%, var(--surface)); }
+.discover-machine:disabled { cursor: default; opacity: .72; }
+.discover-machine > svg { flex-shrink: 0; color: var(--muted); }
+.discover-machine-text { display: grid; flex: 1; gap: calc(3 * var(--ui-px)); min-width: 0; }
+.discover-machine-text strong { font-size: var(--text-ui); font-weight: 560; overflow-wrap: anywhere; }
+.discover-machine-text small { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-caption); overflow-wrap: anywhere; }
+.discover-machine-state { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; color: var(--muted); font-size: var(--text-caption); }
+.discover-machine[data-state="ok"] .discover-machine-state { color: var(--success); }
+.discover-machines-empty { margin: calc(4 * var(--ui-px)) 2px 0; }
 .history-scan-loading, .history-scan-empty {
   display: flex;
   flex-direction: column;
