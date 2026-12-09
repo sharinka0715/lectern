@@ -7,7 +7,9 @@ import { cacheTtls, startFakeApi } from '../scripts/cc-matrix/fake-api.mjs';
 
 test('compatibility matrix: one release per block of ten, plus latest and stable', () => {
   const published = ['2.1.299', '2.1.300', '2.1.301', '2.1.310', '2.1.311', '2.1.319', '2.1.321', '2.1.322', '2.1.329', '2.1.330-beta.1'];
-  assert.deepEqual(selectVersions(published, { latest: '2.1.329', stable: '2.1.311' }), ['2.1.300', '2.1.310', '2.1.311', '2.1.321', '2.1.329']);
+  assert.deepEqual(selectVersions(published, { latest: '2.1.329', stable: '2.1.311' }, { from: '2.1.300' }), ['2.1.300', '2.1.310', '2.1.311', '2.1.321', '2.1.329']);
+  // By default the matrix starts at the 2.1.32x block: 2.1.300 and 2.1.310 are no longer run.
+  assert.deepEqual(selectVersions(published, { latest: '2.1.329', stable: '2.1.322' }), ['2.1.321', '2.1.322', '2.1.329']);
   assert.deepEqual(selectVersions(published, { latest: '2.1.322' }, { from: '2.1.315' }), ['2.1.319', '2.1.321', '2.1.322']);
 });
 

@@ -1,5 +1,5 @@
 // npm run test:cc-matrix -- [--versions 2.1.329,stable] [--scenarios new-chat,tools] [--keep | --keep-failed]
-//                           [--build] [--from 2.1.300] [--output dir] [--executable packaged-app]
+//                           [--build] [--from 2.1.320] [--output dir] [--executable packaged-app]
 // Drives the desktop app against real Claude Code releases in tmux, each in a
 // sandbox with a loopback fake Anthropic API: no model requests, no access to the
 // user's own Claude configuration or tmux server. Writes report.json and report.md
