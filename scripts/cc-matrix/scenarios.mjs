@@ -1852,9 +1852,18 @@ export const SCENARIOS = [
         note('meta', Object.fromEntries(Object.entries(metas).map(([name, meta]) => [name, { keys: Object.keys(meta).sort(), finished: meta.finished ?? null }])));
         // A fresh read: the newest page only.
         await page.reload();
+        // What the page shows from the reload until it settles, for the report: once on CI (2.1.310, 2026-12-09) the
+        // launch prompt was on the page for a moment with the history control up, then gone; not reproduced locally.
+        const shown = [];
+        const sample = async () => { const state = await page.evaluate(() => { const users = [...document.querySelectorAll('article.message-user:not([data-leaving])')].map(e => e.textContent ?? '');
+          return `${users.length}:${users[0]?.slice(0, 30) ?? ''}:${users.some(text => text.includes('Launch two more helpers'))}:${!!document.querySelector('.history-page-control button')}`; });
+          if (shown.at(-1)?.[0] === state) shown.at(-1)[1]++; else shown.push([state, 1]); return state; };
+        // The newest page only: the 24 short turns, the first of them on top, the older-history control above.
+        for (let i = 0; i < 400; i++) { if (/^24:Short turn 1 ccm:sa-filler:false:true$/.test(await sample())) break; await delay(50); }
+        note('first-page-after-reload', shown);
         await ui.waitReply('ccm-sa-filler-done', { timeout: 30_000 });
         await page.locator('.history-page-control button').waitFor({ timeout: 30_000 });
-        assert.equal(await page.locator(`${sel.user}:has-text("Launch two more helpers")`).count(), 0, 'their launch is not on the first page');
+        assert.equal(await page.locator(`${sel.user}:has-text("Launch two more helpers")`).count(), 0, `their launch is not on the first page (${JSON.stringify(shown)})`);
         if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
         const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
         await section.waitFor({ timeout: 20_000 });
