@@ -1331,7 +1331,7 @@ export const SCENARIOS = [
   btwScenario({ startChat, poll, delay }),
   fileLinksScenario({ startChat, delay }),
   bypassScenario({ startChat, waitMode }),
-  subagentShellsScenario({ startChat, poll }),
+  subagentShellsScenario({ startChat, poll, compareVersions }),
   {
     id: 'compact',
     features: ['compact'],

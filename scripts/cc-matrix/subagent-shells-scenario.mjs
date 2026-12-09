@@ -6,12 +6,12 @@
 // Lectern is quit and opened again meanwhile (a fresh read of the subagent's transcript).
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { launchApp, sel, ui as uiOf } from './app.mjs';
 import { readJsonl } from './sandbox.mjs';
 
-export function subagentShellsScenario({ startChat, poll }) {
+export function subagentShellsScenario({ startChat, poll, compareVersions }) {
   return {
     id: 'subagent-shells',
     sandboxPhase: 'subshells',
@@ -40,6 +40,15 @@ export function subagentShellsScenario({ startChat, poll }) {
           }
         }
         return found;
+      };
+      // The subagent's meta file (Claude Code marks it `finished` when the subagent is done).
+      const childMeta = async id => {
+        const projects = path.join(sandbox.config, 'projects');
+        for (const project of await readdir(projects).catch(() => [])) {
+          const folder = path.join(projects, project, id, 'subagents');
+          for (const name of (await readdir(folder).catch(() => [])).filter(name => name.endsWith('.meta.json')))
+            return JSON.parse(await readFile(path.join(folder, name), 'utf8').catch(() => '{}'));
+        }
       };
       const card = (id, state) => `article.activity-card[data-activity-id="${id}"]${state ? `[data-activity-state="${state}"]` : ''}`;
       const openShells = async () => {
@@ -100,9 +109,15 @@ export function subagentShellsScenario({ startChat, poll }) {
           await detail.locator('.task-output', { hasText: 'ccm-ssm-long-done' }).waitFor({ timeout: 30_000 });
           await detail.locator('[data-exit-code="0"]').waitFor({ timeout: 20_000 });
           await page.locator(card(long, 'completed')).waitFor({ state: 'attached', timeout: 20_000 });
-          // Nothing runs any more: no background label once the subagent's own reply to it is done.
-          await poll(() => label(id), text => text === null, 60_000);
-          assert.equal(await label(id), null, 'no background work is shown');
+          // The shell is no longer counted. Whether the subagent still shows is Claude Code's call: it resumes the
+          // subagent with the notice and then marks it finished in its meta file, which on a loaded runner once took
+          // over a minute (2.1.337, CI 2026-12-10). The sidebar must follow that file either way.
+          // Lectern reads subagents from their meta files from 2.1.310 on; before that, the main chain's result.
+          const metaRun = compareVersions(ctx.version, '2.1.310') >= 0;
+          const expected = async () => !metaRun || (await childMeta(id))?.finished ? null : '子代理 1';
+          const settled = await poll(async () => [await label(id), await expected()], ([shown, want]) => shown === want, 90_000);
+          note('ended-label', settled);
+          assert.equal(settled[0], settled[1], 'once its shell has ended, the sidebar shows what the subagent\'s own state says');
           await page.screenshot({ path: path.join(dir, 'subagent-shells.ended.png') }).catch(() => {});
         });
       } finally {
