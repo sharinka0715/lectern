@@ -37,10 +37,20 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.7-antigravity.1',
     features: [
+      ['侧栏顶部新增 Claude Code 和 Antigravity 页签，两边的机器、文件夹和「发现会话」各自管理，同一个文件夹可以在两边各加一次。',
+        'Tabs at the top of the sidebar switch between Claude Code and Antigravity, each with its own machines, folders and "Discover conversations", and one folder can be added on both.'],
+      ['左右分屏可以一边是 Claude Code 对话、另一边是 Antigravity 对话，侧栏页签跟随当前分屏。',
+        'Split panes can show a Claude Code conversation beside an Antigravity one, and the sidebar tab follows the active pane.'],
+      ['「发现会话」在 Antigravity 页签下读取 Antigravity CLI 的历史，找出其中的工作目录。',
+        '"Discover conversations" on the Antigravity tab reads Antigravity CLI\'s history for the folders in it.'],
       ['Antigravity 新对话的模型列表按模型分组，推理强度单独可选，并显示这台机器上新对话的默认模型和推理强度。',
         "An Antigravity new chat lists one row per model with its reasoning efforts to choose apart, and shows the model and effort new chats start on."],
       ['运行中的 Antigravity 对话显示当前模型和推理强度，两者都能直接切换。',
         'A running Antigravity conversation shows its model and reasoning effort, and both switch from Lectern.'],
+    ],
+    changes: [
+      ['添加文件夹时不再选择命令行工具，文件夹归属于添加时所在的页签；界面文字统一写作 Antigravity 或 Antigravity CLI。',
+        'Adding a folder no longer asks for a CLI: it belongs to the tab it was added on, and the interface says Antigravity or Antigravity CLI throughout.'],
     ],
     fixes: [
       ['在 Antigravity 对话里切换模型或推理强度后，新对话的默认值随之更新。',

@@ -26,7 +26,8 @@ export type SshLoginPromptKind = 'secret' | 'text' | 'hostkey' | 'confirm' | 'in
 /** One OpenSSH prompt during an in-app login (password, one-time code, new host key…). */
 export interface SshLoginPrompt { loginId: string; promptId: string; kind: SshLoginPromptKind; text: string; context?: string }
 export interface WorkspaceDirectoryPage { path: string; directories: string[]; nextOffset?: number }
-export type HistoryTarget = WorkspaceEndpoint;
+/** A machine to discover conversations on; `agent: 'agy'`: Antigravity CLI's, else Claude Code's. */
+export type HistoryTarget = WorkspaceEndpoint & { agent?: 'agy' };
 export interface HistoryProject {
   cwd: string;
   sessionCount: number;

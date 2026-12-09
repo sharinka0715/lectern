@@ -78,6 +78,8 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
+import { agentConnections, agentWorkspaces, workspaceAgent } from "./agents";
+import { AgentTabs } from "./AgentTabs";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
 import { HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
@@ -940,7 +942,7 @@ function ChatPane({ view, resumes, setResume }: {
         !busy
       ) {
         event.preventDefault();
-        openDraft();
+        if (primary) newChat(); else openDraft();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -949,8 +951,17 @@ function ChatPane({ view, resumes, setResume }: {
 
   /** The add-folder dialog of this computer (none on Windows, which reaches SSH machines only). */
   function addLocalFolder() {
-    const local = workspaceMachines(info.platform, prefs.connections, workspaces).find(machine => machine.endpoint.kind !== "ssh");
+    const local = workspaceMachines(info.platform, agentConnections(prefs.connections, prefs.sidebarAgent), agentWorkspaces(workspaces, prefs.sidebarAgent))
+      .find(machine => machine.endpoint.kind !== "ssh");
     if (local) setWorkspaceModal({ machine: local });
+  }
+  /** The sidebar's "new chat" (and Ctrl/⌘ N): the open folder when it belongs to the sidebar's tab, else that tab's
+   * first folder; none yet: add one there. */
+  function newChat() {
+    const tab = desktopState().sidebarAgent, open = workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace;
+    const target = open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
+    if (target) openDraft(target, prefs.active);
+    else if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
   }
   /** "New chat" anywhere: a draft in that folder. No tmux pane or Claude process
    * starts until its first message is sent (sendFromDraft). */
@@ -1500,7 +1511,7 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   const menuActions: SidebarMenuActions = {
-    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections,
+    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent,
     addFolder: machine => setWorkspaceModal({ machine }),
     login: machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name),
     editConnections: () => setPreferencesOpen(true),
@@ -1591,8 +1602,18 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   const visibleSelection = prefs.panes[prefs.active];
-  // A new chat can move to another folder on the same machine.
-  const sameMachineFolders = workspace ? workspaces.filter(item => machineKey(item) === machineKey(workspace)) : [];
+  // The sidebar's tab: Claude Code's machines and folders, or Antigravity's (agents.ts).
+  const tab = prefs.sidebarAgent;
+  const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
+  // The sidebar follows the conversation in front: a split may show a Claude Code conversation beside an Antigravity
+  // one, and the active pane's decides the tab (the user can still switch it by hand).
+  const frontWorkspace = workspaces.find(w => w.id === visibleSelection?.workspaceId);
+  const frontAgent = frontWorkspace && workspaceAgent(frontWorkspace);
+  useEffect(() => {
+    if (primary && frontAgent && frontAgent !== desktopState().sidebarAgent) setDesktop({ sidebarAgent: frontAgent });
+  }, [primary, frontAgent, visibleSelection?.workspaceId, prefs.active]);
+  // A new chat can move to another folder on the same machine (of the same CLI).
+  const sameMachineFolders = workspace ? workspaces.filter(item => machineKey(item) === machineKey(workspace) && workspaceAgent(item) === workspaceAgent(workspace)) : [];
   const archivedKeys = new Set(prefs.archivedSessions.map(a => archiveKey(a.workspaceId, a.sessionId)));
   const alternativeSession = Object.values(workspaceStates).flatMap(entry => (entry.data?.sessions || [])
     .filter(chat => chat.paneId || !archivedKeys.has(archiveKey(entry.data!.workspace.id, chat.id))).map(chat => ({
@@ -1665,9 +1686,10 @@ function ChatPane({ view, resumes, setResume }: {
           <LecternMark className="brand-mark" small />
           <span>Lectern</span>
         </div>
+        <AgentTabs value={tab} onChange={agent => setDesktop({ sidebarAgent: agent })} />
         <button
           className="new-chat-button"
-          onClick={() => openDraft(workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace, prefs.active)}
+          onClick={newChat}
         >
           <SquarePen size={17} />
           {t('app.newChatButton')}<span>{info.platform === "darwin" ? "⌘ N" : "Ctrl N"}</span>
@@ -1699,7 +1721,8 @@ function ChatPane({ view, resumes, setResume }: {
           platform={info.platform}
           onAddFolder={machine => setWorkspaceModal({ machine })}
           filter={filter}
-          workspaces={workspaces}
+          workspaces={tabWorkspaces}
+          connections={tabConnections}
           states={workspaceStates}
           projectsLoaded={loaded}
           expanded={expandedWorkspaces}
@@ -2279,7 +2302,8 @@ function ChatPane({ view, resumes, setResume }: {
         <WorkspaceDialog
           workspace={"id" in workspaceModal ? workspaceModal : undefined}
           machine={"machine" in workspaceModal ? workspaceModal.machine : undefined}
-          workspaces={workspaces}
+          agent={"id" in workspaceModal ? workspaceAgent(workspaceModal) : tab}
+          workspaces={agentWorkspaces(workspaces, "id" in workspaceModal ? workspaceAgent(workspaceModal) : tab)}
           platform={info.platform}
           onClose={() => setWorkspaceModal(null)}
           onSave={saveWorkspace}
@@ -2310,7 +2334,7 @@ function ChatPane({ view, resumes, setResume }: {
       {settingsEditor && <SettingsFileEditor {...settingsEditor} />}
       {overrides && <SettingsOverrideDialog {...overrides} />}
       {preferencesOpen && <PreferencesDialog key={preferencesOpen === "pet" ? petSettingsRequest : "preferences"}
-        workspaces={workspaces} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
+        workspaces={workspaces} agent={tab} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
         initialTab={preferencesOpen === "pet" ? "pet" : undefined}
         hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
@@ -2323,9 +2347,10 @@ function ChatPane({ view, resumes, setResume }: {
       )}
       {historyImportOpen && !info.demo && (
         <HistoryImportDialog
-          workspaces={workspaces}
+          agent={tab}
+          workspaces={tabWorkspaces}
           local={!sshOnly(info.platform)}
-          machines={sshMachines(prefs.connections, workspaces)}
+          machines={sshMachines(tabConnections, tabWorkspaces)}
           initial={historyImport ? historyImport.initial : undefined}
           onClose={() => setHistoryImport(false)}
           onImport={importHistoryProjects}

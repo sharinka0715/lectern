@@ -37,6 +37,8 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
+  // Antigravity's folders are on their own sidebar tab.
+  await page.getByRole('tab', { name: 'Antigravity' }).click();
   const input = page.locator('form.composer textarea');
   const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout: 30000 });
   const trigger = kind => page.locator(`.session-settings button[data-setting-kind="${kind}"]`);

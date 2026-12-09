@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
-import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType,
+import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
   type ChatTarget, type SidebarFolds, type SidebarGroup, type SidebarSortMode } from "./desktop-state";
 import {
   Activity,
@@ -287,6 +287,7 @@ function SortGroup<Row extends GlobalRow>({ group, rows, folds, forceOpen, empty
 
 export function SidebarTree({
   workspaces,
+  connections,
   platform,
   onAddFolder,
   states,
@@ -315,6 +316,8 @@ export function SidebarTree({
   filter = "",
 }: {
   workspaces: Workspace[];
+  /** The saved SSH machines of the same tab as `workspaces` (agents.ts). */
+  connections: ConnectionProfile[];
   platform: string;
   onAddFolder(machine: WorkspaceMachine): void;
   states: Record<string, WorkspaceDiscoveryState>;
@@ -373,7 +376,7 @@ export function SidebarTree({
   const pinLimitReached = prefs.pinnedSessions.length >= maxPinnedSessions;
   const available = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
   const listed = (workspace: Workspace) => available(workspace).filter(s => !pinned.has(archiveKey(workspace.id, s.id)));
-  const machines = workspaceMachines(platform, demo ? [] : prefs.connections, ordered);
+  const machines = workspaceMachines(platform, demo ? [] : connections, ordered);
   const query = filter.trim().toLocaleLowerCase();
   const matches = (...values: (string | undefined)[]) => matchesSidebarQuery(query, ...values);
   const isSelected = (workspace: Workspace, session: SessionInfo) => workspace.id === workspaceId && session.id === sessionId;
@@ -541,7 +544,6 @@ export function SidebarTree({
               >
                 <Folder className="workspace-folder-icon" size={14} />
                 <span className="workspace-name">{workspace.name}</span>
-                {workspace.agent === "agy" && <span className="workspace-cli-tag" title={t('dialogs.cliAgy')}>agy</span>}
                 {folderStatus && <span className={`session-status-dot state-${folderStatus}`} aria-hidden="true" title={folderDetail} />}
               </button>
               <div className="workspace-row-actions">

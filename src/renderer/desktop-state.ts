@@ -74,7 +74,11 @@ export interface ConnectionProfile {
   name: string;
   host: string;
   port?: number;
+  /** 'agy': a machine of the Antigravity tab; absent: Claude Code's. Each tab keeps its own list. */
+  agent?: "agy";
 }
+/** The CLI a sidebar tab, folder or machine belongs to. */
+export type AgentKind = "claude" | "agy";
 export const defaultChatLayout = {
   chatLineHeight: 130,
   composerLineHeight: 135,
@@ -143,6 +147,8 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   quotaTimeZone: string;
   sidebarOpen: boolean;
   sidebarSort: SidebarSortMode;
+  /** The sidebar's tab: Claude Code's machines and folders, or Antigravity's. */
+  sidebarAgent: AgentKind;
   sidebarFolds: SidebarFolds;
   split: boolean;
   direction: SplitDirection;
@@ -182,6 +188,7 @@ const defaults: DesktopState = {
   historyPageMiB: DEFAULT_HISTORY_PAGE_MIB,
   sidebarOpen: true,
   sidebarSort: "projects",
+  sidebarAgent: "claude",
   sidebarFolds: noFolds,
   split: false,
   direction: "columns",
@@ -286,6 +293,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       quotaTimeZone: typeof p.quotaTimeZone === "string" && validTimeZone(p.quotaTimeZone) ? p.quotaTimeZone : "",
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,
+      sidebarAgent: p.sidebarAgent === "agy" ? "agy" : "claude",
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),
       split: p.split === true,
       direction: p.direction === "rows" ? "rows" : "columns",
@@ -304,7 +312,8 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
               typeof c.host === "string" &&
               validHost(c.host) &&
               (c.port === undefined ||
-                (Number.isInteger(c.port) && c.port > 0 && c.port <= 65535)),
+                (Number.isInteger(c.port) && c.port > 0 && c.port <= 65535)) &&
+              (c.agent === undefined || c.agent === "agy"),
           )
         : [],
       archivedSessions: Array.isArray(p.archivedSessions)

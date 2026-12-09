@@ -259,6 +259,34 @@ code, pre, kbd { font-family: var(--font-mono); }
   font-weight: 650;
   letter-spacing: .01em;
 }
+/* Claude Code or Antigravity: the sidebar below shows that CLI's machines and folders (AgentTabs.tsx). */
+.agent-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 calc(8 * var(--ui-px));
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--rail-line);
+  background: var(--rail-field);
+}
+.agent-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: calc(28 * var(--ui-px));
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--rail-muted);
+  font-size: var(--text-ui);
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color .12s ease, color .12s ease;
+}
+.agent-tab:hover:not([aria-selected="true"]) { background: var(--rail-hover); color: var(--rail-text); }
+.agent-tab[aria-selected="true"] { background: var(--rail-raised); color: var(--rail-text); box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 8%); }
 .new-chat-button {
   display: flex;
   align-items: center;
@@ -1159,6 +1187,7 @@ dialog:modal { animation: dialog-in .16s ease-out; }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .modal-header h2 { margin: 0; font-size: 1.125rem; font-weight: 650; line-height: 1.4; letter-spacing: -.005em; }
 .modal-header .icon-button { margin: -4px -6px 0 0; }
+.modal-header .eyebrow { display: block; margin-bottom: calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: 560; }
 .modal-description { margin: calc(10 * var(--ui-px)) 0 calc(20 * var(--ui-px)); color: var(--muted); font-size: var(--text-label); line-height: 1.75; }
 .modal-footer { display: flex; align-items: center; gap: 8px; padding-top: calc(20 * var(--ui-px)); }
 .spacer { flex: 1; }

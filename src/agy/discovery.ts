@@ -1,3 +1,4 @@
+import type { HistoryProject, HistoryScan } from '../shared/types';
 import { quoteShell as q } from '../backend/transport';
 
 /** agy's own directory on the target: conversations, transcripts and the summaries index. */
@@ -161,4 +162,25 @@ export function parseAgyReplyProgress(text: string): Map<string, AgyReplyProgres
     out.set(id, { inode: inode!, size: +size!, ...(/^\d+$/.test(done ?? '') && { completedThrough: Math.min(+done!, +size!) }) });
   }
   return out;
+}
+
+/** "发现会话" for Antigravity CLI: the folders agy's conversations worked in, from its summaries index (top-level
+ * conversations only, newest 2000), with how many and the latest time each. `exists`: the folders still there. */
+export function agyHistoryProjects(conversations: AgyConversation[], exists: (folder: string) => boolean): HistoryScan {
+  const projects = new Map<string, HistoryProject>();
+  for (const conversation of conversations) {
+    for (const cwd of new Set(conversation.folders)) {
+      const project = projects.get(cwd) ?? { cwd, sessionCount: 0, exists: exists(cwd) };
+      project.sessionCount++;
+      if (conversation.updatedAt && (!project.latestAt || conversation.updatedAt > project.latestAt)) project.latestAt = conversation.updatedAt;
+      projects.set(cwd, project);
+    }
+  }
+  return { projects: [...projects.values()].sort((a, b) => (b.latestAt ?? '').localeCompare(a.latestAt ?? '') || a.cwd.localeCompare(b.cwd)),
+    scannedFiles: conversations.length, skippedFiles: conversations.filter(conversation => !conversation.folders.length).length,
+    truncated: conversations.length >= 2000, claudeDir: '~/.gemini/antigravity-cli' };
+}
+/** Prints one 1/0 per folder (a directory there or not), in order. */
+export function foldersExistScript(folders: string[]): string {
+  return folders.map(folder => `if [ -d ${q(folder)} ]; then printf 1; else printf 0; fi`).join('\n') || ':';
 }

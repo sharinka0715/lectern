@@ -52,8 +52,10 @@ import {
   setDesktop,
   useDesktopState,
   validHost,
+  type AgentKind,
   type ConnectionProfile,
 } from "./desktop-state";
+import { agentConnections, agentField, agentLabel, agentWorkspaces, profileAgent } from "./agents";
 import { dateTimeText, t, type LocalePreference, type MessageKey } from '../shared/i18n';
 import { promptCacheTtlPreset, promptCacheTtlPresets, type PromptCacheTtlPreset } from '../shared/prompt-cache';
 import type { DialogHookStatus } from '../shared/dialog-hooks';
@@ -86,6 +88,7 @@ type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history"
 
 export function PreferencesDialog({
   workspaces,
+  agent,
   platform,
   demo,
   newMachine = false,
@@ -94,6 +97,8 @@ export function PreferencesDialog({
   hookStatus,
 }: {
   workspaces: Workspace[];
+  /** The sidebar's tab: the machines and folders listed here are that CLI's (agents.ts). */
+  agent: AgentKind;
   platform: string;
   demo?: boolean;
   newMachine?: boolean;
@@ -125,7 +130,9 @@ export function PreferencesDialog({
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-  const sorted = orderProjects(workspaces, settings.projectOrder);
+  // Folders and machines of the sidebar's tab: Claude Code and Antigravity keep their own (agents.ts).
+  const sorted = orderProjects(agentWorkspaces(workspaces, agent), settings.projectOrder);
+  const tabConnections = agentConnections(settings.connections, agent);
   function submitConnection(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);
@@ -146,8 +153,10 @@ export function PreferencesDialog({
       name: name || host,
       host,
       port,
+      // A machine stays on the tab it was added on; the other tab may list the same host on its own.
+      ...agentField(editing?.id ? profileAgent(editing) : agent),
     };
-    if (settings.connections.some(c => c.id !== value.id && c.host === host && c.port === port)) {
+    if (settings.connections.some(c => c.id !== value.id && c.host === host && c.port === port && profileAgent(c) === profileAgent(value))) {
       setConnectionError(t('prefs.machineSaved'));
       return;
     }
@@ -377,9 +386,9 @@ export function PreferencesDialog({
           </>}
           {tab === "projects" && (
             <>
-              <h3>{t('prefs.tabProjects')}</h3>
+              <h3>{t('prefs.tabProjects')} · {agentLabel(agent)}</h3>
               <p>{t('prefs.projectsHelp')}</p>
-              {workspaceMachines(platform, settings.connections, sorted).filter(m => m.folders.length > 0).map(machine => <section key={machine.key}>
+              {workspaceMachines(platform, tabConnections, sorted).filter(m => m.folders.length > 0).map(machine => <section key={machine.key}>
                 <h4>{machine.name}</h4>
                 {machine.folders.map((w, i, folders) => (
                 <div key={w.id} className="pref-project">
@@ -464,11 +473,11 @@ export function PreferencesDialog({
           {tab === "updates" && <UpdateSettings />}
           {tab === "connections" && (
             <>
-              <h3>{t('prefs.tabConnections')}</h3>
+              <h3>{t('prefs.tabConnections')} · {agentLabel(agent)}</h3>
               <p>
                 {t('prefs.sshHelp')}
               </p>
-              {sshMachines(settings.connections, workspaces).map((machine) => {
+              {sshMachines(tabConnections, agentWorkspaces(workspaces, agent)).map((machine) => {
                 const c = machine.profile, status = connectionOf(machine.key);
                 const disconnected = status?.state === "disconnected";
                 const problem = disconnected ? t('prefs.sshDisconnected') : status?.state === "login" ? t('prefs.stateLogin') : status?.state === "unreachable" ? t('prefs.stateOffline') : status?.state === "unsupported" ? t('prefs.stateUnsupported') : "";
@@ -603,6 +612,7 @@ export function PreferencesDialog({
       </div>
       {importingSsh && (
         <SshConfigImportDialog
+          agent={agent}
           onClose={() => setImportingSsh(false)}
           onImported={count => {
             if (!count) return;

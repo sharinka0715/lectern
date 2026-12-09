@@ -556,7 +556,9 @@ exit 1`;
     return path;
   }
   async discoverHistoryProjects(target: HistoryTarget): Promise<HistoryScan> {
-    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind }, () => scanHistoryProjects(target, this.transport));
+    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind, agent: target?.agent }, () => target?.agent === 'agy'
+      ? this.agyCli.scanHistory(validateWorkspace({ id: 'history-discovery', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port }))
+      : scanHistoryProjects(target, this.transport));
   }
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
     if (workspace.agent === 'agy') return this.agyCli.discover(workspace, baselines);

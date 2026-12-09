@@ -2,7 +2,8 @@ import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderO
 import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
-import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, type ConnectionProfile } from "./desktop-state";
+import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, type AgentKind, type ConnectionProfile } from "./desktop-state";
+import { agentField, profileAgent } from "./agents";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
 import { t } from '../shared/i18n';
@@ -13,7 +14,9 @@ export interface SidebarMenuActions {
   platform: string;
   demo: boolean;
   busy: boolean;
+  /** Every saved machine (both tabs); `agent` is the sidebar tab the menu belongs to. */
   connections: ConnectionProfile[];
+  agent: AgentKind;
   addFolder(machine: WorkspaceMachine): void;
   login(machine: WorkspaceMachine): void;
   editConnections(): void;
@@ -39,7 +42,7 @@ export const revealLabel = (platform: string) => t(platform === "darwin" ? 'side
 export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActions, master?: SshMasterState): MenuEntry[] {
   const remote = machine.endpoint.kind === "ssh";
   const target = { host: machine.endpoint.host!, port: machine.endpoint.port };
-  const profile = actions.connections.find(c => c.host === machine.endpoint.host && c.port === machine.endpoint.port);
+  const profile = actions.connections.find(c => c.host === machine.endpoint.host && c.port === machine.endpoint.port && profileAgent(c) === actions.agent);
   return [
     { label: t('sidebar.addFolder'), icon: icon(FolderPlus), disabled: actions.demo, onSelect: () => actions.addFolder(machine) },
     remote && master !== "disconnected" && { label: t('sidebar.loginMachine'), icon: icon(LogIn), disabled: actions.demo, onSelect: () => actions.login(machine) },
@@ -49,7 +52,7 @@ export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActio
         hint: master && sshDisconnectHint(master), onSelect: () => disconnectSshMachine(target, machine.name) }),
     { label: t('sidebar.discoverLocal'), icon: icon(History), disabled: actions.demo, onSelect: () => actions.importHistory(machine) },
     "separator",
-    remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profile, actions.connections) },
+    remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profile, actions.connections, actions.agent) },
     remote && { label: t('sidebar.copyHost'), icon: icon(Copy), onSelect: () => copyWithToast(address(machine)) },
     remote && { label: t('sidebar.editSsh'), icon: icon(Settings2), disabled: actions.demo, onSelect: actions.editConnections },
     "separator",
@@ -57,12 +60,12 @@ export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActio
   ].filter(Boolean) as MenuEntry[];
 }
 
-async function renameMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, connections: ConnectionProfile[]) {
+async function renameMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, connections: ConnectionProfile[], agent: AgentKind) {
   const name = await promptText({ title: t('sidebar.renameMachine'), label: t('sidebar.displayName'), value: machine.name, maxLength: 100 });
   if (!name || name === machine.name) return;
   const { host, port } = machine.endpoint;
   setDesktop({ connections: profile ? connections.map(c => c === profile ? { ...c, name } : c)
-    : [...connections, { id: crypto.randomUUID(), name, host: host!, port }] });
+    : [...connections, { id: crypto.randomUUID(), name, host: host!, port, ...agentField(agent) }] });
 }
 
 async function removeMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, actions: SidebarMenuActions) {

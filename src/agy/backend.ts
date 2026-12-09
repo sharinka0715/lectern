@@ -6,7 +6,7 @@ import type { ReadResult, SubagentRead } from '../backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import { WRITE_IN_LIMIT, type NativePermissionScreen, type PermissionAction } from '../shared/native-permission';
-import type { ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
+import type { HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
@@ -21,7 +21,7 @@ import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, typ
 import { AgyTopology, translateLines, type TranslateContext } from './transcript';
 import { agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { AGY_SESSION_PREFIX, PANE_CONVERSATION, PANE_CWD, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
-  parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
+  agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
 /** agy's own settings (what a conversation's settings file adds to or replaces). */
@@ -673,6 +673,18 @@ ${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}`,
     const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined);
     if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed'));
     return catalog;
+  }
+  /** "发现会话": the folders agy's conversations on a machine worked in (its summaries index), and which still exist. */
+  async scanHistory(target: Pick<Workspace, 'kind' | 'host' | 'port'>): Promise<HistoryScan> {
+    const workspace: Workspace = { id: 'agy-history', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port, agent: 'agy' };
+    const { stdout } = await this.transport.run(workspace, agyConversationsScript(), { tag: 'agy.history', timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024 });
+    const conversations = parseAgyConversations(stdout.toString('utf8'));
+    if (!conversations) throw new Error(t('agy.historyIndexUnreadable'));
+    const folders = [...new Set(conversations.flatMap(conversation => conversation.folders))].slice(0, 1000);
+    const { stdout: found } = await this.transport.run(workspace, foldersExistScript(folders), { tag: 'agy.history.folders', timeoutMs: 30_000 });
+    const there = new Set(folders.filter((_, index) => found.toString('ascii')[index] === '1'));
+    const scan = agyHistoryProjects(conversations.filter(conversation => conversation.folders.some(folder => folders.includes(folder))), folder => there.has(folder));
+    return { ...scan, truncated: scan.truncated || folders.length >= 1000 };
   }
   /** Switch the running session's model or reasoning effort with agy's one-step commands: `/model <id>` (a base
    * model id takes the family's default effort, as agy's picker does) or `/effort <level>`, typed into the idle,

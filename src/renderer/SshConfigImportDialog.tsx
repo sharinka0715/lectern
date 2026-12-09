@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileSearch, Loader2, RefreshCw, Server, X } from "lucide-react";
 import { describeSshHost, type SshConfigImport } from "../shared/ssh-config";
-import { setDesktop, useDesktopState } from "./desktop-state";
+import { setDesktop, useDesktopState, type AgentKind } from "./desktop-state";
 import { reportActionError } from "./diagnostics";
 import { filterSshImportRows, importSshConnections, sshImportRows } from "./ssh-config-import";
 import { t } from '../shared/i18n';
 
 /** Pick Host aliases from this computer's ~/.ssh/config and save them as SSH machines. */
-export function SshConfigImportDialog({ onClose, onImported }: { onClose(): void; onImported?(count: number): void }) {
+export function SshConfigImportDialog({ agent = "claude", onClose, onImported }: { agent?: AgentKind; onClose(): void; onImported?(count: number): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const settings = useDesktopState();
   const [config, setConfig] = useState<SshConfigImport>();
@@ -22,7 +22,7 @@ export function SshConfigImportDialog({ onClose, onImported }: { onClose(): void
     finally { setLoading(false); }
   }
   useEffect(() => { dialog.current?.showModal(); void load(); }, []);
-  const rows = useMemo(() => sshImportRows(config?.hosts ?? [], settings.connections), [config, settings.connections]);
+  const rows = useMemo(() => sshImportRows(config?.hosts ?? [], settings.connections, agent), [config, settings.connections, agent]);
   const visible = filterSshImportRows(rows, query);
   const selectable = visible.filter(row => row.status === "available");
   const selected = rows.filter(row => row.status === "available" && chosen.has(row.host.alias));
@@ -38,7 +38,7 @@ export function SshConfigImportDialog({ onClose, onImported }: { onClose(): void
     });
   }
   function importSelected() {
-    const connections = importSshConnections(chosen, rows, settings.connections);
+    const connections = importSshConnections(chosen, rows, settings.connections, undefined, agent);
     setDesktop({ connections });
     onImported?.(connections.length - settings.connections.length);
     onClose();

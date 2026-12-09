@@ -4,7 +4,8 @@
 
 ## 设计
 
-- **按文件夹选 CLI**：`Workspace.agent` 为 `'agy'` 时这个文件夹的对话都由 agy 运行，缺省为 Claude Code。同一目录可以各加一次。
+- **侧栏页签**：侧栏顶部「新建对话」上方的页签切换 Claude Code 和 Antigravity，两边各有自己的机器、文件夹和「发现会话」。文件夹的 `Workspace.agent` 为 `'agy'` 时属于 Antigravity，SSH 机器（`ConnectionProfile.agent`）同理；同一目录、同一台机器可以在两边各加一次，互不影响。添加文件夹、添加机器、从 `~/.ssh/config` 导入、发现会话都归当前页签，不再让用户选 CLI。连接本身（SSH master、登录状态）按主机共用。页签跟随当前分屏里对话所属的 CLI，分屏可以一边 Claude Code、一边 Antigravity。界面文字一律写 Antigravity CLI 或 Antigravity，不写 agy（`renderer/agents.ts`、`AgentTabs.tsx`）。
+- **发现会话**：读目标机 agy 的会话索引（`conversation_summaries.db`，顶层对话最近 2000 个），按工作目录汇总条数和最近时间，并核对目录是否还在（`AgyBackend.scanHistory`）。
 - **后端分流**：`Backend` 的公开方法遇到 agy 文件夹交给 `src/agy/backend.ts` 的 `AgyBackend`；它复用 Transport、tmux 辅助函数和 pane 绑定，只替换和 CLI 有关的部分。
 - **会话记录转换**：agy 的 `transcript.jsonl` 每一步在读取时转换成 Claude Code 形状的记录（`src/agy/transcript.ts`），控制器、`TranscriptStore`、`MessageDisplay` 及其上的分页、搜索、轮次导航照常工作。游标仍是 agy 文件的字节位置。
 - **状态**：以屏幕为准（转圈行 = 忙、对话框 = 等待、其余空闲），状态栏 JSON 的 `agent_state` 会滞后，只作补充；模型、上下文、额度取自状态栏。状态栏命令沿用 Lectern 的 pane 选项回调，经 `--settings` 只对 Lectern 启动的进程生效。

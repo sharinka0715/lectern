@@ -6,6 +6,8 @@ import type {
   HistoryTarget,
   Workspace,
 } from "../shared/types";
+import type { AgentKind } from "./desktop-state";
+import { agentField, agentLabel } from "./agents";
 import { findImportedWorkspace } from "./history-import";
 import { DiscoverMachinePicker, type DiscoverMachine } from "./DiscoverMachinePicker";
 import type { SshMachine } from "./ssh-machines";
@@ -27,6 +29,7 @@ function timestampLabel(value?: string) {
 /** "Discover conversations": first the machine (this computer or an SSH one; skipped when opened for one),
  * then the folders in its Claude Code history, the ones checked added to the sidebar. */
 export function HistoryImportDialog({
+  agent,
   workspaces,
   local,
   machines,
@@ -35,6 +38,8 @@ export function HistoryImportDialog({
   onImport,
   onView,
 }: {
+  /** The sidebar's tab: whose history is read (Claude Code's or Antigravity CLI's), whose folders are added. */
+  agent: AgentKind;
   workspaces: Workspace[];
   /** This computer can be chosen (not on Windows, where Lectern works over SSH only). */
   local: boolean;
@@ -59,6 +64,7 @@ export function HistoryImportDialog({
   const [chosen, setChosen] = useState(new Set<string>());
   const [machine, setMachine] = useState<DiscoverMachine | undefined>(initial);
   const choices = (local ? 1 : 0) + machines.length;
+  const cli = agent === "agy" ? "Antigravity CLI" : "Claude Code";
   const scanProjects = useCallback(async (target: HistoryTarget) => {
     const generation = ++request.current;
     setLoading(true);
@@ -102,9 +108,9 @@ export function HistoryImportDialog({
     };
   }, []);
   useEffect(() => {
-    if (machine) void scanProjects(machine.target);
+    if (machine) void scanProjects({ ...machine.target, ...agentField(agent) });
     else { ++request.current; setScan(undefined); setScannedTarget(undefined); setError(""); setLoading(false); }
-  }, [machine, scanProjects]);
+  }, [machine, scanProjects, agent]);
 
   const importedWorkspace = (project: HistoryProject) =>
     scannedTarget &&
@@ -160,6 +166,7 @@ export function HistoryImportDialog({
       <div className="modal-header">
         <div>
 
+          <span className="eyebrow" data-discover-agent={agent}>{agentLabel(agent)}</span>
           <h2 id="history-import-title">
             {t('dialogs.discoverTitle')}
           </h2>
@@ -180,7 +187,7 @@ export function HistoryImportDialog({
         </button>
       </div>
       <p className="modal-description">
-        {t(machine ? 'dialogs.discoverIntro' : 'dialogs.pickMachineIntro')}
+        {t(machine ? 'dialogs.discoverIntro' : 'dialogs.pickMachineIntro', { cli })}
       </p>
       {!machine ? (
         <DiscoverMachinePicker local={local} machines={machines} onPick={setMachine} />
@@ -188,7 +195,7 @@ export function HistoryImportDialog({
         <div className="history-scan-loading" role="status">
           <Loader2 className="rotating" size={20} />
           <strong>{t('dialogs.scanning')}</strong>
-          <span>{t('dialogs.readOnlyScan')}</span>
+          <span>{t('dialogs.readOnlyScan', { cli })}</span>
         </div>
       ) : (
         scan && (
@@ -276,7 +283,7 @@ export function HistoryImportDialog({
               <div className="history-scan-empty">
                 <History size={23} />
                 <strong>{t('dialogs.nothingFound')}</strong>
-                <p>{t('dialogs.nothingFoundHelp')}</p>
+                <p>{t('dialogs.nothingFoundHelp', { cli })}</p>
               </div>
             )}
             {missingCount > 0 && (

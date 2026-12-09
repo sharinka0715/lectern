@@ -10,6 +10,8 @@ export function sameHistoryTarget(
   target: HistoryTarget,
 ) {
   if (workspace.kind !== target.kind) return false;
+  // Claude Code's folders and Antigravity's are kept apart, even for one directory.
+  if ((workspace.agent ?? null) !== (target.agent ?? null)) return false;
   if (
     workspace.kind === "ssh" &&
     (workspace.host !== target.host || workspace.port !== target.port)

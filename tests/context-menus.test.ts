@@ -12,7 +12,7 @@ const labels = (entries: MenuEntry[]) => normalizeMenu(entries).map(entry => ent
 const item = (entries: MenuEntry[], label: string) => entries.find((entry): entry is MenuAction => entry !== 'separator' && entry.label === label)!;
 const noop = () => {};
 const actions = (patch: Partial<SidebarMenuActions> = {}): SidebarMenuActions => ({
-  platform: 'darwin', demo: false, busy: false, connections: [], addFolder: noop, login: noop, editConnections: noop, importHistory: noop,
+  platform: 'darwin', demo: false, busy: false, connections: [], agent: 'claude', addFolder: noop, login: noop, editConnections: noop, importHistory: noop,
   newSession: noop, refresh: noop, scanHistory: noop, editWorkspace: noop, saveWorkspace: async () => {}, removeWorkspace: async () => {},
   open: noop, openBeside: noop, archiveSession: noop, editConversationSettings: noop, ...patch,
 });

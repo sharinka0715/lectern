@@ -46,6 +46,8 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
+  // Antigravity's folders are on their own sidebar tab.
+  await page.getByRole('tab', { name: 'Antigravity' }).click();
   const input = page.locator('form.composer textarea');
   const ready = (timeout = 30000) => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout });
   const assistant = page.locator('article.message-assistant:not([data-leaving])');
@@ -190,7 +192,8 @@ try {
     const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
     await firstResume.waitFor({ timeout: 30000 });
     assert.match(await firstResume.locator('input').getAttribute('placeholder'), /antigravity-cli\/settings\.json/);
-    assert.match(await firstResume.innerText(), /agy/);
+    assert.match(await firstResume.innerText(), /Antigravity CLI/);
+    assert.doesNotMatch(await firstResume.innerText(), /\bagy\b/);
     await firstResume.getByRole('button', { name: '续接', exact: true }).click();
     await ready(60000);
     await send('after resume');

@@ -2,10 +2,9 @@ import type { Namespace } from './types';
 
 /** History import and folder dialogs. */
 export const dialogs = {
-  cli: ['命令行工具', 'CLI'],
-  cliAgy: ['Antigravity CLI（agy）', 'Antigravity CLI (agy)'],
+  folderAgent: ['{name} 的文件夹', '{name} folder'],
   discoverTitle: ['发现会话', 'Discover conversations'],
-  pickMachineIntro: ['选择一台机器：读取它的 Claude Code 历史，找到其中的工作目录，勾选后添加到侧栏。', 'Choose a machine: its Claude Code history is read for the folders in it, and the ones you check are added to the sidebar.'],
+  pickMachineIntro: ['选择一台机器：读取它的 {cli} 历史，找到其中的工作目录，勾选后添加到侧栏。', 'Choose a machine: its {cli} history is read for the folders in it, and the ones you check are added to the sidebar.'],
   machines: ['可发现会话的机器', 'Machines to discover conversations on'],
   thisComputer: ['本机', 'This computer'],
   machineReady: ['已连接', 'Connected'],
@@ -18,9 +17,9 @@ export const dialogs = {
   noRemoteMachines: ['还没有远程机器。在侧栏「+ SSH」添加并连接后，也能在这里发现它上面的会话。', 'No remote machines yet. Add and connect one with "+ SSH" in the sidebar to discover its conversations here too.'],
   otherMachine: ['换一台机器', 'Another machine'],
   closeDiscover: ['关闭历史发现', 'Close history discovery'],
-  discoverIntro: ['从这台机器上 Claude Code 的历史记录找到工作目录。添加后即可阅读原有对话，需要继续时再续接会话。', 'Find folders in the Claude Code history on this machine. Once added you can read past conversations and resume them when needed.'],
+  discoverIntro: ['从这台机器上 {cli} 的历史记录找到工作目录。添加后即可阅读原有对话，需要继续时再续接会话。', 'Find folders in the {cli} history on this machine. Once added you can read past conversations and resume them when needed.'],
   scanning: ['正在查找已有会话…', 'Finding existing conversations…'],
-  readOnlyScan: ['只读取会话历史，不启动 Claude Code。', 'Only the history is read; Claude Code is not started.'],
+  readOnlyScan: ['只读取会话历史，不启动 {cli}。', 'Only the history is read; {cli} is not started.'],
   scanSummary: ['{folders} 个工作目录 · {sessions} 个会话', '{folders, plural, one {# folder} other {# folders}} · {sessions, plural, one {# conversation} other {# conversations}}'],
   deselectAll: ['取消全选', 'Deselect all'],
   selectAll: ['全选可用目录', 'Select all available'],
@@ -31,7 +30,7 @@ export const dialogs = {
   alreadyAdded: [' · 已添加', ' · already added'],
   view: ['查看', 'View'],
   nothingFound: ['还没有找到已有会话', 'No existing conversations found'],
-  nothingFoundHelp: ['请确认 Claude Code 曾在这台机器上使用过。', 'Make sure Claude Code has been used on this machine.'],
+  nothingFoundHelp: ['请确认 {cli} 曾在这台机器上使用过。', 'Make sure {cli} has been used on this machine.'],
   rescan: ['重新扫描', 'Rescan'],
   missingFolders: ['{count} 个原目录已不存在，暂时不能添加。恢复原路径后重新扫描即可保留历史对应关系。', '{count, plural, one {# original folder no longer exists} other {# original folders no longer exist}} and cannot be added. Restore the path and rescan to keep the history linked.'],
   alreadyInSidebar: ['{count} 个目录已在侧栏中，不会重复添加。', '{count, plural, one {# folder is} other {# folders are}} already in the sidebar and will not be added twice.'],
