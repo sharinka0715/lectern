@@ -3,7 +3,7 @@
 // a saved conversation of 60 turns whose first page leaves older ones unloaded. The query matches
 // across text split by bold, in any case; each match shows in turn (a long code line scrolls
 // sideways, a closed group of tool rows opens), the first one shown is the one in view or the
-// nearest above; "load earlier" adds the older matches, the current one staying; a selection
+// nearest above; "body only" (on at first) leaves out the tool rows; "load earlier" adds the older matches, the current one staying; a selection
 // seeds the query; Esc clears the highlights and gives the focus back. In the live demo chat the
 // count follows a reply as it streams in, without taking the focus from the input box.
 // Screenshots in test-results/conversation-search-*/.
@@ -130,10 +130,23 @@ try {
   report.activityCard = anchor;
   if (anchor) assert.ok(anchor.card >= anchor.bar, "the activity card moves down below the bar");
 
-  // 2. Typed: the loaded matches (turn 40 across its bold, 45, the two folded tool rows, 58, but not the
-  // rows' output, shown only when a row opens). The current one is the latest, in view at the bottom.
+  // 2. Typed: "body only" is on at first, so the prompts' and replies' matches only (turn 40 across its
+  // bold, 45, 58), not the two folded tool rows'. The current one is the latest, in view at the bottom.
+  const bodyOnly = bar().getByRole("checkbox", { name: "只搜索正文" });
+  assert.equal(await bodyOnly.isChecked(), true, "body only by default");
   await box().fill(WORD);
-  let state = await expectCount("5/5", "typed");
+  let state = await expectCount("3/3", "body only");
+  assert.equal(state.all + state.current, 3, "the tool rows' matches are not painted");
+  // (Its line is just under the bar, which has a row more for the option: it scrolls into view.)
+  assert.ok(state.turn === "58" && state.inView, "the match in view is current: " + JSON.stringify(state));
+  // Turned off: the tool rows join (but not their output, shown only when a row opens); the same match
+  // stays current, and as it is in view nothing scrolls.
+  const scrolled = () => conversation.evaluate(element => element.scrollTop);
+  const top = await scrolled();
+  await bodyOnly.uncheck();
+  state = await expectCount("5/5", "typed");
+  assert.equal(await scrolled(), top, "nothing scrolled");
+  assert.equal(await box().evaluate(element => element === document.activeElement), true, "clicked, the option leaves the focus in the box");
   assert.equal(state.all + state.current, 5, "every loaded match is painted");
   assert.equal(state.current, 1, "one current match");
   assert.equal(state.turn, "58", "the match in view is current");
@@ -141,7 +154,7 @@ try {
   report.colours = await page.evaluate(() => ["lectern-search", "lectern-search-current"].map(name =>
     getComputedStyle(document.querySelector(".message-content"), `::highlight(${name})`).backgroundColor));
   assert.deepEqual(report.colours, ["rgb(255, 227, 110)", "rgb(255, 154, 60)"]);
-  assert.ok(state.inView && state.following, "already in view: nothing scrolled, the latest message still followed");
+  assert.ok(state.inView, "in view");
   await page.screenshot({ path: path.join(output, "typed.png") });
 
   // 3. Back through them (Shift+Enter): each scrolls into view below the bar and above the input area.
@@ -203,6 +216,14 @@ try {
   assert.ok(state.scroller?.output, "a match in the opened tool's output: " + JSON.stringify(state));
   assert.ok(state.scroller.scrollTop > 0 && state.scroller.inside && state.inView, "its box scrolled down to the match: " + JSON.stringify(state.scroller));
   await page.screenshot({ path: path.join(output, "tool-output.png") });
+  // "Body only" again, the tool open: neither its command nor its output, so turns 3, 40, 45 and 58;
+  // the next one after the tool's output (turn 58's) becomes current. Off again for what follows.
+  await bodyOnly.check();
+  state = await expectCount("4/4", "body only, tool open");
+  assert.ok(state.turn === "58" && !state.scroller, "the next match in the body: " + JSON.stringify(state));
+  await page.screenshot({ path: path.join(output, "body-only.png") });
+  await bodyOnly.uncheck();
+  await page.waitForFunction(() => !/\/4$/u.test(document.querySelector(".conversation-search-count")?.textContent ?? ""));
 
   // 5. Another query from the latest message: none in view, so the nearest one above shows. Any case.
   await page.locator(".scroll-latest").click();
@@ -236,12 +257,14 @@ try {
   assert.equal(await conversation.evaluate(element => element === document.activeElement), true, "the focus is back in the conversation");
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".transcript-area")).getPropertyValue("--search-height")), "");
 
-  // 9. The live chat: the count follows the prompt sent and the reply streaming in (held after its first
+  // 9. (Turned off, "body only" stays off when the search opens again, in this pane or the other.)
+  // The live chat: the count follows the prompt sent and the reply streaming in (held after its first
   // characters, then saved), and the focus stays in the input box all along.
   await row(liveId).click();
   await page.locator(".message-assistant").first().waitFor();
   await input.click();
   await page.keyboard.press(`${primary}+F`);
+  assert.equal(await bodyOnly.isChecked(), false, "body only stays as the reader left it");
   await box().fill(WORD);
   await expectCount("无结果", "live, before");
   await input.fill(`${WORD} mock-hold`);

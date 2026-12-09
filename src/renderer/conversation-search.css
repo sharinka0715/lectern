@@ -8,10 +8,10 @@
 }
 /* The box shows the focus on the whole bar, as the input box does. */
 .conversation-search:focus-within { border-color: var(--accent); box-shadow: var(--shadow-pop), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
-.conversation-search input:focus-visible { outline: none; }
+.conversation-search input[type="text"]:focus-visible { outline: none; }
 .conversation-search-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .conversation-search-row > svg { flex: none; color: var(--muted); }
-.conversation-search input {
+.conversation-search input[type="text"] {
   flex: 1; min-width: 0; height: calc(26 * var(--ui-px)); padding: 0 4px; border: 0; outline: none; background: transparent;
   color: var(--text); font: inherit; font-size: var(--text-ui);
 }
@@ -19,8 +19,19 @@
 .conversation-search-count[data-none] { color: var(--danger); }
 .conversation-search .icon-button { flex: none; width: calc(26 * var(--ui-px)); height: calc(26 * var(--ui-px)); padding: 0; }
 .conversation-search .icon-button:disabled { opacity: .4; }
-/* Older messages are not loaded yet: the search covers only what is. */
-.conversation-search-older { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 0 4px calc(2 * var(--ui-px)) 22px; color: var(--muted); font-size: var(--text-caption); }
+/* Under the box: "body only" (the prompts and replies, not the tool rows, notices, thoughts or task
+   list), and while older messages are not loaded, that the search covers only what is. */
+.conversation-search-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: calc(3 * var(--ui-px)) 12px; padding: 0 4px calc(2 * var(--ui-px)) 22px;
+  color: var(--muted); font-size: var(--text-caption);
+}
+.conversation-search-option {
+  display: inline-flex; align-items: center; gap: 6px; color: var(--secondary-text); cursor: pointer; user-select: none;
+}
+.conversation-search-option input { width: 13px; height: 13px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.conversation-search-option:hover { color: var(--text); }
+.conversation-search-option:has(input:focus-visible) { border-radius: 6px; outline: 2px solid var(--accent); outline-offset: 1px; }
+.conversation-search-older { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .conversation-search-older button {
   padding: calc(1 * var(--ui-px)) 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent;
   color: var(--secondary-text); font-size: var(--text-caption);

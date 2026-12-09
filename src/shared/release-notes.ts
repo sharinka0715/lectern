@@ -36,6 +36,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.6',
+    features: [
+      ['对话搜索新增「只搜索正文」选项（默认勾选），只搜提问和回复，不搜工具调用、子代理结果、思考和任务清单。',
+        'Find in the conversation has a "Prompts and replies only" option, on by default, that leaves out tool calls, subagent reports, thoughts and the task list.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.3.5',
     features: [],
     changes: [

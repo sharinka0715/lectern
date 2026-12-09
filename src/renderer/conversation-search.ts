@@ -7,10 +7,16 @@
  * Searched: the messages' content (prompts, replies, the rows of tool calls and notices, what the
  * reader opened) and the task list. A tool call's input and output, and a thought, are in the DOM
  * only while open, so only then. Rows folded inside a closed group are, and a match there opens it.
+ * "Body only" (the default) keeps to the prompts and replies: no tool rows, notices, thoughts,
+ * subagent reports or task list.
  */
 
 /** Where a match may be: the messages' content and the task list. */
 const SCOPE = '.message-content, .conversation-tasks';
+/** Body only: the text of the prompts and replies… */
+const BODY = '.message-content .user-text, .message-content .markdown';
+/** …not that of a thought shown as text, a stand-in, or anything inside a tool row, notice or report. */
+const NOT_BODY = '.reply-thought, [data-fade-placeholder], .tool-block, .peer-delivery';
 /** Text not shown: KaTeX's MathML copy, content fading out, hidden or decorative elements. */
 const SKIP = '.katex-mathml, [data-leaving], [hidden], [aria-hidden="true"]:not(.katex-html), script, style, textarea, input, select';
 /** Elements whose text is apart from the text beside them: blocks, cells, and the separate parts of an activity row. */
@@ -71,9 +77,15 @@ export function joinPieces<T>(pieces: Iterable<{ text: string; block: unknown; i
 
 export type ConversationText = ReturnType<typeof joinPieces<Text>>;
 
-function* textPieces(root: Element) {
+/** The elements whose text is searched, in reading order (none inside another). */
+export function searchScopes(root: Element, bodyOnly: boolean) {
+  if (!bodyOnly) return [...root.querySelectorAll(SCOPE)];
+  return [...root.querySelectorAll(BODY)].filter(element => !element.closest(NOT_BODY) && !element.parentElement?.closest(BODY));
+}
+
+function* textPieces(root: Element, bodyOnly: boolean) {
   const blocks = new Map<Element, Element | null>();
-  for (const scope of root.querySelectorAll(SCOPE)) {
+  for (const scope of searchScopes(root, bodyOnly)) {
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: node => node instanceof Element
         ? node.matches(SKIP) ? NodeFilter.FILTER_REJECT : node.localName === 'br' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
@@ -91,8 +103,9 @@ function* textPieces(root: Element) {
   }
 }
 
-/** The text the conversation under `root` shows, with the text node each piece of it is in. */
-export const conversationText = (root: Element): ConversationText => joinPieces(textPieces(root));
+/** The text the conversation under `root` shows (only that of its prompts and replies if `bodyOnly`),
+ * with the text node each piece of it is in. */
+export const conversationText = (root: Element, bodyOnly = false): ConversationText => joinPieces(textPieces(root, bodyOnly));
 
 /** The matches of `query` in that text as ranges, in reading order. */
 export function findMatches(content: ConversationText, query: string) {

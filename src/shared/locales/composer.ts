@@ -98,6 +98,8 @@ export const composer = {
   searchNextKeys: ['Enter；F3 或 Ctrl / ⌘ + G', 'Enter; F3 or Ctrl / ⌘ + G'],
   searchClose: ['关闭搜索', 'Close search'],
   searchLoadedOnly: ['只搜索了已加载的消息', 'Only the loaded messages are searched'],
+  searchBodyOnly: ['只搜索正文', 'Prompts and replies only'],
+  searchBodyOnlyHelp: ['只搜索提问和回复的文字，不搜索修改文件、执行命令等工具调用，也不搜索子代理结果、思考和任务清单', 'Only the text of prompts and replies: not tool calls such as file edits and commands, subagent reports, thoughts or the task list'],
   latest: ['最新消息', 'Latest'],
   previewFile: ['预览文件', 'Preview file'],
   copyFilePath: ['复制文件路径', 'Copy file path'],
