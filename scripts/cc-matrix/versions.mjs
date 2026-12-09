@@ -1,4 +1,4 @@
-// node scripts/cc-matrix/versions.mjs [--from 2.1.300] [--json]
+// node scripts/cc-matrix/versions.mjs [--from 2.1.320] [--json]
 // Which Claude Code versions the compatibility matrix runs, computed from the npm
 // registry at run time so a scheduled CI run picks up new releases by itself:
 // every published version from `--from` up, one per block of ten patch versions
@@ -11,7 +11,8 @@ import { pathToFileURL } from 'node:url';
 
 const run = promisify(execFile);
 export const PACKAGE = '@anthropic-ai/claude-code';
-export const DEFAULT_FROM = '2.1.300';
+// 2.1.300 and 2.1.310 are no longer run (user, 2026-12-10): the matrix starts at the 2.1.32x block.
+export const DEFAULT_FROM = '2.1.320';
 
 const parse = version => {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
