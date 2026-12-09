@@ -95,6 +95,10 @@ test('the index walks the selected branch back from the tip: prompts, commands a
   const after = await scanned(records, tip);
   assert.deepEqual(after.entries.map(entry => entry.uuid), [ids.q1, ids.u4, ids.goal], 'not the summary, /compact\'s echo, notices or peers, nor the turns before the compaction');
   assert.equal(after.missing, undefined, 'the compaction ends the walk, not the file');
+  const boundaryRecord = records.find(r => r.uuid === ids.boundary)!;
+  assert.deepEqual(after.compaction, { uuid: ids.boundary, offset: Buffer.from(text).indexOf(JSON.stringify(boundaryRecord)), timestamp: boundaryRecord.timestamp },
+    'where it stopped: there is more before it');
+  assert.equal((await scanned(records, ids.a3)).compaction, undefined, 'back to the start: no compaction');
   const byUuid = new Map([...entries, ...after.entries].map(entry => [entry.uuid, entry]));
   assert.equal(byUuid.get(ids.u1)?.prompt, 'First "prompt" with a second line');
   assert.equal(byUuid.get(ids.u1)?.reply, 'Answer one');
@@ -144,7 +148,11 @@ test('the branch reaches back to its first unread record', () => {
   assert.equal(summary.unreadAncestor(), ids.boundary, 'the compaction itself is not read yet');
   const compacted = new TranscriptStore(SESSION);
   compacted.append(records.slice(records.findIndex(r => r.uuid === ids.boundary)) as never);
-  assert.equal(compacted.unreadAncestor(), undefined, 'nothing to list once the last compaction is read: the rail stops there');
+  assert.equal(compacted.unreadAncestor(), undefined, 'none while the loaded history starts at a compaction');
+  // Older pages read past the compaction: from the oldest loaded record before it, on to the one before that.
+  const past = new TranscriptStore(SESSION, true, true);
+  past.append(records.slice(from) as never);
+  assert.equal(past.unreadAncestor(), records.find(r => r.uuid === ids.kept)!.parentUuid, 'across the compaction loaded');
 });
 
 /** A file as the history index records it: its stamp is what the target's stat prints (transcript-pages.ts). */
@@ -175,8 +183,9 @@ test('a conversation resumed into a new file is indexed across both, in logical 
     const [first, tip] = [indexed(OLD, oldPath), indexed(SESSION, newPath)];
     const layout = new PhysicalHistoryPages({ id: SESSION, file: tip, previous: [{ file: first, end: first.size }] });
     const loadedAt = Buffer.byteLength(lines([recent, answer]));
-    const entries = await layout.turnIndex(transport, { id: 'w', name: 'w', kind: 'local', cwd: dir },
+    const { entries, compaction } = await layout.turnIndex(transport, { id: 'w', name: 'w', kind: 'local', cwd: dir },
       { layout: layout.key, before: first.size + loadedAt, inode: tip.inode, size: tip.size }, answer.uuid as string);
+    assert.equal(compaction, undefined);
     assert.deepEqual(entries.map(entry => [entry.prompt, entry.offset]),
       [['Old one', 0], ['Old two', Buffer.byteLength(lines(old.slice(0, 2)))], ['New one', first.size]]);
     assert.equal(entries[0].reply, 'Old reply');
@@ -194,4 +203,30 @@ test('the index lists the prompts the conversation shows once all of it is read,
   const shown = display.getMessages().filter(message => message.role === 'user').map(message => message.recordUuid);
   const before = await scanned(records, ids.a3), after = await scanned(records, tip);
   assert.deepEqual([...before.entries, ...after.entries].map(entry => entry.uuid), shown);
+});
+
+test('resumed into a new file after a compaction in the earlier one: the walk stops at it, in logical offsets', { skip: process.platform === 'win32' }, async () => {
+  const OLD = '88888888-2222-4333-8444-555555555555';
+  const dir = await mkdtemp(join(tmpdir(), 'lectern-turn-index-compacted-'));
+  const transport = new Transport();
+  try {
+    const u0 = user(id(), null, 'Before the compaction', { sessionId: OLD }), a0 = reply(id(), u0.uuid as string, { type: 'text', text: 'Old' });
+    const boundary = { parentUuid: null, logicalParentUuid: a0.uuid, isSidechain: false, type: 'system', subtype: 'compact_boundary', uuid: id(), timestamp: at(next), sessionId: OLD };
+    const summary = user(id(), boundary.uuid, 'Summary', { isCompactSummary: true, isVisibleInTranscriptOnly: true, sessionId: OLD });
+    const u1 = user(id(), summary.uuid as string, 'After it', { sessionId: OLD }), a1 = { ...reply(id(), u1.uuid as string, { type: 'text', text: 'Answer' }), sessionId: OLD };
+    const recent = user(id(), a1.uuid as string, 'New one'), answer = reply(id(), recent.uuid as string, { type: 'text', text: 'New reply' });
+    const lines = (records: Record<string, unknown>[]) => records.map(r => JSON.stringify(r)).join('\n') + '\n';
+    const [oldPath, newPath] = [join(dir, OLD + '.jsonl'), join(dir, SESSION + '.jsonl')];
+    await writeFile(oldPath, lines([u0, a0, boundary, summary, u1, a1]));
+    await writeFile(newPath, lines([recent, answer]));
+    const [first, tip] = [indexed(OLD, oldPath), indexed(SESSION, newPath)];
+    const layout = new PhysicalHistoryPages({ id: SESSION, file: tip, previous: [{ file: first, end: first.size }] });
+    const scan = await layout.turnIndex(transport, { id: 'w', name: 'w', kind: 'local', cwd: dir },
+      { layout: layout.key, before: first.size + Buffer.byteLength(lines([recent])), inode: tip.inode, size: tip.size }, recent.uuid as string);
+    assert.deepEqual(scan.entries.map(entry => entry.prompt), ['After it', 'New one'], 'not the turn before the compaction');
+    assert.deepEqual(scan.compaction, { uuid: boundary.uuid, offset: Buffer.byteLength(lines([u0, a0])), timestamp: boundary.timestamp });
+  } finally {
+    await transport.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

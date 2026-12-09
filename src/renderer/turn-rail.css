@@ -22,10 +22,18 @@
   background: var(--text); transform: translate(-50%, -50%) scale(1.4); pointer-events: none;
 }
 .turn-dot.loading { animation: turn-dot-pulse 900ms ease-in-out infinite; }
+/* A compaction: a short line across the rail, in a gap of its own between the turns. */
+.turn-compact {
+  position: absolute; left: 50%; width: 22px; height: 0; border-top: 2px solid var(--signal); border-radius: 1px;
+  transform: translate(-50%, -50%); opacity: .85; pointer-events: none;
+}
+.turn-compact.hovered { width: 26px; border-top-width: 3px; opacity: 1; }
 /* Too many turns for dots: short ticks, as close as the height allows; loaded ones darker. */
 .turn-rail-track.ticks .turn-dot { width: 10px; height: 2px; border-radius: 1px; background: var(--muted); }
 .turn-rail-track.ticks .turn-dot.unloaded { background: var(--line-strong); box-shadow: none; }
 .turn-rail-track.ticks .turn-dot.current { background: var(--text); }
+/* Hundreds of turns, under 2.5 px apart: hairlines, so they do not run into one block. */
+.turn-rail-track.dense .turn-dot { height: 1px; border-radius: 0; }
 .turn-rail-track.ticks .turn-hover { width: 10px; height: 2px; border-radius: 1px; transform: translate(-50%, -50%) scale(1.6, 1.5); }
 @keyframes turn-dot-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {

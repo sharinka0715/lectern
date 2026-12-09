@@ -18,7 +18,7 @@ import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
-import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry } from '../shared/types';
+import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan } from '../shared/types';
 import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
@@ -80,8 +80,8 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   older?: { cursor: HistoryCursor; ticket: string; extending?: boolean; reading?: Promise<SessionSnapshot> };
   /** The turns before `before` (turn-index.ts): still valid while the history cursor stays at or after it in the
    * same file and layout (pages read since only load some of them). `reading` is the scan in flight. */
-  turnIndex?: { layout?: string; inode: string; before: number; entries: TurnIndexEntry[] };
-  turnIndexReading?: Promise<TurnIndexEntry[]>;
+  turnIndex?: { layout?: string; inode: string; before: number; tip: string } & TurnScan;
+  turnIndexReading?: Promise<TurnScan>;
   /** The session's subagent folder as the poll last listed it, and when (core/subagent-status.ts). */
   subagents?: SubagentListing; subagentsAt?: number;
   /** The rewind panel's stage as last read (diagnostics: controller.rewind.view). */
@@ -573,24 +573,27 @@ export class Controller extends EventEmitter {
     try { return await older.reading; }
     finally { older.reading = undefined; }
   }
-  /** The turns of the selected branch before the loaded messages and since the last compaction, oldest first
-   * (backend/turn-index.ts): one scan on the target, kept while later pages only load some of those turns. */
-  async turnIndex(workspaceId: string, sessionId: string): Promise<TurnIndexEntry[]> {
+  /** The turns of the selected branch before the loaded messages, back to the nearest compaction above them
+   * (or the start), oldest first (backend/turn-index.ts): one scan on the target, kept while later pages only
+   * load some of those turns; read again once the pages loaded reach that compaction and go past it. */
+  async turnIndex(workspaceId: string, sessionId: string): Promise<TurnScan> {
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) throw new Error(t('controller.loadInOwnConversation'));
     const cursor = watch.older?.cursor;
-    if (!cursor) return [];
-    // None once the last compaction is loaded (the rail stops there), even after a scan from before it.
+    if (!cursor) return { entries: [] };
+    // None once the loaded pages start at a compaction or at the start (the rail stops there).
     const tip = watch.display.unreadAncestor();
-    if (!tip) return [];
+    if (!tip) return { entries: [] };
     const cached = watch.turnIndex;
-    if (cached && cached.layout === cursor.layout && cached.inode === cursor.inode && cursor.before <= cached.before) return cached.entries;
+    // The same stretch as the scan (from its tip back to its compaction): the pages read since loaded some of it.
+    if (cached && cached.layout === cursor.layout && cached.inode === cursor.inode && cursor.before <= cached.before
+        && (cached.tip === tip || !cached.compaction || cursor.before > cached.compaction.offset)) return { entries: cached.entries, ...(cached.compaction && { compaction: cached.compaction }) };
     if (watch.turnIndexReading) return watch.turnIndexReading;
     const reading = diagnostic.operation('controller.turn_index', { watchId: watch.id, before: cursor.before }, async () => {
-      const entries = await this.backend.turnIndex(watch.workspace, watch.sessionId, cursor, tip);
-      if (this.watch === watch) watch.turnIndex = { layout: cursor.layout, inode: cursor.inode, before: cursor.before, entries };
-      diagnostic.event('controller.turn_index.read', { watchId: watch.id, before: cursor.before, turns: entries.length });
-      return entries;
+      const scan = await this.backend.turnIndex(watch.workspace, watch.sessionId, cursor, tip);
+      if (this.watch === watch) watch.turnIndex = { layout: cursor.layout, inode: cursor.inode, before: cursor.before, tip, ...scan };
+      diagnostic.event('controller.turn_index.read', { watchId: watch.id, before: cursor.before, turns: scan.entries.length, compaction: !!scan.compaction });
+      return scan;
     });
     watch.turnIndexReading = reading;
     try { return await reading; }

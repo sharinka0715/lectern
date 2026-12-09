@@ -43,6 +43,10 @@ export const releaseNotes: ReleaseNote[] = [
       ['回答过的问答在正文中显示为单独的卡片，列出每个问题和你选的答案及备注，不再折叠在工具调用里。',
         'An answered question shows in the reply as a card of its own, each question with your answer and notes, no longer folded among the tool calls.'],
     ],
+    changes: [
+      ['对话左侧的轮次导航随往上翻加载扩展：先列到最近一次压缩，读到压缩之前就接着列到上一次压缩或对话开头，每次压缩处画一条分隔线。',
+        'The turn rail grows as older history loads: first back to the last compaction, then on to the one before (or the start) once pages before it are read, with a line at each compaction.'],
+    ],
     fixes: [
       ['通过 SSH 回答问答和权限卡片快了许多：每按一个键只走一趟网络，对话框一关卡片就消失。',
         'Answering question and permission cards over SSH is much faster: one round trip a key, and the card goes as soon as the dialog closes.'],

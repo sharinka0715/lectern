@@ -1,6 +1,6 @@
 import { Component, createRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Laptop, Server } from "lucide-react";
-import type { ChatMessage, MessageAttachment, SessionSnapshot, TurnIndexEntry, Workspace } from "../shared/types";
+import type { ChatMessage, MessageAttachment, SessionSnapshot, TurnScan, Workspace } from "../shared/types";
 import { TurnRail } from "./TurnRail";
 import type { RailTurn } from "./turn-rail";
 import type { ArtifactTarget } from "./ArtifactDrawer";
@@ -25,7 +25,7 @@ interface Props {
   loadEarlier: (cursor: string) => Promise<void>;
   /** The turns older than the loaded messages, for the turn rail (TurnRail.tsx), and reading older pages
    * until one of them is loaded. */
-  turnIndex?: () => Promise<TurnIndexEntry[]>;
+  turnIndex?: () => Promise<TurnScan>;
   loadThroughTurn?: (uuid: string) => Promise<void>;
   onFollowLatest: (following: boolean) => void;
   onRewind?: (uuid: string) => void;
@@ -50,7 +50,7 @@ interface State {
   /** The search bar (Ctrl+F, ⌘F on macOS): `request` counts the presses, each focusing it again. */
   search?: { request: number; seed?: string };
   /** The turn rail: the older turns, the one being read up to (its key) and one that could not be. */
-  older: TurnIndexEntry[];
+  older: TurnScan;
   turnLoading?: string;
   turnFailed?: { key: string; message: string };
 }
@@ -67,6 +67,8 @@ function replyLayoutChanged(previous: Props, current: Props) {
   return previous.replyDetail !== current.replyDetail || previous.showThinkingAsText !== current.showThinkingAsText;
 }
 
+/** No turns before the loaded ones (none read, or none to read). */
+const NO_SCAN: TurnScan = { entries: [] };
 /** Messages that already faded in once (a new chat's first message shows again when the chat opens). */
 const introduced = new Set<string>();
 const introduce = (id: string) => {
@@ -78,7 +80,7 @@ const introduce = (id: string) => {
 // reader can keep scrolling while an IPC request (or another pane's request)
 // is in flight, so its offset at request time would be stale.
 export class ConversationTranscript extends Component<Props, State, ScrollAnchor | null> {
-  state: State = { readingEarlier: false, loading: false, older: [] };
+  state: State = { readingEarlier: false, loading: false, older: NO_SCAN };
   /** The latest turn index request, and the turn to bring into view once its page is in. */
   private turnRequest = 0;
   private revealUuid?: string;
@@ -447,7 +449,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private readTurnIndex() {
     const request = ++this.turnRequest, read = this.props.turnIndex;
     if (!this.props.historyPage?.hasOlder || !read) {
-      if (this.state.older.length) this.setState({ older: [] });
+      if (this.state.older !== NO_SCAN) this.setState({ older: NO_SCAN });
       return;
     }
     void (async () => {

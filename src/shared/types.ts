@@ -254,14 +254,25 @@ export interface TurnIndexEntry {
   prompt: string;
   reply?: string;
 }
+/** The turns before the loaded messages back to the nearest compaction above them, or to the start
+ * (`compaction` absent): its boundary record, where it is (logical offset) and when it was written. */
+export interface TurnScan {
+  entries: TurnIndexEntry[];
+  compaction?: { uuid: string; offset: number; timestamp?: string };
+}
 export interface ChatMessage {
   /** Active-branch, persisted human checkpoint; never a GUI turn index. */
   rewindUuid?: string;
   /** A persisted prompt: the uuid of its record (TurnIndexEntry.uuid). */
   recordUuid?: string;
-  /** A compaction comes after this message on the selected branch (the last message of the turn before it):
-   * the turn rail (TurnRail.tsx) lists only the turns after the last such message. */
+  /** A compaction comes after this message on the selected branch (the last message of the turn before it),
+   * the turn rail (TurnRail.tsx) draws a line there. */
   beforeCompact?: boolean;
+  /** That compaction: its boundary record and when it was written. */
+  compactAfter?: { uuid: string; at?: string };
+  /** The loaded history starts with a compaction before this message (none of the turns before it is
+   * loaded): the rail draws its line above the first turn. */
+  afterCompact?: { uuid: string; at?: string };
   taskNotifications?: ReplyNotice[];
   peerMessages?: (PeerMessage & { textOffset: number; toolsBefore: number; notificationsBefore?: number })[];
   attachments?: MessageAttachment[];
@@ -727,7 +738,7 @@ export interface DesktopAPI {
   prefetchSession(workspaceId: string, sessionId: string): Promise<void>;
   loadEarlierMessages(workspaceId: string, sessionId: string, cursor: string, sizeMiB?: number): Promise<SessionSnapshot>;
   /** The turns of the selected branch older than the loaded messages, oldest first (backend/turn-index.ts). */
-  turnIndex(workspaceId: string, sessionId: string): Promise<TurnIndexEntry[]>;
+  turnIndex(workspaceId: string, sessionId: string): Promise<TurnScan>;
   /** Read older pages until the turn whose prompt record is `uuid` is loaded. */
   loadThroughTurn(workspaceId: string, sessionId: string, uuid: string, sizeMiB?: number): Promise<SessionSnapshot>;
   readHandoffHistory(workspaceId: string, tipId: string, sourceId: string, cursor?: string, sizeMiB?: number, view?: ChatView): Promise<HandoffHistorySnapshot>;

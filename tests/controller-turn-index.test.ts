@@ -6,7 +6,7 @@ import test from 'node:test';
 import type { Backend, HistoryCursor, ReadResult } from '../src/backend';
 import { Controller } from '../src/main/controller';
 import { WorkspaceStore } from '../src/main/store';
-import type { TurnIndexEntry } from '../src/shared/types';
+import type { TurnIndexEntry, TurnScan } from '../src/shared/types';
 
 // Three turns of a question and an answer; the first page holds the third, older pages the others.
 function pair(n: number) {
@@ -16,7 +16,7 @@ function pair(n: number) {
 }
 const first: HistoryCursor = { before: 1234, size: 9876, inode: '71' };
 
-async function fixture(pages: Map<number, { jsonl: Buffer; olderCursor?: HistoryCursor }>, index: TurnIndexEntry[], firstPage = pair(3)) {
+async function fixture(pages: Map<number, { jsonl: Buffer; olderCursor?: HistoryCursor }>, index: TurnIndexEntry[] | TurnScan, firstPage = pair(3)) {
   const directory = await mkdtemp(path.join(tmpdir(), 'lectern-turn-index-'));
   const store = new WorkspaceStore(directory);
   await store.save({ id: 'project', name: 'Turns', kind: 'local', cwd: '/tmp' });
@@ -25,7 +25,7 @@ async function fixture(pages: Map<number, { jsonl: Buffer; olderCursor?: History
     readSession: async (): Promise<ReadResult> => ({ session: { id: 'session', title: 'Turns', mapping: 'manual' }, screen: '', active: false,
       reset: true, jsonl: firstPage, hasMore: false, olderCursor: first }),
     readOlderHistory: async (_w: unknown, _s: string, cursor: HistoryCursor, sizeMiB?: number) => { reads.push({ before: cursor.before, sizeMiB }); return pages.get(cursor.before)!; },
-    turnIndex: async (_w: unknown, _s: string, cursor: HistoryCursor, tip: string) => { scans.push({ before: cursor.before, tip }); return index; },
+    turnIndex: async (_w: unknown, _s: string, cursor: HistoryCursor, tip: string) => { scans.push({ before: cursor.before, tip }); return Array.isArray(index) ? { entries: index } : index; },
     resetRead() {}, async dispose() {},
   } as unknown as Backend;
   const controller = new Controller(store, backend);
@@ -39,7 +39,7 @@ test('older turns are scanned once from the first unread record, and a turn is l
   const { controller, scans, reads, cleanup } = await fixture(pages(), index);
   try {
     await controller.watchSession('project', 'session');
-    assert.deepEqual(await controller.turnIndex('project', 'session'), index);
+    assert.deepEqual(await controller.turnIndex('project', 'session'), { entries: index });
     assert.deepEqual(scans, [{ before: first.before, tip: 'a2' }], 'walked back from the parent of the oldest loaded prompt');
     // Pages read since only load some of those turns: the same list serves.
     await controller.turnIndex('project', 'session');
@@ -49,7 +49,7 @@ test('older turns are scanned once from the first unread record, and a turn is l
       [['Question 1', 'u1'], ['Question 2', 'u2'], ['Question 3', 'u3']]);
     assert.deepEqual(reads, [{ before: first.before, sizeMiB: 4 }, { before: 600, sizeMiB: 4 }], 'pages of the preferred size until the turn is in');
     assert.equal(shown.historyPage?.hasOlder ?? false, false);
-    assert.deepEqual(await controller.turnIndex('project', 'session'), [], 'nothing older is left');
+    assert.deepEqual(await controller.turnIndex('project', 'session'), { entries: [] }, 'nothing older is left');
   } finally { await cleanup(); }
 });
 
@@ -71,15 +71,19 @@ test('loading through a far turn reads up to its start in one page; a turn never
   } finally { await ghost.cleanup(); }
 });
 
-test('the rail goes back to the last compaction only: none is scanned once it is loaded', async () => {
+test('loaded from a compaction on, nothing is scanned; pages read past it, the stretch before it is', async () => {
   // The first page starts at a compaction after the second turn: the summary, then the third turn.
   const compaction = [JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', parentUuid: null, logicalParentUuid: 'a2', sessionId: 'session' }),
     JSON.stringify({ type: 'user', uuid: 's', parentUuid: 'b', sessionId: 'session', isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'Summary' } })];
   const third = pair(3).toString().replace('"parentUuid":"a2"', '"parentUuid":"s"');
   const { controller, scans, cleanup } = await fixture(pages(), index, Buffer.from(compaction.join('\n') + '\n' + third));
   try {
-    await controller.watchSession('project', 'session');
-    assert.deepEqual(await controller.turnIndex('project', 'session'), []);
+    const opened = await controller.watchSession('project', 'session');
+    assert.deepEqual(await controller.turnIndex('project', 'session'), { entries: [] });
     assert.deepEqual(scans, [], 'no scan on the target');
+    // The page before it: the second turn, its question's parent a1 not read yet; scanned from there.
+    await controller.loadEarlierMessages('project', 'session', opened.historyPage!.cursor!);
+    assert.deepEqual(await controller.turnIndex('project', 'session'), { entries: index });
+    assert.deepEqual(scans, [{ before: 600, tip: 'a1' }]);
   } finally { await cleanup(); }
 });
