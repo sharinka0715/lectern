@@ -188,7 +188,14 @@ export function toolCompletedAt(content: string): string | undefined {
  * `agentId`: the conversation is that subagent's own (records are a sidechain, as Claude Code's subagent files). */
 export interface TranslateContext { conversation: string; cwd?: string; sessionId?: string; agentId?: string;
   /** When a reply step ended (ISO), when known: agy's database (step-times.ts); the transcript has only start times. */
-  endOf?: (step: AgyStep) => string | undefined }
+  endOf?: (step: AgyStep) => string | undefined;
+  /** A record that ends a turn (turn_duration) or marks a stopped reply but has no time yet: the end was not known when
+   * read (the live read asks again, AgyBackend; `untimed` gives the record with its time). */
+  unended?: (record: JsonRecord, step: AgyStep) => void }
+
+/** A turn's end record read before its time was known (TranslateContext.unended), with the time: the same record (id,
+ * parent), now with when the step ended, which replaces it in the projection. */
+export const untimed = (record: JsonRecord, at: string): JsonRecord => ({ ...record, timestamp: at });
 
 const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** What agy hands an agent between turns: "[Message] timestamp=… sender=<conversation or system> priority=… content=…". */
@@ -254,6 +261,12 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
   const chain = (records: JsonRecord[]): JsonRecord[] => records.map((record, index) =>
     ({ ...record, parentUuid: index === 0 ? link.parent : records[index - 1].uuid }));
   const meta = (): JsonRecord[] => chain([{ ...base(), type: 'system', subtype: 'agy_step', isMeta: true, agyType: step.type }]);
+  // The record `id` among these, if it ends the turn or marks a stopped reply and has no time yet: reported (unended).
+  const unended = (records: JsonRecord[], id: string): JsonRecord[] => {
+    const record = records.find(item => item.uuid === id);
+    if (record && record.timestamp === undefined && (record.subtype === 'turn_duration' || record.type === 'user')) context.unended?.(record, step);
+    return records;
+  };
   // Claude Code's goal records (core/goal-records.ts), which Lectern's goal pill and events read.
   const goalStatus = (part: string | undefined, status: JsonRecord): JsonRecord => ({ ...base(part), type: 'attachment', attachment: { type: 'goal_status', ...status } });
   switch (step.type) {
@@ -280,22 +293,24 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
         // Esc pauses agy's goal: the next message goes on with it (Claude Code's own notice for a paused goal).
         const records = plannerRecords(step, base, link, context.endOf?.(step));
         const paused = { ...base('paused'), type: 'system', subtype: 'informational', content: 'Goal paused · the next message continues it' };
-        return chain([...records.slice(0, -1), paused, records.at(-1)!]);
+        return unended(chain([...records.slice(0, -1), paused, records.at(-1)!]), link.id);
       }
       // A reply with no tool call left ends the turn (with a goal, only the one that ends it: agy's stop hook sends the
       // others back to work): Claude Code's turn_duration record, which the reply's end time and duration come from.
-      // Only when the step's end is known (the transcript says when steps start); a subagent's conversation has none,
-      // as Claude Code's subagent transcripts.
+      // The turn is over whether or not its end is known (the transcript says when steps start; a live read may come
+      // before agy's database has the end, and asks again): without it the record has no time and none is shown. A
+      // subagent's conversation has none, as Claude Code's subagent transcripts.
       const endAt = context.endOf?.(step);
-      const ends = !!endAt && !context.agentId && step.status === 'DONE' && !step.tool_calls?.length && (goal === undefined || !!marker);
+      const ends = !context.agentId && step.status === 'DONE' && !step.tool_calls?.length && (goal === undefined || !!marker);
       const end = (part?: string): JsonRecord[] => ends ? [{ ...base(part), timestamp: endAt, type: 'system', subtype: 'turn_duration' }] : [];
       const reply: Base = ends ? part => base(part ?? 'reply') : base;
-      if (!marker) return chain([...plannerRecords(step, reply, link, endAt), ...end()]);
+      const slot = (records: JsonRecord[], part?: string) => unended(records, part ? uuidFrom(`${link.id}:${part}`) : link.id);
+      if (!marker) return slot(chain([...plannerRecords(step, reply, link, endAt), ...end()]));
       const stripped = { ...step, content: (step.content ?? '').replace(GOAL_MARKER, ' ').trim() };
-      if (goal === undefined || step.status === 'CANCELED') return chain([...plannerRecords(stripped, reply, link, endAt), ...end()]);
+      if (goal === undefined || step.status === 'CANCELED') return slot(chain([...plannerRecords(stripped, reply, link, endAt), ...end()]));
       // The goal ends with this reply: met, or cancelled at the user's request. The goal record keeps the line's id.
-      return chain([...plannerRecords(stripped, part => base(part ?? 'reply'), link), ...end('duration'),
-        goalStatus(undefined, marker === 'COMPLETE' ? { met: true, condition: goal } : { met: true, sentinel: true, condition: goal })]);
+      return slot(chain([...plannerRecords(stripped, part => base(part ?? 'reply'), link), ...end('duration'),
+        goalStatus(undefined, marker === 'COMPLETE' ? { met: true, condition: goal } : { met: true, sentinel: true, condition: goal })]), 'duration');
     }
     case 'GENERIC': {
       const failed = step.status === 'CANCELED' || step.status === 'INVALID' || step.status === 'ERROR';

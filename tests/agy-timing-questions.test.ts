@@ -61,6 +61,9 @@ test('agy timing: without agy\'s database no end time or duration is made up; a 
   // A database row at a line's index that is another step (created at another time: a rewind) gives no end.
   const times = timedSteps(), rewound = linesOf('timed.transcript.jsonl').map(line => JSON.parse(line.text) as AgyStep).filter(step => step.step_index === 13);
   assert.deepEqual(rewound.map(step => stepEnd(times, step)), [undefined, '2026-12-09T11:03:42.419Z']);
+  // The line's second and the row's may be a second apart (read across a second's turn); more is another step.
+  const row = times.get(13)!, at = (ms: number) => ({ step_index: 13, created_at: new Date(Math.floor((row.created + ms) / 1000) * 1000).toISOString() });
+  assert.deepEqual([-1000, 1000, -2000, 2000].map(ms => stepEnd(times, at(ms))), ['2026-12-09T11:03:42.419Z', '2026-12-09T11:03:42.419Z', undefined, undefined]);
 });
 
 test('agy timing: while a goal runs its replies do not end the turn; the one that meets it does', () => {

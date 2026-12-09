@@ -12,9 +12,10 @@ export interface AgyCursor { inode: string; offset: number }
 /** Prints "inode size start count\n", `count` bytes from start (at most `max`) and, with `index`, one
  * "offset step type calls" row for each line before start (AGY_INDEX_AWK); or "missing\n". With `ends`: then a line
  * "@ends" and when the replies that end a turn in those bytes ended (step-times.ts), from the line that starts at
- * `ends.from` when the read goes on from the cursor (the line it had read part of). */
+ * `ends.from` when the read goes on from the cursor (the line it had read part of), and of the steps `ends.steps` (read
+ * before when their end was not known yet). */
 export function transcriptWindowScript(path: string, cursor: AgyCursor | undefined, max = LIVE_BYTES, tail = TAIL_BYTES, index = !cursor,
-  ends?: { conversation: string; from?: number }): string {
+  ends?: { conversation: string; from?: number; steps?: readonly number[] }): string {
   const inode = cursor ? cursor.inode.replace(/[^0-9]/g, '') : '';
   const from = cursor && ends?.from !== undefined && ends.from <= cursor.offset ? Math.max(0, Math.floor(ends.from)) : undefined;
   return `f=${path}
@@ -31,7 +32,7 @@ if [ -f "$f" ]; then
   ${index ? `if [ "$start" -gt 0 ]; then head -c "$start" "$f" | LC_ALL=C awk ${shellQuote(AGY_INDEX_AWK)}; fi` : ':'}
   ${ends ? `printf '\\n@ends\\n'; efrom=$start
   ${from !== undefined ? `[ "$start" = '${cursor!.offset}' ] && efrom=${from}` : ':'}
-  ${stepEndsScript(ends.conversation, 'tail -c +$((efrom + 1)) "$f" | head -c $((start + count - efrom))')}` : ':'}
+  ${stepEndsScript(ends.conversation, 'tail -c +$((efrom + 1)) "$f" | head -c $((start + count - efrom))', ends.steps)}` : ':'}
 else printf 'missing\n'; fi`;
 }
 const shellQuote = (text: string) => `'${text.replace(/'/g, `'"'"'`)}'`;

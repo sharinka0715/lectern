@@ -77,11 +77,13 @@ export function parseStepTimes(text: string): Map<number, StepTime> | undefined 
   return times;
 }
 
-/** When the step of this transcript line ended (ISO), if the database row at its index is this step: created in the
- * same second as the line says (a rewind reuses indices; the database keeps only the current branch). */
+/** When the step of this transcript line ended (ISO), if the database row at its index is this step: created when the
+ * line says, to the second (a rewind reuses indices; the database keeps only the current branch, and a step that took
+ * an index over was created well after: a rewind takes the menu and a new prompt). A second either way, in case the
+ * two times are read apart across a second's turn. */
 export function stepEnd(times: ReadonlyMap<number, StepTime> | undefined, step: Pick<AgyStep, 'step_index' | 'created_at'>): string | undefined {
   const time = times?.get(step.step_index), created = Date.parse(step.created_at ?? '');
-  if (!time?.ended || !Number.isFinite(created) || Math.floor(time.created / 1000) * 1000 !== created) return;
+  if (!time?.ended || !Number.isFinite(created) || Math.abs(Math.floor(time.created / 1000) * 1000 - created) > 1000) return;
   return new Date(time.ended).toISOString();
 }
 
@@ -92,26 +94,35 @@ export function agyDatabasePath(conversation: string): string {
 }
 
 /** Over transcript lines: the query for the rows of the replies that end a turn (DONE without a tool call) or were
- * interrupted (CANCELED), by step index; nothing without one. Many of them (an old page of a long conversation): the
- * range from the first to the last instead of a list. Top-level keys come before the content (as AGY_INDEX_AWK). */
+ * interrupted (CANCELED), by step index, and the steps in EXTRA ("3,7": read before with no end yet); nothing without
+ * one. Many of them (an old page of a long conversation): the range from the first to the last instead of a list.
+ * Top-level keys come before the content (as AGY_INDEX_AWK). */
 export const STEP_ENDS_AWK = `
+function add(s) {
+  if (s in seen) return
+  seen[s] = 1; list = list (n++ ? "," : "") s
+  if (n == 1 || s < lo) lo = s
+  if (n == 1 || s > hi) hi = s
+}
 {
   if (!match($0, /"type":"[A-Z_]+"/) || substr($0, RSTART + 8, RLENGTH - 9) != "PLANNER_RESPONSE") next
   if (!match($0, /"step_index":[0-9]+/)) next
   s = substr($0, RSTART + 13, RLENGTH - 13) + 0
   st = match($0, /"status":"[A-Z_]+"/) ? substr($0, RSTART + 10, RLENGTH - 11) : ""
   if (st != "CANCELED" && (st != "DONE" || index($0, "\\"tool_calls\\":[{"))) next
-  if (s in seen) next
-  seen[s] = 1; list = list (n++ ? "," : "") s
-  if (n == 1 || s < lo) lo = s
-  if (n == 1 || s > hi) hi = s
+  add(s)
 }
-END { if (n) printf "select idx, hex(metadata) as m from steps where %s", (n > 4000 ? "idx between " lo " and " hi : "idx in (" list ")") }`;
+END {
+  k = split(EXTRA, more, ",")
+  for (j = 1; j <= k; j++) if (more[j] ~ /^[0-9]+$/) add(more[j] + 0)
+  if (n) printf "select idx, hex(metadata) as m from steps where %s", (n > 4000 ? "idx between " lo " and " hi : "idx in (" list ")") }`;
 
 /** The rows (JSON, or "none") of the steps that end a turn in the transcript lines `lines` (a shell command printing
- * them) from the conversation's database: one sqlite3 (or Python) call in the same command as the read. */
-export function stepEndsScript(conversation: string, lines: string): string {
-  return `lectern_ends=$(${lines} | LC_ALL=C awk ${q(STEP_ENDS_AWK)})
+ * them), and of the steps `extra`, from the conversation's database: one sqlite3 (or Python) call in the same command
+ * as the read. */
+export function stepEndsScript(conversation: string, lines: string, extra: readonly number[] = []): string {
+  const more = extra.filter(step => Number.isSafeInteger(step) && step >= 0).join(',');
+  return `lectern_ends=$(${lines} | LC_ALL=C awk -v EXTRA=${q(more)} ${q(STEP_ENDS_AWK)})
 if [ -n "$lectern_ends" ]; then
 ${agySqliteScript(agyDatabasePath(conversation), '"$lectern_ends"')}
 else printf '[]'; fi`;

@@ -28,7 +28,7 @@ import { tmuxLiteral } from '../backend/typed-input';
 import type { ActivityReadTarget } from '../core/session-activity';
 import { decodeActivityFiles } from '../backend/activity-files';
 import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
-import { AgyTopology, lineOffset, translateLines, type AgyStep, type TranslateContext } from './transcript';
+import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranslateContext } from './transcript';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
 import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -63,6 +63,10 @@ export function subagentFile(row: AgySubagent): SubagentFile {
     ...(row.killed && { stoppedByUser: true }), ...(row.updatedAt && { modifiedAt: row.updatedAt, metaModifiedAt: row.updatedAt }) };
 }
 
+/** A turn's end record read before its step's end was in agy's database (AgyBackend.settleEnds), since when (ms). */
+interface Unended { record: JsonRecord; step: Pick<AgyStep, 'step_index' | 'created_at'>; since: number }
+const UNENDED_MAX = 16, UNENDED_MS = 60_000;
+
 /** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
 export class AgyBackend {
   private readonly locations = new Map<string, AgyLocation>();
@@ -73,7 +77,9 @@ export class AgyBackend {
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
   /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
-  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string> }>();
+  /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
+  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string>;
+    unended?: Unended[] }>();
   /** When reply steps ended, as agy's database said in reads so far (step-times.ts), by conversation and step index: a
    * finished step's time does not change, and a later read whose query fails still has it. */
   private readonly stepTimes = new Map<string, Map<number, StepTime>>();
@@ -337,7 +343,7 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
    * logs (`extra` before them), and the transcript from the cursor (with step times and, for `steps`, the foreground
    * commands' output so far from agy's database). */
   private pollScript(sessionId: string, conversation: string | undefined, cursor: AgyCursor | undefined, separator: string, subagents = false, partial = 0,
-    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = []): string {
+    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = [], unended: number[] = []): string {
     const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
     const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
     const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
@@ -360,7 +366,7 @@ ${outputs || ':'}
 fi` : ''}
 printf '%s' ${q(separator)}
 ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor, undefined, undefined, undefined,
-  { conversation, ...(cursor && { from: cursor.offset - partial }) }) : "printf 'missing\\n'"}`;
+  { conversation, ...(cursor && { from: cursor.offset - partial }), steps: unended }) : "printf 'missing\\n'"}`;
   }
   /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index).
    * `activityTargets`: background tasks whose logs to sample (SessionActivityStore.targets). */
@@ -378,7 +384,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       return step === undefined ? [] : [{ toolId, step, command }];
     });
     const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state, separator, listSubagents, state?.pending.length,
-      extra, activityTargets, running.map(item => item.step)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
+      extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
@@ -414,11 +420,14 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     let topology = reset ? undefined : state!.topology;
     if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); }
     const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
-    const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf: this.endsOf(conversation, window.times) }, topology) : [];
+    const endOf = this.endsOf(conversation ?? sessionId, window.times), fresh: Unended[] = [];
+    const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf,
+      unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology) : [];
+    const ends = this.settleEnds(endOf, reset ? [] : state!.unended, fresh);
     this.noteLaunched(key, records);
     const commands = foregroundCommands(reset ? new Map() : new Map(state!.commands), records);
     const end = window.start + window.data.length;
-    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology, commands });
+    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology, commands, unended: ends.waiting });
     const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')), ...foregroundSamples(parseStepPayloads(outputRows), running)];
     const olderCursor: HistoryCursor | undefined = reset && !window.missing && window.start + skipped > 0 ? { before: window.start + skipped, inode: window.inode, size: window.size } : undefined;
     const listed = conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
@@ -435,13 +444,26 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const observation = line && launch?.gateway ? agyGatewayObservation(line, launch) : line;
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
         ...(pane && { paneId: pane.id }), mapping: pane ? 'exact' : 'unbound', status: live ? nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle' : 'history' },
-      screen: '', viewport: '', jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
+      screen: '', viewport: '', jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
       hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
       screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
     });
+  }
+  /** Turn end records read with no time (TranslateContext.unended) and those still waiting from earlier reads: the ones
+   * whose step's end this read brought, as revisions (the same record with its time, after this read's own records), and
+   * the rest, still asked for in the next reads (the newest UNENDED_MAX, for UNENDED_MS). A live read can see a reply's
+   * line before agy's database has the step's end; the turn is over either way, only its time waits. */
+  private settleEnds(endOf: (step: AgyStep) => string | undefined, earlier: readonly Unended[] = [], fresh: readonly Unended[] = [], now = Date.now()) {
+    const revised: JsonRecord[] = [], waiting: Unended[] = [];
+    for (const item of earlier) {
+      const at = endOf(item.step as AgyStep);
+      if (at) revised.push(untimed(item.record, at));
+      else if (now - item.since < UNENDED_MS) waiting.push(item);
+    }
+    return { revised, waiting: [...waiting, ...fresh].slice(-UNENDED_MAX) };
   }
   /** The end of a reply step (TranslateContext.endOf), from the times read along with the lines and those read before. */
   private endsOf(conversation: string, times: Map<number, StepTime> | undefined): (step: AgyStep) => string | undefined {
@@ -505,19 +527,23 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     let state = this.reads.get(key);
     if (state && (!cursor || cursor.inode !== state.inode || cursor.offset !== state.offset)) state = undefined;
     const { stdout } = await this.transport.run(workspace, transcriptWindowScript(agyTranscriptPath(id), state, undefined, undefined, undefined,
-      { conversation: id, ...(state && { from: state.offset - state.pending.length }) }), { tag: 'agy.subagent', maxBytes: 4 * 1024 * 1024 });
+      { conversation: id, ...(state && { from: state.offset - state.pending.length }), steps: state?.unended?.map(item => item.step.step_index) }),
+      { tag: 'agy.subagent', maxBytes: 4 * 1024 * 1024 });
     const window = decodeWindow(stdout);
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
     const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
     let topology = reset ? undefined : state!.topology;
     if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); }
     const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
-    const records = translateLines(lines, { conversation: id, cwd: location.cwd, sessionId, agentId: id, endOf: this.endsOf(id, window.times) }, topology);
+    const endOf = this.endsOf(id, window.times), fresh: Unended[] = [];
+    const records = translateLines(lines, { conversation: id, cwd: location.cwd, sessionId, agentId: id, endOf,
+      unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology);
+    const ends = this.settleEnds(endOf, reset ? [] : state!.unended, fresh);
     diagnostic.event('agy.subagent.read', { sessionId, agentId: id, reset, lines: lines.length, records: records.length, missing: window.missing }, 'debug');
     const end = window.start + window.data.length;
-    if (!window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation: id, topology });
+    if (!window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation: id, topology, unended: ends.waiting });
     else this.reads.delete(key);
-    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, missing: window.missing, hasMore: !window.missing && end < window.size,
+    return { jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, missing: window.missing, hasMore: !window.missing && end < window.size,
       ...(reset && !window.missing && window.start + skipped > 0 && { olderCursor: { before: window.start + skipped, inode: window.inode, size: window.size } }),
       cursor: { offset: end, inode: window.inode } };
   }
