@@ -24,7 +24,7 @@ import { activityTaskId } from '../core/session-activity';
 import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
-import { agyPermissionScreen, agyPreview } from '../agy/screen';
+import { agyPermissionScreen, agyPreview, agyScreenStatus } from '../agy/screen';
 import { assertAgySendable } from '../agy/commands';
 import { agyExecutionMode } from '../agy/status-line';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
@@ -988,8 +988,9 @@ export class Controller extends EventEmitter {
       // The composer border shows Ultracode; a named session's title hides it (undefined).
       const ultracode = result.active && result.viewport && !result.directoryTrust ? observeUltracode(result.viewport) : undefined;
       if (ultracode !== undefined && watch.settingsHandle) this.settingsCache.rememberUltracode(watch.settingsHandle, ultracode);
+      // After a takeover the screen still says what the CLI is doing (agy's own layout: its viewport here is empty).
       const observedStatus = questionScreen ? 'waiting' : watch.manualRecovery || watch.snapshot.terminalControl
-        ? classifySessionScreen(result.viewport ?? result.screen).status : undefined;
+        ? result.agy ? agyScreenStatus(result.agy.screen) : classifySessionScreen(result.viewport ?? result.screen).status : undefined;
       diagnostic.event('controller.poll.apply', { jsonlCaptureId, jsonl: summarize(result.jsonl), initialAlreadyApplied: !!repair, screenCaptureId: watch.screenCaptureId,
         manualRecovery: !!watch.manualRecovery, terminalControlActive: !!watch.snapshot.terminalControl, questionScreen: !!questionScreen,
         nativeStatus: result.nativeStatus, navigationError: result.session.status === 'error',

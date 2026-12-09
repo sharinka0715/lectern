@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agyLastTurn, parseAgyScreen } from '../src/agy/screen';
+import { agyLastTurn, agyScreenStatus, parseAgyScreen } from '../src/agy/screen';
 
 const screen = (name: string, styled = false) => readFileSync(new URL(`./fixtures/agy/screens/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8');
 
@@ -129,4 +129,63 @@ test('agy screen: the write-in answer field', async () => {
   assert.equal(writeInField(field('')), '');
   assert.equal(writeInField(field('Purple with dots')), 'Purple with dots');
   assert.equal(writeInField(screen('question')), undefined);
+});
+
+test('agy screen: background tasks listed under the box, and a tip under the busy row', () => {
+  // Idle, with a running task: its row and a rule of its own sit between the box and the hint row.
+  const idle = parseAgyScreen(screen('background-idle'));
+  assert.deepEqual(idle.composer, { text: '', empty: true, folded: false });
+  assert.equal(idle.busy, undefined);
+  assert.equal(idle.dialog, undefined);
+  const busy = parseAgyScreen(screen('background-busy'));
+  assert.deepEqual(busy.composer, { text: '', empty: true, folded: false });
+  assert.match(busy.busy?.label ?? '', /^Running command\.\.\. 2s$/);
+  assert.equal(idle.tasks, 1);
+  assert.equal(parseAgyScreen(screen('idle-empty')).tasks, undefined);
+  // Past four tasks: "↓ 1 more".
+  assert.deepEqual(parseAgyScreen(screen('background-more')).composer, { text: '', empty: true, folded: false });
+  assert.equal(parseAgyScreen(screen('background-more')).tasks, 5);
+  // The last turn ends above the box, not above the task list.
+  assert.equal(agyLastTurn(screen('background-busy', true))?.prompt, 'fgtest please');
+  const tip = parseAgyScreen(screen('busy-tip'));
+  assert.match(tip.busy?.label ?? '', /^Running command\.\.\. 2s$/);
+  assert.deepEqual(tip.composer, { text: '', empty: true, folded: false });
+  // agy's /tasks panel in place of the hint row is neither the box nor a dialog.
+  const panel = parseAgyScreen(screen('tasks-panel'));
+  assert.equal(panel.composer, undefined);
+  assert.equal(panel.dialog, undefined);
+});
+
+test('agy screen: where a dialog is on the screen, from its title to its key hints', () => {
+  for (const name of ['permission-command', 'question', 'trust-dialog']) {
+    const dialog = parseAgyScreen(screen(name)).dialog!;
+    const lines = screen(name).split('\n');
+    assert.equal(lines[dialog.span.top].trim(), dialog.title || lines[dialog.span.top].trim(), name);
+    assert.match(lines[dialog.span.footer], /↑\/↓ Navigate/u, name);
+  }
+  const command = parseAgyScreen(screen('permission-command')).dialog!;
+  assert.equal(screen('permission-command').split('\n')[command.span.top], 'Command');
+  assert.equal(command.span.footer - command.span.top, 12);
+});
+
+test('agy screen: a long command\'s options wrap onto rows of their own and still read as a dialog', () => {
+  // agy 1.5.27, a 120-column pane: options 2 and 3 name the command and wrap at the left edge.
+  const rows = ['> FGRUN now', '  Counting rows.', '● Ran (for i in $(seq 1 7); do echo row $i; sleep 1; done) (ctrl+o to expand)', 'Command', '─'.repeat(120),
+    'Requesting permission for:', '   for i in $(seq 1 7); do echo row $i; sleep 1; done', 'Run this command?', '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'for i in $(seq 1 7); do echo row $i; sleep", "1; done'",
+    "  3. Yes, and always allow for commands that start with 'for i in $(seq 1 7); do echo row $i; sleep 1; done' (Persist to", 'settings.json)',
+    '  4. No, cancel', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', ''];
+  const dialog = parseAgyScreen(rows.join('\n')).dialog!;
+  assert.equal(dialog.kind, 'command');
+  assert.equal(dialog.question, 'Run this command?');
+  assert.deepEqual(dialog.content, ['Requesting permission for:', '   for i in $(seq 1 7); do echo row $i; sleep 1; done']);
+  assert.deepEqual(dialog.options.map(option => [option.number, option.focused]), [[1, true], [2, false], [3, false], [4, false]]);
+  assert.equal(dialog.options[1].label, "Yes, and always allow in this conversation for commands that start with 'for i in $(seq 1 7); do echo row $i; sleep 1; done'");
+  assert.match(dialog.options[2].label, /\(Persist to settings\.json\)$/u);
+  assert.deepEqual(dialog.span, { top: 3, footer: 14 });
+});
+
+test('agy screen: what the screen says agy is doing (the status after a terminal takeover)', () => {
+  assert.deepEqual(['idle-empty', 'streaming', 'permission-command', 'background-idle', 'busy-tip', 'tasks-panel'].map(name => agyScreenStatus(parseAgyScreen(screen(name)))),
+    ['idle', 'working', 'waiting', 'idle', 'working', 'unknown']);
 });

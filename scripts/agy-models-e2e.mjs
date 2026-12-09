@@ -11,7 +11,7 @@ import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy, vertexCertificates } from './agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, vertexCertificates, stopAgyServer } from './agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
@@ -93,7 +93,8 @@ try {
   console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'switch', 'new defaults'] }));
 } finally {
   await app?.close().catch(() => {});
-  privateServer.kill();
+  // agy writes its caches as it quits: wait for it before the sandbox goes.
+  await stopAgyServer(privateServer);
   await gateway.close();
   if (!process.env.LECTERN_KEEP_E2E) await rm(root, { recursive: true, force: true });
 }

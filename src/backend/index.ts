@@ -1336,7 +1336,7 @@ remaining=$(list_target)
   }
   /** A window of a background shell's or monitor's native output file (task-output-files.ts). */
   async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    if (workspace.agent === 'agy') return this.agyCli.readTaskOutput(workspace, sessionId, taskId, window);
     const script = taskOutputScript(await this.subagentDirs(workspace, sessionId), sessionId, taskId, window);
     const { stdout } = await this.transport.run(workspace, script, { tag: 'session.task_output', maxBytes: window.limit + 1024 });
     return decodeTaskOutput(stdout);
@@ -1381,7 +1381,7 @@ remaining=$(list_target)
     return { entries, ...(compaction && { compaction }) };
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false): Promise<ReadResult> {
-    if (workspace.agent === 'agy') return this.agyCli.readSession(workspace, sessionId, true, listSubagents);
+    if (workspace.agent === 'agy') return this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {
     const key = this.key(workspace, sessionId), generation = this.readGenerations.get(key) ?? 0;
     this.readGenerations.set(key, generation);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MessageDisplay } from '../src/core/message-display';
+import { SessionActivityStore } from '../src/core/session-activity';
 import { lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
 
 const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
@@ -100,4 +101,51 @@ test('agy transcript: /compact is the native command and agy\'s checkpoint is th
   assert.ok(!messages.some(m => m.text.includes('Resuming from a compaction')));
   assert.equal(messages.filter(m => m.beforeCompact).length, 1);
   assert.equal(display.activity.compactRecords, 1);
+});
+
+/** A fixture's records as the activity store sees them (the conversation's own id is in the file name's transcript). */
+function background(name: string, id: string, count?: number) {
+  const records = translateLines(fileLines(name).slice(0, count), { conversation: id, cwd: '/home/user/project' });
+  const store = new SessionActivityStore(id);
+  store.ingest(records);
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(records), true, false);
+  return { records, activity: store.snapshot(true), messages: display.getMessages() };
+}
+
+test('agy transcript: a command that went on in the background is a background shell until its notification', () => {
+  const { activity, messages, records } = background('background.transcript.jsonl', 'f3a7ea42-fb1d-41c3-a411-ed9bd88b072e');
+  const shell = activity.find(item => item.kind === 'shell')!;
+  assert.equal(shell.background, true);
+  assert.equal(shell.taskId, 'task-2');
+  assert.equal(shell.title, 'Counting lines');
+  assert.equal(shell.status, 'completed');
+  assert.equal(shell.exitCode, 0);
+  // The end reads as Claude Code's notification, with the command's name from its call.
+  const notices = messages.flatMap(message => message.taskNotifications ?? []).map(notice => notice.text);
+  assert.deepEqual(notices, ['Background command "Counting lines" completed (exit code 0)']);
+  const notice = records.find(record => (record.origin as { kind?: string } | undefined)?.kind === 'task-notification')!;
+  assert.match(JSON.stringify(notice), /<tool-use-id>toolu_agy_[0-9a-f]{16}_0<\/tool-use-id>/);
+  // Before the notification it runs in the background.
+  const early = background('background.transcript.jsonl', 'f3a7ea42-fb1d-41c3-a411-ed9bd88b072e', 4).activity;
+  assert.deepEqual(early.map(item => [item.kind, item.background, item.status, item.taskId]), [['shell', true, 'running', 'task-2']]);
+});
+
+test('agy transcript: background commands that fail, are killed, or outlast their wait', () => {
+  const killed = background('background-killed.transcript.jsonl', '066b5107-4ac4-4940-8625-7c5417c5c257').activity;
+  assert.deepEqual(killed.filter(item => item.kind === 'shell').map(item => [item.taskId, item.status]), [['task-9', 'running'], ['task-2', 'stopped']]);
+  const managed = background('background-manage.transcript.jsonl', '724f0e01-17f4-4212-92bd-9edf7440f81c');
+  const byTask = new Map(managed.activity.map(item => [item.taskId, item]));
+  assert.equal(byTask.get('task-2')?.status, 'running');
+  assert.equal(byTask.get('task-4')?.status, 'failed');
+  assert.equal(byTask.get('task-4')?.exitCode, 3);
+  assert.ok(managed.messages.some(message => message.taskNotifications?.some(notice => notice.text === 'Background command "Failing job" failed with exit code 3')));
+  // manage_task status and kill are Claude Code's TaskOutput and TaskStop on the task.
+  const tools = managed.records.flatMap(record => record.type === 'assistant' ? (record.message as { content: { type: string; name?: string; input?: unknown }[] }).content : [])
+    .filter(block => block.type === 'tool_use').map(block => [block.name, block.input]);
+  assert.deepEqual(tools.slice(2), [['manage_task', { Action: 'list' }], ['TaskOutput', { task_id: 'task-4' }], ['TaskStop', { task_id: 'task-4' }]]);
+  // A foreground command past WaitMsBeforeAsync (10 s at most) goes on as a task too.
+  const promoted = background('background-promoted.transcript.jsonl', '030ed156-09bd-45f8-8a98-cfad2d86a4f4').activity;
+  assert.deepEqual(promoted.filter(item => item.kind === 'shell').map(item => [item.title, item.background, item.status]),
+    [['Row printing', true, 'completed'], ['Bg counter', true, 'running']]);
 });

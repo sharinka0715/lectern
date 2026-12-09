@@ -70,3 +70,15 @@ export function agySandbox({ gatewayPort, root: given = mkdtempSync(join(tmpdir(
   };
   return { root, home, state, env, folder, trust };
 }
+
+/** Stop a private tmux server (scripts/fixtures/private-tmux.mjs) whose panes ran agy, and wait until those agy
+ * processes have exited, at most `timeout` ms: agy writes its caches as it quits, and a sandbox removed before that
+ * comes back as a stray home/.gemini. */
+export async function stopAgyServer(server, timeout = 15_000) {
+  let pids = [];
+  try { pids = server.tmux('list-panes', '-a', '-F', '#{pane_pid}').split('\n').map(Number).filter(pid => Number.isSafeInteger(pid) && pid > 1); }
+  catch { /* no server running */ }
+  server.kill();
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; } };
+  for (const end = Date.now() + timeout; pids.some(alive) && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 50));
+}

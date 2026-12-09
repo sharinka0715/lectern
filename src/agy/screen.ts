@@ -29,6 +29,9 @@ export interface AgyDialog {
   notes: string[];
   options: AgyDialogOption[];
   footer: string;
+  /** Where the dialog is on the screen read (row indices): its title row (or its first row) and its key hint row.
+   * A key sent to it is bound to these rows (AgyBackend.dialogKey). */
+  span: { top: number; footer: number };
 }
 export interface AgyScreen {
   composer?: AgyComposer;
@@ -39,6 +42,8 @@ export interface AgyScreen {
   interrupted: boolean;
   /** agy's completion list is open under the box (a "/" command or an "@" file being typed). */
   completion?: boolean;
+  /** How many background tasks agy lists under the box as running. */
+  tasks?: number;
   /** Files attached to the draft (an image path pasted alone): "▸ 📎 2 media attached" right above the box. */
   attachments?: number;
 }
@@ -49,6 +54,16 @@ const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
 const ATTACHED = /^\s*▸ 📎 (\d+) media attached\b/u;
 const TIP = /^└ Tip: /u;
 const RULE = /^─+$/u;
+/** agy's running background tasks, listed under the box above a rule of their own: "  ● [18:07:27] command running",
+ * and "  ↓ 1 more" past the fourth. */
+const TASK_ROW = /^ {2}[●○] \[\d{1,2}:\d{2}(?::\d{2})?\] \S/u;
+const TASK_MORE = /^ {2}↓ \d+ more$/u;
+const taskList = (rows: string[]) => rows.length > 0 && rows.every(row => TASK_ROW.test(row) || TASK_MORE.test(row));
+
+/** What agy's screen says it is doing: a dialog waits, the spinner row works, the box alone is idle. */
+export function agyScreenStatus(screen: AgyScreen): 'waiting' | 'working' | 'idle' | 'unknown' {
+  return screen.dialog ? 'waiting' : screen.busy ? 'working' : screen.composer ? 'idle' : 'unknown';
+}
 
 export function screenLines(screen: string): string[] {
   const lines = screen.replace(/\r/g, '').split('\n').map(line => line.replace(/\s+$/u, ''));
@@ -86,12 +101,17 @@ export function parseAgyScreen(screen: string): AgyScreen {
   const lines = screenLines(screen);
   const wide = wideRules(lines);
   const result: AgyScreen = { queued: [], interrupted: false };
-  const [top, bottom] = wide.slice(-2);
+  // Background tasks still running are listed between the box's bottom rule and one more.
+  const listed = wide.length >= 3 && taskList(lines.slice(wide[wide.length - 2] + 1, wide[wide.length - 1]));
+  const [top, bottom] = listed ? wide.slice(-3, -1) : wide.slice(-2);
+  if (listed) result.tasks = lines.slice(wide[wide.length - 2] + 1, wide[wide.length - 1])
+    .reduce((count, row) => count + (TASK_ROW.test(row) ? 1 : Number(/\d+/.exec(row)?.[0] ?? 0)), 0);
+  const last = wide[wide.length - 1];
   let above = lines.length;
   // Under the box: the hint row, or agy's completion list ("> /fork  Create a branch…" rows, then
   // "↑/↓ Navigate · enter Select · tab Complete"), which is not a dialog.
   const completion = wide.length >= 2 && lines.slice(bottom + 1).some(line => /↑\/↓ Navigate\b.*\btab Complete\b/u.test(line));
-  if (wide.length >= 2 && bottom > top && (lines.length - bottom <= 3 || completion)) {
+  if (wide.length >= 2 && bottom > top && (lines.length - last <= 3 || completion)) {
     result.composer = readComposer(lines.slice(top + 1, bottom));
     if (result.composer) above = top;
     if (result.composer && completion) result.completion = true;
@@ -122,6 +142,8 @@ export function parseAgyScreen(screen: string): AgyScreen {
 }
 
 const FOOTER = /↑\/↓ Navigate\b/u;
+/** The row a dialog asks its question in. */
+const QUESTION = /\?$|^Question \d+\/\d+:/u;
 const OPTION = /^(>| ) (?:(\d+)\. )?(\S.*)$/u;
 
 function dialogKind(question: string): AgyDialog['kind'] {
@@ -141,15 +163,21 @@ export function readDialog(lines: string[]): AgyDialog | undefined {
   const options: AgyDialogOption[] = [];
   let at = footerAt - 1;
   while (at >= 0 && !lines[at].trim()) at--;
+  // A long option wraps onto rows of its own at the left edge ("…sleep" / "1; done'"): such rows count as the rest of
+  // the option above them; those with none above are the dialog's (notes). The question ends the options.
+  let wrapped: string[] = [];
   for (; at >= 0; at--) {
     const match = OPTION.exec(lines[at]);
+    if (!match && /^\S/u.test(lines[at]) && !RULE.test(lines[at]) && !QUESTION.test(lines[at].trim()) && wrapped.length < 20) { wrapped.unshift(lines[at].trim()); continue; }
     if (!match || RULE.test(lines[at].trim())) break;
-    options.unshift({ ...(match[2] && { number: +match[2] }), label: match[3].trim(), focused: match[1] === '>' });
+    options.unshift({ ...(match[2] && { number: +match[2] }), label: [match[3].trim(), ...wrapped].join(' '), focused: match[1] === '>' });
+    wrapped = [];
   }
+  at += wrapped.length;
   if (!options.length || options.filter(option => option.focused).length !== 1) return undefined;
   // The question: the nearest row above the options that asks one (a few notes may sit between).
   let questionAt = -1;
-  for (let i = at; i >= Math.max(0, at - 3); i--) if (/\?$|^Question \d+\/\d+:/u.test(lines[i].trim())) { questionAt = i; break; }
+  for (let i = at; i >= Math.max(0, at - 3); i--) if (QUESTION.test(lines[i].trim())) { questionAt = i; break; }
   if (questionAt < 0) return undefined;
   const question = lines[questionAt].trim();
   let ruleAt = -1;
@@ -157,7 +185,8 @@ export function readDialog(lines: string[]): AgyDialog | undefined {
   const start = ruleAt >= 0 ? ruleAt + 1 : Math.max(0, questionAt - 30);
   const title = ruleAt > 0 ? lines[ruleAt - 1].trim() : '';
   return { kind: dialogKind(question), title, content: lines.slice(start, questionAt).filter(line => line.trim()),
-    question, notes: lines.slice(questionAt + 1, at + 1).map(line => line.trim()).filter(Boolean), options, footer: lines[footerAt].trim() };
+    question, notes: lines.slice(questionAt + 1, at + 1).map(line => line.trim()).filter(Boolean), options, footer: lines[footerAt].trim(),
+    span: { top: ruleAt > 0 ? ruleAt - 1 : start, footer: footerAt } };
 }
 
 // eslint-disable-next-line no-control-regex
@@ -189,6 +218,7 @@ export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
   let end = plain.length;
   const wide = wideRules(plain);
   if (parsed.composer && wide.length >= 2) end = wide[wide.length - 2];
+  if (parsed.composer && wide.length >= 3 && taskList(plain.slice(wide[wide.length - 2] + 1, wide[wide.length - 1]))) end = wide[wide.length - 3];
   while (end > 0 && (!plain[end - 1] || [SPINNER, QUEUED, ATTACHED, TIP].some(row => row.test(plain[end - 1])))) end--;
   let start = -1;
   for (let i = end - 1; i >= 0; i--) if (/^> /u.test(plain[i]) && promptStyled(raw[i])) { start = i; break; }

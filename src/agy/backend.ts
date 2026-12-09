@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
@@ -6,7 +6,7 @@ import { quoteShell as q } from '../backend/transport';
 import type { ReadResult, SubagentRead } from '../backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
-import { WRITE_IN_LIMIT, type NativePermissionScreen, type PermissionAction } from '../shared/native-permission';
+import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
 import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, TurnScan, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
 import { t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
@@ -19,8 +19,15 @@ import { normalizeSessionTitle } from '../shared/session-title';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrides, settingsPathExpression, writePrivateSettings, type PrivateSettingsFile } from '../backend/conversation-settings';
 import { renameReceipts, renameSavedConversation } from './rename';
-import { writeInField, agyLastTurn, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, sameDialog, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
+import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
+import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
+import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
+import { tmuxLiteral } from '../backend/typed-input';
+import type { ActivityReadTarget } from '../core/session-activity';
+import { decodeActivityFiles } from '../backend/activity-files';
+import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
 import { AgyTopology, lineOffset, translateLines, type AgyStep, type TranslateContext } from './transcript';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
@@ -63,7 +70,8 @@ export class AgyBackend {
   private readonly rewinding = new Map<string, number>();
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
-  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology }>();
+  /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
+  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string> }>();
   /** When reply steps ended, as agy's database said in reads so far (step-times.ts), by conversation and step index: a
    * finished step's time does not change, and a later read whose query fails still has it. */
   private readonly stepTimes = new Map<string, Map<number, StepTime>>();
@@ -196,7 +204,7 @@ export class AgyBackend {
     stdout.toString('utf8').split(separator).forEach((screen, index) => {
       if (!panes[index] || !screen.trim()) return;
       const parsed = parseAgyScreen(screen);
-      states.set(panes[index].id, parsed.dialog ? 'waiting' : parsed.busy ? 'working' : parsed.composer ? 'idle' : 'unknown');
+      states.set(panes[index].id, agyScreenStatus(parsed));
     });
     return states;
   }
@@ -292,8 +300,13 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
     }
     throw new Error(t('agy.startFailed', { reason: 'timeout' }));
   }
-  /** One target command: the panes, the session's status sample and screen, and the transcript from the cursor. */
-  private pollScript(sessionId: string, conversation: string | undefined, cursor: AgyCursor | undefined, separator: string, subagents = false, partial = 0): string {
+  /** One target command: the panes, the session's status sample and screen, the tails of running background tasks'
+   * logs (`extra` before them), and the transcript from the cursor (with step times and, for `steps`, the foreground
+   * commands' output so far from agy's database). */
+  private pollScript(sessionId: string, conversation: string | undefined, cursor: AgyCursor | undefined, separator: string, subagents = false, partial = 0,
+    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = []): string {
+    const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
+    const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
     const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
     return `lectern_panes=$(${agyPaneProbe(this.tmux)})
 printf '%s\\0' "$lectern_panes"
@@ -306,23 +319,37 @@ printf '\\0'
 if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-J', '-S', '-150', '-t')} "$p" 2>/dev/null; fi
 printf '\\0'
 ${subagents && conversation ? agySubagentsScript(conversation) : ':'}
+${extra ? `printf '%s' ${q(extra)}
+${activity || ':'}
+printf '%s' ${q(extra)}
+if [ -n "$p" ]; then
+${outputs || ':'}
+fi` : ''}
 printf '%s' ${q(separator)}
 ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor, undefined, undefined, undefined,
   { conversation, ...(cursor && { from: cursor.offset - partial }) }) : "printf 'missing\\n'"}`;
   }
-  /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index). */
-  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false): Promise<ReadResult> {
+  /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index).
+   * `activityTargets`: background tasks whose logs to sample (SessionActivityStore.targets). */
+  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false, activityTargets: ActivityReadTarget[] = []): Promise<ReadResult> {
     return diagnostic.operation('agy.read', { workspaceId: workspace.id, sessionId }, async () => {
     const location = await this.locate(workspace);
     const key = this.key(workspace, sessionId);
     const conversation = this.conversationOf(sessionId);
     let state = this.reads.get(key);
     if (state && state.conversation !== conversation) state = undefined;
-    const separator = `__LECTERN_AGY_${randomUUID()}__`;
-    const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state, separator, listSubagents, state?.pending.length), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
+    const separator = `__LECTERN_AGY_${randomUUID()}__`, extra = `__LECTERN_AGY_PART_${randomUUID()}__`;
+    // Commands the last read saw running in the foreground: their output so far, from agy's own database (tasks.ts).
+    const running = [...state?.commands ?? []].flatMap(([toolId, command]) => {
+      const step = state!.topology.stepOf(toolId);
+      return step === undefined ? [] : [{ toolId, step, command }];
+    });
+    const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state, separator, listSubagents, state?.pending.length,
+      extra, activityTargets, running.map(item => item.step)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
-    const head = stdout.subarray(0, at).toString('utf8'), [paneText = '', statusFrame = '', capture = '', subagentRows] = head.split('\0');
+    const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
+    const [paneText = '', statusFrame = '', capture = '', subagentRows] = main.split('\0');
     const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
@@ -333,19 +360,19 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       await this.rebind(workspace, pane.id, sessionId, reported);
       this.aliases.set(sessionId, reported);
       this.rewinding.delete(pane.id);
-      return again ? this.readSession(workspace, sessionId, false, listSubagents) : this.unread(sessionId);
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
       // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history.
       await this.rebind(workspace, pane.id, reported, reported);
       this.aliases.delete(sessionId);
-      return again ? this.readSession(workspace, sessionId, false, listSubagents) : this.unread(sessionId);
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     const named = pane?.conversationId ?? (reported || undefined);
     if (pane && live && reported && !pane.conversationId) await this.rebind(workspace, pane.id, sessionId, reported);
     if (named && named !== sessionId) this.aliases.set(sessionId, named);
     // A new chat named its conversation in this read: read its transcript right away.
-    if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents);
+    if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents, activityTargets);
     const window = decodeWindow(stdout.subarray(at + separator.length));
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
     const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
@@ -356,8 +383,10 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
     const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf: this.endsOf(conversation, window.times) }, topology) : [];
     this.noteLaunched(key, records);
+    const commands = foregroundCommands(reset ? new Map() : new Map(state!.commands), records);
     const end = window.start + window.data.length;
-    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology });
+    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology, commands });
+    const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')), ...foregroundSamples(parseStepPayloads(outputRows), running)];
     const olderCursor: HistoryCursor | undefined = reset && !window.missing && window.start + skipped > 0 ? { before: window.start + skipped, inode: window.inode, size: window.size } : undefined;
     const listed = conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
     const subagents = listed && this.subagentListing(key, listed);
@@ -372,7 +401,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
         ...(pane && { paneId: pane.id }), mapping: pane ? 'exact' : 'unbound', status: live ? nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle' : 'history' },
       screen: '', viewport: '', jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
-      hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
+      hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
       screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }),
@@ -409,6 +438,13 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const revision = previous?.fingerprint === fingerprint ? previous.revision : (previous?.revision ?? 0) + 1;
     this.subagentLists.set(key, { fingerprint, revision, ids: new Set(rows.map(row => row.id)) });
     return { revision, files };
+  }
+  /** A window of one of the session's background tasks' logs (the task column; tasks.ts). */
+  async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) return { found: false };
+    const { stdout } = await this.transport.run(workspace, agyTaskOutputScript(conversation, taskId, window), { tag: 'agy.task_output', maxBytes: window.limit + 1024 });
+    return decodeTaskOutput(stdout);
   }
   /** The subagents the session's conversation launched, newest first. */
   async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
@@ -566,11 +602,35 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
   }
   /** The session's running pane, checked again right before keys go to it. */
   private async livePane(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }): Promise<AgyPane> {
-    const pane = (await this.panes(workspace)).find(item => item.sessionId === sessionId.toLowerCase());
-    if (!pane || pane.dead) throw new Error(t('agy.noPane'));
-    if (!agyAlive(pane)) throw new Error(t('agy.notAgy'));
-    if (expected && (expected.paneId !== pane.id || expected.pid !== pane.pid)) throw new Error(t('controller.sessionOrTerminalChanged'));
-    return pane;
+    return checkedPane(await this.panes(workspace), sessionId, expected);
+  }
+  /**
+   * A key for a dialog in one target command: the pane checked (the same id and process, the session's, agy in it, alive)
+   * and the dialog's rows (`span` of `frame`) still those read; then the key, a wait on the target until the screen
+   * changes (every 20 ms, at most REDRAW_POLLS times) and the screen read back: one round trip a key over SSH.
+   * Refused (nothing sent): DialogKeyNotSent. The transport failing after the guards: the key may have gone.
+   */
+  private async dialogKey(workspace: Workspace, pane: AgyPane, frame: string, span: { top: number; footer: number }, send: { keys: string[] } | { text: string }): Promise<string> {
+    const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
+    const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
+    const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
+    const refused = `LECTERN_AGY_NOT_SENT_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
+    const key = 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
+    const { stdout } = await this.transport.run(workspace, `[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || { printf '%s' ${q(refused)}; exit 0; }
+lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+[ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || { printf '%s' ${q(refused)}; exit 0; }
+lectern_before=$(${capture})
+${key}
+lectern_wait=0
+while [ "$lectern_wait" -lt ${REDRAW_POLLS} ]; do sleep 0.02; [ "$(${capture})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done
+printf '%s' ${q(sent)}
+${capture}
+exit 0`, { tag: 'agy.dialog_key' });
+    const text = stdout.toString('utf8');
+    if (text === refused) throw new DialogKeyNotSent();
+    const at = text.indexOf(sent);
+    if (at < 0) throw new PermissionInputUnconfirmed();
+    return text.slice(at + sent.length);
   }
   private async capture(workspace: Workspace, paneId: string): Promise<string> {
     const { stdout } = await this.transport.run(workspace, this.tmux('capture-pane', '-p', '-t', paneId), { tag: 'agy.capture' });
@@ -671,50 +731,28 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
     if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
     return conversation ? { id: sessionId, title: t('backend.newConversation'), path: `agy:${conversation}`, mapping: 'unbound', status: 'history' } : null;
   }
-  /** Answer the dialog a card shows: focus the chosen row with the arrow keys, check the focus, then Enter; Esc to cancel. */
-  async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<void> {
-    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    const read = async () => parseAgyScreen(await this.capture(workspace, pane.id)).dialog;
-    const dialog = await read();
-    if (!dialog || !sameDialog(dialog, card)) throw new Error(t('agy.dialogChanged'));
-    if (action.kind === 'cancel') { await this.keys(workspace, pane.id, 'Escape'); return; }
-    const target = dialog.options.findIndex((option, index) => (option.number ?? index + 1) === action.number);
-    const writeIn = target >= 0 && /^Write-in\b/u.test(dialog.options[target].label);
-    if (target < 0 || writeIn !== (action.kind === 'write')) throw new Error(t('agy.dialogChanged'));
-    // eslint-disable-next-line no-control-regex
-    if (action.kind === 'write' && (!action.text.trim() || action.text.length > WRITE_IN_LIMIT || /[\x00-\x1f\x7f]/u.test(action.text)))
-      throw new Error(t('agy.writeInInvalid'));
-    const focused = dialog.options.findIndex(option => option.focused);
-    if (target !== focused) {
-      const key = target > focused ? 'Down' : 'Up';
-      await this.keys(workspace, pane.id, ...Array.from({ length: Math.abs(target - focused) }, () => key));
-      let moved = false;
-      for (let attempt = 0; attempt < 10 && !moved; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 60));
-        const now = await read();
-        if (!now || !sameDialog(now, card)) throw new Error(t('agy.dialogChanged'));
-        moved = now.options[target].focused;
-      }
-      if (!moved) throw new Error(t('agy.dialogChanged'));
-    }
-    await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    await this.keys(workspace, pane.id, 'Enter');
-    if (action.kind === 'write') await this.writeIn(workspace, pane.id, action.text);
-    diagnostic.event('agy.dialog.answered', { workspaceId: workspace.id, sessionId, question: dialog.question, choice: dialog.options[target].label, written: action.kind === 'write' });
+  /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key, each
+   * bound on the target to the pane and the dialog's rows as last read. True when the dialog closed (the card can go now). */
+  async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean> {
+    let pane: AgyPane | undefined;
+    const started = Date.now();
+    const answer = await answerAgyDialog({
+      observe: async () => { const seen = await this.observe(workspace, sessionId, { paneId, pid: panePid }); pane = seen.pane; return seen.frame; },
+      capture: async () => (await this.transport.run(workspace, `${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null || true`, { tag: 'agy.capture' })).stdout.toString('utf8'),
+      key: (frame, span, send) => this.dialogKey(workspace, pane!, frame, span, send),
+    }, card, action);
+    diagnostic.event('agy.dialog.answered', { workspaceId: workspace.id, sessionId, question: answer.question, choice: answer.choice, action: action.kind,
+      closed: answer.closed, ms: Date.now() - started });
+    return answer.closed;
   }
-  /** After Enter on "Write-in...": the answer field opens; the answer is typed, seen there, then submitted. */
-  private async writeIn(workspace: Workspace, paneId: string, text: string) {
-    const field = async () => writeInField((await this.capture(workspace, paneId)).replace(SGR, ''));
-    for (let attempt = 0; await field() !== ''; attempt++) {
-      if (attempt >= 20) throw new Error(t('agy.writeInUnconfirmed'));
-      await new Promise(resolve => setTimeout(resolve, 60));
-    }
-    await this.transport.run(workspace, this.tmux('send-keys', '-l', '-t', paneId, text), { tag: 'agy.write_in' });
-    for (let attempt = 0; squash(await field() ?? '') !== squash(text); attempt++) {
-      if (attempt >= 30) throw new Error(t('agy.writeInUnconfirmed'));
-      await new Promise(resolve => setTimeout(resolve, 60));
-    }
-    await this.keys(workspace, paneId, 'Enter');
+  /** The session's pane (checked as livePane does) and its screen, in one command. */
+  private async observe(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<{ pane: AgyPane; frame: string }> {
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-t', expected.paneId)} 2>/dev/null`,
+      { tag: 'agy.dialog_observe' });
+    const text = stdout.toString('utf8'), at = text.indexOf(separator);
+    if (at < 0) throw new Error(t('agy.dialogChanged'));
+    return { pane: checkedPane(parseAgyPanes(text.slice(0, at)), sessionId, expected), frame: text.slice(at + separator.length) };
   }
   /** Running conversations of a folder with their pane PIDs (quitting). */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
@@ -730,10 +768,10 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
     if (pid !== undefined && pane.pid !== pid) throw new Error('Terminal pane process changed; enable control again before sending input');
     return { id: pane.id, pid: pane.pid };
   }
-  /** Whether the conversation is idle now (closing idle ones when quitting). */
+  /** Whether the conversation is idle now (closing idle ones when quitting): no reply, no queue, no background task. */
   async idle(workspace: Workspace, paneId: string): Promise<boolean> {
     const screen = parseAgyScreen(await this.capture(workspace, paneId));
-    return !!screen.composer && !screen.busy && !screen.queued.length;
+    return !!screen.composer && !screen.busy && !screen.queued.length && !screen.tasks;
   }
   /** `agy models` (one "id<TAB>name" row per variant, from the user's login or gateway), grouped into models with
    * their reasoning efforts, and `agy -p /model` (no agent turn, no quota): the model and effort a new session
@@ -902,6 +940,38 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
     await this.keys(workspace, pane.id, 'Escape');
     return last.answer;
   }
+}
+
+/** The session's running pane among `panes`, as keys may go to it: agy alive there, the expected pane and process. */
+function checkedPane(panes: AgyPane[], sessionId: string, expected?: { paneId: string; pid: number }): AgyPane {
+  const pane = panes.find(item => item.sessionId === sessionId.toLowerCase());
+  if (!pane || pane.dead) throw new Error(t('agy.noPane'));
+  if (!agyAlive(pane)) throw new Error(t('agy.notAgy'));
+  if (expected && (expected.paneId !== pane.id || expected.pid !== pane.pid)) throw new Error(t('controller.sessionOrTerminalChanged'));
+  return pane;
+}
+/** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
+const REDRAW_POLLS = 40;
+/** The digest a dialog key's guard compares (dialogKey): rows `span` of a plain capture, trailing spaces dropped. */
+export function spanDigest(frame: string, span: { top: number; footer: number }): string {
+  const rows = frame.replace(/\n$/, '').split('\n').slice(span.top, span.footer + 1).map(row => row.replace(/ +$/, ''));
+  return createHash('sha256').update(rows.length ? rows.join('\n') + '\n' : '').digest('hex');
+}
+
+/** `commands` (foreground commands still running: tool_use id → command line) after `records`: a Bash call joins, its
+ * result ends it (also its going on in the background). At most 8, the latest. */
+export function foregroundCommands(commands: Map<string, string>, records: JsonRecord[]): Map<string, string> {
+  for (const record of records) {
+    const content = (record.message as { content?: unknown } | undefined)?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content as { type?: string; id?: string; name?: string; input?: { command?: unknown }; tool_use_id?: string }[]) {
+      if (record.type === 'assistant' && block.type === 'tool_use' && block.name === 'Bash' && block.id && typeof block.input?.command === 'string')
+        commands.set(block.id, block.input.command);
+      else if (record.type === 'user' && block.type === 'tool_result' && block.tool_use_id) commands.delete(block.tool_use_id);
+    }
+  }
+  while (commands.size > 8) commands.delete(commands.keys().next().value!);
+  return commands;
 }
 
 /** The answer under the last `/model` or `/effort` echo when it is not a switch ("Model set to …"), once there are

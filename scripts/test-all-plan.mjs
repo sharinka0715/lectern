@@ -19,7 +19,7 @@ export const stepSeconds = {
   'settings-e2e': 12, 'question-ui-e2e': 7, 'permission-early-e2e': 13, 'trust-ui-e2e': 8,
   'session-rename-ui-e2e': 7, 'saved-history-ui-e2e': 3, 'release-notes-ui-e2e': 2, 'update-ui-e2e': 12,
   'i18n-ui-e2e': 8, 'composer-completion-ui': 8, 'file-index-e2e': 27, 'conversation-progress-ui': 9,
-  'context-menu-e2e': 2, 'scroll-anchor-e2e': 6, 'conversation-search-e2e': 12, 'turn-rail-e2e': 10, 'agy-ui-e2e': 80, 'agy-models-e2e': 25, 'agy-composer-e2e': 20, 'agy-transcript-e2e': 65, 'agent-tabs-e2e': 30, 'content-fade-e2e': 28, 'attachment-ui-e2e': 13,
+  'context-menu-e2e': 2, 'scroll-anchor-e2e': 6, 'conversation-search-e2e': 12, 'turn-rail-e2e': 10, 'agy-ui-e2e': 80, 'agy-models-e2e': 25, 'agy-commands-e2e': 40, 'agy-composer-e2e': 20, 'agy-transcript-e2e': 65, 'agent-tabs-e2e': 30, 'content-fade-e2e': 28, 'attachment-ui-e2e': 13,
   'composer-chips-e2e': 22, 'composer-focus-e2e': 30, 'attachment-thumbnail-e2e': 7, 'subagent-column-e2e': 22,
   'task-column-e2e': 17, 'quit-dialog-e2e': 35,
   'theme-ui-e2e': 30,

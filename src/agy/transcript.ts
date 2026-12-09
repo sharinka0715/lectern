@@ -55,12 +55,23 @@ const toolId = (planner: string, index: number) => `toolu_agy_${planner.replace(
 export interface StepLink { id: string; parent: string | null; calls?: string[]; answers?: string }
 /** A line as the topology sees it (a full line, or the awk index's summary of one). */
 export interface LineMeta { offset: number; step: number; type?: string; calls: number }
+/** How many recent tool calls the topology remembers by the step that answers them (`callAt`). */
+const RECENT_CALLS = 256;
 export class AgyTopology {
   /** The goal agy is working toward as of the lines read so far (from `/goal <condition>` or a continuation). */
   goal?: string;
+  /** A background command's name (its toolSummary, else the command) by its task id ("task-<step>"), from the call
+   * read here; a notification names the task only. */
+  readonly taskNames = new Map<string, string>();
   private readonly latest = new Map<number, string>();
+  /** The tool call each step answers (agy numbers a background task after that step: "task-<step>"). */
+  private readonly calls = new Map<number, string>();
   private pending?: { planner: string; first: number; count: number };
   constructor(private readonly conversation: string) {}
+  /** The tool call answered at `step` (one of the RECENT_CALLS latest). */
+  callAt(step: number): string | undefined { return this.calls.get(step); }
+  /** The step that answers a tool call (one of the RECENT_CALLS latest). */
+  stepOf(call: string): number | undefined { for (const [step, id] of this.calls) if (id === call) return step; }
   advance(line: LineMeta): StepLink {
     const id = lineId(this.conversation, line.offset);
     const parent = line.step > 0 ? this.latest.get(line.step - 1) ?? null : null;
@@ -69,6 +80,11 @@ export class AgyTopology {
     if (line.type === 'PLANNER_RESPONSE') {
       this.pending = line.calls ? { planner: id, first: line.step + 1, count: line.calls } : undefined;
       if (line.calls) link.calls = Array.from({ length: line.calls }, (_, index) => toolId(id, index));
+      link.calls?.forEach((call, index) => {
+        this.calls.delete(line.step + 1 + index);
+        this.calls.set(line.step + 1 + index, call);
+      });
+      while (this.calls.size > RECENT_CALLS) this.calls.delete(this.calls.keys().next().value!);
     } else if (line.type === 'GENERIC' && this.pending && line.step >= this.pending.first && line.step < this.pending.first + this.pending.count) {
       link.answers = toolId(this.pending.planner, line.step - this.pending.first);
     }
@@ -117,6 +133,14 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
     }
     case 'send_message':
       return { name: 'SendMessage', input: { to: text('Recipient') ?? '', message: text('Message') ?? '' } };
+    case 'manage_task': {
+      // Killing or checking one background command: Claude Code's TaskStop and TaskOutput (core/session-activity.ts).
+      const task = agyTaskId(text('TaskId') ?? '');
+      const action = text('Action');
+      if (task && action === 'kill') return { name: 'TaskStop', input: { task_id: task } };
+      if (task && action === 'status') return { name: 'TaskOutput', input: { task_id: task } };
+      return { name, input: args };
+    }
     case 'update_steps': {
       const steps = Array.isArray(args.steps) ? args.steps : [];
       return { name: 'TodoWrite', input: { todos: steps.flatMap(step => {
@@ -137,6 +161,16 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
     default:
       return { name, input: args };
   }
+}
+
+/** A background task's own part of agy's id ("<conversation>/task-12" → "task-12"; a bare "task-12" stays). */
+export function agyTaskId(value: string): string | undefined {
+  return /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/)?(task-\d{1,9})$/.exec(value.trim())?.[1];
+}
+/** A command that went on in the background: agy's result names the task ("…with task id: <conversation>/task-2"). */
+export function backgroundTask(text: string): string | undefined {
+  const id = /^Tool is running as a background task with task id: (\S+)$/m.exec(text)?.[1];
+  return id ? agyTaskId(id) : undefined;
 }
 
 /** A tool step's body without agy's "Created At / Completed At / Duration" header; terminal line ends become \n. */
@@ -184,6 +218,22 @@ const GOAL_MARKER = /\s*<!-- GOAL_(COMPLETE|CANCELLED) -->\s*/g;
 /** The goal typed as `/goal <condition>` (agy runs the bare command too, as a goal with no condition). */
 export const goalSet = (text: string) => /^\/goal(?:\s+([\s\S]*\S))?\s*$/i.exec(text.trim())?.[1];
 
+/** A background command's end ("Task id \"<conversation>/task-2\" finished with result: … Command exited with code 3.", or
+ * "… was canceled with result: …"), as Claude Code's task notification. `topology`: its name and call, when read here. */
+function taskNotice(message: { sender: string; text: string }, topology?: AgyTopology): string | undefined {
+  const task = agyTaskId(message.sender);
+  const ended = task && /^Task id "[^"\n]+" (finished|was canceled|failed)\b/.exec(message.text);
+  if (!task || !ended) return;
+  const code = /^Command exited with code (-?\d+)\.?$/m.exec(message.text)?.[1];
+  const status = ended[1] === 'was canceled' ? 'killed' : ended[1] === 'failed' || (code !== undefined && code !== '0') ? 'failed' : 'completed';
+  const name = topology?.taskNames.get(task), label = name ? `Background command "${name}"` : 'Background command';
+  const summary = status === 'killed' ? `${label} was stopped` : status === 'failed'
+    ? `${label} failed${code !== undefined ? ` with exit code ${code}` : ''}` : `${label} completed${code !== undefined ? ` (exit code ${code})` : ''}`;
+  const call = topology?.callAt(Number(task.slice(5)));
+  return `<task-notification>\n<task-id>${task}</task-id>\n${call ? `<tool-use-id>${call}</tool-use-id>\n` : ''}<status>${status}</status>\n`
+    + `<summary>${xml(summary)}</summary>\n</task-notification>`;
+}
+
 /** A tool result that names a subagent: its launch (invoke_subagent) or a message that wakes it (send_message). */
 function subagentResult(text: string): JsonRecord | undefined {
   const created = /^Created the following subagent:\n(\{[\s\S]*?\n\})/.exec(text);
@@ -196,8 +246,8 @@ function subagentResult(text: string): JsonRecord | undefined {
   if (sent && AGENT_ID.test(sent[1])) return { success: true, resumedAgentId: sent[1] };
 }
 
-/** One agy step as Claude-shaped records; the last one has the line's id. */
-export function translateStep(step: AgyStep, context: TranslateContext, link: StepLink, goal?: string): JsonRecord[] {
+/** One agy step as Claude-shaped records; the last one has the line's id. `topology`: what the lines before it said. */
+export function translateStep(step: AgyStep, context: TranslateContext, link: StepLink, goal?: string, topology?: AgyTopology): JsonRecord[] {
   const { cwd } = context;
   const base = (part?: string) => ({ uuid: part ? uuidFrom(`${link.id}:${part}`) : link.id, timestamp: step.created_at,
     sessionId: context.sessionId ?? context.conversation, isSidechain: !!context.agentId, ...(context.agentId && { agentId: context.agentId }), ...(cwd && { cwd }) });
@@ -250,7 +300,9 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
     case 'GENERIC': {
       const failed = step.status === 'CANCELED' || step.status === 'INVALID' || step.status === 'ERROR';
       const text = step.error ? step.error : toolResultText(step.content ?? '');
-      const detail = failed ? undefined : subagentResult(text);
+      // A command still running after its wait went on in the background: Claude Code's background shell.
+      const task = failed ? undefined : backgroundTask(text);
+      const detail = failed ? undefined : task ? { backgroundTaskId: task } : subagentResult(text);
       // A tool step cancelled (Esc while it ran, a question left open when agy quit) or refused at its permission prompt
       // (1.5.27: an error saying so) ends the turn: agy shows "Interrupted", at the time the step ended.
       const stopped = step.status === 'CANCELED' || step.status === 'ERROR' && /\bdenied permission\b/i.test(step.error ?? '');
@@ -267,9 +319,9 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       const message = agyMessage(step.content ?? '');
       if (!message) return meta();
       // A subagent's own conversation starts with the message that launched it; later ones from the same agent wake it.
-      if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId)
+      if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId && !agyTaskId(message.sender))
         return chain([{ ...base(), type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: message.text } }]);
-      const notice = subagentNotice(message);
+      const notice = subagentNotice(message) ?? taskNotice(message, topology);
       return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }]) : meta();
     }
     case 'ERROR_MESSAGE':
@@ -323,6 +375,17 @@ function nextGoal(step: AgyStep, goal: string | undefined): string | undefined {
   return goal;
 }
 
+/** The names of the background tasks a reply's commands may become ("task-<step that answers the call>"). */
+function nameTasks(step: AgyStep, topology: AgyTopology) {
+  (step.tool_calls ?? []).forEach((call, index) => {
+    if (call.name !== 'run_command') return;
+    const args = toolArgs(call.args), text = (key: string) => typeof args[key] === 'string' ? (args[key] as string).trim() : '';
+    const name = text('toolSummary') || text('CommandLine').split('\n')[0];
+    if (name) topology.taskNames.set(`task-${step.step_index + 1 + index}`, name.slice(0, 200));
+  });
+  while (topology.taskNames.size > 256) topology.taskNames.delete(topology.taskNames.keys().next().value!);
+}
+
 /** A complete line and where it starts in the file. */
 export interface TranscriptLine { text: string; offset: number }
 /** Parsed steps as the topology sees them (also for lines read only to place later ones). */
@@ -338,6 +401,7 @@ export function translateLines(lines: TranscriptLine[], context: TranslateContex
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index) || step.step_index < 0) return [];
     const link = topology.advance(lineMeta(line, step)), goal = topology.goal;
     topology.goal = nextGoal(step, goal);
-    return translateStep(step, context, link, goal);
+    if (step.type === 'PLANNER_RESPONSE') nameTasks(step, topology);
+    return translateStep(step, context, link, goal, topology);
   });
 }

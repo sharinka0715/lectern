@@ -12,6 +12,15 @@ export function readActivityFiles(sessionId: string, projectDirs: string[], targ
   const slugs = [...new Set(projectDirs.map(d => d.slice(d.lastIndexOf('/') + 1)))];
   const agentDirs = projectDirs.map(d => q(d + '/' + sessionId + '/subagents'));
   const taskDirs = slugs.map(slug => '"$lectern_task_root"/' + q(slug + '/' + sessionId + '/tasks'));
+  return activityReadScript(safe.map(t => ({ ...t, dirs: t.kind === 'agent' ? agentDirs : taskDirs,
+    file: t.kind === 'agent' ? 'agent-' + t.taskId + '.jsonl' : t.taskId + '.output' })));
+}
+
+/** The tails of activity files: each target's `file` in the first of its `dirs` (shell words) where it is, the last
+ * three parts of the folder without links. Antigravity CLI's task logs too (agy/tasks.ts). */
+export function activityReadScript(reads: (ActivityReadTarget & { dirs: string[]; file: string })[]): string {
+  const safe = reads.filter(t => activityTaskId(t.taskId)).slice(0, 8);
+  if (!safe.length) return '';
   // GNU dd and the system Perl on macOS both open the leaf without following
   // symlinks, nonblocking, so a replacement FIFO cannot hang the poll.
   const perl = 'sysopen(my $f,$ARGV[0],O_RDONLY|O_NOFOLLOW|O_NONBLOCK) or exit; -f $f or exit; binmode $f; sysseek($f,$ARGV[1],0); my $n=sysread($f,my $b,$ARGV[2]); print $b if defined $n';
@@ -50,10 +59,8 @@ export function readActivityFiles(sessionId: string, projectDirs: string[], targ
       printf '\\0'
     )
     ${safe.map(t => {
-      const dirs = t.kind === 'agent' ? agentDirs : taskDirs;
-      const file = t.kind === 'agent' ? 'agent-' + t.taskId + '.jsonl' : t.taskId + '.output';
       const stamp = /^\d+:\d+:\d+$/.test(t.stamp ?? '') ? t.stamp! : '';
-      return `for lectern_d in ${dirs.join(' ')}; do lectern_activity_read "$lectern_d" ${q(file)} ${q(t.taskId)} ${q(t.kind)} ${q(stamp)}; done`;
+      return `for lectern_d in ${t.dirs.join(' ')}; do lectern_activity_read "$lectern_d" ${q(t.file)} ${q(t.taskId)} ${q(t.kind)} ${q(stamp)}; done`;
     }).join('\n')}
   )`;
 }

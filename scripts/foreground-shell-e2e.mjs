@@ -42,7 +42,9 @@ const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || !body?.stream) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
   const last = [...(body.messages ?? [])].reverse().find(message => message.role === 'user')?.content;
   const text = typeof last === 'string' ? last : (last ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-  const prompt = [...plans.keys()].find(key => text.includes(key) && !served.has(key));
+  // Only a turn's request (it carries the tools) takes a plan: Claude Code's title request quotes the prompt too
+  // ("<session>\n检查无显式限时的命令\n</session>", no tools) and, coming first, used it up.
+  const prompt = body.tools?.length ? [...plans.keys()].find(key => text.includes(key) && !served.has(key)) : undefined;
   const calls = plans.get(prompt);
   if (prompt) served.add(prompt);
   const send = (type, fields = {}) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`);

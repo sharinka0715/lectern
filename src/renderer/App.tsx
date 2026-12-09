@@ -264,7 +264,7 @@ function ChatPane({ view, resumes, setResume }: {
   const shownShells = useRef(new Map<string, unknown>());
   const liveShells = useMemo(() => {
     const next = new Map([...foregroundShells(sessionActivity)].map(([id, shell]) =>
-      [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined }]));
+      [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.lines ?? (shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined) }]));
     const previous = shownShells.current as typeof next;
     if (previous.size === next.size && [...next].every(([id, shell]) => sameValue(previous.get(id), shell))) return previous;
     return shownShells.current = next;

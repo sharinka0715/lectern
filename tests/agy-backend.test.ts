@@ -72,7 +72,8 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'waiting');
     const { agyPermissionScreen } = await import('../src/agy/screen');
     const pane = (await read(id));
-    await backend.answerPermission(workspace, id, pane.session.paneId!, pane.panePid!, agyPermissionScreen(dialog), { kind: 'choose', number: 1 });
+    // One round trip a key; the driver saw the dialog close (the card can go before the next poll).
+    assert.equal(await backend.answerPermission(workspace, id, pane.session.paneId!, pane.panePid!, agyPermissionScreen(dialog), { kind: 'choose', number: 1 }), true);
     await until(async () => (await read(id), replies().some(text => text.includes('Command done.')) || undefined), 'the tool reply');
     const bash = display.getMessages().flatMap(message => message.tools).find(tool => tool.name === 'Bash');
     assert.match(bash?.result ?? '', /from-tool/);

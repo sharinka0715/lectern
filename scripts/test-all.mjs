@@ -48,6 +48,7 @@ export const e2eScripts = [
   // The installed Antigravity CLI against a loopback fake model gateway (no real request).
   'agy-ui-e2e',
   'agy-models-e2e',
+  'agy-commands-e2e',
   'agy-composer-e2e',
   'agy-transcript-e2e',
   'agent-tabs-e2e',

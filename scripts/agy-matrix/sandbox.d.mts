@@ -9,3 +9,4 @@ export interface AgySandbox {
 }
 export function vertexCertificates(dir?: string): { ca: string; key: Buffer; cert: Buffer };
 export function agySandbox(options: { gatewayPort: number; root?: string; adc?: { ca: string } }): AgySandbox;
+export function stopAgyServer(server: { tmux(...args: string[]): string; kill(): void }, timeout?: number): Promise<void>;

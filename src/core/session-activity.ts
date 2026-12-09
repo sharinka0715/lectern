@@ -6,7 +6,9 @@ import { isTranscriptTurnStart } from './transcript-store';
 import type { CompactReceipt } from '../shared/types';
 
 export interface ActivityReadTarget { kind: ActivityKind; taskId: string; stamp?: string }
-export interface ActivitySample { taskId: string; stamp: string; tail: string; clipped: boolean }
+/** `lines`: a foreground command's line count so far; such a sample names the command's tool_use id (Antigravity CLI,
+ * agy/tasks.ts), not a task. */
+export interface ActivitySample { taskId: string; stamp: string; tail: string; clipped: boolean; lines?: number }
 export const activityTaskId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(v);
 const object = (v: unknown): JsonRecord => v && typeof v === 'object' && !Array.isArray(v) ? v as JsonRecord : {};
 const TRANSCRIPT_OUTPUT = 64 * 1024;
@@ -71,6 +73,11 @@ export class SessionActivityStore {
    * must retain an already sampled tail and its cursor for the same tool/task. */
   retainSamples(previous: SessionActivityStore) {
     this.readStart = previous.readStart;
+    // A foreground command's line count (sampled by its tool_use id, not a task).
+    for (const [id, entry] of this.entries) {
+      const lines = previous.entries.get(id)?.item.outputLines;
+      if (lines !== undefined) entry.item.outputLines ??= lines;
+    }
     for (const [id, entry] of this.byTask) {
       const old = previous.byTask.get(id);
       if (!old || old.item.id !== entry.item.id) continue;
@@ -376,8 +383,11 @@ export class SessionActivityStore {
 
   samples(frames: ActivitySample[]) {
     for (const frame of frames) {
-      const entry = this.byTask.get(frame.taskId);
+      const foreground = frame.lines !== undefined ? this.entries.get(frame.taskId) : undefined;
+      const entry = this.byTask.get(frame.taskId)
+        ?? (foreground?.item.kind === 'shell' && !foreground.item.background && foreground.item.status === 'running' ? foreground : undefined);
       if (!entry) continue;
+      if (frame.lines !== undefined) entry.item.outputLines = frame.lines;
       entry.stamp = frame.stamp;
       if (entry.item.status !== 'running') entry.settledRead = true;
       if (!frame.tail) continue;
