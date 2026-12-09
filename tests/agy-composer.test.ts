@@ -68,7 +68,7 @@ test('agy skills: agy -p /skills --output-format json, without the skills agy sh
 test('agy images: mentioned images are pasted by path, as a terminal pastes a dropped file', () => {
   assert.deepEqual(agyImageMentions('look @shots/a.PNG and @"/tmp/x y/b.jpeg" not @notes.txt or @~/c.webp', '/repo'),
     ['/repo/shots/a.PNG', '/tmp/x y/b.jpeg', '~/c.webp']);
-  assert.deepEqual(agyImageMentions('mail me@example.png? no: a@b.png is not a mention'), []);
+  assert.deepEqual(agyImageMentions('mail me@example.png? no: a@b.png is not a mention'), []); // private-info: allow (not addresses)
   assert.equal(agyPastedPath('/tmp/x y/it\'s (1).png'), '/tmp/x\\ y/it\\\'s\\ \\(1\\).png');
   assert.equal(agyPastedPath('~/截图 一.png'), '~/截图\\ 一.png');
 });

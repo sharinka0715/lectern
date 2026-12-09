@@ -58,7 +58,7 @@ export function agySandbox({ gatewayPort, root: given = mkdtempSync(join(tmpdir(
   if (account) {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
     writeFileSync(account, JSON.stringify({ type: 'service_account', project_id: 'fake-project', private_key_id: 'fake', private_key: privateKey,
-      client_email: 'fake@fake-project.iam.gserviceaccount.com', client_id: '1', token_uri: `${gateway}/token` }));
+      client_email: 'fake@service-account.example.com', client_id: '1', token_uri: `${gateway}/token` }));
   }
   const env = {
     HOME: home,
