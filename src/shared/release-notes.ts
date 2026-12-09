@@ -35,6 +35,29 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.6',
+    features: [
+      ['对话搜索新增「只搜索正文」选项（默认勾选），只搜提问和回复，不搜工具调用、子代理结果、思考和任务清单。',
+        'Find in the conversation has a "Prompts and replies only" option, on by default, that leaves out tool calls, subagent reports, thoughts and the task list.'],
+      ['回答过的问答在正文中显示为单独的卡片，列出每个问题和你选的答案及备注，不再折叠在工具调用里。',
+        'An answered question shows in the reply as a card of its own, each question with your answer and notes, no longer folded among the tool calls.'],
+      ['「发现本机会话」改为「发现会话」：先选本机或已连接的远程机器，再从它的历史里勾选工作目录添加到侧栏。',
+        '"Discover local conversations" is now "Discover conversations": choose this computer or a connected remote machine, then add folders from its history.'],
+    ],
+    changes: [
+      ['对话左侧的轮次导航随往上翻加载扩展：先列到最近一次压缩，读到压缩之前就接着列到上一次压缩或对话开头，每次压缩处画一条分隔线。',
+        'The turn rail grows as older history loads: first back to the last compaction, then on to the one before (or the start) once pages before it are read, with a line at each compaction.'],
+    ],
+    fixes: [
+      ['通过 SSH 回答问答和权限卡片快了许多：每按一个键只走一趟网络，对话框一关卡片就消失。',
+        'Answering question and permission cards over SSH is much faster: one round trip a key, and the card goes as soon as the dialog closes.'],
+      ['对话左侧的轮次导航不再把 /compact、/model 这类没有模型回复的命令算成一轮。',
+        'The turn rail beside the conversation no longer counts commands the model did not answer, such as /compact and /model, as turns.'],
+      ['网络或目标机较慢时，问答卡片不再因为等待画面更新超时而显示「未确认」。',
+        'On a slow link or a busy machine, a question card no longer shows "unconfirmed" because the screen took a while to update.'],
+    ],
+  },
+  {
     version: '0.3.5',
     features: [],
     changes: [
@@ -46,6 +69,12 @@ export const releaseNotes: ReleaseNote[] = [
         'Opening a long conversation whose first page held one turn put the turn rail at the top with all its dots in one place; they now spread down the side.'],
       ['长对话里打字和回复进行中更流畅：没有变化的消息不再随每次按键和每次会话更新重新渲染。',
         'Typing and running replies are smoother in long conversations: messages that did not change no longer render again on every key and every update.'],
+      ['在较慢的电脑上打开已保存的对话时，续接条直接出现，不再慢慢淡入。',
+        'Opening a saved conversation on a slow machine shows its resume bar at once instead of fading it in.'],
+      ['回退面板在 Claude Code 重画列表之后点关闭，不再被当成过时的操作拒绝。',
+        'Closing the rewind panel after Claude Code redraws its list is no longer refused as a stale action.'],
+      ['兼容 Claude Code 2.1.340 改版的权限、问答和回退确认等对话框，这些卡片在新版本上又能正常显示和作答。',
+        "Claude Code 2.1.340's redrawn permission, question and rewind dialogs show as cards and take answers again."],
     ],
   },
   {

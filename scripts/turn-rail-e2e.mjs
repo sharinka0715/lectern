@@ -4,7 +4,8 @@
 // for every turn of the selected branch, the older ones from the target's turn index; hovering one shows the
 // opening of its prompt and reply, its place and time; clicking a loaded turn brings its prompt to the top and
 // stops following the latest reply; clicking an older one reads the history up to it first. The keys move along
-// the rail and go to a turn. A short conversation has round dots. Screenshots in test-results/turn-rail-*/.
+// the rail and go to a turn. A short conversation has round dots. The rail goes back to the compaction above the
+// oldest page read (a line at each compaction): one after turn 20 of 60, and 400 turns with three of them. Screenshots in test-results/turn-rail-*/.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -48,10 +49,10 @@ async function seedArchive(workspace, turns = TURNS) {
   return { sessionId, file, turnIds };
 }
 
-/** `turns` short turns; a compaction (boundary, summary) after turn `compactAfter`; `longTail`: the last turns
- * each carry a long tool output, so the first page holds the last turn only (the rail appears once the older
- * turns come from the index, after its first render). */
-async function seedShaped(workspace, { turns, compactAfter, longTail = 0 }) {
+/** `turns` short turns; a compaction (boundary, summary) after each turn in `compactAfter`; `longTail`: the last
+ * turns each carry a long tool output, so the first page holds the last turn only (the rail appears once the older
+ * turns come from the index, after its first render); `replyBytes`: each reply that long (pages hold fewer turns). */
+async function seedShaped(workspace, { turns, compactAfter = [], longTail = 0, replyBytes = 0 }) {
   const project = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "projects", workspace.cwd.replace(/[^a-z0-9-]/gi, "-"));
   const sessionId = randomUUID(), lines = [];
   let parentUuid = null;
@@ -65,8 +66,8 @@ async function seedShaped(workspace, { turns, compactAfter, longTail = 0 }) {
       add("assistant", [{ type: "tool_use", id: tool, name: "Bash", input: { command: "cat big.log" } }], "tool_use");
       add("user", [{ type: "tool_result", tool_use_id: tool, content: "日志行\n".repeat(60_000) }]);
     }
-    add("assistant", [{ type: "text", text: `回复 ${i}：这是一段普通的回复文字。` }]);
-    if (i === compactAfter) {
+    add("assistant", [{ type: "text", text: `回复 ${i}：这是一段普通的回复文字。` + "很长的内容。".repeat(Math.ceil(replyBytes / 18)) }]);
+    if (compactAfter.includes(i)) {
       const boundary = push({ type: "system", subtype: "compact_boundary", uuid: randomUUID(), parentUuid: null, logicalParentUuid: parentUuid, compactMetadata: { trigger: "manual" } });
       parentUuid = push({ type: "user", uuid: randomUUID(), parentUuid: boundary, isCompactSummary: true, isVisibleInTranscriptOnly: true,
         message: { role: "user", content: "之前对话的摘要" } });
@@ -94,6 +95,31 @@ async function hover(index) {
   return card().evaluate(element => ({
     prompt: element.querySelector(".turn-card-prompt")?.textContent, reply: element.querySelector(".turn-card-reply")?.textContent ?? null,
     note: element.querySelector(".turn-card-note")?.textContent ?? null, foot: element.querySelector(".turn-card-foot")?.textContent }));
+}
+/** The rail: its turns, those not loaded, each compaction's line as the number of turns above it, whether each
+ * line is between those two turns (in the gap of its own), and whether the turns are ticks. */
+const railShape = () => rail().evaluate(element => {
+  const top = item => parseFloat(item.style.top);
+  const dots = [...element.querySelectorAll(".turn-dot")].map(top);
+  const lines = [...element.querySelectorAll(".turn-compact:not(.hovered)")].map(top).sort((a, b) => a - b);
+  const before = lines.map(at => dots.filter(dot => dot < at).length);
+  return { turns: dots.length, unloaded: element.querySelectorAll(".turn-dot.unloaded").length, lines: before,
+    between: lines.map((at, k) => (before[k] === 0 || dots[before[k] - 1] < at - 1) && (before[k] === dots.length || dots[before[k]] > at + 1)),
+    ticks: !!element.querySelector(".turn-rail-track.ticks") };
+});
+/** Hover the line of the `index`th compaction: its card. */
+async function hoverLine(index) {
+  const box = await rail().locator(".turn-compact:not(.hovered)").nth(index).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await rail().locator(".turn-card-compact").waitFor();
+  return rail().locator(".turn-card-compact").evaluate(element => ({ prompt: element.querySelector(".turn-card-prompt")?.textContent,
+    detail: element.querySelector(".turn-card-reply")?.textContent, foot: element.querySelector(".turn-card-foot")?.textContent ?? null }));
+}
+/** Read one page of older history with the button above the messages. */
+async function loadEarlier() {
+  await page.locator(".history-page-control button").click();
+  await page.waitForFunction(() => document.querySelector(".history-page-control")?.getAttribute("aria-busy") !== "true");
+  await settle();
 }
 /** The prompt `text` against the top of the visible conversation (px), or null when it is not there. */
 const promptTop = text => page.evaluate(wanted => {
@@ -225,26 +251,58 @@ try {
   assert.match((await hover(0)).prompt, /^问题 0：/);
   await page.screenshot({ path: path.join(output, "late-rail.png") });
 
-  // A compaction after turn 20: the rail goes back to it only, from the index and then from the loaded
-  // messages; scrolling further up still shows the turns before it, the rail does not list them.
+  // A compaction after turn 20: at first the rail goes back to it (a line above the turns after it, from the
+  // index); the pages read past it bring the turns before it, the line now between turns 20 and 21.
   await page.mouse.move(10, 10);
-  await open(workspace, await seedShaped(workspace, { turns: 60, compactAfter: 19 }));
+  await open(workspace, await seedShaped(workspace, { turns: 60, compactAfter: [19] }));
   await page.locator(".conversation-scroll").getByText("问题 59：").waitFor();
   await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "40");
   assert.ok(await rail().locator(".turn-dot.unloaded").count() > 0, "the older ones since the compaction from the index");
+  assert.deepEqual((await railShape()).lines, [0], "a line above the first turn: there is more before it");
   report.compactedFirst = await hover(0);
   assert.match(report.compactedFirst.prompt, /^问题 20：/);
   assert.match(report.compactedFirst.foot, /^1 \/ 40/);
+  report.compactionCard = await hoverLine(0);
+  assert.equal(report.compactionCard.prompt, "对话在这里压缩过");
+  await page.screenshot({ path: path.join(output, "compaction-line.png") });
   await page.mouse.move(10, 10);
-  for (let i = 0; i < 20 && await page.locator(".history-page-control").count(); i++) {
-    await page.locator(".history-page-control button").click();
-    await page.waitForFunction(() => document.querySelector(".history-page-control")?.getAttribute("aria-busy") !== "true");
-  }
+  for (let i = 0; i < 20 && await page.locator(".history-page-control").count(); i++) await loadEarlier();
   await page.locator(".conversation-scroll").getByText("问题 0：").waitFor();
   assert.equal(await page.locator(".history-page-control").count(), 0, "the whole history is loaded");
-  assert.equal(await rail().getAttribute("data-turns"), "40", "still back to the compaction only");
-  assert.equal(await rail().locator(".turn-dot.unloaded").count(), 0);
-  assert.match((await hover(0)).prompt, /^问题 20：/);
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === "60");
+  const whole = await railShape();
+  assert.deepEqual([whole.turns, whole.unloaded, whole.lines, whole.between], [60, 0, [20], [true]], "all of it, the line between turns 20 and 21");
+  assert.match((await hover(0)).prompt, /^问题 0：/);
+
+  // Hundreds of turns, three compactions: each page read up past a compaction extends the rail to the one before
+  // (or the start); a line at each compaction, in its own gap between the ticks.
+  await page.mouse.move(10, 10);
+  const LONG = 400, cuts = [99, 199, 299];
+  await open(workspace, await seedShaped(workspace, { turns: LONG, compactAfter: cuts, replyBytes: 20000 }));
+  await page.locator(".conversation-scroll").getByText(`问题 ${LONG - 1}：`).waitFor();
+  report.long = [];
+  for (let round = 0; round < 12; round++) {
+    // The oldest prompt loaded: the rail goes back to the start of its stretch between compactions.
+    const oldest = await page.evaluate(() => Math.min(...[...document.querySelectorAll('.desk-pane[data-view="primary"] article.message-user')]
+      .map(element => Number(/问题 (\d+)：/u.exec(element.textContent)?.[1])).filter(Number.isFinite)));
+    const from = [0, ...cuts.map(cut => cut + 1)].filter(start => start <= oldest).at(-1);
+    const lines = cuts.map(cut => cut + 1 - from).filter(at => at > 0);
+    await page.waitForFunction(total => document.querySelector('.desk-pane[data-view="primary"] .turn-rail')?.dataset.turns === String(total), LONG - from)
+      .catch(async error => { report.long.push({ oldest, from, shape: await railShape() }); throw error; });
+    const shape = await railShape();
+    report.long.push({ oldest, from, turns: shape.turns, lines: shape.lines });
+    assert.deepEqual(shape.lines, from > 0 ? [0, ...lines] : lines, `lines at the compactions: ${JSON.stringify(report.long.at(-1))}`);
+    assert.ok(shape.between.every(Boolean), "each line between its two turns");
+    assert.equal(shape.ticks, LONG - from > 40, "ticks once there are many");
+    if (round === 0) await page.screenshot({ path: path.join(output, "long-first.png") });
+    if (!from) break;
+    await loadEarlier();
+  }
+  assert.equal(report.long.at(-1).from, 0, "read back to the start: " + JSON.stringify(report.long));
+  assert.ok(report.long.length >= 3, "in several steps: " + JSON.stringify(report.long));
+  await page.screenshot({ path: path.join(output, "long-all.png") });
+  report.longLast = await hover(LONG - 1);
+  assert.match(report.longLast.foot, new RegExp(`^${LONG} \\/ ${LONG}`));
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, report, output }));

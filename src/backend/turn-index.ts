@@ -1,6 +1,6 @@
 import { isTranscriptTurnStart, recordRow } from '../core/transcript-store';
 import type { JsonRecord } from '../core/jsonl';
-import type { TurnIndexEntry } from '../shared/types';
+import type { TurnIndexEntry, TurnScan } from '../shared/types';
 import { turnOpening as opening } from '../shared/turn-opening';
 
 /**
@@ -13,14 +13,18 @@ import { turnOpening as opening } from '../shared/turn-opening';
  * parent the oldest loaded record names but which is not loaded) to the last compaction boundary (the
  * turn rail goes no further: its logical parent is not followed) and the prompt records on it are printed,
  * oldest first:
- *   T <offset> <uuid> <timestamp> <whole: 1|0>   then the record's first HEAD bytes on a line of its own,
+ *   T <offset> <uuid> <timestamp> <whole: 1|0> <answered: 1|0>   then its first HEAD bytes on a line of its own,
  *   P <the first SNIP bytes of its first text block>   for a record longer than HEAD (an image may come first),
  *   R <the first SNIP bytes of the first reply text after that prompt, still JSON-escaped>   (if any),
- *   M <uuid>   when the walk left these bytes before a compaction (the rest is in an earlier, resumed segment).
- * A prompt candidate is a user record without tool results that is not meta, a compaction summary or shown
- * only in the transcript (those flags come after the long text, past a cut head), nor delivered from elsewhere,
- * or a queued command the user typed (humanTurn); isTranscriptTurnStart
- * decides on its whole record here (heads cut short are judged by their text, see parseTurnIndex).
+ *   M <uuid>   when the walk left these bytes before a compaction (the rest is in an earlier, resumed segment),
+ *   C <uuid> <offset> <timestamp>   when it stopped at a compaction boundary (that record): there is more before it.
+ * A prompt candidate is a user record without tool results that is not meta, a compaction summary, shown
+ * only in the transcript or a turn's companion (a skill's body: those flags come after the long text, past a
+ * cut head), nor delivered from elsewhere, or a queued command the user typed (humanTurn); isTranscriptTurnStart
+ * decides on its whole record here (heads cut short are judged by their text, see parseTurnIndex). Each one
+ * says whether the model answered it (`answered`: an assistant or companion record after it on the branch,
+ * before the next candidate): a slash command it did not answer (/model, /compact's echo after the boundary,
+ * a `!` command) is no turn of the conversation (MessageDisplay), so none on the rail either.
  * The top-level uuid is the first "uuid" key (records never nest one, 2.1.325–2.1.337); a wrong one only
  * ends the walk early, never jumps elsewhere: parseTurnIndex checks it against the parsed record.
  */
@@ -39,7 +43,10 @@ function relayed(s) {
   if (u != "" && !index($0, "\\"isSidechain\\":true")) {
     p = (substr($0, 1, 19) == "{\\"parentUuid\\":null," || index($0, "\\"subtype\\":\\"compact_boundary\\"")) ? "" : key($0, "parentUuid")
     parent[u] = p
-    if ((index($0, "\\"type\\":\\"user\\"") && !index($0, "\\"tool_result\\"") && !index($0, "\\"isMeta\\":true") \\
+    if (index($0, "\\"subtype\\":\\"compact_boundary\\"")) { boundary[u] = 1; at[u] = offset; stamp[u] = key($0, "timestamp") }
+    companion = index($0, "\\"type\\":\\"user\\"") && (index($0, "\\"turnCompanion\\":true") || index($0, "\\"invokedSkill\\":") || index($0, "\\"mcpSkill\\":"))
+    if (companion || index($0, "\\"type\\":\\"assistant\\"")) answer[u] = 1
+    if ((index($0, "\\"type\\":\\"user\\"") && !index($0, "\\"tool_result\\"") && !index($0, "\\"isMeta\\":true") && !companion \\
           && !index($0, "\\"isCompactSummary\\":true") && !index($0, "\\"isVisibleInTranscriptOnly\\":true") && !relayed($0)) \\
         || (index($0, "\\"type\\":\\"attachment\\"") && index($0, "\\"type\\":\\"queued_command\\"") && index($0, "\\"humanTurn\\":true") && !relayed($0))) {
       turn[u] = 1; at[u] = offset; stamp[u] = key($0, "timestamp"); head[u] = substr($0, 1, HEAD); whole[u] = (len - 1 <= HEAD)
@@ -51,19 +58,22 @@ function relayed(s) {
   offset += len
 }
 END {
-  n = 0; cur = TIP; steps = 0; reply = ""
+  n = 0; cur = TIP; steps = 0; reply = ""; answered = 0
   while (cur != "" && (cur in parent) && steps++ <= NR) {
     if (cur in text) reply = cur
-    if (cur in turn) { n++; found[n] = cur; first[n] = reply; reply = "" }
+    if (cur in answer) answered = 1
+    if (cur in boundary) stop = cur
+    if (cur in turn) { n++; found[n] = cur; first[n] = reply; said_to[n] = answered; reply = ""; answered = 0 }
     cur = parent[cur]
   }
   for (k = n; k >= 1; k--) {
     u = found[k]
-    printf "T\\t%.0f\\t%s\\t%s\\t%d\\n%s\\n", at[u], u, stamp[u], whole[u], head[u]
+    printf "T\\t%.0f\\t%s\\t%s\\t%d\\t%d\\n%s\\n", at[u], u, stamp[u], whole[u], said_to[k], head[u]
     if (u in said) printf "P\\t%s\\n", said[u]
     if (first[k] != "") printf "R\\t%s\\n", text[first[k]]
   }
   if (cur != "" && !(cur in parent)) printf "M\\t%s\\n", cur
+  if (stop != "") printf "C\\t%s\\t%.0f\\t%s\\n", stop, at[stop], stamp[stop]
 }`;
 
 export const TURN_HEAD_BYTES = 4096;
@@ -97,37 +107,59 @@ export { turnOpening as opening } from '../shared/turn-opening';
 // Records that never start a turn, recognizable from the opening of a record cut short.
 const NOT_A_PROMPT = /^\s*(?:<local-command-(?:caveat|stdout|stderr)>|<bash-(?:stdout|stderr)>|<task-notification>|<system-reminder>|\[Request interrupted by user|Caveat: The messages below)/;
 
-function promptOf(head: string, whole: boolean, uuid: string, sessionId: string, said?: string): string | undefined {
+// A slash command's or `!` command's record, from its opening.
+const COMMAND = /^\s*<(?:command-(?:name|message)|bash-input)>/;
+
+/** The prompt's opening, and whether it is a command (a turn only once the model answered it). */
+function promptOf(head: string, whole: boolean, uuid: string, sessionId: string, said?: string): { prompt: string; command: boolean } | undefined {
   if (whole) {
     let record: JsonRecord;
     try { record = JSON.parse(head) as JsonRecord; } catch { return; }
     if (record.uuid !== uuid || !isTranscriptTurnStart(record, sessionId)) return;
-    return opening(recordRow(record).text ?? '');
+    const row = recordRow(record);
+    return { prompt: opening(row.text ?? ''), command: row.kind === 'command' };
   }
   // A long paste or an image: judged by its opening only (text content, else its first text block, else a
   // queued command's prompt).
   const field = (name: string) => { const at = head.indexOf(name); return at < 0 ? undefined : decodeJsonPrefix(head.slice(at + name.length)); };
   const text = field('"content":"') ?? (said === undefined ? undefined : decodeJsonPrefix(said)) ?? field('"prompt":"') ?? '';
-  return NOT_A_PROMPT.test(text) ? undefined : opening(text);
+  return NOT_A_PROMPT.test(text) ? undefined : { prompt: opening(text), command: COMMAND.test(text) };
 }
 
 /** The output of TURN_INDEX_AWK: the turns, oldest first (offsets plus `base`), and the uuid the walk
  * left the scanned bytes for (`missing`: continue in the resumed segment before them). */
-export function parseTurnIndex(output: string, sessionId: string, base = 0): { entries: TurnIndexEntry[]; missing?: string } {
-  const lines = output.split('\n'), entries: TurnIndexEntry[] = [];
-  let missing: string | undefined;
+export function parseTurnIndex(output: string, sessionId: string, base = 0): { entries: TurnIndexEntry[]; missing?: string; compaction?: TurnScan['compaction'] } {
+  const lines = output.split('\n');
+  const candidates: { uuid: string; offset: number; timestamp: string; found?: ReturnType<typeof promptOf>; answered: boolean; reply: string }[] = [];
+  let missing: string | undefined, compaction: TurnScan['compaction'];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.startsWith('M\t')) { const uuid = line.slice(2); if (isRecordUuid(uuid)) missing = uuid; continue; }
+    if (line.startsWith('C\t')) {
+      const [, uuid, offset, timestamp] = line.split('\t');
+      if (isRecordUuid(uuid) && /^\d+$/.test(offset)) compaction = { uuid, offset: base + Number(offset), ...(timestamp && { timestamp }) };
+      continue;
+    }
     if (!line.startsWith('T\t')) continue;
-    const [, offset, uuid, timestamp, whole] = line.split('\t');
+    const [, offset, uuid, timestamp, whole, answered] = line.split('\t');
     const head = lines[++i] ?? '';
     const said = lines[i + 1]?.startsWith('P\t') ? lines[++i].slice(2) : undefined;
     const reply = lines[i + 1]?.startsWith('R\t') ? opening(decodeJsonPrefix(lines[++i].slice(2))) : '';
     if (!isRecordUuid(uuid) || !/^\d+$/.test(offset)) continue;
-    const prompt = promptOf(head, whole === '1', uuid, sessionId, said);
-    if (prompt === undefined) continue;
-    entries.push({ uuid, offset: base + Number(offset), ...(timestamp && { timestamp }), prompt, ...(reply && { reply }) });
+    candidates.push({ uuid, offset: base + Number(offset), timestamp, found: promptOf(head, whole === '1', uuid, sessionId, said), answered: answered === '1', reply });
   }
-  return { entries, ...(missing && { missing }) };
+  // Newest first: what follows a candidate that is no turn (a command's output, an unanswered command)
+  // belongs to the turn before it, its answer and its first reply too. A command the model did not answer
+  // is no turn (MessageDisplay shows none: /model, /compact's echo after the boundary, a `!` command).
+  const entries: TurnIndexEntry[] = [];
+  let answered = false, reply = '';
+  for (let k = candidates.length - 1; k >= 0; k--) {
+    const candidate = candidates[k], found = candidate.found;
+    answered ||= candidate.answered;
+    reply = candidate.reply || reply;
+    if (!found || found.command && !answered) continue;
+    entries.unshift({ uuid: candidate.uuid, offset: candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }), prompt: found.prompt, ...(reply && { reply }) });
+    answered = false; reply = '';
+  }
+  return { entries, ...(missing && { missing }), ...(compaction && { compaction }) };
 }

@@ -15,23 +15,27 @@ const session = 'session-q';
 const workspace = {id:'local', kind:'local', cwd:'/tmp'};
 function setup(hasTool=true) {
   let pending = hasTool, viewport: string = frames.start, active = true, calls=0, ownerPid=42;
-  let answer: () => Promise<void> = async () => {};
+  let answer: () => Promise<boolean | void> = async () => {};
+  // While set, a read waits for it (a poll in flight across an answer).
+  let gate: Promise<void> | undefined;
   const record = {type:'assistant', uuid:'assistant', sessionId:session, message:{id:'message-q', role:'assistant',
     content:[{type:'tool_use', id:'question-q', name:'AskUserQuestion', input:{questions:[{header:'Drink',question:'Which drink should we serve?'}]}}]}};
   const backend = {
     resetRead(){}, dispose(){}, readSession: async (): Promise<ReadResult> => {
+      if (gate) await gate;
       const jsonl = pending ? Buffer.from(JSON.stringify(record)+'\n') : Buffer.alloc(0);
       pending = false;
       return {session:{id:session,title:'Question',mapping:'exact',paneId:active?'%5':undefined},panePid:ownerPid,
         viewport, screen:frames.start, nativeStatus:'waiting', active, jsonl, reset:false, hasMore:false};
     },
-    answerQuestion:async()=>{calls++; await answer();},
+    answerQuestion:async()=>{calls++; return await answer();},
   } as unknown as Backend;
   const controller=new Controller({get:()=>workspace} as unknown as WorkspaceStore, backend);
   const click=(s:SessionSnapshot) => controller.answerQuestion(workspace.id,session,'%5',s.panePid!,s.question!.token,{kind:'activate',number:1});
   const next=async()=> (await once(controller,'snapshot'))[0] as SessionSnapshot;
   return {controller,click,next,open:()=>controller.watchSession(workspace.id,session),calls:()=>calls,
-    setAnswer:(fn:()=>Promise<void>)=>{answer=fn;}, show:(view:string)=>{viewport=view;}, changePid:()=>{ownerPid++;}, offline:()=>{active=false;}};
+    setAnswer:(fn:()=>Promise<boolean | void>)=>{answer=fn;}, show:(view:string)=>{viewport=view;}, changePid:()=>{ownerPid++;}, offline:()=>{active=false;},
+    holdReads:()=>{ let release!:()=>void; gate=new Promise<void>(resolve=>{release=resolve;}); return ()=>{gate=undefined; release();}; }};
 }
 
 test('问答卡同时需要未完成的当前调用和新鲜原屏，翻历史或引用菜单不会激活', async()=>{
@@ -66,6 +70,29 @@ test('同一问题两次点击互斥，切换 pane 后旧点击不能落在新�
     await assert.rejects(t.click(s),/已更新/);
     t.changePid(); const changed=await t.next(); assert.notEqual(changed.question?.interactionId,updated.question.interactionId);
     await assert.rejects(t.click(updated),/已更新/); assert.equal(t.calls(),1);
+  } finally {await t.controller.dispose();}
+});
+
+test('a dialog seen closed takes its card away at once, and a poll read during the answer does not bring it back', async()=>{
+  const t=setup();
+  try {
+    const s=await t.open(); assert.ok(s.question);
+    let finish!:(closed:boolean)=>void;
+    t.setAnswer(()=>new Promise<boolean>(resolve=>{finish=resolve;}));
+    const sending=t.click(s);
+    // A poll in flight across the answer: its read still shows the dialog.
+    const release=t.holdReads();
+    const reading=t.controller.refresh(workspace.id,session);
+    finish(true); await sending;
+    assert.equal(t.controller.currentSnapshot?.question,undefined,'gone as the driver saw the input box');
+    assert.ok(!t.controller.currentSnapshot?.questionBusy);
+    release(); await reading;
+    assert.equal(t.controller.currentSnapshot?.question,undefined,'the read from before does not show it again');
+    // A read after it that still sees the dialog (a frame late): a card of its own, never the answered one.
+    const later=(await t.next()).question;
+    if (later) assert.notEqual(later.token,s.question!.token);
+    await assert.rejects(t.click(s),/已更新/);
+    assert.equal(t.calls(),1);
   } finally {await t.controller.dispose();}
 });
 

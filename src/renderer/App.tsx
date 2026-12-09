@@ -58,7 +58,7 @@ import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { checkForUpdatesFromMenu, UpdatePrompt } from "./UpdatePrompt";
 import { QuitPromptHost } from "./QuitDialog";
 import { needsSshLogin, openSshLogin } from "./ssh-login";
-import { checkSshMachines, connectSshMachine, machineDisconnected, markNavigated, setMachineConnection, sshConnectionError, sshMachineKey, sshMachines, useMachineConnections, useNavigated } from "./ssh-machines";
+import { checkSshMachines, connectSshMachine, machineConnection, machineDisconnected, markNavigated, setMachineConnection, sshConnectionError, sshMachineKey, sshMachines, useMachineConnections, useNavigated } from "./ssh-machines";
 import { commandPolicy, goalCommand } from "../shared/native-commands";
 import { agyCommandPolicy } from "../shared/agy-commands";
 
@@ -107,6 +107,7 @@ import type { LaunchChoices } from "../shared/model-catalog";
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
 import { HistoryImportDialog } from "./HistoryImportDialog";
+import type { DiscoverMachine } from "./DiscoverMachinePicker";
 import { confirmAction, ContextMenuHost, showToast } from "./ContextMenu";
 import { closeConfirmation } from "./close-confirmation";
 import type { SidebarMenuActions } from "./sidebar-menus";
@@ -342,7 +343,9 @@ function ChatPane({ view, resumes, setResume }: {
   const setSidebarOpen = (open: boolean) => setDesktop({sidebarOpen:open});
   const [helpOpen, setHelpOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [historyImportOpen, setHistoryImportOpen] = useState(false);
+  // "Discover conversations" open: on its machine step, or (`initial`) for one machine.
+  const [historyImport, setHistoryImport] = useState<false | { initial?: DiscoverMachine }>(false);
+  const historyImportOpen = !!historyImport;
   const [handoffScope, setHandoffScope] = useState<string>();
   const handoffOpen = handoffScope === activityScope;
   const [settingOperations, setSettingOperations] = useState<
@@ -1501,7 +1504,13 @@ function ChatPane({ view, resumes, setResume }: {
     addFolder: machine => setWorkspaceModal({ machine }),
     login: machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name),
     editConnections: () => setPreferencesOpen(true),
-    importHistory: () => setHistoryImportOpen(true),
+    importHistory: machine => {
+      const { endpoint } = machine;
+      // A remote machine not connected: the dialog's machine step can connect it first.
+      const ready = endpoint.kind !== "ssh" || !!endpoint.host && machineConnection(sshMachineKey(endpoint.host, endpoint.port))?.state === "ok";
+      setHistoryImport(ready ? { initial: { target: endpoint.kind === "ssh" ? { kind: "ssh", host: endpoint.host, ...(endpoint.port && { port: endpoint.port }) } : { kind: "local" },
+        name: endpoint.kind === "ssh" ? machine.name : t('dialogs.thisComputer') } } : {});
+    },
     newSession: target => { navigateTo(target); openDraft(target, prefs.active); },
     refresh: target => void refresh(target.id),
     scanHistory: target => void scanHistory(target),
@@ -1668,10 +1677,11 @@ function ChatPane({ view, resumes, setResume }: {
           <span>{t('app.conversations')}</span>
           <div className="sidebar-heading-actions">
           <SidebarSortButton mode={prefs.sidebarSort} />
-          {!sshOnly(info.platform) && <button
+          {/* Remote machines too: on Windows (SSH only) the machine step lists those alone. */}
+          <button
             className="icon-button"
             aria-label={t('app.discoverLocal')}
-            onClick={() => setHistoryImportOpen(true)}
+            onClick={() => setHistoryImport({})}
             disabled={info.demo}
             title={
               info.demo
@@ -1680,7 +1690,7 @@ function ChatPane({ view, resumes, setResume }: {
             }
           >
             <History size={15} />
-          </button>}
+          </button>
           <button className="machine-create" aria-label={t('app.addSshMachine')} title={t('app.addSshMachine')} disabled={info.demo}
             onClick={() => setPreferencesOpen("new-machine")}><Plus size={12}/>SSH</button>
           </div>
@@ -1978,7 +1988,7 @@ function ChatPane({ view, resumes, setResume }: {
               ) : (
                 <div className="welcome-connect-actions">
                   {!sshOnly(info.platform) && <>
-                  <button className="primary-button" onClick={() => setHistoryImportOpen(true)} disabled={info.demo}
+                  <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
                     title={t('app.scanTitle')}>
                     <History size={17} />
                     {t('app.scanLocal')}
@@ -2314,7 +2324,10 @@ function ChatPane({ view, resumes, setResume }: {
       {historyImportOpen && !info.demo && (
         <HistoryImportDialog
           workspaces={workspaces}
-          onClose={() => setHistoryImportOpen(false)}
+          local={!sshOnly(info.platform)}
+          machines={sshMachines(prefs.connections, workspaces)}
+          initial={historyImport ? historyImport.initial : undefined}
+          onClose={() => setHistoryImport(false)}
           onImport={importHistoryProjects}
           onView={selectWorkspace}
         />

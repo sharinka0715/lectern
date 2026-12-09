@@ -13,9 +13,12 @@ interface QuestionFrame { paneId: string; panePid: number; viewport: string; nat
 export interface QuestionDriver {
   frame(): Promise<QuestionFrame>;
   /** Both methods must bind the actual dispatch to the pane and last frame on the target
-   * (`tailLines`: only that many rows at its bottom, the dialog the key acts on). */
-  questionKey(key: QuestionKey, tailLines?: number): Promise<void>;
-  pasteQuestion(text: string): Promise<void>;
+   * (`tailLines`: only that many rows at its bottom, the dialog the key acts on). They may return
+   * the frame read just after it in the same remote command, once the screen changed (`redraw`:
+   * the key is expected to change it) or after a short wait: over a slow link each further read
+   * is another round trip. */
+  questionKey(key: QuestionKey, tailLines?: number, redraw?: boolean): Promise<QuestionFrame | void>;
+  pasteQuestion(text: string): Promise<QuestionFrame | void>;
 }
 
 /** A transport failure can occur after tmux accepted input. Never replay it. */
@@ -26,6 +29,11 @@ export class QuestionInputUnconfirmed extends Error {
 export class QuestionFocusTranscriptChanged extends TranscriptChangedNoKeys {
   constructor(readonly screen: NativeQuestionScreen) { super(); }
 }
+/** For one key's effect: the time it may take once confirmed steps came before it. */
+const STEP_TIMEOUT_MS = 30_000;
+/** The waits between reads after a key; the last repeats until SETTLE_MS have passed since it. */
+const SETTLE_DELAYS = [0, 35, 65, 120, 200, 320, 500, 700];
+const SETTLE_MS = 3_000;
 const changed = () => new Error(t('native.questionChanged'));
 const unsupported = () => new Error(t('native.questionUnsupported'));
 const focusedIndex = (s: NativeQuestionScreen) => s.options.findIndex(o => o.focused);
@@ -80,13 +88,15 @@ function inputChanged(before: NativeQuestionScreen, after: NativeQuestionScreen,
 
 /** `asked`: the call's input from Lectern's recording hook, when the card was read with it
  * (core/question-hook.ts): every frame is then read the same way. */
+/** Resolves true once the dialog closed (the input box is back): the card can go before the next poll. */
 export async function performQuestionAction(driver: QuestionDriver, paneId: string, panePid: number,
-  expected: NativeQuestionScreen, action: QuestionAction, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<void> {
-  const deadline = Date.now() + 30_000;
+  expected: NativeQuestionScreen, action: QuestionAction, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<boolean> {
+  // Each step confirmed gives the next one its own time: a long walk over a slow link is not cut short.
+  let deadline = Date.now() + STEP_TIMEOUT_MS;
   const check = () => { assertCurrent(); if (Date.now() >= deadline) throw new Error(t('native.questionTimeout')); };
-  const inspect = async () => {
+  const inspect = async (given?: QuestionFrame) => {
     check();
-    const frame = await driver.frame();
+    const frame = given ?? await driver.frame();
     check();
     if (frame.paneId !== paneId || frame.panePid !== panePid || frame.nativeStatus === 'shell') throw changed();
     const screen = asked ? readHookQuestion(frame.viewport, asked)
@@ -98,15 +108,17 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
   const initial = (await inspect()).screen;
   if (!initial || !equal(initial, expected)) throw changed();
   let current: NativeQuestionScreen = initial;
-  let awaitingEffect = false;
+  let awaitingEffect = false, closed = false;
   let movedFocus = false;
+  // The frame the last key's command read after it, if any: the first one `settle` looks at.
+  let observed: QuestionFrame | undefined, sentAt = 0;
   // 原生菜单外的正文也可能重绘。只有目标明确回执「尚未发送」，且重新采样后
   // 仍是相同的题目、编辑值、焦点和进程，才能再次尝试派发这一个输入。
-  const dispatch = async (send: () => Promise<void>) => {
+  const dispatch = async (send: () => Promise<QuestionFrame | void>) => {
     for (let attempt = 0; ; attempt++) {
       check();
       awaitingEffect = true;
-      try { await send(); return; }
+      try { observed = await send() ?? undefined; sentAt = Date.now(); return; }
       catch (error) {
         if (!(error instanceof NavigationKeyNotSent)) throw error;
         awaitingEffect = false;
@@ -121,19 +133,23 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
       }
     }
   };
-  const key = (value: QuestionKey) => dispatch(() => driver.questionKey(value));
+  const key = (value: QuestionKey, redraw = true) => dispatch(() => driver.questionKey(value, undefined, redraw));
   const paste = (text: string) => dispatch(() => driver.pasteQuestion(text));
   // A stale redraw can repeat the old frame. Never repeat a key while waiting;
   // a different, unrecognized frame aborts instead of waiting for a new menu.
+  // At least SETTLE_MS after the key (a busy target redraws late), and at least as many reads.
   const settle = async (test: (next: NativeQuestionScreen) => boolean, allowClosed = false) => {
-    for (const ms of [0, 35, 65, 120, 200, 320, 500, 700]) {
+    const given = observed;
+    observed = undefined;
+    for (let read = 0; read < SETTLE_DELAYS.length || Date.now() - sentAt < SETTLE_MS; read++) {
+      const ms = read ? SETTLE_DELAYS[Math.min(read, SETTLE_DELAYS.length - 1)] : 0;
       if (ms) await delay(ms);
-      const { frame, screen } = await inspect();
+      const { frame, screen } = await inspect(read ? undefined : given);
       if (!screen) {
-        if (allowClosed && turnComposer(frame.viewport)) { awaitingEffect = false; return; }
+        if (allowClosed && turnComposer(frame.viewport)) { awaitingEffect = false; closed = true; deadline = Date.now() + STEP_TIMEOUT_MS; return; }
         throw changed();
       }
-      if (test(screen)) { current = screen; awaitingEffect = false; return; }
+      if (test(screen)) { current = screen; awaitingEffect = false; deadline = Date.now() + STEP_TIMEOUT_MS; return; }
       if (!equal(screen, current)) throw changed();
     }
     throw new Error(t('native.questionNoResult'));
@@ -156,7 +172,7 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
       if (!isQuestionText(action.text)) throw new Error(t('native.answerInvalid'));
       const field = current.input;
       if (!field?.focused || current.options[focusedIndex(current)]?.number !== field.number) throw changed();
-      if (field.value === action.text) return;
+      if (field.value === action.text) return closed;
       // These literal strings are indistinguishable from native placeholders in
       // a text capture. Do not erase an existing answer for an unverifiable edit.
       if (field.kind === 'other' ? action.text === current.options[focusedIndex(current)].label
@@ -166,13 +182,13 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
       if (field.value) {
         // End has no visible effect when the cursor was already at the end. It
         // is safe to continue only on a fresh, unchanged focused editor frame.
-        await key('End');
+        await key('End', false);
         await settle(next => equal(next, current));
         await key('C-u');
         await settle(next => inputChanged(current, next, ''));
       }
       if (action.text) { await paste(action.text); await settle(next => inputChanged(current, next, action.text)); }
-      return; // Editing never presses Enter (it submits a single answer, including Notes).
+      return closed; // Editing never presses Enter (it submits a single answer, including Notes).
     }
     if (action.kind === 'cancel') {
       const before = current, notes = before.input?.kind === 'notes' && before.input.focused;
@@ -181,7 +197,7 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
         await settle(next => sameRows(before, next) && equal(before.tabs, next.tabs) && equal(before.options, next.options)
           && before.preview === next.preview && equal(next.input, { ...before.input, focused: false }));
       } else { await settle(() => false, true); }
-      return;
+      return closed;
     }
     if (action.kind === 'previous' || action.kind === 'next') {
       const delta = action.kind === 'previous' ? -1 : 1;
@@ -195,7 +211,7 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
       }
       await key(delta < 0 ? 'Left' : 'Right');
       await settle(next => nextPage(current, next, delta));
-      return;
+      return closed;
     }
     if (action.kind !== 'activate' && action.kind !== 'focus' && action.kind !== 'amend') throw unsupported();
     if (!Number.isSafeInteger(action.number)) throw unsupported();
@@ -205,7 +221,7 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
     if (action.kind === 'amend' && (row.kind !== 'choice' || current.input?.kind !== 'notes')) throw unsupported();
     if (action.kind === 'activate' && row.kind === 'other' && !current.input?.value) throw unsupported();
     await focus(index);
-    if (action.kind === 'focus') return;
+    if (action.kind === 'focus') return closed;
     if (action.kind === 'amend') {
       const before = current;
       if (!before.canAmend || before.input?.kind !== 'notes' || before.input.number !== row.number) throw unsupported();
@@ -215,7 +231,7 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
           && before.preview === next.preview && next.input?.focused === true && next.input.kind === 'notes'
           && next.input.number === row.number && next.input.value === before.input?.value);
       }
-      return;
+      return closed;
     }
     if (current.multiSelect && (row.kind === 'choice' || row.kind === 'other')) {
       const before = current;
@@ -225,12 +241,13 @@ export async function performQuestionAction(driver: QuestionDriver, paneId: stri
       await settle(next => sameRows(before, next) && focusedIndex(next) === index && equal(before.input, next.input)
         && next.options.every((o, i) => o.checked === (i === index ? !before.options[i].checked : before.options[i].checked))
         && tabsAfter(before, next, next.options.some(o => o.checked)));
-      return;
+      return closed;
     }
     const closes = current.kind === 'review' || row.kind === 'chat' || current.tabs.length === 1 && !current.multiSelect;
     await key('Enter');
     await settle(next => !closes && (row.kind !== 'submit' || next.kind === 'review')
       && (row.kind !== 'next' || next.kind === 'question') && nextPage(current, next, 1, true), closes);
+    return closed;
   } catch (error) {
     if (awaitingEffect && !(error instanceof NavigationKeyNotSent)) throw new QuestionInputUnconfirmed(error);
     throw error;

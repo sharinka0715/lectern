@@ -8,7 +8,7 @@ const call = (id: string, name: string, textOffset: number | null | undefined, i
 const delivered = (id: string, textOffset: number, toolsBefore: number) => ({ id, source: 'agent' as const, text: '核对完毕', textOffset, toolsBefore });
 const layout = (message: Parameters<typeof replyParts>[0], compact = true, showThinkingAsText = false) => replyParts(message, compact, showThinkingAsText)
   .map(part => part.kind === 'text' ? part.text : part.kind === 'image' ? part.attachment.name : part.kind === 'notice' ? part.notice.id
-    : part.rows.map(row => row.kind === 'peer' ? row.peer.id : row.tool.id));
+    : part.kind === 'question' ? `question:${part.tool.id}` : part.rows.map(row => row.kind === 'peer' ? row.peer.id : row.tool.id));
 
 test('正文两侧分组，同一位置的混合调用与多封投递保持原生顺序', () => {
   const message = { text: '前文𠀀后续', tools: [call('cmd', 'Bash', 0), call('send', 'SendMessage', 4), call('edit', 'Edit', 4), call('read', 'Read', 6)],
@@ -134,4 +134,15 @@ test('正文按写入时的工作目录分段，工具前后的正文各带自�
     ['start', text.slice(0, second), undefined], [`cwd:${second}`, text.slice(second, third), '/w/sub'], ['after:tool:read', text.slice(third), '/w/sub'],
   ]);
   assert.deepEqual(texts({ text, tools: [] }), [['start', text, undefined]], 'no directories: one part as before');
+});
+
+test('an AskUserQuestion the user is done with is a card of its own in the reply; one still waiting stays a row', () => {
+  const rejected = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). ";
+  const ask = (id: string, textOffset: number, extra: Partial<ToolBlock> = {}) => call(id, 'AskUserQuestion', textOffset, { questions: [{ question: 'Which?', header: 'Pick', options: [] }] }, extra);
+  const message = { text: '先问一下。好的。', tools: [call('read', 'Read', 5, {}, { result: 'x' }), ask('ask', 5, { result: 'Your questions have been answered: "Which?"="Tea".' }),
+    call('cmd', 'Bash', 5, {}, { result: 'ok' }), ask('waiting', 8)] };
+  assert.deepEqual(layout(message), ['先问一下。', ['read'], 'question:ask', ['cmd'], '好的。', ['waiting']]);
+  const cancelled = ask('cancel', 0, { isError: true, result: rejected + 'STOP what you are doing and wait for the user to tell you how to proceed.' });
+  const failed = ask('failed', 0, { isError: true, result: 'Error: something else' });
+  assert.deepEqual(layout({ text: '', tools: [cancelled, failed] }), ['question:cancel', ['failed']], 'cancelled is a card; another error stays a row');
 });

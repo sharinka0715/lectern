@@ -19,6 +19,8 @@ const host = 'synthetic-ssh-alias';
 const port = 2244;
 const paths = ['/srv/projects/中文 team', '/srv/projects/service-b', '/srv/deleted-project'];
 const ids = paths.map(() => randomUUID());
+/** A folder of the SSH machine's history that only "Discover conversations" adds. */
+const discovered = '/srv/projects/新发现的项目';
 let app;
 try {
   const executablePath = process.argv[2];
@@ -28,8 +30,8 @@ try {
   await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).waitFor();
   // Folders are added on a machine in the sidebar; the sidebar heading has no generic entry.
   assert.equal(await page.locator('.sidebar-heading-actions').getByRole('button', { name: '添加工作目录', exact: true }).count(), 0);
-  await app.evaluate(({ ipcMain, BrowserWindow }, { paths, ids, host, port }) => {
-    const fixture = globalThis.__sshUI = { paths, ids, scans: [], calls: [], scanFail: false, watchFail: false, failCwd: '', live: {}, current: undefined };
+  await app.evaluate(({ ipcMain, BrowserWindow }, { paths, ids, host, port, discovered }) => {
+    const fixture = globalThis.__sshUI = { paths, ids, discovered, scans: [], calls: [], scanFail: false, watchFail: false, failCwd: '', live: {}, current: undefined };
     const workspaces = event => event.sender.executeJavaScript('window.desktop.listWorkspaces()');
     const session = workspace => ({ id: fixture.ids[Math.max(0, fixture.paths.indexOf(workspace.cwd))], title: `远程历史 · ${workspace.name}`, path: `/home/remote/.claude/projects/synthetic/${workspace.id}.jsonl`,
       updatedAt: '2026-01-02T10:00:00Z', mapping: 'exact', status: fixture.live[workspace.id] ? 'idle' : 'history', paneId: fixture.live[workspace.id] ? '%42' : undefined });
@@ -97,7 +99,10 @@ try {
     replace('discoverHistoryProjects', async (_event, target) => {
       fixture.scans.push(target);
       if (fixture.scanFail) throw new Error('Synthetic SSH: Permission denied (publickey).');
-      return { projects: target.kind === 'ssh' ? fixture.paths.map((cwd, index) => ({ cwd, sessionCount: index === 0 ? 2 : 1, exists: index < 2, latestAt: '2026-01-02T10:00:00Z' })) : [],
+      // The SSH machine's history: the folders of this test, and one more found only by discovery.
+      const found = [...fixture.paths.map((cwd, index) => ({ cwd, sessionCount: index === 0 ? 2 : 1, exists: index < 2, latestAt: '2026-01-02T10:00:00Z' })),
+        { cwd: fixture.discovered, sessionCount: 3, exists: true, latestAt: '2026-01-03T10:00:00Z' }];
+      return { projects: target.kind === 'ssh' ? found : [],
         scannedFiles: target.kind === 'ssh' ? 4 : 0, skippedFiles: 0, truncated: false, claudeDir: '/home/remote/.claude' };
     });
     replace('discover', async (event, workspaceId) => {
@@ -138,7 +143,7 @@ try {
       fixture.sends.push({ workspaceId, sessionId, text });
     });
     fixture.disconnect = () => BrowserWindow.getAllWindows()[0].webContents.send('lectern:snapshot', { ...fixture.current, status: 'offline', navigationStatus: 'unknown', error: 'Synthetic SSH: connection lost' });
-  }, { paths, ids, host, port });
+  }, { paths, ids, host, port, discovered });
 
   const composer = page.getByRole('textbox', { name: '发送给 Claude 的消息', exact: true });
   await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
@@ -213,12 +218,28 @@ try {
   await folder.getByRole('button', { name: '取消', exact: true }).click();
   assert.deepEqual(await app.evaluate(() => globalThis.__sshUI.scans), []);
   await page.screenshot({ path: path.join(resultDirectory, 'machine-tree.png') });
-  await page.getByRole('button', { name: '发现本机会话', exact: true }).click();
-  const localImporter = page.getByRole('dialog', { name: '发现本机会话', exact: true });
-  await localImporter.locator('.history-scan-empty').waitFor();
+  // Discover conversations: first the machine, this computer or the SSH one (its check passed); nothing is read before.
+  await page.getByRole('button', { name: '发现会话', exact: true }).click();
+  const importer = page.getByRole('dialog', { name: '发现会话', exact: true });
+  const machines = importer.getByRole('list', { name: '可发现会话的机器' });
+  await machines.locator('.discover-machine[data-state="ok"]').waitFor();
+  assert.deepEqual(await machines.locator('.discover-machine-text strong').allInnerTexts(), ['本机', '示例 SSH 机器']);
+  assert.deepEqual(await app.evaluate(() => globalThis.__sshUI.scans), [], 'no scan before a machine is chosen');
+  await importer.screenshot({ path: path.join(resultDirectory, 'discover-machines.png') });
+  await machines.locator('.discover-machine[data-machine="local"]').click();
+  await importer.locator('.history-scan-empty').waitFor();
   assert.equal((await app.evaluate(() => globalThis.__sshUI.scans.at(-1))).kind, 'local');
-  assert.equal(await localImporter.locator('[data-history-host]').count(), 0, 'Closing remote discovery does not leak its target into local discovery');
-  await localImporter.getByRole('button', { name: '关闭历史发现', exact: true }).click();
+  assert.equal(await importer.locator('[data-history-host]').count(), 0, 'this computer');
+  // Another machine: the SSH one's history, the folders added already marked so; closed without adding.
+  await importer.getByRole('button', { name: '换一台机器', exact: true }).click();
+  await machines.locator('.discover-machine[data-state="ok"]').click();
+  await importer.locator(`.history-project-row[data-cwd="${discovered}"]`).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.__sshUI.scans.at(-1)), { kind: 'ssh', host, port });
+  assert.equal(await importer.locator('[data-history-host]').getAttribute('data-history-host'), host);
+  assert.deepEqual(await importer.locator('.history-project-row').evaluateAll(rows => rows.map(row => [row.dataset.cwd, row.dataset.imported, row.dataset.exists])),
+    [[paths[0], 'true', 'true'], [paths[1], 'true', 'true'], [paths[2], 'false', 'false'], [discovered, 'false', 'true']]);
+  await importer.screenshot({ path: path.join(resultDirectory, 'discover-remote.png') });
+  await importer.getByRole('button', { name: '关闭历史发现', exact: true }).click();
 
   await machine.locator(`.session-row[data-session-id="${ids[0]}"]`).click();
   await page.waitForFunction(() => document.querySelector('.message-assistant')?.textContent.includes('中文 team'));
@@ -448,6 +469,18 @@ try {
     stored = await page.evaluate(() => window.desktop.listWorkspaces());
     assert.ok(stored.some(workspace => workspace.name === 'Local form fixture' && workspace.kind === 'local' && workspace.port === undefined));
   }
+  // From the SSH machine's own menu: straight to its history (it is connected); the new folder added on it.
+  await machine.locator('.machine-heading').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '发现这台机器上的会话', exact: true }).click();
+  const remoteImporter = page.getByRole('dialog', { name: '发现会话', exact: true });
+  await remoteImporter.locator(`.history-project-row[data-cwd="${discovered}"]`).waitFor();
+  assert.equal(await remoteImporter.getByRole('list', { name: '可发现会话的机器' }).count(), 0, 'no machine step');
+  assert.equal(await remoteImporter.locator('[data-history-host]').getAttribute('data-history-host'), host);
+  await remoteImporter.getByRole('button', { name: '添加所选历史目录', exact: true }).click();
+  await remoteImporter.waitFor({ state: 'detached' });
+  const added = (await page.evaluate(() => window.desktop.listWorkspaces())).filter(workspace => workspace.cwd === discovered);
+  assert.deepEqual(added.map(({ kind, host, port, name }) => ({ kind, host, port, name })), [{ kind: 'ssh', host, port, name: '新发现的项目' }]);
+  await machine.locator('.workspace-row').filter({ hasText: '新发现的项目' }).first().waitFor();
   const fixture = await app.evaluate(() => ({ calls: globalThis.__sshUI.calls, scans: globalThis.__sshUI.scans, prefetches: globalThis.__sshUI.prefetches }));
   assert.equal(fixture.calls.filter(call => call.method === 'resume').length, 5);
   const watched = new Set(fixture.calls.filter(call => call.method === 'watch').map(call => call.workspaceId));

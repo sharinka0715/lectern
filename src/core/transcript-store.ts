@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { diagnostic } from '../diagnostics';
-import type { ConversationTask, PeerMessage, ToolBlock } from '../shared/types';
+import type { ConversationTask, PeerMessage, QuestionAnswer, ToolBlock } from '../shared/types';
 import { readTaskList } from './conversation-tasks';
 import { editPatch } from '../shared/edit-patch';
 import { expandPastes } from '../shared/native-prompt';
@@ -32,7 +32,7 @@ export interface TranscriptRow {
   realRequest?: boolean;
   usage?: ContextUsageObservation;
   tools?: ToolBlock[];
-  results?: (Pick<ToolBlock, 'id' | 'editPatch' | 'cellEdit' | 'resultCwd'> & { result: string; isError: boolean })[];
+  results?: (Pick<ToolBlock, 'id' | 'editPatch' | 'cellEdit' | 'resultCwd' | 'answers'> & { result: string; isError: boolean })[];
   preservation?: Preservation;
   taskList?: ConversationTask[];
   peers?: PeerMessage[];
@@ -270,8 +270,9 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       const patch = editPatch(detail.structuredPatch);
       const cell = typeof detail.notebook_path === 'string' && typeof detail.old_source === 'string' && typeof detail.new_source === 'string'
         ? { before: detail.old_source, after: detail.new_source } : undefined;
+      const answers = questionAnswers(detail);
       row.results = results.flatMap(block => typeof block.tool_use_id === 'string'
-        ? [{ id: block.tool_use_id, result: bodies ? contentText(block.content, !!row.attachments) : '', isError: block.is_error === true, ...(patch && { editPatch: patch }), ...(cell && { cellEdit: cell }), ...(cwd && { resultCwd: cwd }) }] : []);
+        ? [{ id: block.tool_use_id, result: bodies ? contentText(block.content, !!row.attachments) : '', isError: block.is_error === true, ...(patch && { editPatch: patch }), ...(cell && { cellEdit: cell }), ...(answers && { answers }), ...(cwd && { resultCwd: cwd }) }] : []);
     } else {
       const text = expandPastes(contentText(content, !!row.attachments));
       const command = commandText(text);
@@ -304,6 +305,20 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
     }
   }
   return row;
+}
+
+/** An answered AskUserQuestion's record (`toolUseResult`: its questions, `answers` keyed by question
+ * text, `annotations` with the notes typed on one), as one entry per question, in order. */
+export function questionAnswers(detail: Record<string, unknown>): QuestionAnswer[] | undefined {
+  if (!Array.isArray(detail.questions) || !detail.questions.length || typeof detail.answers !== 'object' || detail.answers === null) return;
+  const answers = object(detail.answers), notes = object(detail.annotations);
+  const rows = detail.questions.flatMap(item => {
+    const question = string(object(item).question);
+    if (!question) return [];
+    const header = string(object(item).header), answer = string(answers[question]), note = string(object(notes[question]).notes);
+    return [{ question, ...(header && { header }), ...(answer && { answer }), ...(note && { notes: note }) }];
+  });
+  return rows.length ? rows : undefined;
 }
 
 /** Candidate human turn boundaries for the file reader. A slash command can
@@ -384,17 +399,17 @@ export class TranscriptStore {
   }
 
   /** The record the selected branch reaches back to but which has not been read (it is in older history),
-   * from its oldest row along the raw parents; undefined once the branch is read to its root or to a compaction.
-   * Older turns are listed from there (backend/turn-index.ts). */
+   * from its oldest row (before the compactions loaded, if any) along the parents; undefined once that row is
+   * the branch's root or a compaction boundary (whose parent here is the context before it, not followed: the
+   * pages read have not reached that far). Older turns are listed from there back to the nearest compaction
+   * (backend/turn-index.ts). */
   unreadAncestor(): string | undefined {
     const active = this.activeRows();
-    // The rail goes back to the last compaction only: none to list once one is loaded.
-    if (active.some(row => row.kind === 'compact')) return;
     let row: TranscriptRow | undefined = [...this.archivedBefore(active), ...active][0];
     const seen = new Set<string>();
     while (row && !seen.has(row.key)) {
       seen.add(row.key);
-      if (!row.parent) return;
+      if (!row.parent || row.kind === 'compact') return;
       const next: TranscriptRow | undefined = this.nodes.get(row.parent);
       if (!next) return row.parent;
       row = next;

@@ -31,7 +31,9 @@ test('paged compaction spans two boundaries and preserves selected history, usag
   const latest = [boundary('b2', 'after-answer', []), summary('b2'), user('latest', 'b2-summary'), assistant('latest-answer', 'latest')];
   const display = page();
   display.ingestJsonl(encode(...latest), true, true);
-  const tail = display.getMessages();
+  // The pages read start at b2 (the turn rail's line above the first turn), until the ones before it come.
+  const [{ afterCompact, ...head }, ...rest] = display.getMessages(), tail = [head, ...rest];
+  assert.deepEqual(afterCompact, { uuid: 'b2' });
   display.prependJsonl(encode(...middle), true);
   assert.deepEqual(texts(display), ['after', 'after-answer', 'latest', 'latest-answer']);
   display.prependJsonl(encode(...first), false);

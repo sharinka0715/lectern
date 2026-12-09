@@ -222,3 +222,35 @@ test('one wrapped question under a reply: choosing a row walks to it and submits
   d = drive(start, []); d.state.nativeStatus = 'busy';
   await assert.rejects(d.act({kind:'activate', number:1}, expected)); assert.deepEqual(d.sent, []);
 });
+
+test('the frame a key\'s own command read after it is looked at first: no other read when it shows the effect', async () => {
+  const d = drive(single, [['Down',juice],['Enter',chat]]);
+  let reads = 0;
+  const redraws: (boolean | undefined)[] = [];
+  d.driver.frame = async () => { reads++; return {...d.state}; };
+  const send = d.driver.questionKey;
+  d.driver.questionKey = async (key, tailLines, redraw) => { redraws.push(redraw); await send(key, tailLines, redraw); return {...d.state}; };
+  await d.act({ kind:'activate', number:2 });
+  assert.deepEqual(d.sent, ['Down','Enter']);
+  assert.equal(reads, 1, 'only the read before the first key');
+  assert.deepEqual(redraws, [true, true], 'both keys wait for the screen to change');
+  // End changes nothing on the screen: it does not wait for a change.
+  const e = drive(custom, [['End',custom],['C-u',other],[{paste:'梅子水'},custom.replace('Herbal water','梅子水')]]);
+  const ends: (boolean | undefined)[] = [];
+  const sendKey = e.driver.questionKey;
+  e.driver.questionKey = async (key, tailLines, redraw) => { ends.push(redraw); await sendKey(key, tailLines, redraw); };
+  await e.act({kind:'text',text:'梅子水'});
+  assert.deepEqual(ends, [false, true]);
+});
+
+test('a target slow to redraw (its effect after 2.5 s) is still confirmed; the old frame is waited out, not taken as a change', async () => {
+  const d = drive(single, [['Down',juice],['Enter',chat]]);
+  let sentAt = 0;
+  d.driver.frame = async () => ({...d.state, viewport: d.sent.length === 1 && Date.now() - sentAt < 2500 ? single : d.state.viewport});
+  const send = d.driver.questionKey;
+  d.driver.questionKey = async (key, tailLines, redraw) => { await send(key, tailLines, redraw); sentAt = Date.now(); return {...d.state, viewport: d.sent.length === 1 ? single : d.state.viewport}; };
+  const started = Date.now();
+  await d.act({ kind:'activate', number:2 });
+  assert.deepEqual(d.sent, ['Down','Enter']);
+  assert.ok(Date.now() - started >= 2500);
+});

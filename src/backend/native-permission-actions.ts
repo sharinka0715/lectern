@@ -31,7 +31,7 @@ const equalScreen = (a: NativePermissionScreen, b: NativePermissionScreen) => sa
  * may ignore keys right after it opens: its first key waits until it has been up a second.
  */
 export async function performPermissionAction(driver: Pick<QuestionDriver, 'frame' | 'questionKey'>, paneId: string, panePid: number,
-  expected: NativePermissionScreen, action: PermissionAction, assertCurrent: () => void, call?: PermissionCall): Promise<void> {
+  expected: NativePermissionScreen, action: PermissionAction, assertCurrent: () => void, call?: PermissionCall): Promise<boolean> {
   const deadline = Date.now() + 20_000, generic = expected.kind === 'native-dialog';
   const check = () => { assertCurrent(); if (Date.now() >= deadline) throw new Error(t('native.permissionTimeout')); };
   // Keys are guarded on the dialog's own rows in the last frame read (permissionGuardLines):
@@ -39,9 +39,9 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
   let guardLines: number | undefined;
   // When the countdown of a request that ends by itself was first seen gone (REDRAWN_SETTLE_MS).
   let redrawnAt: number | undefined;
-  const inspect = async () => {
+  const inspect = async (given?: Awaited<ReturnType<typeof driver.frame>>) => {
     check();
-    const frame = await driver.frame();
+    const frame = given ?? await driver.frame();
     check();
     if (frame.paneId !== paneId || frame.panePid !== panePid || frame.nativeStatus === 'shell') throw changed();
     // A card read with its PermissionRequest hook (core/permission-hook.ts) reads every frame so.
@@ -54,7 +54,10 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
   const initial = (await inspect()).screen;
   if (!initial || !equalScreen(initial, expected)) throw changed();
   const seen = Date.now();
-  let current = initial, awaitingEffect = false;
+  // `closed`: the dialog went and the input box (or the running tool) is back; the card can go at once.
+  let current = initial, awaitingEffect = false, closed = false;
+  // The frame the last key's command read after it, if any: the first one `settle` looks at.
+  let observed: Awaited<ReturnType<typeof driver.frame>> | undefined;
   const key = async (value: 'Up' | 'Down' | 'Enter' | 'Escape' | 'BTab') => {
     if (redrawnAt !== undefined && Date.now() - redrawnAt < REDRAWN_SETTLE_MS) {
       await delay(REDRAWN_SETTLE_MS - (Date.now() - redrawnAt));
@@ -64,7 +67,7 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
     for (let attempt = 0; ; attempt++) {
       check();
       awaitingEffect = true;
-      try { await driver.questionKey(value, guardLines); return; }
+      try { observed = await driver.questionKey(value, guardLines) ?? undefined; return; }
       catch (error) {
         // Only an explicit "not sent" receipt on an unchanged dialog may retry. A changed
         // transcript is not sent either, but the same guard would refuse it again.
@@ -79,12 +82,14 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
   };
   // A stale redraw can repeat the old frame; never repeat a key while waiting.
   const settle = async (test: (next: NativePermissionScreen) => boolean, closes = false) => {
+    const given = observed;
+    observed = undefined;
     for (const ms of [0, 35, 65, 120, 200, 320, 500, 700, 1000, 1500]) {
       if (ms) await delay(ms);
-      const { frame, screen } = await inspect();
+      const { frame, screen } = await inspect(ms ? undefined : given);
       if (!screen) {
         // Closed: the input box is back (idle, or the approved tool running).
-        if (closes && (turnComposer(frame.viewport) || frame.nativeStatus === 'busy' || frame.nativeStatus === 'idle')) { awaitingEffect = false; return; }
+        if (closes && (turnComposer(frame.viewport) || frame.nativeStatus === 'busy' || frame.nativeStatus === 'idle')) { awaitingEffect = false; closed = true; return; }
         if (!closes) throw changed();
         continue;
       }
@@ -106,7 +111,7 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
       // A dialog read generically takes Esc only when its key hints say so.
       if (current.kind === 'native-dialog' && current.escape === undefined) throw new Error(t('native.permissionOptionUnavailable'));
       if (current.kind) await settleKeyed();
-      await key('Escape'); await settle(() => false, true); return;
+      await key('Escape'); await settle(() => false, true); return closed;
     }
     if (action?.kind !== 'choose' || !Number.isSafeInteger(action.number)) throw new Error(t('native.invalidPermissionChoice'));
     const index = current.options.findIndex(option => option.number === action.number);
@@ -118,7 +123,7 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
       await settleKeyed();
       await key(keyed);
       await settle(() => false, true);
-      return;
+      return closed;
     }
     if (current.kind) await settleKeyed();
     let at = focusedPermission(current);
@@ -131,6 +136,7 @@ export async function performPermissionAction(driver: Pick<QuestionDriver, 'fram
     }
     await key('Enter');
     await settle(() => false, true);
+    return closed;
   } catch (error) {
     if (awaitingEffect && !(error instanceof NavigationKeyNotSent)) throw new PermissionInputUnconfirmed(error);
     throw error;

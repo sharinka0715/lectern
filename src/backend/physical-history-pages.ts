@@ -64,6 +64,7 @@ export class PhysicalHistoryPages {
     parts.reduce((base, part) => { bases.push(base); return base + part.end; }, 0);
     let index = parts.findIndex((part, i) => cursor.before <= bases[i] + part.end), next: string | undefined = tip;
     const entries: Awaited<ReturnType<TranscriptPages['turnIndex']>>['entries'] = [];
+    let compaction: Awaited<ReturnType<TranscriptPages['turnIndex']>>['compaction'];
     for (; index >= 0 && next; index--) {
       const {file,end} = parts[index], tipFile = file === this.source.file, before = Math.min(end, cursor.before - bases[index]);
       if (before <= 0) continue;
@@ -72,8 +73,10 @@ export class PhysicalHistoryPages {
       const moreGuards = tipFile ? '' : historyRevisionGuard(this.source.file.path,cursor);
       const found = await new TranscriptPages(t,w,file.id,[file.path],guards+moreGuards).turnIndex(local,next,bases[index]);
       entries.unshift(...found.entries);
+      compaction = found.compaction;
       next = found.missing;
     }
-    return entries;
+    // Back to a compaction in some segment (the walk stops there), or to the start of the oldest one.
+    return { entries, ...(compaction && { compaction }) };
   }
 }

@@ -30,7 +30,8 @@ try {
   page.setDefaultTimeout(30000);
   await page.waitForFunction(() => !!window.desktop);
   await page.evaluate(() => window.desktop.onSnapshot(snapshot => { window.__resumeSnapshot = snapshot; }));
-  await page.getByRole('button', { name: '发现本机会话', exact: true }).first().click();
+  await page.getByRole('button', { name: '发现会话', exact: true }).first().click();
+  await page.locator('.discover-machine[data-machine="local"]').click();
   await page.waitForFunction(cwd => [...document.querySelectorAll('.history-project-row')].some(row => row.getAttribute('data-cwd') === cwd), source.workspace);
   const candidates = page.locator('.history-project-row input[type="checkbox"]:enabled');
   for (let i = 0; i < await candidates.count(); i++) await candidates.nth(i).uncheck();

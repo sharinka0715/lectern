@@ -1,0 +1,19 @@
+/* An answered AskUserQuestion in the reply (AnsweredQuestionCard.tsx): a card of its own between the
+   reply's text and tool rows, quieter than the live question card above the input box. */
+.answered-question {
+  margin: calc(10 * var(--ui-px)) 0; padding: calc(9 * var(--ui-px)) 14px calc(10 * var(--ui-px));
+  border: 1px solid var(--line); border-left: 3px solid var(--signal); border-radius: 10px;
+  background: var(--surface-raised); color: var(--text); font-size: var(--text-ui); line-height: var(--chat-line-height, 1.45); overflow-wrap: anywhere;
+}
+.answered-question[data-question-state="cancelled"], .answered-question[data-question-state="discussion"] { border-left-color: var(--line-strong); }
+.answered-question > header { display: flex; align-items: center; gap: 6px; color: var(--secondary-text); font-size: var(--text-meta); font-weight: 600; }
+.answered-question > header svg { flex: none; }
+.answered-question ol { display: flex; flex-direction: column; gap: calc(8 * var(--ui-px)); margin: calc(7 * var(--ui-px)) 0 0; padding: 0; list-style: none; }
+.answered-question-ask { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--secondary-text); white-space: pre-wrap; }
+.answered-question-header {
+  flex: none; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: var(--text-caption); white-space: nowrap;
+}
+.answered-question-answer { margin-top: calc(3 * var(--ui-px)); padding-left: 10px; border-left: 2px solid var(--line-strong); font-weight: 600; white-space: pre-wrap; }
+.answered-question-answer[data-unanswered] { color: var(--muted); font-weight: 400; font-style: italic; }
+.answered-question-notes { margin-top: calc(2 * var(--ui-px)); padding-left: 12px; color: var(--secondary-text); font-size: var(--text-meta); white-space: pre-wrap; }
+.answered-question-raw { margin: calc(6 * var(--ui-px)) 0 0; color: var(--secondary-text); white-space: pre-wrap; }

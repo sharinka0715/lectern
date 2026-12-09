@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Backend, projectSlug } from '../src/backend';
 import { historyMetadata, metadataFromPrefix, missingCwdNotice, missingCwdReason, scanHistoryProjects } from '../src/backend/history';
 import { Transport } from '../src/backend/transport';
+import type { Workspace } from '../src/shared/types';
 
 test('metadata parsing keeps the original root cwd and ignores nested fields/corrupt complete lines', () => {
   const root = '/tmp/original';
@@ -107,6 +108,19 @@ test('history project discovery handles deleted cwd, aliases, large prefixes, co
     fixtureClaudeConfig(symlinkRoot);
     assert.equal((await backend.discoverHistoryProjects({ kind: 'local' })).scannedFiles, 0);
     await assert.rejects(() => backend.discoverHistoryProjects({ kind: 'ssh', host: '-oProxyCommand=bad' }), /SSH config alias/);
+    // An SSH machine (its commands run here): the same answer, gzipped where the target has gzip, plain where not.
+    fixtureClaudeConfig(config);
+    const local = await scanHistoryProjects({ kind: 'local' }, transport);
+    const scripts: string[] = [];
+    const over = (gzip: boolean) => ({ run: (workspace: Workspace, script: string, options: object) => {
+      scripts.push(script);
+      return transport.run({ ...workspace, kind: 'local', host: undefined, port: undefined }, gzip ? script : script.replace('command -v gzip', 'false'), options);
+    } }) as unknown as Transport;
+    for (const gzip of [true, false]) {
+      const remote = await scanHistoryProjects({ kind: 'ssh', host: 'example-host' }, over(gzip));
+      assert.deepEqual(remote, local, gzip ? 'gzipped' : 'plain');
+    }
+    assert.ok(scripts.some(script => script.includes('lectern_scan | gzip -1 -c')));
   } finally { await backend.dispose(); await transport.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 

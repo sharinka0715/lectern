@@ -28,6 +28,8 @@ const NONE: Found = { ranges: [], more: false, index: -1 };
  * reading takes longer, is read again less often (at most an eighth of the time spent reading it). */
 const REFRESH_MS = 200;
 const REFRESH_SHARE = 8;
+/** "Body only", as last set in any pane's search: on until the reader turns it off (for this run). */
+let lastBodyOnly = true;
 
 /** Where a match is on screen: inside a closed group, the group's row. */
 function matchBox(range: Range) {
@@ -49,6 +51,7 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
   const [query, setQuery] = useState(seed ?? '');
   const [term, setTerm] = useState(seed ?? '');
   const [found, setFoundState] = useState<Found>(NONE);
+  const [bodyOnly, setBodyOnly] = useState(lastBodyOnly);
   const current = useRef<Found>(NONE);
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -58,8 +61,8 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
   const owner = useRef({});
   const refreshTimer = useRef<number | undefined>(undefined);
   const refreshGap = useRef(REFRESH_MS);
-  const props = useRef({ visible, reveal, term });
-  props.current = { visible, reveal, term };
+  const props = useRef({ visible, reveal, term, bodyOnly });
+  props.current = { visible, reveal, term, bodyOnly };
 
   const setFound = (next: Found) => {
     current.current = next;
@@ -67,7 +70,7 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
     paintMatches(owner.current, next.ranges, next.ranges[next.index]);
   };
   const read = () => {
-    text.current ??= conversationText(viewport);
+    text.current ??= conversationText(viewport, props.current.bodyOnly);
     return findMatches(text.current, props.current.term);
   };
   /** Show match `index`: open the groups folding it, then scroll it into view. */
@@ -103,6 +106,18 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
     const below = Math.max(top, bar.current?.getBoundingClientRect().bottom ?? top);
     show({ ranges, more, index: ranges.length ? inView(ranges, below, bottom) : -1 });
   }, [term]);
+
+  // "Body only" turned on or off: the same match stays current, else the next one after it, and shows.
+  const scoped = useRef(bodyOnly);
+  useEffect(() => {
+    if (scoped.current === bodyOnly) return;
+    scoped.current = lastBodyOnly = bodyOnly;
+    text.current = undefined;
+    if (!props.current.term.trim()) return;
+    const before = current.current.ranges[current.current.index];
+    const { ranges, more } = read();
+    show({ ranges, more, index: !ranges.length ? -1 : before ? nextFrom(ranges, before) : 0 });
+  }, [bodyOnly]);
 
   // The conversation changes (a reply streams in, earlier messages load, a block opens): search it again.
   useEffect(() => {
@@ -156,7 +171,8 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
   const total = found.ranges.length, none = !total && !!term.trim();
   const count = total ? t('composer.searchCount', { current: found.index + 1, total: `${total}${found.more ? '+' : ''}` }) : none ? t('composer.searchNone') : '';
   const stop = (event: { preventDefault(): void; stopPropagation(): void }) => { event.preventDefault(); event.stopPropagation(); };
-  return <div ref={bar} className="conversation-search" role="search" aria-label={t('composer.searchLabel')}>
+  return <div ref={bar} className="conversation-search" role="search" aria-label={t('composer.searchLabel')}
+    onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { stop(event); onClose(); } }}>
     <div className="conversation-search-row">
       <Search size={14} aria-hidden="true" />
       <input ref={input} type="text" value={query} placeholder={t('composer.searchPlaceholder')} aria-label={t('composer.searchLabel')} spellCheck={false}
@@ -176,11 +192,20 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
       <button type="button" className="icon-button" aria-label={t('composer.searchClose')} {...tip(t('composer.searchClose'), 'Esc')}
         onClick={onClose}><X size={15} /></button>
     </div>
-    {hasOlder && <div className="conversation-search-older">
-      <span>{t('composer.searchLoadedOnly')}</span>
-      <button type="button" aria-disabled={loadingEarlier} onClick={() => { if (!loadingEarlier) loadEarlier(); }}>
-        {t(loadingEarlier ? 'composer.loadingEarlier' : 'composer.loadEarlier')}
-      </button>
-    </div>}
+    <div className="conversation-search-options">
+      {/* Clicked, it leaves the focus in the box (typing goes on there); from the keyboard Space turns it
+          on or off and Enter steps through the matches, as in the box. */}
+      <label className="conversation-search-option" {...tip(t('composer.searchBodyOnlyHelp'))} onMouseDown={event => event.preventDefault()}>
+        <input type="checkbox" checked={bodyOnly} onChange={event => setBodyOnly(event.target.checked)}
+          onKeyDown={event => { if (event.key === 'Enter') { stop(event); step(event.shiftKey ? -1 : 1); } }} />
+        <span>{t('composer.searchBodyOnly')}</span>
+      </label>
+      {hasOlder && <span className="conversation-search-older">
+        <span>{t('composer.searchLoadedOnly')}</span>
+        <button type="button" aria-disabled={loadingEarlier} onClick={() => { if (!loadingEarlier) loadEarlier(); }}>
+          {t(loadingEarlier ? 'composer.loadingEarlier' : 'composer.loadEarlier')}
+        </button>
+      </span>}
+    </div>
   </div>;
 }

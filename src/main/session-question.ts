@@ -15,6 +15,9 @@ export interface WatchedQuestion {
   position?: TranscriptPosition;
   consumed: boolean;
   unconfirmed?: boolean;
+  /** Answered and the dialog seen closed: no snapshot shows it again (a poll read before that may not
+   * judge the screen afresh); the next one that does replaces it. */
+  closed?: boolean;
   /** The call's input when the card was read with the recording hook (core/question-hook.ts). */
   asked?: AskedQuestion[];
 }
