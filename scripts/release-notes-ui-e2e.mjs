@@ -26,7 +26,7 @@ try {
   const headings = await dialog.locator('.release-note h3').allTextContents();
   // At most one pending entry (next release, version not bumped yet) may precede it.
   const index = headings.indexOf(`v${version}当前版本`);
-  assert.ok(index === 0 || (index === 1 && /^v\d+\.\d+\.\d+待发布$/.test(headings[0])), 'the running version comes first, after at most one pending release, and is marked');
+  assert.ok(index === 0 || (index === 1 && /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?待发布$/.test(headings[0])), 'the running version comes first, after at most one pending release, and is marked');
   const current = dialog.locator('.release-note').nth(index);
   // Features, behaviour changes, then fixes; a version shows only the kinds it lists
   // (a bug-fix release has no features).
