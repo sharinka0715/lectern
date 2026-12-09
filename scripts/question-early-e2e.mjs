@@ -104,6 +104,8 @@ try {
     const pane = paneId();
     console.error('PANE\n' + (pane ? tmux('capture-pane', '-p', '-t', pane) : '(none)').split('\n').filter(l => l.trim()).slice(-24).join('\n'));
     console.error('STATE', JSON.stringify(await page.evaluate(() => ({ banner: document.querySelector('.waiting-banner')?.textContent,
+      error: document.querySelector('.error-banner')?.textContent, draft: document.querySelector('textarea[aria-label="发送给 Claude 的消息"]')?.value,
+      lastUser: [...document.querySelectorAll('article.message-user')].at(-1)?.textContent?.slice(0, 80),
       status: document.querySelector('.session-row.active')?.getAttribute('data-status'), cards: [...document.querySelectorAll('section.question-card, section.permission-card')].map(c => c.textContent.slice(0, 200)) }))));
     const sessions = path.join(config, 'sessions');
     if (existsSync(sessions)) for (const name of await readdir(sessions)) console.error('PRESENCE', name, await readFile(path.join(sessions, name), 'utf8'));
