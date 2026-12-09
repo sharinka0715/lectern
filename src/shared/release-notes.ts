@@ -40,6 +40,8 @@ export const releaseNotes: ReleaseNote[] = [
     features: [
       ['对话搜索新增「只搜索正文」选项（默认勾选），只搜提问和回复，不搜工具调用、子代理结果、思考和任务清单。',
         'Find in the conversation has a "Prompts and replies only" option, on by default, that leaves out tool calls, subagent reports, thoughts and the task list.'],
+      ['回答过的问答在正文中显示为单独的卡片，列出每个问题和你选的答案及备注，不再折叠在工具调用里。',
+        'An answered question shows in the reply as a card of its own, each question with your answer and notes, no longer folded among the tool calls.'],
     ],
     fixes: [
       ['通过 SSH 回答问答和权限卡片快了许多：每按一个键只走一趟网络，对话框一关卡片就消失。',

@@ -126,6 +126,8 @@ export interface ToolBlock {
   result?: string;
   editPatch?: import('./edit-patch').EditHunk[];
   cellEdit?: { before: string; after: string };
+  /** An AskUserQuestion's answers, from Claude Code's record of the result (its `toolUseResult`). */
+  answers?: QuestionAnswer[];
   isError?: boolean;
   /** Not a tool: reasoning Claude Code folds into "Thought for Ns". Its text is `result`. */
   thought?: { durationMs?: number };
@@ -136,6 +138,14 @@ export interface ToolBlock {
    * the command already shows in the result's). Relative paths in each are resolved from there. */
   cwd?: string;
   resultCwd?: string;
+}
+/** One question of an answered AskUserQuestion: what was chosen (several joined by ", "; none: not answered)
+ * and the notes typed on it. */
+export interface QuestionAnswer {
+  question: string;
+  header?: string;
+  answer?: string;
+  notes?: string;
 }
 /** One changed file of a git working tree (paths relative to its root). */
 export interface GitChange {

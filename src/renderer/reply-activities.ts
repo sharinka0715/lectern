@@ -15,7 +15,16 @@ export type Activity = ToolActivity | { kind: 'peer'; key: string; peer: PeerMes
 export type ReplyPart = { kind: 'text'; key: string; text: string; cwd?: string; thought?: true } |
   { kind: 'image'; key: string; attachment: MessageAttachment } |
   { kind: 'notice'; key: string; notice: ReplyNotice } |
+  { kind: 'question'; key: string; tool: ToolBlock } |
   { kind: 'activities'; key: string; offset: number | null; rows: Activity[] };
+
+/** An AskUserQuestion the user is done with (answered, cancelled, or chose to discuss it first):
+ * shown in the reply as a card of its own, not folded among the tool rows. */
+export function answeredQuestion(tool: ToolBlock) {
+  if (tool.name !== 'AskUserQuestion' || tool.result === undefined) return false;
+  const state = toolDisplayState(tool);
+  return state === 'completed' || state === 'cancelled' || state === 'discussion';
+}
 
 // The verb is a message key, translated when the row is built.
 const tools: Record<string, [Category, MessageKey]> = {
@@ -140,6 +149,11 @@ export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMe
         textUntil(Math.min(message.text.length, tool.textOffset ?? position));
         const key = `tool:${tool.id}`;
         parts.push({ kind: 'text', key, text, cwd: tool.cwd, thought: true });
+        textKey = `after:${key}`;
+      } else if (answeredQuestion(tool)) {
+        textUntil(Math.min(message.text.length, tool.textOffset ?? position));
+        const key = `tool:${tool.id}`;
+        parts.push({ kind: 'question', key, tool });
         textKey = `after:${key}`;
       } else add(toolActivity(tool), tool.textOffset, position);
     }

@@ -10,6 +10,7 @@ import { MessageAttachmentCards, MessageFileChip } from './AttachmentCards';
 import { confirmFile, isAttachedPath, isChipPath } from './attachment-registry';
 import { confirmsMention, messageFileLayout, samePath } from '../shared/attachments';
 import { mentionCandidates } from './composer-chips';
+import { AnsweredQuestionCard } from './AnsweredQuestionCard';
 import { activityExcerpt, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity } from './reply-activities';
 import './reply-activities.css';
 import { EditDiff } from "./EditDiff";
@@ -180,6 +181,7 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   let offset = 0;
   const content = parts.map(part => {
     if (part.kind === 'image') return <AttachmentImage key={part.key} attachment={part.attachment} onOpen={onOpenAttachment} />;
+    if (part.kind === 'question') return <AnsweredQuestionCard key={part.key} tool={part.tool} />;
     if (part.kind === 'notice') return part.notice.goal ? <GoalNotice key={part.key} goal={part.notice.goal} />
       : <TaskNotification key={part.key} text={part.notice.text} onOpenPath={onOpenPath} />;
     if (part.kind === 'text' && layout) {

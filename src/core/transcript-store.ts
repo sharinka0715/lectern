@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { diagnostic } from '../diagnostics';
-import type { ConversationTask, PeerMessage, ToolBlock } from '../shared/types';
+import type { ConversationTask, PeerMessage, QuestionAnswer, ToolBlock } from '../shared/types';
 import { readTaskList } from './conversation-tasks';
 import { editPatch } from '../shared/edit-patch';
 import { expandPastes } from '../shared/native-prompt';
@@ -32,7 +32,7 @@ export interface TranscriptRow {
   realRequest?: boolean;
   usage?: ContextUsageObservation;
   tools?: ToolBlock[];
-  results?: (Pick<ToolBlock, 'id' | 'editPatch' | 'cellEdit' | 'resultCwd'> & { result: string; isError: boolean })[];
+  results?: (Pick<ToolBlock, 'id' | 'editPatch' | 'cellEdit' | 'resultCwd' | 'answers'> & { result: string; isError: boolean })[];
   preservation?: Preservation;
   taskList?: ConversationTask[];
   peers?: PeerMessage[];
@@ -270,8 +270,9 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       const patch = editPatch(detail.structuredPatch);
       const cell = typeof detail.notebook_path === 'string' && typeof detail.old_source === 'string' && typeof detail.new_source === 'string'
         ? { before: detail.old_source, after: detail.new_source } : undefined;
+      const answers = questionAnswers(detail);
       row.results = results.flatMap(block => typeof block.tool_use_id === 'string'
-        ? [{ id: block.tool_use_id, result: bodies ? contentText(block.content, !!row.attachments) : '', isError: block.is_error === true, ...(patch && { editPatch: patch }), ...(cell && { cellEdit: cell }), ...(cwd && { resultCwd: cwd }) }] : []);
+        ? [{ id: block.tool_use_id, result: bodies ? contentText(block.content, !!row.attachments) : '', isError: block.is_error === true, ...(patch && { editPatch: patch }), ...(cell && { cellEdit: cell }), ...(answers && { answers }), ...(cwd && { resultCwd: cwd }) }] : []);
     } else {
       const text = expandPastes(contentText(content, !!row.attachments));
       const command = commandText(text);
@@ -304,6 +305,20 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
     }
   }
   return row;
+}
+
+/** An answered AskUserQuestion's record (`toolUseResult`: its questions, `answers` keyed by question
+ * text, `annotations` with the notes typed on one), as one entry per question, in order. */
+export function questionAnswers(detail: Record<string, unknown>): QuestionAnswer[] | undefined {
+  if (!Array.isArray(detail.questions) || !detail.questions.length || typeof detail.answers !== 'object' || detail.answers === null) return;
+  const answers = object(detail.answers), notes = object(detail.annotations);
+  const rows = detail.questions.flatMap(item => {
+    const question = string(object(item).question);
+    if (!question) return [];
+    const header = string(object(item).header), answer = string(answers[question]), note = string(object(notes[question]).notes);
+    return [{ question, ...(header && { header }), ...(answer && { answer }), ...(note && { notes: note }) }];
+  });
+  return rows.length ? rows : undefined;
 }
 
 /** Candidate human turn boundaries for the file reader. A slash command can

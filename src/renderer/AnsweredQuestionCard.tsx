@@ -1,0 +1,27 @@
+import { ListChecks } from 'lucide-react';
+import { t } from '../shared/i18n';
+import type { ToolBlock } from '../shared/types';
+import { questionAnswers } from './answered-question';
+import { toolDisplayState } from './reply-activities';
+import './answered-question.css';
+
+/** An AskUserQuestion the user is done with, in the reply where Claude asked it: each question and what
+ * was answered (or that it was not), with the notes typed on it; or that it was cancelled, or put to a
+ * discussion first. The live dialog is the question card above the input box (QuestionCard.tsx). */
+export function AnsweredQuestionCard({ tool }: { tool: ToolBlock }) {
+  const state = toolDisplayState(tool);
+  const answered = state === 'completed';
+  const rows = questionAnswers(tool);
+  const title = t(answered ? 'chat.questionAnswered' : state === 'cancelled' ? 'chat.questionCancelled' : 'chat.questionDiscussion');
+  return <section className="answered-question" data-tool-id={tool.id} data-question-state={state} aria-label={title}>
+    <header><ListChecks size={14} aria-hidden="true" /><span>{title}</span></header>
+    {rows.length ? <ol>{rows.map((row, index) => <li key={index}>
+      <div className="answered-question-ask">
+        {row.header && <span className="answered-question-header">{row.header}</span>}
+        <span className="answered-question-text">{row.question}</span>
+      </div>
+      {answered && <div className="answered-question-answer" data-unanswered={!row.answer || undefined}>{row.answer ?? t('chat.questionNotAnswered')}</div>}
+      {answered && row.notes && <div className="answered-question-notes">{t('chat.questionNotes', { notes: row.notes })}</div>}
+    </li>)}</ol> : answered && tool.result ? <p className="answered-question-raw">{tool.result}</p> : null}
+  </section>;
+}

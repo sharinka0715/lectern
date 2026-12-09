@@ -25,7 +25,7 @@ interface Turn {
   peerMessages?: ChatMessage['peerMessages'];
   optimistic: boolean;
   parts: Map<string, Part>;
-  results: Map<string, Pick<ToolBlock, 'result' | 'isError' | 'editPatch' | 'cellEdit' | 'resultCwd'>>;
+  results: Map<string, Pick<ToolBlock, 'result' | 'isError' | 'editPatch' | 'cellEdit' | 'resultCwd' | 'answers'>>;
   preview: string;
   finished: boolean;
   responseId?: string;
@@ -935,7 +935,7 @@ export class MessageDisplay {
     }
     if (row.kind === 'result') {
       if (!this.current && this.transcript.partialStart) this.current = this.newTurn(undefined, false, undefined, row.timestamp);
-      for (const item of row.results ?? []) this.current?.results.set(item.id, { result: item.result, isError: item.isError, ...(item.editPatch && { editPatch: item.editPatch }), ...(item.cellEdit && { cellEdit: item.cellEdit }), ...(item.resultCwd && { resultCwd: item.resultCwd }) });
+      for (const item of row.results ?? []) this.current?.results.set(item.id, { result: item.result, isError: item.isError, ...(item.editPatch && { editPatch: item.editPatch }), ...(item.cellEdit && { cellEdit: item.cellEdit }), ...(item.answers && { answers: item.answers }), ...(item.resultCwd && { resultCwd: item.resultCwd }) });
       if (refs && this.current) this.appendReplyAttachments(this.current, refs);
       return;
     }

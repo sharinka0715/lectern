@@ -139,8 +139,16 @@ try {
   await card.waitFor({ state: 'detached' });
   assert.deepEqual(await answers('toolu_question_one'), { [drink.question]: '果汁' });
   await idle();
-  // The answer is shown on its call in the chat once Claude Code has written both.
-  await page.locator('[data-tool-id="toolu_question_one"]').waitFor();
+  // The answer is shown on its call in the chat once Claude Code has written both: a card of its own
+  // in the reply (not a folded tool row), each question with what was chosen.
+  /** The answered card of a call: its title and, per question, the header, the question and the answer. */
+  const answeredCard = id => page.locator(`section.answered-question[data-tool-id="${id}"]`).evaluate(card => ({
+    folded: !!card.closest('details'), state: card.dataset.questionState, title: card.querySelector('header')?.textContent,
+    rows: [...card.querySelectorAll('li')].map(item => [item.querySelector('.answered-question-header')?.textContent,
+      item.querySelector('.answered-question-text')?.textContent, item.querySelector('.answered-question-answer')?.textContent]) }));
+  await page.locator('section.answered-question[data-tool-id="toolu_question_one"]').waitFor();
+  assert.deepEqual(await answeredCard('toolu_question_one'), { folded: false, state: 'completed', title: '你的回答', rows: [['饮品', drink.question, '果汁']] });
+  assert.equal(await page.locator('details.tool-block[data-tool-id="toolu_question_one"]').count(), 0, 'not a tool row');
   await mkdir('test-results', { recursive: true });
 
   await ask('再问两个问题', 'toolu_question_two');
@@ -159,7 +167,10 @@ try {
   await card.waitFor({ state: 'detached' });
   assert.deepEqual(await answers('toolu_question_two'), { [first.question]: '茶', [second.question]: '点心 A, 点心 B' });
   await idle();
-  await page.locator('[data-tool-id="toolu_question_two"]').waitFor();
+  await page.locator('section.answered-question[data-tool-id="toolu_question_two"]').waitFor();
+  assert.deepEqual(await answeredCard('toolu_question_two'), { folded: false, state: 'completed', title: '你的回答',
+    rows: [['饮料', first.question, '茶'], ['点心', second.question, '点心 A, 点心 B']] });
+  await page.locator('section.answered-question[data-tool-id="toolu_question_two"]').screenshot({ path: path.join('test-results', 'question-early-answered.png') });
   assert.equal(await card.count(), 0, 'no card for an answered question');
   const ran = /"version":"(\d+\.\d+\.\d+)"/.exec(JSON.stringify(await records()))?.[1];
   // Settings → Session says so for this chat.
