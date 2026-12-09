@@ -41,7 +41,12 @@ export const releaseNotes: ReleaseNote[] = [
       ['对话搜索新增「只搜索正文」选项（默认勾选），只搜提问和回复，不搜工具调用、子代理结果、思考和任务清单。',
         'Find in the conversation has a "Prompts and replies only" option, on by default, that leaves out tool calls, subagent reports, thoughts and the task list.'],
     ],
-    fixes: [],
+    fixes: [
+      ['通过 SSH 回答问答和权限卡片快了许多：每按一个键只走一趟网络，对话框一关卡片就消失。',
+        'Answering question and permission cards over SSH is much faster: one round trip a key, and the card goes as soon as the dialog closes.'],
+      ['网络或目标机较慢时，问答卡片不再因为等待画面更新超时而显示「未确认」。',
+        'On a slow link or a busy machine, a question card no longer shows "unconfirmed" because the screen took a while to update.'],
+    ],
   },
   {
     version: '0.3.5',

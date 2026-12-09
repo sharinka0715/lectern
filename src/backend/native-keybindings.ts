@@ -77,6 +77,11 @@ export class KeybindingUnconfirmed extends Error {
 export class NativeKeybindings {
   private snapshot?: ReturnType<typeof readKeymap>;
   constructor(private readonly transport: Transport, private readonly workspace: Workspace) {}
+  /** Start reading it now (a dialog's first frame is read meanwhile): one round trip less before the first key. */
+  prefetch(claudeDir: string) {
+    this.snapshot ??= readKeymap(this.transport, this.workspace, claudeDir);
+    this.snapshot.catch(() => {});
+  }
   async permits(claudeDir: string, key: string, contexts: BindingsContext[]): Promise<boolean> {
     this.snapshot ??= readKeymap(this.transport, this.workspace, claudeDir);
     return (await this.snapshot.catch(() => undefined))?.allowed?.(key, contexts) === true;

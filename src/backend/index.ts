@@ -85,6 +85,10 @@ const SEP = '|~lectern~|';
 // Suffix of an input's not-sent receipt when the transcript revision guard (not the screen) refused it.
 const RECORD_CHANGED = '_RECORD';
 const TOPOLOGY_CHANGED = '_TOPOLOGY';
+/** A dialog key may rely on the discovery of a read at most this old (the same operation's). */
+const RECENT_DISCOVERY_MS = 2_000;
+/** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
+const REDRAW_POLLS = 40;
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}', '#{@lectern_session_id}', '#{@lectern_mapping}', '#{@lectern_cwd}', '#{@lectern_claude_dir}', '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{pane_dead_status}', '#{pane_dead_signal}', '#{window_id}', '#{pid}:#{start_time}', `#{=255:${statusLineMarker}}`, '#{@lectern_settings_file}', '#{@lectern_fork_origin}', `#{=1024:${dialogHookOption}}`, '#{pane_title}'].join(SEP);
 interface ProcessRow { pid: number; ppid: number; pgid: number; tpgid: number; args: string }
 interface InternalPane extends PaneInfo { processSettings?: ConversationSettingsRecord; previousSessionId?: string; forkOrigin?: string; /** The launch's recording-hook folder as the pane option names it (dialog-hooks.ts). */ hooksDir?: string; pid: number; claudePid?: number; native?: NativePresence; presenceFingerprint?: string; presenceTorn?: boolean; boundSessionId?: string; identityError?: string; nativeTarget: string; serverInstance?: string; statusMarker?: string; dead: boolean; deadStatus?: number; deadSignal?: string; boundCwd?: string; boundClaudeDir?: string; width: number; height: number; cursorX: number; cursorY: number }
@@ -1850,7 +1854,7 @@ ${after}`;
       performBtwStep(this.settingDriver(workspace, sessionId, { expected: { panePid }, turnControls: true }), paneId, panePid, step));
   }
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativeQuestionScreen,
-    action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]) {
+    action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<boolean | void> {
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1862,12 +1866,12 @@ ${after}`;
         if (cursor?.inode !== position.inode || cursor.offset !== position.offset) throw new TranscriptChangedNoKeys();
         historyGuard = transcriptVersionGuard(this.transcriptPaths(session, location), cursor);
       }
-      const driver = this.settingDriver(workspace, sessionId, { expected, historyGuard, assertCurrent, questionTabs: screen.tabs.length > 1 });
+      const driver = this.settingDriver(workspace, sessionId, { expected, historyGuard, assertCurrent, questionTabs: screen.tabs.length > 1, dialog: true });
       return performQuestionAction(driver, paneId, panePid, screen, action, assertCurrent, asked);
     });
   }
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativePermissionScreen,
-    action: PermissionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, call?: PermissionCall) {
+    action: PermissionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, call?: PermissionCall): Promise<boolean | void> {
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1878,11 +1882,12 @@ ${after}`;
         if (cursor?.inode !== position.inode || cursor.offset !== position.offset) throw new TranscriptChangedNoKeys();
         historyGuard = transcriptVersionGuard(this.transcriptPaths(session, location), cursor);
       }
-      const driver = this.settingDriver(workspace, sessionId, { expected, historyGuard, assertCurrent });
+      const driver = this.settingDriver(workspace, sessionId, { expected, historyGuard, assertCurrent, dialog: true });
       return performPermissionAction(driver, paneId, panePid, screen, action, assertCurrent, call);
     });
   }
-  private settingDriver(workspace: Workspace, sessionId: string, options: { expected?: SettingRuntime; historyGuard?: string; assertCurrent?: () => void; onSwitchDispatch?: () => void; turnControls?: boolean; questionTabs?: boolean } = {}): SettingDriver & TurnDriver & QuestionDriver {
+  // `dialog`: a question's or permission's keys (see `input`); their keyboard configuration is read along with the first frame.
+  private settingDriver(workspace: Workspace, sessionId: string, options: { expected?: SettingRuntime; historyGuard?: string; assertCurrent?: () => void; onSwitchDispatch?: () => void; turnControls?: boolean; questionTabs?: boolean; dialog?: boolean } = {}): SettingDriver & TurnDriver & QuestionDriver {
     const { expected } = options;
     const resolve = async () => {
       const session = await this.getSession(workspace, sessionId);
@@ -1900,7 +1905,8 @@ ${after}`;
     let resolved: ReturnType<typeof resolve> | undefined;
     const bindings = new NativeKeybindings(this.transport, workspace);
     let kind: SessionSettingKind = 'model';
-    let last: { pane: InternalPane; viewport: string; location: Location; singleClaudePane: boolean } | undefined;
+    // The latest observation: pane, screen, and when it was read (with the full discovery).
+    let last: { pane: InternalPane; viewport: string; location: Location; singleClaudePane: boolean; at: number } | undefined;
     let inlineRewindProbe = !this.options.claudeCommand;
     let pending: Awaited<ReturnType<SettingDriver['inspect']>> | undefined;
     // Settings and turn observations inspect the composer. Dialogs use plain
@@ -1916,6 +1922,7 @@ ${after}`;
     const read = async (settle: boolean, input = '', rejectedNavigation?: string, switchSession = false, torn = 0): Promise<{ paneId: string; viewport: string; stable: boolean; earlierViewport?: string }> => {
       const { session, location, revision } = await (resolved ??= resolve());
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
+      if (options.dialog) bindings.prefetch(location.claudeDir);
       const paneId = last?.pane.id ?? session.paneId ?? this.currentPane(await this.probe(workspace), session, location)?.id;
       if (!paneId) throw new SessionSettingError(t('backend.claudeNotForeground'));
       assertPaneId(paneId);
@@ -1969,7 +1976,7 @@ lectern_frame`;
       // The goal indicator's timer may tick between the two reads (composer-frame-guard.ts).
       const earlierViewport = settle ? decode(stdout.subarray(0, split)) : undefined;
       const stable = earlierViewport !== undefined && goalRowText(animatedLabelText(earlierViewport)) === goalRowText(animatedLabelText(viewport));
-      last = { pane, viewport, location, singleClaudePane: panes.length === 1 && !!pane.native };
+      last = { pane, viewport, location, singleClaudePane: panes.length === 1 && !!pane.native, at: Date.now() };
       return { paneId, viewport, stable, earlierViewport };
     };
 
@@ -1997,14 +2004,18 @@ ${this.nativeGuard(pane, location, t('native.presenceChangedNoKeys'))}lectern_di
     // Foreground discovery also rejects a second active pane claiming this
     // UUID. Check all panes before each input, then bind the dispatch itself to
     // both the observed target and the last parsed viewport on the target.
-    const input = async (paneId: string, key: string, contexts: Parameters<NativeKeybindings['guard']>[2], command: string, settle: boolean, tailLines?: number, settingPaste = false, switchSession = false, recordBound = true, rewindBatch = false) => {
+    const input = async (paneId: string, key: string, contexts: Parameters<NativeKeybindings['guard']>[2], command: string, settle: boolean, tailLines?: number, settingPaste = false, switchSession = false, recordBound = true, rewindBatch = false, dialog = false) => {
       const { session, location, revision } = await (resolved ??= resolve());
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
       // A single pane with a verified native Claude can check uniqueness on
-      // the target before sending. Other layouts use full discovery.
+      // the target before sending. Other layouts use full discovery, except a dialog's
+      // keys (question, permission) that the previous read, its discovery included, just
+      // saw: one round trip a key over a slow link instead of two (the command's own
+      // guards still bind it to that pane, its process, its native record and its screen).
       const singlePane = rewindBatch && inlineRewindProbe && last?.singleClaudePane;
+      const recent = dialog && !!last && last.pane.id === paneId && Date.now() - last.at <= RECENT_DISCOVERY_MS;
       const [keymap, pane] = await Promise.all([bindings.guard(location.claudeDir, key, contexts),
-        singlePane ? last?.pane : this.probe(workspace).then(panes => select(panes, session, location))]);
+        singlePane || recent ? last?.pane : this.probe(workspace).then(panes => select(panes, session, location))]);
       if (!pane?.active || pane.id !== paneId || pane.claudePid !== last?.pane.claudePid) throw new SessionSettingError(t('backend.settingBindingChanged'));
       // This one-use receipt can only be printed on the guard branch before
       // send-keys. A transport error after dispatch never authorizes a retry.
@@ -2061,6 +2072,11 @@ END {
     // Give the TUI time to repaint before the capture already carried by the
     // guarded command. A caller still polls if it cannot verify the transition.
     // `observeAfter` in ms (true: 15) before the frame read in the same command.
+    // A dialog's key, then (in the same command) a wait until the screen differs from just before it
+    // (`redraw`), or a moment: the frame the command reads after it then usually shows its effect.
+    const afterDialogInput = (paneId: string, command: string, redraw: boolean) => redraw
+      ? `lectern_before=$(${capture(paneId)})\n${command}\nlectern_wait=0\nwhile [ "$lectern_wait" -lt ${REDRAW_POLLS} ]; do sleep 0.02; [ "$(${capture(paneId)})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done`
+      : `${command}\nsleep 0.03`;
     const afterTurnInput = (command: string, observeAfter?: boolean | number) =>
       command + (observeAfter ? `\nsleep ${((observeAfter === true ? 15 : Math.min(Math.max(observeAfter, 1), 1000)) / 1000).toFixed(3)}` : '');
     return {
@@ -2080,18 +2096,19 @@ END {
         },
         observe: async () => rewindObservation(await read(true)),
       },
-      questionKey: async (key, tailLines) => {
+      questionKey: async (key, tailLines, redraw = true) => {
         if (!last) throw new Error(t('backend.questionScreenUnchecked'));
-        const binding = key === 'BTab' ? 'shift+tab' : key.replace(/^C-/, 'ctrl+');
-        await input(last.pane.id, binding, ['Question', 'Select', 'Confirmation', 'Tabs', 'TextInput'], this.tmux('send-keys', '-t', last.pane.id, key), false, tailLines);
+        const paneId = last.pane.id, binding = key === 'BTab' ? 'shift+tab' : key.replace(/^C-/, 'ctrl+');
+        return turnFrame(await input(paneId, binding, ['Question', 'Select', 'Confirmation', 'Tabs', 'TextInput'],
+          afterDialogInput(paneId, this.tmux('send-keys', '-t', paneId, key), redraw), false, tailLines, false, false, true, false, true));
       },
       pasteQuestion: async text => {
         if (!last) throw new Error(t('backend.questionInputUnchecked'));
         const paneId = last.pane.id, name = 'lectern-answer-' + randomUUID();
-        try {
-          await this.transport.run(workspace, this.tmux('load-buffer', '-b', name, '-'), { input: text });
-          await input(paneId, 'Enter', ['Question', 'Select', 'Confirmation', 'TextInput'], this.tmux('paste-buffer', '-p', '-r', '-d', '-b', name, '-t', paneId), false);
-        } finally { await this.transport.run(workspace, `${this.tmux('delete-buffer', '-b', name)} 2>/dev/null || true`).catch(() => {}); }
+        // Loaded only once the guards passed, and deleted by the paste itself: nothing is left on a refusal.
+        const paste = `printf '%s' ${q(text)} | ${this.tmux('load-buffer', '-b', name, '-')}\n${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', name, '-t', paneId)}`;
+        return turnFrame(await input(paneId, 'Enter', ['Question', 'Select', 'Confirmation', 'TextInput'], afterDialogInput(paneId, paste, true),
+          false, undefined, false, false, true, false, true));
       },
       keyForTurn: async (action, footerOnly, observeAfter) => {
         if (!last) throw new Error(t('backend.nativeScreenUnchecked'));

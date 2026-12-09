@@ -1310,7 +1310,14 @@ export class Controller extends EventEmitter {
     watch.snapshot = { ...watch.snapshot, questionBusy: true };
     this.publish(watch, 'question-start');
     try {
-      await this.backend.answerQuestion(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.asked);
+      const closed = await this.backend.answerQuestion(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.asked);
+      // The driver saw the input box back: the card goes now, not after the next poll (two round
+      // trips over SSH). That poll reads the dialog's state afresh (a next question gets its own card);
+      // the answered card stays known to it until then (late frames of it are not a new question).
+      if (closed === true && this.watch === watch && watch.question === current) {
+        watch.snapshot = { ...watch.snapshot, question: undefined, questionBusy: undefined, questionUnconfirmed: undefined };
+        this.publish(watch, 'question-closed');
+      }
     } catch (error) {
       if (error instanceof QuestionInputUnconfirmed) current.unconfirmed = true;
       // The refused key was never sent. Recovery verifies any earlier focus change separately.
@@ -1345,7 +1352,12 @@ export class Controller extends EventEmitter {
     watch.snapshot = { ...watch.snapshot, permissionBusy: true };
     this.publish(watch, 'permission-start');
     try {
-      await this.backend.answerPermission(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.call);
+      const closed = await this.backend.answerPermission(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.call);
+      // As for a question (answerQuestionOnce): the dialog is gone, so is the card, before the next poll.
+      if (closed === true && this.watch === watch && watch.permission === current) {
+        watch.snapshot = { ...watch.snapshot, permission: undefined, permissionBusy: undefined, permissionUnconfirmed: undefined };
+        this.publish(watch, 'permission-closed');
+      }
     } catch (error) {
       if (error instanceof PermissionInputUnconfirmed) current.unconfirmed = true;
       if (error instanceof TranscriptChangedNoKeys) current.consumed = false;
