@@ -295,9 +295,9 @@ test('native /compact keeps its output in the terminal and the next skill keeps 
     await controller.sendMessage('test', 'chat', `/compact ${focus}`);
     const afterCompact = await compacted;
     // A compacted prompt is still visible history, but is no longer a native rewind target; the last
-    // message before the compaction carries beforeCompact (the turn rail starts after it).
+    // message before the compaction carries beforeCompact and which one it is (the turn rail's line there).
     assert.deepEqual(afterCompact.messages, initial.messages.map(({rewindUuid: _checkpoint, ...message}, index, all) =>
-      index === all.length - 1 ? { ...message, beforeCompact: true } : message));
+      index === all.length - 1 ? { ...message, beforeCompact: true, compactAfter: { uuid: 'boundary' } } : message));
     assert.equal(afterCompact.status, 'idle');
 
     const skill = '/compact-review';

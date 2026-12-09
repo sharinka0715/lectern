@@ -18,6 +18,8 @@ export interface WatchedPermission {
   position?: TranscriptPosition;
   consumed: boolean;
   unconfirmed?: boolean;
+  /** Answered and the dialog seen closed (see WatchedQuestion.closed). */
+  closed?: boolean;
   /** The call from the PermissionRequest hook when the card was read with it (core/permission-hook.ts). */
   call?: PermissionCall;
 }

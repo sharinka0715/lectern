@@ -1060,7 +1060,7 @@ export class Controller extends EventEmitter {
           diagnostic.event('controller.question.card', { cardId: watch.question.snapshot.interactionId, toolUseId: watch.question.owner,
             adopted: watch.question === before, nativeWaitingFor: result.nativeWaitingFor, hooks: !!hookScreen });
       }
-      const question = watch.question?.snapshot;
+      const question = watch.question?.closed ? undefined : watch.question?.snapshot;
       if (previousHandle !== handle || result.reset || !result.active || watch.snapshot.terminalControl || result.directoryTrust || question) watch.permission = watch.permissionOwned = undefined;
       if (questionReadCurrent && !question) {
         // A dialog replaces the input box. The current turn's pending call owns it; menu-like
@@ -1088,7 +1088,7 @@ export class Controller extends EventEmitter {
           diagnostic.event('controller.permission.card', { cardId: watch.permission.snapshot.cardId, toolUseId: watch.permission.owner,
             adopted: watch.permission === before, nativeWaitingFor: result.nativeWaitingFor, kind: watch.permission.screen.kind, hooks: !!hookScreen });
       }
-      const permission = watch.permission?.snapshot;
+      const permission = watch.permission?.closed ? undefined : watch.permission?.snapshot;
       // Progress never falls back to scrollback. Keep at most one live sample
       // for a newly appended boundary in this same watch, pane and turn.
       const progressFrame = result.active && !result.hasMore && !rewind && !settingBusy && !trustBusy && !this.turnBusy &&
@@ -1161,8 +1161,8 @@ export class Controller extends EventEmitter {
         nativeInputReady: !question && nativeInputReady, settingsInputReady: !question && settingsInputReady,
         promptSuggestion: status === 'idle' && settingsInputReady && !this.sending && !composerOverlap && !question && !permission && !result.directoryTrust
           ? editor?.suggestion : undefined,
-        question, questionBusy: !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: watch.question?.unconfirmed,
-        permission, permissionBusy: !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: watch.permission?.unconfirmed,
+        question, questionBusy: !!question && !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: question && watch.question?.unconfirmed,
+        permission, permissionBusy: !!permission && !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: permission && watch.permission?.unconfirmed,
         turnControls: result.active && !result.directoryTrust && !question ? {
           running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && (btwPanel ? btwMain : !!editor?.running && editor.empty),
           // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
@@ -1315,9 +1315,11 @@ export class Controller extends EventEmitter {
     try {
       const closed = await this.backend.answerQuestion(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.asked);
       // The driver saw the input box back: the card goes now, not after the next poll (two round
-      // trips over SSH). That poll reads the dialog's state afresh (a next question gets its own card);
-      // the answered card stays known to it until then (late frames of it are not a new question).
+      // trips over SSH), and stays gone (`closed`) through a poll read before the answer. The next one
+      // that reads the screen afresh replaces it (a next question gets its own card); until then it
+      // stays known (late frames of it are not a new question).
       if (closed === true && this.watch === watch && watch.question === current) {
+        current.closed = true;
         watch.snapshot = { ...watch.snapshot, question: undefined, questionBusy: undefined, questionUnconfirmed: undefined };
         this.publish(watch, 'question-closed');
       }
@@ -1358,6 +1360,7 @@ export class Controller extends EventEmitter {
       const closed = await this.backend.answerPermission(watch.workspace, sessionId, paneId, panePid, current.screen, action, current.handle, current.position, assertCurrent, current.call);
       // As for a question (answerQuestionOnce): the dialog is gone, so is the card, before the next poll.
       if (closed === true && this.watch === watch && watch.permission === current) {
+        current.closed = true;
         watch.snapshot = { ...watch.snapshot, permission: undefined, permissionBusy: undefined, permissionUnconfirmed: undefined };
         this.publish(watch, 'permission-closed');
       }
