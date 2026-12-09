@@ -65,7 +65,7 @@ const binary = await ensureVersion(version, { log });
 const api = await startFakeApi({ logFile: path.join(output, 'fake-api.jsonl') });
 const sandbox = await createSandbox({ version, binary, api });
 const report = { version, delayMs, steps: [] };
-let app, loopback, relay;
+let app, loopback, lagged;
 try {
   const folder = { id: 'ccm-ssh-main', name: 'ccm-ssh-main', cwd: path.join(sandbox.root, 'main') };
   const configFile = path.join(sandbox.config, '.claude.json'), config = JSON.parse(await readFile(configFile, 'utf8'));
@@ -77,8 +77,8 @@ try {
   loopback = await startLoopback({ root: sshRoot, env: sandbox.env, alias: host });
   // The app's ssh goes through the slow relay (the fixture's own check above went direct).
   const clientConfig = await readFile(loopback.configPath, 'utf8');
-  relay = await slowRelay(Number(/Port (\d+)/u.exec(clientConfig)[1]), delayMs);
-  await writeFile(loopback.configPath, clientConfig.replace(/Port \d+/u, `Port ${relay.port}`));
+  lagged = await slowRelay(Number(/Port (\d+)/u.exec(clientConfig)[1]), delayMs);
+  await writeFile(loopback.configPath, clientConfig.replace(/Port \d+/u, `Port ${lagged.port}`));
   // (Not execFileSync: the relay runs on this process's event loop.)
   const remote = (await run('/usr/bin/ssh', ['-F', loopback.configPath, '-o', 'BatchMode=yes', host, 'printf %s "$TMUX_TMPDIR|$TMUX|$HOME"'])).stdout;
   if (remote !== `${sandbox.env.TMUX_TMPDIR}||${sandbox.home}`) throw new Error(`remote environment is not the sandbox's: ${remote}`);
@@ -145,7 +145,7 @@ try {
 } finally {
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   await app?.close().catch(() => {});
-  relay?.close();
+  lagged?.close();
   loopback?.stop();
   const leftovers = await sandbox.close({ keep: args.includes('--keep') });
   if (leftovers.length) console.log('leftover processes:', leftovers);
