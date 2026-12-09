@@ -48,7 +48,8 @@ test('an immediate read requested during a read waits for it, so a record being 
       return result;
     } finally { active--; }
   };
-  const nextHeld = async () => { for (let i = 0; i < 200 && !held.length; i++) await settle(10); assert.ok(held.length, 'a read is waiting'); return held.shift()!; };
+  // How long a read takes to reach the hold is not what this checks: a loaded CI runner took over 2 s (macOS, 2026-12-10).
+  const nextHeld = async () => { for (const end = Date.now() + 15_000; !held.length && Date.now() < end;) await settle(10); assert.ok(held.length, 'a read is waiting'); return held.shift()!; };
   try {
     const opening = controller.watchSession(workspace.id, sessionId);
     (await nextHeld()).release();
