@@ -169,7 +169,33 @@ export function planChatDrop(layout: PaneLayout, chat: ChatTarget | null, edge: 
   return { kind: "open", view: side };
 }
 
-/** The tab's name: the conversation's title as the sidebar has it, else the one it was opened with. */
+/**
+ * The tabs (and shown conversations) named as their folders list them now, `titleOf` (undefined: not listed, the name
+ * stays); undefined when none changes. Kept with the layout, the names show after a restart until the folders are
+ * read again, where an unnamed tab said 「新对话」 meanwhile (tabLabel, tabTitle).
+ */
+export function retitledTabs(layout: Pick<PaneLayout, "panes" | "tabs">, titleOf: (chat: ChatTarget) => string | undefined): LayoutPatch | undefined {
+  let changed = false;
+  const named = (chat: ChatTarget): ChatTarget => {
+    const title = chat.sessionId ? titleOf(chat) : undefined;
+    if (!title || title === chat.title) return chat;
+    changed = true;
+    return { ...chat, title };
+  };
+  const tabs = { primary: layout.tabs.primary.map(named), secondary: layout.tabs.secondary.map(named) };
+  const panes = { primary: layout.panes.primary && named(layout.panes.primary), secondary: layout.panes.secondary && named(layout.panes.secondary) };
+  return changed ? { panes, tabs } : undefined;
+}
+/** The name the tab of `chat` was last given (retitledTabs; "" for none), for the title bar and the breadcrumbs while
+ * its folder has not been read. */
+export function tabTitle(layout: Pick<PaneLayout, "tabs">, chat: ChatTarget | null | undefined): string {
+  for (const list of [layout.tabs.primary, layout.tabs.secondary]) {
+    const at = tabIndex(list, chat);
+    if (at >= 0 && list[at].title) return list[at].title;
+  }
+  return "";
+}
+/** The tab's name: the conversation's title as the sidebar has it, else the one it was last given. */
 export function tabLabel(tab: ChatTarget, workspace: Workspace | undefined, session: SessionInfo | undefined) {
   if (tab.sessionId) return session?.title || tab.title || t('app.newChat');
   // A new chat names its folder: two folders' new chats are told apart.

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closedOtherTabs, closedTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, splitLayout, tabLabel, tabStep, type PaneLayout,
+  closedOtherTabs, closedTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
+  type PaneLayout,
 } from '../src/renderer/chat-tabs';
 import type { ChatTarget } from '../src/renderer/desktop-state';
 
@@ -133,6 +134,24 @@ test('tab names and the keys stepping through tabs', () => {
   assert.equal(tabStep(key({ key: '}', code: 'BracketRight', metaKey: true, shiftKey: true }), false), 0, '⌘ only on macOS');
   assert.equal(tabStep(key({ key: 'Tab' }), false), 0);
   assert.equal(tabStep(key({ key: 'Tab', ctrlKey: true, altKey: true }), false), 0);
+});
+
+test('tabs keep the titles their folders list, which name them before the folders are read again', () => {
+  const draft: ChatTarget = { workspaceId: 'w', sessionId: '', title: '', draft: true };
+  const layout = two([chat('a', ''), b], [chat('c', 'Old'), draft]);
+  const listed: Record<string, string> = { a: 'Renamed', b: 'b', c: 'New' };
+  const patch = retitledTabs(layout, tab => listed[tab.sessionId]);
+  const renamed = apply(layout, patch!);
+  assert.deepEqual([...renamed.tabs.primary, ...renamed.tabs.secondary].map(tab => tab.title), ['Renamed', 'b', 'New', '']);
+  assert.deepEqual([renamed.panes.primary?.title, renamed.panes.secondary?.title], ['Renamed', 'New']);
+  assert.equal(renamed.tabs.primary[1], b, 'an unchanged tab stays as it was');
+  assert.equal(retitledTabs(renamed, tab => listed[tab.sessionId]), undefined, 'nothing to change');
+  assert.equal(retitledTabs(renamed, () => undefined), undefined, 'not listed (its folder not read yet): the name stays');
+  // A restart: the folder not read yet, the tab still names the conversation (the sidebar would say nothing).
+  const restarted = normalizedTabs({ ...renamed, panes: { primary: chat('a', ''), secondary: chat('c', '') } });
+  assert.equal(tabTitle({ tabs: restarted }, chat('a', '')), 'Renamed');
+  assert.equal(tabLabel(restarted.primary[0], { id: 'w', name: 'notes' } as never, undefined), 'Renamed');
+  assert.equal(tabTitle({ tabs: restarted }, chat('x', '')), '');
 });
 
 test('tabs name their CLI only while the window has tabs of both', () => {

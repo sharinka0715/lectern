@@ -5,7 +5,8 @@ import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitButtons, SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { tabTitle } from "./chat-tabs";
 import { Columns2, CopyMinus, Download, Laptop, Moon, PanelLeft, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { ActivityBar } from "./ActivityBar";
 import { ServerPlusIcon } from "./ServerPlusIcon";
@@ -429,6 +430,12 @@ function ChatPane({ view, resumes, setResume }: {
   const disconnected = workspace?.kind === "ssh" && machineDisconnected(workspace);
   const primaryWorkspace = workspaces.find(item => item.id === prefs.panes.primary?.workspaceId);
   const session = discovery?.sessions.find((item) => item.id === sessionId);
+  // Each tab keeps its conversation's title for the next start (the window's one list of folders does it).
+  useEffect(() => {
+    if (primary) retitleTabs(chat => workspaceStates[chat.workspaceId]?.data?.sessions.find(item => item.id === chat.sessionId)?.title);
+  }, [primary, workspaceStates]);
+  // Until the folder is read (after a restart): the title the tab was last given, not 「新对话」.
+  const chatTitle = session?.title || (sessionId ? tabTitle(prefs, { workspaceId, sessionId, title: "" }) : "");
   const hasHandoff = !!session?.historySourceIds?.length;
   useEffect(() => { setHandoffScope(undefined); }, [workspaceId, sessionId, hasHandoff]);
   const paneId = snapshot ? snapshot.paneId : session?.paneId;
@@ -2070,8 +2077,8 @@ function ChatPane({ view, resumes, setResume }: {
               </button>
             </li>}
             <li aria-current="page">
-              <span className="topbar-title" title={session?.title || workspace?.name}>
-                {session?.title || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
+              <span className="topbar-title" title={chatTitle || workspace?.name}>
+                {chatTitle || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
               </span>
             </li>
           </ol>

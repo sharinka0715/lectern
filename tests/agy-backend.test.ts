@@ -96,7 +96,9 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     assert.ok(replies().includes('slow one\nslow two'));
     // Closed: the conversation stays listed under the new chat's id, as history, and resumes from there.
     const last = await read(id);
-    await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
+    // It comes back as listed, with agy's title (not 「新对话」: the chat shows that in its row, tab and title bar).
+    const closed = await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
+    assert.deepEqual([closed?.id, closed?.title, closed?.status], [id, 'Fake title', 'history']);
     const saved = (await backend.discover(workspace)).sessions.find(session => session.id === id);
     assert.equal(saved?.status, 'history');
     assert.equal(saved?.title, 'Fake title');

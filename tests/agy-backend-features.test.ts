@@ -124,7 +124,8 @@ test('agy backend: settings file, subagents, goal, write-in, unread, rename and 
     // /rename in the running pane, then /fork: the pane goes on with the fork, the original resumes in its own pane.
     await idleBox(id, 'an idle box before renaming');
     assert.equal((await backend.renameSession(workspace, id, 'Renamed live')).title, 'Renamed live');
-    await until(async () => (await backend.discover(workspace)).sessions.find(session => session.id === id)?.title === 'Renamed live' || undefined, 'the live title');
+    // Done once agy's index has it (a moment after agy's receipt): the folder lists it at once.
+    assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.title, 'Renamed live');
     const live = await idleBox(id, 'an idle box before the fork');
     const { original, fork } = await backend.forkSession(workspace, id, live.session.paneId!, live.panePid!);
     assert.equal(original.id, id);
@@ -137,7 +138,7 @@ test('agy backend: settings file, subagents, goal, write-in, unread, rename and 
 
     // A saved conversation: renamed in a private resumed pane, then listed with its new title.
     const resumed = await idleBox(id, 'the resumed original');
-    await backend.closeSession(workspace, id, resumed.session.paneId!, resumed.panePid!);
+    assert.equal((await backend.closeSession(workspace, id, resumed.session.paneId!, resumed.panePid!))?.title, 'Renamed live');
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'history');
     assert.equal((await backend.renameSession(workspace, id, 'Renamed saved')).title, 'Renamed saved');
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.title, 'Renamed saved');

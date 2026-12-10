@@ -103,7 +103,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
@@ -241,8 +241,10 @@ export class Backend {
     this.artifacts = new WorkspaceArtifacts(this.transport);
     this.completions = new ComposerCompletions(this.transport, this.artifacts, workspace => this.agyCli.skillCatalog(workspace));
     if (options.tmuxSocket && !/^[A-Za-z0-9_.-]{1,80}$/.test(options.tmuxSocket)) throw new Error('Invalid tmux socket name');
+    const memory = options.conversationSettings;
     this.agyCli = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
-      (workspace, needs) => this.requireTools(workspace, needs));
+      (workspace, needs) => this.requireTools(workspace, needs), memory?.agyConversations && memory.saveAgyConversation
+        ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation) } : undefined);
   }
   private tmux(...args: string[]): string { return ['tmux', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
   private launchPreferences = launchPreferences(undefined);
@@ -1160,7 +1162,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
    * Claude Code is already gone counts as closed; one that moved or changed fails. */
   /** A conversation listed by the quit dialog; `idleOnly`: only while Claude Code says it is idle (no reply, dialog or background work). */
   async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<void> {
-    if (workspace.agent === 'agy') { await this.agyCli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly); return; }
+    if (workspace.agent === 'agy') { await this.agyCli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly, false); return; }
     assertSessionId(sessionId); assertPaneId(paneId);
     const location = await this.locate(workspace), panes = await this.probe(workspace);
     const pane = panes.find(item => item.id === paneId);

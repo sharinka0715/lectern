@@ -5,12 +5,18 @@ import type { WorkspaceEndpoint } from '../shared/types';
 
 /** The file's key for Antigravity CLI gateway launches (record keys are JSON arrays; older versions skip it). */
 const AGY_LAUNCH = 'agyLaunch';
+/** And for the conversations agy named for new chats: Lectern's id → agy's (the newest AGY_CONVERSATIONS_MAX). */
+const AGY_CONVERSATIONS = 'agyConversations', AGY_CONVERSATIONS_MAX = 4096;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class ConversationSettingsStore {
   private records = new Map<string, ConversationSettingsRecord>();
   /** Antigravity CLI through an enterprise model gateway: the model and effort each conversation last ran with (Lectern
    * started it so, or switched its model), for its next resume. Apart from the settings file, which stays unasked. */
   private launches = new Map<string, AgyLaunchChoices>();
+  /** Antigravity CLI: the conversation agy named for each new chat Lectern started (its id is Lectern's, agy names one
+   * after the first message), so that the chat is still that conversation once its pane is gone and Lectern restarts. */
+  private conversations = new Map<string, string>();
   private writes = Promise.resolve();
   constructor(private readonly directory: string) {}
 
@@ -29,6 +35,10 @@ export class ConversationSettingsStore {
     if (launches && typeof launches === 'object') for (const [key, value] of Object.entries(launches)) {
       const launch = agyLaunchChoices(value);
       if (launch) this.launches.set(key, launch);
+    }
+    const conversations = entries[AGY_CONVERSATIONS];
+    if (conversations && typeof conversations === 'object') for (const [session, conversation] of Object.entries(conversations)) {
+      if (UUID.test(session) && typeof conversation === 'string' && UUID.test(conversation)) this.conversations.set(session, conversation);
     }
   }
 
@@ -58,18 +68,33 @@ export class ConversationSettingsStore {
     return this.write(() => this.launches.has(key) ? undefined : { launches: new Map(this.launches).set(key, { ...this.launches.get(source) }) });
   }
 
-  /** `change`: the maps to write (one may stay), or undefined to write nothing; kept once on disk. */
-  private write(change: () => { records?: Map<string, ConversationSettingsRecord>; launches?: Map<string, AgyLaunchChoices> } | undefined): Promise<void> {
+  agyConversations(): [string, string][] { return [...this.conversations]; }
+  /** `conversation` undefined: the id names its own conversation again (forgotten). */
+  saveAgyConversation(sessionId: string, conversation: string | undefined): Promise<void> {
+    return this.write(() => {
+      if (this.conversations.get(sessionId) === conversation) return;
+      const conversations = new Map(this.conversations);
+      conversations.delete(sessionId);
+      if (conversation) conversations.set(sessionId, conversation);
+      for (const key of conversations.keys()) { if (conversations.size <= AGY_CONVERSATIONS_MAX) break; conversations.delete(key); }
+      return { conversations };
+    });
+  }
+  /** `change`: the maps to write (any may stay), or undefined to write nothing; kept once on disk. */
+  private write(change: () => { records?: Map<string, ConversationSettingsRecord>; launches?: Map<string, AgyLaunchChoices>;
+    conversations?: Map<string, string> } | undefined): Promise<void> {
     const save = this.writes.catch(() => {}).then(async () => {
       const next = change();
       if (!next) return;
-      const records = next.records ?? this.records, launches = next.launches ?? this.launches;
+      const records = next.records ?? this.records, launches = next.launches ?? this.launches, conversations = next.conversations ?? this.conversations;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       const file = path.join(this.directory, 'conversation-settings.json');
-      await writeFile(file + '.tmp', JSON.stringify({ ...Object.fromEntries(records), ...(launches.size && { [AGY_LAUNCH]: Object.fromEntries(launches) }) }, null, 2), { mode: 0o600 });
+      await writeFile(file + '.tmp', JSON.stringify({ ...Object.fromEntries(records), ...(launches.size && { [AGY_LAUNCH]: Object.fromEntries(launches) }),
+        ...(conversations.size && { [AGY_CONVERSATIONS]: Object.fromEntries(conversations) }) }, null, 2), { mode: 0o600 });
       await rename(file + '.tmp', file);
       this.records = records;
       this.launches = launches;
+      this.conversations = conversations;
     });
     this.writes = save;
     return save;

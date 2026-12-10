@@ -35,7 +35,8 @@
 8. [x] 订阅模式（Google 账号登录）实测：`agy models` 列出全部模型（推理强度体现在模型名里）；状态栏 JSON 多出 `model.effort`、`quota`（各模型组的 5 小时 / 每周剩余比例）、`cycle_mode`、`plan_tier`；当前模型所属组的额度接到 Lectern 的额度显示；空输入框里的权限模式提示认作空框。
 9. [x] 与 Claude Code 对齐的其余功能（`tests/agy-backend-features.test.ts`、`agy-subagents`、`agy-goal` 单测，e2e 的 write-in 到 settings file 各步）：
    - **子代理**：`invoke_subagent` 转成后台 Agent 调用（结果里的 `conversationId` 即子代理 id），「has gone idle」系统消息转成任务通知；列表来自会话索引里 `parent_conversation_id` 为本会话的行（`killed` 算停止）；子代理对话按旁支记录读（发给它的 `[Message]` 是提问）。索引稍晚才写入，所以会话记录里启动过的子代理也可直接读。
-   - **改名**：运行中在空框键入 `/rename 标题`；已保存的在私有 tmux（独立 socket）里临时续接再改，等索引里出现新标题才结束（看到回执就关会丢）。
+   - **改名**：运行中在空框键入 `/rename 标题`；已保存的在私有 tmux（独立 socket）里临时续接再改，等索引里出现新标题才结束（看到回执就关会丢）；运行中的也等索引（实测 agy 1.5.28：回执后 0.1–0.7 秒写入索引，之后关 pane、`/exit`、续接都不会改掉），读不到索引才只看回执。
+   - **关闭与重启后的标题**：关闭后按发现结果返回该会话（标题取索引），不再返回占位的「新对话」；新对话的 Lectern id → agy 会话 id 存在 `conversation-settings.json` 的 `agyConversations`，重启后页签、侧栏和记录仍对得上（以前只在内存里，重启后页签指向不存在的会话）；页签名随发现结果保存，重启后目录读到之前先显示它。
    - **分叉**：`/fork`（裸命令会弹出补全列表，不是对话框）；pane 跟到新会话（状态栏报告的新 id），原会话在新 pane 续接。
    - **/goal**：设置记录 → 每条「Stop hook blocked termination … Original request: 条件」系统消息算一次未达成 → 回复里的 `<!-- GOAL_COMPLETE -->` 达成、`<!-- GOAL_CANCELLED -->` 取消（标记不显示）；Esc 只是暂停，下一条消息继续；agy 没有 `/goal clear`（会被当成新目标），目标胶囊里改为说明。
    - **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。

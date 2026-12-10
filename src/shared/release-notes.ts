@@ -59,6 +59,9 @@ export const releaseNotes: ReleaseNote[] = [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [
+      ['Antigravity 对话改名后关闭，标题不再暂时变成「新对话」；关闭后重启 Lectern，页签仍是原来的标题和内容。',
+        'A renamed Antigravity conversation no longer shows as a new chat for a while after closing, and keeps its title and content after restarting Lectern.'],
+      ['页签记住对话标题，重启后在目录读完前也显示原标题。', 'Tabs remember their conversations\' titles, so they show right after a restart before the folders are read.'],
       ['对话上方的提示条折行或出现时，切回页签的阅读位置不再偏移。', 'Switching back to a tab no longer lands off its reading place when a notice above the conversation wraps or appears.'],
       ['Claude Code 2.1.341 的目录信任、完全放行、切换模型、权限、问答、/btw、回退等对话框重新显示为卡片并可以操作。',
         'Claude Code 2.1.341 dialogs (folder trust, full access, switching model, permissions, questions, /btw, rewind) show as cards and work again.'],

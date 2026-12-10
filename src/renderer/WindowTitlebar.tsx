@@ -11,6 +11,7 @@ import {
   type ChatTarget,
 } from "./desktop-state";
 import { CommandCenter } from "./CommandCenter";
+import { tabTitle } from "./chat-tabs";
 import type { PickAction } from "./command-center";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
 import { LecternMark } from "./LecternMark";
@@ -112,7 +113,7 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
   const sidebarLabel = state.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar');
   // The box names the focused pane's conversation and its folder.
   const chatTitle = selected?.sessionId ? states[selected.workspaceId]?.data?.sessions.find(s => s.id === selected.sessionId)?.title
-    || selected.title || t('app.newChat') : selected?.draft ? t('app.newChat') : undefined;
+    || selected.title || tabTitle(state, selected) || t('app.newChat') : selected?.draft ? t('app.newChat') : undefined;
   const label = chatTitle ?? workspace?.name ?? t('workbench.commandCenterPlaceholder');
   const detail = chatTitle && workspace ? workspace.name : undefined;
   return (

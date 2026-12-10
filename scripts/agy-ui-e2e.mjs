@@ -46,15 +46,39 @@ try {
   const env = { ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOG_DIR: path.join(root, 'diagnostics') };
   delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
   const exe = process.argv[2];
-  app = await _electron.launch({ args: [...(exe ? [] : ['.']), ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], ...(exe && { executablePath: path.resolve(exe) }), env });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(30000);
-  await resizeWindow(app, page, 1400, 900).catch(() => {});
-  // Antigravity's folders are on their own sidebar tab.
-  await showAgentView(page, 'Antigravity');
-  const input = page.locator('form.composer textarea');
+  let page, input, assistant;
+  /** Starts the app (again: a restart, the same profile), recording from its first frame every title the open chat
+   * shows: its sidebar row, tab, command center and breadcrumbs (titlesSince). */
+  const launch = async () => {
+    app = await _electron.launch({ args: [...(exe ? [] : ['.']), ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], ...(exe && { executablePath: path.resolve(exe) }), env });
+    page = await app.firstWindow();
+    page.setDefaultTimeout(30000);
+    await page.waitForFunction(() => document.body);
+    await page.evaluate(() => {
+      const seen = window.lecternTitles = [];
+      const text = selector => document.querySelector(selector)?.textContent?.trim() ?? null;
+      const read = () => {
+        const now = [text('.session-row.active .session-title'), text('.chat-tab[data-shown] .chat-tab-title'), text('.command-center-label'), text('.editor-breadcrumbs .topbar-title')];
+        if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now);
+      };
+      read();
+      new MutationObserver(read).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-shown'] });
+    });
+    await resizeWindow(app, page, 1400, 900).catch(() => {});
+    // Antigravity's folders are on their own sidebar tab.
+    await showAgentView(page, 'Antigravity');
+    input = page.locator('form.composer textarea');
+    assistant = page.locator('article.message-assistant:not([data-leaving])');
+  };
+  await launch();
+  const titleMark = () => page.evaluate(() => window.lecternTitles.length);
+  /** The open chat's titles since `mark`: never 「新对话」 on the way, `title` everywhere in the end. */
+  const titlesKept = async (mark, title, where) => {
+    const seen = await page.evaluate(from => window.lecternTitles.slice(Math.max(0, from - 1)), mark);
+    assert.ok(!seen.some(row => row.includes('新对话')), `no 「新对话」 while ${where}: ${JSON.stringify(seen)}`);
+    assert.deepEqual(seen.at(-1), [title, title, title, title], `the title ${where}: ${JSON.stringify(seen)}`);
+  };
   const ready = (timeout = 30000) => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout });
-  const assistant = page.locator('article.message-assistant:not([data-leaving])');
   const lastReply = () => assistant.last().innerText().catch(() => '');
   const waitReply = async (needle, timeout = 30000) => page.waitForFunction(text => [...document.querySelectorAll('article.message-assistant:not([data-leaving])')].some(el => el.innerText.includes(text)), needle, { timeout });
   const send = async text => { await ready(); await input.fill(text); await page.locator('form.composer .send-button').click(); };
@@ -196,14 +220,24 @@ try {
     await renaming.waitFor({ state: 'hidden', timeout: 30000 });
     await page.waitForFunction(() => document.querySelector('.session-row.active .session-title')?.textContent === 'agy 改名', null, { timeout: 30000 });
 
-    step('close the conversation, then resume it');
+    step('close the conversation, restart the app, then resume it');
     await ready();
+    const closing = await titleMark();
     await page.locator('button.editor-action[aria-label="关闭当前对话"]').first().click();
     await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
-    const resume = page.getByRole('button', { name: '续接会话', exact: true });
-    await resume.waitFor({ timeout: 30000 });
+    const resume = () => page.getByRole('button', { name: '续接会话', exact: true });
+    await resume().waitFor({ timeout: 30000 });
     await noClaude('closed, the resume bar shown');
-    await resume.click();
+    // The renamed title stays: closing used to show 「新对话」 in the row, the tab and the title bar until the folder's
+    // next read, and after a restart the closed new chat (its id Lectern's own) named no conversation.
+    await page.waitForTimeout(1500);
+    await titlesKept(closing, 'agy 改名', 'closing');
+    await app.close();
+    await launch();
+    await page.locator('article.message-user:not([data-leaving])', { hasText: 'hello agy' }).first().waitFor({ timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('.session-row.active .session-title')?.textContent === 'agy 改名', null, { timeout: 30000 });
+    await titlesKept(0, 'agy 改名', 'restarting');
+    await resume().click();
     // The first resume asks for a settings file, in agy's words.
     const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
     await firstResume.waitFor({ timeout: 30000 });
@@ -272,7 +306,7 @@ try {
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close and resume', 'rewind', 'fork', 'unread', 'settings file', 'trust'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'settings file', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

@@ -69,8 +69,17 @@ export function subagentFile(row: AgySubagent): SubagentFile {
 /** A turn's end record read before its step's end was in agy's database (AgyBackend.settleEnds), since when (ms). */
 interface Unended { record: JsonRecord; step: Pick<AgyStep, 'step_index' | 'created_at'>; since: number }
 const UNENDED_MAX = 16, UNENDED_MS = 60_000;
+/** A running conversation's /rename: how long after agy's receipt its index may still lack the title (renameSession). */
+const RENAME_INDEX_MS = 3_000;
 /** agy's feedback survey (screen.ts readSurvey): 0 pressed at most this often for one showing of it, this far apart. */
 const SURVEY_TRIES = 2, SURVEY_RETRY_MS = 5_000;
+
+/** Where the conversations agy named for Lectern's ids (AgyBackend.aliases) are kept across restarts
+ * (ConversationSettingsStore): a closed new chat is still its tab's, its sidebar row's and its title's. */
+export interface AgyConversationMemory {
+  agyConversations(): Iterable<readonly [string, string]>;
+  saveAgyConversation(sessionId: string, conversation: string | undefined): Promise<void>;
+}
 
 /** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
 export class AgyBackend {
@@ -103,9 +112,24 @@ export class AgyBackend {
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
-    private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {}) {}
+    private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {},
+    private readonly memory?: AgyConversationMemory) {
+    for (const [session, conversation] of memory?.agyConversations() ?? [])
+      if (UUID.test(session) && UUID.test(conversation)) this.aliases.set(session.toLowerCase(), conversation.toLowerCase());
+  }
 
   private key(workspace: Workspace, sessionId: string) { return `${workspace.id}:${sessionId}`; }
+  /** The conversation a session id names from now on (undefined: its own, as after /clear in its pane), kept for
+   * the next start: without it a closed new chat's tab would name no conversation then (its title 「新对话」, its
+   * transcript empty) while the sidebar listed the conversation under agy's id. */
+  private alias(sessionId: string, conversation: string | undefined) {
+    if (conversation === sessionId) conversation = undefined;
+    if (this.aliases.get(sessionId) === conversation) return;
+    if (conversation) this.aliases.set(sessionId, conversation);
+    else this.aliases.delete(sessionId);
+    this.memory?.saveAgyConversation(sessionId, conversation)
+      .catch(error => diagnostic.event('agy.alias.save_failed', { sessionId, error: String(error) }, 'warn'));
+  }
 
   private async locate(workspace: Workspace): Promise<AgyLocation> {
     const signature = `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}|${workspace.cwd}`;
@@ -151,7 +175,7 @@ export class AgyBackend {
       const sessionId = pane.sessionId ?? pane.conversationId;
       if (!sessionId || listed.has(sessionId)) continue;
       const conversation = this.conversationOf(sessionId, pane);
-      if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+      if (conversation && conversation !== sessionId) this.alias(sessionId, conversation);
       const row = conversation ? rows.get(conversation) : undefined;
       listed.add(sessionId);
       if (conversation) listed.add(conversation);
@@ -298,7 +322,7 @@ export class AgyBackend {
           '-c', location.cwd, `sh -c ${q(shell)}`, ...options), { tag: 'agy.launch' });
         const paneId = stdout.toString('utf8').trim().split('\n')[0];
         if (!/^%\d+$/.test(paneId)) throw new Error(t('agy.startFailed', { reason: 'tmux' }));
-        if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+        if (conversation && conversation !== sessionId) this.alias(sessionId, conversation);
         await this.waitForStartup(workspace, paneId);
         diagnostic.event('agy.launch.bound', { workspaceId: workspace.id, sessionId, paneId, conversation, settingsFile: !!custom });
         return { id: sessionId, title: title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }), paneId, mapping: 'exact', status: 'idle' };
@@ -407,19 +431,19 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId && rewound) {
       // Rewinding to the first prompt starts a new conversation: the session follows it.
       await this.rebind(workspace, pane.id, sessionId, reported);
-      this.aliases.set(sessionId, reported);
+      this.alias(sessionId, reported);
       this.rewinding.delete(pane.id);
       return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
       // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history.
       await this.rebind(workspace, pane.id, reported, reported);
-      this.aliases.delete(sessionId);
+      this.alias(sessionId, undefined);
       return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     const named = pane?.conversationId ?? (reported || undefined);
     if (pane && live && reported && !pane.conversationId) await this.rebind(workspace, pane.id, sessionId, reported);
-    if (named && named !== sessionId) this.aliases.set(sessionId, named);
+    if (named && named !== sessionId) this.alias(sessionId, named);
     // A new chat named its conversation in this read: read its transcript right away.
     if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents, activityTargets);
     const window = decodeWindow(stdout.subarray(at + separator.length));
@@ -608,7 +632,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     }
     if (!fork) throw new Error(t('agy.forkUnconfirmed'));
     await this.rebind(workspace, pane.id, fork, fork);
-    if (original !== sessionId) this.aliases.set(sessionId, original);
+    if (original !== sessionId) this.alias(sessionId, original);
     this.reads.delete(this.key(workspace, sessionId));
     diagnostic.event('agy.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id });
     const forked: SessionInfo = { id: fork, title: title ?? t('backend.newConversation'), path: `agy:${fork}`, paneId: pane.id, mapping: 'exact', status: 'idle' };
@@ -634,11 +658,18 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
       if (session.status !== 'idle') throw new Error(t('backend.renameWhenIdle', agentWords('agy')));
       const receipts = renameReceipts(await this.capture(workspace, session.paneId), title);
       await this.sendMessage(workspace, sessionId, `/rename ${title}`);
+      // Done once agy's index has the title, which the sidebar, the tab and the title bar read (agy writes it some
+      // 0.1–0.7 s after its receipt). Its receipt alone does where the index cannot be read, or the index lags long.
       const deadline = Date.now() + 10_000;
+      let receipt: number | undefined;
       do {
-        if (renameReceipts(await this.capture(workspace, session.paneId), title) > receipts || await this.titleOf(workspace, conversation) === title) return renamed;
-        await new Promise(resolve => setTimeout(resolve, 200));
+        const indexed = await this.titleOf(workspace, conversation);
+        if (indexed === title) return renamed;
+        if (receipt === undefined && renameReceipts(await this.capture(workspace, session.paneId), title) > receipts) receipt = Date.now();
+        if (receipt !== undefined && (indexed === undefined || Date.now() - receipt > RENAME_INDEX_MS)) return renamed;
+        await new Promise(resolve => setTimeout(resolve, 100));
       } while (Date.now() < deadline);
+      if (receipt !== undefined) return renamed;
       throw new Error(t('backend.renameUnconfirmed'));
     }
     await this.requireTools(workspace, ['tmux', 'agy']);
@@ -820,16 +851,23 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (screen.busy || screen.dialog) await this.keys(workspace, pane.id, 'Escape');
     return {};
   }
-  /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it. */
-  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false): Promise<SessionInfo | null> {
+  /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it: returned as the
+   * folder lists it now (`rediscover`; quitting closes many and reads nothing afterwards), with its title. */
+  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false, rediscover = true): Promise<SessionInfo | null> {
     const pane = (await this.panes(workspace)).find(item => item.id === paneId);
     // A negative PID: closing a listed conversation when quitting, the pane's own PID not known.
     if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (pane && idleOnly && agyAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
     if (pane) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'agy.close' });
     const conversation = pane?.conversationId ?? this.conversationOf(sessionId);
-    if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
-    return conversation ? { id: sessionId, title: t('backend.newConversation'), path: `agy:${conversation}`, mapping: 'unbound', status: 'history' } : null;
+    if (conversation && conversation !== sessionId) this.alias(sessionId, conversation);
+    if (!conversation) return null;
+    // The chat replaces its sidebar row with this (App's closeConversation), which the tab and the title bar name
+    // too: a placeholder title showed 「新对话」 there until the folder's next read, a renamed one's included.
+    const listed = rediscover ? await this.discover(workspace).then(found => found.sessions.find(item => item.id === sessionId), error => {
+      diagnostic.event('agy.close.rediscover_failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn');
+    }) : undefined;
+    return listed ?? { id: sessionId, title: t('backend.newConversation'), path: `agy:${conversation}`, mapping: 'unbound', status: 'history' };
   }
   /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key, each
    * bound on the target to the pane and the dialog's rows as last read. True when the dialog closed (the card can go now). */

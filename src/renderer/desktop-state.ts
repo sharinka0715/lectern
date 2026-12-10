@@ -7,7 +7,7 @@ import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset
 import { normalizeFontName, normalizeFontSource, type FontSource } from "../shared/theme/fonts";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
-import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, splitLayout,
+import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
   tabIn, type LayoutPatch } from "./chat-tabs";
 
 export interface ChatTarget {
@@ -464,6 +464,11 @@ export function placeChatTab(chat: ChatTarget, view: ChatView, index?: number) {
 }
 /** The pane with a tab of this conversation, shown or not. */
 export const chatTabIn = (chat: ChatTarget) => tabIn(state, chat);
+/** Each tab named as its folder lists the conversation now (chat-tabs.ts retitledTabs), kept for the next start. */
+export function retitleTabs(titleOf: (chat: ChatTarget) => string | undefined) {
+  const patch = retitledTabs(state, titleOf);
+  if (patch) setDesktop(patch);
+}
 export function focusChat(view: ChatView) {
   if (view !== state.active) setDesktop({ active: view });
 }
