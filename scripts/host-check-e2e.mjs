@@ -138,7 +138,7 @@ try {
   await notice(page).waitFor({ state: 'detached' });
   const outdated = page.locator('.host-tools-outdated[data-machine-key="local"]');
   await outdated.waitFor();
-  assert.match(await outdated.innerText(), /本机的 Claude Code 2\.1\.250 早于 Lectern 测试过的最早版本 2\.1\.321/);
+  assert.match(await outdated.innerText(), /本机的 Claude Code 2\.1\.250 早于 Lectern 测试过的最早版本 2\.1\.\d+/);
   assert.match(await outdated.innerText(), /claude update/);
   assert.equal(await local(page).locator('.machine-connection').count(), 0, 'the sidebar mark is gone');
   assert.equal(await resume.isDisabled(), false, 'resuming is allowed again');

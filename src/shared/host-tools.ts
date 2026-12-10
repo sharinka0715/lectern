@@ -10,8 +10,10 @@ export type HostAgent = 'claude' | 'agy';
 /** Display order. */
 export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
 export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : tool === 'agy' ? 'Antigravity CLI' : 'tmux';
-/** The oldest Claude Code release the compatibility matrix tests (scripts/cc-matrix). */
-export const OLDEST_TESTED_CLAUDE = '2.1.321';
+/** The oldest Claude Code release the compatibility matrix tests: npm's `stable` dist-tag when this release was
+ * made (scripts/cc-matrix/versions.mjs tests stable, latest and next). Raise it to the then-current stable before
+ * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
+export const OLDEST_TESTED_CLAUDE = '2.1.332';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
 export const TESTED_AGY = '1.5.28';
 

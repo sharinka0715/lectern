@@ -46,6 +46,8 @@ export const releaseNotes: ReleaseNote[] = [
       ['同时打开 Claude Code 和 Antigravity 对话时，页签上显示所属 CLI 的标志。', 'With both Claude Code and Antigravity conversations open, each tab shows its CLI\'s mark.'],
     ],
     changes: [
+      ['目标机的 Claude Code 早于本版发布时的 stable 版本（2.1.332）时提示版本较旧，只是提示，不影响使用。',
+        'An older Claude Code than the stable release when this version came out (2.1.332) now gets the outdated notice; it is only a notice.'],
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [

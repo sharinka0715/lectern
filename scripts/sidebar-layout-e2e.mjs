@@ -309,7 +309,7 @@ async function checkGlobalSorting(sessionId, olderId, remoteUpdatedAt) {
     replace('checkHost', () => ({ ok: true, tools: {
       system: 'Linux', distro: ['ubuntu'], managers: ['apt-get'], root: false,
       tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' },
-      claude: { path: '/usr/bin/claude', version: '2.1.329 (Claude Code)' },
+      claude: { path: '/usr/bin/claude', version: '2.1.337 (Claude Code)' },
     } }));
     replace('discover', (_event, workspaceId) => workspaceId === remote.workspace.id ? remote : local);
     // Open tabs keep readers in the main process: none for these synthetic conversations.

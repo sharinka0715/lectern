@@ -66,7 +66,7 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 ## 系统要求
 
 - **Lectern 本身**可运行在 macOS（Apple 芯片或 Intel）、Windows 10 及以上（x64）和 Linux（x64）。
-- **运行会话的机器**（本机或 SSH 机器）需要是 macOS 或 Linux，带 POSIX shell，并已安装 [tmux](https://github.com/tmux/tmux/wiki/Installing) 和 [Claude Code](https://code.claude.com/docs/en/setup)。请先在那台机器的普通终端里运行一次 `claude`，完成登录和首次设置。建议使用 Claude Code 2.1.321 或更新版本，这是测试过的最早版本。使用 Antigravity 的机器还需安装 Antigravity CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash`），并在终端里运行一次 `agy` 完成登录；Lectern 跟随它的最新版测试。
+- **运行会话的机器**（本机或 SSH 机器）需要是 macOS 或 Linux，带 POSIX shell，并已安装 [tmux](https://github.com/tmux/tmux/wiki/Installing) 和 [Claude Code](https://code.claude.com/docs/en/setup)。请先在那台机器的普通终端里运行一次 `claude`，完成登录和首次设置。建议使用 Claude Code 2.1.332 或更新版本：Lectern 针对 Claude Code 的 stable、latest 和 next 版本测试，2.1.332 是本版发布时的 stable 版本。使用 Antigravity 的机器还需安装 Antigravity CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash`），并在终端里运行一次 `agy` 完成登录；Lectern 跟随它的最新版测试。
 - **SSH** 使用系统自带的 OpenSSH 客户端和你现有的配置，远端无需安装其他东西。
 - **Windows：** Windows 版只能通过 SSH 连接 macOS 或 Linux 机器，没有本机会话，也不使用 WSL。Windows 版暂不支持在应用内登录 SSH，请使用密钥认证，并先在终端里连接一次以确认新主机的指纹。
 

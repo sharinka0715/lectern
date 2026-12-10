@@ -40,7 +40,7 @@ try {
     // The machine's tmux / Claude Code check stays inside the fixture too: both are there.
     replace('checkHost', async (_event, target) => !fixture.loggedIn.has(target.host) ? { ok: false, message: denied(target.host).message }
       : { ok: true, tools: { system: 'Linux', distro: ['ubuntu'], managers: ['apt-get'], root: false,
-        tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' } } });
+        tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.337 (Claude Code)' } } });
     replace('discover', async (event, id) => {
       const workspace = await folder(event, id);
       if (!fixture.loggedIn.has(workspace.host)) throw denied(workspace.host);

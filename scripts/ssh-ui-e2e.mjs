@@ -81,7 +81,7 @@ try {
     });
     // The machine's tmux / Claude Code check stays inside the fixture too: both are there.
     replace('checkHost', async () => ({ ok: true, tools: { system: 'Linux', distro: ['ubuntu'], managers: ['apt-get'], root: false,
-      tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' } } }));
+      tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.337 (Claude Code)' } } }));
     // New chats read the machine's model list; keep that inside the fixture too.
     replace('modelCatalog', async () => ({ status: 'failed', error: 'synthetic: no model list' }));
     // These are already-configured sessions on the synthetic target.

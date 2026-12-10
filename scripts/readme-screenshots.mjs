@@ -430,7 +430,7 @@ async function sortingShot({ app, page, workspace }, s, locale) {
   const remoteHost = { ok: true, tools: {
     system: 'Linux', distro: ['ubuntu'], managers: ['apt-get'], root: false,
     tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' },
-    claude: { path: '/usr/local/bin/claude', version: '2.1.329 (Claude Code)' },
+    claude: { path: '/usr/local/bin/claude', version: '2.1.337 (Claude Code)' },
   } };
   await app.evaluate(({ ipcMain }, { discovery, localHost, remote, remoteHost, reply }) => {
     ipcMain.removeHandler('lectern:checkHost');
