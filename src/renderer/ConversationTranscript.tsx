@@ -139,8 +139,10 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private restoreRead?: ReadingPosition;
   private restoreRounds = 0;
   /** The message at the top where the reader's own scrolling (or a restore) left it: what a tab keeps when it goes.
-   * Later resizes keep the line at the bottom edge instead (keepPosition), which moves the top: the place stays. */
-  private readPlace?: ScrollAnchor;
+   * Later resizes keep the line at the bottom edge instead (keepPosition), which moves the top: the place stays.
+   * `edge`: where the view's top edge was when last seen (client px). A notice above the view that comes, goes or
+   * wraps (a narrower pane) moves only that edge, not what is shown: the place moves with it (keepPosition). */
+  private readPlace?: { message: Element; offset: number; edge: number };
 
   componentDidMount() {
     this.mounted = true;
@@ -322,9 +324,13 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     }
     if (this.followLatest) viewport.scrollTop = viewport.scrollHeight;
     else if (this.bottomAnchor?.element.isConnected) {
-      const now = this.bottomAnchor.element.getBoundingClientRect().top - this.visibleBottom(viewport.getBoundingClientRect());
+      const box = viewport.getBoundingClientRect(), now = this.bottomAnchor.element.getBoundingClientRect().top - this.visibleBottom(box);
       viewport.scrollTop += now - this.bottomAnchor.offset;
+      // The view's top edge moved (a notice above it came, went or wrapped) and this kept what is shown where it was:
+      // the place keeps its spot on the screen too, so the tab comes back as it was left.
+      if (viewportResized && this.readPlace) this.readPlace.offset -= box.top - this.readPlace.edge;
     }
+    if (this.readPlace) this.readPlace.edge = viewport.getBoundingClientRect().top;
     this.lastScrollTop = viewport.scrollTop;
     this.recordBottom();
   }
@@ -445,7 +451,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (element) {
       readingStep("restored", { index: at, messages: messages.length });
       this.restore = undefined;
-      this.readPlace = { message: element, offset: position.offset };
+      this.readPlace = { message: element, offset: position.offset, edge: viewport.getBoundingClientRect().top };
       viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - position.offset;
       this.lastScrollTop = viewport.scrollTop;
       this.recordBottom();
@@ -584,7 +590,10 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // content before the ResizeObserver corrects the position: the scroll that correction caused
     // must not take the moved line as the new anchor (only the reader's own scrolling does).
     if (this.userScrolling || performance.now() >= this.fadingUntil) this.recordBottom();
-    if (this.userScrolling) this.readPlace = readingEarlier ? this.topAnchor() ?? undefined : undefined;
+    if (this.userScrolling) {
+      const anchor = readingEarlier ? this.topAnchor() : null;
+      this.readPlace = anchor ? { message: anchor.message, offset: anchor.offset, edge: viewport.getBoundingClientRect().top } : undefined;
+    }
     if (upwards && top < 120) void this.loadEarlier();
   };
 

@@ -59,6 +59,7 @@ export const releaseNotes: ReleaseNote[] = [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [
+      ['对话上方的提示条折行或出现时，切回页签的阅读位置不再偏移。', 'Switching back to a tab no longer lands off its reading place when a notice above the conversation wraps or appears.'],
       ['Claude Code 2.1.341 的目录信任、完全放行、切换模型、权限、问答、/btw、回退等对话框重新显示为卡片并可以操作。',
         'Claude Code 2.1.341 dialogs (folder trust, full access, switching model, permissions, questions, /btw, rewind) show as cards and work again.'],
       ['停止正在运行的工具调用后，回复不再偶尔丢失「已中断」标记（Claude Code 2.1.340 起）。',

@@ -296,7 +296,8 @@ try {
     assert.ok(Math.abs(await rowTop() - top) <= 2, 'and as it closes');
 
     step('the search finds what a fold hides (narration is reply text) and opens it; the rail opens the turn with its answer');
-    await page.keyboard.press('Control+F');
+    // Find is ⌘F on macOS (Ctrl+F there is left alone, conversation-search.ts commandKey).
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F');
     const search = page.locator('.conversation-search');
     await search.waitFor();
     assert.equal(await search.getByRole('checkbox', { name: '只搜索正文' }).isChecked(), true);

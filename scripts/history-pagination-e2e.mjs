@@ -22,6 +22,13 @@ delete env.LECTERN_DEV_URL;
 delete env.ELECTRON_RUN_AS_NODE;
 await Promise.all([profile, cwd, project, output].map(dir => mkdir(dir, { recursive: true })));
 await writeFile(path.join(profile, "workspaces.json"), JSON.stringify([workspace]));
+// Claude Code older than the oldest tested release, on every machine (CI's own is): its notice above each pane's
+// conversation takes another line once the pane is halved, which moves the view's top edge (the reopened tab below).
+const bin = path.join(root, "bin");
+await mkdir(bin, { recursive: true });
+await writeFile(path.join(bin, "claude"), '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.300 (Claude Code)"; exit 0; }\n' +
+  'echo "fake claude: not for sessions" >&2; exit 1\n', { mode: 0o755 });
+env.PATH = bin + path.delimiter + (env.PATH ?? "");
 
 async function makeFixture(name, initialTurns, boundaryAt, metadataRows = 0, lastTurnToolCount = 0) {
   const sessionId = randomUUID(), file = path.join(project, sessionId + ".jsonl");
@@ -264,6 +271,8 @@ try {
 
   // Launch an older read and switch the same pane in the very same renderer task.
   await pane("primary").locator(".topbar-title").click();
+  // The notice wrapped when the pane was halved: the place kept for the tab is where it is now, not where it was scrolled.
+  await pane("primary").locator(".host-tools-outdated").waitFor();
   const leftAt = await anchor("primary");
   await page.evaluate(id => {
     document.querySelector('.desk-pane[data-view="primary"] .history-page-control button').click();

@@ -618,11 +618,12 @@ try {
   const grip = await edge.boundingBox();
   await page.mouse.move(grip.x + 3, grip.y + grip.height / 2);
   await page.mouse.down();
-  // The preview sits in the chat pane, which keeps 500px for the chat.
-  await page.mouse.move(grip.x - 57, grip.y + grip.height / 2, { steps: 6 });
+  // The preview sits in the chat pane, which keeps 500px for the chat: in this 1280px window, beside the activity bar
+  // and the sidebar, the pane is about 928px wide and the default width 40% of it, so it widens by at most about 57px.
+  await page.mouse.move(grip.x - 37, grip.y + grip.height / 2, { steps: 6 });
   await page.mouse.up();
   const widened = (await drawer.boundingBox()).width;
-  assert.ok(Math.abs(widened - initialWidth - 60) <= 2, `dragged ${initialWidth} → ${widened}`);
+  assert.ok(Math.abs(widened - initialWidth - 40) <= 2, `dragged ${initialWidth} → ${widened}`);
   await close();
   await edit.getByRole('button', { name: 'preview files/demo.ts' }).click();
   await drawer.getByText('export const answer = 42;', { exact: true }).waitFor();

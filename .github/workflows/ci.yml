@@ -49,7 +49,7 @@ env:
   NODE_VERSION: '24'
   # Claude Code used by the e2e that drive the real CLI against a loopback fake model
   # (claude-code-compat.yml covers the other releases, including latest and stable).
-  CLAUDE_CODE_VERSION: '2.1.329'
+  CLAUDE_CODE_VERSION: '2.1.332'
   LECTERN_LOCALE: zh-CN
 
 jobs:
