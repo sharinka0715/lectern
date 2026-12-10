@@ -29,7 +29,8 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 
 - **This computer and SSH machines.** The sidebar groups conversations by machine and project folder. SSH uses your `~/.ssh/config`, keys, agent and jump hosts, and on macOS and Linux you can enter passwords or one-time codes right in the app.
 - **A chat view of the real Claude Code.** Replies appear while Claude writes them, with Markdown, code, tables, edit diffs and a one-line summary of each run of tool calls. The raw terminal is one click away, and you can take it over when you need to.
-- **Split view.** Drag a conversation to an edge of the window to work on two side by side, each with its own input box, file preview and activity card.
+- **Antigravity CLI.** Tabs at the top of the sidebar switch between Claude Code and Antigravity. Antigravity CLI conversations start, resume, show live, answer permissions and questions, and switch model and effort too, each CLI with its own machines and folders.
+- **Tabs and split view.** Open conversations show as tabs at the top of each pane. Drag a conversation to an edge of the window to work on two side by side, each with its own input box, file preview and activity card; one side can be Claude Code and the other Antigravity.
 - **History and resume.** Browse past conversations, scroll back through long ones and resume any of them on the machine where it ran. Rename, archive, rewind to an earlier message, `/compact` and `/fork` work as they do in Claude Code.
 - **Background tasks.** An activity card shows repository changes, subagents, background shells and monitors. Any of them opens in the background tasks column beside the chat, grouped by kind: a subagent shows its own conversation, a shell or monitor its full command and live output (or the file it redirected its output to).
 - **File preview.** File names in replies become links. Preview code with syntax highlighting, Markdown, images, PDFs, audio, video and Office documents, or browse folders, locally or over SSH.
@@ -38,7 +39,7 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 - **Auto mode by default.** New and resumed conversations start in Claude Code's auto mode, without changing your settings files. If you turn auto mode off with `permissions.disableAutoMode`, tools are confirmed on permission cards instead.
 - **Per-conversation Claude settings.** Choose an optional JSON file on the target when starting or first resuming a conversation, and edit the path by right-clicking the conversation. Lectern warns when it overrides explicit settings at launch. Folders use Claude Code's usual configuration directory, typically `~/.claude`.
 - **Model, effort and usage at a glance.** Switch model and effort from the input box. Below it you see the permission mode, context use, prompt cache time and subscription usage.
-- **Host check.** Lectern checks each machine for tmux and Claude Code and, when one is missing, shows install commands for that system.
+- **Host check.** Lectern checks each machine for tmux, Claude Code and Antigravity CLI, shows install commands for that system when one is missing, and says when a version differs from the tested ones.
 - **Update check.** Lectern looks for new releases on GitHub and asks before downloading. Downloads are verified against `SHA256SUMS` and never installed automatically.
 - **English and Simplified Chinese.** Lectern follows the system language; switch it any time in Settings › Appearance.
 - **Private.** No telemetry. Apart from the update check on GitHub, Lectern only talks to your own machines. Lectern never reads Claude's credential store on its own (only a file you open yourself in the file preview), and remote images in Markdown are not loaded.
@@ -65,7 +66,7 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 ## Requirements
 
 - **Lectern** runs on macOS (Apple silicon or Intel), Windows 10 or later (x64) and Linux (x64).
-- **Each machine that runs sessions**, whether this computer or an SSH machine, needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing) and [Claude Code](https://code.claude.com/docs/en/setup). Run `claude` once in an ordinary terminal there to sign in and finish the first-run setup. Claude Code 2.1.321 or later is recommended; it is the oldest version tested.
+- **Each machine that runs sessions**, whether this computer or an SSH machine, needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing) and [Claude Code](https://code.claude.com/docs/en/setup). Run `claude` once in an ordinary terminal there to sign in and finish the first-run setup. Claude Code 2.1.321 or later is recommended; it is the oldest version tested. Machines used with Antigravity also need Antigravity CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash`); run `agy` once in a terminal there to sign in. Lectern is tested with its latest release.
 - **SSH** uses the system's OpenSSH client and your existing configuration. Nothing else is installed on the remote side.
 - **Windows:** Lectern for Windows connects only to macOS or Linux machines over SSH; it has no local sessions and does not use WSL. It has no in-app SSH sign-in either, so use key-based authentication and connect once in a terminal to accept a new host key.
 

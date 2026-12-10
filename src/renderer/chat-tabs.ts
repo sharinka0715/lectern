@@ -172,7 +172,8 @@ export function planChatDrop(layout: PaneLayout, chat: ChatTarget | null, edge: 
 /** The tab's name: the conversation's title as the sidebar has it, else the one it was opened with. */
 export function tabLabel(tab: ChatTarget, workspace: Workspace | undefined, session: SessionInfo | undefined) {
   if (tab.sessionId) return session?.title || tab.title || t('app.newChat');
-  return tab.draft ? t('app.newChat') : workspace?.name || tab.title || t('app.chat');
+  // A new chat names its folder: two folders' new chats are told apart.
+  return tab.draft ? (workspace ? t('workbench.draftTabIn', { folder: workspace.name }) : t('app.newChat')) : workspace?.name || tab.title || t('app.chat');
 }
 
 /** Ctrl+Tab / Ctrl+PageDown (⌘⇧] on macOS) shows the next tab, with Shift / PageUp (⌘⇧[) the previous one. */

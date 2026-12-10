@@ -29,7 +29,8 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 
 - **本机和 SSH 机器。** 侧栏按机器和项目文件夹归类对话。SSH 沿用你的 `~/.ssh/config`、密钥、agent 和跳板机，在 macOS 和 Linux 上，需要密码或动态验证码时可以直接在应用里输入。
 - **原版 Claude Code 的聊天视图。** 回复边写边显示，支持 Markdown、代码、表格、编辑差异，连续的工具调用汇总成一行。原始终端画面随时可看，需要时还可以接管终端直接操作。
-- **分屏。** 把对话拖到窗口边缘，即可左右或上下并排处理两个对话，各有自己的输入框、文件预览和活动卡片。
+- **Antigravity CLI。** 侧栏顶部切换 Claude Code 和 Antigravity，Antigravity CLI 的对话同样可以新建、续接、实时查看、回答权限和提问、切换模型与推理强度，两边的机器和文件夹各自管理。
+- **页签与分屏。** 点开的对话以页签显示在分屏顶部；把对话拖到窗口边缘，即可左右或上下并排处理两个对话，各有自己的输入框、文件预览和活动卡片，两边可以一边 Claude Code、一边 Antigravity。
 - **历史与续接。** 浏览历史对话，向上翻阅很长的记录，在原来的机器上续接任意对话。改名、归档、回退到之前的消息、`/compact` 和 `/fork` 都与 Claude Code 中一致。
 - **后台任务。** 活动卡片汇总仓库变更、子代理、终端和监控；它们都能在聊天旁边的「后台任务」栏里按类别打开查看：子代理显示它自己的对话，终端和监控显示完整命令和实时输出（输出重定向到文件时显示那个文件）。
 - **文件预览。** 回复里的文件名会变成链接。可以预览带语法高亮的代码、Markdown、图片、PDF、音视频和 Office 文档，也可以浏览文件夹，本机和 SSH 都可以。
@@ -38,7 +39,7 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 - **默认 auto mode。** 新建和续接的对话默认以 Claude Code 的 auto mode 启动，不修改你的设置文件。用 `permissions.disableAutoMode` 关闭 auto mode 后，工具调用改由权限卡确认。
 - **每段对话的 Claude 配置。** 新建或首次续接时可以指定目标机器上的 JSON 文件，之后可在侧栏右键修改路径。Lectern 覆盖显式设置时会在启动前提醒。文件夹使用 Claude Code 的默认配置目录，通常是 `~/.claude`。
 - **模型、推理强度与用量一目了然。** 在输入框里切换模型和推理强度，下方显示权限模式、上下文占用、提示缓存剩余时间和订阅额度。
-- **主机检查。** Lectern 会检查每台机器上的 tmux 和 Claude Code，缺少时按该机器的系统给出安装命令。
+- **主机检查。** Lectern 会检查每台机器上的 tmux、Claude Code 和 Antigravity CLI，缺少时按该机器的系统给出安装命令，版本与测试过的不符时给出提示。
 - **更新检查。** Lectern 会检查 GitHub 上的新版本，下载前先询问。下载的安装包按 `SHA256SUMS` 校验，绝不自动安装。
 - **简体中文和英文。** 默认跟随系统语言，可随时在「设置 → 外观」切换。
 - **注重隐私。** 没有遥测。除了到 GitHub 检查更新，Lectern 只与你自己的机器通信。Lectern 不会主动读取 Claude 的凭据存储（你在文件预览里亲自打开的文件除外），也不加载 Markdown 中的远程图片。
@@ -65,7 +66,7 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 ## 系统要求
 
 - **Lectern 本身**可运行在 macOS（Apple 芯片或 Intel）、Windows 10 及以上（x64）和 Linux（x64）。
-- **运行会话的机器**（本机或 SSH 机器）需要是 macOS 或 Linux，带 POSIX shell，并已安装 [tmux](https://github.com/tmux/tmux/wiki/Installing) 和 [Claude Code](https://code.claude.com/docs/en/setup)。请先在那台机器的普通终端里运行一次 `claude`，完成登录和首次设置。建议使用 Claude Code 2.1.321 或更新版本，这是测试过的最早版本。
+- **运行会话的机器**（本机或 SSH 机器）需要是 macOS 或 Linux，带 POSIX shell，并已安装 [tmux](https://github.com/tmux/tmux/wiki/Installing) 和 [Claude Code](https://code.claude.com/docs/en/setup)。请先在那台机器的普通终端里运行一次 `claude`，完成登录和首次设置。建议使用 Claude Code 2.1.321 或更新版本，这是测试过的最早版本。使用 Antigravity 的机器还需安装 Antigravity CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash`），并在终端里运行一次 `agy` 完成登录；Lectern 跟随它的最新版测试。
 - **SSH** 使用系统自带的 OpenSSH 客户端和你现有的配置，远端无需安装其他东西。
 - **Windows：** Windows 版只能通过 SSH 连接 macOS 或 Linux 机器，没有本机会话，也不使用 WSL。Windows 版暂不支持在应用内登录 SSH，请使用密钥认证，并先在终端里连接一次以确认新主机的指纹。
 

@@ -23,6 +23,7 @@ export const workbench = {
   moveTabToOtherPane: ['移到另一侧分屏', 'Move to the other pane'],
   openTabBeside: ['在右侧分屏打开', 'Open in a pane on the right'],
   draftTab: ['新对话（未发送）', 'New conversation (not sent yet)'],
+  draftTabIn: ['新对话 · {folder}', 'New · {folder}'],
   noOpenChat: ['没有打开的对话', 'No open conversations'],
   noOpenChatHint: ['从左侧选择一个对话，或新建对话。', 'Pick a conversation on the left, or start a new one.'],
   collapseSidebar: ['收起侧栏', 'Hide sidebar'],

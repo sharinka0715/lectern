@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
-import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
+import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
 import { agentWords, t } from "../shared/i18n";
 import "./host-tools.css";
@@ -72,6 +72,22 @@ export function OutdatedClaude({ machineKey, machine, tools }: { machineKey: str
   return <div className="notice-banner host-tools-outdated" role="status" data-machine-key={machineKey}>
     <span>{t('hostTools.outdated', { ...machineParams(machine), version, oldest: OLDEST_TESTED_CLAUDE })}</span>
     <CommandLine command={CLAUDE_UPDATE}/>
+    <button type="button" className="icon-button" aria-label={t('hostTools.dismiss')} title={t('hostTools.dismiss')}
+      onClick={() => { dismissed.add(id); setRevision(n => n + 1); }}><X size={14}/></button>
+  </div>;
+}
+
+/** Antigravity CLI other than the release Lectern is tested with: older, its update command; newer, a check for a newer
+ * Lectern. Gentle, dismissible, never a block (like OutdatedClaude). */
+export function AgyVersion({ machineKey, machine, tools, onCheckUpdates }: { machineKey: string; machine?: string; tools: HostTools; onCheckUpdates?(): void }) {
+  const notice = agyVersionNotice(tools), id = `${machineKey}\nagy ${notice?.version}`;
+  const [, setRevision] = useState(0);
+  if (!notice || dismissed.has(id)) return null;
+  const params = { ...machineParams(machine), version: notice.version, tested: TESTED_AGY };
+  return <div className="notice-banner host-tools-outdated" role="status" data-machine-key={machineKey} data-agy-version={notice.newer ? 'newer' : 'older'}>
+    <span>{t(notice.newer ? 'hostTools.agyNewer' : 'hostTools.agyOlder', params)}</span>
+    {notice.newer ? onCheckUpdates && <button type="button" onClick={onCheckUpdates}>{t('hostTools.checkLecternUpdate')}</button>
+      : <CommandLine command={AGY_UPDATE}/>}
     <button type="button" className="icon-button" aria-label={t('hostTools.dismiss')} title={t('hostTools.dismiss')}
       onClick={() => { dismissed.add(id); setRevision(n => n + 1); }}><X size={14}/></button>
   </div>;

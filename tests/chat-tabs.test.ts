@@ -122,7 +122,8 @@ test('tab names and the keys stepping through tabs', () => {
   const folder = { id: 'w', name: 'notes' } as never;
   assert.equal(tabLabel(chat('a', 'Plan'), folder, undefined), 'Plan');
   assert.equal(tabLabel(chat('a', 'Plan'), folder, { id: 'a', title: 'Renamed' } as never), 'Renamed');
-  assert.equal(tabLabel({ workspaceId: 'w', sessionId: '', title: '', draft: true }, folder, undefined), '新对话');
+  assert.equal(tabLabel({ workspaceId: 'w', sessionId: '', title: '', draft: true }, folder, undefined), '新对话 · notes');
+  assert.equal(tabLabel({ workspaceId: 'w', sessionId: '', title: '', draft: true }, undefined, undefined), '新对话');
   assert.equal(tabLabel({ workspaceId: 'w', sessionId: '', title: '' }, folder, undefined), 'notes');
   const key = (init: Partial<KeyboardEvent>) => ({ key: '', code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: null, ...init });
   assert.equal(tabStep(key({ key: 'Tab', ctrlKey: true }), false), 1);

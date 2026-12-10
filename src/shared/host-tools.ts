@@ -12,6 +12,8 @@ export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
 export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : tool === 'agy' ? 'Antigravity CLI' : 'tmux';
 /** The oldest Claude Code release the compatibility matrix tests (scripts/cc-matrix). */
 export const OLDEST_TESTED_CLAUDE = '2.1.321';
+/** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
+export const TESTED_AGY = '1.5.28';
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
@@ -82,6 +84,13 @@ export function outdatedClaude(tools: HostTools): string | undefined {
   return version && compareVersions(version, OLDEST_TESTED_CLAUDE) < 0 ? version : undefined;
 }
 
+/** Antigravity CLI other than the tested release: older (update it) or newer (Lectern may not know it yet). Never a block. */
+export function agyVersionNotice(tools: HostTools): { version: string; newer: boolean } | undefined {
+  const version = tools.agy?.path ? versionNumber(tools.agy.version) : undefined;
+  const order = version ? compareVersions(version, TESTED_AGY) : 0;
+  return version && order ? { version, newer: order > 0 } : undefined;
+}
+
 /** One way to install a tool: what it is (a message key) and the command to copy. */
 export interface InstallHint { label: MessageKey; params?: MessageParams; command: string }
 /** Official commands (https://code.claude.com/docs/en/setup, https://brew.sh). */
@@ -141,6 +150,7 @@ export function claudeHints(tools: HostTools): InstallHint[] {
 }
 /** Antigravity CLI's official installer (https://antigravity.google/docs/getting-started). */
 export const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+export const AGY_UPDATE = 'agy update';
 export const installHints = (tools: HostTools, tool: HostTool): InstallHint[] => tool === 'tmux' ? tmuxHints(tools)
   : tool === 'agy' ? [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }] : claudeHints(tools);
 

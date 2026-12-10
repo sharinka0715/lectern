@@ -129,6 +129,10 @@ jobs:
           done
           DISABLE_AUTOUPDATER=1 claude --version
           AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version
+          # The version Lectern tells users it is tested with (TESTED_AGY): this run tests the latest instead.
+          installed=$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version | head -1)
+          tested=$(sed -n "s/^export const TESTED_AGY = '\(.*\)';$/\1/p" src/shared/host-tools.ts)
+          [ "$installed" = "$tested" ] || echo "::warning::Antigravity CLI $installed is installed, TESTED_AGY in src/shared/host-tools.ts says $tested"
       - name: Tests (npm run test:all, shard ${{ matrix.shard }})
         env:
           AGY_CLI_DISABLE_AUTO_UPDATE: 'true'

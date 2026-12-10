@@ -151,7 +151,7 @@ try {
   // A new chat is a tab too.
   await page.getByRole('button', { name: '新建对话' }).first().click();
   await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 3);
-  assert.equal(await pane('primary').locator('.chat-tab[data-shown] .chat-tab-title').textContent(), '新对话');
+  assert.equal(await pane('primary').locator('.chat-tab[data-shown] .chat-tab-title').textContent(), '新对话 · 设计稿');
   await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['02', '01'], '01', 'closing the new chat shows its left neighbour');
   results.draft = true;

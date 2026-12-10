@@ -83,7 +83,7 @@ import { AgentContext, agentConnections, agentWorkspaces, useAgentWords, workspa
 import { taskPlacement } from "./turn-tasks";
 import { AgentTabs } from "./AgentTabs";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
-import { HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
+import { AgyVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
 import { LecternMark } from "./LecternMark";
 import { ResizableSidebar } from "./ResizableSidebar";
@@ -1964,6 +1964,8 @@ function ChatPane({ view, resumes, setResume }: {
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
         {workspace && workspace.agent !== "agy" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
+        {workspace?.agent === "agy" && hostStatus?.state === "ok" && <AgyVersion machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}
+          onCheckUpdates={info.demo ? undefined : checkForUpdatesFromMenu}/>}
         {discovery?.diagnostic && (
           <div className="notice-banner">{discovery.diagnostic}</div>
         )}

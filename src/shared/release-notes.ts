@@ -45,6 +45,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Antigravity conversations show and switch model and effort (Orchestrator too), "/" lists its commands and skills, and images reach the model.'],
       ['Antigravity 回复显示结束时间和用时、回答卡片、后台命令、HTML 格式和长回复的全文，与 Claude Code 对话一致。',
         'Antigravity replies show their end time and duration, answer cards, background commands, HTML formatting and their full text when long, as Claude Code ones do.'],
+      ['目标机的 Antigravity CLI 与 Lectern 测试过的版本不同时给出提示：旧了附升级命令，新了建议更新 Lectern。',
+        'Lectern says when a machine\'s Antigravity CLI differs from the version it is tested with: an older one comes with its update command, a newer one with advice to update Lectern.'],
       ['在侧栏点开的对话以页签显示在分屏顶部，可切换、关闭、拖动排序或拖到另一侧分屏，重启后保留。',
         'Conversations open as tabs at the top of each pane, to switch, close, reorder or drag to the other pane; they stay after a restart.'],
       ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',

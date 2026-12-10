@@ -40,7 +40,9 @@ async function systemShim() {
 }
 const fakeClaude = version => writeFile(path.join(tools, 'claude'),
   `#!/bin/sh\n[ "$1" = --version ] && { echo '${version} (Claude Code)'; exit 0; }\necho 'fake claude: not for sessions' >&2; exit 1\n`, { mode: 0o755 });
-const uninstall = async () => { for (const name of ['tmux', 'claude']) await unlink(path.join(tools, name)).catch(() => {}); };
+const fakeAgy = version => writeFile(path.join(tools, 'agy'),
+  `#!/bin/sh\n[ "$1" = --version ] && { echo '${version}'; exit 0; }\necho 'fake agy: not for sessions' >&2; exit 1\n`, { mode: 0o755 });
+const uninstall = async () => { for (const name of ['tmux', 'claude', 'agy']) await unlink(path.join(tools, name)).catch(() => {}); };
 const history = [
   { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: '检查主机工具' } },
   { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: '历史仍可阅读。' }], stop_reason: 'end_turn' } },
@@ -82,6 +84,7 @@ try {
   await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([
     { id: 'local-folder', name: '主机检查', kind: 'local', cwd },
     { id: 'ssh-folder', name: '远程目录', kind: 'ssh', host: sshHost, cwd: '/srv/work' },
+    { id: 'agy-folder', name: 'Antigravity 目录', kind: 'local', cwd, agent: 'agy' },
   ]));
 
   // 1. Neither tool: a notice that names both, with commands for this system, and no way to close it.
@@ -130,6 +133,7 @@ try {
 
   // 3. Claude Code installed (an old one): the notice goes, only a gentle warning stays; a new chat can be typed.
   await fakeClaude('2.1.250');
+  await fakeAgy('1.5.20');
   await notice(page).getByRole('button', { name: '重新检查' }).click();
   await notice(page).waitFor({ state: 'detached' });
   const outdated = page.locator('.host-tools-outdated[data-machine-key="local"]');
@@ -145,6 +149,19 @@ try {
   await outdated.waitFor({ state: 'detached' });
   const result = await page.evaluate(() => window.desktop.checkHost({ kind: 'local' }));
   assert.ok(result.ok && result.tools.tmux.path && result.tools.claude.version === '2.1.250 (Claude Code)', JSON.stringify(result));
+
+  // 3b. An Antigravity folder with an Antigravity CLI older than the tested release: a gentle warning and its update command.
+  await page.getByRole('tab', { name: 'Antigravity', exact: true }).click();
+  await page.locator('.sidebar .workspace-row[data-workspace-id="agy-folder"] .workspace-select').click();
+  const agyVersion = page.locator('.host-tools-outdated[data-agy-version="older"]');
+  await agyVersion.waitFor();
+  assert.match(await agyVersion.innerText(), /本机的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.5\.28/);
+  assert.match(await agyVersion.innerText(), /agy update/);
+  assert.equal(await page.locator('.host-tools-notice').count(), 0, 'agy is installed: nothing is missing');
+  await page.screenshot({ path: path.join(results, 'host-check-agy-version-zh-CN.png') });
+  await page.getByRole('tab', { name: 'Claude Code', exact: true }).click();
+  await sessionRow(page).click();
+  await page.locator('.message-assistant').getByText('历史仍可阅读。').waitFor();
 
   // 4. An SSH machine that refuses the connection: the check fails, which is not a missing tool.
   const sshCheck = await page.evaluate(host => window.desktop.checkHost({ kind: 'ssh', host }), sshHost);
@@ -177,7 +194,7 @@ try {
   await notice(page).getByRole('button', { name: 'Recheck' }).and(page.locator(':enabled')).waitFor();
   await page.screenshot({ path: path.join(results, 'host-check-notice-en.png') });
   assert.deepEqual(launched.errors, []);
-  console.log(JSON.stringify({ ok: true, platform: process.platform, screenshots: ['host-check-notice-zh-CN.png', 'host-check-notice-en.png'] }));
+  console.log(JSON.stringify({ ok: true, platform: process.platform, screenshots: ['host-check-notice-zh-CN.png', 'host-check-agy-version-zh-CN.png', 'host-check-notice-en.png'] }));
 } finally {
   await app?.close();
   privateServer.killAll();
