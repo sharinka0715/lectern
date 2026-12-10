@@ -24,6 +24,8 @@ export default defineConfig(({ command }) => ({
     name: 'local-dev-csp',
     transformIndexHtml: { order: 'post' as const, handler: (html: string) => html.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'") },
   }] : [])],
-  build: { outDir: 'dist/renderer', emptyOutDir: true, rollupOptions: { input: { main: 'index.html', pet: 'pet.html' } } },
+  // Fonts are never inlined as data: URLs: the CSP's font-src 'self' blocks them (KaTeX_Size3 is under 4 KiB).
+  build: { outDir: 'dist/renderer', emptyOutDir: true, rollupOptions: { input: { main: 'index.html', pet: 'pet.html' } },
+    assetsInlineLimit: (file: string) => /\.(?:woff2?|ttf|otf)$/.test(file) ? false : undefined },
   server: { host: '127.0.0.1' },
 }));
