@@ -52,17 +52,25 @@ export function interruptScenario({ startChat, poll, delay, nativeStatus }) {
         const bubbles = [...document.querySelectorAll(users)].filter(el => squash(el.querySelector('.message-content')?.textContent).includes(wanted));
         let next = bubbles.at(-1)?.nextElementSibling;
         while (next && !next.matches('article.message')) next = next.nextElementSibling;
+        // Prompts between it and the next reply (a queued one Claude Code took into the stopped turn), and that reply.
+        const between = [];
+        let reply = next;
+        while (reply && !reply.matches('article.message-assistant')) {
+          if (reply.matches('article.message-user')) between.push(squash(reply.querySelector('.message-content')?.textContent));
+          reply = reply.nextElementSibling;
+        }
         const box = document.querySelector(composer), button = document.querySelector(stop);
         // The box draws an attached file's @-mention as a chip: figure spaces around hidden tag characters.
         const labels = [...document.querySelectorAll('form.composer .composer-chip-face')].map(el => el.dataset.chipLabel);
         let chip = 0;
         const draft = box?.value.replace(/\u2007\u{E0001}[\u{E0030}-\u{E0039}]{1,9}\u{E002D}[\u{E0030}-\u{E0039}]{1,2}\u{E007F}\u2007*/gu, () => `@${labels[chip++] ?? '?'}`);
         return { bubbles: bubbles.length, source: bubbles.at(-1)?.dataset.source, interrupted: !!next?.matches('article.message-assistant') && !!next.querySelector('.message-interrupted'),
+          between, laterInterrupted: !!reply?.querySelector('.message-interrupted'),
           draft: draft ?? null, locked: box?.getAttribute('aria-disabled') === 'true' || !!box?.disabled, placeholder: box?.placeholder ?? '',
           stop: button ? button.disabled ? 'disabled' : 'enabled' : 'none', rewind: !!document.querySelector('.rewind-menu, [data-rewind-menu]') };
       }, [sel.user, sel.composer, sel.stop, visible(prompt).slice(0, 40)]);
       /** What differs from Claude Code: `restore` (box holds the prompt, no bubble) or `keep` (bubble marked interrupted, box keeps `draft`). */
-      const problems = (expect, seen, before, prompt, native, draft = '') => {
+      const problems = (expect, seen, before, prompt, native, draft = '', screen = '') => {
         const out = [];
         if (expect === 'restore') {
           if (seen.draft !== prompt) out.push(seen.draft === '' ? 'box empty' : visible(seen.draft) === visible(prompt) ? 'box text differs in spacing' : `box holds ${JSON.stringify(seen.draft.slice(0, 40))}`);
@@ -72,13 +80,22 @@ export function interruptScenario({ startChat, poll, delay, nativeStatus }) {
           if (!visible(native) || !visible(prompt).includes(visible(native))) out.push(`Claude Code's box: ${JSON.stringify((native ?? '').slice(0, 40))}`);
         } else {
           if (seen.bubbles <= before) out.push('prompt gone from the chat');
-          else if (!seen.interrupted) out.push('no interrupted mark');
+          // Claude Code may take a queued prompt into the turn it stops (2.1.321 once, in CI): its own screen then shows that
+          // prompt above "Interrupted", and the mark belongs after it, as Lectern shows it.
+          else if (!seen.interrupted && !(seen.laterInterrupted && seen.between.length && interruptedAfter(screen, prompt, seen.between))) out.push('no interrupted mark');
           if (seen.draft !== draft) out.push(`box holds ${JSON.stringify((seen.draft ?? '').slice(0, 40))}`);
           if (seen.locked) out.push(`box locked: ${seen.placeholder}`);
         }
         if (seen.stop !== 'none') out.push(`stop button ${seen.stop}`);
         if (seen.rewind) out.push('rewind menu open');
         return out;
+      };
+      /** Whether Claude Code's screen shows `prompts` (squashed) after the stopped `prompt` and above its "Interrupted" row. */
+      const interruptedAfter = (screen, prompt, prompts) => {
+        const rows = screen.split('\n').map(row => row.replace(/\s+/gu, ''));
+        const start = rows.findLastIndex(row => row.includes(visible(prompt).replace(/\s+/gu, '').slice(0, 30)));
+        const stop = rows.findIndex((row, i) => i > start && /^⎿Interrupted/u.test(row));
+        return start >= 0 && stop > start && prompts.every(text => rows.slice(start + 1, stop).some(row => row.replace(/^❯/u, '').length > 0 && text.includes(row.replace(/^❯/u, '').slice(0, 20))));
       };
       /** Empty both boxes and wait for an idle chat. */
       const reset = async () => {
@@ -135,7 +152,7 @@ export function interruptScenario({ startChat, poll, delay, nativeStatus }) {
         await stop();
         await delay(settle);
         const seen = await observe(prompt), native = await nativeBox(), timeline = await recorded();
-        const found = problems(expect, seen, before, prompt, native, draft);
+        const found = problems(expect, seen, before, prompt, native, draft, await ui.screen().catch(() => ''));
         // As quick as Claude Code's own Esc: the chat shows the outcome at once, not after the next read.
         const settledMs = settledAt(timeline, expect);
         if (!found.length && quick && (settledMs === undefined || settledMs > quick)) found.push(`shown after ${settledMs ?? '?'} ms`);

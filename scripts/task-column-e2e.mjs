@@ -82,6 +82,11 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await resizeWindow(app, page, 1480, 940);
   await page.locator('.message-assistant').first().waitFor();
+  // The layout checks below were set for the conversation without the tab strip above it (its height follows the font
+  // size): the window grows by it, so the space above the terminal is what they expect.
+  const strip = await page.locator('.chat-tabs').first().evaluate(node => Math.round(node.getBoundingClientRect().height));
+  const windowHeight = 940 + strip;
+  await resizeWindow(app, page, 1480, windowHeight);
   await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-session-live') === 'true');
   const sid = await page.locator('.session-row.active').getAttribute('data-session-id');
   const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());
@@ -141,7 +146,7 @@ try {
     return { width, room: area.getBoundingClientRect().right - parseFloat(style.right) - column.right, columnRight: column.right, card: shown?.toJSON() };
   });
   const windowWidth = async width => {
-    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setContentSize(width, 940), width);
+    await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0]?.setContentSize(width, height), [width, windowHeight]);
     await page.waitForFunction(width => innerWidth === width, width);
   };
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
@@ -193,9 +198,13 @@ try {
     await activityButton.and(page.locator(`[aria-expanded="${open}"]${open ? '.selected' : ':not(.selected)'}`)).waitFor();
     assert.equal(await (open ? pill : card).count(), 0);
   };
-  const activityLayout = () => card.evaluate(node => new Promise(resolve => {
+  // Fails at once when the card goes (it folded) or keeps moving, instead of waiting for frames that never settle.
+  const activityLayout = () => card.evaluate(node => new Promise((resolve, reject) => {
     let previous;
+    const until = performance.now() + 5000;
     const measure = () => {
+      if (!node.isConnected) { reject(new Error('the activity card closed')); return; }
+      if (performance.now() > until) { reject(new Error(`the activity card never settled: ${JSON.stringify(previous)}`)); return; }
       const bounds = selector => node.querySelector(selector).getBoundingClientRect();
       const current = { available: node.parentElement.clientHeight, viewport: node.clientHeight, content: node.scrollHeight,
         headerBottom: bounds('header').bottom, metaBottom: bounds('.activity-float-meta').bottom,

@@ -69,6 +69,9 @@ try {
       banners: [...document.querySelectorAll('.error-banner, .resume-bar, .notice-banner, [role="alert"]')].map(el => el.textContent?.slice(0, 160)),
       dialogs: [...document.querySelectorAll('dialog[open]')].map(el => el.textContent?.slice(0, 200)),
       terminal: document.querySelector('.terminal-panel')?.textContent?.slice(-400) })).catch(() => ({}))));
+    // What agy asked the model for last, and when: a turn that never came shows as a missing request.
+    console.error('GATEWAY', JSON.stringify(gateway.requests.slice(-8).map(({ at, plan, step, title, request }) =>
+      ({ at, plan: title ? 'title' : plan ?? 'echo', step, request: request.slice(-80) }))));
   };
   try {
     step('new chat and a first reply');

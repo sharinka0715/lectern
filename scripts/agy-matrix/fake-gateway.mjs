@@ -60,7 +60,7 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     const key = title ? undefined : Object.keys(plans).find(name => text.includes(name));
     const answer = title ? { text: 'Fake title' } : key ? plans[key][step] ?? { text: `[${key} done]` } : { text: `REPLY to: ${text.slice(0, 60)}` };
     // `thinking`: generationConfig.thinkingConfig, which carries the effort (thinkingLevel LOW/MEDIUM/HIGH).
-    requests.push({ url: req.url, title, request: text, step, plan: key, media, ...(json.generationConfig?.thinkingConfig && { thinking: json.generationConfig.thinkingConfig }) });
+    requests.push({ at: new Date().toISOString(), url: req.url, title, request: text, step, plan: key, media, ...(json.generationConfig?.thinkingConfig && { thinking: json.generationConfig.thinkingConfig }) });
     log(`gateway ${title ? 'title' : key ?? 'echo'} step ${step}`);
     if (answer.status) { res.writeHead(answer.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: answer.status, message: answer.message ?? 'fake failure', status: 'INTERNAL' } })); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
