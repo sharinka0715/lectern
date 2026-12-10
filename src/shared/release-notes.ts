@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7-antigravity.5',
+    features: [],
+    fixes: [
+      ['订阅登录的 Antigravity 处在自动模式时，权限模式不再误显示为手动。',
+        "On a signed-in account in auto mode, Antigravity's permission mode no longer shows as manual."],
+    ],
+  },
+  {
     version: '0.3.7-antigravity.4',
     features: [],
     changes: [
