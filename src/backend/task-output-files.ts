@@ -30,14 +30,25 @@ const int = (value: number | undefined) => value !== undefined && Number.isSafeI
 /** One read of a task's output file. `roots` replaces the temporary roots in tests (literal paths). */
 export function taskOutputScript(projectDirs: string[], sessionId: string, taskId: string, window: TaskOutputWindow, roots?: string[]): string {
   if (!SESSION_UUID.test(sessionId) || !activityTaskId(taskId)) throw new Error('Invalid task output');
-  const limit = Math.max(1, Math.min(8 * 1024 * 1024, Math.floor(window.limit)));
   const slugs = [...new Set(projectDirs.map(dir => dir.slice(dir.lastIndexOf('/') + 1)))].filter(slug => slug && slug !== '.' && slug !== '..');
   const bases = roots ? roots.map(root => q(root)) : DEFAULT_ROOTS;
+  return taskFileScript(taskId + '.output', window, `for lectern_root in ${bases.join(' ')}; do
+  for lectern_slug in ${slugs.length ? slugs.map(slug => q(slug)).join(' ') : "''"}; do
+    [ -n "$lectern_slug" ] || continue
+    lectern_task_read "$lectern_root/$lectern_slug/"${q(sessionId + '/tasks')} && exit 0
+  done
+done`);
+}
+
+/** Reads `file` in the first folder `candidates` (shell lines calling `lectern_task_read <folder> && exit 0`) names
+ * where it is: a regular file, no link in the last three parts of the folder. Antigravity CLI's task logs too (agy/tasks.ts). */
+export function taskFileScript(file: string, window: TaskOutputWindow, candidates: string): string {
+  const limit = Math.max(1, Math.min(8 * 1024 * 1024, Math.floor(window.limit)));
   const known = /^\d+:\d+:\d+$/.test(window.known ?? '') ? window.known! : '';
   // Read whole: sysread may return less than asked.
   const perl = 'sysopen(my $f,$ARGV[0],O_RDONLY|O_NOFOLLOW|O_NONBLOCK) or exit; -f $f or exit; binmode $f; sysseek($f,$ARGV[1],0); my $left=$ARGV[2]; while ($left > 0) { my $n=sysread($f,my $b,$left > 65536 ? 65536 : $left); last unless $n; print $b; $left-=$n }';
   return `lectern_uid=$(id -u)
-lectern_file=${q(taskId + '.output')}
+lectern_file=${q(file)}
 lectern_task_read() (
   lectern_dir=$1
   [ -d "$lectern_dir" ] || exit 1
@@ -74,12 +85,7 @@ lectern_task_read() (
   fi
   exit 0
 )
-for lectern_root in ${bases.join(' ')}; do
-  for lectern_slug in ${slugs.length ? slugs.map(slug => q(slug)).join(' ') : "''"}; do
-    [ -n "$lectern_slug" ] || continue
-    lectern_task_read "$lectern_root/$lectern_slug/"${q(sessionId + '/tasks')} && exit 0
-  done
-done
+${candidates}
 exit 0`;
 }
 

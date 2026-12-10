@@ -1,0 +1,40 @@
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> many please
+
+  One.
+
+● Running (for i in $(seq 1 30); do echo t1 $i; sleep 1; done) (ctrl+o to expand)
+
+  Two.
+
+● Running (for i in $(seq 1 30); do echo t2 $i; sleep 1; done) (ctrl+o to expand)
+
+  Three.
+
+● Running (for i in $(seq 1 3); do echo t3 $i; sleep 1; done; exit 2) (ctrl+o to expand)
+
+  Four.
+
+● Running (for i in $(seq 1 30); do echo t4 $i; sleep 1; done) (ctrl+o to expand)
+
+  Five.
+
+● Running (for i in $(seq 1 30); do echo t5 $i; sleep 1; done) (ctrl+o to expand)
+
+  Started five.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [18:18:33] for i in $(seq 1 30); do echo t5 $i; sleep 1; done running
+  ● [18:18:32] for i in $(seq 1 30); do echo t4 $i; sleep 1; done running
+  ● [18:18:32] for i in $(seq 1 3); do echo t3 $i; sleep 1; done; exit 2 running
+  ● [18:18:31] for i in $(seq 1 30); do echo t2 $i; sleep 1; done running
+  ↓ 1 more
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                          Fake Model · 5 task(s) · /tasks
+

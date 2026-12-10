@@ -112,7 +112,8 @@ try {
   assert.equal(await language.inputValue(), 'system', 'LECTERN_LOCALE does not change the saved choice');
   for (const tab of ['Appearance', 'Chat layout', 'File preview', 'Chat history', 'Session', 'Project folders', 'SSH connections', 'Trash']) {
     await settings.locator('nav').getByRole('button', { name: tab, exact: true }).click();
-    await settings.getByRole('heading', { name: tab === 'Project folders' ? 'Project folders' : tab, exact: true }).first().waitFor();
+    // Folder and SSH pages name the sidebar tab's CLI after the title ("Project folders · Claude Code").
+    await settings.getByRole('heading', { name: new RegExp(`^${tab}(?: · .+)?$`) }).first().waitFor();
     await noChinese(settings, `Settings › ${tab}`);
     if (tab === 'Appearance') await page.screenshot({ path: path.join(shots, 'en-settings.png') });
     if (tab === 'Session') await page.screenshot({ path: path.join(shots, 'en-settings-session.png') });

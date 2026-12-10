@@ -16,6 +16,8 @@ export interface Workspace {
   /** false: saved conversations are not scanned until the user asks (new folders start this way).
    * Running Lectern panes in the folder are still listed. Absent means scanning is on. */
   historyScan?: false;
+  /** 'agy': this folder's conversations run in Antigravity CLI (src/agy) instead of Claude Code. */
+  agent?: 'agy';
 }
 export type WorkspaceEndpoint = Pick<Workspace, 'kind' | 'host' | 'port'>;
 /** An SSH machine to log in to; the alias or user@host as typed in the connection. */
@@ -24,7 +26,8 @@ export type SshLoginPromptKind = 'secret' | 'text' | 'hostkey' | 'confirm' | 'in
 /** One OpenSSH prompt during an in-app login (password, one-time code, new host key…). */
 export interface SshLoginPrompt { loginId: string; promptId: string; kind: SshLoginPromptKind; text: string; context?: string }
 export interface WorkspaceDirectoryPage { path: string; directories: string[]; nextOffset?: number }
-export type HistoryTarget = WorkspaceEndpoint;
+/** A machine to discover conversations on; `agent: 'agy'`: Antigravity CLI's, else Claude Code's. */
+export type HistoryTarget = WorkspaceEndpoint & { agent?: 'agy' };
 export interface HistoryProject {
   cwd: string;
   sessionCount: number;
@@ -112,6 +115,8 @@ export interface SessionInfo {
 export interface ResumeOptions {
   /** Start Claude Code with --dangerously-skip-permissions ("full access"). */
   bypass?: boolean;
+  /** Main process only (never from the renderer): an Antigravity CLI gateway conversation's model and effort. */
+  agyChoices?: import('./model-catalog').LaunchChoices;
 }
 /** A resumed conversation, and what its start said beyond that: with full access asked for, Claude Code
  * started in another mode (the mode turned off by settings: `notice`, Claude Code's own words). */
@@ -146,6 +151,11 @@ export interface QuestionAnswer {
   header?: string;
   answer?: string;
   notes?: string;
+  /** Antigravity CLI: the part of `answer` the user typed in ("Write-in…"), and the options picked with it. */
+  written?: string;
+  choices?: string[];
+  /** Antigravity CLI: the user skipped this question (Esc), no answer. */
+  skipped?: boolean;
 }
 /** One changed file of a git working tree (paths relative to its root). */
 export interface GitChange {
@@ -304,10 +314,16 @@ export interface SubscriptionWindow {
   /** Unix epoch seconds, never a relative duration. */
   resetsAt?: number;
 }
+/** Antigravity CLI's quota groups: Google's models ("gemini", Orchestrator included) and the others ("3p": Claude, GPT). */
+export type AgyQuotaGroup = 'gemini' | '3p';
 export interface NativeStatusLineObservation {
   promptCache?: { ttl?: '5m' | '1h'; expiresAt?: number; warm?: boolean; cachingObserved?: boolean };
+  /** The current model's windows (Antigravity CLI: its group's). */
   fiveHour?: SubscriptionWindow;
   sevenDay?: SubscriptionWindow;
+  /** Antigravity CLI signed in with a Google account: every group's windows, each group counted on its own, and the
+   * current model's group (the one `fiveHour` and `sevenDay` are of). */
+  agyQuota?: { current: AgyQuotaGroup; groups: Partial<Record<AgyQuotaGroup, { fiveHour?: SubscriptionWindow; sevenDay?: SubscriptionWindow }>> };
   /** Unix epoch seconds: the 5h and 7d figures are at least this recent (main/quota-as-of.ts). Absent: not known. */
   quotaAsOf?: number;
   /** Native gateway spend_limit or custom route observed in the live callback environment. */
@@ -315,7 +331,13 @@ export interface NativeStatusLineObservation {
   sessionId: string;
   modelId: string;
   modelName?: string;
+  /** Antigravity CLI: the model without its effort suffix ("Gemini 4 Neon" for "Gemini 4 Neon (High)"), or
+   * "Orchestrator" for one of its variants ("Orchestrator (Neon)"), as Lectern's model menu lists it. */
+  modelFamily?: string;
   effort?: string;
+  /** Antigravity CLI through an enterprise model gateway, which reports no effort and can't change it mid-conversation:
+   * the model and effort Lectern started this process with (the menus work out the level from them). */
+  agyGateway?: { model?: string; effort?: import('./model-catalog').EffortLevel };
   contextWindowSize?: number;
   usedPercentage?: number;
   /** Current request's input, including cache reads and writes, when supplied. */
@@ -590,6 +612,8 @@ export interface SessionSettingsState {
   ultracode?: boolean;
   /** The Claude Code version that reported the machine's model list. */
   cliVersion?: string;
+  /** Antigravity CLI running its Orchestrator: the Planner and Executor the machine's model list read as saved. */
+  orchestrator?: import('./model-catalog').AgyOrchestrator;
 }
 export interface SessionSettingOption { id: string; label: string; description?: string; current: boolean; disabled?: boolean }
 export type SettingSwitchMode = 'inline' | 'menu';
@@ -612,6 +636,9 @@ export interface SessionSettingSnapshot {
   detail?: string;
   /** Exact override or cap acknowledgement for this native effort selection. */
   nativeFeedback?: string;
+  /** Antigravity CLI through an enterprise model gateway: choosing an effort restarts the conversation with it
+   * (agy can't change it mid-conversation; agy/backend.ts relaunch). */
+  relaunch?: boolean;
 }
 export interface AppInfo { platform: string; version: string; demo: boolean }
 /** The app language: what is shown, what the user picked and what the OS asks for. */

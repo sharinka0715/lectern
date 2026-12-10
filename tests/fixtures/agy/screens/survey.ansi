@@ -1,0 +1,40 @@
+[31m●[39m [1m[33mRan[0m[39m[49m [37m(false)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  I could not do it.
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> ERRPLAN read the missing file 4[0m[39m[49m
+
+[31m●[39m [1m[33mExplored[0m[39m[49m 3 files [37m(missing-1.txt, missing-2.txt, missing-3.txt)[39m
+[31m●[39m [1m[33mRan[0m[39m[49m [37m(false)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  I could not do it.
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> ERRPLAN read the missing file 6[0m[39m[49m
+
+[31m●[39m [1m[33mExplored[0m[39m[49m 3 files [37m(missing-1.txt, missing-2.txt, missing-3.txt)[39m
+[31m●[39m [1m[33mRan[0m[39m[49m [37m(false)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  I could not do it.
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> ERRPLAN read the missing file 8[0m[39m[49m
+
+[31m●[39m [1m[33mExplored[0m[39m[49m 3 files [37m(missing-1.txt, missing-2.txt, missing-3.txt)[39m
+[31m●[39m [1m[33mRan[0m[39m[49m [37m(false)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  I could not do it.
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> ERRPLAN read the missing file 10[0m[39m[49m
+
+[31m●[39m [1m[33mExplored[0m[39m[49m 3 files [37m(missing-1.txt, missing-2.txt, missing-3.txt)[39m
+[31m●[39m [1m[33mRan[0m[39m[49m [37m(false)[39m [37mfailed[39m [37m(ctrl+o to expand)[39m
+
+  I could not do it.
+
+ [1mHow's the CLI experience so far? Help us improve:[0m[39m[49m
+ [94m[1] Good  [2] Fine  [3] Bad  [0] Skip[39m
+
+[90m? for shortcuts[39m                                                                                               [2mFake Model

@@ -1,0 +1,1152 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
+import type { JsonRecord } from '../core/jsonl';
+import type { Transport } from '../backend/transport';
+import { quoteShell as q } from '../backend/transport';
+import type { ReadResult, SubagentRead } from '../backend';
+import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
+import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
+import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
+import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, SubagentFile, SubagentListing, TerminalFrame, TurnScan, Workspace, WorkspaceDiscovery, PaneInfo, ResumedSession } from '../shared/types';
+import { agentWords, t } from '../shared/i18n';
+import type { HostTool } from '../shared/host-tools';
+import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
+import { agyModelCatalog, agyModelFamily, agyModelName, agyOrchestratorSettings, parseAgyModelList } from './models';
+import { agySkillItems } from '../shared/agy-commands';
+import { agyImageMentions, agyPastedPath } from './attachments';
+import { diagnostic } from '../diagnostics';
+import { normalizeSessionTitle } from '../shared/session-title';
+import type { SettingsFileValidation } from '../shared/conversation-settings';
+import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrides, settingsPathExpression, writePrivateSettings, type PrivateSettingsFile } from '../backend/conversation-settings';
+import { renameReceipts, renameSavedConversation } from './rename';
+import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
+import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
+import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
+import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
+import { tmuxLiteral } from '../backend/typed-input';
+import type { ActivityReadTarget } from '../core/session-activity';
+import { decodeActivityFiles } from '../backend/activity-files';
+import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
+import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
+import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
+import { stepEnd, stepEndsScript, type StepTime } from './step-times';
+import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
+import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
+import { AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
+  agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
+
+interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
+/** agy's own settings (what a conversation's settings file adds to or replaces). */
+const AGY_SETTINGS = '~/.gemini/antigravity-cli/settings.json';
+/** How much of a settings file the model list reads for the Orchestrator's roles. */
+const SAVED_LIMIT = 256 * 1024;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Text compared with what agy shows: no whitespace (the box wraps and indents rows). */
+const squash = (text: string) => text.replace(/\s+/gu, '');
+const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
+
+// eslint-disable-next-line no-control-regex
+const SGR = /\x1b\[[0-9;:]*m/g;
+/** The terminal view: the pane's visible rows, with colours, as the poll captured them. */
+function frame(pane: AgyPane, capture: string): TerminalFrame {
+  const rows = capture.replace(/\n$/, '').split('\n');
+  return { paneId: pane.id, ansi: rows.slice(-pane.height).join('\n'), cols: pane.width, rows: pane.height, cursorX: pane.cursorX, cursorY: pane.cursorY, cursorVisible: pane.cursorVisible };
+}
+/** `display`: the pane's visible rows as plain text, for the read-only terminal view only (the Claude Code
+ * screen readers get empty screens for agy sessions). */
+export interface AgyRead { screen: AgyScreen; lastTurn?: AgyTurnOnScreen; status?: AgyStatus; conversationId?: string; display?: string;
+  /** How Lectern started the running agy (pane options): model, effort, full access, enterprise model gateway. */
+  launch?: AgyLaunch }
+
+/** A subagent as the subagent panel lists it (core/subagent-status.ts): idle or killed has finished; a killed one was stopped. */
+export function subagentFile(row: AgySubagent): SubagentFile {
+  return { agentId: row.id, ...(row.agentName && { agentType: row.agentName }), finished: row.killed || row.status === 'CASCADE_RUN_STATUS_IDLE', isBuiltIn: false,
+    ...(row.killed && { stoppedByUser: true }), ...(row.updatedAt && { modifiedAt: row.updatedAt, metaModifiedAt: row.updatedAt }) };
+}
+
+/** A turn's end record read before its step's end was in agy's database (AgyBackend.settleEnds), since when (ms). */
+interface Unended { record: JsonRecord; step: Pick<AgyStep, 'step_index' | 'created_at'>; since: number }
+const UNENDED_MAX = 16, UNENDED_MS = 60_000;
+/** agy's feedback survey (screen.ts readSurvey): 0 pressed at most this often for one showing of it, this far apart. */
+const SURVEY_TRIES = 2, SURVEY_RETRY_MS = 5_000;
+
+/** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
+export class AgyBackend {
+  private readonly locations = new Map<string, AgyLocation>();
+  /** A new chat's own id (the pane's) → the conversation agy named once the first message went out. */
+  private readonly aliases = new Map<string, string>();
+  /** Panes Lectern is rewinding (until when): a new conversation id there is the rewind's, not a /clear. */
+  private readonly rewinding = new Map<string, number>();
+  /** Ids of new chats this app started (they name no conversation by themselves). */
+  private readonly provisional = new Set<string>();
+  /** Model ids → the names agy reports them by (its model lists as read): what a `/model <id>` switch is confirmed by. */
+  private readonly modelNames = new Map<string, string>();
+  /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
+  /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
+  private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string>;
+    unended?: Unended[] }>();
+  /** When reply steps ended, as agy's database said in reads so far (step-times.ts), by conversation and step index: a
+   * finished step's time does not change, and a later read whose query fails still has it. */
+  private readonly stepTimes = new Map<string, Map<number, StepTime>>();
+  /** Each conversation's reply progress as last read, with the index time it was read at (replyProgress). */
+  private readonly progress = new Map<string, { updatedAt?: string; value: AgyReplyProgress }>();
+  /** Subagents each session's transcript says it launched (their ids, from invoke_subagent's result): readable before
+   * agy's index lists them, which it does a moment later. */
+  private readonly launched = new Map<string, Set<string>>();
+  /** Each session's last subagent listing: its revision changes with the rows; `ids` may be read (readSubagent). */
+  private readonly subagentLists = new Map<string, { fingerprint: string; revision: number; ids: Set<string> }>();
+  /** Each pane's feedback survey while it shows: when 0 last went to it and how often (dismissSurvey). */
+  private readonly surveys = new Map<string, { at: number; tries: number }>();
+  private readonly surveyKeys = new Map<string, Promise<boolean>>();
+  constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
+    private readonly socket?: string, private readonly command = 'agy',
+    /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
+    private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {}) {}
+
+  private key(workspace: Workspace, sessionId: string) { return `${workspace.id}:${sessionId}`; }
+
+  private async locate(workspace: Workspace): Promise<AgyLocation> {
+    const signature = `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}|${workspace.cwd}`;
+    const cached = this.locations.get(signature);
+    if (cached) return cached;
+    const script = `cd ${expandPath(workspace.cwd)} || exit 1\nprintf '%s\\0%s\\0%s\\0%s\\0' "$(pwd -P)" "$PWD" "$(tmux -V 2>/dev/null)" "$(uname -s)"`;
+    const { stdout } = await this.transport.run(workspace, script, { tag: 'agy.locate' });
+    const [cwd, logical, tmuxVersion, os] = stdout.toString('utf8').split('\0');
+    if (!cwd?.startsWith('/')) throw new Error('Could not resolve the folder on the target');
+    const location = { cwd, aliases: [...new Set([cwd, logical].filter(Boolean))], tmuxVersion: tmuxVersion ?? '', os: os ?? '' };
+    this.locations.set(signature, location);
+    return location;
+  }
+  invalidateWorkspace(workspaceId: string) {
+    for (const key of [...this.reads.keys()]) if (key.startsWith(`${workspaceId}:`)) this.reads.delete(key);
+    this.locations.clear();
+  }
+  resetRead(workspaceId: string, sessionId: string) { this.reads.delete(`${workspaceId}:${sessionId}`); }
+
+  /** The conversation a session id names: itself, or the one a new chat became. */
+  conversationOf(sessionId: string, pane?: AgyPane): string | undefined {
+    return pane?.conversationId ?? this.aliases.get(sessionId) ?? (this.provisional.has(sessionId) ? undefined : sessionId);
+  }
+  private async panes(workspace: Workspace): Promise<AgyPane[]> {
+    const { stdout } = await this.transport.run(workspace, agyPaneProbe(this.tmux), { tag: 'agy.panes' });
+    return parseAgyPanes(stdout.toString('utf8'));
+  }
+  private belongs(pane: AgyPane, location: AgyLocation) { return location.aliases.includes(pane.boundCwd ?? pane.cwd); }
+  /** `baselines`: where the sidebar last saw each conversation (sidebar-receipts.ts), for its unread markers. */
+  async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
+    const location = await this.locate(workspace);
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${agyConversationsScript()}`,
+      { tag: 'agy.discover', maxBytes: 16 * 1024 * 1024 });
+    const text = stdout.toString('utf8'), at = text.indexOf(separator);
+    if (at < 0) throw new Error('Incomplete agy discovery');
+    const panes = parseAgyPanes(text.slice(0, at)).filter(pane => this.belongs(pane, location));
+    const index = parseAgyConversations(text.slice(at + separator.length));
+    const rows = new Map((index ?? []).map(row => [row.id, row]));
+    const states = await this.paneStates(workspace, panes.filter(agyAlive));
+    const sessions: SessionInfo[] = [], listed = new Set<string>();
+    for (const pane of panes) {
+      const sessionId = pane.sessionId ?? pane.conversationId;
+      if (!sessionId || listed.has(sessionId)) continue;
+      const conversation = this.conversationOf(sessionId, pane);
+      if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+      const row = conversation ? rows.get(conversation) : undefined;
+      listed.add(sessionId);
+      if (conversation) listed.add(conversation);
+      sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), titleSource: row?.title ? 'ai' : undefined,
+        ...(conversation && { path: `agy:${conversation}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
+        paneId: pane.id, mapping: 'exact', status: agyAlive(pane) ? states.get(pane.id) ?? 'unknown' : 'history' });
+    }
+    // Saved conversations of this folder; one a new chat became stays under the chat's id.
+    const owner = new Map([...this.aliases].map(([session, conversation]) => [conversation, session]));
+    // A folder whose saved conversations are not scanned (historyScan: false) lists only what runs or Lectern
+    // started this run; their titles still come from the index.
+    for (const row of index ?? []) {
+      if (!row.folders.some(folder => location.aliases.includes(folder))) continue;
+      if (workspace.historyScan === false && !owner.has(row.id)) continue;
+      const id = owner.get(row.id) ?? row.id;
+      if (listed.has(id) || listed.has(row.id)) continue;
+      listed.add(id);
+      sessions.push({ id, title: row.title || row.preview || t('backend.newConversation'), titleSource: row.title ? 'ai' : 'prompt',
+        path: `agy:${row.id}`, ...(row.updatedAt && { updatedAt: row.updatedAt }), mapping: 'unbound', status: 'history' });
+    }
+    await this.replyProgress(workspace, sessions, rows, baselines);
+    const paneInfos: PaneInfo[] = panes.map(pane => ({ id: pane.id, sessionName: pane.sessionName, cwd: pane.cwd, command: pane.command,
+      title: '', ...(pane.sessionId && { sessionId: pane.sessionId }), managed: true, active: agyAlive(pane) }));
+    diagnostic.event('agy.discovered', { workspaceId: workspace.id, panes: panes.length, sessions: sessions.length, indexed: index ? index.length : 'unavailable' });
+    return { workspace, sessions, panes: paneInfos, ...(!index && { diagnostic: t('agy.indexUnavailable') }) };
+  }
+  /**
+   * Each listed conversation's `replyProgress`, as Claude Code's discovery gives it: the transcript's inode and size
+   * and, past the position the sidebar last saw, the end of the newest finished reply. Read again only for a
+   * conversation agy's index says changed (or one it does not list yet), at most 64 a time.
+   */
+  private async replyProgress(workspace: Workspace, sessions: SessionInfo[], rows: Map<string, AgyConversation>, baselines?: ReplyBaselines) {
+    const entries = sessions.flatMap(session => session.path?.startsWith('agy:') ? [{ session, conversation: session.path.slice(4) }] : []);
+    const cacheKey = (conversation: string) => `${workspace.id}:${conversation}`;
+    const stale = entries.filter(({ conversation }) => {
+      const cached = this.progress.get(cacheKey(conversation)), updatedAt = rows.get(conversation)?.updatedAt;
+      return !cached || !updatedAt || cached.updatedAt !== updatedAt;
+    }).slice(0, 64);
+    if (stale.length) {
+      try {
+        const { stdout } = await this.transport.run(workspace, agyReplyProgressScript(stale.map(({ session, conversation }) =>
+          ({ conversation, after: baselines?.[session.id]?.offset }))), { tag: 'agy.reply_progress', maxBytes: 1024 * 1024 });
+        const read = parseAgyReplyProgress(stdout.toString('utf8'));
+        for (const { session, conversation } of stale) {
+          const value = read.get(conversation);
+          const baseline = baselines?.[session.id];
+          // A reply found past a position in another file (replaced since) says nothing about this one.
+          if (value && baseline && baseline.inode !== value.inode) delete value.completedThrough;
+          if (value) this.progress.set(cacheKey(conversation), { updatedAt: rows.get(conversation)?.updatedAt, value });
+        }
+        while (this.progress.size > 4096) this.progress.delete(this.progress.keys().next().value!);
+      } catch (error) { diagnostic.event('agy.reply_progress.failed', { workspaceId: workspace.id, error: String(error) }, 'warn'); }
+    }
+    for (const { session, conversation } of entries) {
+      const value = this.progress.get(cacheKey(conversation))?.value, baseline = baselines?.[session.id];
+      if (!value) continue;
+      session.replyProgress = { inode: value.inode, offset: value.size, ...(baseline?.inode === value.inode && baseline.offset > value.size && { reset: true }),
+        ...(baseline?.inode === value.inode && value.completedThrough !== undefined && { completedThrough: value.completedThrough }) };
+    }
+  }
+  /** The sidebar state of running panes: their screens (a dialog waits, the spinner row works), as in the chat. */
+  private async paneStates(workspace: Workspace, panes: AgyPane[]): Promise<Map<string, SessionInfo['status']>> {
+    const states = new Map<string, SessionInfo['status']>();
+    if (!panes.length) return states;
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const script = panes.map(pane => `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null; printf '%s' ${q(separator)}`).join('\n');
+    const { stdout } = await this.transport.run(workspace, script, { tag: 'agy.states' }).catch(() => ({ stdout: Buffer.alloc(0) }));
+    stdout.toString('utf8').split(separator).forEach((screen, index) => {
+      if (!panes[index] || !screen.trim()) return;
+      const parsed = parseAgyScreen(screen);
+      states.set(panes[index].id, agyScreenStatus(parsed));
+    });
+    return states;
+  }
+  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null): Promise<SessionInfo> {
+    const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
+    this.provisional.add(id);
+    return this.launch(workspace, id, undefined, undefined, choices, false, file);
+  }
+  /** `bypass`: agy's --dangerously-skip-permissions (no consent dialog; tools then run without asking). `choices`: the
+   * model and effort (through an enterprise model gateway, what the conversation ran with). */
+  async resumeSession(workspace: Workspace, sessionId: string, bypass = false, file: string | null = null, choices: LaunchChoices = {}): Promise<ResumedSession> {
+    const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
+    if (existing?.paneId && existing.status !== 'history') return existing;
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) throw new Error('Cannot resume a missing transcript');
+    return this.launch(workspace, sessionId, conversation, existing?.title, choices, bypass, file);
+  }
+  /**
+   * Through an enterprise model gateway agy can't change the effort mid-conversation: quit agy in its pane and resume
+   * the same conversation with the new `--effort` (and the model, full access and settings file it ran with). Only
+   * while it is idle: no reply, nothing queued, the box empty, no dialog and no subagent at work.
+   */
+  async relaunch(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }, choices: LaunchChoices, bypass: boolean, file: string | null): Promise<SessionInfo> {
+    return diagnostic.operation('agy.relaunch', { workspaceId: workspace.id, sessionId, effort: choices.effort }, async () => {
+      const pane = await this.livePane(workspace, sessionId, expected);
+      const conversation = this.conversationOf(sessionId, pane);
+      if (!conversation) throw new Error(t('agy.relaunchFirstMessage'));
+      const screen = await this.boxScreen(workspace, sessionId, pane);
+      if (!screen.composer?.empty || screen.busy || screen.dialog || screen.queued.length) throw new Error(t('agy.relaunchBusy'));
+      const { stdout } = await this.transport.run(workspace, agySubagentsScript(conversation), { tag: 'agy.relaunch.subagents', maxBytes: 4 * 1024 * 1024 });
+      if (parseAgySubagents(stdout.toString('utf8'))?.some(row => !subagentFile(row).finished)) throw new Error(t('agy.relaunchBusy'));
+      await this.livePane(workspace, sessionId, expected);
+      await this.transport.run(workspace, this.tmux('kill-pane', '-t', pane.id), { tag: 'agy.relaunch.close' });
+      // The old process lets go of the conversation before the new one opens it.
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const { stdout: alive } = await this.transport.run(workspace, `kill -0 ${pane.pid} 2>/dev/null && printf 1 || printf 0`, { tag: 'agy.relaunch.exit' });
+        if (alive.toString('ascii').trim() !== '1') break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      // The transcript read goes on where it was: the same conversation's file.
+      return this.launch(workspace, sessionId, conversation, undefined, choices, bypass, file);
+    });
+  }
+  /** `file`: the conversation's own settings file (conversation settings), merged with Lectern's status line into a
+   * private file for this launch only; agy has read it once its box shows. */
+  private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string, choices: LaunchChoices = {}, bypass = false,
+    file: string | null = null): Promise<SessionInfo> {
+    return diagnostic.operation('agy.launch', { workspaceId: workspace.id, sessionId, action: conversation ? 'resume' : 'create' }, async () => {
+      await this.requireTools(workspace, ['tmux', 'agy']);
+      const location = await this.locate(workspace);
+      const nonce = randomUUID().replace(/-/g, '');
+      const { register, settings } = agyStatusLineLaunch(nonce, location.tmuxVersion);
+      const custom = normalizeSettingsPath(file);
+      let staged: PrivateSettingsFile | undefined;
+      if (custom) {
+        try { staged = await writePrivateSettings(this.transport, workspace, mergeSettings(await readSettingsFile(this.transport, workspace, custom), JSON.parse(settings))); }
+        catch (error) { throw new Error(t('conversationSettings.launchFile', { file: custom, reason: error instanceof Error ? error.message : t('conversationSettings.unreadable') })); }
+      }
+      try {
+        const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
+        const argv = [this.command, '--settings', staged?.path ?? settings, ...(conversation ? [`--conversation=${conversation}`] : []),
+          ...(model ? ['--model', model] : []), ...(choices.effort ? ['--effort', choices.effort] : []),
+          ...(bypass ? ['--dangerously-skip-permissions'] : [])];
+        // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
+        // whether its environment, which agy gets, names an enterprise model gateway.
+        const gateway = `case "\${AGY_LLM_GATEWAY_URL:-}" in ('') ;; (*) tmux set-option -p -t "$TMUX_PANE" ${PANE_GATEWAY} 1 ;; esac`;
+        const shell = `${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
+        const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
+        const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(conversation ? [[PANE_CONVERSATION, conversation]] : []),
+          ...(model ? [[PANE_MODEL, model]] : []), ...(choices.effort ? [[PANE_EFFORT, choices.effort]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
+          .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);
+        const { stdout } = await this.transport.run(workspace, this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', name,
+          '-c', location.cwd, `sh -c ${q(shell)}`, ...options), { tag: 'agy.launch' });
+        const paneId = stdout.toString('utf8').trim().split('\n')[0];
+        if (!/^%\d+$/.test(paneId)) throw new Error(t('agy.startFailed', { reason: 'tmux' }));
+        if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+        await this.waitForStartup(workspace, paneId);
+        diagnostic.event('agy.launch.bound', { workspaceId: workspace.id, sessionId, paneId, conversation, settingsFile: !!custom });
+        return { id: sessionId, title: title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }), paneId, mapping: 'exact', status: 'idle' };
+      } finally { await staged?.remove().catch(() => {}); }
+    });
+  }
+  /** The settings Lectern gives agy (its status line), as the conversation settings compare a file with. */
+  private lecternSettings(location: AgyLocation): Record<string, unknown> {
+    return JSON.parse(agyStatusLineLaunch('0'.repeat(32), location.tmuxVersion).settings) as Record<string, unknown>;
+  }
+  /** A conversation's settings file: readable JSON, and (`launch`) what Lectern's own settings replace in it or in
+   * agy's settings.json (the status line). */
+  async inspectSettings(workspace: Workspace, file: string | null, launch = false): Promise<SettingsFileValidation> {
+    try {
+      const settingsFile = normalizeSettingsPath(file);
+      if (!settingsFile && !launch) return { settingsFile: null, overrides: [] };
+      const location = await this.locate(workspace);
+      const custom = settingsFile ? await readSettingsFile(this.transport, workspace, settingsFile) : undefined;
+      const own = launch ? await readSettingsFile(this.transport, workspace, AGY_SETTINGS).then(settings => [{ file: AGY_SETTINGS, settings }], () => []) : [];
+      return { settingsFile, overrides: settingsOverrides([...own, ...(settingsFile && custom ? [{ file: settingsFile, settings: custom }] : [])], this.lecternSettings(location)) };
+    } catch (error) {
+      return { settingsFile: null, overrides: [], error: error instanceof Error ? error.message : t('conversationSettings.unreadable') };
+    }
+  }
+  /** As inspectSettings, then agy's own check: it refuses unknown keys and bad values before it does anything else. */
+  async validateSettings(workspace: Workspace, file: string | null): Promise<{ validation: SettingsFileValidation; catalog?: ModelCatalog }> {
+    const validation = await this.inspectSettings(workspace, file);
+    if (validation.error || !validation.settingsFile) return { validation, ...(!validation.error && { catalog: await this.modelCatalog(workspace) }) };
+    await this.requireTools(workspace, ['agy']);
+    const { stdout } = await this.transport.run(workspace, `${q(this.command)} --settings ${settingsPathExpression(validation.settingsFile)} changelog >/dev/null 2>"\${TMPDIR:-/tmp}/lectern-agy-check.$$" && printf ok || { head -c 2000 "\${TMPDIR:-/tmp}/lectern-agy-check.$$"; }
+rm -f "\${TMPDIR:-/tmp}/lectern-agy-check.$$"`, { tag: 'agy.settings.check', privateContent: true, timeoutMs: 30_000, maxBytes: 4096 });
+    const reply = stdout.toString('utf8').trim();
+    if (reply === 'ok') return { validation, catalog: await this.modelCatalog(workspace, validation.settingsFile) };
+    const message = reply.replace(/^Error:\s*/, '').split('\n')[0] || t('conversationSettings.cliFailed', agentWords('agy'));
+    return { validation: { ...validation, issues: [{ file: validation.settingsFile, path: '', message }] } };
+  }
+  /** Until agy shows its input box or a startup dialog (folder trust); the pane gone is a failed start. */
+  private async waitForStartup(workspace: Workspace, paneId: string) {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', paneId, '#{pane_dead}|#{pane_current_command}')} 2>/dev/null || echo gone
+printf '\\0'
+${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.startup' });
+      const [state, screen = ''] = stdout.toString('utf8').split('\0');
+      if (state.trim() === 'gone' || state.startsWith('1|')) throw new Error(t('agy.startFailed', { reason: screen.trim().split('\n').slice(-3).join(' ') || 'exited' }));
+      const parsed = parseAgyScreen(screen);
+      if (parsed.composer || parsed.dialog) return;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    throw new Error(t('agy.startFailed', { reason: 'timeout' }));
+  }
+  /** One target command: the panes, the session's status sample and screen, the tails of running background tasks'
+   * logs (`extra` before them), and the transcript from the cursor (with step times and, for `steps`, the foreground
+   * commands' output so far from agy's database). */
+  private pollScript(sessionId: string, conversation: string | undefined, cursor: AgyCursor | undefined, separator: string, subagents = false, partial = 0,
+    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = [], unended: number[] = []): string {
+    const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
+    const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
+    const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
+    return `lectern_panes=$(${agyPaneProbe(this.tmux)})
+printf '%s\\0' "$lectern_panes"
+p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId)} 'tolower($7) == s {print $1; exit}')
+if [ -n "$p" ]; then
+  marker=$(${show(agyLaunchMarker)} | head -c 128); nonce=\${marker%%,*}
+  case "$nonce" in (*[!0-9a-f]*|'') ;; (*) [ "\${#nonce}" -eq 32 ] && { printf '%s,' "$marker"; ${show('"@lectern_agy_status_$nonce"')} | head -c 40000; } ;; esac
+fi
+printf '\\0'
+if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-J', '-S', '-150', '-t')} "$p" 2>/dev/null; fi
+printf '\\0'
+${subagents && conversation ? agySubagentsScript(conversation) : ':'}
+${extra ? `printf '%s' ${q(extra)}
+${activity || ':'}
+printf '%s' ${q(extra)}
+if [ -n "$p" ]; then
+${outputs || ':'}
+fi` : ''}
+printf '%s' ${q(separator)}
+${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor, undefined, undefined, undefined,
+  { conversation, ...(cursor && { from: cursor.offset - partial }), steps: unended }) : "printf 'missing\\n'"}`;
+  }
+  /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index).
+   * `activityTargets`: background tasks whose logs to sample (SessionActivityStore.targets). */
+  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false, activityTargets: ActivityReadTarget[] = []): Promise<ReadResult> {
+    return diagnostic.operation('agy.read', { workspaceId: workspace.id, sessionId }, async () => {
+    const location = await this.locate(workspace);
+    const key = this.key(workspace, sessionId);
+    const conversation = this.conversationOf(sessionId);
+    let state = this.reads.get(key);
+    if (state && state.conversation !== conversation) state = undefined;
+    const separator = `__LECTERN_AGY_${randomUUID()}__`, extra = `__LECTERN_AGY_PART_${randomUUID()}__`;
+    // Commands the last read saw running in the foreground: their output so far, from agy's own database (tasks.ts).
+    const running = [...state?.commands ?? []].flatMap(([toolId, command]) => {
+      const step = state!.topology.stepOf(toolId);
+      return step === undefined ? [] : [{ toolId, step, command }];
+    });
+    const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state, separator, listSubagents, state?.pending.length,
+      extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
+    const at = stdout.indexOf(separator);
+    if (at < 0) throw new Error('Incomplete agy poll response');
+    const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
+    const [paneText = '', statusFrame = '', capture = '', subagentRows] = main.split('\0');
+    const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
+    const live = !!pane && agyAlive(pane);
+    const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
+    const reported = status && status.pid === pane!.pid ? status.conversationId : '';
+    const rewound = !!pane && (this.rewinding.get(pane.id) ?? 0) > Date.now();
+    if (pane && live && reported && pane.conversationId && reported !== pane.conversationId && rewound) {
+      // Rewinding to the first prompt starts a new conversation: the session follows it.
+      await this.rebind(workspace, pane.id, sessionId, reported);
+      this.aliases.set(sessionId, reported);
+      this.rewinding.delete(pane.id);
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
+    }
+    if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
+      // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history.
+      await this.rebind(workspace, pane.id, reported, reported);
+      this.aliases.delete(sessionId);
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
+    }
+    const named = pane?.conversationId ?? (reported || undefined);
+    if (pane && live && reported && !pane.conversationId) await this.rebind(workspace, pane.id, sessionId, reported);
+    if (named && named !== sessionId) this.aliases.set(sessionId, named);
+    // A new chat named its conversation in this read: read its transcript right away.
+    if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents, activityTargets);
+    const window = decodeWindow(stdout.subarray(at + separator.length));
+    const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
+    const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
+    // Every line before this chunk places the lines in it (a rewind reuses step indices): the live state,
+    // or on a first read the index of the lines before the window.
+    let topology = reset ? undefined : state!.topology;
+    if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); }
+    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const lines = conversation ? await this.restoreTruncated(workspace, conversation, read) : read;
+    const endOf = this.endsOf(conversation ?? sessionId, window.times), fresh: Unended[] = [];
+    const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf,
+      unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology) : [];
+    const ends = this.settleEnds(endOf, reset ? [] : state!.unended, fresh);
+    this.noteLaunched(key, records);
+    const commands = foregroundCommands(reset ? new Map() : new Map(state!.commands), records);
+    const end = window.start + window.data.length;
+    if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology, commands, unended: ends.waiting });
+    const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')), ...foregroundSamples(parseStepPayloads(outputRows), running)];
+    const olderCursor: HistoryCursor | undefined = reset && !window.missing && window.start + skipped > 0 ? { before: window.start + skipped, inode: window.inode, size: window.size } : undefined;
+    const listed = conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
+    const subagents = listed && this.subagentListing(key, listed);
+    const screen = parseAgyScreen(capture.replace(SGR, ''));
+    // agy's feedback survey over the box goes at once (dismissSurvey); a later read shows the box.
+    if (live && screen.survey) await this.dismissSurvey(workspace, sessionId, { paneId: pane!.id, pid: pane!.pid })
+      .catch(error => diagnostic.event('agy.survey.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
+    else if (pane) this.surveys.delete(pane.id);
+    const lastTurn = live ? agyLastTurn(capture) : undefined;
+    const activity = agyNativeActivity(status);
+    // The screen decides: a dialog waits, the spinner row works. The status line can lag (agy runs the command
+    // now and then) and reports initializing or authenticating while the box already takes input.
+    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting' : 'idle';
+    const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
+    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
+    const launch = live ? pane!.launch : undefined;
+    const observation = line && launch?.gateway ? agyGatewayObservation(line, launch) : line;
+    return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
+        ...(pane && { paneId: pane.id }), mapping: pane ? 'exact' : 'unbound', status: live ? nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle' : 'history' },
+      screen: '', viewport: '', jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
+      hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
+      transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
+      ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
+      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
+        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
+    });
+  }
+  /** Turn end records read with no time (TranslateContext.unended) and those still waiting from earlier reads: the ones
+   * whose step's end this read brought, as revisions (the same record with its time, after this read's own records), and
+   * the rest, still asked for in the next reads (the newest UNENDED_MAX, for UNENDED_MS). A live read can see a reply's
+   * line before agy's database has the step's end; the turn is over either way, only its time waits. */
+  /** Lines with the long fields agy cut short in its transcript read back from its database (truncation.ts): one more
+   * command, only when the lines read have such cuts. What cannot come back says so in place of the marker. */
+  private async restoreTruncated(workspace: Workspace, conversation: string, lines: TranscriptLine[]): Promise<TranscriptLine[]> {
+    const found = findTruncations(lines);
+    if (!found.lines.length) return lines;
+    const cuts = restorable(found);
+    let rows: ReturnType<typeof parseRestoreRows>;
+    if (cuts.length) {
+      try {
+        const outputs: string[] = [];
+        for (const script of restoreScripts(conversation, cuts))
+          outputs.push((await this.transport.run(workspace, script, { tag: 'agy.restore', maxBytes: restoreOutputBytes(cuts) })).stdout.toString('utf8'));
+        rows = parseRestoreRows(outputs.join(''));
+      } catch (error) {
+        diagnostic.event('agy.restore.failed', { workspaceId: workspace.id, conversation, error: String(error) }, 'warn');
+      }
+    }
+    const result = applyRestores(lines, found, cuts, rows);
+    diagnostic.event('agy.restore', { workspaceId: workspace.id, conversation, lines: found.lines.length, cuts: found.cuts.length,
+      asked: cuts.length, restored: result.restored, left: result.left, database: rows !== undefined }, result.left ? 'info' : 'debug');
+    return result.lines;
+  }
+  private settleEnds(endOf: (step: AgyStep) => string | undefined, earlier: readonly Unended[] = [], fresh: readonly Unended[] = [], now = Date.now()) {
+    const revised: JsonRecord[] = [], waiting: Unended[] = [];
+    for (const item of earlier) {
+      const at = endOf(item.step as AgyStep);
+      if (at) revised.push(untimed(item.record, at));
+      else if (now - item.since < UNENDED_MS) waiting.push(item);
+    }
+    return { revised, waiting: [...waiting, ...fresh].slice(-UNENDED_MAX) };
+  }
+  /** The end of a reply step (TranslateContext.endOf), from the times read along with the lines and those read before. */
+  private endsOf(conversation: string, times: Map<number, StepTime> | undefined): (step: AgyStep) => string | undefined {
+    let known = this.stepTimes.get(conversation);
+    if (times?.size) {
+      if (!known) {
+        this.stepTimes.set(conversation, known = new Map());
+        if (this.stepTimes.size > 64) this.stepTimes.delete(this.stepTimes.keys().next().value!);
+      }
+      // A rewind's steps take the indices over: the newer time replaces the older (stepEnd checks the line's start).
+      for (const [index, time] of times) { known.delete(index); known.set(index, time); }
+      for (const index of known.keys()) { if (known.size <= 20_000) break; known.delete(index); }
+    }
+    return step => stepEnd(known, step);
+  }
+  private noteLaunched(key: string, records: JsonRecord[]) {
+    for (const record of records) {
+      const agent = (record.toolUseResult as { agentId?: unknown } | undefined)?.agentId;
+      if (typeof agent !== 'string' || !UUID.test(agent)) continue;
+      const ids = this.launched.get(key) ?? new Set<string>();
+      ids.add(agent.toLowerCase());
+      this.launched.set(key, ids);
+    }
+    if (this.launched.size > 256) this.launched.delete(this.launched.keys().next().value!);
+  }
+  private subagentListing(key: string, rows: AgySubagent[]): SubagentListing {
+    const files = rows.map(subagentFile), fingerprint = JSON.stringify(files);
+    const previous = this.subagentLists.get(key);
+    const revision = previous?.fingerprint === fingerprint ? previous.revision : (previous?.revision ?? 0) + 1;
+    this.subagentLists.set(key, { fingerprint, revision, ids: new Set(rows.map(row => row.id)) });
+    return { revision, files };
+  }
+  /** A window of one of the session's background tasks' logs (the task column; tasks.ts). */
+  async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) return { found: false };
+    const { stdout } = await this.transport.run(workspace, agyTaskOutputScript(conversation, taskId, window), { tag: 'agy.task_output', maxBytes: window.limit + 1024 });
+    return decodeTaskOutput(stdout);
+  }
+  /** The subagents the session's conversation launched, newest first. */
+  async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) return [];
+    const { stdout } = await this.transport.run(workspace, agySubagentsScript(conversation), { tag: 'agy.subagents', maxBytes: 4 * 1024 * 1024 });
+    const rows = parseAgySubagents(stdout.toString('utf8'));
+    return rows ? this.subagentListing(this.key(workspace, sessionId), rows).files : [];
+  }
+  /** One of the session's subagents (its listing named it): the conversation id to read. */
+  private async subagentOf(workspace: Workspace, sessionId: string, agentId: string): Promise<string> {
+    const id = agentId.toLowerCase();
+    if (!UUID.test(id)) throw new Error(t('agy.subagentUnknown'));
+    const key = this.key(workspace, sessionId), known = () => this.subagentLists.get(key)?.ids.has(id) || this.launched.get(key)?.has(id);
+    if (!known()) await this.listSubagents(workspace, sessionId);
+    if (!known()) throw new Error(t('agy.subagentUnknown'));
+    return id;
+  }
+  /** A subagent's own conversation, read like the session's: its end first, then what agy appends. */
+  async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
+    const location = await this.locate(workspace), id = await this.subagentOf(workspace, sessionId, agentId);
+    const key = `${this.key(workspace, sessionId)}:agent:${id}`;
+    let state = this.reads.get(key);
+    if (state && (!cursor || cursor.inode !== state.inode || cursor.offset !== state.offset)) state = undefined;
+    const { stdout } = await this.transport.run(workspace, transcriptWindowScript(agyTranscriptPath(id), state, undefined, undefined, undefined,
+      { conversation: id, ...(state && { from: state.offset - state.pending.length }), steps: state?.unended?.map(item => item.step.step_index) }),
+      { tag: 'agy.subagent', maxBytes: 4 * 1024 * 1024 });
+    const window = decodeWindow(stdout);
+    const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
+    const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
+    let topology = reset ? undefined : state!.topology;
+    if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); }
+    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const lines = await this.restoreTruncated(workspace, id, read);
+    const endOf = this.endsOf(id, window.times), fresh: Unended[] = [];
+    const records = translateLines(lines, { conversation: id, cwd: location.cwd, sessionId, agentId: id, endOf,
+      unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology);
+    const ends = this.settleEnds(endOf, reset ? [] : state!.unended, fresh);
+    diagnostic.event('agy.subagent.read', { sessionId, agentId: id, reset, lines: lines.length, records: records.length, missing: window.missing }, 'debug');
+    const end = window.start + window.data.length;
+    if (!window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation: id, topology, unended: ends.waiting });
+    else this.reads.delete(key);
+    return { jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, missing: window.missing, hasMore: !window.missing && end < window.size,
+      ...(reset && !window.missing && window.start + skipped > 0 && { olderCursor: { before: window.start + skipped, inode: window.inode, size: window.size } }),
+      cursor: { offset: end, inode: window.inode } };
+  }
+  async readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
+    const id = await this.subagentOf(workspace, sessionId, agentId);
+    return this.olderPage(workspace, id, { sessionId, agentId: id }, cursor, sizeMiB);
+  }
+  /**
+   * agy's /fork: the pane goes on with a copy of the conversation under a new id (its status line names it),
+   * listed on its own; the original is resumed in a pane of its own under the same session id, as a Claude
+   * Code fork is in Lectern.
+   */
+  async forkSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const original = pane.conversationId ?? this.conversationOf(sessionId);
+    if (!original) throw new Error(t('agy.forkBeforeFirstMessage'));
+    const title = (await this.discover(workspace)).sessions.find(item => item.id === sessionId)?.title;
+    await this.sendMessage(workspace, sessionId, '/fork');
+    let fork: string | undefined;
+    for (const end = Date.now() + 15_000; !fork && Date.now() < end; await new Promise(resolve => setTimeout(resolve, 200))) {
+      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: 'agy.fork.status' });
+      const status = decodeAgyStatus(stdout.toString('utf8').split('\0')[0]);
+      if (status?.pid === pane.pid && status.conversationId && status.conversationId !== original) fork = status.conversationId;
+    }
+    if (!fork) throw new Error(t('agy.forkUnconfirmed'));
+    await this.rebind(workspace, pane.id, fork, fork);
+    if (original !== sessionId) this.aliases.set(sessionId, original);
+    this.reads.delete(this.key(workspace, sessionId));
+    diagnostic.event('agy.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id });
+    const forked: SessionInfo = { id: fork, title: title ?? t('backend.newConversation'), path: `agy:${fork}`, paneId: pane.id, mapping: 'exact', status: 'idle' };
+    return { original: await this.launch(workspace, sessionId, original, title), fork: forked };
+  }
+  /** The conversation's title in agy's index ('' before agy named it; undefined when the index cannot be read). */
+  private async titleOf(workspace: Workspace, conversation: string): Promise<string | undefined> {
+    if (!UUID.test(conversation)) return;
+    const { stdout } = await this.transport.run(workspace, agyConversationsScript(`select conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status
+from conversation_summaries where conversation_id = '${conversation.toLowerCase()}'`), { tag: 'agy.title' });
+    return parseAgyConversations(stdout.toString('utf8'))?.[0]?.title;
+  }
+  /** agy's /rename: typed into the running pane's empty box, or (saved) in a private resumed pane (rename.ts). */
+  async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
+    const title = normalizeSessionTitle(value);
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) throw new Error(t('agy.renameBeforeFirstMessage'));
+    const session = (await this.discover(workspace)).sessions.find(item => item.id === sessionId);
+    if (!session) throw new Error(t('backend.sessionNotFound'));
+    const renamed = { ...session, title, titleSource: 'custom' as const };
+    if (await this.titleOf(workspace, conversation) === title) return renamed;
+    if (session.paneId && session.status !== 'history') {
+      if (session.status !== 'idle') throw new Error(t('backend.renameWhenIdle', agentWords('agy')));
+      const receipts = renameReceipts(await this.capture(workspace, session.paneId), title);
+      await this.sendMessage(workspace, sessionId, `/rename ${title}`);
+      const deadline = Date.now() + 10_000;
+      do {
+        if (renameReceipts(await this.capture(workspace, session.paneId), title) > receipts || await this.titleOf(workspace, conversation) === title) return renamed;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      } while (Date.now() < deadline);
+      throw new Error(t('backend.renameUnconfirmed'));
+    }
+    await this.requireTools(workspace, ['tmux', 'agy']);
+    const location = await this.locate(workspace);
+    await renameSavedConversation(this.transport, workspace, { command: this.command, cwd: location.cwd, conversation, title,
+      readTitle: () => this.titleOf(workspace, conversation) });
+    return renamed;
+  }
+  /** Name the pane's session and conversation (a new chat's first message, or /clear). */
+  private async rebind(workspace: Workspace, paneId: string, sessionId: string, conversation: string) {
+    await this.transport.run(workspace, this.tmux('set-option', '-p', '-t', paneId, PANE_SESSION, sessionId, ';', 'set-option', '-p', '-t', paneId, PANE_CONVERSATION, conversation),
+      { tag: 'agy.rebind' }).catch(error => diagnostic.event('agy.rebind.failed', { paneId, error: String(error) }, 'warn'));
+    diagnostic.event('agy.rebind', { workspaceId: workspace.id, paneId, sessionId, conversation });
+  }
+  private unread(sessionId: string): ReadResult {
+    return { session: { id: sessionId, title: t('backend.newConversation'), mapping: 'unbound', status: 'history' }, screen: '', viewport: '', jsonl: Buffer.alloc(0), reset: false, active: false, hasMore: false };
+  }
+  async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
+    const conversation = this.conversationOf(sessionId);
+    if (!conversation) return { jsonl: Buffer.alloc(0) };
+    return this.olderPage(workspace, conversation, { sessionId }, cursor, sizeMiB);
+  }
+  /** The turns of the selected branch before `cursor`, walked back from `tip` (the line the oldest loaded record names
+   * as its parent) to the nearest compaction or the start (turn-index.ts): one awk pass on the target. */
+  async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
+    const conversation = this.conversationOf(sessionId), location = await this.locate(workspace);
+    const offset = conversation ? lineOffset(conversation, tip) : undefined;
+    if (!conversation || offset === undefined || offset >= cursor.before) return { entries: [] };
+    const { stdout } = await this.transport.run(workspace, agyTurnIndexScript(agyTranscriptPath(conversation), cursor, offset),
+      { tag: 'agy.turn_index', maxBytes: 64 * 1024 * 1024, timeoutMs: 20_000 + Math.ceil(cursor.before / 5_000) });
+    const output = stdout.toString('utf8');
+    if (!output.startsWith('ok\n')) throw new Error(t('backend.transcriptChanged'));
+    return parseAgyTurnIndex(output.slice(3), { conversation, cwd: location.cwd, sessionId });
+  }
+  /** The page of a conversation's transcript before `cursor` (the session's or a subagent's). */
+  private async olderPage(workspace: Workspace, conversation: string, context: Omit<TranslateContext, 'conversation' | 'cwd'>, cursor: HistoryCursor, sizeMiB: number): Promise<HistoryPage> {
+    const location = await this.locate(workspace);
+    if (cursor.before <= 0) return { jsonl: Buffer.alloc(0) };
+    const bytes = Math.max(128 * 1024, Math.min(16 * 1024 * 1024, Math.round(sizeMiB * 1024 * 1024)));
+    const start = Math.max(0, cursor.before - bytes);
+    const inode = cursor.inode.replace(/[^0-9]/g, '');
+    // The page and the index of every line before it (which places the page's lines), in one command.
+    const { stdout } = await this.transport.run(workspace, `f=${agyTranscriptPath(conversation)}
+[ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
+printf 'ok %s\\n' ${cursor.before - start}; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}
+${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}
+printf '\\n@ends\\n'
+${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`)}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
+    const newline = stdout.indexOf(10);
+    const header = stdout.subarray(0, newline).toString('ascii').split(' ');
+    if (header[0] !== 'ok') throw new Error(t('backend.aliasCopyChanged'));
+    const window = decodeWindow(Buffer.concat([Buffer.from(`${inode} ${cursor.size} ${start} ${header[1]}\n`), stdout.subarray(newline + 1)]));
+    const topology = new AgyTopology(conversation);
+    for (const meta of window.index) topology.advance(meta);
+    const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
+    const lines = await this.restoreTruncated(workspace, conversation, read);
+    const records = translateLines(lines, { conversation, cwd: location.cwd, ...context, endOf: this.endsOf(conversation, window.times) }, topology);
+    if (!context.agentId && context.sessionId) this.noteLaunched(this.key(workspace, context.sessionId), records);
+    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')),
+      ...(start + skipped > 0 && { olderCursor: { before: start + skipped, inode: cursor.inode, size: cursor.size } }) };
+  }
+  /** The session's running pane, checked again right before keys go to it. */
+  private async livePane(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }): Promise<AgyPane> {
+    return checkedPane(await this.panes(workspace), sessionId, expected);
+  }
+  /**
+   * A key for a dialog in one target command: the pane checked (the same id and process, the session's, agy in it, alive)
+   * and the dialog's rows (`span` of `frame`) still those read; then the key, a wait on the target until the screen
+   * changes (every 20 ms, at most REDRAW_POLLS times) and the screen read back: one round trip a key over SSH.
+   * Refused (nothing sent): DialogKeyNotSent. The transport failing after the guards: the key may have gone.
+   */
+  private async dialogKey(workspace: Workspace, pane: AgyPane, frame: string, span: { top: number; footer: number }, send: { keys: string[] } | { text: string }): Promise<string> {
+    const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
+    const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
+    const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
+    const refused = `LECTERN_AGY_NOT_SENT_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
+    const key = 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
+    const { stdout } = await this.transport.run(workspace, `[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || { printf '%s' ${q(refused)}; exit 0; }
+lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+[ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || { printf '%s' ${q(refused)}; exit 0; }
+lectern_before=$(${capture})
+${key}
+lectern_wait=0
+while [ "$lectern_wait" -lt ${REDRAW_POLLS} ]; do sleep 0.02; [ "$(${capture})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done
+printf '%s' ${q(sent)}
+${capture}
+exit 0`, { tag: 'agy.dialog_key' });
+    const text = stdout.toString('utf8');
+    if (text === refused) throw new DialogKeyNotSent();
+    const at = text.indexOf(sent);
+    if (at < 0) throw new PermissionInputUnconfirmed();
+    return text.slice(at + sent.length);
+  }
+  private async capture(workspace: Workspace, paneId: string): Promise<string> {
+    const { stdout } = await this.transport.run(workspace, this.tmux('capture-pane', '-p', '-t', paneId), { tag: 'agy.capture' });
+    return stdout.toString('utf8');
+  }
+  private keys(workspace: Workspace, paneId: string, ...keys: string[]) {
+    return this.transport.run(workspace, this.tmux('send-keys', '-t', paneId, ...keys), { tag: 'agy.keys' });
+  }
+  /** Paste the text into agy's box (bracketed: lines, blank lines and tabs stay; a long paste folds into a
+   * placeholder but goes out whole), check it landed, then Enter. Busy, agy queues it. `steer`: alt+m instead
+   * (agy sends it at once). A box already holding text or attachments is left alone. Images the text @-mentions are
+   * attached first (attachments.ts); the mentions stay in the text. */
+  async sendMessage(workspace: Workspace, sessionId: string, text: string, steer = false): Promise<void> {
+    if (!text.trim()) throw new Error(t('controller.invalidMessage'));
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n/g, '\n'))) throw new Error(t('controller.invalidMessage'));
+    const pane = await this.livePane(workspace, sessionId);
+    const before = await this.boxScreen(workspace, sessionId, pane);
+    if (before.dialog) throw new Error(t('controller.nativeInputBusyWait'));
+    if (!before.composer) throw new Error(t('controller.nativeInputBusyWait'));
+    if (!before.composer.empty) throw new Error(t('agy.draftInBox'));
+    if (before.attachments) throw new Error(t('agy.attachmentsInBox'));
+    const images = agyImageMentions(text, (await this.locate(workspace)).cwd);
+    for (const [index, path] of images.entries()) await this.attachImage(workspace, pane.id, path, index);
+    // A text ending in an @-mention leaves agy's @ list open, where Enter picks a file instead of sending: a space
+    // after it closes the list (agy trims it).
+    await this.paste(workspace, pane.id, text.replace(/\r\n/g, '\n') + (/(?:^|\s)@\S*$/u.test(text) ? ' ' : ''));
+    const want = squash(text);
+    for (let attempt = 0; ; attempt++) {
+      const screen = parseAgyScreen(await this.capture(workspace, pane.id)), box = screen.composer;
+      // A list still open (other than a slash command's, where Enter runs it) would take the Enter.
+      if (box && (screen.attachments ?? 0) === images.length && (!screen.completion || text.trimStart().startsWith('/')) &&
+        (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0 && box.text.includes('\n')))) break;
+      if (attempt >= 15) {
+        if (images.length && box?.empty) await this.discardDraft(workspace, pane.id);
+        throw new Error(t('agy.notLanded'));
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
+    await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
+    diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length, images: images.length });
+  }
+  private paste(workspace: Workspace, paneId: string, text: string) {
+    const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
+    return this.transport.run(workspace, `${this.tmux('load-buffer', '-b', buffer, '-')} && ${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', paneId)}`,
+      { tag: 'agy.paste', input: text });
+  }
+  /** Paste the image's path alone; agy attaches it (`index` were before it). One agy keeps as text instead (missing,
+   * unreadable) is taken back with the images attached so far, and the message is not sent. */
+  private async attachImage(workspace: Workspace, paneId: string, path: string, index: number) {
+    await this.paste(workspace, paneId, agyPastedPath(path));
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const screen = parseAgyScreen(await this.capture(workspace, paneId));
+      if ((screen.attachments ?? 0) > index && screen.composer?.empty) return;
+      if (screen.composer && !screen.composer.empty) break;
+    }
+    await this.discardDraft(workspace, paneId);
+    throw new Error(t('agy.imageNotAttached', { name: posix.basename(path) }));
+  }
+  /** Take back what Lectern put in agy's box for a message it does not send: a line of text (Ctrl+U; two Esc leave a
+   * box starting with "/" as it is), then the attachments (two Esc on a box with attachments and no text; not while
+   * a reply runs, where Esc stops it). */
+  private async discardDraft(workspace: Workspace, paneId: string) {
+    const read = async () => parseAgyScreen(await this.capture(workspace, paneId));
+    let screen = await read();
+    if (screen.composer && !screen.composer.empty && !screen.composer.text.includes('\n')) {
+      await this.keys(workspace, paneId, 'C-u');
+      for (let attempt = 0; attempt < 15 && !screen.composer?.empty; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); screen = await read(); }
+    }
+    if (!screen.composer?.empty || !screen.attachments || screen.busy) return;
+    await this.keys(workspace, paneId, 'Escape');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await this.keys(workspace, paneId, 'Escape');
+  }
+  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
+    // `command` (a /goal during a reply): agy queues it like a message.
+    if (action.kind === 'queue' || action.kind === 'steer' || action.kind === 'command') {
+      await this.sendMessage(workspace, sessionId, action.text, action.kind === 'steer'); return {};
+    }
+    if (action.kind === 'sendRestored') { await this.sendRestored(workspace, sessionId, action.text); return {}; }
+    if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+    // Esc stops a reply; with a dialog open it dismisses that instead (a refused tool also ends the turn).
+    if (screen.busy || screen.dialog) await this.keys(workspace, pane.id, 'Escape');
+    return {};
+  }
+  /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it. */
+  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false): Promise<SessionInfo | null> {
+    const pane = (await this.panes(workspace)).find(item => item.id === paneId);
+    // A negative PID: closing a listed conversation when quitting, the pane's own PID not known.
+    if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
+    if (pane && idleOnly && agyAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
+    if (pane) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'agy.close' });
+    const conversation = pane?.conversationId ?? this.conversationOf(sessionId);
+    if (conversation && conversation !== sessionId) this.aliases.set(sessionId, conversation);
+    return conversation ? { id: sessionId, title: t('backend.newConversation'), path: `agy:${conversation}`, mapping: 'unbound', status: 'history' } : null;
+  }
+  /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key, each
+   * bound on the target to the pane and the dialog's rows as last read. True when the dialog closed (the card can go now). */
+  async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean> {
+    let pane: AgyPane | undefined;
+    const started = Date.now();
+    const answer = await answerAgyDialog({
+      observe: async () => { const seen = await this.observe(workspace, sessionId, { paneId, pid: panePid }); pane = seen.pane; return seen.frame; },
+      capture: async () => (await this.transport.run(workspace, `${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null || true`, { tag: 'agy.capture' })).stdout.toString('utf8'),
+      key: (frame, span, send) => this.dialogKey(workspace, pane!, frame, span, send),
+    }, card, action);
+    diagnostic.event('agy.dialog.answered', { workspaceId: workspace.id, sessionId, question: answer.question, choice: answer.choice, action: action.kind,
+      closed: answer.closed, ms: Date.now() - started });
+    return answer.closed;
+  }
+  /** The session's pane (checked as livePane does) and its screen, in one command. */
+  private async observe(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<{ pane: AgyPane; frame: string }> {
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-t', expected.paneId)} 2>/dev/null`,
+      { tag: 'agy.dialog_observe' });
+    const text = stdout.toString('utf8'), at = text.indexOf(separator);
+    if (at < 0) throw new Error(t('agy.dialogChanged'));
+    return { pane: checkedPane(parseAgyPanes(text.slice(0, at)), sessionId, expected), frame: text.slice(at + separator.length) };
+  }
+  /** agy's feedback survey in place of the box (screen.ts readSurvey) goes with 0, as the user asked (it is no question
+   * of the conversation's): the pane and the screen read, then 0 in one target command bound to that pane and to the
+   * survey's rows as read (dialogKey). True when the box is back. A survey still there is pressed again at most once,
+   * SURVEY_RETRY_MS later; after a key whose effect is unknown, not again while it shows. */
+  async dismissSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
+    // One at a time a pane (a poll and a send can meet here): a second caller gets the first one's outcome.
+    const running = this.surveyKeys.get(expected.paneId);
+    if (running) return running;
+    const attempt = this.pressSurvey(workspace, sessionId, expected).finally(() => this.surveyKeys.delete(expected.paneId));
+    this.surveyKeys.set(expected.paneId, attempt);
+    return attempt;
+  }
+  private async pressSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
+    const last = this.surveys.get(expected.paneId);
+    if (last && (last.tries >= SURVEY_TRIES || Date.now() - last.at < SURVEY_RETRY_MS)) return false;
+    const seen = await this.observe(workspace, sessionId, expected);
+    const survey = parseAgyScreen(seen.frame).survey;
+    if (!survey) { this.surveys.delete(expected.paneId); return false; }
+    const tries = last?.tries ?? 0;
+    this.surveys.set(expected.paneId, { at: Date.now(), tries });
+    let after: string;
+    try { after = await this.dialogKey(workspace, seen.pane, seen.frame, survey.span, { keys: ['0'] }); }
+    catch (error) {
+      // Refused, nothing sent: the next read looks again. Sent with no answer: not again while it shows.
+      if (!(error instanceof DialogKeyNotSent)) this.surveys.set(expected.paneId, { at: Date.now(), tries: SURVEY_TRIES });
+      diagnostic.event('agy.survey.unsent', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, sent: !(error instanceof DialogKeyNotSent) });
+      return false;
+    }
+    this.surveys.set(expected.paneId, { at: Date.now(), tries: tries + 1 });
+    const screen = parseAgyScreen(after), closed = !screen.survey && !!screen.composer;
+    if (closed) this.surveys.delete(expected.paneId);
+    diagnostic.event('agy.survey.dismissed', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, closed, tries: tries + 1 });
+    return closed;
+  }
+  /** The pane's screen for a key that needs agy's box: a feedback survey over it dismissed first (dismissSurvey). */
+  private async boxScreen(workspace: Workspace, sessionId: string, pane: AgyPane): Promise<AgyScreen> {
+    const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+    if (!screen.survey || !await this.dismissSurvey(workspace, sessionId, { paneId: pane.id, pid: pane.pid })) return screen;
+    return parseAgyScreen(await this.capture(workspace, pane.id));
+  }
+  /** Running conversations of a folder with their pane PIDs (quitting). */
+  async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
+    const location = await this.locate(workspace);
+    const panes = (await this.panes(workspace)).filter(pane => agyAlive(pane) && this.belongs(pane, location) && pane.sessionId);
+    const states = await this.paneStates(workspace, panes);
+    return panes.map(pane => ({ id: pane.sessionId!, title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const,
+      status: states.get(pane.id) ?? 'unknown' }));
+  }
+  /** The pane keys may go to (terminal takeover): agy running there, the PID the caller verified. */
+  async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {
+    const pane = await this.livePane(workspace, sessionId);
+    if (pid !== undefined && pane.pid !== pid) throw new Error('Terminal pane process changed; enable control again before sending input');
+    return { id: pane.id, pid: pane.pid };
+  }
+  /** Whether the conversation is idle now (closing idle ones when quitting): no reply, no queue, no background task or subagent. */
+  async idle(workspace: Workspace, paneId: string): Promise<boolean> {
+    const screen = parseAgyScreen(await this.capture(workspace, paneId));
+    return !!screen.composer && !screen.busy && !screen.queued.length && !screen.tasks && !screen.subagents;
+  }
+  /** `agy models` (one "id<TAB>name" row per variant, from the user's login or gateway), grouped into models with
+   * their reasoning efforts, and `agy -p /model` (no agent turn, no quota): the model and effort a new session
+   * starts with. `file`: a conversation's settings file, whose `model` a launch with it starts on. An enterprise
+   * model gateway is what agy itself goes by: AGY_LLM_GATEWAY_URL set and not empty in its environment (agy 1.5.27
+   * reads no .env file or setting for it, and takes it over any sign-in). */
+  async modelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
+    const settings = normalizeSettingsPath(file);
+    const agy = `${q(this.command)}${settings ? ` --settings ${settingsPathExpression(settings)}` : ''}`;
+    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 30 ${command}; else ${command}; fi`;
+    const { stdout } = await this.transport.run(workspace, `cd "$HOME" || exit 1
+${q(this.command)} --version 2>/dev/null | head -n 1
+printf '\\0'
+${bounded(`${agy} models </dev/null 2>/dev/null`)}
+printf '\\0'
+${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}
+printf '\\0'
+case "\${AGY_LLM_GATEWAY_URL:-}" in ('') printf none ;; (*) printf gateway ;; esac
+printf '\\0'
+head -c ${SAVED_LIMIT} ${expandPath(AGY_SETTINGS)} 2>/dev/null
+printf '\\0'
+${settings ? `head -c ${SAVED_LIMIT} ${settingsPathExpression(settings)} 2>/dev/null` : ':'}`,
+      { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 1024 * 1024 });
+    const [version, list = '', current = '', route = '', own = '', custom = ''] = stdout.toString('utf8').split('\0');
+    // The Orchestrator's Planner and Executor, saved where agy keeps them: read with the list, so a list read again
+    // after a switch has them too.
+    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined, route.trim() === 'gateway',
+      agyOrchestratorSettings(own, custom));
+    if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed', agentWords('agy')));
+    for (const row of parseAgyModelList(list)) this.modelNames.set(row.id, row.label);
+    return catalog;
+  }
+  /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
+   * answers without an agent turn or quota, run in the folder as agy finds skills from there up to the repository. */
+  async skillCatalog(workspace: Workspace): Promise<CompletionItem[]> {
+    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 40 ${command}; else ${command}; fi`;
+    const { stdout } = await this.transport.run(workspace, `cd ${expandPath(workspace.cwd)} || exit 1
+printf '%s\\0' "$HOME"
+${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/null`)}`, { tag: 'agy.skills', timeoutMs: 50_000, maxBytes: 4 * 1024 * 1024 });
+    const text = stdout.toString('utf8'), at = text.indexOf('\0');
+    if (at < 0) throw new Error(t('agy.skillsUnreadable'));
+    return agySkillItems(text.slice(at + 1), text.slice(0, at));
+  }
+  /** "发现会话": the folders agy's conversations on a machine worked in (its summaries index), and which still exist. */
+  async scanHistory(target: Pick<Workspace, 'kind' | 'host' | 'port'>): Promise<HistoryScan> {
+    const workspace: Workspace = { id: 'agy-history', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port, agent: 'agy' };
+    const { stdout } = await this.transport.run(workspace, agyConversationsScript(), { tag: 'agy.history', timeoutMs: 60_000, maxBytes: 16 * 1024 * 1024 });
+    const conversations = parseAgyConversations(stdout.toString('utf8'));
+    if (!conversations) throw new Error(t('agy.historyIndexUnreadable'));
+    const folders = [...new Set(conversations.flatMap(conversation => conversation.folders))].slice(0, 1000);
+    const { stdout: found } = await this.transport.run(workspace, foldersExistScript(folders), { tag: 'agy.history.folders', timeoutMs: 30_000 });
+    const there = new Set(folders.filter((_, index) => found.toString('ascii')[index] === '1'));
+    const scan = agyHistoryProjects(conversations.filter(conversation => conversation.folders.some(folder => folders.includes(folder))), folder => there.has(folder));
+    return { ...scan, truncated: scan.truncated || folders.length >= 1000 };
+  }
+  /** Switch the running session's model or reasoning effort with agy's one-step commands: `/model <id>` (a base
+   * model id takes the family's default effort, as agy's picker does) or `/effort <level>`, typed into the idle,
+   * empty box and checked there before Enter; done when the status line reports it. agy saves either as the default
+   * of new sessions. */
+  async switchSetting(workspace: Workspace, sessionId: string, expectedPid: number | undefined, kind: 'model' | 'effort', value: string, label: string): Promise<void> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(value)) throw new Error(t('controller.nativeMenuChanged'));
+    const pane = await this.livePane(workspace, sessionId);
+    if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
+    const before = await this.boxScreen(workspace, sessionId, pane);
+    if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    const command = `/${kind} ${value}`;
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', command), { tag: `agy.${kind}` });
+    let typed = false, box = '', echoes = 0;
+    for (let attempt = 0; attempt < 20 && !typed; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const frame = await this.capture(workspace, pane.id), screen = parseAgyScreen(frame);
+      echoes = switchEchoes(frame, kind);
+      box = screen.composer?.text.trim() ?? '';
+      typed = !screen.dialog && !screen.busy && box === command;
+    }
+    if (!typed) {
+      // Only what was typed here is taken back (a narrow box wraps it), with Ctrl+U: agy 1.5.27 keeps a slash command
+      // whose completion list is open through two Esc. Seen gone from the box, or said to be still there.
+      if (box && squash(command).startsWith(squash(box)) && !await this.clearLine(workspace, pane.id)) throw new Error(t('agy.commandLeftInBox', { command }));
+      throw new Error(t('agy.dialogChanged'));
+    }
+    await this.keys(workspace, pane.id, 'Enter');
+    // A model: by the name the list gives that id when it names no effort ("Orchestrator (Neon)", which other variants
+    // share a row with); a model with efforts by its row's name, at whatever effort agy gives it.
+    const listed = this.modelNames.get(value), exact = listed && !agyModelName(listed).effort ? listed : undefined;
+    const matches = (status: AgyStatus | undefined) => kind === 'effort' ? status?.effort?.toLowerCase() === value
+      : !!status && (status.modelId === value || (exact ? [status.modelId, status.modelName].includes(exact)
+        : [status.modelId, status.modelName, status.modelName && agyModelName(status.modelName).base, status.modelName && agyModelFamily(status.modelName)].includes(label)));
+    for (let attempt = 0; attempt < 50; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: `agy.${kind}.status` });
+      if (matches(decodeAgyStatus(stdout.toString('ascii').replace(/\0$/, '')))) return;
+      // agy answers a refused switch under the command's echo ("gemini-4-carbon has no "xhigh" effort …").
+      const refusal = switchRefusal(await this.capture(workspace, pane.id), kind, echoes);
+      if (refusal) throw new Error(refusal);
+    }
+    throw new Error(t('controller.processChangedConfirm'));
+  }
+  /** agy's rewind (chat only): /rewind, the prompt's row found by its words and the prompts after it, the arrow
+   * keys up to it (focus checked), Enter. agy puts the prompt back into its box and forgets what came after. */
+  async rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const before = await this.boxScreen(workspace, sessionId, pane);
+    if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', '/rewind'), { tag: 'agy.rewind' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await this.keys(workspace, pane.id, 'Enter');
+    const menu = async () => parseAgyRewindMenu(await this.capture(workspace, pane.id));
+    let shown: AgyMenu | undefined;
+    for (let attempt = 0; attempt < 30 && !shown; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); shown = await menu(); }
+    if (!shown) throw new Error(t('agy.dialogChanged'));
+    // From "(current)" one row up at a time (a long list scrolls): the prompt is the prompts.length-th prompt row
+    // from the bottom (slash command rows, which Lectern does not list, are passed over); its words must match.
+    let menuNow = shown, prompt = 0, steps = 0;
+    const focusedRow = () => menuNow.rows.find(row => row.focused);
+    if (!focusedRow()?.current) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('agy.dialogChanged')); }
+    // The focus moved when the visible rows or the focused one changed (rows can repeat words).
+    const shape = (list: AgyMenu) => JSON.stringify(list.rows.map(row => [row.label, row.focused]));
+    while (prompt < prompts.length) {
+      const before = shape(menuNow);
+      await this.keys(workspace, pane.id, 'Up');
+      let moved: AgyMenu | undefined;
+      for (let attempt = 0; attempt < 20 && !moved; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 60));
+        const next = await menu();
+        if (next && shape(next) !== before) moved = next;
+      }
+      // Not moved: the top of the list, so the prompt is not in it.
+      if (!moved || ++steps > 1000) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
+      menuNow = moved;
+      if (!rewindCommandRow(focusedRow()?.label ?? '')) prompt++;
+    }
+    if (!rewindRowIs(focusedRow()?.label ?? '', prompts[0])) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
+    this.rewinding.set(pane.id, Date.now() + 15_000);
+    await this.keys(workspace, pane.id, 'Enter');
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
+      if (box && !box.empty) return { restoredDraft: prompts[0] };
+    }
+    throw new Error(t('controller.restoreDraftUnchecked'));
+  }
+  /** Send what Lectern's box holds in place of a prompt a rewind put back: agy's box emptied (two Esc), then sent. */
+  async sendRestored(workspace: Workspace, sessionId: string, text: string): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId);
+    const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
+    if (box && !box.empty && !await this.clearBox(workspace, pane.id)) throw new Error(t('agy.draftInBox'));
+    await this.sendMessage(workspace, sessionId, text);
+  }
+  /** Empty agy's box with two Escapes about 0.1 s apart (never Ctrl+C: twice quits agy). Only for a box with
+   * text in it: an empty one with history opens the rewind list instead. */
+  /** Ctrl+U empties agy's box (a slash command with its completion list open too); true once the screen shows it empty. */
+  private async clearLine(workspace: Workspace, paneId: string): Promise<boolean> {
+    await this.keys(workspace, paneId, 'C-u');
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (parseAgyScreen(await this.capture(workspace, paneId)).composer?.empty) return true;
+    }
+    return false;
+  }
+  private async clearBox(workspace: Workspace, paneId: string): Promise<boolean> {
+    await this.keys(workspace, paneId, 'Escape');
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await this.keys(workspace, paneId, 'Escape');
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (parseAgyScreen(await this.capture(workspace, paneId)).composer?.empty) return true;
+    }
+    return false;
+  }
+  /** agy's /btw: the side question typed and entered, its answer read once complete (expanded with Tab), then
+   * dismissed with Esc. The main turn goes on meanwhile. */
+  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const before = await this.boxScreen(workspace, sessionId, pane);
+    if (!before.composer?.empty || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    const line = question.replace(/\s+/gu, ' ').trim();
+    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', `/btw ${line}`), { tag: 'agy.btw' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await this.keys(workspace, pane.id, 'Enter');
+    let last: AgyBtw | undefined, stable = 0, expanded = false;
+    for (let attempt = 0; attempt < 600 && stable < 2; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const block = parseAgyBtw(await this.capture(workspace, pane.id));
+      if (!block?.complete) { stable = 0; last = block; continue; }
+      if (!block.expanded && !expanded) { expanded = true; await this.keys(workspace, pane.id, 'Tab'); stable = 0; continue; }
+      stable = last && JSON.stringify(last.answer) === JSON.stringify(block.answer) ? stable + 1 : 0;
+      last = block;
+    }
+    if (!last?.complete) throw new Error(t('controller.btwNoAnswer'));
+    await this.keys(workspace, pane.id, 'Escape');
+    return last.answer;
+  }
+}
+
+/** The session's running pane among `panes`, as keys may go to it: agy alive there, the expected pane and process. */
+function checkedPane(panes: AgyPane[], sessionId: string, expected?: { paneId: string; pid: number }): AgyPane {
+  const pane = panes.find(item => item.sessionId === sessionId.toLowerCase());
+  if (!pane || pane.dead) throw new Error(t('agy.noPane'));
+  if (!agyAlive(pane)) throw new Error(t('agy.notAgy'));
+  if (expected && (expected.paneId !== pane.id || expected.pid !== pane.pid)) throw new Error(t('controller.sessionOrTerminalChanged'));
+  return pane;
+}
+/** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
+const REDRAW_POLLS = 40;
+/** The digest a dialog key's guard compares (dialogKey): rows `span` of a plain capture, trailing spaces dropped. */
+export function spanDigest(frame: string, span: { top: number; footer: number }): string {
+  const rows = frame.replace(/\n$/, '').split('\n').slice(span.top, span.footer + 1).map(row => row.replace(/ +$/, ''));
+  return createHash('sha256').update(rows.length ? rows.join('\n') + '\n' : '').digest('hex');
+}
+
+/** `commands` (foreground commands still running: tool_use id → command line) after `records`: a Bash call joins, its
+ * result ends it (also its going on in the background). At most 8, the latest. */
+export function foregroundCommands(commands: Map<string, string>, records: JsonRecord[]): Map<string, string> {
+  for (const record of records) {
+    const content = (record.message as { content?: unknown } | undefined)?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content as { type?: string; id?: string; name?: string; input?: { command?: unknown }; tool_use_id?: string }[]) {
+      if (record.type === 'assistant' && block.type === 'tool_use' && block.name === 'Bash' && block.id && typeof block.input?.command === 'string')
+        commands.set(block.id, block.input.command);
+      else if (record.type === 'user' && block.type === 'tool_result' && block.tool_use_id) commands.delete(block.tool_use_id);
+    }
+  }
+  while (commands.size > 8) commands.delete(commands.keys().next().value!);
+  return commands;
+}
+
+/** The answer under the last `/model` or `/effort` echo when it is not a switch ("Model set to …"), once there are
+ * more echoes on screen than `before` (an older refusal is not this one's). */
+export function switchRefusal(screen: string, kind: 'model' | 'effort', before: number): string | undefined {
+  const lines = screen.split('\n').map(line => line.trimEnd());
+  const echoes = lines.flatMap((line, index) => line.trim() === `> /${kind}` ? [index] : []);
+  if (echoes.length <= before) return;
+  const answer = /^\s*⎿\s+(.+)$/.exec(lines[echoes[echoes.length - 1] + 1] ?? '')?.[1].trim();
+  return answer && !/^(?:Model|Effort) (?:already )?set to\b/.test(answer) ? answer : undefined;
+}
+/** How many `/model` or `/effort` echoes a screen shows. */
+export const switchEchoes = (screen: string, kind: 'model' | 'effort') => screen.split('\n').filter(line => line.trim() === `> /${kind}`).length;

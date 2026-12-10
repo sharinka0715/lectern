@@ -3,7 +3,7 @@
 // shows its state and sends the answer back.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Laptop, LoaderCircle, Server, TriangleAlert, X } from 'lucide-react';
-import { defaultQuitPreferences, quitActivityText, quitGroups, quitIdle, quitTitle, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitWhenRunning } from '../shared/quit';
+import { defaultQuitPreferences, quitActivityText, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitWhenRunning } from '../shared/quit';
 import { joinList, t } from '../shared/i18n';
 import { useLocale } from './i18n';
 import { useDesktopState } from './desktop-state';
@@ -108,7 +108,7 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
   const quitting = waiting && (answered.value === 'leave' || answered.value === 'quit-anyway');
   const title = prompt.phase === 'confirm' ? t('quit.title', { count: prompt.sessions.length }) : choosing ? t('quit.idleTitle', { count: targets.length })
     : closing ? t('quit.closingTitle') : t('quit.failedTitle', { count: failed });
-  const description = prompt.phase === 'failed' ? t('quit.failedMessage') : closing ? t('quit.closingNote') : choosing ? t('quit.idleMessage', { kept: kept.length }) : t('quit.message');
+  const description = prompt.phase === 'failed' ? t('quit.failedMessage') : closing ? t('quit.closingNote') : choosing ? t('quit.idleMessage', { ...quitWords(prompt.sessions), kept: kept.length }) : t('quit.message', quitWords(prompt.sessions));
   return <dialog ref={dialog} className="modal quit-dialog" aria-labelledby="quit-dialog-title" data-phase={prompt.phase}
     onCancel={event => { event.preventDefault(); if (choosing) answer('back'); else if (!closing) answer('cancel'); }}>
     <h2 id="quit-dialog-title">{title}</h2>

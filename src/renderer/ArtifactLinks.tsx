@@ -7,6 +7,7 @@ import rehypeKatex from 'rehype-katex';
 import type { PluggableList } from 'unified';
 import { isKatex, katexOptions } from './markdown-math';
 import { replySyntax } from './markdown-syntax';
+import { replyHtml } from './markdown-html';
 import type { Element, ElementContent, Root } from 'hast';
 import { Check, Copy, Image as ImageIcon } from 'lucide-react';
 import { reportActionError } from './diagnostics';
@@ -115,8 +116,14 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 // GFM and formulas (`$…$`, `$$…$$`), then the reply's own fix-ups (replySyntax); KaTeX sets formulas before files are linked.
 const markdownPlugins: PluggableList = [remarkGfm, remarkMath, replySyntax];
 const filePlugins: PluggableList = [[rehypeKatex, katexOptions], linkFileText];
+// The same with the HTML tags some models write (Antigravity's: `<br>` in table cells) shown as elements.
+const htmlPlugins: PluggableList = [...markdownPlugins, replyHtml];
 
-export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, inlineImages = false }: { text: string; onOpen: OpenPath; inlineImages?: boolean }) {
+export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, inlineImages = false, html = false }: {
+  text: string; onOpen: OpenPath; inlineImages?: boolean;
+  /** Show the HTML tags of markdown-html.ts as elements, not as written. */
+  html?: boolean;
+}) {
   // Memoized: re-render on a language switch for its image and copy labels.
   const locale = useLocale();
   // 末尾正文持续写入时，已经展示的图片沿用同一组件和同一次读取。
@@ -145,7 +152,7 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
         })}{link}</>;
       },
     }), [inlineImages, onOpen, locale]);
-  return <Markdown remarkPlugins={markdownPlugins} rehypePlugins={filePlugins} components={components}
+  return <Markdown remarkPlugins={html ? htmlPlugins : markdownPlugins} rehypePlugins={filePlugins} components={components}
     urlTransform={url => artifactPath(url, true) ? url : defaultUrlTransform(url)}>{text}</Markdown>;
 });
 

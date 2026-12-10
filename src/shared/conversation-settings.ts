@@ -1,10 +1,19 @@
 import type { WorkspaceEndpoint } from './types';
-import type { ModelCatalog } from './model-catalog';
+import { isEffortLevel, isModelValue, type EffortLevel, type ModelCatalog } from './model-catalog';
 
 export interface SettingsLaunch { id: string; nonce: string }
 export interface SettingsInspection { launch?: boolean; sessionId?: string; nonce?: string }
 export interface NewConversationOptions { model?: string; effort?: string; validateMessage?: string; settingsFile?: string | null; launch?: SettingsLaunch }
+/** Antigravity CLI through an enterprise model gateway: the model and effort a conversation runs with, given at launch
+ * (agy can't change the effort mid-conversation, and resumes on its default model unless told). */
+export interface AgyLaunchChoices { model?: string; effort?: EffortLevel }
 export interface ConversationSettingsRecord { settingsFile: string | null }
+/** A stored AgyLaunchChoices as far as it is valid (a model value and effort level only). */
+export function agyLaunchChoices(value: unknown): AgyLaunchChoices | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { model, effort } = value as Record<string, unknown>;
+  return { ...(isModelValue(model) && { model }), ...(isEffortLevel(effort) && { effort }) };
+}
 export interface SettingsOverride { key: string; userValue: string; lecternValue: string }
 export interface SettingsOverrideSource { file: string; items: SettingsOverride[] }
 export interface SettingsValidationIssue { file: string; path: string; message: string }

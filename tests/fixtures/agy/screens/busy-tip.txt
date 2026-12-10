@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> ktest please
+
+  Start slow.
+
+● Ran (for i in $(seq 1 40); do echo slow $i; sleep 1; done) (ctrl+o to expand)
+
+  Kill it.
+
+● Killed 1 task (task-2) (ctrl+o to expand)
+
+  Killed.
+
+────────────────────────────────────────────────────────────
+> cbtest please
+
+  Foreground long.
+
+● Running (for i in $(seq 1 25); do echo fg $i; sleep 1; done) (ctrl+o to expand)
+⣾  Running command... 2s
+└ Tip: Use /feedback to share your experience with the team.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                 Fake Model
+
+
+
+
+
+
+
+

@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.26
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> hello
+
+  REPLY to: hello
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /fork
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /fork  Create a branch of the current conversation at this point, optionally specifying a project ID to fork into
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                                                 Fake Model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

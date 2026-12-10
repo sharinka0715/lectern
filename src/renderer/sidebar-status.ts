@@ -3,7 +3,7 @@ import type {
   SessionInfo,
   SidebarStatusObservation,
 } from "../shared/types";
-import { t, type MessageKey } from '../shared/i18n';
+import { agentWords, t, type MessageKey } from '../shared/i18n';
 
 type SessionDot = 'idle' | 'working' | 'background' | 'waiting' | 'error' | 'unread';
 interface ObservedState {
@@ -27,6 +27,8 @@ interface StatusOptions {
   selected?: boolean;
   scanError?: string;
   unread?: boolean;
+  /** The conversation's CLI (Workspace.agent): the details name it. */
+  agent?: string;
 }
 /** `loading`: the chat is being read; the sidebar spins its knot and keeps the state shown. */
 export interface SidebarSessionState extends ObservedState {
@@ -60,7 +62,7 @@ function observedState(session: SessionInfo, options: StatusOptions): ObservedSt
         label: label(snapshot.status),
         detail:
           snapshot.status === "working"
-            ? t('sidebar.claudeReplying')
+            ? t('sidebar.claudeReplying', agentWords(options.agent))
             : t('sidebar.confirmInTerminal'),
         live: snapshot.paneId ? true : "unknown",
       };
@@ -89,7 +91,7 @@ function observedState(session: SessionInfo, options: StatusOptions): ObservedSt
         snapshot.navigationStatusDetail || (kind === "idle"
           ? t('sidebar.runningIdle')
           : kind === "working"
-            ? t('sidebar.claudeReplying')
+            ? t('sidebar.claudeReplying', agentWords(options.agent))
             : t('sidebar.confirmInTerminal')),
       live: true,
     };
@@ -112,7 +114,7 @@ function observedState(session: SessionInfo, options: StatusOptions): ObservedSt
         : kind === "idle"
           ? t('sidebar.runningIdle')
           : kind === "working"
-            ? t('sidebar.claudeReplying')
+            ? t('sidebar.claudeReplying', agentWords(options.agent))
             : kind === "waiting"
               ? t('sidebar.confirmInTerminal')
               : kind === "error"

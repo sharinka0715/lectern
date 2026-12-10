@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
-import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType,
+import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
   type ChatTarget, type SidebarFolds, type SidebarGroup, type SidebarSortMode } from "./desktop-state";
 import {
   Activity,
@@ -73,7 +73,9 @@ function MachineSection({ machine, searchOpen, demo, add, login, menu, connectio
   const disconnected = connection?.state === "disconnected";
   const problem = remote && connection && "message" in connection ? connection : undefined;
   // A machine without tmux or Claude Code (see host-tools.ts) is marked like a connection problem.
-  const lacks = hostMissing(useHostTools()(machine.endpoint));
+  // A machine with no folders yet is checked for Claude Code; otherwise for the CLIs its folders use.
+  const agents = [...new Set(machine.folders.map(folder => folder.agent ?? "claude"))];
+  const lacks = hostMissing(useHostTools()(machine.endpoint), agents.length ? agents : undefined);
   return <section className="machine-section" aria-label={machine.name} data-machine-key={machine.key} data-connection={remote ? connection?.state : undefined}
     data-missing-tools={lacks.join(" ") || undefined}>
     <div className="machine-heading" onContextMenu={menu && (event => {
@@ -285,6 +287,7 @@ function SortGroup<Row extends GlobalRow>({ group, rows, folds, forceOpen, empty
 
 export function SidebarTree({
   workspaces,
+  connections,
   platform,
   onAddFolder,
   states,
@@ -313,6 +316,8 @@ export function SidebarTree({
   filter = "",
 }: {
   workspaces: Workspace[];
+  /** The saved SSH machines of the same tab as `workspaces` (agents.ts). */
+  connections: ConnectionProfile[];
   platform: string;
   onAddFolder(machine: WorkspaceMachine): void;
   states: Record<string, WorkspaceDiscoveryState>;
@@ -371,7 +376,7 @@ export function SidebarTree({
   const pinLimitReached = prefs.pinnedSessions.length >= maxPinnedSessions;
   const available = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
   const listed = (workspace: Workspace) => available(workspace).filter(s => !pinned.has(archiveKey(workspace.id, s.id)));
-  const machines = workspaceMachines(platform, demo ? [] : prefs.connections, ordered);
+  const machines = workspaceMachines(platform, demo ? [] : connections, ordered);
   const query = filter.trim().toLocaleLowerCase();
   const matches = (...values: (string | undefined)[]) => matchesSidebarQuery(query, ...values);
   const isSelected = (workspace: Workspace, session: SessionInfo) => workspace.id === workspaceId && session.id === sessionId;
@@ -387,6 +392,7 @@ export function SidebarTree({
       selected: isSelected(workspace, session),
       scanError: entry?.error,
       unread: entry?.unreadSessionIds?.has(session.id),
+      agent: workspace.agent,
     });
   };
   const [readable, setReadable] = useState<boolean>();

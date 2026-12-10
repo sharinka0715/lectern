@@ -1,10 +1,11 @@
-import { SettingsFileEditor } from './ConversationSettingsDialog';
+import { SettingsFileEditor, settingsText } from './ConversationSettingsDialog';
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
 import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
 import { tip } from "./Tooltip";
 import { reportActionError } from "./diagnostics";
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
+import { orchestratorRoles, orchestratorSaved } from '../shared/agy-orchestrator';
 
 type Kind = "model" | "effort";
 const names = (kind: Kind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -15,8 +16,10 @@ const errorText = (error: unknown) => String(error instanceof Error ? error.mess
  * machine's (read once per run, and again when a switch in a conversation saved
  * new defaults); the choice applies to this chat's launch only and is never saved
  * as a default. */
-export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile }: {
+export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile, agy }: {
   workspaceId: string; choices: LaunchChoices; onChange(next: LaunchChoices): void; disabled?: boolean; file: string | null; onFile(next: string | null): void;
+  /** An Antigravity CLI folder: agy's wording for the settings file. */
+  agy?: boolean;
 }) {
   const [state, setState] = useState<ModelCatalogState>({ status: "loading" });
   const [openKind, setOpenKind] = useState<Kind | "file">();
@@ -77,13 +80,19 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
   const defaultRow = catalog && defaultModelChoice(catalog);
   const modelRow = catalog?.models.find(row => row.value === choices.model);
   const levels = catalog ? effortsFor(catalog, choices.model) : [];
-  const defaultEffort = catalog?.defaults.effort && levels.includes(catalog.defaults.effort) ? catalog.defaults.effort : undefined;
+  // Antigravity CLI through an enterprise model gateway: each model's own default level (none for one it doesn't know).
+  const fallback = catalog?.gateway ? (modelRow ?? defaultRow)?.defaultEffort : catalog?.defaults.effort;
+  const defaultEffort = fallback && levels.includes(fallback) ? fallback : undefined;
+  // Antigravity CLI's Orchestrator: its saved Planner and Executor, each with its own effort (set in the terminal).
+  const orchestrator = (modelRow ?? (choices.model === undefined ? defaultRow : undefined))?.orchestrator;
+  const saved = orchestrator && orchestratorSaved(orchestrator);
   const label = (kind: Kind) => kind === "model"
     ? modelRow?.label ?? (defaultRow ? t('settings.defaultValue', { value: defaultRow.label }) : names("model"))
     : choices.effort ?? (defaultEffort ? t('settings.defaultValue', { value: defaultEffort }) : names("effort"));
   const rows = openKind === "model"
     ? [{ key: "", value: undefined, label: t('settings.default'), description: defaultRow ? t('settings.defaultModelFor', { label: defaultRow.label }) : t('settings.defaultModel') },
-      ...(catalog?.models ?? []).filter(row => row.value !== "default").map(row => ({ key: row.value, value: row.value, label: row.label, description: row.description }))]
+      ...(catalog?.models ?? []).filter(row => row.value !== "default").map(row => ({ key: row.value, value: row.value, label: row.label,
+        description: row.description ?? (row.orchestrator && orchestratorRoles(row.orchestrator)) }))]
     : [{ key: "", value: undefined, label: t('settings.default'), description: defaultEffort ? t('settings.defaultEffortFor', { label: defaultEffort }) : t('settings.defaultEffort') },
       ...levels.map(level => ({ key: level, value: level, label: level, description: undefined }))];
   function choose(value: string | undefined) {
@@ -95,23 +104,24 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
     {(["model", "effort"] as const).map(kind => <button key={kind} type="button" className={`session-setting-trigger${openKind === kind ? " selected" : ""}`}
       data-setting-kind={kind} aria-label={t('settings.choose', { kind })} aria-haspopup="dialog" aria-expanded={openKind === kind}
       disabled={disabled || (kind === "effort" && !!catalog && !levels.length)}
-      {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length ? t('settings.effortUnsupported')
-        : `${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp')}\n${t('settings.draftScope')}`)}
+      {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length
+        ? saved ? t('agy.orchestratorEffort', { saved }) : t('settings.effortUnsupported')
+        : `${kind === "model" && saved ? `${t('agy.orchestratorModel', { saved })}\n` : ""}${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`)}
       onClick={() => setOpenKind(openKind === kind ? undefined : kind)}>
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}
     </button>)}
     <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
-      data-setting-kind="file" aria-label={t('conversationSettings.title')} aria-haspopup="dialog" aria-expanded={openKind === "file"}
-      disabled={disabled} {...tip(file ?? t('conversationSettings.default'), t('conversationSettings.help'))}
+      data-setting-kind="file" aria-label={settingsText('conversationSettings.title', agy)} aria-haspopup="dialog" aria-expanded={openKind === "file"}
+      disabled={disabled} {...tip(file ?? t('conversationSettings.default'), settingsText('conversationSettings.help', agy))}
       onClick={() => setOpenKind(openKind === "file" ? undefined : "file")}>
       <span>{file ? file.split("/").at(-1) : t('conversationSettings.default')}</span><ChevronDown size={11} />
     </button>
-    {openKind === "file" && <section ref={fileMenu} className="session-setting-menu settings-file-menu" role="dialog" aria-label={t('conversationSettings.title')} data-setting-menu="file">
-      <div className="setting-menu-heading"><strong>{t('conversationSettings.title')}</strong>
+    {openKind === "file" && <section ref={fileMenu} className="session-setting-menu settings-file-menu" role="dialog" aria-label={settingsText('conversationSettings.title', agy)} data-setting-menu="file">
+      <div className="setting-menu-heading"><strong>{settingsText('conversationSettings.title', agy)}</strong>
         <button className="icon-button" type="button" aria-label={t('settings.closeMenu')} onClick={() => setOpenKind(undefined)}><X size={14} /></button>
       </div>
-      <SettingsFileEditor workspaceId={workspaceId} initial={file} mode="draft" onApply={(next, result) => {
+      <SettingsFileEditor workspaceId={workspaceId} agy={agy} initial={file} mode="draft" onApply={(next, result) => {
         if (result) {
           onChange(validLaunchChoices(result, choices));
           setState({ status: 'ready', catalog: result });

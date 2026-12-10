@@ -35,6 +35,8 @@ export interface SessionActivity {
   toolUses?: number;
   tokens?: number;
   output?: string;
+  /** A foreground command's line count so far, where the CLI's screen does not show it (Antigravity CLI). */
+  outputLines?: number;
   summary?: string;
   /** A running subagent: Claude Code's progress label ("正在编辑 hp.py"), read off the task rows
    * below the input box, where it updates about every 30 s (core/agent-progress.ts). */
@@ -119,7 +121,7 @@ export function liveShells(items: readonly SessionActivity[]): ReadonlyMap<strin
     .map(item => {
       const first = item.command?.split('\n', 1)[0];
       return [item.id, { command: item.command, title: item.title === first || item.title === first?.slice(0, 200) ? undefined : item.title,
-        cwd: item.cwd, startedAt: item.startedAt, timeoutMs: item.foregroundTimeoutMs }];
+        cwd: item.cwd, startedAt: item.startedAt, timeoutMs: item.foregroundTimeoutMs, ...(item.outputLines !== undefined && { lines: item.outputLines }) }];
     }));
 }
 

@@ -7,7 +7,7 @@ import { copyWithToast } from './ContextMenu';
 import { ShellCode } from './ShellCode';
 import { elapsed, errorText, StateIcon, states } from './SubagentDetail';
 import { formatBytes } from './UpdatePrompt';
-import { localeTag, t } from '../shared/i18n';
+import { agentWords, localeTag, t } from '../shared/i18n';
 
 interface Reading { toolId: string; data?: TaskOutput; error?: string }
 const time = (value?: string) => value ? new Date(value).toLocaleTimeString(localeTag(), { hour12: false }) : undefined;
@@ -58,6 +58,7 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
   /** A shell a subagent started: shows that subagent in the column. */
   onOpenSubagent?(): void;
 }) {
+  const words = agentWords(workspace.agent);
   const [choice, setChoice] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [reading, request] = useTaskOutput(workspace.id, sessionId, view, item.id, item.status, choice, attempt);
@@ -131,7 +132,7 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
     {source?.kind === 'transcript' && <p className="task-source-note">{t('activity.outputFromTranscript')}</p>}
     {data?.state === 'privacy' && <div className="task-source-note" role="status">{t('activity.outputPrivacy')}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void more({ explicit: true })}>{t('activity.read')}</button></div>}
-    {data?.state === 'missing' && <p className="task-source-note" role="status">{t(item.taskId ? 'activity.outputMissing' : 'activity.outputNoTask')}</p>}
+    {data?.state === 'missing' && <p className="task-source-note" role="status">{t(item.taskId ? 'activity.outputMissing' : 'activity.outputNoTask', words)}</p>}
     {data?.state === 'error' && <p className="task-source-note" role="alert">{t('activity.outputFailed', { error: data.error ?? '' })}</p>}
     {reading?.error && data && <p className="task-source-note" role="alert">{t('activity.outputFailed', { error: reading.error })}</p>}
     {note ?? <div className="task-output-frame">

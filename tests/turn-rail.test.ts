@@ -132,3 +132,9 @@ test('an opening reads only the start of a long text', () => {
   assert.equal(turnOpening('😀'.repeat(2047) + 'x'.repeat(10)).endsWith('…'), true, 'cut on a character boundary');
   assert.equal(turnOpening('short **one**'), 'short one');
 });
+
+test('an opening drops HTML line breaks, comments and formatting tags', () => {
+  assert.equal(turnOpening('第一行<br>第二行<BR/>第三行'), '第一行 第二行 第三行');
+  assert.equal(turnOpening('H<sub>2</sub>O 与 <b>粗体</b><!-- GOAL_COMPLETE -->'), 'H2O 与 粗体');
+  assert.equal(turnOpening('Vec<String> 与 <details>'), 'Vec<String> 与 <details>', 'other tags stay as written');
+});

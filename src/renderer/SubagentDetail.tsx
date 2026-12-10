@@ -7,7 +7,7 @@ import { ConversationTranscript } from './ConversationTranscript';
 import type { ReplyDetail } from './desktop-state';
 import { reportActionError } from './diagnostics';
 import type { SubagentEntry } from './subagent-entries';
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 
 export const states = { running: 'activity.stateRunning', completed: 'activity.stateCompleted', failed: 'activity.stateFailed', stopped: 'activity.stateStopped', interrupted: 'activity.stateInterrupted', unobserved: 'activity.stateUnobserved' } as const;
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
@@ -73,6 +73,7 @@ export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDe
   entry: SubagentEntry; now: number; workspace: Workspace; sessionId: string; view: ChatView; replyDetail: ReplyDetail; showThinkingAsText: boolean; sizeMiB: number;
   openArtifact(target: ArtifactTarget): void;
 }) {
+  const words = agentWords(workspace.agent);
   const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useSubagentTranscript(workspace.id, sessionId, view, entry.agentId, entry.item?.id, entry.status, attempt);
   const retry = () => setAttempt(n => n + 1);
@@ -87,18 +88,18 @@ export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDe
     item?.resumes ? t('activity.resumedCount', { count: item.resumes }) : ''].filter(Boolean).join(' · ');
   const data = reading?.data;
   let placeholder;
-  if (!entry.agentId) placeholder = <p className="subagent-note">{t('activity.subagentNoId')}</p>;
+  if (!entry.agentId) placeholder = <p className="subagent-note">{t('activity.subagentNoId', words)}</p>;
   else if (reading?.error && !data?.messages) placeholder = <div className="subagent-note" role="alert">{t('activity.subagentFailed', { error: reading.error })}
     <button type="button" className="secondary-button" onClick={retry}>{t('activity.subagentRetry')}</button></div>;
   else if (!data) placeholder = <p className="subagent-note" role="status"><Loader2 size={14} className="rotating" />{t('activity.subagentLoading')}</p>;
-  else if (data.missing) placeholder = <p className="subagent-note">{t('activity.subagentMissing')}</p>;
+  else if (data.missing) placeholder = <p className="subagent-note">{t('activity.subagentMissing', words)}</p>;
   else placeholder = <p className="subagent-note">{t('activity.subagentEmpty')}</p>;
   return <section className="subagent-detail" data-subagent-detail={entry.agentId} data-state={entry.status}>
     <div className="subagent-detail-head">
       <strong title={entry.title}>{entry.title}</strong>
       <span className="subagent-detail-state" data-state={entry.status}><StateIcon status={entry.status} />{t(states[entry.status])}</span>
       {facts && <small>{facts}</small>}
-      {item?.progress && entry.status === 'running' && <p className="subagent-progress" data-subagent-progress title={t('activity.progressNow', { label: item.progress })}>
+      {item?.progress && entry.status === 'running' && <p className="subagent-progress" data-subagent-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
         <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
     </div>
     {data?.notice && <p className="subagent-notice" role="status">{data.notice}</p>}

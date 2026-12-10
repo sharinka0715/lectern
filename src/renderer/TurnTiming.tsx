@@ -3,6 +3,7 @@
 // the zone and its offset are on hover, with the full date.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { t } from "../shared/i18n";
+import { useAgentWords } from "./agents";
 import type { TurnTiming as Timing } from "../shared/types";
 import { fullResetTime, zonedPastTime } from "./quota-time";
 
@@ -39,13 +40,14 @@ export function turnDurationText(ms: number) {
 
 /** When it ended or was interrupted, then the time taken (one word for both: hover tells which measure). */
 export function TurnTimingLabel({ timing }: { timing: Timing }) {
+  const words = useAgentWords();
   const { zone, now } = useContext(ClockContext);
   const at = Date.parse(timing.at) / 1000;
   const duration = timing.stopped ? timing.wallMs : timing.workMs ?? timing.wallMs;
   const title = [
     t(timing.stopped ? "chat.turnStoppedAt" : "chat.turnEndedAt", { time: fullResetTime(at, zone) }),
     timing.stopped ? timing.wallMs !== undefined && t("chat.turnStoppedNote", { time: turnDurationText(timing.wallMs) })
-      : timing.workMs !== undefined && t("chat.turnWorkNote"),
+      : timing.workMs !== undefined && t("chat.turnWorkNote", words),
     !timing.stopped && timing.workMs !== undefined && timing.wallMs !== undefined && Math.abs(timing.wallMs - timing.workMs) >= 1000
       && t("chat.turnWallNote", { time: turnDurationText(timing.wallMs) }),
   ].filter(Boolean).join("\n");

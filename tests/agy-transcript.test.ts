@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { MessageDisplay } from '../src/core/message-display';
+import { SessionActivityStore } from '../src/core/session-activity';
+import { AgyTopology, lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
+
+const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
+/** A fixture's lines with their byte offsets, as the backend reads them. */
+function fileLines(name: string): TranscriptLine[] {
+  const lines: TranscriptLine[] = [];
+  let offset = 0;
+  for (const text of readFileSync(new URL(`./fixtures/agy/${name}`, import.meta.url), 'utf8').split('\n')) {
+    if (text) lines.push({ text, offset });
+    offset += Buffer.byteLength(text) + 1;
+  }
+  return lines;
+}
+const lines = fileLines('basic.transcript.jsonl');
+const jsonl = (records: object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+
+function project(source = lines) {
+  const display = new MessageDisplay(conversation);
+  display.ingestJsonl(jsonl(translateLines(source, { conversation, cwd: '/home/user/project' })), true, false);
+  return display.getMessages();
+}
+
+test('agy transcript: prompts, replies, thinking and the interruption read as chat turns', () => {
+  const messages = project();
+  const users = messages.filter(m => m.role === 'user').map(m => m.text);
+  assert.deepEqual(users.slice(0, 6), ['hello there', 'THINK first', 'SLOW stream', 'queued while busy', 'HOLD then stop', 'TOOL_RUN cmd']);
+  const replies = messages.filter(m => m.role === 'assistant');
+  assert.equal(replies[0].text, 'REPLY to: hello there');
+  assert.equal(replies[2].text, '第一行流式输出\n第二行流式输出\n第三行流式输出\n最后一行。');
+  const stopped = replies[4];
+  assert.match(stopped.text, /开始一个很慢的回复/);
+  assert.equal(stopped.interrupted, true);
+});
+
+test('agy transcript: tool calls become Bash, Write, Edit and Read cards with their results', () => {
+  const messages = project();
+  const tools = messages.filter(m => m.role === 'assistant').flatMap(m => m.tools.filter(tool => !tool.thought));
+  const byName = (name: string) => tools.filter(tool => tool.name === name);
+  const bash = byName('Bash')[0];
+  assert.equal(JSON.parse(bash.input).command, 'echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye');
+  assert.equal(bash.result, 'Command exited with code 0.\n\nCommand output:\nhi-from-tool\nbye\n');
+  assert.equal(bash.isError, false);
+  assert.equal(JSON.parse(byName('Write')[0].input).file_path, '/home/user/project/hello.txt');
+  assert.equal(byName('Write')[0].result, 'Created file.');
+  assert.deepEqual([JSON.parse(byName('Edit')[0].input).old_string, JSON.parse(byName('Edit')[0].input).new_string], ['hello', 'HELLO']);
+  assert.equal(byName('Read').length, 2);
+  assert.match(byName('Read')[1].result ?? '', /HELLO from write_file/);
+  // The chained reads stay in one reply, in order, with the text between them.
+  const chain = messages.find(m => m.role === 'assistant' && m.text.includes('链式调用结束'))!;
+  assert.deepEqual(chain.tools.map(tool => tool.name), ['Read', 'Read']);
+  assert.equal(chain.text.indexOf('第一步读完') < chain.text.indexOf('链式调用结束'), true);
+});
+
+test('agy transcript: thinking folds, update_steps is the task list, ask_question waits as AskUserQuestion', () => {
+  const messages = project();
+  const think = messages.find(m => m.role === 'assistant' && m.text === '思考后的回答。')!;
+  assert.equal(think.tools.filter(tool => tool.thought).length, 1);
+  const todo = messages.flatMap(m => m.tools).find(tool => tool.name === 'TodoWrite')!;
+  assert.deepEqual(JSON.parse(todo.input).todos.map((item: { status: string }) => item.status), ['completed', 'in_progress', 'pending']);
+  const ask = messages.flatMap(m => m.tools).find(tool => tool.name === 'AskUserQuestion')!;
+  assert.equal(ask.result, undefined);
+  assert.equal(JSON.parse(ask.input).questions[0].options[0].label, '(Recommended) Blue');
+});
+
+test('agy transcript: every line links to the latest line of the step before it', () => {
+  const records = translateLines(lines, { conversation });
+  const ids = new Set(records.map(record => record.uuid));
+  for (const record of records.slice(1)) assert.ok(ids.has(record.parentUuid as string), `parent of ${record.uuid}`);
+  assert.equal(records.at(-1)!.uuid, lineId(conversation, lines.at(-1)!.offset));
+  assert.equal(userRequest('<USER_REQUEST>\na\n\nb\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>'), 'a\n\nb');
+  assert.deepEqual(toolArgs({ a: '"x"', b: '12', c: 'not json', d: 3 }), { a: 'x', b: 12, c: 'not json', d: 3 });
+});
+
+test('agy transcript: after a rewind agy reuses step indices; the new branch replaces the old one', () => {
+  const id = 'b1b30285-7984-486f-92b4-e42bb7abdb24';
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(translateLines(fileLines('rewind.transcript.jsonl'), { conversation: id })), true, false);
+  const users = display.getMessages().filter(m => m.role === 'user').map(m => m.text);
+  assert.deepEqual(users, ['rewind test alpha', 'rewind test beta']);
+  assert.deepEqual(display.getMessages().filter(m => m.role === 'assistant').map(m => m.text), ['REPLY to: rewind test alpha', 'REPLY to: rewind test beta']);
+});
+
+test('agy transcript: /compact is the native command and agy\'s checkpoint is the compaction', () => {
+  const compact = fileLines('compact.transcript.jsonl');
+  const id = '9927bf22-a3e5-481c-b584-c36e4c9a8020';
+  const records = translateLines(compact, { conversation: id });
+  const boundary = records.find(record => record.subtype === 'compact_boundary')!;
+  assert.equal(boundary.parentUuid, null);
+  assert.equal(boundary.logicalParentUuid, lineId(id, compact[6].offset));
+  assert.equal(records.at(-1)!.isCompactSummary, true);
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(records), true, false);
+  const messages = display.getMessages();
+  // The three prompts stay; /compact is no prompt bubble; the summary is not shown as a message.
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.text), ['message one', 'message two', 'message three']);
+  assert.ok(!messages.some(m => m.text.includes('Resuming from a compaction')));
+  assert.equal(messages.filter(m => m.beforeCompact).length, 1);
+  assert.equal(display.activity.compactRecords, 1);
+});
+
+/** A fixture's records as the activity store sees them (the conversation's own id is in the file name's transcript). */
+function background(name: string, id: string, count?: number) {
+  const records = translateLines(fileLines(name).slice(0, count), { conversation: id, cwd: '/home/user/project' });
+  const store = new SessionActivityStore(id);
+  store.ingest(records);
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(records), true, false);
+  return { records, activity: store.snapshot(true), messages: display.getMessages() };
+}
+
+test('agy transcript: a command that went on in the background is a background shell until its notification', () => {
+  const { activity, messages, records } = background('background.transcript.jsonl', 'f3a7ea42-fb1d-41c3-a411-ed9bd88b072e');
+  const shell = activity.find(item => item.kind === 'shell')!;
+  assert.equal(shell.background, true);
+  assert.equal(shell.taskId, 'task-2');
+  assert.equal(shell.title, 'Counting lines');
+  assert.equal(shell.status, 'completed');
+  assert.equal(shell.exitCode, 0);
+  // The end reads as Claude Code's notification, with the command's name from its call.
+  const notices = messages.flatMap(message => message.taskNotifications ?? []).map(notice => notice.text);
+  assert.deepEqual(notices, ['Background command "Counting lines" completed (exit code 0)']);
+  const notice = records.find(record => (record.origin as { kind?: string } | undefined)?.kind === 'task-notification')!;
+  assert.match(JSON.stringify(notice), /<tool-use-id>toolu_agy_[0-9a-f]{16}_0<\/tool-use-id>/);
+  // Before the notification it runs in the background.
+  const early = background('background.transcript.jsonl', 'f3a7ea42-fb1d-41c3-a411-ed9bd88b072e', 4).activity;
+  assert.deepEqual(early.map(item => [item.kind, item.background, item.status, item.taskId]), [['shell', true, 'running', 'task-2']]);
+});
+
+test('agy transcript: background commands that fail, are killed, or outlast their wait', () => {
+  const killed = background('background-killed.transcript.jsonl', '066b5107-4ac4-4940-8625-7c5417c5c257').activity;
+  assert.deepEqual(killed.filter(item => item.kind === 'shell').map(item => [item.taskId, item.status]), [['task-9', 'running'], ['task-2', 'stopped']]);
+  const managed = background('background-manage.transcript.jsonl', '724f0e01-17f4-4212-92bd-9edf7440f81c');
+  const byTask = new Map(managed.activity.map(item => [item.taskId, item]));
+  assert.equal(byTask.get('task-2')?.status, 'running');
+  assert.equal(byTask.get('task-4')?.status, 'failed');
+  assert.equal(byTask.get('task-4')?.exitCode, 3);
+  assert.ok(managed.messages.some(message => message.taskNotifications?.some(notice => notice.text === 'Background command "Failing job" failed with exit code 3')));
+  // manage_task status and kill are Claude Code's TaskOutput and TaskStop on the task.
+  const tools = managed.records.flatMap(record => record.type === 'assistant' ? (record.message as { content: { type: string; name?: string; input?: unknown }[] }).content : [])
+    .filter(block => block.type === 'tool_use').map(block => [block.name, block.input]);
+  assert.deepEqual(tools.slice(2), [['manage_task', { Action: 'list' }], ['TaskOutput', { task_id: 'task-4' }], ['TaskStop', { task_id: 'task-4' }]]);
+  // A foreground command past WaitMsBeforeAsync (10 s at most) goes on as a task too.
+  const promoted = background('background-promoted.transcript.jsonl', '030ed156-09bd-45f8-8a98-cfad2d86a4f4').activity;
+  assert.deepEqual(promoted.filter(item => item.kind === 'shell').map(item => [item.title, item.background, item.status]),
+    [['Row printing', true, 'completed'], ['Bg counter', true, 'running']]);
+});
+
+test('agy transcript: a long turn that tracks its steps runs on through tool rounds, background ends and an automatic compaction', () => {
+  // The shape of a real turn (placeholders only): update_steps four times, ~150 tool calls, six background commands and
+  // their end messages, an automatic compaction (CHECKPOINT) in the middle; only its last reply has no tool call.
+  const id = 'a7c41e52-0b6d-4f3e-9d28-5e1f7c3b9a60';
+  const source = fileLines('steps-turn.transcript.jsonl');
+  const display = new MessageDisplay(id);
+  const topology = new AgyTopology(id);
+  const ends: number[] = [];
+  source.forEach((line, index) => {
+    const records = translateLines([line], { conversation: id, sessionId: id }, topology);
+    if (records.some(record => record.subtype === 'turn_duration')) ends.push(index);
+    display.ingestJsonl(jsonl(records), index === 0, false);
+    // agy's screen while it works (the busy row over the step checklist, screen.ts); idle once the last reply is in.
+    if (index >= 4) display.ingestPreview(() => ({ status: index === source.length - 1 ? 'idle' : 'working', text: '', anchored: false, reason: 'missing-anchor-and-overlap' }));
+    if (index >= 4 && index < source.length - 1) assert.equal(display.status, 'working', `still working after line ${index} (${JSON.parse(line.text).type})`);
+  });
+  assert.deepEqual(ends, [1, 3, source.length - 1], 'only replies with no tool call end a turn');
+  assert.equal(display.status, 'idle');
+  const messages = display.getMessages();
+  // No prompt bubble from the compaction or the background ends: one reply for the one prompt.
+  assert.deepEqual(messages.map(message => message.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+  const reply = messages.at(-1)!;
+  assert.equal(reply.status, 'complete');
+  assert.equal(reply.taskNotifications?.length, 6);
+  assert.equal(reply.tools.filter(tool => tool.name === 'TodoWrite').length, 4);
+  assert.deepEqual(display.tasks.list.map(task => task.status), ['completed', 'completed', 'completed', 'completed', 'completed']);
+  assert.equal(display.activity.compactRecords, 1);
+});

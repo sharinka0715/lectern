@@ -21,7 +21,20 @@ export interface ModelChoice {
   description?: string;
   /** Effort levels the model accepts, in the native slider's order. Empty: no effort control. */
   efforts: EffortLevel[];
+  /** Antigravity CLI through an enterprise model gateway: the level it uses when started without `--effort` (the
+   * variant its model list names, "Gemini 4 Carbon (Medium)"). Absent: agy's own default, no level. */
+  defaultEffort?: EffortLevel;
+  /** Antigravity CLI's Orchestrator: its variants ("Orchestrator (Neon)") as one row, as agy's /model panel lists
+   * them, with the Planner and Executor saved in the machine's settings (each a model at an effort, set in the
+   * terminal's /model). Nothing saved: empty. */
+  orchestrator?: AgyOrchestrator;
 }
+
+/** An Orchestrator's saved roles, as agy names them in its settings ("Claude Opus 5.5 (High)"). */
+export interface AgyOrchestrator { planner?: string; executor?: string }
+
+/** "Orchestrator", "Orchestrator (Neon)": the names agy gives its Orchestrator variants. */
+export const isAgyOrchestratorName = (name: string | undefined): boolean => !!name && /^Orchestrator(?:\s+\([^()]+\))?$/.test(name.trim());
 
 export interface ModelCatalog {
   /** When the machine was asked (ISO). The list stays until the app quits. */
@@ -38,6 +51,9 @@ export interface ModelCatalog {
     effort?: EffortLevel;
     ultracodeAvailable?: boolean;
   };
+  /** Antigravity CLI through an enterprise model gateway (AGY_LLM_GATEWAY_URL): the effort is chosen when it starts
+   * (`--effort`); agy can neither change nor report it mid-conversation. */
+  gateway?: boolean;
 }
 
 /** A renderer request for a machine's lists, and what it gets back. */

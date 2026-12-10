@@ -2,12 +2,14 @@
 // looked up with the same PATH Lectern launches sessions with (shellEnvironment in
 // src/backend/transport.ts). The backend probes each machine once (host-probe.ts);
 // this module says what is missing and which install commands fit its system.
-import { allTranslations, joinList, t, type MessageKey, type MessageParams } from './i18n';
+import { allTranslations, joinList, t, type MessageKey, type MessageParams, agentWords } from './i18n';
 
-export type HostTool = 'tmux' | 'claude';
+export type HostTool = 'tmux' | 'claude' | 'agy';
+/** Which CLI a folder's conversations run in (Workspace.agent); Claude Code when absent. */
+export type HostAgent = 'claude' | 'agy';
 /** Display order. */
 export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
-export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : 'tmux';
+export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : tool === 'agy' ? 'Antigravity CLI' : 'tmux';
 /** The oldest Claude Code release the compatibility matrix tests (scripts/cc-matrix). */
 export const OLDEST_TESTED_CLAUDE = '2.1.321';
 
@@ -36,12 +38,16 @@ export interface HostTools {
   root: boolean;
   tmux: HostToolState;
   claude: HostToolState;
+  /** Absent in a reply from before agy was probed. */
+  agy?: HostToolState;
 }
 /** A probe that ran (`tools`), or why it could not run: never read as a missing tool. */
 export type HostCheck = { ok: true; tools: HostTools } | { ok: false; message: string };
 
-export function missingTools(tools: HostTools): HostTool[] {
-  return hostTools.filter(tool => !tools[tool].path);
+/** What the machine lacks for the CLIs its folders use (tmux always). */
+export function missingTools(tools: HostTools, agents: readonly HostAgent[] = ['claude']): HostTool[] {
+  const needed: HostTool[] = ['tmux', ...(agents.includes('claude') ? ['claude' as const] : []), ...(agents.includes('agy') ? ['agy' as const] : [])];
+  return needed.filter(tool => !tools[tool]?.path);
 }
 /** "tmux", "Claude Code", or both joined for the current language. */
 export function toolList(tools: readonly HostTool[]): string {
@@ -53,11 +59,12 @@ export function toolList(tools: readonly HostTool[]): string {
 export const machineParams = (machine?: string) => ({ where: machine ? 'ssh' : 'local', machine: machine ?? '' });
 /** The error a session operation fails with on a machine that lacks a tool it needs (`machine`: an SSH name, or none for this computer). */
 export function missingToolsMessage(machine: string | undefined, missing: readonly HostTool[]): string {
-  return t('hostTools.missingError', { ...machineParams(machine), tools: toolList(missing), note: t('hostTools.missingNote') });
+  const note = t('hostTools.missingNote', agentWords(missing.includes('agy') ? 'agy' : undefined));
+  return t('hostTools.missingError', { ...machineParams(machine), tools: toolList(missing), note });
 }
 /** That error, in either language (a backend error may be worded before a language switch). */
 export const isMissingToolsError = (message: string | undefined) =>
-  !!message && allTranslations('hostTools.missingNote').some(note => message.includes(note));
+  !!message && [...allTranslations('hostTools.missingNote'), ...allTranslations('hostTools.missingNote', agentWords('agy'))].some(note => message.includes(note));
 
 /** "2.1.329" from "2.1.329 (Claude Code)"; undefined when there is no x.y.z. */
 export function versionNumber(text: string | undefined): string | undefined {
@@ -132,7 +139,10 @@ export function claudeHints(tools: HostTools): InstallHint[] {
   if (tools.managers.includes('npm')) hints.push({ label: 'hostTools.viaNpm', command: 'npm install -g @anthropic-ai/claude-code@latest' });
   return hints;
 }
-export const installHints = (tools: HostTools, tool: HostTool) => tool === 'tmux' ? tmuxHints(tools) : claudeHints(tools);
+/** Antigravity CLI's official installer (https://antigravity.google/docs/getting-started). */
+export const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+export const installHints = (tools: HostTools, tool: HostTool): InstallHint[] => tool === 'tmux' ? tmuxHints(tools)
+  : tool === 'agy' ? [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }] : claudeHints(tools);
 
 /** "macOS 15.1 (arm64)", "Ubuntu 24.04 LTS (x86_64)", or the bare `uname -s`. */
 export function systemLabel(tools: HostTools): string {

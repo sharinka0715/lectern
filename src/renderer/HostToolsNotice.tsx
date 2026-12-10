@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
-import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, systemLabel, toolList, toolName, type HostTools } from "../shared/host-tools";
+import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
-import { t } from "../shared/i18n";
+import { agentWords, t } from "../shared/i18n";
 import "./host-tools.css";
 
 /** One command with a copy button (the system clipboard through the main process). */
@@ -21,8 +21,8 @@ function CommandLine({ command }: { command: string }) {
  * system and Recheck. It has no close button; it goes away once a recheck finds both.
  * `machine`: the SSH machine's name, undefined for this computer.
  */
-export function HostToolsNotice({ machineKey, machine, status, onRecheck }: { machineKey: string; machine?: string; status: HostToolsStatus; onRecheck(): void }) {
-  const missing = hostMissing(status), tools = "tools" in status ? status.tools : undefined;
+export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck }: { machineKey: string; machine?: string; status: HostToolsStatus; agents?: readonly HostAgent[]; onRecheck(): void }) {
+  const missing = hostMissing(status, agents), tools = "tools" in status ? status.tools : undefined;
   if (!missing.length || !tools) return null;
   const checking = status.state === "checking";
   return <section className="host-tools-notice" role="alert" aria-label={t('hostTools.title', { ...machineParams(machine), tools: toolList(missing) })}
@@ -32,7 +32,7 @@ export function HostToolsNotice({ machineKey, machine, status, onRecheck }: { ma
       <strong>{t('hostTools.title', { ...machineParams(machine), tools: toolList(missing) })}</strong>
       <span className="host-tools-system">{t('hostTools.system', { system: systemLabel(tools) })}</span>
     </div>
-    <p>{t('hostTools.explain')}</p>
+    <p>{t('hostTools.explain', agentWords(agents?.length && agents.every(agent => agent === "agy") ? "agy" : undefined))}</p>
     {missing.map(tool => <ToolSteps key={tool} tool={tool} tools={tools}/>)}
     <div className="host-tools-actions">
       <button type="button" onClick={onRecheck} disabled={checking}>
@@ -42,7 +42,7 @@ export function HostToolsNotice({ machineKey, machine, status, onRecheck }: { ma
   </section>;
 }
 
-function ToolSteps({ tool, tools }: { tool: "tmux" | "claude"; tools: HostTools }) {
+function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
   const hints = installHints(tools, tool);
   return <div className="host-tools-tool" data-tool={tool}>
     <h4>{t('hostTools.installTool', { tool: toolName(tool) })}</h4>
@@ -50,14 +50,14 @@ function ToolSteps({ tool, tools }: { tool: "tmux" | "claude"; tools: HostTools 
       <span>{t(hint.label, hint.params)}</span>
       <CommandLine command={hint.command}/>
     </div>) : <span>{t('hostTools.noHint')}</span>}
-    {tool === "claude" && <p className="host-tools-note">{t('hostTools.signInAfter')}</p>}
+    {(tool === "claude" || tool === "agy") && <p className="host-tools-note">{t(tool === "agy" ? 'agy.signInAfter' : 'hostTools.signInAfter')}</p>}
   </div>;
 }
 
 /** A check that could not run (not a missing tool): said quietly, with Recheck. */
-export function HostCheckFailed({ machine, message, onRecheck }: { machine?: string; message: string; onRecheck(): void }) {
+export function HostCheckFailed({ machine, message, onRecheck, agent }: { machine?: string; message: string; onRecheck(): void; agent?: string }) {
   return <div className="notice-banner host-check-failed" role="status">
-    <span>{t('hostTools.checkFailed', { ...machineParams(machine), message })}</span>
+    <span>{t('hostTools.checkFailed', { ...agentWords(agent), ...machineParams(machine), message })}</span>
     <button type="button" onClick={onRecheck}>{t('hostTools.recheck')}</button>
   </div>;
 }

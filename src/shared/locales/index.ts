@@ -1,5 +1,6 @@
 // Every message namespace. `t('menu.copy')` reads `menu.copy` below.
 import { activity } from './activity';
+import { agy } from './agy';
 import { app } from './app';
 import { artifacts } from './artifacts';
 import { backend } from './backend';
@@ -30,6 +31,7 @@ import { workbench } from './workbench';
 
 export const dictionaries = {
   activity,
+  agy,
   app,
   artifacts,
   backend,

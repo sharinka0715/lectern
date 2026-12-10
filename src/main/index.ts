@@ -30,7 +30,7 @@ import { routeExternalLinks } from './external-links';
 import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDeadline, type FolderCheck, type QuitReason } from './quit-guard';
 import { QuitSettings } from './quit-settings';
 import { SshSettings } from './ssh-settings';
-import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, type QuitAnswer, type QuitPrompt } from '../shared/quit';
+import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace } from '../shared/types';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
@@ -326,7 +326,7 @@ async function nativeQuitPrompt(prompt: QuitPrompt) {
   const options: MessageBoxOptions = {
     type: confirm || idle ? 'question' : 'warning', noLink: true, defaultId: 0, cancelId: 0, title: 'Lectern',
     message: t(confirm ? 'quit.title' : idle ? 'quit.idleTitle' : 'quit.failedTitle', { count }),
-    detail: [t(confirm ? 'quit.message' : idle ? 'quit.idleMessage' : 'quit.failedMessage', { kept: prompt.sessions.length - closing }), '', ...lines.slice(0, 40), ...(lines.length > 40 ? ['…'] : [])].join('\n'),
+    detail: [t(confirm ? 'quit.message' : idle ? 'quit.idleMessage' : 'quit.failedMessage', { ...quitWords(prompt.sessions), kept: prompt.sessions.length - closing }), '', ...lines.slice(0, 40), ...(lines.length > 40 ? ['…'] : [])].join('\n'),
     buttons: confirm ? [t('misc.cancel'), t('quit.leave'), ...(idleCount ? [t('quit.closeIdle', { count: idleCount })] : []), t('quit.closeAll')]
       : idle ? [t('quit.back'), t('quit.closeIdleConfirm', { count })] : [t('quit.stay'), t('quit.quitAnyway')],
     ...(confirm && { checkboxLabel: t('quit.remember') }),

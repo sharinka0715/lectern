@@ -29,10 +29,13 @@ const log = line => console.log(`[${((Date.now() - started) / 1000).toFixed(1).p
 const host = 'ccm-loopback';
 const run = promisify(execFile);
 
-/** A TCP relay to `port` that holds each chunk `delay` ms in either direction (order kept). */
+/** A TCP relay to `port` that holds each chunk `delay` ms in either direction (order kept). Closing it drops its
+ * connections too: the app's SSH master (it outlives the app) then ends, and this process can exit. */
 async function slowRelay(port, delay) {
+  const sockets = new Set();
   const server = createServer(client => {
     const upstream = createConnection({ host: '127.0.0.1', port });
+    for (const socket of [client, upstream]) { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); }
     const pipe = (from, to) => {
       from.on('data', chunk => setTimeout(() => { if (!to.destroyed) to.write(chunk); }, delay));
       from.on('end', () => setTimeout(() => to.end(), delay));
@@ -42,7 +45,7 @@ async function slowRelay(port, delay) {
     pipe(upstream, client);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  return { port: server.address().port, close: () => server.close() };
+  return { port: server.address().port, close: () => { server.close(); for (const socket of sockets) socket.destroy(); } };
 }
 
 /** The remote commands the app ran between `from` and `to` (ms since the epoch), by tag. */

@@ -1,0 +1,40 @@
+
+────────────────────────────────────────────────────────────
+> HOLD then stop
+
+  开始一个很慢的回复……
+
+────────────────────────────────────────────────────────────
+> TOOL_RUN cmd
+
+  我先运行一个命令。
+
+● Ran (echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye) (ctrl+o to expand)
+
+  命令跑完了。
+
+────────────────────────────────────────────────────────────
+> TOOL_WRITE file
+
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+  文件写好了。
+
+────────────────────────────────────────────────────────────
+> TOOL_EDIT file
+
+● Edited 1 file (hello.txt) (ctrl+o to expand)
+
+Pending edit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/home/user/project/hello.txt  +1 -1
+  1  -  hello
+  1  +  HELLO
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff

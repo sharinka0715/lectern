@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> LONGWORK please
+
+  Long titles.
+
+● Running (sleep 6; echo long) (ctrl+o to expand)
+⣽  0/3 steps · Running command... 1s
+  ⎿  ● A very long step title that goes on and on to see whether the checklist wraps it onto a second row or cuts it ...
+     ○ 中文步骤标题：读取配置文件并检查每一个模块的依赖关系是否正确，然后整理出一份报告
+     ○ Short
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                 Fake Model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

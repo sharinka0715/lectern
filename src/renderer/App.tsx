@@ -61,6 +61,10 @@ import { QuitPromptHost } from "./QuitDialog";
 import { needsSshLogin, openSshLogin } from "./ssh-login";
 import { checkSshMachines, connectSshMachine, machineConnection, machineDisconnected, markNavigated, setMachineConnection, sshConnectionError, sshMachineKey, sshMachines, useMachineConnections, useNavigated } from "./ssh-machines";
 import { commandPolicy, goalCommand } from "../shared/native-commands";
+import { agyCommandPolicy } from "../shared/agy-commands";
+
+/** What a slash command typed in the box means for the folder's CLI. */
+const policyFor = (workspace: Workspace, text: string) => workspace.agent === "agy" ? agyCommandPolicy(text) : commandPolicy(text);
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -75,6 +79,9 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
+import { AgentContext, agentConnections, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { taskPlacement } from "./turn-tasks";
+import { AgentTabs } from "./AgentTabs";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
 import { HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
@@ -116,7 +123,7 @@ import {
   reportSnapshotApplied,
   setDiagnosticContext,
 } from "./diagnostics";
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
 import { reuseMessages, sameValue } from './stable-messages';
@@ -179,6 +186,13 @@ export default function App() {
   return <ChatPane view="primary" resumes={resumes} setResume={setResume} />;
 }
 
+/** Why an Antigravity CLI gateway conversation can't restart for another effort now (SessionSettings asks before
+ * confirming): messages queued, or background commands or subagents still running. */
+function relaunchBlocked(snapshot: SessionSnapshot | undefined | null): string | undefined {
+  const work = snapshot?.backgroundWork;
+  return snapshot?.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.unknownShells)
+    ? t('agy.relaunchBusy') : undefined;
+}
 function ChatPane({ view, resumes, setResume }: {
   view: ChatView;
   resumes: ReadonlyMap<string, ResumeState>;
@@ -259,7 +273,7 @@ function ChatPane({ view, resumes, setResume }: {
   const shownShells = useRef(new Map<string, unknown>());
   const liveShells = useMemo(() => {
     const next = new Map([...foregroundShells(sessionActivity)].map(([id, shell]) =>
-      [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined }]));
+      [id, { ...shell, waiting: snapshot?.status === 'waiting', lines: shell.lines ?? (shell.command ? shellScreenLines(shellScreen ?? '', shell.command) : undefined) }]));
     const previous = shownShells.current as typeof next;
     if (previous.size === next.size && [...next].every(([id, shell]) => sameValue(previous.get(id), shell))) return previous;
     return shownShells.current = next;
@@ -477,6 +491,7 @@ function ChatPane({ view, resumes, setResume }: {
         snapshot,
         selected: true,
         scanError: workspaceStates[workspaceId]?.error,
+        agent: workspace?.agent,
       })
     : undefined;
   const [stopIntent, setStopIntent] = useState<StopIntent>();
@@ -559,7 +574,7 @@ function ChatPane({ view, resumes, setResume }: {
   // A machine without tmux or Claude Code: no new chat or resume starts there (a live pane still works).
   const hostOf = useHostTools();
   const hostStatus = workspace ? hostOf(workspace) : undefined;
-  const hostLacks = hostMissing(hostStatus);
+  const hostLacks = hostMissing(hostStatus, workspace ? [workspace.agent ?? "claude"] : undefined);
   const hostName = workspace?.kind === "ssh" ? machineLabel(workspace) : undefined;
   const hostBlocked = !!workspace && hostLacks.length > 0 && !paneId;
   const canType = canSend || (isDraft && !launch && !busy && (!hostBlocked || disconnected)) || !!(disconnected && paneId && !busy);
@@ -579,7 +594,7 @@ function ChatPane({ view, resumes, setResume }: {
   const [draftFile, setDraftFile] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState(0);
   const [settingsEditor, setSettingsEditor] = useState<{
-    workspaceId: string; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
+    workspaceId: string; agy?: boolean; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
     onApply(file: string | null): void | Promise<void>; onClose(): void;
   }>();
   const [overrides, setOverrides] = useState<{ sources: SettingsOverrideSource[]; decide(decision: OverrideDecision): void }>();
@@ -646,7 +661,7 @@ function ChatPane({ view, resumes, setResume }: {
     stash: (ws, sid, update) => { const key = draftKey(ws, sid); unsentDrafts.set(key, update(unsentDrafts.get(key) ?? "")); },
     usedNames: () => snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? messageFileNames(snapshot.messages) : [],
     onError: showToast });
-  const completion = useComposerCompletion({ workspaceId, sessionId: sessionId || (isDraft ? "draft" : ""), view,
+  const completion = useComposerCompletion({ workspaceId, sessionId: sessionId || (isDraft ? "draft" : ""), view, agent: workspace?.agent,
     enabled: typing && !sending && !rewindOpen, value: attachments.text, onValue: attachments.setText, inputRef, onFile: attachments.chooseFile });
   const uploading = attachments.pending.length > 0;
   const promptSuggestion = canSend && !sending && !launch && !inTurn && activeStatus === 'idle' &&
@@ -945,7 +960,7 @@ function ChatPane({ view, resumes, setResume }: {
         !busy
       ) {
         event.preventDefault();
-        openDraft();
+        if (primary) newChat(); else openDraft();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -954,8 +969,17 @@ function ChatPane({ view, resumes, setResume }: {
 
   /** The add-folder dialog of this computer (none on Windows, which reaches SSH machines only). */
   function addLocalFolder() {
-    const local = workspaceMachines(info.platform, prefs.connections, workspaces).find(machine => machine.endpoint.kind !== "ssh");
+    const local = workspaceMachines(info.platform, agentConnections(prefs.connections, prefs.sidebarAgent), agentWorkspaces(workspaces, prefs.sidebarAgent))
+      .find(machine => machine.endpoint.kind !== "ssh");
     if (local) setWorkspaceModal({ machine: local });
+  }
+  /** The sidebar's "new chat" (and Ctrl/⌘ N): the open folder when it belongs to the sidebar's tab, else that tab's
+   * first folder; none yet: add one there. */
+  function newChat() {
+    const tab = desktopState().sidebarAgent, open = workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace;
+    const target = open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
+    if (target) openDraft(target, prefs.active);
+    else if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
   }
   /** "New chat" anywhere: a draft in that folder. No tmux pane or Claude process
    * starts until its first message is sent (sendFromDraft). */
@@ -1040,7 +1064,7 @@ function ChatPane({ view, resumes, setResume }: {
     return new Promise<string | null | undefined>(resolve => {
       let result: string | null | undefined;
       setSettingsEditor({
-        workspaceId: target.id, initial: null, mode: 'resume',
+        workspaceId: target.id, agy: target.agent === "agy", initial: null, mode: 'resume',
         onApply: async file => { await window.desktop.saveConversationSettings(target.id, sid, file); result = file; },
         onClose: () => { setSettingsEditor(undefined); resolve(result); },
       });
@@ -1051,7 +1075,7 @@ function ChatPane({ view, resumes, setResume }: {
     try {
       const record = await window.desktop.getConversationSettings(target.id, chat.id);
       setSettingsEditor({
-        workspaceId: target.id, initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
+        workspaceId: target.id, agy: target.agent === "agy", initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
         onApply: file => window.desktop.saveConversationSettings(target.id, chat.id, file),
         onClose: () => setSettingsEditor(undefined),
       });
@@ -1105,7 +1129,7 @@ function ChatPane({ view, resumes, setResume }: {
     const selectionRequest = sessionRequest.current, panePid = snapshot.panePid;
     // Closing ends this pane's Claude Code: always confirm, naming the work it stops.
     const replying = activeStatus === "working" || !!snapshot.turnControls?.running;
-    if (!await confirmAction(closeConfirmation(replying, snapshot.backgroundWork, !!navigationState?.background))) return;
+    if (!await confirmAction(closeConfirmation(replying, snapshot.backgroundWork, !!navigationState?.background, workspace.agent))) return;
     // Another chat or pane by now: this confirmation was not about it.
     if (sessionRequest.current !== selectionRequest || selected.current.sessionId !== sessionId) return;
     setBusy(true);
@@ -1171,7 +1195,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function sendFromDraft() {
     const target = workspace;
     if (!target || sessionId || launch || busy || (hostBlocked && !disconnected) || !draft.trim()) return;
-    const text = draft, command = text.trim(), policy = commandPolicy(command);
+    const text = draft, command = text.trim(), policy = policyFor(target, command);
     if (policy.kind === 'block') { setError(policy.message, target); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
       setDraft(''); composerContext.current?.querySelector<HTMLButtonElement>(`button[data-setting-kind="${policy.target}"]`)?.click();
@@ -1274,7 +1298,7 @@ function ChatPane({ view, resumes, setResume }: {
       return;
     const text = draft;
     const command = text.trim();
-    const policy = commandPolicy(command);
+    const policy = policyFor(workspace, command);
     if (policy.kind === 'block') { setError(policy.message); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
       // Lectern drives these pickers itself; typing them would leave the chat waiting on a native menu.
@@ -1413,7 +1437,7 @@ function ChatPane({ view, resumes, setResume }: {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid) return;
     if (!question) {
       setDraft(current => current === text ? '' : current);
-      if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage'));
+      if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage', words));
       return;
     }
     setDraft(current => current === text ? '' : current);
@@ -1507,7 +1531,7 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   const menuActions: SidebarMenuActions = {
-    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections,
+    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent,
     addFolder: machine => setWorkspaceModal({ machine }),
     login: machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name),
     editConnections: () => setPreferencesOpen(true),
@@ -1602,8 +1626,23 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   const visibleSelection = prefs.panes[prefs.active];
-  // A new chat can move to another folder on the same machine.
-  const sameMachineFolders = workspace ? workspaces.filter(item => machineKey(item) === machineKey(workspace)) : [];
+  // The sidebar's tab: Claude Code's machines and folders, or Antigravity's (agents.ts).
+  const tab = prefs.sidebarAgent;
+  // The CLI this pane's messages name: its folder's, or (no folder yet) the sidebar tab's.
+  const paneAgent = workspace ? workspaceAgent(workspace) : tab;
+  const words = agentWords(paneAgent);
+  // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
+  const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, paneAgent === "agy", activeStatus === "working" || activeStatus === "waiting");
+  const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
+  // The sidebar follows the conversation in front: a split may show a Claude Code conversation beside an Antigravity
+  // one, and the active pane's decides the tab (the user can still switch it by hand).
+  const frontWorkspace = workspaces.find(w => w.id === visibleSelection?.workspaceId);
+  const frontAgent = frontWorkspace && workspaceAgent(frontWorkspace);
+  useEffect(() => {
+    if (primary && frontAgent && frontAgent !== desktopState().sidebarAgent) setDesktop({ sidebarAgent: frontAgent });
+  }, [primary, frontAgent, visibleSelection?.workspaceId, prefs.active]);
+  // A new chat can move to another folder on the same machine (of the same CLI).
+  const sameMachineFolders = workspace ? workspaces.filter(item => machineKey(item) === machineKey(workspace) && workspaceAgent(item) === workspaceAgent(workspace)) : [];
   const archivedKeys = new Set(prefs.archivedSessions.map(a => archiveKey(a.workspaceId, a.sessionId)));
   const alternativeSession = Object.values(workspaceStates).flatMap(entry => (entry.data?.sessions || [])
     .filter(chat => chat.paneId || !archivedKeys.has(archiveKey(entry.data!.workspace.id, chat.id))).map(chat => ({
@@ -1645,7 +1684,8 @@ function ChatPane({ view, resumes, setResume }: {
     window.addEventListener("lectern-return-to-chat", returnToChat);
     return () => window.removeEventListener("lectern-return-to-chat", returnToChat);
   }, [view]);
-  const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !paneId && !!session?.path;
+  // Not while a switch runs: an Antigravity CLI gateway effort restarts the conversation (no pane for a moment).
+  const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !snapshot.settingBusy && !paneId && !!session?.path;
   // A saved chat's resume bar that comes with opening it (its first read and the folder list in, which a slow
   // machine takes a while for) is not news: the input area keeps it still (ConversationTranscript dockQuiet).
   const openedAt = useRef({ key: "", at: 0 }), openKey = `${workspaceId}:${sessionId ?? ""}`;
@@ -1678,9 +1718,10 @@ function ChatPane({ view, resumes, setResume }: {
           <LecternMark className="brand-mark" small />
           <span>Lectern</span>
         </div>
+        <AgentTabs value={tab} onChange={agent => setDesktop({ sidebarAgent: agent })} />
         <button
           className="new-chat-button"
-          onClick={() => openDraft(workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace, prefs.active)}
+          onClick={newChat}
         >
           <SquarePen size={17} />
           {t('app.newChatButton')}<span>{info.platform === "darwin" ? "⌘ N" : "Ctrl N"}</span>
@@ -1699,7 +1740,7 @@ function ChatPane({ view, resumes, setResume }: {
             title={
               info.demo
                 ? t('app.discoverDemo')
-                : t('app.discoverTitle')
+                : t('app.discoverTitle', agentWords(tab))
             }
           >
             <History size={15} />
@@ -1712,7 +1753,8 @@ function ChatPane({ view, resumes, setResume }: {
           platform={info.platform}
           onAddFolder={machine => setWorkspaceModal({ machine })}
           filter={filter}
-          workspaces={workspaces}
+          workspaces={tabWorkspaces}
+          connections={tabConnections}
           states={workspaceStates}
           projectsLoaded={loaded}
           expanded={expandedWorkspaces}
@@ -1821,7 +1863,7 @@ function ChatPane({ view, resumes, setResume }: {
                     className="toolbar-button"
                     disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
                     onClick={() => void closeConversation()}
-                    title={t('app.closeChatTitle')}
+                    title={t('app.closeChatTitle', words)}
                     aria-label={t('app.closeChatLabel')}
                   >
                     <Unplug size={16} />
@@ -1917,11 +1959,11 @@ function ChatPane({ view, resumes, setResume }: {
             </button>
           </div>
         )}
-        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} onRecheck={() => recheckHost(workspace)}/>}
+        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[workspace.agent ?? "claude"]} onRecheck={() => recheckHost(workspace)}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
-          <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)}/>}
-        {workspace && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
+          <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
+        {workspace && workspace.agent !== "agy" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
         {discovery?.diagnostic && (
           <div className="notice-banner">{discovery.diagnostic}</div>
         )}
@@ -1929,7 +1971,7 @@ function ChatPane({ view, resumes, setResume }: {
           .length &&
           !discovery.sessions.length && (
             <div className="notice-banner">
-              {t('app.unboundTerminal')}
+              {t('app.unboundTerminal', words)}
             </div>
           )}
         {snapshot?.notice && (
@@ -1939,7 +1981,7 @@ function ChatPane({ view, resumes, setResume }: {
           <div className="waiting-banner">
             <Terminal size={16} />
             <span>
-              {t('app.waitingTakeOver', { detail: snapshot?.navigationStatus === "waiting" && snapshot.navigationStatusDetail || t('app.waitingInput') })}
+              {t('app.waitingTakeOver', { detail: snapshot?.navigationStatus === "waiting" && snapshot.navigationStatusDetail || t('app.waitingInput', words) })}
             </span>
             <button onClick={() => setTerminalOpen(true)}>{t('app.viewTerminal')}</button>
           </div>
@@ -1951,7 +1993,7 @@ function ChatPane({ view, resumes, setResume }: {
         <TurnClockProvider zone={prefs.quotaTimeZone}>
         <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} dockQuiet={dockQuiet} workspace={workspace} sessionId={snapshot?.sessionId}
           replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
-          tasks={snapshot?.tasks} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
+          tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
           turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
           onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
           onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
@@ -1964,9 +2006,9 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="welcome">
               <LecternMark className="welcome-symbol" />
               <h1>{workspace ? t('app.startNewChat') : primary ? (workspaces.length ? t('workbench.noOpenChat') : t('app.addProjectFolder')) : t('app.chooseSplitChat')}</h1>
-              <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint'))
+              <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
                 : primary ? (workspaces.length ? t('workbench.noOpenChatHint') : sshOnly(info.platform) ? t('app.welcomeWindows')
-                  : t('app.welcomeIntro')) : t('app.splitHint')}</p>
+                  : t('app.welcomeIntro', words)) : t('app.splitHint')}</p>
               {workspace ? (
                 <div className="welcome-workspace">
                   <span>
@@ -2006,7 +2048,7 @@ function ChatPane({ view, resumes, setResume }: {
                 <div className="welcome-connect-actions">
                   {!sshOnly(info.platform) && <>
                   <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
-                    title={t('app.scanTitle')}>
+                    title={t('app.scanTitle', words)}>
                     <History size={17} />
                     {t('app.scanLocal')}
                   </button>
@@ -2101,7 +2143,7 @@ function ChatPane({ view, resumes, setResume }: {
             />
           )}
           {launch && launch.phase !== "creating" && launch.sessionId === sessionId && <div className="resume-bar first-message-bar" role="status">
-            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t('app.firstQueued')}</span>
+            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t(workspace?.agent === "agy" ? 'app.firstQueuedAgy' : 'app.firstQueued')}</span>
             {launch.phase === "waiting" && <button type="button" onClick={cancelFirstMessage}>{t('app.cancelSend')}</button>}
           </div>}
           {snapshot?.pendingFork && <div className="resume-bar">
@@ -2119,7 +2161,7 @@ function ChatPane({ view, resumes, setResume }: {
               </button>
               {/* Full access: claude --dangerously-skip-permissions (backend/bypass-launch.ts). */}
               <button className="resume-bypass" onClick={() => void resume(true)} disabled={busy || hostBlocked} aria-busy={resumingBypass || undefined}
-                {...tip(t('app.resumeBypass'), t('app.resumeBypassTip'))}>
+                {...tip(t('app.resumeBypass'), t(paneAgent === "agy" ? 'agy.resumeBypassTip' : 'app.resumeBypassTip'))}>
                 {resumingBypass ? <Loader2 size={14} className="rotating" /> : <ShieldOff size={14} />}
                 {t('app.resumeBypass')}
               </button>
@@ -2130,7 +2172,8 @@ function ChatPane({ view, resumes, setResume }: {
           {snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && <BtwPanel key={`btw:${activityScope}`} state={snapshot.btw}
             busy={sending || terminalLocked || busy} act={action => void actOnTurn(action)}/>}
           {snapshot?.goal && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId && <GoalStatus key={`goal:${activityScope}`} goal={snapshot.goal} open={goalOpen}
-            onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()} />}
+            onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()}
+            clearNote={workspace?.agent === "agy" ? t('agy.goalHowToEnd') : undefined} />}
           <TurnProgress snapshot={snapshot} />
           <form
             className={`composer${composerFocus.lock.disabled ? " composer-inactive" : ""}${attachments.dragging ? " composer-drop" : ""}`}
@@ -2145,7 +2188,7 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="composer-input">
             <textarea
               ref={inputRef}
-              aria-label={t('app.messageLabel')}
+              aria-label={t(workspace?.agent === "agy" ? 'app.messageLabelAgy' : 'app.messageLabel')}
               placeholder={promptSuggestion ?? composerPlaceholder({
                 workspace: !!workspace, sessionId: !!sessionId, snapshot: !!snapshot, paneId: !!paneId,
                 canSend, inTurn, compacting, terminalLocked, draftOccupied: !!controls?.draftOccupied,
@@ -2155,6 +2198,7 @@ function ChatPane({ view, resumes, setResume }: {
                 draft: isDraft, folderResolving: !!workspace && !sessionId && folderResolving,
                 launching: launch?.phase === "creating", pendingFirst: !!launch && launch.phase !== "creating",
                 hostBlocked: hostBlocked ? t('hostTools.composerBlocked', { ...machineParams(hostName), tools: toolList(hostLacks) }) : undefined,
+                agy: workspace?.agent === "agy",
               })}
               {...attachments.inputProps(completion.inputProps)}
               onPaste={attachments.onPaste}
@@ -2199,18 +2243,19 @@ function ChatPane({ view, resumes, setResume }: {
             <button type="button" className="composer-attach" aria-label={t('app.addFile')} disabled={!canType || rewindOpen}
               {...tip(t('app.addFile'), workspace?.kind === "ssh"
                 ? t('app.addFileSshTip')
-                : t('app.addFileLocalTip'))}
+                : t('app.addFileLocalTip', words))}
               onClick={attachments.choose}><Plus size={18} /></button>
             {attachments.fileInput}
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
             <div className="composer-settings" ref={composerContext}>
               {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} onChange={setDraftChoices}
-                file={draftFile} onFile={setDraftFile}
+                file={draftFile} onFile={setDraftFile} agy={workspace?.agent === "agy"}
                 disabled={!!launch || busy || !!disconnected} /> : <SessionSettings key={settingScope} workspaceId={workspaceId} sessionId={sessionId} paneId={paneId} status={activeStatus}
                 navigationStatus={snapshot?.navigationStatus} nativeInputReady={snapshot?.settingsInputReady}
                 pendingSettingCommand={snapshot?.pendingSettingCommand} settings={snapshot?.settings}
                 statusLineManaged={statusLineManaged} statusLine={statusLine}
                 settingBusy={!!question || questionBusy || sending || busy || snapshot?.settingBusy || snapshot?.trustBusy || terminalLocked}
+                relaunchBlocked={relaunchBlocked(snapshot)}
                 onBusyChange={value => setSettingOperationBusy(settingScope, value)}/>}
             </div>
             <div className="composer-controls">
@@ -2218,10 +2263,10 @@ function ChatPane({ view, resumes, setResume }: {
                 {turnDraft && <>
                   <button type="button" className="composer-turn-action" aria-label={t('app.queue')}
                     {...(compacting ? tip(t('app.queue'), t('app.queueCompactingTip'))
-                      : tip(t('app.queue'), t('app.queueTip')))}
+                      : tip(t('app.queue'), t('app.queueTip', words)))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("queue")}><ListEnd size={17} /></button>
                   {!compacting && <button type="button" className="composer-turn-action" aria-label={t('app.steer')}
-                    {...tip(t('app.steer'), t('app.steerTip'))}
+                    {...tip(t('app.steer'), t('app.steerTip', words))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("steer")}><Navigation size={15} /></button>}
                 </>}
                 {/* A prompt a stop put back is sent from here, even while Claude Code stays busy with background work. */}
@@ -2233,7 +2278,7 @@ function ChatPane({ view, resumes, setResume }: {
                     data-stopping={stopIntent ? '' : undefined}
                     data-pending-send={sendingPrompt ? '' : undefined}
                     disabled={!!stopIntent || !(controls?.canStop || sendingPrompt) || !paneId || !snapshot?.panePid || terminalLocked || (sending && !sendingPrompt) || busy || settingUIBusy}
-                    {...tip(t('app.stop'), t('app.stopTip'))}
+                    {...tip(t('app.stop'), t('app.stopTip', words))}
                     aria-label={t('app.stop')}
                   >
                     <Square size={13} fill="currentColor" />
@@ -2295,7 +2340,8 @@ function ChatPane({ view, resumes, setResume }: {
         <WorkspaceDialog
           workspace={"id" in workspaceModal ? workspaceModal : undefined}
           machine={"machine" in workspaceModal ? workspaceModal.machine : undefined}
-          workspaces={workspaces}
+          agent={"id" in workspaceModal ? workspaceAgent(workspaceModal) : tab}
+          workspaces={agentWorkspaces(workspaces, "id" in workspaceModal ? workspaceAgent(workspaceModal) : tab)}
           platform={info.platform}
           onClose={() => setWorkspaceModal(null)}
           onSave={saveWorkspace}
@@ -2326,7 +2372,7 @@ function ChatPane({ view, resumes, setResume }: {
       {settingsEditor && <SettingsFileEditor {...settingsEditor} />}
       {overrides && <SettingsOverrideDialog {...overrides} />}
       {preferencesOpen && <PreferencesDialog key={preferencesOpen === "pet" ? petSettingsRequest : "preferences"}
-        workspaces={workspaces} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
+        workspaces={workspaces} agent={tab} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
         initialTab={preferencesOpen === "pet" ? "pet" : undefined}
         hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
@@ -2339,9 +2385,10 @@ function ChatPane({ view, resumes, setResume }: {
       )}
       {historyImportOpen && !info.demo && (
         <HistoryImportDialog
-          workspaces={workspaces}
+          agent={tab}
+          workspaces={tabWorkspaces}
           local={!sshOnly(info.platform)}
-          machines={sshMachines(prefs.connections, workspaces)}
+          machines={sshMachines(tabConnections, tabWorkspaces)}
           initial={historyImport ? historyImport.initial : undefined}
           onClose={() => setHistoryImport(false)}
           onImport={importHistoryProjects}
@@ -2350,12 +2397,14 @@ function ChatPane({ view, resumes, setResume }: {
       )}
     </div>
   );
-  if (!primary) return content;
+  // Messages in this pane name its conversation's CLI (agents.ts AgentContext).
+  const provided = <AgentContext.Provider value={paneAgent}>{content}</AgentContext.Provider>;
+  if (!primary) return provided;
   return (
     <div className="desktop-window">
       <WindowTitlebar workspaces={workspaces} platform={info.platform}
 />
-      {content}
+      {provided}
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />
     </div>
@@ -2376,6 +2425,7 @@ function BindingDialog({
   onBind(id: string): Promise<void>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const words = useAgentWords();
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -2395,7 +2445,7 @@ function BindingDialog({
         </button>
       </div>
       <p className="modal-description">
-        {t('app.bindIntro')}
+        {t('app.bindIntro', words)}
       </p>
       <div className="binding-list">
         {discovery?.panes
@@ -2423,7 +2473,7 @@ function BindingDialog({
           ))}
         {!discovery?.panes.some((pane) => pane.active) && (
           <p className="empty-binding">
-            {rich('app.noPanes', { command: <code>{t('app.bindCommand')}</code> })}
+            {rich('app.noPanes', { command: <code>{t('app.bindCommand')}</code> }, words)}
           </p>
         )}
       </div>
@@ -2470,6 +2520,8 @@ function HelpDialog({ onClose }: { onClose(): void }) {
         <p>{t('app.helpInput')}</p>
         <h3>{t('app.helpRepliesTitle')}</h3>
         <p>{t('app.helpReplies')}</p>
+        <h3>{t('app.helpAgyTitle')}</h3>
+        <p>{t('app.helpAgy')}</p>
         <h3>{t('app.helpQuitTitle')}</h3>
         <p>{t('app.helpQuit')}</p>
       </div>

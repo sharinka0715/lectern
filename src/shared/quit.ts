@@ -2,7 +2,7 @@
 // shows and answers. The main process decides and closes (src/main/quit-guard.ts);
 // the renderer only shows this state (src/renderer/QuitDialog.tsx).
 import { backgroundParts, type BackgroundCounts } from './activity';
-import { joinList, t } from './i18n';
+import { agentWords, joinList, t, type MessageParams } from './i18n';
 import type { WorkspaceEndpoint } from './types';
 
 /** What a running conversation is doing, as far as Lectern can tell. */
@@ -32,6 +32,14 @@ export interface QuitSession {
   error?: string;
   /** Closing only the idle conversations: this one is not idle and keeps running. */
   keep?: boolean;
+  /** An Antigravity CLI conversation (Workspace.agent). */
+  agent?: 'agy';
+}
+
+/** The CLI the quit messages name: Antigravity CLI when every conversation is one, both when they are mixed. */
+export function quitWords(sessions: readonly Pick<QuitSession, 'agent'>[]): MessageParams {
+  const agy = sessions.filter(session => session.agent === 'agy').length;
+  return !agy ? {} : agy === sessions.length ? agentWords('agy') : { cli: t('quit.bothClis') };
 }
 
 /** A folder whose machine could not be checked when quitting. */

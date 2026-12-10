@@ -9,6 +9,7 @@ import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
 import { MessageDisplay } from "./MessageDisplay";
 import { ConversationSearch } from "./ConversationSearch";
 import { ConversationTaskList } from './ConversationTaskList';
+import type { TaskPlacement } from './turn-tasks';
 import type { ReplyDetail } from "./desktop-state";
 import { DOCK_ITEMS, FADE_LEAVE_MS, FadeController, dockFades, prefersReducedMotion, transcriptFades, type PinnedBox } from "./content-fade";
 import "./content-fade.css";
@@ -21,6 +22,8 @@ interface Props {
   showThinkingAsText: boolean;
   messages?: ChatMessage[];
   tasks?: SessionSnapshot['tasks'];
+  /** A finished turn's task list, at the end of that turn (turn-tasks.ts). */
+  turnTasks?: TaskPlacement['after'];
   historyPage?: SessionSnapshot["historyPage"];
   loadEarlier: (cursor: string) => Promise<void>;
   /** The turns older than the loaded messages, for the turn rail (TurnRail.tsx), and reading older pages
@@ -539,8 +542,14 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
               {error && <span className="history-page-error" role="alert">{error}</span>}
             </div>}
             <ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
-              {messages?.map(message => <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
-                onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onRewind={this.props.onRewind && this.rewind} onQuote={this.props.onQuote && this.quote} />)}
+              {/* One flat list of keyed siblings: nested arrays would be keyed by position, and loading older messages
+                  (which moves every position) would mount every message again. */}
+              {messages?.flatMap(message => {
+                const shown = <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
+                  onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onRewind={this.props.onRewind && this.rewind} onQuote={this.props.onQuote && this.quote} />;
+                return this.props.turnTasks?.id === message.id
+                  ? [shown, <ConversationTaskList key={`${message.id}#tasks`} tasks={this.props.turnTasks.tasks} turn />] : [shown];
+              })}
             </ArtifactReferenceScope>
             <ConversationTaskList tasks={this.props.tasks} />
             <div className="conversation-end" />

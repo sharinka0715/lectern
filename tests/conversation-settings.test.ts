@@ -26,7 +26,9 @@ test('default workspace identifiers preserve their persisted keys', async t => {
   assert.equal(workspaceReceipts(workspace).scope, '["fixture","local",null,null,"/sample/project",null]');
   assert.equal(fileIndexWorkspaceKey(workspace), 'fixture\n["local","",0,"/sample/project",""]');
   assert.equal(sessionSettingsTarget(workspace), '["local",null,null,"/sample/project",null]');
-  assert.equal(catalogKey(workspace), '["local",null,null,null]');
+  assert.equal(catalogKey(workspace), '["local",null,null,null,null]');
+  // In memory only; an Antigravity CLI folder on the same machine has lists of its own.
+  assert.equal(catalogKey({ ...workspace, agent: 'agy' }), '["local",null,null,"agy",null]');
   const root = await mkdtemp(join(tmpdir(), 'lectern-settings-store-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const index = new HistoryIndexDiskStore(root).forWorkspace(workspace, location)!;

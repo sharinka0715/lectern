@@ -30,6 +30,7 @@ import { gitChanges, privacyGuarded } from './git-changes';
 import type { AnswerPrompt } from './ssh-login';
 import { linkScript, startTerminalLink, type TerminalLink } from './terminal-link';
 import { inputSteps, tmuxLiteral } from './typed-input';
+import { AgyBackend } from '../agy/backend';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { missingCwdNotice, projectSlug, scanHistoryProjects } from './history';
 import { normalizeSessionTitle } from '../shared/session-title';
@@ -102,7 +103,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
@@ -114,15 +115,17 @@ export interface ReadResult { /** Asked for with `listSubagents`: every subagent
   /** The verified registration time of a process launched for this transcript. */
   rewindStartedAt?: number;
   /** The folder's absolute paths on the target (physical first, then as written): where its conversations start. */
-  folderPaths?: string[]; nativeTasks?: ConversationTask[]; endpointBilling?: EndpointBilling; transcriptPosition?: TranscriptPosition; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; activitySamples?: ActivitySample[]; subagentShells?: SubagentShellListing; statusLineManaged?: boolean; statusLine?: NativeStatusLineObservation; session: SessionInfo; screen: string; styledScreen?: string; viewport?: string; styledViewport?: string; terminalFrame?: TerminalFrame; jsonl: Buffer; reset: boolean; active: boolean; hasMore: boolean; panePid?: number; runtimeInstanceId?: string; screenCapturedAt?: string; nativeStatus?: NativeStatus; nativeWaitingFor?: string; nativeStartedAt?: number; directoryTrust?: DirectoryTrustSnapshot }
+  folderPaths?: string[]; nativeTasks?: ConversationTask[]; endpointBilling?: EndpointBilling; transcriptPosition?: TranscriptPosition; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; activitySamples?: ActivitySample[]; subagentShells?: SubagentShellListing; statusLineManaged?: boolean; statusLine?: NativeStatusLineObservation; session: SessionInfo; screen: string; styledScreen?: string; viewport?: string; styledViewport?: string; terminalFrame?: TerminalFrame; jsonl: Buffer; reset: boolean; active: boolean; hasMore: boolean; panePid?: number; runtimeInstanceId?: string; screenCapturedAt?: string; nativeStatus?: NativeStatus; nativeWaitingFor?: string; nativeStartedAt?: number; directoryTrust?: DirectoryTrustSnapshot;
+  /** An Antigravity CLI session (agy/backend.ts): its screen read by agy's layout, its status line sample. */
+  agy?: import('../agy/backend').AgyRead }
 export class SessionMappingError extends Error {
   constructor(message: string) { super(message); this.name = 'SessionMappingError'; }
 }
 /** What a folder's sessions, bindings and caches depend on: its machine and directory. Its
  * name and history-scan choice are not: enabling the scan keeps open conversations, which
  * still hold the folder as it was, and those must not count as an edit (invalidateWorkspace). */
-function workspaceSignature({ id, kind, host, port, cwd }: Workspace): string {
-  return JSON.stringify({ id, kind, host, port, cwd });
+function workspaceSignature({ id, kind, host, port, cwd, agent }: Workspace): string {
+  return JSON.stringify({ id, kind, host, port, cwd, ...(agent && { agent }) });
 }
 export class WorkspaceChangedError extends Error {
   constructor() { super('Workspace changed while scanning; refresh to use the current session bindings'); }
@@ -229,13 +232,17 @@ export class Backend {
   // When each folder's discovery last succeeded or failed: quitting trusts a failure
   // instead of waiting on the machine again (knownRunning).
   private readonly discoveries = new Map<string, { okAt?: number; failedAt?: number; error?: string }>();
+  /** Folders whose conversations run in Antigravity CLI (Workspace.agent === 'agy'). */
+  private readonly agyCli: AgyBackend;
   constructor(private readonly options: BackendOptions = {}) {
     this.transport = new Transport(options.sshConfigPath, { rehearsal: options.rehearsal, reuseUserMasters: options.reuseSshConnections,
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
     if (!options.claudeCommand) this.endpointBilling = new EndpointBillingCache(this.transport);
     this.artifacts = new WorkspaceArtifacts(this.transport);
-    this.completions = new ComposerCompletions(this.transport, this.artifacts);
+    this.completions = new ComposerCompletions(this.transport, this.artifacts, workspace => this.agyCli.skillCatalog(workspace));
     if (options.tmuxSocket && !/^[A-Za-z0-9_.-]{1,80}$/.test(options.tmuxSocket)) throw new Error('Invalid tmux socket name');
+    this.agyCli = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
+      (workspace, needs) => this.requireTools(workspace, needs));
   }
   private tmux(...args: string[]): string { return ['tmux', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
   private launchPreferences = launchPreferences(undefined);
@@ -280,7 +287,7 @@ export class Backend {
     const paneList = this.tmux('list-panes', '-a', '-F', PANE_FORMAT);
     // Only panes Lectern started (tmux sessions named lectern-…) and panes the user
     // explicitly bound are considered. Windows the user opened are never read.
-    return `{ ${paneList} 2>/dev/null || true; } | awk -F '[|]~lectern~[|]' '$4 ~ /^lectern-/ || $8 == "manual"'`;
+    return `{ ${paneList} 2>/dev/null || true; } | awk -F '[|]~lectern~[|]' '($4 ~ /^lectern-/ && $4 !~ /^lectern-agy-/) || $8 == "manual"'`;
   }
   private probeScript(location: Location): string {
     // Keep unrelated process arguments on the target. One remote command
@@ -473,7 +480,7 @@ ${presenceReadScript(location.claudeDir)}`;
     return diagnostic.operation('backend.host_check', { kind: machine.kind, host: machine.host, port: machine.port }, async (): Promise<HostCheck> => {
       try {
         // A test double for claude may not answer --version; only the real CLI is asked.
-        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', version: !this.options.claudeCommand });
+        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', version: !this.options.claudeCommand });
         const { stdout } = await this.transport.run(machine, script, { tag: 'host.tools', timeoutMs: 20_000, maxBytes: 64 * 1024 });
         const tools = parseHostProbe(stdout.toString('utf8'));
         diagnostic.event('backend.host_check.result', { kind: machine.kind, host: machine.host, system: tools.system, distro: tools.distro, managers: tools.managers,
@@ -494,7 +501,7 @@ ${presenceReadScript(location.claudeDir)}`;
       if (/timed out; no input is retried/.test(check.message)) return;
       throw new Error(check.message);
     }
-    const missing = missingTools(check.tools);
+    const missing = missingTools(check.tools, workspace.agent === 'agy' ? ['agy'] : ['claude']);
     if (missing.some(tool => needs.includes(tool))) throw new HostToolsError(this.toolsMessage(workspace, missing), missing);
   }
   private toolsMessage(workspace: Workspace, missing: readonly HostTool[]) {
@@ -551,9 +558,12 @@ exit 1`;
     return path;
   }
   async discoverHistoryProjects(target: HistoryTarget): Promise<HistoryScan> {
-    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind }, () => scanHistoryProjects(target, this.transport));
+    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind, agent: target?.agent }, () => target?.agent === 'agy'
+      ? this.agyCli.scanHistory(validateWorkspace({ id: 'history-discovery', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port }))
+      : scanHistoryProjects(target, this.transport));
   }
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
+    if (workspace.agent === 'agy') return this.agyCli.discover(workspace, baselines);
     const outcome = (patch: { okAt?: number; failedAt?: number; error?: string }) =>
       this.discoveries.set(workspace.id, { ...this.discoveries.get(workspace.id), ...patch });
     return this.discoverNow(workspace, baselines).then(result => { outcome({ okAt: Date.now() }); return result; }, error => {
@@ -667,6 +677,12 @@ exit 1`;
   }
   private async getSession(workspace: Workspace, sessionId: string): Promise<SessionInfo> {
     assertSessionId(sessionId);
+    if (workspace.agent === 'agy') {
+      // An agy folder's conversations come from agy's own index and panes (settings files, for one).
+      const session = (await this.agyCli.discover(workspace)).sessions.find(item => item.id === sessionId);
+      if (!session) throw new Error('Session does not belong to this workspace');
+      return session;
+    }
     const locating = this.locate(workspace);
     const revision = this.revision(workspace.id);
     await locating;
@@ -711,6 +727,7 @@ exit 1`;
     return { callback, hooks, nonce, settings };
   }
   async inspectConversationSettings(workspace: Workspace, file: string | null, options: { launch?: boolean; sessionId?: string; nonce?: string } = {}): Promise<SettingsFileValidation> {
+    if (workspace.agent === 'agy') return this.agyCli.inspectSettings(workspace, file, !!options.launch);
     try {
       const normalized = normalizeSettingsPath(file);
       if (!normalized && !options.launch) return { settingsFile: null, overrides: [] };
@@ -779,6 +796,7 @@ exit 1`;
     } finally { await invocation.staged?.remove().catch(() => {}); }
   }
   async validateConversationSettings(workspace: Workspace, file: string | null) {
+    if (workspace.agent === 'agy') return this.agyCli.validateSettings(workspace, file);
     const validation = await this.inspectConversationSettings(workspace, file);
     if (validation.error) return { validation };
     try {
@@ -789,6 +807,7 @@ exit 1`;
     }
   }
   async probeModelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
+    if (workspace.agent === 'agy') return this.agyCli.modelCatalog(workspace, file);
     return diagnostic.operation('backend.model_probe', { workspaceId: workspace.id, kind: workspace.kind, host: workspace.host }, async () => {
       const { catalog } = await this.probeSettings(workspace, file);
       if (!catalog) throw new Error(t('conversationSettings.cliFailed'));
@@ -923,10 +942,12 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     return uploadAttachment(this.transport, validateWorkspace(workspace), name, data);
   }
   async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }): Promise<SessionInfo> {
+    if (workspace.agent === 'agy') return this.agyCli.createSession(workspace, launch, choices, file);
     if (launch) assertSessionId(launch.id);
     return this.launch(workspace, launch?.id ?? randomUUID(), false, undefined, choices, file, launch?.nonce);
   }
   async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
+    if (workspace.agent === 'agy') return this.agyCli.renameSession(workspace, sessionId, value);
     const title = normalizeSessionTitle(value);
     return this.withInput(workspace, sessionId, async () => {
       const discovery = await this.discover(workspace);
@@ -972,8 +993,25 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   }
   /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
   async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
+    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null, options.agyChoices);
     assertSessionId(sessionId);
     return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
+  }
+  /** Antigravity CLI through an enterprise model gateway: restart the running conversation with another effort
+   * (agy/backend.ts relaunch), its settings file as before; `choices` and `bypass` are how it ran. */
+  async agyRelaunch(workspace: Workspace, sessionId: string, paneId: string, panePid: number, choices: LaunchChoices, bypass: boolean): Promise<SessionInfo> {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.withInput(workspace, sessionId, () => this.agyCli.relaunch(workspace, sessionId, { paneId, pid: panePid }, choices, bypass,
+      this.conversationSettings(workspace, sessionId)?.settingsFile ?? null));
+  }
+  /** What an Antigravity CLI gateway conversation runs with, remembered for its next resume. */
+  async saveAgyLaunch(workspace: Workspace, sessionId: string, choices: LaunchChoices) {
+    assertSessionId(sessionId);
+    await this.options.conversationSettings?.saveAgyLaunch?.(workspace, sessionId, choices);
+  }
+  agyLaunch(workspace: Workspace, sessionId: string): LaunchChoices | undefined {
+    assertSessionId(sessionId);
+    return this.options.conversationSettings?.agyLaunch?.(workspace, sessionId);
   }
   pendingFork(workspace: Workspace, sessionId: string) {
     const scope = sessionSettingsTarget(workspace);
@@ -981,6 +1019,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
       return {paneId:record.source.id, panePid:record.source.pid};
   }
   async forkSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }> {
+    if (workspace.agent === 'agy') return this.agyCli.forkSession(workspace, sessionId, paneId, panePid);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1100,6 +1139,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   /** The conversations running in a folder now, with their pane PIDs: one tmux probe and one
    * screen read, no history scan, nothing remembered. For quitting. */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
+    if (workspace.agent === 'agy') return this.agyCli.runningSessions(workspace);
     return diagnostic.operation('backend.running_sessions', { workspaceId: workspace.id }, async () => {
       const location = await this.locate(workspace), probed = await this.probe(workspace);
       const panes = probed.filter(pane => this.paneBelongs(pane, location, !!pane.sessionId && !!this.sessions.get(this.key(workspace, pane.sessionId))?.path));
@@ -1120,6 +1160,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
    * Claude Code is already gone counts as closed; one that moved or changed fails. */
   /** A conversation listed by the quit dialog; `idleOnly`: only while Claude Code says it is idle (no reply, dialog or background work). */
   async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<void> {
+    if (workspace.agent === 'agy') { await this.agyCli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly); return; }
     assertSessionId(sessionId); assertPaneId(paneId);
     const location = await this.locate(workspace), panes = await this.probe(workspace);
     const pane = panes.find(item => item.id === paneId);
@@ -1133,6 +1174,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     await this.closeSession(workspace, sessionId, paneId, pane.pid, false, idleOnly);
   }
   async closeSession(workspace: Workspace, sessionId: string, expectedPane: string, expectedPid: number, rediscover = true, idleOnly = false): Promise<SessionInfo | null> {
+    if (workspace.agent === 'agy') return this.agyCli.closeSession(workspace, sessionId, expectedPane, expectedPid, idleOnly);
     assertPaneId(expectedPane);
     if (!Number.isSafeInteger(expectedPid) || expectedPid < 1) throw new Error(t('backend.invalidPid'));
     return diagnostic.operation('backend.close', { workspaceId: workspace.id, sessionId, expectedPane, expectedPid }, () =>
@@ -1210,6 +1252,7 @@ remaining=$(list_target)
     ].map(([option, value]) => this.tmux('set-option', '-p', '-t', paneId, option, value)).join('\n'));
   }
   async bindSession(workspace: Workspace, sessionId: string, paneId: string): Promise<void> {
+    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
     assertPaneId(paneId);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const panes = await this.probe(workspace), pane = panes.find(p => p.id === paneId);
@@ -1258,6 +1301,7 @@ remaining=$(list_target)
   /** Read-only access to the predecessor's complete ORIGINAL file, including
    * any branch that was not copied after the matching compact boundary. */
   async readHandoffHistory(workspace: Workspace, tipSessionId: string, sourceSessionId: string, cursor?: HistoryCursor, sizeMiB = 0.125): Promise<HistoryPage> {
+    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
     assertSessionId(sourceSessionId);
     await this.getSession(workspace,tipSessionId);
     const key = this.key(workspace,tipSessionId), layout = this.physicalPages.get(key);
@@ -1292,6 +1336,7 @@ remaining=$(list_target)
   }
   /** The subagent transcripts of a session, newest first, with their meta files. */
   async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
+    if (workspace.agent === 'agy') return this.agyCli.listSubagents(workspace, sessionId);
     const dirs = await this.subagentDirs(workspace, sessionId);
     const { stdout } = await this.transport.run(workspace, subagentListScript(dirs, sessionId), { tag: 'session.subagents', maxBytes: 4 * 1024 * 1024 });
     return decodeSubagentList(stdout);
@@ -1299,6 +1344,7 @@ remaining=$(list_target)
   /** A subagent's own transcript, read like the open conversation's: the newest
    * page first (reset), then appended bytes from `cursor`. */
   async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
+    if (workspace.agent === 'agy') return this.agyCli.readSubagent(workspace, sessionId, agentId, cursor);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     const response = await this.transport.run(workspace, liveTranscriptScript(files, cursor, true), { tag: 'session.subagent', maxBytes: 2 * 1024 * 1024 });
     const window = decodeFileWindow(response.stdout);
@@ -1316,21 +1362,25 @@ remaining=$(list_target)
   }
   /** A window of a background shell's or monitor's native output file (task-output-files.ts). */
   async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
+    if (workspace.agent === 'agy') return this.agyCli.readTaskOutput(workspace, sessionId, taskId, window);
     const script = taskOutputScript(await this.subagentDirs(workspace, sessionId), sessionId, taskId, window);
     const { stdout } = await this.transport.run(workspace, script, { tag: 'session.task_output', maxBytes: window.limit + 1024 });
     return decodeTaskOutput(stdout);
   }
   async readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
+    if (workspace.agent === 'agy') return this.agyCli.readSubagentOlder(workspace, sessionId, agentId, cursor, sizeMiB);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     return new TranscriptPages(this.transport, workspace, sessionId, files, '', agentId).older(cursor, sizeMiB);
   }
   /** The last goal record before the first page (TranscriptPages.lastGoalStatus); not across a resumed layout. */
   async readGoalBefore(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<JsonRecord | undefined> {
+    if (workspace.agent === 'agy') return undefined;
     if (cursor.layout || this.physicalPages.get(this.key(workspace, sessionId))) return;
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     return new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).lastGoalStatus(cursor);
   }
   async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
+    if (workspace.agent === 'agy') return this.agyCli.readOlderHistory(workspace, sessionId, cursor, sizeMiB);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const key = this.key(workspace,sessionId), layout = this.physicalPages.get(key);
     if (layout) {
@@ -1344,6 +1394,7 @@ remaining=$(list_target)
   /** The selected branch's turns older than `cursor`, walked back from `tip`, the parent the oldest loaded
    * record names (turn-index.ts): one pass on the target, a few KB on the wire. */
   async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
+    if (workspace.agent === 'agy') return this.agyCli.turnIndex(workspace, sessionId, cursor, tip);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const key = this.key(workspace, sessionId), layout = this.physicalPages.get(key);
     if (layout) {
@@ -1356,6 +1407,14 @@ remaining=$(list_target)
     return { entries, ...(compaction && { compaction }) };
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false, scanSubagentShells = false): Promise<ReadResult> {
+    if (workspace.agent === 'agy') {
+      const result = await this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
+      // A new chat's gateway launch also under the conversation agy named, which lists it once this app no longer
+      // knows the chat's own id.
+      const conversation = result.agy?.conversationId;
+      if (conversation && conversation !== sessionId) await this.options.conversationSettings?.inherit?.(workspace, sessionId, conversation);
+      return result;
+    }
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {
     const key = this.key(workspace, sessionId), generation = this.readGenerations.get(key) ?? 0;
     this.readGenerations.set(key, generation);
@@ -1571,6 +1630,7 @@ ${after}`;
     });
   }
   private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime): Promise<string> {
+    if (workspace.agent === 'agy') { this.inputGuards.delete(this.key(workspace, sessionId)); return (await this.agyCli.paneOf(workspace, sessionId, expected?.panePid)).id; }
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const pane = this.currentPane(await this.probe(workspace), session, location);
     if (!pane?.active) throw new Error('Claude is not running in this pane. Resume the conversation before sending; input was not sent.');
@@ -1630,6 +1690,7 @@ ${after}`;
     try { return await operation(); } finally { this.sending.delete(lease); this.inputGuards.delete(this.key(workspace, sessionId)); this.screenCache = undefined; }
   }
   async sendMessage(workspace: Workspace, sessionId: string, text: string, expectedEmptyPane?: string): Promise<void> {
+    if (workspace.agent === 'agy') return this.agyCli.sendMessage(workspace, sessionId, text);
     return diagnostic.operation('backend.send', { workspaceId: workspace.id, sessionId }, async () => {
     if (typeof text !== 'string' || !text.trim() || text.length > 100_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) throw new Error('Message must be 1–100,000 characters without terminal control codes');
     return this.withInput(workspace, sessionId, () => this.submitText(workspace, sessionId, text, expectedEmptyPane));
@@ -1851,7 +1912,18 @@ ${after}`;
       });
     });
   }
+  /** agy folders: ask a /btw side question and read its answer (agy/backend.ts askBtw). */
+  agyBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string) {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.agyCli.askBtw(workspace, sessionId, paneId, panePid, question);
+  }
+  /** agy folders: rewind to the first of `prompts` (the rest are the prompts after it) in agy's own menu. */
+  agyRewind(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]) {
+    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
+    return this.agyCli.rewindTo(workspace, sessionId, paneId, panePid, prompts);
+  }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void, position?: TranscriptPosition, instanceId?: string) {
+    if (workspace.agent === 'agy') return this.agyCli.turnAction(workspace, sessionId, paneId, panePid, action);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1868,6 +1940,7 @@ ${after}`;
   }
   /** A step of a /btw side question in this pane (native-btw.ts). */
   async btwStep(workspace: Workspace, sessionId: string, paneId: string, panePid: number, step: BtwStep) {
+    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, () =>
@@ -1892,6 +1965,7 @@ ${after}`;
   }
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativePermissionScreen,
     action: PermissionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, call?: PermissionCall): Promise<boolean | void> {
+    if (workspace.agent === 'agy') return this.agyCli.answerPermission(workspace, sessionId, paneId, panePid, screen, action);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -2315,10 +2389,16 @@ sleep 0.1`, false, undefined, true), async () => {
     return this.settings.bindChoices({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, paneId, choices);
   }
   async setUltracode(workspace: Workspace, sessionId: string, on: boolean, expected?: SettingRuntime): Promise<{ ultracode: boolean; message: string }> {
+    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
     return this.withInput(workspace, sessionId, () => this.settings.setUltracode(this.settingDriver(workspace, sessionId, { expected }),
       { workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, on));
   }
   async setSessionSetting(workspace: Workspace, sessionId: string, token: string, optionId: string, expected?: SettingRuntime, mode: SettingSwitchMode = 'menu'): Promise<SessionSettingSnapshot> {
+    if (workspace.agent === 'agy') return this.withInput(workspace, sessionId, async () => {
+      const { kind, choice, applied } = this.settings.takeChoice({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, token, optionId);
+      await this.agyCli.switchSetting(workspace, sessionId, expected?.panePid, kind, choice.value ?? choice.label, choice.label);
+      return applied;
+    });
     return this.withInput(workspace, sessionId, async () => {
       const driver = this.settingDriver(workspace, sessionId, { expected }), context = { workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) };
       // Inline: one typed command. Choices without an inline name use the menu.
@@ -2378,12 +2458,14 @@ sleep 0.1`, false, undefined, true), async () => {
     };
   }
   async getDirectoryTrust(workspace: Workspace, sessionId: string): Promise<DirectoryTrustSnapshot | undefined> {
+    if (workspace.agent === 'agy') return undefined;
     return this.withInput(workspace, sessionId, async () => {
       const location = await this.locate(workspace), session = await this.getSession(workspace, sessionId), revision = this.configRevision(workspace.id);
       return this.directoryTrust.get(this.directoryTrustDriver(workspace, session, location, revision), { workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${revision}` });
     });
   }
   async respondDirectoryTrust(workspace: Workspace, sessionId: string, token: string, decision: DirectoryTrustDecision): Promise<DirectoryTrustResult> {
+    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
     return this.withInput(workspace, sessionId, async () => {
       const location = await this.locate(workspace), session = await this.getSession(workspace, sessionId), revision = this.configRevision(workspace.id);
       return this.directoryTrust.respond(this.directoryTrustDriver(workspace, session, location, revision), { workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${revision}` }, token, decision);

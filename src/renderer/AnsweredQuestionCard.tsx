@@ -20,7 +20,11 @@ export function AnsweredQuestionCard({ tool }: { tool: ToolBlock }) {
         {row.header && <span className="answered-question-header">{row.header}</span>}
         <span className="answered-question-text">{row.question}</span>
       </div>
-      {answered && <div className="answered-question-answer" data-unanswered={!row.answer || undefined}>{row.answer ?? t('chat.questionNotAnswered')}</div>}
+      {answered && (row.written === undefined
+        ? <div className="answered-question-answer" data-unanswered={!row.answer || undefined}>{row.answer ?? t(row.skipped ? 'chat.questionSkipped' : 'chat.questionNotAnswered')}</div>
+        // Antigravity CLI: the options picked, then what was typed in, marked as such.
+        : <>{row.choices?.length ? <div className="answered-question-answer">{row.choices.join(', ')}</div> : null}
+          <div className="answered-question-answer" data-written=""><span className="answered-question-written">{t('chat.questionWritten')}</span>{row.written}</div></>)}
       {answered && row.notes && <div className="answered-question-notes">{t('chat.questionNotes', { notes: row.notes })}</div>}
     </li>)}</ol> : answered && tool.result ? <p className="answered-question-raw">{tool.result}</p> : null}
   </section>;

@@ -5,11 +5,14 @@ export const TURN_OPENING = 240;
  * never flattened). */
 const TURN_SOURCE = 512, TURN_SOURCE_MAX = 8192;
 
+// HTML some models write (Antigravity's Gemini): a line break, comments and inline formatting tags.
+const HTML_BREAKS = /<br\s*\/?>|<!--[\s\S]*?-->/gi, HTML_TAGS = /<\/?(?:b|strong|i|em|u|sup|sub|kbd|mark|small|span)(?:\s[^<>]*)?>/gi;
 function flatten(text: string) {
-  return text.replace(/\*\*|__|`/g, '').replace(/^\s*#+\s+/, '').replace(/\s+/gu, ' ').trim();
+  return text.replace(HTML_BREAKS, ' ').replace(HTML_TAGS, '').replace(/\*\*|__|`/g, '').replace(/^\s*#+\s+/, '').replace(/\s+/gu, ' ').trim();
 }
 
-/** One line of an opening: whitespace collapsed, Markdown emphasis, code and heading marks dropped, cut at TURN_OPENING. */
+/** One line of an opening: whitespace collapsed, Markdown emphasis, code and heading marks and HTML line breaks and
+ * formatting tags dropped, cut at TURN_OPENING. */
 export function turnOpening(text: string): string {
   for (let size = TURN_SOURCE; ; size *= 4) {
     const cut = text.length > size;

@@ -31,8 +31,9 @@ const machineKey = (workspace: Workspace) => catalogKey(workspace).slice(0, -'nu
 /** One configuration of Claude Code on one machine: the endpoint, and the
  * conversation's optional settings file. */
 export function catalogKey(workspace: Workspace, file: string | null = null): string {
+  // Claude Code and Antigravity CLI list different models on the same machine.
   return JSON.stringify([workspace.kind, workspace.kind === 'ssh' ? workspace.host : null, workspace.kind === 'ssh' ? workspace.port ?? null : null,
-    file]);
+    workspace.agent ?? null, file]);
 }
 
 /** Model and effort lists read once per machine and configuration through the

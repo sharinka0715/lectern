@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> bgtest please
+
+  Starting it.
+
+● Ran (for i in 1 2 3 4 5 6; do echo line $i; sleep 1; done) (ctrl+o to expand)
+
+  It runs in the background.
+
+  Background finished.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Tasks
+Agent Backgrounded
+> ● [18:07:27] for i in 1 2 3 4 5 6; do echo line $i; sleep 1; done                                   completed (exit 0)
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter View output  k Kill Task  x Remove Task From List
+
+                                                                                                              Fake Model
+
+
+
+
+
+
+
+
+
+
+
+

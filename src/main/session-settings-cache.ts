@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { NativeStatusLineObservation, SessionSettingKind, SessionSettingOption, SessionSettingSnapshot, SessionSettingsState } from '../shared/types';
 import { settingKinds, type CatalogEntry } from './model-catalogs';
-import { EFFORT_LEVELS, type EffortLevel, type ModelCatalog } from '../shared/model-catalog';
+import { EFFORT_LEVELS, type AgyOrchestrator, type EffortLevel, type ModelCatalog } from '../shared/model-catalog';
 import type { SessionSettingsDiskStore, VerifiedSelections } from './session-settings-disk-store';
 import { t } from '../shared/i18n';
+import { agyGatewayEffort } from '../agy/models';
+import { orchestratorRoles, orchestratorSaved } from '../shared/agy-orchestrator';
 
 export interface SessionSettingsHandle {
   readonly targetKey: string;
@@ -40,10 +42,12 @@ export function currentModelIndex(catalog: ModelCatalog, selection?: Selection, 
   const unique = (matches: number[]) => matches.length === 1 ? matches[0] : undefined;
   const rows = catalog.models.map((row, index) => ({ row, index }));
   if (selection) return unique(rows.filter(({ row }) => row.label === selection.label && row.description === selection.description).map(({ index }) => index));
-  if (!line?.modelId && !line?.modelName) return;
+  if (!line?.modelId && !line?.modelName && !line?.modelFamily) return;
   for (const test of [
     ({ row }: typeof rows[number]) => !!line.modelId && row.value === line.modelId,
     ({ row }: typeof rows[number]) => !!line.modelName && row.label === line.modelName,
+    // Antigravity CLI: a variant's row ("Gemini 4 Neon" for "Gemini 4 Neon (High)", "Orchestrator" for "Orchestrator (Neon)").
+    ({ row }: typeof rows[number]) => !!line.modelFamily && (row.efforts.length > 0 || !!row.orchestrator) && row.label === line.modelFamily,
     ({ row }: typeof rows[number]) => !!line.modelId && row.value !== 'default' && !!row.resolvedModel && withoutContext(row.resolvedModel) === withoutContext(line.modelId),
   ]) {
     const matches = rows.filter(test).map(({ index }) => index);
@@ -101,6 +105,7 @@ export class SessionSettingsCache {
     if (!entry) return;
     const catalog = source?.catalog;
     const menus: SessionSettingsState['menus'] = {};
+    let orchestrator: AgyOrchestrator | undefined;
     if (catalog && source) {
       const live = line?.sessionId === handle.sessionId ? line : undefined;
       const reported = (kind: SessionSettingKind) => kind === 'model' ? live?.modelId : live?.effort;
@@ -108,10 +113,15 @@ export class SessionSettingsCache {
       // closed. A just-verified native write, however, can precede its callback.
       const selection = (kind: SessionSettingKind) => entry.receipts[kind] || !reported(kind) ? entry.observed[kind] : undefined;
       const modelIndex = currentModelIndex(catalog, selection('model'), live);
-      const modelOptions = catalog.models.map((row, index) => ({ id: source.rowIds[index], label: row.label, description: row.description, current: index === modelIndex }));
+      // Antigravity CLI's Orchestrator: its saved Planner and Executor as the row's description.
+      const modelOptions = catalog.models.map((row, index) => ({ id: source.rowIds[index], label: row.label,
+        description: row.description ?? (row.orchestrator && orchestratorRoles(row.orchestrator)), current: index === modelIndex }));
+      orchestrator = modelIndex !== undefined ? catalog.models[modelIndex].orchestrator : undefined;
       const levels = effortLevels(catalog, modelIndex);
       const effortSelection = selection('effort');
-      const effortCurrent = effortSelection ? levels.filter(level => level === effortSelection.label)
+      // Through an enterprise model gateway agy reports no effort: the level Lectern started it with on that model.
+      const gateway = live?.agyGateway, gatewayEffort = gateway && agyGatewayEffort(catalog.models, modelIndex, gateway);
+      const effortCurrent = gateway ? levels.filter(level => level === gatewayEffort) : effortSelection ? levels.filter(level => level === effortSelection.label)
         : live?.effort ? levels.filter(level => level === live.effort!.toLowerCase()) : [];
       const effortOptions = levels.map(level => ({ id: source.effortIds[level], label: level, current: effortCurrent.length === 1 && effortCurrent[0] === level }));
       const common = { source: 'catalog' as const, sessionId: handle.sessionId, paneId: handle.paneId, observedAt: catalog.observedAt, complete: true };
@@ -120,7 +130,8 @@ export class SessionSettingsCache {
       menus.effort = { ...common, kind: 'effort', token: entry.tokens.effort, command: '/effort', options: effortOptions,
         currentOptionId: effortOptions.find(option => option.current)?.id,
         ...(catalog.defaults.ultracodeAvailable !== undefined && { ultracodeAvailable: catalog.defaults.ultracodeAvailable }),
-        ...(!levels.length && { detail: t('main.noEffortLevels') }), ...entry.receipts.effort };
+        ...(!levels.length && { detail: orchestrator ? t('agy.orchestratorEffort', { saved: orchestratorSaved(orchestrator) }) : t('main.noEffortLevels') }), ...entry.receipts.effort,
+        ...(gateway && { relaunch: true, detail: [t('agy.gatewayEffortNote'), ...(levels.length && !gatewayEffort && modelIndex !== undefined ? [t('agy.gatewayEffortUnknown')] : [])].join(' ') }) };
     }
     const error = !catalog ? source?.error : undefined;
     return {
@@ -130,6 +141,7 @@ export class SessionSettingsCache {
       ...(entry.ultracode !== undefined ? { ultracode: entry.ultracode } : {}),
       ...(error ? { error, errors: { model: error, effort: error } } : {}),
       ...(catalog?.version ? { cliVersion: catalog.version } : {}),
+      ...(orchestrator ? { orchestrator: { ...orchestrator } } : {}),
     };
   }
 

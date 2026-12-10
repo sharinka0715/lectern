@@ -9,7 +9,7 @@ import type { TranscriptAttachment } from './transcript-attachments';
 import { JsonlDecoder, type JsonRecord } from './jsonl';
 import { isTranscriptTurnStart, recordRow, TranscriptStore, type TranscriptChange, type TranscriptRow } from './transcript-store';
 import { TranscriptUsage } from './session-telemetry';
-import { alignPreview, extractPreview, matchText } from './screen';
+import { alignPreview, extractPreview, matchText, type ScreenPreview } from './screen';
 import { diagnostic, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { joinList, t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
@@ -684,9 +684,14 @@ export class MessageDisplay {
   }
 
   ingestScreen(screen: string, viewport?: string): void {
+    this.ingestPreview((userText, known) => extractPreview(screen, userText, known, viewport));
+  }
+  /** A screen read some other way (Antigravity CLI's, agy/screen.ts): `extract` gets the current
+   * turn's prompt and the text known so far and returns what the screen shows of its reply. */
+  ingestPreview(extract: (userText: string, known: string) => ScreenPreview): void {
     const turn = this.foreground;
     const canonical = turn ? this.canonicalText(turn) : '';
-    const preview = extractPreview(screen, turn?.user?.text ?? '', turn?.preview || canonical, viewport);
+    const preview = extract(turn?.user?.text ?? '', turn?.preview || canonical);
     this.terminalStatus = preview.status;
     if (turn?.finished && !turn.durationComplete && !turn.shell && preview.status === 'working' && canonical && preview.anchored) {
       // A stop hook or continuation can produce a new response in the same

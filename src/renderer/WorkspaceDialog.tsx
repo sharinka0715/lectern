@@ -1,4 +1,5 @@
-import { useDesktopState } from "./desktop-state";
+import { useDesktopState, type AgentKind } from "./desktop-state";
+import { agentConnections, agentField, agentLabel, workspaceAgent } from "./agents";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderOpen, Laptop, Server, X } from "lucide-react";
 import type { HostKind, Workspace, WorkspaceEndpoint } from "../shared/types";
@@ -10,6 +11,7 @@ import { sshMachines } from "./ssh-machines";
 import { t } from '../shared/i18n';
 
 export function WorkspaceDialog({
+  agent,
   workspace,
   platform,
   onClose,
@@ -20,6 +22,8 @@ export function WorkspaceDialog({
 }: {
   machine?: WorkspaceMachine;
   workspace?: Workspace;
+  /** The sidebar tab the folder belongs to: who runs its conversations, Claude Code or Antigravity CLI. */
+  agent: AgentKind;
   /** Folders already added: their SSH machines are offered with the saved connections. */
   workspaces?: Workspace[];
   platform: string;
@@ -28,7 +32,8 @@ export function WorkspaceDialog({
   onRemove?(id: string): Promise<void>;
 }) {
   const { connections } = useDesktopState();
-  const knownMachines = sshMachines(connections, workspaces);
+  // The machines of this folder's tab only: the other tab keeps its own list.
+  const knownMachines = sshMachines(agentConnections(connections, agent), workspaces);
   const cwdInputId = useId();
   const endpoint = workspace ?? machine?.endpoint;
   const [kind, setKind] = useState<HostKind>(
@@ -85,6 +90,7 @@ export function WorkspaceDialog({
         cwd: path,
         // A new folder starts without scanning its saved conversations; editing keeps the choice.
         ...(workspace ? workspace.historyScan === false && { historyScan: false as const } : { historyScan: false as const }),
+        ...agentField(workspace ? workspaceAgent(workspace) : agent),
       });
       onClose();
     } catch (e) {
@@ -110,7 +116,9 @@ export function WorkspaceDialog({
       <form onSubmit={submit}>
         <div className="modal-header">
           <div>
-
+            {/* Which CLI runs the folder's conversations: the sidebar tab it was added on. */}
+            <span className="eyebrow" data-folder-agent={workspace ? workspaceAgent(workspace) : agent}>
+              {t('dialogs.folderAgent', { name: agentLabel(workspace ? workspaceAgent(workspace) : agent) })}</span>
             <h2 id="workspace-dialog-title">
               {t(workspace ? 'dialogs.editFolder' : machine ? 'dialogs.addProjectFolder' : 'dialogs.connectFolder')}
             </h2>

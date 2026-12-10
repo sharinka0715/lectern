@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { BellOff, CircleHelp, Clock, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
-import type { EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
+import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
 import { fullResetTime, quotaCountdown, zonedAsOf, zonedReset } from "./quota-time";
 import { tip } from "./Tooltip";
-import { formatNumber, t, type MessageKey } from "../shared/i18n";
+import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from "../shared/i18n";
+import { useAgent } from "./agents";
 import { rich } from "./i18n";
 
 const number = { format: (value: number) => formatNumber(value, { maximumFractionDigits: 1 }) };
@@ -25,10 +26,16 @@ export function autoCompactWindowEstimate(tokens: number, percent: number, capac
 }
 
 const share = (percent: number) => percent > 0 && percent < 0.1 ? "<0.1%" : `${number.format(percent)}%`;
+/** Antigravity CLI reports its shares with decimals, Claude Code its context share whole: an Antigravity status bar
+ * shows them whole too, its hover cards to the hundredth. */
+const preciseShare = (percent: number) => percent > 0 && percent < 0.01 ? "<0.01%" : percent > 99.99 && percent < 100 ? ">99.99%"
+  : `${formatNumber(percent, { maximumFractionDigits: 2 })}%`;
+const wholeShare = (percent: number) => `${formatNumber(Math.round(percent))}%`;
 
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
-}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">) {
+}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">, words: MessageParams, agent: string) {
+  const agy = agent === 'agy';
   if (statusLineManaged && statusLine) {
     const { usedPercentage, contextWindowSize: capacity, inputTokens } = statusLine;
     if (capacity !== undefined || inputTokens !== undefined || usedPercentage !== undefined) {
@@ -37,17 +44,21 @@ function contextDisplay({
       const percent = usedPercentage ?? exact;
       // From 2.1.336, with auto-compact on, the native share is of the auto-compact window while the capacity stays the
       // model's window. A share that the exact counters cannot round to is of that smaller window.
-      const autoCompact = usedPercentage !== undefined && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
+      // Antigravity CLI's share is of its whole window (its total input; the counters are of the latest request).
+      const autoCompact = !agy && usedPercentage !== undefined && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
       const counts = inputTokens !== undefined || capacity !== undefined
         ? `${inputTokens === undefined ? "—" : number.format(inputTokens)} / ${capacity === undefined ? "—" : number.format(capacity)} tokens`
         : t('telemetry.tokensUnknown');
-      const percentageLabel = percent === undefined ? undefined : share(percent);
-      const label = percentageLabel ?? t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
+      const percentageLabel = percent === undefined ? undefined : agy ? preciseShare(percent) : share(percent);
+      const unknown = t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
+      const label = percent !== undefined && agy ? wholeShare(percent) : percentageLabel ?? unknown;
       const estimate = autoCompact ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       return {
         inputTokens, percent, counts, label, caption: t('telemetry.context'), autoCompact,
+        // The share the hover card names, and the one the ring's colour follows (the number shown).
+        exactLabel: percentageLabel ?? unknown, shown: percent !== undefined && agy ? Math.round(percent) : percent,
         title: [
-          t('telemetry.sourceStatusLine'),
+          t('telemetry.sourceStatusLine', words),
           inputTokens === undefined ? t('telemetry.noInputYet') : t('telemetry.contextInput', { tokens: number.format(inputTokens) }),
           ...autoCompact ? [
             t('telemetry.modelWindowUsed', { tokens: number.format(capacity!), percent: share(exact!) }),
@@ -91,11 +102,11 @@ function countdown(seconds: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function cacheState(line: NativeStatusLineObservation | undefined, context: SessionSnapshot['contextUsage'], now: number) {
+function cacheState(line: NativeStatusLineObservation | undefined, context: SessionSnapshot['contextUsage'], now: number, words: MessageParams) {
   const cache = line?.promptCache;
   if (cache) {
     const ttl = cache.ttl ? t('telemetry.prefixTtl', { ttl: cache.ttl }) : '';
-    const title = t('telemetry.cacheSource', { ttl });
+    const title = t('telemetry.cacheSource', { ...words, ttl });
     if (cache.cachingObserved === false) return { label: t('telemetry.notObserved'), title: t('telemetry.notObservedTitle') };
     if (cache.warm === false && (cache.expiresAt === undefined || cache.expiresAt > now)) return { label: t('telemetry.cold'), title };
     if (cache.expiresAt !== undefined) return { expires: cache.expiresAt, title };
@@ -124,6 +135,9 @@ const modeHelp: Record<string, MessageKey> = {
   dontAsk: 'telemetry.modeDontAsk',
 };
 
+/** Antigravity CLI's own: full access is a launch flag there, and a mode Lectern doesn't know is shown as is. */
+const agyModeHelp: Record<string, MessageKey> = { ...modeHelp, bypassPermissions: 'agy.modeBypass', other: 'agy.modeOther' };
+
 const modeIcons: Record<string, LucideIcon> = {
   auto: Zap, acceptEdits: FilePen, plan: ListChecks, bypassPermissions: ShieldOff, dontAsk: BellOff, default: Hand,
 };
@@ -147,26 +161,53 @@ function resetTime(label: string, seconds: number, now: number, zone?: string) {
   return label === "5h" ? quotaCountdown(seconds - now) : zonedReset(seconds, now, zone);
 }
 
-/** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. */
-function quotaMeter(label: string, window: SubscriptionWindow, now: number, zone?: string, asOf?: number) {
-  const expired = window.resetsAt !== undefined && now >= window.resetsAt;
+/** Antigravity CLI's quota groups as `agy usage` names them. */
+const quotaGroupNames: Record<AgyQuotaGroup, MessageKey> = { gemini: 'agy.quotaGemini', '3p': 'agy.quotaThirdParty' };
+
+/** A window's used and remaining shares: Antigravity CLI's to the hundredth (`precise`). */
+function windowShares(window: SubscriptionWindow, precise: boolean) {
   const percent = Math.min(100, Math.max(0, window.usedPercentage));
-  const used = `${number.format(percent)}%`, remaining = `${number.format(100 - percent)}%`;
+  const format = precise ? preciseShare : (value: number) => `${number.format(value)}%`;
+  return { percent, used: format(percent), remaining: format(100 - percent) };
+}
+
+/** A window's lines of its hover card: what is used and when it resets. */
+function windowDetail(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: string) {
+  if (window.resetsAt !== undefined && now >= window.resetsAt) return [t('telemetry.resetPassed')];
+  const { used, remaining } = windowShares(window, precise);
+  return [t('telemetry.windowUsage', { label, used, remaining }),
+    window.resetsAt === undefined ? t('telemetry.resetUnknown') : t('telemetry.resetsAt', { time: fullResetTime(window.resetsAt, zone), left: countdown(window.resetsAt - now) })];
+}
+
+/** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. `agy`: an Antigravity
+ * CLI conversation (whole shares on the bar), with its quota groups when signed in with a Google account (every group's
+ * window on the card). */
+function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number, words: MessageParams, zone?: string, asOf?: number,
+  agy?: { quota?: NativeStatusLineObservation['agyQuota'] }) {
+  const expired = window.resetsAt !== undefined && now >= window.resetsAt;
+  const { percent, used, remaining } = windowShares(window, !!agy);
+  const shown = agy ? wholeShare(percent) : used;
+  const quota = agy?.quota, name = label === '5h' ? 'fiveHour' : 'sevenDay';
+  const groups = quota ? (['gemini', '3p'] as const).flatMap(group => {
+    const own = quota.groups[group]?.[name];
+    return own ? [t('agy.quotaGroup', { group: t(quotaGroupNames[group]), current: group === quota.current ? 'yes' : 'no' }), ...windowDetail(label, own, now, true, zone)] : [];
+  }) : [];
   const detail = [
-    expired ? t('telemetry.resetPassed') : t('telemetry.windowUsage', { label, used, remaining }),
-    !expired && (window.resetsAt === undefined ? t('telemetry.resetUnknown') : t('telemetry.resetsAt', { time: fullResetTime(window.resetsAt, zone), left: countdown(window.resetsAt - now) })),
+    ...groups.length ? groups : windowDetail(label, window, now, !!agy, zone),
     asOf === undefined ? t('telemetry.asOfUnknown') : t('telemetry.asOf', { time: zonedAsOf(asOf, now, zone) }),
-    t('telemetry.asOfHelp'),
-    t(label === '5h' ? 'telemetry.fiveHourHelp' : 'telemetry.sevenDayHelp'),
+    t('telemetry.asOfHelp', words),
+    t(label === '5h' ? 'telemetry.fiveHourHelp' : 'telemetry.sevenDayHelp', words),
+    groups.length && t('agy.quotaGroupsHelp'),
     t('telemetry.ringHelp'),
   ].filter(Boolean).join('\n');
   return <span key={label} className="telemetry-item session-quota-usage" data-quota-window={label} data-quota-as-of={asOf ?? ""}
+    {...quota && { "data-quota-group": quota.current }}
     {...tip(t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }), detail)}>
     <span>{label}</span>
-    <UsageRing percent={expired ? undefined : percent} tone={expired ? undefined : usageLevel(percent)} />
+    <UsageRing percent={expired ? undefined : percent} tone={expired ? undefined : usageLevel(agy ? Math.round(percent) : percent)} />
     {!expired && <progress className="telemetry-sr-only" aria-label={t('telemetry.windowUsedLabel', { label })} max={100} value={percent}
       aria-valuetext={t('telemetry.usedLeft', { used, remaining })} />}
-    <span className="context-number">{expired ? t('telemetry.pendingUpdate') : used}</span>
+    <span className="context-number">{expired ? t('telemetry.pendingUpdate') : shown}</span>
     {!expired && window.resetsAt !== undefined && <span className="quota-reset" aria-label={t('telemetry.resetLabel', { time: resetTime(label, window.resetsAt, now, zone) })}>
       <RotateCw size={10} aria-hidden="true" />{resetTime(label, window.resetsAt, now, zone)}
     </span>}
@@ -174,18 +215,24 @@ function quotaMeter(label: string, window: SubscriptionWindow, now: number, zone
 }
 
 export function SessionTelemetryDisplay({
-  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl = true, showSubscriptionQuota = true, timeZone, ...usage
+  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, ...usage
 }: Props) {
-  const context = contextDisplay(usage);
+  const agent = useAgent(), words = agentWords(agent);
+  // Antigravity CLI reports no prompt cache.
+  const showCacheTtl = cacheShown && agent !== 'agy';
+  const help = agent === 'agy' ? agyModeHelp : modeHelp;
+  const agy = agent === 'agy' ? { quota: usage.statusLineManaged ? usage.statusLine?.agyQuota : undefined } : undefined;
+  const context = contextDisplay(usage, words, agent);
   const line = usage.statusLineManaged ? usage.statusLine : undefined;
   const now = Date.now() / 1000;
-  const cache = cacheState(line, usage.contextUsage, now);
+  const cache = cacheState(line, usage.contextUsage, now, words);
   const billing = line?.nonSubscriptionRoute ? 'third-party'
     : endpointBilling === 'api' || endpointBilling === 'third-party' ? endpointBilling
     : line?.fiveHour || line?.sevenDay ? 'subscription' : endpointBilling ?? 'unknown';
   const showLimits = showSubscriptionQuota && billing === 'subscription';
   const activeCache = !!(showCacheTtl && cache.expires && cache.expires > now);
-  const nextReset = showLimits && [line?.fiveHour?.resetsAt, line?.sevenDay?.resetsAt].some(t => t !== undefined && t > now);
+  const windows = [line?.fiveHour, line?.sevenDay, ...Object.values(agy?.quota?.groups ?? {}).flatMap(group => [group?.fiveHour, group?.sevenDay])];
+  const nextReset = showLimits && windows.some(window => window?.resetsAt !== undefined && window.resetsAt > now);
   const [, tick] = useState(0);
   useEffect(() => {
     if (!activeCache && !nextReset) return;
@@ -196,8 +243,8 @@ export function SessionTelemetryDisplay({
     : <>{cache.estimated && t('telemetry.estimated')}<Clock size={12} role="img" aria-label={t('telemetry.remaining')} />{countdown(cache.expires - now)}</>;
   const ModeIcon = (executionMode && modeIcons[executionMode.mode]) || CircleHelp;
   const sourceTitle = line?.nonSubscriptionRoute ? t('telemetry.sourceCustomRoute')
-    : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription')
-    : t('telemetry.sourceLogin');
+    : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription', words)
+    : t('telemetry.sourceLogin', words);
   const billingText = line?.nonSubscriptionRoute === 'custom' ? t('telemetry.customRoute') : t(billingLabels[billing]);
   return (
     // Three groups that wrap as units on narrow chats: mode, context and cache, subscription.
@@ -205,8 +252,8 @@ export function SessionTelemetryDisplay({
       <span className="telemetry-group">
       <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
         {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'), [
-          executionMode ? (modeHelp[executionMode.mode] ? t(modeHelp[executionMode.mode]) : undefined) : t('telemetry.modeNotShown'),
-          executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : 'telemetry.modeFromFooter'),
+          executionMode ? (help[executionMode.mode] ? t(help[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown'),
+          executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : agent === 'agy' ? 'agy.modeFromStatusLine' : 'telemetry.modeFromFooter'),
           t('telemetry.modeSwitchHint'),
         ].filter(Boolean).join("\n"))}>
         <ModeIcon size={12} aria-hidden="true" />
@@ -215,9 +262,9 @@ export function SessionTelemetryDisplay({
       </span>
       <span className="telemetry-group">
       <span className="telemetry-item session-context-usage" data-context-input-tokens={context.inputTokens ?? ""}
-        {...tip(t('telemetry.contextTitle', { label: context.label }), `${context.title}\n${t(context.autoCompact ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp')}\n${t('telemetry.ringHelp')}`)}>
+        {...tip(t('telemetry.contextTitle', { label: context.exactLabel ?? context.label }), `${context.title}\n${t(context.autoCompact && agent !== 'agy' ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp', words)}\n${t('telemetry.ringHelp')}`)}>
         <span>{context.caption}</span>
-        <UsageRing percent={context.percent} tone={usageLevel(context.percent)} />
+        <UsageRing percent={context.percent} tone={usageLevel(context.shown ?? context.percent)} />
         {context.percent !== undefined && <progress className="telemetry-sr-only" aria-label={t(context.autoCompact ? 'telemetry.autoCompactUsedLabel' : 'telemetry.contextUsedLabel')} max={100} value={context.percent}
           aria-valuetext={context.counts ? t('telemetry.labelWithCounts', { label: context.label, counts: context.counts }) : context.label} />}
         <span className="context-number">{context.label}</span>
@@ -229,9 +276,9 @@ export function SessionTelemetryDisplay({
       </span>
       {showSubscriptionQuota && <span className="telemetry-group telemetry-quota">
       <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
-        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp')}`)}>{billingText}</span>
-      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, timeZone, line.quotaAsOf)}
-      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, timeZone, line.quotaAsOf)}
+        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`)}>{billingText}</span>
+      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, words, timeZone, line.quotaAsOf, agy)}
+      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, words, timeZone, line.quotaAsOf, agy)}
       {showLimits && !line?.fiveHour && !line?.sevenDay && <span className="telemetry-item telemetry-chip" {...tip(t('telemetry.quotaMissing'), t('telemetry.quotaMissingHelp'))}>{t('telemetry.quotaMissing')}</span>}
       </span>}
     </div>

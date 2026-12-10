@@ -10,6 +10,7 @@
 // English readers then see the Chinese. Released versions need both languages
 // (tests/release-notes.test.ts).
 import type { Locale } from './i18n';
+import { compareVersions } from './update-check';
 
 /** One change: Chinese and English, or (pending only) Chinese alone. */
 export type ReleaseItem = string | readonly [zh: string, en: string];
@@ -26,18 +27,24 @@ export function releaseItemText(item: ReleaseItem, locale: Locale): string {
   return typeof item === 'string' ? item : locale === 'en' && item[1] ? item[1] : item[0];
 }
 
-const order = (version: string) => version.split('.').map(Number);
-/** True when version a is later than version b (both "major.minor.patch"). */
+/** True when version a is later than version b ("major.minor.patch", a pre-release such as 0.3.5-agy.1
+ * coming before its release). */
 export function isLaterVersion(a: string, b: string): boolean {
-  const [x, y] = [order(a), order(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
+  return compareVersions(a, b) > 0;
 }
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.3.7',
+    version: '0.4.0',
     features: [
+      ['支持 Antigravity CLI：侧栏顶部切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',
+        'Adds Antigravity CLI support: tabs at the top of the sidebar switch between Claude Code and Antigravity, each with its own machines, folders and discovery, and split panes can show one of each.'],
+      ['Antigravity 对话可新建、续接和完全放行续接，有实时预览、停止、排队、权限和提问卡片、回退、/btw、/goal 和子代理。',
+        'Antigravity conversations start, resume (also with full access), preview live, stop, queue, answer permission and question cards, rewind, and use /btw, /goal and subagents.'],
+      ['Antigravity 可查看和切换模型与推理强度（含 Orchestrator），「/」列出它的命令和技能，图片可直接发给模型。',
+        'Antigravity conversations show and switch model and effort (Orchestrator too), "/" lists its commands and skills, and images reach the model.'],
+      ['Antigravity 回复显示结束时间和用时、回答卡片、后台命令、HTML 格式和长回复的全文，与 Claude Code 对话一致。',
+        'Antigravity replies show their end time and duration, answer cards, background commands, HTML formatting and their full text when long, as Claude Code ones do.'],
       ['在侧栏点开的对话以页签显示在分屏顶部，可切换、关闭、拖动排序或拖到另一侧分屏，重启后保留。',
         'Conversations open as tabs at the top of each pane, to switch, close, reorder or drag to the other pane; they stay after a restart.'],
       ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',

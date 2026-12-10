@@ -9,9 +9,10 @@ const states = {
   pending: { icon: CircleDashed, label: 'composer.taskPending' },
 } as const;
 
-export function ConversationTaskList({ tasks }: { tasks?: ConversationTask[] }) {
+/** `turn`: a finished turn's list, shown at that turn's end (turn-tasks.ts). */
+export function ConversationTaskList({ tasks, turn = false }: { tasks?: ConversationTask[]; turn?: boolean }) {
   if (!tasks?.length) return null;
-  return <ol className="conversation-tasks" aria-label={t('composer.taskList')}>
+  return <ol className="conversation-tasks" aria-label={t('composer.taskList')} data-turn-tasks={turn || undefined}>
     {tasks.map(task => {
       const { icon: Icon, label } = states[task.status];
       return <li key={task.id} data-task-status={task.status}>
