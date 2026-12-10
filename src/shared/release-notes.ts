@@ -53,6 +53,12 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['订阅登录时 Antigravity 的模型按钮不再把推理强度显示两遍。',
         "On a signed-in account, Antigravity's model button no longer shows the reasoning effort twice."],
+      ['Antigravity 拆成多步做任务时，Lectern 不再提前认为回复已经结束。',
+        'Lectern no longer takes an Antigravity reply as finished while Antigravity works through its step checklist.'],
+      ['Antigravity 弹出使用调研时会自动关闭，不再挡住输入框。',
+        "Antigravity's feedback survey is dismissed automatically, so it no longer hides the input box."],
+      ['Antigravity 的子代理行还留在输入框下方时，发送消息不再报原生输入正在使用。',
+        'Sending while an Antigravity subagent row is still listed under the box no longer fails with "The native input is in use".'],
     ],
   },
   {
