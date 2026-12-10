@@ -83,8 +83,12 @@ function pngText(buffer) {
 }
 const readableStrings = buffer => [...runs(buffer, 8), ...pngText(buffer)].join('\n');
 
+// Bundled third-party fonts, unmodified as published (their licences forbid changes): glyph data, whose
+// "readable strings" are random bytes that look like addresses or words.
+const vendoredFont = name => /^src\/renderer\/fonts\/.+\.(?:ttf|otf|woff2?)$/.test(name);
+
 function scan(name, buffer, report) {
-  if (skipFiles.has(name)) return;
+  if (skipFiles.has(name) || vendoredFont(name)) return;
   const binary = isBinary(buffer);
   const lines = (binary ? readableStrings(buffer) : buffer.toString('utf8')).split('\n');
   const active = path.basename(name) === 'package-lock.json' ? rules.filter(lockfileRule) : rules;

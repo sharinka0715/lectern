@@ -1,7 +1,7 @@
 // npm run build && node scripts/probe-tabs-load.mjs [--long 8] [--running 4] [--remote 4] [--window 20] [--output dir]
 // A measurement, not a test (in no suite): what many open tabs cost. The demo (mock Claude in a private tmux, no
 // model) with its folder on this machine and an SSH folder on a loopback sshd (scripts/fixtures/loopback-ssh.mjs)
-// reached through a relay that counts the bytes. First one open conversation (the baseline), then --long saved
+// reached through a meter that counts the bytes. First one open conversation (the baseline), then --long saved
 // conversations of 80 long turns, --running running ones here and --remote running ones over SSH, all in tabs of
 // one pane. For each, idle and while the running ones stream a reply: SSH bytes and commands per second, remote and
 // local commands per second (diagnostics: transport.command.request), CPU of the main and the renderer process,
@@ -27,7 +27,7 @@ const host = 'tabs-loopback';
 // The mock streams 12 characters per STREAM_MS: a reply goes on for a while without a huge prompt.
 const STREAM_MS = 1000;
 
-/** A TCP relay to `port` that counts the bytes each way. */
+/** A TCP meter to `port` that counts the bytes each way. */
 async function countingRelay(port) {
   const bytes = { up: 0, down: 0 }, sockets = new Set();
   const server = createServer(client => {
@@ -91,10 +91,10 @@ for (const dir of [path.join(home, 'project'), bin]) await mkdir(dir, { recursiv
 await mkdir(sshRoot, { mode: 0o700 });
 const shared = { HOME: home, TMUX_TMPDIR: privateServer.env.TMUX_TMPDIR, LECTERN_MOCK_STREAM_MS: String(STREAM_MS), LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
 const loopback = await startLoopback({ root: sshRoot, env: shared, alias: host });
-const relay = await countingRelay(Number(/Port (\d+)/u.exec(await readFile(loopback.configPath, 'utf8'))[1]));
+const meter = await countingRelay(Number(/Port (\d+)/u.exec(await readFile(loopback.configPath, 'utf8'))[1]));
 const sshConfig = path.join(sshRoot, 'relayed_config');
-await writeFile(sshConfig, (await readFile(loopback.configPath, 'utf8')).replace(/Port \d+/u, `Port ${relay.port}`), { mode: 0o600 });
-// Every ssh of the app goes through the relay to the loopback sshd: its config instead of the demo's empty one.
+await writeFile(sshConfig, (await readFile(loopback.configPath, 'utf8')).replace(/Port \d+/u, `Port ${meter.port}`), { mode: 0o600 });
+// Every ssh of the app goes through the meter to the loopback sshd: its config instead of the demo's empty one.
 await writeFile(path.join(bin, 'ssh'), `#!/bin/sh\nskip=\nfor a; do shift; if [ -n "$skip" ]; then skip=; continue; fi\n` +
   `  if [ "$a" = -F ]; then skip=1; continue; fi; set -- "$@" "$a"; done\nexec /usr/bin/ssh -F ${JSON.stringify(sshConfig)} "$@"\n`, { mode: 0o700 });
 const env = { ...privateServer.env, ...shared, PATH: `${bin}:${process.env.PATH}`, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: path.join(root, 'profile'),
@@ -146,14 +146,14 @@ const switchTo = tag => page.evaluate(async tag => {
 }, tag);
 /** One measuring window: SSH bytes and commands, local commands, CPU and the renderer's memory. */
 async function measure(label) {
-  const before = await metrics(app), bytes = { ...relay.bytes };
+  const before = await metrics(app), bytes = { ...meter.bytes };
   await page.waitForTimeout(windowSeconds * 1000);
   const after = await metrics(app), seconds = (after.at - before.at) / 1000;
   await page.waitForTimeout(1500);
   const ran = await commands(diagnostics, before.at, after.at);
   const page_ = await page.evaluate(() => ({ heapMiB: Math.round(performance.memory.usedJSHeapSize / 2 ** 20), domNodes: document.getElementsByTagName('*').length }));
   const result = { label, seconds: Math.round(seconds), tabs: await page.locator('.chat-tab').count(),
-    sshBytesPerSecond: { up: Math.round((relay.bytes.up - bytes.up) / seconds), down: Math.round((relay.bytes.down - bytes.down) / seconds) },
+    sshBytesPerSecond: { up: Math.round((meter.bytes.up - bytes.up) / seconds), down: Math.round((meter.bytes.down - bytes.down) / seconds) },
     sshCommandsPerSecond: +(ran.ssh / seconds).toFixed(2), localCommandsPerSecond: +(ran.local / seconds).toFixed(2),
     cpuPercent: { main: +((after.main - before.main) / seconds * 100).toFixed(1), renderer: +((after.renderer - before.renderer) / seconds * 100).toFixed(1) },
     rendererMemoryMiB: Math.round(after.rendererMemoryKiB / 1024), ...page_, commandTags: ran.tags };
@@ -260,7 +260,7 @@ try {
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
   await app?.close().catch(() => {});
   loopback.stop();
-  relay.close();
+  meter.close();
   privateServer.killAll();
   await rm(root, { recursive: true, force: true }).catch(() => {});
   log(`report: ${path.join(output, 'report.json')}`);
