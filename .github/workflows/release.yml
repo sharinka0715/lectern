@@ -22,6 +22,10 @@ on:
       tag:
         description: Existing tag to build and publish again (e.g. v0.2.0)
         required: true
+      skip_tests:
+        description: Build and publish without the tests and the compatibility matrix (a pre-release to try out)
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
@@ -76,6 +80,7 @@ jobs:
   tests:
     name: Tests
     needs: verify
+    if: ${{ inputs.skip_tests != true }}
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ inputs.tag || github.ref_name }}
@@ -85,6 +90,7 @@ jobs:
   compat:
     name: Claude Code compatibility
     needs: verify
+    if: ${{ inputs.skip_tests != true }}
     uses: ./.github/workflows/claude-code-compat.yml
     with:
       ref: ${{ inputs.tag || github.ref_name }}
@@ -92,6 +98,9 @@ jobs:
   build:
     name: Installers (${{ matrix.name }})
     needs: [verify, tests, compat]
+    # The tests and the matrix passed, or a manual run chose to skip them (they are then "skipped", not failed).
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (inputs.skip_tests == true
+      || needs.tests.result == 'success' && needs.compat.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +164,8 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [verify, build]
+    # Explicit: the default success() also looks at the skipped tests further up and would skip this.
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
