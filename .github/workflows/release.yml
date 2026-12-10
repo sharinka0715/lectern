@@ -130,7 +130,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y xvfb
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: npm ci
-      - run: npm run build
+      # The bundle only when the Tests job above checked the types; a run that skipped it also runs tsc.
+      - run: npm run ${{ inputs.skip_tests == true && 'build' || 'bundle' }}
       - name: Package installers
         shell: bash
         env:

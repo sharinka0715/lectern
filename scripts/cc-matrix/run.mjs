@@ -1,22 +1,25 @@
 // npm run test:cc-matrix -- [--versions 2.1.329,stable] [--scenarios new-chat,tools] [--keep | --keep-failed]
-//                           [--build] [--from 2.1.320] [--output dir] [--executable packaged-app]
+//                           [--shard 1/2] [--build] [--output dir] [--executable packaged-app]
 // Drives the desktop app against real Claude Code releases in tmux, each in a
 // sandbox with a loopback fake Anthropic API: no model requests, no access to the
 // user's own Claude configuration or tmux server. Writes report.json and report.md
-// (feature × version) under test-results/cc-matrix/ (or --output).
-// Environment: CC_MATRIX_VERSIONS, CC_MATRIX_SCENARIOS, CC_MATRIX_CACHE (where
-// releases are installed), CC_MATRIX_KEEP=1, CC_MATRIX_VERSION_TIMEOUT (seconds per
-// release, default 1680; also --version-timeout).
+// (feature × version) under test-results/cc-matrix/ (or --output). `--shard i/2` runs
+// only that half of the scenarios (shards.mjs; CI runs both halves side by side and
+// `report.mjs merge` puts them together).
+// Environment: CC_MATRIX_VERSIONS, CC_MATRIX_SCENARIOS, CC_MATRIX_SHARD, CC_MATRIX_CACHE
+// (where releases are installed), CC_MATRIX_KEEP=1, CC_MATRIX_VERSION_TIMEOUT (seconds per
+// release, default 36 minutes, 24 for a shard; also --version-timeout).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureVersion } from './install.mjs';
-import { resolveVersions } from './versions.mjs';
+import { DIST_TAGS, resolveVersions } from './versions.mjs';
 import { startFakeApi } from './fake-api.mjs';
 import { createSandbox, descendants, reap } from './sandbox.mjs';
 import { launchApp, ui, writeWorkspaces, observeNativeNudges } from './app.mjs';
 import { FEATURES, SCENARIOS, prepareFolders } from './scenarios.mjs';
+import { parseShard, shardScenarios } from './shards.mjs';
 import { writeReport } from './report.mjs';
 import { errorSummary, failureAnnotations, inGitHubActions, meaningfulLines } from '../gh-annotations.mjs';
 
@@ -31,23 +34,27 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.CC_MATR
 }
 
 const keep = flag('--keep') || process.env.CC_MATRIX_KEEP === '1';
+const shard = parseShard(option('--shard') ?? process.env.CC_MATRIX_SHARD);
+const sharded = shard && shard.count > 1;
 // Each release gets a bounded run; scenarios past the budget are reported, not run. The slowest
-// releases took up to 27 minutes on a GitHub runner (2026-12-07, with the bypass scenario and the
-// first-page turns: 1615-1692 s, past the old 28): 36 leaves room within the job's 50.
-const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? 36 * 60) * 1000;
+// releases took up to 31.5 minutes on a GitHub runner with every scenario (2.1.321, 2026-12-10):
+// 36 leaves room. Half of that run is 14.8-16.6 minutes (shards.mjs): 24 leaves room within the job's 35.
+const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? (sharded ? 24 : 36) * 60) * 1000;
 const executable = option('--executable');
 const output = path.resolve(option('--output') ?? path.join('test-results', 'cc-matrix'));
 const wanted = (option('--scenarios') ?? process.env.CC_MATRIX_SCENARIOS ?? '').split(/[\s,]+/).filter(Boolean);
-const scenarios = wanted.length ? SCENARIOS.filter(scenario => wanted.includes(scenario.id)) : SCENARIOS;
-if (wanted.length && scenarios.length !== wanted.length) throw new Error(`Unknown scenario: ${wanted.filter(id => !SCENARIOS.some(s => s.id === id)).join(', ')}. Known: ${SCENARIOS.map(s => s.id).join(', ')}`);
+const selected = wanted.length ? SCENARIOS.filter(scenario => wanted.includes(scenario.id)) : SCENARIOS;
+if (wanted.length && selected.length !== wanted.length) throw new Error(`Unknown scenario: ${wanted.filter(id => !SCENARIOS.some(s => s.id === id)).join(', ')}. Known: ${SCENARIOS.map(s => s.id).join(', ')}`);
+const planned = shardScenarios(selected, shard);
+const scenarios = planned.scenarios;
 const log = (...parts) => console.log(`[cc-matrix ${new Date().toISOString().slice(11, 19)}]`, ...parts);
 
 if (!executable && (flag('--build') || !existsSync('dist/main/index.cjs'))) {
   log('building the app');
   execFileSync('npm', ['run', 'build'], { stdio: 'inherit' });
 }
-const { versions, distTags } = await resolveVersions({ list: option('--versions'), from: option('--from') });
-log(`versions: ${versions.join(', ')}; scenarios: ${scenarios.map(s => s.id).join(', ')}`);
+const { versions, distTags } = await resolveVersions({ list: option('--versions') });
+log(`versions: ${versions.join(', ')}; ${sharded ? `shard ${shard.index}/${shard.count} (about ${Math.round(planned.seconds / 60)} min on a GitHub runner), ` : ''}scenarios: ${scenarios.map(s => s.id).join(', ') || 'none'}`);
 const appVersion = JSON.parse(await readFile('package.json', 'utf8')).version;
 const report = { generatedAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, appVersion, distTags,
   features: Object.fromEntries(FEATURES.map(feature => [feature.id, feature.title])), runs: [] };
@@ -79,7 +86,7 @@ for (const version of versions) {
   const started = Date.now();
   const dir = path.join(output, version);
   await mkdir(dir, { recursive: true });
-  const run = { version, tags: Object.entries(distTags).filter(([tag, value]) => value === version && tag !== 'next').map(([tag]) => tag), features: {}, scenarios: {}, notes: {} };
+  const run = { version, tags: DIST_TAGS.filter(tag => distTags[tag] === version), ...(sharded && { shard }), features: {}, scenarios: {}, notes: {} };
   for (const scenario of scenarios) for (const feature of scenario.features) run.features[feature] = { status: 'not-covered' };
   const nudges = new Set();
   let api, watcher, watchError, watching = false;

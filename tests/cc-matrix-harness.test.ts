@@ -3,14 +3,85 @@ import assert from 'node:assert/strict';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
 import { selectVersions } from '../scripts/cc-matrix/versions.mjs';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
+import { SCENARIOS } from '../scripts/cc-matrix/scenarios.mjs';
+// @ts-expect-error The compatibility matrix scripts are plain ES modules.
+import { defaultSeconds, parseShard, scenarioPlan, shardScenarios, splitScenarios } from '../scripts/cc-matrix/shards.mjs';
+// @ts-expect-error The compatibility matrix scripts are plain ES modules.
+import { mergeRuns, renderMarkdown, runFailed } from '../scripts/cc-matrix/report.mjs';
+// @ts-expect-error The compatibility matrix scripts are plain ES modules.
 import { cacheTtls, startFakeApi } from '../scripts/cc-matrix/fake-api.mjs';
 
-test('compatibility matrix: one release per block of ten, plus latest and stable', () => {
-  const published = ['2.1.299', '2.1.300', '2.1.301', '2.1.310', '2.1.311', '2.1.319', '2.1.321', '2.1.322', '2.1.329', '2.1.330-beta.1'];
-  assert.deepEqual(selectVersions(published, { latest: '2.1.329', stable: '2.1.311' }, { from: '2.1.300' }), ['2.1.300', '2.1.310', '2.1.311', '2.1.321', '2.1.329']);
-  // By default the matrix starts at the 2.1.32x block: 2.1.300 and 2.1.310 are no longer run.
-  assert.deepEqual(selectVersions(published, { latest: '2.1.329', stable: '2.1.322' }), ['2.1.321', '2.1.322', '2.1.329']);
-  assert.deepEqual(selectVersions(published, { latest: '2.1.322' }, { from: '2.1.315' }), ['2.1.319', '2.1.321', '2.1.322']);
+test('compatibility matrix: the stable, latest and next dist-tags, each release once', () => {
+  const published = ['2.1.330', '2.1.332', '2.1.337', '2.1.341', '2.2.0-beta.1'];
+  assert.deepEqual(selectVersions(published, { next: '2.1.341', stable: '2.1.332', latest: '2.1.337' }), ['2.1.332', '2.1.337', '2.1.341']);
+  // Two tags on one release: it runs once.
+  assert.deepEqual(selectVersions(published, { stable: '2.1.337', latest: '2.1.337', next: '2.1.337' }), ['2.1.337']);
+  // A pre-release, an unpublished version or a missing tag is left out; other tags are not followed.
+  assert.deepEqual(selectVersions(published, { stable: '2.1.330', latest: '2.1.399', next: '2.2.0-beta.1', canary: '2.1.341' }), ['2.1.330']);
+});
+
+type Scenario = { id: string; sandboxPhase?: string };
+const ids = (list: Scenario[]) => list.map(scenario => scenario.id);
+
+test('compatibility matrix shards: every scenario once, in its order, both halves about as long', () => {
+  const [first, second] = splitScenarios(SCENARIOS) as { scenarios: Scenario[]; seconds: number }[];
+  assert.deepEqual([...ids(first.scenarios), ...ids(second.scenarios)].sort(), ids(SCENARIOS).sort(), 'together they are the full list');
+  assert.equal(ids(first.scenarios).filter(id => ids(second.scenarios).includes(id)).length, 0, 'no scenario in both');
+  for (const shard of [first, second]) assert.deepEqual(ids(shard.scenarios), ids(SCENARIOS).filter((id: string) => ids(shard.scenarios).includes(id)), 'the usual order');
+  // By the measured times the halves are within 15 % of each other (a scenario added since counts a minute).
+  const measured = splitScenarios(SCENARIOS.filter((scenario: Scenario) => scenario.id in scenarioPlan)) as { seconds: number }[];
+  assert.ok(Math.abs(measured[0].seconds - measured[1].seconds) < 0.15 * Math.max(measured[0].seconds, measured[1].seconds), JSON.stringify(measured.map(m => m.seconds)));
+  // The first shard runs main from its start as a whole run does (one-time notices land where they always did),
+  // through interrupt-restore; each other phase runs whole in one shard.
+  const phase = (scenario: Scenario) => scenario.sandboxPhase ?? 'main';
+  const main = ids(SCENARIOS.filter((scenario: Scenario) => phase(scenario) === 'main'));
+  const firstMain = ids(first.scenarios.filter(scenario => phase(scenario) === 'main'));
+  assert.deepEqual(firstMain, main.slice(0, firstMain.length));
+  assert.ok(firstMain.includes('interrupt-restore'));
+  for (const name of new Set<string>(SCENARIOS.map(phase))) {
+    if (name !== 'main') assert.equal(new Set([first, second].filter(shard => shard.scenarios.some(scenario => phase(scenario) === name))).size, 1, name);
+  }
+  // dialog-hooks turns the recording hooks off again: still the last scenario of its shard.
+  assert.equal(ids(second.scenarios).at(-1), 'dialog-hooks');
+  assert.deepEqual(ids(shardScenarios(SCENARIOS, parseShard('2/2')).scenarios), ids(second.scenarios));
+  assert.deepEqual(ids(shardScenarios(SCENARIOS, parseShard('1/1')).scenarios), ids(SCENARIOS));
+  assert.deepEqual(ids(shardScenarios(SCENARIOS, undefined).scenarios), ids(SCENARIOS));
+  for (const bad of ['0/2', '3/2', '1/3', '2', 'x/y']) assert.throws(() => parseShard(bad), /--shard/);
+});
+
+test('compatibility matrix shards: a scenario not in the table still gets exactly one shard', () => {
+  const list: Scenario[] = [{ id: 'x-first' }, { id: 'new-chat' }, { id: 'x-main-early' }, { id: 'interrupt-restore' }, { id: 'btw' }, { id: 'x-main-late' },
+    { id: 'rewind-choices', sandboxPhase: 'rewind' }, { id: 'x-rewind', sandboxPhase: 'rewind' }, { id: 'bypass', sandboxPhase: 'bypass' },
+    { id: 'x-own-phase', sandboxPhase: 'brand-new' }];
+  const [first, second] = splitScenarios(list) as { scenarios: Scenario[]; seconds: number }[];
+  // The shard of the scenario of its phase just before it (after it, when first); a phase of its own: the lighter shard.
+  assert.deepEqual(ids(first.scenarios), ['x-first', 'new-chat', 'x-main-early', 'interrupt-restore', 'rewind-choices', 'x-rewind']);
+  assert.deepEqual(ids(second.scenarios), ['btw', 'x-main-late', 'bypass', 'x-own-phase']);
+  const seconds = (id: string) => scenarioPlan[id][1];
+  assert.equal(first.seconds, seconds('new-chat') + seconds('interrupt-restore') + seconds('rewind-choices') + 3 * defaultSeconds);
+  assert.equal(second.seconds, seconds('btw') + seconds('bypass') + 2 * defaultSeconds);
+});
+
+test('compatibility matrix report: the shards of a release merge into one run, a missing one fails it', () => {
+  const shard = (index: number, features: Record<string, object>, extra = {}) => ({ version: '2.1.341', tags: ['next'], shard: { index, count: 2 }, features,
+    scenarios: { [`s${index}`]: { ms: 1000 * index, ok: true } }, notes: {}, durationMs: 60_000 * index, api: { requests: index, kinds: { main: index }, unknown: [], externalHosts: [] }, nudges: [], leftovers: [], ...extra });
+  const pass = { status: 'pass' }, fail = { status: 'fail', error: 'boom' };
+  const [run] = mergeRuns([shard(2, { b: pass, isolation: pass, cleanup: fail }), shard(1, { a: pass, isolation: pass, cleanup: pass })]);
+  assert.deepEqual(Object.keys(run.features).sort(), ['a', 'b', 'cleanup', 'isolation']);
+  assert.equal(run.features.cleanup.status, 'fail', 'a failure in either shard fails the row');
+  assert.deepEqual([run.durationMs, run.api.requests, run.api.kinds.main, Object.keys(run.scenarios)], [120_000, 3, 3, ['s1', 's2']]);
+  assert.ok(runFailed(run));
+  const [whole] = mergeRuns([shard(1, { a: pass, isolation: pass, cleanup: pass }), shard(2, { b: pass, isolation: pass, cleanup: pass })], { versions: ['2.1.341'], shards: 2 });
+  assert.equal(runFailed(whole), false);
+  assert.match(renderMarkdown({ generatedAt: 'now', platform: 'linux-x64', appVersion: '0', runs: [whole] }), /\| 2\.1\.341 \| ok \(4 pass\) \| 120 s \(1\/2 60 s, 2\/2 120 s\)/);
+  // One shard reported nothing (its job timed out), another release nothing at all.
+  const [half, none] = mergeRuns([shard(1, { a: pass, isolation: pass, cleanup: pass })], { versions: ['2.1.341', '2.1.332'], shards: 2 });
+  assert.match(half.error, /shard 2\/2 reported nothing/);
+  assert.ok(runFailed(half) && runFailed(none));
+  assert.equal(none.version, '2.1.332');
+  // A run without shards (a local run, an older report) stays as it was.
+  const local = { version: '2.1.337', features: { a: pass }, scenarios: {}, durationMs: 5 };
+  assert.equal(mergeRuns([local])[0], local);
 });
 
 test('compatibility matrix fake API: the marker picks the script, the step follows the tool loop', async () => {

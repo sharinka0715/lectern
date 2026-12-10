@@ -1,8 +1,10 @@
 name: claude-code-compat
-# Lectern against real Claude Code releases (one job per release) with a
-# loopback fake Anthropic API: no model requests, no secrets. The release list is
-# computed from the npm registry at run time (scripts/cc-matrix/versions.mjs), so
-# every run picks up new releases and the current latest and stable dist-tags.
+# Lectern against real Claude Code releases with a loopback fake Anthropic API: no
+# model requests, no secrets. The releases are read from the npm registry at run time
+# (scripts/cc-matrix/versions.mjs): those the stable, latest and next dist-tags point
+# at, each once. Each release runs in two jobs side by side, each with half of the
+# scenarios (--shard, scripts/cc-matrix/shards.mjs); the report job puts the halves
+# together and fails when any job failed or reported nothing.
 #
 # It runs when release.yml calls it for a pushed v* tag (the release only
 # publishes if every version passes) or by hand from the Actions tab.
@@ -14,7 +16,7 @@ on:
         type: string
         default: ''
       versions:
-        description: Comma-separated releases or dist-tags (empty for the computed matrix)
+        description: Comma-separated releases or dist-tags (empty for the stable, latest and next dist-tags)
         type: string
         default: ''
       scenarios:
@@ -28,7 +30,7 @@ on:
         type: string
         default: ''
       versions:
-        description: Comma-separated releases or dist-tags (empty for the computed matrix)
+        description: Comma-separated releases or dist-tags (empty for the stable, latest and next dist-tags)
         type: string
         default: ''
       scenarios:
@@ -59,12 +61,15 @@ jobs:
   compat:
     needs: versions
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    # By the measured scenario times a shard takes at most about 17 minutes (shards.mjs); run.mjs
+    # starts no scenario after 24.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.versions.outputs.matrix) }}
-    name: claude-code ${{ matrix.version }}
+        shard: [1, 2]
+    name: claude-code ${{ matrix.version }} (${{ matrix.shard }}/2)
     env:
       CC_MATRIX_CACHE: ${{ github.workspace }}/../cc-versions
     steps:
@@ -92,20 +97,21 @@ jobs:
         with:
           path: ${{ env.CC_MATRIX_CACHE }}/${{ matrix.version }}
           key: claude-code-${{ runner.os }}-${{ runner.arch }}-${{ matrix.version }}
-      - run: npm run build
+      # The bundle only (`npm run build` without tsc): ci.yml checks the types.
+      - run: npm run bundle
       - name: Compatibility matrix
         env:
           CC_MATRIX_SCENARIOS: ${{ inputs.scenarios }}
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' npm run test:cc-matrix -- --versions ${{ matrix.version }} --output test-results/cc-matrix
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' npm run test:cc-matrix -- --versions ${{ matrix.version }} --shard ${{ matrix.shard }}/2 --output test-results/cc-matrix
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: cc-matrix-${{ matrix.version }}
+          name: cc-matrix-${{ matrix.version }}-${{ matrix.shard }}
           path: test-results/cc-matrix/
           retention-days: 14
 
   report:
-    needs: compat
+    needs: [versions, compat]
     if: always() && needs.compat.result != 'skipped'
     runs-on: ubuntu-latest
     steps:
@@ -119,8 +125,14 @@ jobs:
         with:
           pattern: cc-matrix-*
           path: artifacts
-      - run: node scripts/cc-matrix/report.mjs merge test-results/cc-matrix artifacts/*/report.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      # One column per release (its two shards together); fails when a release or a shard failed or is missing.
+      - env:
+          VERSIONS: ${{ needs.versions.outputs.matrix }}
+        run: |
+          shopt -s nullglob
+          node scripts/cc-matrix/report.mjs merge test-results/cc-matrix --versions "$VERSIONS" --shards 2 artifacts/*/report.json >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: cc-matrix-report
           path: test-results/cc-matrix/

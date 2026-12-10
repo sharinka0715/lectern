@@ -63,6 +63,8 @@ const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 
 if (flag('--help') || flag('-h')) {
   console.log(`Usage: node scripts/test-all.mjs [options]
   --e2e-only           skip typecheck, unit tests and build (uses the current dist/)
+  --skip-typecheck     skip the type check (CI runs it on Linux only: the same compiler
+                       and sources everywhere, and Linux's case-sensitive paths are stricter)
   --skip-unit          skip the unit tests
   --skip-build         skip the build (typecheck still runs unless --e2e-only)
   --no-e2e             stop after the build
@@ -114,10 +116,11 @@ if (option('--shard') !== undefined && !(shard && shard.index >= 1 && shard.inde
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const steps = [
-  { name: 'typecheck', command: [npx, 'tsc', '--noEmit'], skip: e2eOnly },
+  { name: 'typecheck', command: [npx, 'tsc', '--noEmit'], skip: e2eOnly || flag('--skip-typecheck') },
   { name: 'unit', command: [npm, 'test'], env: { LECTERN_NATIVE_BRANCH_TEST: '1' }, timeout: 20, skip: e2eOnly || flag('--skip-unit') },
-  // `npm run build` repeats tsc; the separate typecheck step names the failure clearly.
-  { name: 'build', command: [npm, 'run', 'build'], skip: e2eOnly || flag('--skip-build') },
+  // Only the bundle (`npm run build` without its tsc): the typecheck step checks the types once,
+  // also when shards build on several runners.
+  { name: 'build', command: [npm, 'run', 'bundle'], skip: e2eOnly || flag('--skip-build') },
   ...(flag('--no-e2e') ? [] : e2eList.map(name => ({ name, command: [process.execPath, `scripts/${name}.mjs`], e2e: true, retries }))),
 ].filter(step => !step.skip && (!only || only.includes(step.name)));
 

@@ -12,7 +12,8 @@
   "main": "dist/main/index.cjs",
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "tsc --noEmit && vite build && node scripts/build-main.mjs",
+    "build": "tsc --noEmit && npm run bundle",
+    "bundle": "vite build && node scripts/build-main.mjs",
     "start": "electron .",
     "demo": "npm run build && electron . --demo",
     "test": "tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/test-reporter-annotations.mjs --test-reporter-destination=stdout tests/*.test.ts",

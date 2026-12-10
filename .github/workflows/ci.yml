@@ -2,9 +2,12 @@
 # each platform: on Linux (xvfb) and macOS the whole offline suite (typecheck, unit
 # tests, build, every desktop e2e) in two shards each, split by step time
 # (`--shard i/n`, times in scripts/test-all-plan.mjs; build runs in every shard; the
-# slower macOS runner runs two steps at a time, `--jobs 2`); on Windows typecheck,
-# unit tests, build and the e2e that need no local session, tmux or demo (Windows
-# connects only over SSH; the list is in test-all-plan.mjs). The first Linux shard
+# slower macOS runner runs two steps at a time, `--jobs 2`); on Windows unit tests,
+# build and the e2e that need no local session, tmux or demo (Windows connects only
+# over SSH; the list is in test-all-plan.mjs). The types are checked once, on Linux
+# (the same compiler and sources everywhere; Linux paths are case-sensitive): the
+# builds only bundle (`npm run bundle`) and macOS and Windows skip the typecheck step
+# (`--skip-typecheck`). The first Linux shard
 # also runs the private-information guard and a production dependency audit. Each
 # job stays under 10 minutes. Optionally a packaging smoke test of the unpacked app
 # on every platform (on macOS and Linux also the SSH login's askpass relay in the
@@ -61,9 +64,9 @@ jobs:
           - { name: Linux 2/2, id: linux-2, os: ubuntu-latest, shard: 2/2 }
           # The macOS runner is about a third slower: two steps at a time there (test-all --jobs;
           # with three, e2e failed for lack of CPU).
-          - { name: macOS 1/2, id: macos-1, os: macos-latest, shard: 1/2, jobs: 2 }
-          - { name: macOS 2/2, id: macos-2, os: macos-latest, shard: 2/2, jobs: 2 }
-          - { name: Windows, id: windows, os: windows-latest, shard: 1/1 }
+          - { name: macOS 1/2, id: macos-1, os: macos-latest, shard: 1/2, jobs: 2, args: --skip-typecheck }
+          - { name: macOS 2/2, id: macos-2, os: macos-latest, shard: 2/2, jobs: 2, args: --skip-typecheck }
+          - { name: Windows, id: windows, os: windows-latest, shard: 1/1, args: --skip-typecheck }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -136,7 +139,7 @@ jobs:
       - name: Tests (npm run test:all, shard ${{ matrix.shard }})
         env:
           AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
-        run: npm run test:all -- --shard ${{ matrix.shard }} --jobs ${{ matrix.jobs || 1 }} --retries 1
+        run: npm run test:all -- --shard ${{ matrix.shard }} --jobs ${{ matrix.jobs || 1 }} --retries 1 ${{ matrix.args }}
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -186,7 +189,8 @@ jobs:
             || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: npm ci
-      - run: npm run build
+      # The bundle only: the test job of this run checks the types.
+      - run: npm run bundle
       - name: Package the unpacked app (ad hoc signature on macOS)
         shell: bash
         env:
