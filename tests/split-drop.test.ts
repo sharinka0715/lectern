@@ -4,25 +4,29 @@ import { loadDesktopState, planChatDrop, shownIn, unfocusedChat, type ChatTarget
 
 const chat = (id: string): ChatTarget => ({ workspaceId: 'w', sessionId: id, title: id });
 const [a, b, c] = [chat('a'), chat('b'), chat('c')];
-const single = { split: false, active: 'primary' as const, panes: { primary: a, secondary: b } };
-const pair = { split: true, active: 'secondary' as const, panes: { primary: a, secondary: b } };
+const single = { split: false, active: 'primary' as const, panes: { primary: a, secondary: b }, tabs: { primary: [a], secondary: [] } };
+const pair = { split: true, active: 'secondary' as const, panes: { primary: a, secondary: b }, tabs: { primary: [a], secondary: [b] } };
 
-test('one conversation on screen: only another conversation splits the screen', () => {
+test('one pane: any conversation but its only tab splits the screen', () => {
   for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
     assert.deepEqual(planChatDrop(single, { ...a, title: 'renamed' }, edge), { kind: 'none' }, edge);
     assert.deepEqual(planChatDrop(single, b, edge), { kind: 'split' }, 'a stale secondary pane does not count');
+    assert.deepEqual(planChatDrop({ ...single, tabs: { primary: [a, c], secondary: [] } }, a, edge), { kind: 'split' },
+      'the shown tab of several moves into a pane of its own');
   }
   assert.deepEqual(planChatDrop(single, null, 'right'), { kind: 'split' }, 'a drag from elsewhere is decided at the drop');
 });
 
-test('two conversations: one of them on the other side merges back to it alone; a third replaces that side', () => {
+test('two panes: a conversation goes to the side it is dropped on; moving the other pane\'s only tab merges them', () => {
   for (const [first, second] of [['left', 'right'], ['top', 'bottom']] as const) {
     assert.deepEqual(planChatDrop(pair, a, first), { kind: 'none' }, 'its own side');
     assert.deepEqual(planChatDrop(pair, b, second), { kind: 'none' }, 'its own side');
-    assert.deepEqual(planChatDrop(pair, a, second), { kind: 'merge', keep: 'primary' });
-    assert.deepEqual(planChatDrop(pair, b, first), { kind: 'merge', keep: 'secondary' });
-    assert.deepEqual(planChatDrop(pair, c, first), { kind: 'replace', view: 'primary' });
-    assert.deepEqual(planChatDrop(pair, c, second), { kind: 'replace', view: 'secondary' });
+    assert.deepEqual(planChatDrop(pair, a, second), { kind: 'merge', view: 'secondary' });
+    assert.deepEqual(planChatDrop(pair, b, first), { kind: 'merge', view: 'primary' });
+    assert.deepEqual(planChatDrop(pair, c, first), { kind: 'open', view: 'primary' });
+    assert.deepEqual(planChatDrop(pair, c, second), { kind: 'open', view: 'secondary' });
+    const more = { ...pair, tabs: { primary: [a, c], secondary: [b] } };
+    assert.deepEqual(planChatDrop(more, a, second), { kind: 'open', view: 'secondary' }, 'the left pane keeps a tab: it stays');
   }
 });
 
@@ -38,6 +42,9 @@ test('a saved split layout restores both conversations and the active pane', () 
   const read = (value: unknown) => loadDesktopState({ getItem: () => JSON.stringify(value) });
   const two = read({ split: true, active: 'secondary', panes: { primary: a, secondary: b } });
   assert.deepEqual([two.split, two.active, two.panes.secondary?.sessionId], [true, 'secondary', 'b']);
+  assert.deepEqual(two.tabs, { primary: [a], secondary: [b] }, 'preferences from before the tabs: each pane gets its conversation as a tab');
+  const tabbed = read({ split: false, panes: { primary: b }, tabs: { primary: [a, b, { sessionId: 1 }], secondary: [c] } });
+  assert.deepEqual(tabbed.tabs, { primary: [a, b], secondary: [] }, 'malformed tabs dropped, a closed pane has none');
 });
 
 test('the conversation the pane without the focus shows, which the sidebar marks apart', () => {

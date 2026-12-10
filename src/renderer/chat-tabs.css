@@ -1,0 +1,95 @@
+/* The tabs above each pane: one per open conversation, the shown one joined to the bar below. */
+.chat-tabs {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  height: calc(36 * var(--ui-px));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--line);
+}
+.chat-tabs::-webkit-scrollbar { display: none; }
+.chat-tab {
+  position: relative;
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 96px;
+  max-width: 220px;
+  border-right: 1px solid var(--line);
+  color: var(--secondary-text);
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+.chat-tab:hover { background: var(--hover); color: var(--text); }
+.chat-tab[data-shown] {
+  margin-bottom: -1px;
+  background: var(--surface);
+  color: var(--text);
+}
+/* The focused pane's shown tab carries the accent, like the bar under it. */
+.chat-tabs[data-focused] .chat-tab[data-shown]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+}
+.chat-tab-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-label);
+  text-align: left;
+  cursor: default;
+}
+.chat-tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px; }
+.chat-tab-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-tab-title.draft { font-style: italic; }
+.chat-tab-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: calc(20 * var(--ui-px));
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+}
+.chat-tab:hover .chat-tab-close, .chat-tab[data-shown] .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
+.chat-tab-close:hover { background: var(--hover); color: var(--text); }
+/* Where a dragged conversation would go. */
+.chat-tab[data-drop]::after, .chat-tab-end-drop {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  left: -1px;
+  width: 2px;
+  background: var(--accent);
+}
+.chat-tab-end-drop { position: relative; flex: 0 0 2px; left: 0; }
+/* The same activity dots as the sidebar's. */
+.chat-tab .session-status-dot { flex-shrink: 0; width: 7px; min-width: 7px; height: 7px; border-radius: 50%; }
+.chat-tab .state-idle, .chat-tab .state-working { background: var(--live); }
+.chat-tab .state-working { animation: chat-tab-pulse 1.4s ease-in-out infinite; }
+.chat-tab .state-background { background: transparent; box-shadow: inset 0 0 0 1.5px var(--live); animation: chat-tab-pulse 2.4s ease-in-out infinite; }
+.chat-tab .state-unread { background: var(--unread-dot); }
+.chat-tab .state-background.state-unread { background: transparent; box-shadow: inset 0 0 0 1.5px var(--unread-dot); }
+.chat-tab .state-waiting { background: var(--signal); }
+.chat-tab .state-error { background: var(--danger-dot); }
+@keyframes chat-tab-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .chat-tab .state-working, .chat-tab .state-background { animation: none; } }

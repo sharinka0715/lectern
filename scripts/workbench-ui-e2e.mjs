@@ -288,6 +288,14 @@ try {
   await expectText("primary", 0);
   const defaultRows = await measureRows();
   assert.equal(defaultRows.font, 18, "the default interface font size");
+  // The folder's newest conversation opened at launch has a tab too: closing the others leaves this one alone.
+  const shownTab = pane("primary").locator('.chat-tab[data-shown]');
+  if (await pane("primary").locator(".chat-tab").count() > 1) {
+    await shownTab.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "关闭其他页签" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 1);
+  }
+  await expectText("primary", 0);
   // One conversation on screen: dragging it cannot split off a copy of itself.
   await dragChat(0, null, async () => {
     assert.equal(await page.locator(".split-drop").count(), 0);
@@ -310,6 +318,8 @@ try {
   });
   await pane("secondary").waitFor({ state: "detached" });
   await expectText("primary", 0);
+  // The merged pane keeps both conversations as tabs; the moved one shows.
+  assert.deepEqual(await pane("primary").locator(".chat-tab").count(), 2);
   results.dragMerge = true;
   await dragChat(1, "right");
   await expectText("primary", 0);

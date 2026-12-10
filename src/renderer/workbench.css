@@ -87,6 +87,9 @@
 .split-drop.merge { border-style: solid; border-color: color-mix(in srgb, var(--action) 45%, var(--line)); color: var(--secondary-text); }
 .split-drop.disabled { border-style: dotted; background: color-mix(in srgb, var(--surface-muted) 80%, transparent); color: var(--muted); opacity: .75; }
 .split-drop-zones.single { grid-template: 1fr / 1fr; place-items: center; }
+/* Over a tab strip the drop goes to the strip: the edges let the pointer through and fade. */
+.split-drop-zones[data-tabs] .split-drop { pointer-events: none; opacity: .35; }
+.split-drop-zones[data-tabs] .split-drop-hint { opacity: .35; }
 .split-drop-hint {
   padding: calc(10 * var(--ui-px)) 16px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface-raised);
   color: var(--secondary-text); font-size: var(--text-ui); box-shadow: var(--shadow-soft);

@@ -5,7 +5,8 @@ import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS } from "../shared/theme/fonts";
 import { SplitButtons, SplitWorkspace } from "./SplitWorkspace";
-import { archiveKey, archiveSession, desktopState, focusChat, forgetProject, pruneSidebarFolds, sameChat, setDesktop, showChat, shownIn, sidebarFoldsKept, splitChat, unfocusedChat, useDesktopState, type ChatTarget } from "./desktop-state";
+import { ChatTabs } from "./ChatTabs";
+import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, sameChat, setDesktop, showChat, shownIn, sidebarFoldsKept, splitChat, unfocusedChat, useDesktopState, type ChatTarget } from "./desktop-state";
 import { Search, Settings2 } from "lucide-react";
 import type { ChatView } from "../shared/types";
 import "./workbench.css";
@@ -780,7 +781,15 @@ function ChatPane({ view, resumes, setResume }: {
         if (!alive) return;
         setInfo(appInfo);
         setWorkspaces(list);
-        const restored = desktopState().panes[view];
+        const known = new Set(list.map(item => item.id));
+        // Tabs of folders removed meanwhile close; the demo's folders are not the user's, it leaves them.
+        if (!appInfo.demo) closeTabsOutside(known);
+        let restored = desktopState().panes[view];
+        if (restored && !known.has(restored.workspaceId)) {
+          const other = desktopState().tabs[view].find(tab => known.has(tab.workspaceId));
+          if (other) openChat(view, other);
+          restored = other ? desktopState().panes[view] : null;
+        }
         const restoredWorkspace = list.find(w => w.id === restored?.workspaceId);
         // The sidebar opens as it was left; only a fresh profile opens the restored chat's folder.
         const reveal = !sidebarFoldsKept;
@@ -789,9 +798,9 @@ function ChatPane({ view, resumes, setResume }: {
           if (restored.sessionId) void openSession(restored.workspaceId, restored.sessionId, { reveal });
           else if (restored.draft) enterDraft(restoredWorkspace, reveal);
           else selectWorkspace(restoredWorkspace, reveal);
-        } else {
-          showChat(view,null);
-          if (primary && list.length) selectWorkspace(list[0], reveal);
+        } else if (primary && list.length) {
+          openChat(view, { workspaceId: list[0].id, sessionId: "", title: "" });
+          selectWorkspace(list[0], reveal);
         }
         setLoaded(true);
       })
@@ -957,8 +966,9 @@ function ChatPane({ view, resumes, setResume }: {
       return;
     }
     markNavigated();
+    // A new tab, or the folder's new chat tab already open in that pane.
+    openChat(destination, { workspaceId: target.id, sessionId: "", title: "", draft: true });
     if (destination === view) enterDraft(target);
-    else showChat(destination, { workspaceId: target.id, sessionId: "", title: "", draft: true });
   }
 
   /** Log in to an SSH machine, then reread its folders and the open conversation on it. */
@@ -1487,11 +1497,12 @@ function ChatPane({ view, resumes, setResume }: {
   /** Out of Lectern's sidebar only; the conversation's files on the target stay. */
   function archiveTreeSession(target: Workspace, chat: SessionInfo) {
     archiveSession({ workspaceId: target.id, sessionId: chat.id, title: chat.title || t('app.newChat') });
-    for (const pane of ["primary", "secondary"] as const) {
-      if (!sameChat(desktopState().panes[pane], { workspaceId: target.id, sessionId: chat.id, title: "" })) continue;
-      if (pane === view) selectWorkspace(target);
-      else showChat(pane, { workspaceId: target.id, sessionId: "", title: "" });
-    }
+    const archived = { workspaceId: target.id, sessionId: chat.id, title: "" };
+    const showing = (["primary", "secondary"] as const).filter(pane => sameChat(desktopState().panes[pane], archived));
+    closeChatTabs(archived);
+    // A pane it was the last tab of shows its folder instead.
+    for (const pane of showing) if (!desktopState().panes[pane] && (pane === "primary" || desktopState().split))
+      showChat(pane, { workspaceId: target.id, sessionId: "", title: "" });
     showToast(t('app.archived'));
   }
 
@@ -1532,7 +1543,8 @@ function ChatPane({ view, resumes, setResume }: {
     window.dispatchEvent(new Event("lectern-projects-updated"));
     const remaining = workspaces.filter((item) => item.id !== id);
     setWorkspaces(remaining);
-    if (workspaceId === id) {
+    // Its tabs closed with it: another tab of this pane shows, else the first folder left.
+    if (workspaceId === id && !desktopState().panes[view]) {
       if (remaining.length) selectWorkspace(remaining[0]);
       else {
         ++sessionRequest.current;
@@ -1582,7 +1594,10 @@ function ChatPane({ view, resumes, setResume }: {
       // Reflect each successful save even if a later directory fails to import.
       setWorkspaces(inventory);
       window.dispatchEvent(new Event("lectern-projects-updated"));
-      if (firstWorkspace) selectWorkspace(firstWorkspace);
+      if (firstWorkspace) {
+        openChat(view, { workspaceId: firstWorkspace.id, sessionId: "", title: "" });
+        selectWorkspace(firstWorkspace);
+      }
     }
   }
 
@@ -1600,15 +1615,17 @@ function ChatPane({ view, resumes, setResume }: {
     navigateTo(w);
     expandWorkspace(w);
     const chat:ChatTarget={workspaceId:w.id,sessionId:id,title:workspaceStates[w.id]?.data?.sessions.find(c=>c.id===id)?.title || t('app.chat')};
-    const destination = desktopState().active;
-    // A conversation shows in one pane at most: one already open in the other pane gets the focus there.
+    // A conversation shows in one pane at most: one already shown gets the focus there.
     const shown = shownIn(desktopState(), chat);
     if (shown) {
       focusChat(shown);
       window.dispatchEvent(new CustomEvent("lectern-return-to-chat", { detail: shown }));
       return;
     }
-    showChat(destination,chat);
+    // It has one tab at most: an open one shows in its pane, otherwise a new tab opens in the focused pane.
+    const destination = chatTabIn(chat) ?? desktopState().active;
+    openChat(destination, chat);
+    focusChat(destination);
     if (destination === view && (selected.current.workspaceId !== w.id || selected.current.sessionId !== id))
       void openSession(w.id,id);
   }
@@ -1750,6 +1767,8 @@ function ChatPane({ view, resumes, setResume }: {
       <SplitWorkspace view={view} second={primary && prefs.split
         ? <ChatPane view="secondary" resumes={resumes} setResume={setResume} /> : null}>
       <main className={`main-area${drawer || taskShown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
+        <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
+          origin={item => `${item.name} · ${machineName(item, info.platform, prefs.connections)}`} />
         <header className="topbar">
           <div className="topbar-left">
             <span className="topbar-title" title={session?.title || workspace?.name}>
@@ -1944,9 +1963,9 @@ function ChatPane({ view, resumes, setResume }: {
             onOpenTask={openTask} /> : undefined}>
             <div className="welcome">
               <LecternMark className="welcome-symbol" />
-              <h1>{workspace ? t('app.startNewChat') : primary ? t('app.addProjectFolder') : t('app.chooseSplitChat')}</h1>
+              <h1>{workspace ? t('app.startNewChat') : primary ? (workspaces.length ? t('workbench.noOpenChat') : t('app.addProjectFolder')) : t('app.chooseSplitChat')}</h1>
               <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint'))
-                : primary ? (sshOnly(info.platform) ? t('app.welcomeWindows')
+                : primary ? (workspaces.length ? t('workbench.noOpenChatHint') : sshOnly(info.platform) ? t('app.welcomeWindows')
                   : t('app.welcomeIntro')) : t('app.splitHint')}</p>
               {workspace ? (
                 <div className="welcome-workspace">
@@ -1972,7 +1991,9 @@ function ChatPane({ view, resumes, setResume }: {
                       unsentDrafts.delete(from);
                       if (!launchChoicesByFolder.has(next.id)) keepLaunchChoices(next.id, draftChoices);
                       launchChoicesByFolder.delete(workspace.id);
-                      openDraft(next);
+                      // The new chat moves to the other folder in its tab.
+                      markNavigated();
+                      enterDraft(next);
                     }}>
                     {sameMachineFolders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select> : <Check size={15} />}
@@ -1981,7 +2002,7 @@ function ChatPane({ view, resumes, setResume }: {
                 primaryWorkspace && <button className="secondary-button" onClick={() => openDraft(primaryWorkspace)}>
                   <Plus size={16}/>{t('app.newChatIn', { name: primaryWorkspace.name })}
                 </button>
-              ) : (
+              ) : workspaces.length ? null : (
                 <div className="welcome-connect-actions">
                   {!sshOnly(info.platform) && <>
                   <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
@@ -2439,6 +2460,8 @@ function HelpDialog({ onClose }: { onClose(): void }) {
       <div className="help-content">
         <h3>{t('app.helpStartTitle')}</h3>
         <p>{t('app.helpStart')}</p>
+        <h3>{t('app.helpTabsTitle')}</h3>
+        <p>{t('app.helpTabs')}</p>
         <h3>{t('app.helpRemoteTitle')}</h3>
         <p>{t('app.helpRemote')}</p>
         <h3>{t('app.helpPromptsTitle')}</h3>

@@ -38,6 +38,8 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.7',
     features: [
+      ['在侧栏点开的对话以页签显示在分屏顶部，可切换、关闭、拖动排序或拖到另一侧分屏，重启后保留。',
+        'Conversations open as tabs at the top of each pane, to switch, close, reorder or drag to the other pane; they stay after a restart.'],
       ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',
         'Commands starting with ! show as a turn: the command in monospace with shell highlighting, its output as the result, folded when long.'],
     ],

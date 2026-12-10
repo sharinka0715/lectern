@@ -15,6 +15,8 @@ import {
   type SplitEdge,
 } from "./desktop-state";
 import type { ChatView } from "../shared/types";
+/** Sent by a tab strip that took a dragged conversation. */
+export const chatDroppedEvent = "lectern-chat-dropped";
 import { t } from '../shared/i18n';
 
 export function SplitButtons({
@@ -29,8 +31,8 @@ export function SplitButtons({
   const state = useDesktopState();
   const open = (edge: SplitEdge) => {
     const ready = alternative ? connect(alternative) : true;
-    if (ready === true) splitChat(alternative, edge, view);
-    else if (ready) void ready.then(connected => { if (connected) splitChat(alternative, edge, view); });
+    if (ready === true) splitChat(alternative, edge);
+    else if (ready) void ready.then(connected => { if (connected) splitChat(alternative, edge); });
   };
   return state.split ? (
     <>
@@ -86,8 +88,16 @@ export function SplitWorkspace({
   // undefined: no conversation is being dragged; null: one from elsewhere, not known until the drop.
   const [dragChat, setDragChat] = useState<ChatTarget | null>();
   const [over, setOver] = useState<SplitEdge | null>(null);
+  // Over a pane's tab strip: the strip takes the drop (a tab there), the edges step aside.
+  const [overTabs, setOverTabs] = useState(false);
   const [changing, setChanging] = useState<number | null>(null);
   const handle = useRef<number | null>(null);
+  // A tab strip took the drop: the edges go (a drag from the sidebar ends outside, unseen here).
+  useLayoutEffect(() => {
+    const done = () => { setDragChat(undefined); setOver(null); setOverTabs(false); };
+    window.addEventListener(chatDroppedEvent, done);
+    return () => window.removeEventListener(chatDroppedEvent, done);
+  }, []);
   useLayoutEffect(() => {
     const el = group.current;
     if (!el) return;
@@ -137,12 +147,21 @@ export function SplitWorkspace({
           setDragChat(currentChatDrag());
         }
       }}
+      onDragOverCapture={(e) => {
+        if (!e.dataTransfer.types.includes(chatDragType)) return;
+        const inTabs = [...(group.current?.querySelectorAll(".chat-tabs") ?? [])].some(strip => {
+          const box = strip.getBoundingClientRect();
+          return e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+        });
+        if (inTabs !== overTabs) setOverTabs(inTabs);
+      }}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(chatDragType)) {
+        if (e.dataTransfer.types.includes(chatDragType) && !overTabs) {
           e.preventDefault();
           e.dataTransfer.dropEffect = onlyItself ? "none" : "copy";
         }
       }}
+
       onDragLeave={(e) => {
         if (!(
           e.relatedTarget instanceof Node &&
@@ -150,11 +169,13 @@ export function SplitWorkspace({
         )) {
           setDragChat(undefined);
           setOver(null);
+          setOverTabs(false);
         }
       }}
       onDragEnd={() => {
         setDragChat(undefined);
         setOver(null);
+        setOverTabs(false);
       }}
     >
       <div
@@ -230,7 +251,7 @@ export function SplitWorkspace({
         </>
       )}
       {onlyItself && (
-        <div className="split-drop-zones single" role="status">
+        <div className="split-drop-zones single" role="status" data-tabs={overTabs || undefined}>
           <div className="split-drop-hint">{t('workbench.alreadyShown')}</div>
         </div>
       )}
@@ -238,6 +259,7 @@ export function SplitWorkspace({
         <div
           className={"split-drop-zones " + (state.split ? "two" : "")}
           data-axis={rows ? "y" : "x"}
+          data-tabs={overTabs || undefined}
         >
           {(state.split
             ? rows
@@ -256,7 +278,7 @@ export function SplitWorkspace({
             return (
               <div
                 key={edge}
-                className={"split-drop " + edge + (over === edge ? " over" : "") + (plan.kind === "none" ? " disabled" : "") + (plan.kind === "merge" ? " merge" : "")}
+                className={"split-drop " + edge + (over === edge && !overTabs ? " over" : "") + (plan.kind === "none" ? " disabled" : "") + (plan.kind === "merge" ? " merge" : "")}
                 data-drop-plan={plan.kind}
                 onDragEnter={(event) => {
                   event.preventDefault();

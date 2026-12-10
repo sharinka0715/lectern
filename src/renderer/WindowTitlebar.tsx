@@ -13,7 +13,7 @@ import {
   orderProjects,
   sameChat,
   setDesktop,
-  showChat,
+  openChat,
   useDesktopState,
   type ChatTarget,
 } from "./desktop-state";
@@ -98,8 +98,8 @@ export function WindowTitlebar({
   }, [menuOpen]);
 
   const trail = trails[state.active];
-  // Back and forward skip a conversation the other pane shows: one conversation, one pane.
-  const otherPane = state.split ? state.panes[state.active === "primary" ? "secondary" : "primary"] : null;
+  // Back and forward skip a conversation the other pane has a tab of: one conversation, one pane.
+  const otherTabs = state.split ? state.tabs[state.active === "primary" ? "secondary" : "primary"] : [];
   const nextIndex = (step: 1 | -1) => {
     for (
       let i = trail.index + step;
@@ -107,7 +107,7 @@ export function WindowTitlebar({
       i += step
     ) {
       const entry = trail.entries[i];
-      if (entry.sessionId && sameChat(entry, otherPane)) continue;
+      if (entry.sessionId && otherTabs.some(tab => sameChat(tab, entry))) continue;
       if (workspaces.some((w) => w.id === entry.workspaceId))
         return i;
     }
@@ -120,7 +120,8 @@ export function WindowTitlebar({
       ...previous,
       [state.active]: { ...trail, index },
     }));
-    showChat(state.active, trail.entries[index]);
+    // Its tab shows, or it opens in a new one.
+    openChat(state.active, trail.entries[index]);
   }
   function closeMenu() {
     setMenuOpen(false);
@@ -129,7 +130,7 @@ export function WindowTitlebar({
   function choose(item: Workspace) {
     closeMenu();
     if (item.id !== workspace?.id)
-      showChat(state.active, {
+      openChat(state.active, {
         workspaceId: item.id,
         sessionId: "",
         title: "",

@@ -7,6 +7,8 @@ import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset
 import { normalizeFontName } from "../shared/theme/fonts";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
+import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, splitLayout,
+  tabIn, type LayoutPatch } from "./chat-tabs";
 
 export interface ChatTarget {
   workspaceId: string;
@@ -149,6 +151,8 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   ratio: number;
   active: ChatView;
   panes: Record<ChatView, ChatTarget | null>;
+  /** Each pane's open conversations, in tab order; `panes[view]` is the shown one (chat-tabs.ts). */
+  tabs: Record<ChatView, ChatTarget[]>;
   projectOrder: string[];
   connections: ConnectionProfile[];
   /** Conversations hidden from the sidebar; restorable from Settings → 回收站. */
@@ -188,6 +192,7 @@ const defaults: DesktopState = {
   ratio: 0.5,
   active: "primary",
   panes: { primary: null, secondary: null },
+  tabs: { primary: [], secondary: [] },
   projectOrder: [],
   connections: [],
   archivedSessions: [],
@@ -217,6 +222,9 @@ function target(value: unknown): ChatTarget | null {
       }
     : null;
 }
+const maxTabs = 200;
+const targets = (value: unknown): ChatTarget[] => Array.isArray(value)
+  ? value.map(target).filter((tab): tab is ChatTarget => !!tab).slice(0, maxTabs) : [];
 export function validHost(host: string) {
   return (
     host.length <= 255 &&
@@ -241,6 +249,11 @@ function pinnedSessionsOf(value: unknown): PinnedSession[] {
   }
   return rows;
 }
+/** The state with its tabs matching its panes (preferences from before the tabs have none). */
+function withTabs(layout: DesktopState): DesktopState {
+  const tabs = normalizedTabs(layout);
+  return tabs === layout.tabs ? layout : { ...layout, tabs };
+}
 export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopState {
   try {
     const store = storage ?? window.localStorage;
@@ -260,7 +273,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
     }
     for (const { key } of previewToggles) preview[key] = typeof p[key] === "boolean" ? p[key] : defaultPreview[key];
     const colorTheme: unknown = p.colorTheme === "lagoon" ? "sky" : p.colorTheme;
-    return {
+    return withTabs({
       ...layout,
       ...preview,
       theme: p.theme === "dark" || p.theme === "light" ? p.theme : "system",
@@ -292,6 +305,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       ratio: bounded(p.ratio, 0.25, 0.75, 0.5),
       active: p.split && p.active === "secondary" ? "secondary" : "primary",
       panes: { primary: target(p.panes?.primary), secondary: target(p.panes?.secondary) },
+      tabs: { primary: targets(p.tabs?.primary), secondary: targets(p.tabs?.secondary) },
       projectOrder: Array.isArray(p.projectOrder)
         ? p.projectOrder.filter((s: unknown) => typeof s === "string")
         : [],
@@ -312,7 +326,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
             && typeof a.title === "string" && typeof a.archivedAt === "string").slice(-5000)
         : [],
       pinnedSessions: pinnedSessionsOf(p.pinnedSessions),
-    };
+    });
   } catch {
     return defaults;
   }
@@ -343,6 +357,7 @@ export function reloadDesktopThemePreferences() {
 
 export function setDesktop(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
+  if ("panes" in patch || "tabs" in patch || "split" in patch) state = withTabs(state);
   try {
     localStorage.setItem(
       desktopPreferencesKey,
@@ -406,46 +421,46 @@ export function sameChat(a: ChatTarget | null, b: ChatTarget | null) {
 export function sameTarget(a: ChatTarget | null, b: ChatTarget | null) {
   return sameChat(a, b) && !!a?.draft === !!b?.draft;
 }
+const applyLayout = (patch: LayoutPatch) => { if (Object.keys(patch).length) setDesktop(patch); };
+/**
+ * What `view` shows instead of its shown tab, in that tab (see chat-tabs.ts `replacedTab`): the
+ * pane following its own conversation (a new id, a started draft) or going back and forth.
+ */
 export function showChat(view: ChatView, chat: ChatTarget | null) {
-  if (
-    sameTarget(state.panes[view], chat) &&
-    state.panes[view]?.title === chat?.title
-  )
-    return;
-  setDesktop({ panes: { ...state.panes, [view]: chat } });
+  const shown = state.panes[view];
+  if (sameTarget(shown, chat) && (!chat || shown?.title === chat.title || !chat.title)) return;
+  applyLayout(replacedTab(state, view, chat));
 }
+/** Opens a tab of `chat` in `view` (a click in the sidebar, a new chat), or shows its tab there. */
+export function openChat(view: ChatView, chat: ChatTarget) {
+  applyLayout(openedTab(state, view, chat));
+}
+export function closeChatTab(view: ChatView, chat: ChatTarget) {
+  markNavigated();
+  applyLayout(closedTab(state, view, chat));
+}
+export function closeOtherChatTabs(view: ChatView, keep: ChatTarget, which: "others" | "right") {
+  markNavigated();
+  applyLayout(closedOtherTabs(state, view, keep, which));
+}
+/** Moves the tab of `chat` to `index` of `view` (a drag onto a tab strip) and shows it there. */
+export function placeChatTab(chat: ChatTarget, view: ChatView, index?: number) {
+  markNavigated();
+  applyLayout(placedTab(state, chat, view, index));
+}
+/** The pane with a tab of this conversation, shown or not. */
+export const chatTabIn = (chat: ChatTarget) => tabIn(state, chat);
 export function focusChat(view: ChatView) {
   if (view !== state.active) setDesktop({ active: view });
 }
-export function splitChat(
-  chat: ChatTarget | null,
-  edge: SplitEdge,
-  origin: ChatView = state.active,
-) {
+export function splitChat(chat: ChatTarget | null, edge: SplitEdge) {
   markNavigated();
-  const first = edge === "left" || edge === "top";
-  const other = state.panes[origin];
-  // A conversation shows in one pane at most: one already on screen gets the focus instead.
-  const shown = chat && shownIn(state, chat);
-  if (shown) { focusChat(shown); return; }
-  setDesktop({
-    split: true,
-    direction: edge === "top" || edge === "bottom" ? "rows" : "columns",
-    panes: first
-      ? { primary: chat, secondary: other }
-      : { primary: other, secondary: chat },
-    active: first ? "primary" : "secondary",
-  });
+  const patch = splitLayout(state, chat, edge);
+  if (patch.split && !state.split) setDesktop({ ...patch, direction: edge === "top" || edge === "bottom" ? "rows" : "columns" });
+  else applyLayout(patch);
 }
 export function closeSplit(view: ChatView = "secondary") {
-  setDesktop({
-    split: false,
-    active: "primary",
-    panes: {
-      primary: state.panes[view === "secondary" ? "primary" : "secondary"],
-      secondary: null,
-    },
-  });
+  applyLayout(closedPane(state, view));
 }
 /** The pane already showing this conversation, if any (only the primary one when not split). */
 export function shownIn(layout: Pick<DesktopState, "split" | "panes">, chat: ChatTarget): ChatView | undefined {
@@ -463,30 +478,11 @@ export function unfocusedChat(layout: Pick<DesktopState, "split" | "panes" | "ac
   const other = layout.panes[layout.active === "primary" ? "secondary" : "primary"];
   return other && !sameChat(other, layout.panes[layout.active]) ? other : null;
 }
-/** What dropping a dragged conversation on an edge of the workspace does. */
-export type ChatDropPlan =
-  | { kind: "split" }
-  | { kind: "replace"; view: ChatView }
-  | { kind: "merge"; keep: ChatView }
-  | { kind: "none" };
-/**
- * One conversation: only another one can split the screen. Two: dropping one of
- * them on the other side merges back to that one alone; a third replaces the side
- * it is dropped on; dropping a conversation on its own side changes nothing.
- */
-export function planChatDrop(layout: Pick<DesktopState, "split" | "panes" | "active">, chat: ChatTarget | null, edge: SplitEdge): ChatDropPlan {
-  if (!layout.split) return chat && sameChat(chat, layout.panes[layout.active]) ? { kind: "none" } : { kind: "split" };
-  const first = edge === "left" || edge === "top";
-  const side: ChatView = first ? "primary" : "secondary", other: ChatView = first ? "secondary" : "primary";
-  if (chat && sameChat(chat, layout.panes[side])) return { kind: "none" };
-  if (chat && sameChat(chat, layout.panes[other])) return { kind: "merge", keep: other };
-  return { kind: "replace", view: side };
-}
+export { planChatDrop, type ChatDropPlan } from "./chat-tabs";
 export function dropChat(chat: ChatTarget, edge: SplitEdge) {
   const plan = planChatDrop(state, chat, edge);
   if (plan.kind === "split") splitChat(chat, edge);
-  else if (plan.kind === "merge") { markNavigated(); closeSplit(plan.keep === "primary" ? "secondary" : "primary"); }
-  else if (plan.kind === "replace") { markNavigated(); showChat(plan.view, chat); focusChat(plan.view); }
+  else if (plan.kind !== "none") placeChatTab(chat, plan.view);
 }
 // The data of a drag is unreadable until the drop; the workspace needs to know
 // which conversation is coming to label its drop zones.
@@ -553,6 +549,26 @@ export function restoreSessions(keys: string[]) {
   const restore = new Set(keys);
   setDesktop({ archivedSessions: state.archivedSessions.filter(a => !restore.has(archiveKey(a.workspaceId, a.sessionId))) });
 }
+/** Closes the tabs `gone` matches in both panes; a pane left with none shows nothing (it stays open). */
+function withoutTabs(gone: (tab: ChatTarget) => boolean): Pick<DesktopState, "panes" | "tabs"> {
+  let layout: DesktopState = state;
+  for (const view of ["primary", "secondary"] as const)
+    for (const tab of layout.tabs[view].filter(gone))
+      layout = { ...layout, ...closedTab(layout, view, tab, { keepPane: true }) };
+  const panes = { primary: layout.panes.primary, secondary: layout.panes.secondary };
+  for (const view of ["primary", "secondary"] as const) if (panes[view] && gone(panes[view]!)) panes[view] = null;
+  return { panes, tabs: layout.tabs };
+}
+/** Closes the tabs of folders not in `known` (removed while Lectern was closed). */
+export function closeTabsOutside(known: ReadonlySet<string>) {
+  const patch = withoutTabs(tab => !known.has(tab.workspaceId));
+  if (patch.tabs !== state.tabs || patch.panes.primary !== state.panes.primary || patch.panes.secondary !== state.panes.secondary) setDesktop(patch);
+}
+/** Closes the tabs of a conversation taken out of the sidebar (archived). */
+export function closeChatTabs(chat: ChatTarget) {
+  const patch = withoutTabs(tab => sameChat(tab, chat));
+  if (patch.tabs !== state.tabs || patch.panes.primary !== state.panes.primary || patch.panes.secondary !== state.panes.secondary) setDesktop(patch);
+}
 export function forgetProject(id: string) {
   const { [id]: _, ...folderListed } = state.sidebarFolds.folderListed;
   setDesktop({
@@ -560,13 +576,6 @@ export function forgetProject(id: string) {
     pinnedSessions: state.pinnedSessions.filter(p => p.workspaceId !== id),
     sidebarFolds: { ...state.sidebarFolds, expandedFolders: state.sidebarFolds.expandedFolders.filter(w => w !== id), folderListed },
     projectOrder: state.projectOrder.filter((w) => w !== id),
-    panes: {
-      primary:
-        state.panes.primary?.workspaceId === id ? null : state.panes.primary,
-      secondary:
-        state.panes.secondary?.workspaceId === id
-          ? null
-          : state.panes.secondary,
-    },
+    ...withoutTabs(tab => tab.workspaceId === id),
   });
 }
