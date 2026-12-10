@@ -54,7 +54,13 @@ function wholeRail(lines: TranscriptLine[]) {
   const compactions = rail.compactions.map(item => ({ key: item.key, before: item.before, offset: checkpoints.get(item.key)! }));
   assert.ok(compactions.every(item => item.offset !== undefined));
   const latest = new Map<number, number>(), parent = new Map<number, number | undefined>();
-  for (const line of lines) { const index = step(line).step_index; parent.set(line.offset, latest.get(index - 1)); latest.set(index, line.offset); }
+  for (const line of lines) {
+    const index = step(line).step_index;
+    let before = index - 1;
+    while (before >= 0 && !latest.has(before)) before--;
+    parent.set(line.offset, latest.get(before));
+    latest.set(index, line.offset);
+  }
   const branch: number[] = [];
   for (let at: number | undefined = lines.at(-1)!.offset; at !== undefined; at = parent.get(at)) branch.unshift(at);
   return { turns: rail.turns.map(turn => turn.uuid!), compactions, branch, messages: display.getMessages() };
@@ -105,6 +111,28 @@ test('agy turn index: loaded from any line, the rail is the whole conversation\'
   assert.equal(whole.turns.length, 15);
   assert.equal(whole.compactions.length, 1);
   for (const line of lines) checkCut(fixture, lines, whole, line.offset);
+});
+
+test('agy turn index: a step agy left out (a failed model call it only shows) does not cut the conversation', { skip: process.platform === 'win32' }, () => {
+  // Recorded with agy 1.5.28 (scripts/agy-matrix/probe-answer-start.mjs): ERRTURN's error is step 23, not written.
+  const path = fileURLToPath(new URL('./fixtures/agy/process.transcript.jsonl', import.meta.url)), lines = linesOf(path);
+  assert.deepEqual(lines.map(line => step(line).step_index).filter((index, at, all) => at && index !== all[at - 1] + 1), [24]);
+  const whole = wholeRail(lines);
+  assert.deepEqual(whole.messages.filter(message => message.role === 'user').map(message => message.text),
+    ['TOOLTURN please', 'TWOCALLS please', 'PLAIN please', '/goal GOALTOOL finish', 'ERRTURN please', 'CANCEL please']);
+  assert.deepEqual(scan(path, statSync(path).size, lines.at(-1)!.offset).entries.map(entry => entry.prompt),
+    ['TOOLTURN please', 'TWOCALLS please', 'PLAIN please', '/goal GOALTOOL finish', 'ERRTURN please', 'CANCEL please']);
+  for (const line of lines) checkCut(path, lines, whole, line.offset);
+});
+
+test('agy turn index: a reply opens with its answer, the work before it folded, as the loaded rail does', { skip: process.platform === 'win32' }, () => {
+  const path = fileURLToPath(new URL('./fixtures/agy/process.transcript.jsonl', import.meta.url)), lines = linesOf(path);
+  const replies = scan(path, statSync(path).size, lines.at(-1)!.offset).entries.map(entry => entry.reply);
+  assert.deepEqual(replies.map(reply => reply?.slice(0, 12)), ['ANSWER-0 这是第', 'FINAL-0 这是第 ', 'PLAIN-0 这是第 ', 'Not there ye', 'About to fai', 'Starting a l'],
+    'no answer (an error, Esc): the first reply text');
+  // Loaded, the opening goes on into the next answer of a /goal turn (the scan reads one step's text).
+  const loaded = railTurns(wholeRail(lines).messages, { entries: [] }).turns.map(turn => turn.reply);
+  replies.forEach((reply, index) => assert.ok(reply && loaded[index]?.startsWith(reply), `${loaded[index]} | ${reply}`));
 });
 
 /** `turns` turns written as agy writes them (the fixture's line shapes): some with a tool call and a large result, a

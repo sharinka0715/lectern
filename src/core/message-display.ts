@@ -4,7 +4,7 @@ import { goalStatusOf } from './goal-records';
 import { adoptSidechain } from './subagent-records';
 import { ConversationTasks } from './conversation-tasks';
 import type { RewindMenu } from '../shared/turn-controls';
-import type { ChatMessage, GoalObservation, MessageAttachment, SessionStatus, ShellRun, ToolBlock, TurnTiming } from '../shared/types';
+import type { ChatMessage, GoalObservation, MessageAttachment, ReplyPosition, ReplyProcess, SessionStatus, ShellRun, ToolBlock, TurnTiming } from '../shared/types';
 import type { TranscriptAttachment } from './transcript-attachments';
 import { JsonlDecoder, type JsonRecord } from './jsonl';
 import { isTranscriptTurnStart, recordRow, TranscriptStore, type TranscriptChange, type TranscriptRow } from './transcript-store';
@@ -15,7 +15,9 @@ import { joinList, t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
 import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
 
-interface Part { text: string; tools: ToolBlock[]; cwd?: string }
+interface Part { text: string; tools: ToolBlock[]; cwd?: string;
+  /** Antigravity CLI: the step's role (TranscriptRow.agyStep), when it started, and how many notices came before it. */
+  agyStep?: 'process' | 'answer'; at?: string; noticesBefore?: number }
 interface Turn {
   index: number;
   user?: ChatMessage;
@@ -753,6 +755,7 @@ export class MessageDisplay {
       // An interrupted turn keeps only what Claude Code saved.
       const text = turn.finished || turn.stopped ? canonical : alignPreview(canonical, turn.preview);
       const tools = this.toolsInOrder(turn);
+      const processes = this.processesOf(turn, tools);
       // Stopped before any answer and kept (a message was queued behind it, say): Claude Code shows
       // "Interrupted" under the prompt, and so does an empty reply marked interrupted.
       const stopped = !!turn.user && (!!turn.stopped || !!turn.userStopped);
@@ -775,6 +778,7 @@ export class MessageDisplay {
         ...(stopped ? { interrupted: true } : {}),
         text,
         tools,
+        ...(processes && { processes }),
         ...(cwds && { cwds }),
         source: provisional ? 'preview' : 'jsonl',
         ...(turn.shell && { shell: { command: turn.shell.command, ...(turn.shell.stdout !== undefined && { stdout: turn.shell.stdout, stderr: turn.shell.stderr ?? '' }) } }),
@@ -820,6 +824,35 @@ export class MessageDisplay {
       }
     }
     return tools.concat([...calls.values()]);
+  }
+
+  /** Antigravity CLI: the work before each answer read in this turn (ChatMessage.processes). A stretch starts at the
+   * first step that called tools after the reply's start or the last answer (a notice before it, what woke agy, stays
+   * out) and ends where the answer's text starts. The first one takes in what comes before it in the reply (results of
+   * calls on an older page). A stretch with no answer yet, or none at all (stopped, an error), is shown as it is; so is
+   * one whose only calls keep agy's step list (update_steps, read as TodoWrite): that is no work, as a reply with no call. */
+  private processesOf(turn: Turn, tools: ToolBlock[]): ReplyProcess[] | undefined {
+    let processes: ReplyProcess[] | undefined, open: { from: ReplyPosition; startedAt?: string; work: boolean } | undefined, opened = false;
+    let textLength = 0, toolCount = 0;
+    while (toolCount < tools.length && tools[toolCount].textOffset === null) toolCount++;
+    const seen = new Set<string>();
+    for (const part of turn.parts.values()) {
+      const at: ReplyPosition = { textOffset: textLength, toolsBefore: toolCount, notificationsBefore: part.noticesBefore ?? 0 };
+      if (part.agyStep === 'process') {
+        const first = !opened && !at.textOffset && !at.notificationsBefore;
+        open ??= { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }), work: false };
+        open.work ||= part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
+        opened = true;
+      } else if (part.agyStep === 'answer' && open) {
+        // The answer's thinking comes before its text (agy/transcript.ts): it is part of the work.
+        const to = { ...at, toolsBefore: at.toolsBefore + part.tools.filter(tool => !seen.has(tool.id)).length };
+        if (open.work) (processes ??= []).push({ from: open.from, to, ...(open.startedAt && { startedAt: open.startedAt }), ...(part.at && { answeredAt: part.at }) });
+        open = undefined;
+      }
+      for (const tool of part.tools) if (!seen.has(tool.id)) { seen.add(tool.id); toolCount++; }
+      if (part.text) textLength += (textLength ? '\n\n'.length : 0) + part.text.length;
+    }
+    return processes;
   }
 
   /** Where each record's text starts in canonicalText (at the separator before it, where a call
@@ -998,7 +1031,10 @@ export class MessageDisplay {
     const turn = this.current ??= this.newTurn();
     if (refs) this.appendReplyAttachments(turn, refs, row.text);
     const sameResponse = !!row.responseId && turn.responseId === row.responseId;
-    turn.parts.set(row.key, { text: row.text ?? '', tools: row.tools ?? [], ...(row.cwd && { cwd: row.cwd }) });
+    // Where an Antigravity step starts among the notices stays where it was first read (a re-read row keeps its place).
+    const agy = row.agyStep && { agyStep: row.agyStep, at: row.timestamp,
+      noticesBefore: turn.parts.get(row.key)?.noticesBefore ?? turn.taskNotifications?.length ?? 0 };
+    turn.parts.set(row.key, { text: row.text ?? '', tools: row.tools ?? [], ...(row.cwd && { cwd: row.cwd }), ...agy });
     turn.timestamp ??= row.timestamp;
     turn.responseId = row.responseId;
     turn.responseComplete = !!row.responseComplete || (sameResponse && !!turn.responseComplete);

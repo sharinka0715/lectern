@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ToolBlock } from '../src/shared/types';
-import { replyMarkdown, replyParts, summarizeActivities, toolActivity } from '../src/renderer/reply-activities';
+import { replyMarkdown, replyParts, summarizeActivities, toolActivity, type ReplyPart } from '../src/renderer/reply-activities';
 
 const call = (id: string, name: string, textOffset: number | null | undefined, input = {}, extra: Partial<ToolBlock> = {}): ToolBlock =>
   ({ id, name, input: JSON.stringify(input), textOffset, ...extra });
 const delivered = (id: string, textOffset: number, toolsBefore: number) => ({ id, source: 'agent' as const, text: '核对完毕', textOffset, toolsBefore });
-const layout = (message: Parameters<typeof replyParts>[0], compact = true, showThinkingAsText = false) => replyParts(message, compact, showThinkingAsText)
-  .map(part => part.kind === 'text' ? part.text : part.kind === 'image' ? part.attachment.name : part.kind === 'notice' ? part.notice.id
-    : part.kind === 'question' ? `question:${part.tool.id}` : part.rows.map(row => row.kind === 'peer' ? row.peer.id : row.tool.id));
+const shape = (part: ReplyPart): unknown => part.kind === 'text' ? part.text : part.kind === 'image' ? part.attachment.name : part.kind === 'notice' ? part.notice.id
+  : part.kind === 'question' ? `question:${part.tool.id}` : part.kind === 'process' ? { process: part.index, parts: part.parts.map(shape) }
+  : part.rows.map(row => row.kind === 'peer' ? row.peer.id : row.tool.id);
+const layout = (message: Parameters<typeof replyParts>[0], compact = true, showThinkingAsText = false) => replyParts(message, compact, showThinkingAsText).map(shape);
 
 test('正文两侧分组，同一位置的混合调用与多封投递保持原生顺序', () => {
   const message = { text: '前文𠀀后续', tools: [call('cmd', 'Bash', 0), call('send', 'SendMessage', 4), call('edit', 'Edit', 4), call('read', 'Read', 6)],

@@ -98,7 +98,8 @@ try {
     await noClaude('a permission card');
     await card.locator('[data-permission-option="1"]').click();
     await waitReply('Command done.');
-    await page.locator('details.tool-block[data-tool-name="Bash"]').first().waitFor();
+    // The command's row folds with the rest of the work before the answer (ProcessFold).
+    await page.locator('details.process-fold details.tool-block[data-tool-name="Bash"]').first().waitFor({ state: 'attached' });
 
     step('stop');
     await send('HOLD please');

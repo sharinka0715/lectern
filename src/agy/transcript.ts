@@ -10,7 +10,8 @@ import { agyImageMentions } from './attachments';
  *
  * Ids come from the line's byte position (stable across reads; the file is only appended to).
  * After a rewind agy appends the new steps with step indices again, so a step's parent is the
- * most recent earlier line whose index is one less (AgyTopology walks lines in file order).
+ * most recent earlier line whose index is one less (AgyTopology walks lines in file order), or
+ * less still where agy left steps out.
  */
 export interface AgyStep {
   step_index: number;
@@ -74,7 +75,10 @@ export class AgyTopology {
   stepOf(call: string): number | undefined { for (const [step, id] of this.calls) if (id === call) return step; }
   advance(line: LineMeta): StepLink {
     const id = lineId(this.conversation, line.offset);
-    const parent = line.step > 0 ? this.latest.get(line.step - 1) ?? null : null;
+    // agy may leave a step out of its transcript (1.5.28: a model call that failed is shown, not written; the next
+    // input takes the index after it): then the nearest earlier step there is.
+    let parent: string | null = null;
+    for (let step = line.step - 1; step >= 0 && parent === null; step--) parent = this.latest.get(step) ?? null;
     this.latest.set(line.step, id);
     const link: StepLink = { id, parent };
     if (line.type === 'PLANNER_RESPONSE') {
@@ -373,7 +377,11 @@ function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: strin
   const canceled = step.status === 'CANCELED';
   const usage = { input_tokens: (step.input_tokens ?? 0) - (step.cache_read_tokens ?? 0), output_tokens: step.output_tokens ?? 0,
     cache_read_input_tokens: step.cache_read_tokens ?? 0, cache_creation_input_tokens: 0 };
-  const reply: JsonRecord = { ...base(canceled ? 'reply' : undefined), type: 'assistant',
+  // agy's loop goes on while the model calls tools and ends with the step that calls none (written once complete): that
+  // step is the answer, the ones before it since the last answer its process (folded under the answer, MessageDisplay).
+  // A cancelled step is neither: the turn stopped there.
+  const role = canceled ? undefined : calls.length ? 'process' : step.status === 'DONE' ? 'answer' : undefined;
+  const reply: JsonRecord = { ...base(canceled ? 'reply' : undefined), type: 'assistant', ...(role && { agyStep: role }),
     message: { id: `agy-${link.id}`, role: 'assistant', model: step.model ?? 'agy', content,
       stop_reason: canceled ? null : calls.length ? 'tool_use' : 'end_turn', usage } };
   if (!canceled) return [reply];

@@ -30,6 +30,15 @@ const plans = {
   // HTML as Gemini models write it: line breaks in table cells, a few inline tags, a folded block.
   HTML: [{ text: '| 项目 | 说明 |\n| --- | --- |\n| A | 第一行<br>第二行 |\n\nH<sub>2</sub>O 与 <b>粗体</b>、Vec<String>\n\n<details>\n<summary>HTML-SUMMARY</summary>\n\n折叠的内容\n\n</details>\n\nHTML-END' }],
   LONG: [{ chunks: [{ text: longParagraphs('A') }, { text: '\n\nMIDDLE-SENTINEL-REPLY\n\n', delay: 300 }, { text: longParagraphs('B') + '\n\nLONG-REPLY-END', delay: 300 }] }],
+  // Work before an answer (read_file asks no permission): a quick first step, a slow second one, a slow answer. The path
+  // is set once the folder is known.
+  FOLDWORK: [{ chunks: [{ text: 'FOLD-NARRATION-ONE reading the notes.' }], calls: [{ name: 'read_file', args: { Path: '' } }] },
+    { chunks: [{ text: 'FOLD-NARRATION-TWO checking them again.\n', delay: 2500 }, { text: 'Still checking.', delay: 2500 }],
+      calls: [{ name: 'update_steps', args: { steps: [{ title: 'Read the notes', status: 'in_progress' }] } }, { name: 'read_file', args: { Path: '' } }] },
+    { chunks: [{ text: 'FOLD-ANSWER-START the notes say hello.\n\n', delay: 2500 }, { text: 'Second line of the answer.\n\nFOLD-ANSWER-END', delay: 4000 }] }],
+  // Keeping agy's step list is no work: a turn that only does that folds nothing, as one with no tool call.
+  STEPSONLY: [{ text: 'STEPSONLY-NARRATION planning.', calls: [{ name: 'update_steps', args: { steps: [{ title: 'Plan it', status: 'done' }] } }] },
+    { text: 'STEPSONLY-ANSWER planned.' }],
 };
 function longParagraphs(tag) {
   return Array.from({ length: 30 }, (_, i) => `第 ${tag}.${i} 段：这是一段用来测试长回复的中文文字，包含 **加粗**、\`代码\` 和 English words ${tag}-${i}.`).join('\n\n');
@@ -70,6 +79,8 @@ const profile = path.join(root, 'profile'), folder = sandbox.folder('agy-project
 const output = path.resolve('test-results', 'agy-transcript-' + Date.now());
 await mkdir(output, { recursive: true });
 sandbox.trust([folder]);
+await writeFile(path.join(folder, 'notes.txt'), 'hello from the notes\n');
+for (const step of plans.FOLDWORK) for (const call of step.calls ?? []) call.args.Path = path.join(folder, 'notes.txt');
 let app;
 const step = name => console.log(`STEP ${name}`);
 try {
@@ -218,6 +229,102 @@ try {
     assert.match(shown.text, /Vec<String>/);
     assert.doesNotMatch(shown.text, /<br>|<b>|<sub>|<details>/);
 
+    step('a turn\'s work shows while it runs and while its answer streams, then folds under its overview');
+    await send('FOLDWORK please');
+    const work = assistant.filter({ hasText: 'FOLD-NARRATION-ONE' }).last();
+    await work.locator('details.tool-block[data-tool-name="Read"]').first().waitFor({ timeout: 30000 });
+    assert.equal(await work.locator('details.process-fold').count(), 0, 'no fold while the work runs');
+    assert.match(await work.innerText(), /FOLD-NARRATION-ONE/);
+    await page.screenshot({ path: path.join(output, 'fold-running.png') });
+    // agy cannot tell the answer from more work while it streams (scripts/agy-matrix/probe-answer-start.mjs): all stays.
+    await waitReply('FOLD-ANSWER-START', 30000);
+    assert.equal(await work.locator('details.process-fold').count(), 0, 'no fold while the answer streams');
+    assert.match(await work.innerText(), /FOLD-NARRATION-TWO/);
+    // Read as it streams, scrolled up a little (no longer following the latest): the work folding above does not move it.
+    const scroller = page.locator('.desk-pane[data-view="primary"] .conversation-scroll'), frame = await scroller.boundingBox();
+    await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 3);
+    await page.mouse.wheel(0, -90);
+    const answerTop = () => page.evaluate(() => {
+      const view = document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll');
+      const block = [...view.querySelectorAll('article.message-assistant:not([data-leaving]) .markdown p')]
+        .find(element => element.textContent.includes('FOLD-ANSWER-START') && !element.closest('.process-fold'));
+      return block ? block.getBoundingClientRect().top - view.getBoundingClientRect().top : null;
+    });
+    // What fades in from here on: the rest of the answer may, nothing already shown (and not the fold) when it folds.
+    await work.evaluate(element => {
+      window.foldFades = [];
+      new MutationObserver(records => { for (const record of records) for (const node of record.type === 'attributes' ? [record.target] : record.addedNodes)
+        if (node instanceof Element && (node.getAttribute('data-fade') === 'in' || node.hasAttribute('data-text-fade')))
+          window.foldFades.push(`${node.className || node.localName}: ${node.textContent.slice(0, 60)}`); })
+        .observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-fade'] });
+    });
+    await page.waitForTimeout(500);
+    const reading = await answerTop();
+    const fold = work.locator('details.process-fold');
+    await fold.waitFor({ state: 'attached', timeout: 30000 });
+    await page.waitForTimeout(400);
+    const folded = await answerTop();
+    assert.ok(reading !== null && folded !== null && Math.abs(folded - reading) <= 2, `the answer stays where it was read: ${reading} → ${folded}`);
+    assert.equal(await fold.evaluate(element => element.open), false, 'folded once the answer is in');
+    const fades = await page.evaluate(() => window.foldFades);
+    assert.ok(!fades.some(fade => /FOLD-ANSWER-START|FOLD-NARRATION|process-fold/.test(fade)), `nothing shown before fades in again: ${fades.join(' | ')}`);
+    const overview = await fold.locator(':scope > summary').innerText();
+    console.log(`FOLD ${overview}`);
+    // The two reads; keeping the step list along the way is no tool call.
+    assert.match(overview, /^执行过程 · 用时 \d+秒 · 调用 2 次工具$/);
+    assert.doesNotMatch(await work.innerText(), /FOLD-NARRATION/, 'the work is out of sight');
+    assert.match(await work.innerText(), /FOLD-ANSWER-START[\s\S]*FOLD-ANSWER-END/);
+    assert.match(await work.evaluate(element => element.textContent), /FOLD-NARRATION-ONE[\s\S]*FOLD-NARRATION-TWO/, 'still in the page');
+    await page.screenshot({ path: path.join(output, 'fold-folded.png') });
+
+    step('a click opens the fold below its row, another closes it');
+    await page.locator('.scroll-latest').click();
+    await page.locator('.scroll-latest').waitFor({ state: 'detached' });
+    const row = fold.locator(':scope > summary'), rowTop = async () => (await row.boundingBox()).y;
+    const top = await rowTop();
+    // On its label: the row runs the width of the reply.
+    await row.click({ position: { x: 24, y: 8 } });
+    await page.waitForFunction(() => [...document.querySelectorAll('details.process-fold')].at(-1)?.open === true);
+    await page.waitForTimeout(300);
+    assert.match(await work.innerText(), /FOLD-NARRATION-ONE[\s\S]*FOLD-NARRATION-TWO[\s\S]*FOLD-ANSWER-START/);
+    assert.ok(Math.abs(await rowTop() - top) <= 2, 'the row stays put as it opens');
+    await page.screenshot({ path: path.join(output, 'fold-open.png') });
+    await row.click({ position: { x: 24, y: 8 } });
+    await page.waitForFunction(() => [...document.querySelectorAll('details.process-fold')].at(-1)?.open === false);
+    await page.waitForTimeout(300);
+    assert.ok(Math.abs(await rowTop() - top) <= 2, 'and as it closes');
+
+    step('the search finds what a fold hides (narration is reply text) and opens it; the rail opens the turn with its answer');
+    await page.keyboard.press('Control+F');
+    const search = page.locator('.conversation-search');
+    await search.waitFor();
+    assert.equal(await search.getByRole('checkbox', { name: '只搜索正文' }).isChecked(), true);
+    await search.getByRole('textbox', { name: '在对话中搜索' }).fill('FOLD-NARRATION-TWO');
+    await page.waitForFunction(() => document.querySelector('.conversation-search-count')?.textContent === '1/1', null, { timeout: 10000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('details.process-fold')].at(-1)?.open === true, null, { timeout: 10000 });
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'detached' });
+    let railCard;
+    for (const dot of await rail().locator('.turn-dot').all()) {
+      const box = await dot.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(250);
+      const card = rail().locator('.turn-card');
+      await card.waitFor();
+      if (await card.locator('.turn-card-prompt').textContent() === 'FOLDWORK please') { railCard = card; break; }
+    }
+    assert.ok(railCard, 'the turn on the rail');
+    assert.equal(await railCard.locator('.turn-card-reply').textContent(), 'FOLD-ANSWER-START the notes say hello. Second line of the answer. FOLD-ANSWER-END');
+    await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2);
+
+    step('a turn whose only calls keep the step list folds nothing');
+    await send('STEPSONLY please');
+    await waitReply('STEPSONLY-ANSWER planned.', 30000);
+    await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-status') === 'idle', null, { timeout: 30000 });
+    const planned = assistant.filter({ hasText: 'STEPSONLY-ANSWER' }).last();
+    assert.equal(await planned.locator('details.process-fold').count(), 0);
+    assert.match(await planned.innerText(), /STEPSONLY-NARRATION planning\.[\s\S]*STEPSONLY-ANSWER planned\./);
+
     step('two questions, the second typed in: a card with both answers');
     await send('ASKTWO now');
     const question = page.locator('section.permission-card:not([data-leaving])');
@@ -229,6 +336,11 @@ try {
     await shape.locator('[data-permission-write-in] input').fill('A hexagon, please');
     await shape.locator('[data-permission-write-in] button[type="submit"]').click();
     await waitReply('Got both.');
+    // The question was work before the answer: it folds with it, the overview says so; opened, the card is there.
+    const asked = assistant.filter({ hasText: 'Got both.' }).last().locator('details.process-fold');
+    await asked.waitFor({ timeout: 15000 });
+    assert.match(await asked.locator(':scope > summary').innerText(), /^执行过程 · 用时 \d+秒 · 提问 1 次$/);
+    await asked.locator(':scope > summary').click();
     const answered = page.locator('section.answered-question[data-question-state="completed"]').last();
     await answered.waitFor({ timeout: 15000 });
     const rows = await answered.locator('li').evaluateAll(items => items.map(item => ({ ask: item.querySelector('.answered-question-text')?.textContent,
@@ -242,7 +354,7 @@ try {
     await skip.locator('[data-permission-cancel="Escape"]').click();
     await waitReply('After skip.');
     const skipped = page.locator('section.answered-question', { hasText: 'Skip me?' });
-    await skipped.waitFor({ timeout: 15000 });
+    await skipped.waitFor({ state: 'attached', timeout: 15000 });
     assert.equal(await skipped.locator('.answered-question-answer[data-unanswered]').textContent(), '已跳过');
     await answered.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(output, 'answers.png') });
@@ -256,7 +368,8 @@ try {
     await stopped.waitFor({ timeout: 15000 });
     assert.match(await stopped.getAttribute('title'), /^中断于 .+\n从提问到中断共/);
   } catch (error) { await dump(error); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['rail of a long conversation', 'jump to an unloaded turn', 'rail past the compaction', 'timing', 'long reply whole', 'html', 'answered questions', 'skipped question', 'stopped timing'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['rail of a long conversation', 'jump to an unloaded turn', 'rail past the compaction', 'timing', 'long reply whole', 'html',
+    'work folds once answered', 'fold opens and closes in place', 'search opens a fold, rail shows the answer', 'step list alone folds nothing', 'answered questions', 'skipped question', 'stopped timing'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

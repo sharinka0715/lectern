@@ -1,7 +1,7 @@
 import { sedEdit } from '../shared/sed-edit';
 import { t, type MessageKey } from '../shared/i18n';
 import { diffLines } from 'diff';
-import type { ChatMessage, MessageAttachment, PeerMessage, ReplyNotice, ToolBlock } from '../shared/types';
+import type { ChatMessage, MessageAttachment, PeerMessage, ReplyNotice, ReplyPosition, ReplyProcess, ToolBlock } from '../shared/types';
 import { artifactPath } from './artifact-paths';
 
 export type LineChanges = { added: number; removed: number };
@@ -16,7 +16,10 @@ export type ReplyPart = { kind: 'text'; key: string; text: string; cwd?: string;
   { kind: 'image'; key: string; attachment: MessageAttachment } |
   { kind: 'notice'; key: string; notice: ReplyNotice } |
   { kind: 'question'; key: string; tool: ToolBlock } |
-  { kind: 'activities'; key: string; offset: number | null; rows: Activity[] };
+  { kind: 'activities'; key: string; offset: number | null; rows: Activity[] } |
+  /** Antigravity CLI: the work before an answer (ChatMessage.processes), folded under one row. */
+  { kind: 'process'; key: string; index: number; process: ReplyProcess; parts: ReplyPart[] };
+type Edge = { kind: 'edge'; key: string; index: number; end: boolean };
 
 /** An AskUserQuestion the user is done with (answered, cancelled, or chose to discuss it first):
  * shown in the reply as a card of its own, not folded among the tool rows. */
@@ -117,9 +120,9 @@ export function toolActivity(tool: ToolBlock): ToolActivity {
 }
 
 /** Interleave using both recorded cursors: a delivery may sit between calls at the very same text offset. */
-export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMessages' | 'taskNotifications' | 'attachments' | 'cwds'>,
+export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMessages' | 'taskNotifications' | 'attachments' | 'cwds' | 'processes'>,
   compact: boolean, showThinkingAsText = false): ReplyPart[] {
-  const parts: ReplyPart[] = [];
+  const parts: (ReplyPart | Edge)[] = [];
   const cwds = message.cwds ?? [];
   let cursor = 0, nextTool = 0, textKey = 'start';
   function textUntil(end: number) {
@@ -184,9 +187,25 @@ export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMe
       add({ kind: 'peer', key: `peer:${JSON.stringify([peer.sender, peer.id])}`, category: 'received', peer }, peer.textOffset, peer.textOffset);
     }
   }
+  // Where each process starts and ends (Antigravity CLI), in order.
+  const edges = (message.processes ?? []).flatMap((process, index) => [{ at: process.from, index, end: false }, { at: process.to, index, end: true }]);
+  let nextEdge = 0;
+  function edgesUntil(position?: Partial<ReplyPosition>) {
+    for (; nextEdge < edges.length; nextEdge++) {
+      const { at, index, end } = edges[nextEdge];
+      if (position && (at.toolsBefore > (position.toolsBefore ?? Infinity) || at.textOffset > (position.textOffset ?? Infinity)
+        || at.notificationsBefore > (position.notificationsBefore ?? Infinity))) return;
+      const offset = Math.min(at.textOffset, message.text.length);
+      noticesUntil(at.notificationsBefore);
+      toolsUntil(at.toolsBefore, offset);
+      textUntil(offset);
+      parts.push({ kind: 'edge', key: `process:${index}:${end ? 'end' : 'start'}`, index, end });
+    }
+  }
   for (const attachment of message.attachments ?? []) {
     if (!attachment.image) continue;
     const offset = Math.min(attachment.textOffset ?? message.text.length, message.text.length);
+    if (edges.length) edgesUntil(attachment);
     peersUntil(attachment.peersBefore ?? peers.length);
     noticesUntil(attachment.notificationsBefore ?? 0);
     toolsUntil(attachment.toolsBefore ?? message.tools.length, offset);
@@ -195,11 +214,25 @@ export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMe
     parts.push({ kind: 'image', key, attachment });
     textKey = `after:${key}`;
   }
+  edgesUntil();
   peersUntil(peers.length);
   noticesUntil(notices.length);
   toolsUntil(message.tools.length, message.text.length);
   textUntil(message.text.length);
-  return parts;
+  return edges.length ? foldProcesses(parts, message.processes!) : parts as ReplyPart[];
+}
+
+/** The parts between each process's edges, as that process. */
+function foldProcesses(flat: (ReplyPart | Edge)[], processes: ReplyProcess[]): ReplyPart[] {
+  const parts: ReplyPart[] = [];
+  let fold: Extract<ReplyPart, { kind: 'process' }> | undefined;
+  for (const part of flat) {
+    if (part.kind !== 'edge') (fold?.parts ?? parts).push(part);
+    else if (!part.end) parts.push(fold = { kind: 'process', key: `process:${part.index}`, index: part.index, process: processes[part.index], parts: [] });
+    else fold = undefined;
+  }
+  // Nothing in it (no tool or text read for it): nothing to fold.
+  return parts.filter(part => part.kind !== 'process' || part.parts.length);
 }
 
 /** Rejoin text split around tools, keeping inserted thoughts as separate paragraphs. */
@@ -271,4 +304,21 @@ export function summarizeActivities(rows: Activity[]) {
     }
   });
   return { labels, failed, pending, interrupted, incomplete, changes, partialChanges: !!changes && missingChanges };
+}
+
+/** A process (Antigravity CLI, ReplyPart 'process') as its folded row tells it: the tools it called (thinking is no tool
+ * call, nor is keeping agy's step list: update_steps, read as TodoWrite) and the questions it asked the user apart, the
+ * categories and states of that activity (summarizeActivities), and how long it took, from its first step to the answer
+ * (whole seconds as agy records them; absent when either is unknown). */
+export function processSummary(part: Extract<ReplyPart, { kind: 'process' }>) {
+  const rows: Activity[] = [];
+  for (const inner of part.parts) {
+    if (inner.kind === 'activities') rows.push(...inner.rows.filter(row => row.kind !== 'tool' || row.tool.name !== 'TodoWrite'));
+    else if (inner.kind === 'question') rows.push(toolActivity(inner.tool));
+  }
+  const calls = rows.flatMap(row => row.kind === 'tool' && row.category !== 'thought' ? [row.tool] : []);
+  const questions = calls.filter(tool => tool.name === 'AskUserQuestion').length;
+  const start = Date.parse(part.process.startedAt ?? ''), end = Date.parse(part.process.answeredAt ?? '');
+  return { ...summarizeActivities(rows), tools: calls.length - questions, questions,
+    ...(Number.isFinite(start) && Number.isFinite(end) && end >= start && { durationMs: end - start }) };
 }

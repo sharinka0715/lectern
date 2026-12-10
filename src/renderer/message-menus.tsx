@@ -3,6 +3,7 @@ import type { ChatMessage, ToolBlock } from "../shared/types";
 import { copyWithToast, type MenuEntry } from "./ContextMenu";
 import { t } from '../shared/i18n';
 import { selectionWithFormulas, textWithFormulas } from "./markdown-math";
+import { answerText } from "../shared/reply-process";
 
 import type { OpenPath } from './artifact-paths';
 const icon = (Icon: typeof Copy) => <Icon size={14} />;
@@ -49,8 +50,8 @@ export function messageMenu(event: { currentTarget: Element; target: EventTarget
     "separator",
     !!options.markdown && { label: t(user ? 'composer.copyMessage' : 'composer.copyMarkdown'), icon: icon(Copy), onSelect: () => copyWithToast(options.markdown) },
     !user && !!plain && { label: t('composer.copyPlain'), icon: icon(FileText), onSelect: () => copyWithToast(plain) },
-    // A `!` command's reply may be only what it printed (in `markdown`).
-    !!options.onQuote && !!(selected || message.text || options.markdown) && { label: t('composer.quote'), icon: icon(Quote), onSelect: () => options.onQuote!(selected || message.text || options.markdown) },
+    // A `!` command's reply may be only what it printed (in `markdown`); a reply with its work folded (Antigravity CLI) quotes its answers.
+    !!options.onQuote && !!(selected || answerText(message) || options.markdown) && { label: t('composer.quote'), icon: icon(Quote), onSelect: () => options.onQuote!(selected || answerText(message) || options.markdown) },
     "separator",
     user && !!options.onRewind && !!message.rewindUuid && { label: t('composer.rewindHere'), icon: icon(CornerDownLeft), onSelect: () => options.onRewind!(message.rewindUuid!) },
   ].filter(Boolean) as MenuEntry[];

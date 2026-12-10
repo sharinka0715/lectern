@@ -243,6 +243,19 @@ export interface ReplyNotice {
   textOffset?: number;
   toolsBefore?: number;
 }
+/** A place in a reply (replyParts): after this much of its text, this many of its tools and of its notices. */
+export interface ReplyPosition { textOffset: number; toolsBefore: number; notificationsBefore: number }
+/** Antigravity CLI: a stretch of a reply that is the work before an answer, folded under one row once that answer is
+ * there: from the first step that called tools to the answer step (one that calls none; agy writes it once complete),
+ * the answer's thinking included (agy/transcript.ts marks the steps, MessageDisplay.processesOf finds them). */
+export interface ReplyProcess {
+  from: ReplyPosition;
+  /** Where the answer's text starts. */
+  to: ReplyPosition;
+  /** When its first step started and when the answer step started (agy's step times, whole seconds). */
+  startedAt?: string;
+  answeredAt?: string;
+}
 /** When a reply's turn ended, from its JSONL records. */
 export interface TurnTiming {
   /** The turn_duration record's time, or the interruption record's. */
@@ -288,6 +301,8 @@ export interface ChatMessage {
   attachments?: MessageAttachment[];
   /** The user interrupted this reply (Esc, or a refused tool permission). */
   interrupted?: boolean;
+  /** Antigravity CLI: the reply's work before each answer that is there, in order (never in a Claude Code reply). */
+  processes?: ReplyProcess[];
   /** A bash-mode command (`!cmd`, shared/shell-command.ts): on the prompt, the command; on its reply, also
    * what it printed (none yet: it still runs). The model's answer to it, if any, is the reply's text. */
   shell?: ShellRun;

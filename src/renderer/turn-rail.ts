@@ -1,6 +1,7 @@
 // The turn rail's data (TurnRail.tsx): one turn per prompt and a line at each compaction, and where they go.
 // Kept apart from the component so the unit tests can load it.
 import { turnOpening } from "../shared/turn-opening";
+import { answerText } from "../shared/reply-process";
 import type { ChatMessage, TurnScan } from "../shared/types";
 
 /** A turn on the rail: `messageId` once loaded (its prompt's message), else only the index entry's `uuid`. */
@@ -10,10 +11,11 @@ export interface RailCompaction { key: string; before: number; at?: string }
 export interface Rail { turns: RailTurn[]; compactions: RailCompaction[] }
 
 const openings = new WeakMap<ChatMessage, string>();
-/** Unchanged messages keep their objects across snapshots (stable-messages.ts): their openings are kept too. */
+/** Unchanged messages keep their objects across snapshots (stable-messages.ts): their openings are kept too. A reply's
+ * is that of what it shows with its work folded (an Antigravity CLI answer, answerText), else of its text. */
 function openingOf(message: ChatMessage) {
   let opening = openings.get(message);
-  if (opening === undefined) openings.set(message, opening = turnOpening(message.text));
+  if (opening === undefined) openings.set(message, opening = turnOpening(answerText(message) || message.text));
   return opening;
 }
 

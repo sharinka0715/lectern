@@ -9,6 +9,7 @@ import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
 import { MessageDisplay } from "./MessageDisplay";
 import { ConversationSearch } from "./ConversationSearch";
 import { ConversationTaskList } from './ConversationTaskList';
+import { ScrollHold } from './scroll-hold';
 import type { TaskPlacement } from './turn-tasks';
 import type { ReplyDetail } from "./desktop-state";
 import { DOCK_ITEMS, FADE_LEAVE_MS, FadeController, dockFades, prefersReducedMotion, transcriptFades, type PinnedBox } from "./content-fade";
@@ -61,7 +62,12 @@ interface State {
 interface ScrollAnchor {
   message: Element;
   offset: number;
+  /** With an Antigravity reply in view (`data-process-folds`): what is in view, top down (processAnchor). */
+  shown?: ShownBlock[];
 }
+/** A message in view, or a block of an Antigravity reply in view (with the reply and where in it the block is), and its
+ * offset from the view's top. */
+interface ShownBlock { element: Element; offset: number; message?: Element; within?: number }
 
 /** A line near the bottom edge of the visible conversation, and its distance above that edge. */
 interface BottomAnchor { element: Element; offset: number }
@@ -265,6 +271,14 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private keepPosition(viewportResized: boolean) {
     const viewport = this.viewport.current;
     if (!viewport) return;
+    // A fold the reader just opened or closed: its row stays put, its content unfolds below it (this resize only).
+    const held = this.held;
+    this.held = undefined;
+    if (held && !viewportResized && held.element.isConnected && performance.now() - held.at < 1000) {
+      viewport.scrollTop += held.element.getBoundingClientRect().top - held.top;
+      this.onScroll();
+      return;
+    }
     // The reader opened a block (a click or key just now): it unfolds downwards
     // where it is, and the latest message may leave the view.
     if (this.followLatest && !viewportResized && this.userScrolling) {
@@ -312,8 +326,47 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       else end = middle;
     }
     const message = messages[first];
-    return message ? { message, offset: message.getBoundingClientRect().top - top } : null;
+    if (!message) return null;
+    const offset = message.getBoundingClientRect().top - top;
+    if (!viewport.querySelector(".message[data-process-folds]")) return { message, offset };
+    // Antigravity replies fold their work (ProcessFold) when an answer comes: with one in view, what is in view block by block.
+    const bottom = this.visibleBottom(viewport.getBoundingClientRect()), shown: ShownBlock[] = [];
+    for (let i = first; i < messages.length; i++) {
+      const box = messages[i].getBoundingClientRect();
+      if (box.top >= bottom) break;
+      if (!messages[i].hasAttribute("data-process-folds")) { shown.push({ element: messages[i], offset: box.top - top }); continue; }
+      for (const child of messages[i].querySelector(":scope > .message-content")?.children ?? []) {
+        const block = child.getBoundingClientRect();
+        if (block.top >= bottom) break;
+        if (block.bottom > top) shown.push({ element: child, offset: block.top - top, message: messages[i], within: block.top - box.top });
+      }
+    }
+    return { message, offset, ...(shown.some(block => block.message) && { shown }) };
   }
+
+  /** Where to keep the view when Antigravity replies in it folded their work (ProcessFold): what was in view and is
+   * still there stays where it was, the first block after what folded (the answer read as it streamed) before any other,
+   * else the first one in view; all of the view folded away, its fold's row comes to the top. None without an Antigravity
+   * reply in view (the top message keeps its place, as always). */
+  private processAnchor({ shown }: ScrollAnchor): { element: Element; offset: number } | undefined {
+    if (!shown) return;
+    const alive = (block: ShownBlock) => block.element.isConnected && block.element.getClientRects().length > 0;
+    const gone = shown.findIndex(block => !alive(block));
+    if (gone < 0) return shown[0];
+    let last = shown.length - 1;
+    while (alive(shown[last])) last--;
+    const kept = shown.slice(last + 1).find(alive) ?? shown.slice(0, gone).find(alive);
+    if (kept) return kept;
+    const { message, within = 0, offset } = shown[gone], folds = message?.querySelectorAll(":scope > .message-content > .process-fold");
+    if (!message?.isConnected || !folds?.length) return;
+    const top = message.getBoundingClientRect().top;
+    const fold = [...folds].filter(item => item.getBoundingClientRect().top - top <= within + 1).at(-1) ?? folds[0];
+    return { element: fold, offset: Math.max(0, offset) };
+  }
+
+  /** A fold the reader toggles (scroll-hold.ts): where its row was, kept through the resize that follows. */
+  private held?: { element: Element; top: number; at: number };
+  holdPlace = (element: Element) => { this.held = { element, top: element.getBoundingClientRect().top, at: performance.now() }; };
 
   componentDidUpdate(previous: Props, previousState: State, anchor?: ScrollAnchor | null) {
     // Removed elements go back in place to fade out before positions are restored below. An older
@@ -335,8 +388,9 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.observeContent();
     if (this.followLatest) viewport.scrollTop = viewport.scrollHeight;
     else if (anchor?.message.isConnected) {
-      const offset = anchor.message.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-      viewport.scrollTop += offset - anchor.offset;
+      const kept = this.processAnchor(anchor), element = kept?.element ?? anchor.message;
+      const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      viewport.scrollTop += offset - (kept?.offset ?? anchor.offset);
     }
     this.lastScrollTop = viewport.scrollTop;
     this.recordBottom();
@@ -345,6 +399,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
 
   scrollToLatest = () => {
     const viewport = this.viewport.current;
+    this.held = undefined;
     if (!this.followLatest) this.props.onFollowLatest(true);
     this.followLatest = true;
     if (this.state.readingEarlier) this.setState({ readingEarlier: false });
@@ -541,7 +596,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
               </button>
               {error && <span className="history-page-error" role="alert">{error}</span>}
             </div>}
-            <ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
+            <ScrollHold.Provider value={this.holdPlace}><ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
               {/* One flat list of keyed siblings: nested arrays would be keyed by position, and loading older messages
                   (which moves every position) would mount every message again. */}
               {messages?.flatMap(message => {
@@ -550,7 +605,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
                 return this.props.turnTasks?.id === message.id
                   ? [shown, <ConversationTaskList key={`${message.id}#tasks`} tasks={this.props.turnTasks.tasks} turn />] : [shown];
               })}
-            </ArtifactReferenceScope>
+            </ArtifactReferenceScope></ScrollHold.Provider>
             <ConversationTaskList tasks={this.props.tasks} />
             <div className="conversation-end" />
           </div> : children}

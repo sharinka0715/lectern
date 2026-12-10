@@ -30,6 +30,8 @@ export interface TranscriptRow {
   attachments?: TranscriptAttachment[];
   responseId?: string;
   responseComplete?: boolean;
+  /** Antigravity CLI: a step that called tools, or the answer that ends them (agy/transcript.ts). */
+  agyStep?: 'process' | 'answer';
   realRequest?: boolean;
   usage?: ContextUsageObservation;
   tools?: ToolBlock[];
@@ -236,6 +238,7 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
   }
   if (record.type === 'assistant') {
     row.kind = 'assistant';
+    if (record.agyStep === 'process' || record.agyStep === 'answer') row.agyStep = record.agyStep;
     row.responseId = string(message.id);
     row.realRequest = !record.isApiErrorMessage && record.isUnmetered !== true && message.model !== '<synthetic>';
     row.responseComplete = ['end_turn', 'stop_sequence', 'max_tokens'].includes(string(message.stop_reason) ?? '');

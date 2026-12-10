@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ScrollHold } from './scroll-hold';
 import { useLocale } from './i18n';
 import { ReplyCwd, useArtifactResolutions, useArtifactScope } from "./ArtifactReferenceScope";
 import { showContextMenu } from "./ContextMenu";
@@ -11,7 +12,7 @@ import { confirmFile, isAttachedPath, isChipPath } from './attachment-registry';
 import { confirmsMention, messageFileLayout, samePath } from '../shared/attachments';
 import { mentionCandidates } from './composer-chips';
 import { AnsweredQuestionCard } from './AnsweredQuestionCard';
-import { activityExcerpt, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity } from './reply-activities';
+import { activityExcerpt, processSummary, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity } from './reply-activities';
 import './reply-activities.css';
 import { EditDiff } from "./EditDiff";
 import { ToolInput } from "./ToolInput";
@@ -22,7 +23,8 @@ import type { ReplyDetail } from "./desktop-state";
 import { assistantName, formatNumber, t } from '../shared/i18n';
 import { useAgent, useAgentWords } from './agents';
 import { goalDurationText } from './GoalStatus';
-import { TurnTimingLabel } from './TurnTiming';
+import { TurnTimingLabel, turnDurationText } from './TurnTiming';
+import { answerText } from '../shared/reply-process';
 import { LiveShellOutput } from './LiveShellCard';
 import { ShellOutput, ShellPrompt, shellOutputText } from './ShellRunView';
 
@@ -153,6 +155,30 @@ function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: Ope
   </details>{rows.map(row => row.kind === 'tool' && toolDisplayState(row.tool) === 'pending' && <LiveShellOutput key={row.key} toolId={row.tool.id} />)}</>;
 }
 
+type ProcessPart = Extract<ReplyPart, { kind: 'process' }>;
+/** Antigravity CLI: the work before an answer (ChatMessage.processes) under one row, how long it took and how many tools
+ * it called, opened on demand (folded when the answer comes; while it runs it shows as it is). Its parts stay in the
+ * page while folded, so the search finds them and opens it (conversation-search.ts foldsAround). Not a `.tool-block`:
+ * its narration is reply text, also for "body only". */
+function ProcessFold({ part, open, onToggle, children }: { part: ProcessPart; open: boolean; onToggle: (index: number, open: boolean) => void; children: ReactNode }) {
+  const { tools, questions, durationMs, labels, failed, interrupted, incomplete } = useMemo(() => processSummary(part), [part]);
+  const stats = [durationMs !== undefined && t('chat.turnWorked', { time: turnDurationText(durationMs) }),
+    (tools > 0 || !questions) && t('chat.processTools', { count: tools }), questions > 0 && t('chat.processQuestions', { count: questions })].filter(Boolean);
+  const status = [failed && t('chat.failedCount', { count: failed }), interrupted && t('chat.interruptedCount', { count: interrupted }),
+    incomplete && t('chat.incompleteCount', { count: incomplete })].filter(Boolean).join(' · ');
+  const title = [labels.join(t('sidebar.ariaJoin')), durationMs !== undefined && t('chat.processTimeNote')].filter(Boolean).join('\n');
+  const hold = useContext(ScrollHold);
+  return <details className="process-fold" data-process-fold={part.index} data-tool-state={failed ? 'error' : undefined} open={open}
+    onToggle={event => onToggle(part.index, event.currentTarget.open)}>
+    <summary title={title} onClick={event => hold(event.currentTarget)}>
+      <span className="process-fold-text"><span className="process-fold-label">{t('chat.processLabel')}</span>{stats.map(stat => ` · ${stat}`).join('')}</span>
+      {status && <span className="tool-state">{status}</span>}
+      <ChevronRight size={13} aria-hidden="true" />
+    </summary>
+    <div className="process-fold-body">{children}</div>
+  </details>;
+}
+
 type ReplyProps = { message: ChatMessage; onOpenPath: OpenPath; onOpenAttachment: (attachment: MessageAttachment) => void };
 
 function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean }) {
@@ -163,6 +189,15 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   // check finds that very file. Claude Code read a relative mention from its directory then (the
   // prompt's cwd): the file recorded or found there comes first, then the folder's.
   const user = message.role === 'user', workspaceId = useArtifactScope()?.workspaceId;
+  // The processes opened (by index): each starts folded; what the reader (or a search) opened stays open while the
+  // conversation is shown.
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const toggle = useCallback((index: number, open: boolean) => setOpened(current => {
+    if (current.has(index) === open) return current;
+    const next = new Set(current);
+    if (open) next.add(index); else next.delete(index);
+    return next;
+  }), []);
   const cwd = user ? message.cwds?.[0]?.cwd : undefined;
   const located = useCallback((path: string) => cwd?.startsWith('/') && isRelativePath(path) ? pathFromCwd(cwd, path) : undefined, [cwd]);
   const candidates = useMemo(() => {
@@ -188,7 +223,8 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   // A stand-in: the reply's first block that replaces it fades in (content-fade.ts).
   if (!parts.length && message.status === 'streaming' && !shell) return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude', words)}</div>;
   let offset = 0;
-  const content = parts.map(part => {
+  const render = (part: ReplyPart): ReactNode => {
+    if (part.kind === 'process') return <ProcessFold key={part.key} part={part} open={opened.has(part.index)} onToggle={toggle}>{part.parts.map(render)}</ProcessFold>;
     if (part.kind === 'image') return <AttachmentImage key={part.key} attachment={part.attachment} onOpen={onOpenAttachment} />;
     if (part.kind === 'question') return <AnsweredQuestionCard key={part.key} tool={part.tool} />;
     if (part.kind === 'notice') return part.notice.goal ? <GoalNotice key={part.key} goal={part.notice.goal} />
@@ -204,7 +240,8 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
     </div>;
     return part.rows.length === 1 ? <ActivityRow key={part.key} row={part.rows[0]} compact={compact} onOpenPath={onOpenPath} />
       : <ActivityGroup key={part.key} rows={part.rows} onOpenPath={onOpenPath} />;
-  });
+  };
+  const content = parts.map(render);
   if (!layout?.row.length) return shell ? <>{shell}{content}</> : content;
   return <><MessageAttachmentCards cards={layout.row} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />{content}</>;
 }
@@ -229,8 +266,9 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
   const parts = useMemo(() => replyParts(isUser ? { ...message, attachments: message.attachments?.filter(file => file.image && !file.path) } : message,
     compact, showThoughts), [message, message.text, message.attachments, isUser, compact, showThoughts, locale]);
   // A `!` command's reply copies what it printed, then the model's answer to it (if any).
-  const markdown = useMemo(() => [!isUser && message.shell ? shellOutputText(message.shell) : '', showThoughts ? replyMarkdown(parts) : message.text]
-    .filter(Boolean).join('\n\n'), [showThoughts, parts, message.text, message.shell, isUser]);
+  // With its processes folded (Antigravity CLI), the reply copies and quotes its answers (answerText): the text it shows.
+  const markdown = useMemo(() => [!isUser && message.shell ? shellOutputText(message.shell) : '', showThoughts ? replyMarkdown(parts) : answerText(message)]
+    .filter(Boolean).join('\n\n'), [showThoughts, parts, message, isUser]);
   const files = isUser ? undefined : message.attachments?.filter(ref => !ref.image);
   async function copy() {
     try {
@@ -248,6 +286,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
       data-message-id={message.id}
       data-source={message.source}
       data-role={message.role}
+      data-process-folds={agent === 'agy' && !isUser ? '' : undefined}
       onContextMenu={event => showContextMenu(event, messageMenu(event, message, { markdown, workspaceId: scope?.workspaceId, onOpenPath, onRewind, onQuote }), t('chat.messageActions'))}
     >
       {!isUser && (

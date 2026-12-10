@@ -91,3 +91,30 @@ button.tool-live-command:hover { color: var(--secondary-text); }
 .goal-notice[data-goal-event="met"] .activity-verb { color: var(--success); }
 .goal-notice[data-goal-event="failed"] .activity-verb { color: var(--danger); }
 .goal-notice[data-goal-event="paused"] .activity-verb, .goal-notice[data-goal-event="retry"] .activity-verb { color: var(--warning); }
+/* Antigravity CLI's work before an answer folded under one row (MessageDisplay.tsx, ProcessFold): a quiet row like the
+   activity summaries; opened, the work sits under it behind a rule on its left, spaced as the reply's own blocks. */
+.process-fold > summary {
+  display: flex; align-items: center; gap: .4em; min-width: 0; min-height: 2em; padding: .28em 0;
+  color: var(--muted); font-size: var(--tool-summary-font-size, 13px); line-height: 1.35;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.process-fold > summary::-webkit-details-marker { display: none; }
+.process-fold > summary:hover { color: var(--text); }
+.process-fold > summary:focus-visible { outline-offset: -2px; border-radius: 4px; }
+.process-fold-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.process-fold-label { color: var(--secondary-text); }
+.process-fold > summary:hover .process-fold-label { color: inherit; }
+.process-fold > summary > .tool-state { flex-shrink: 0; color: var(--muted); font-size: max(11px, .9em); }
+.process-fold[data-tool-state="error"] > summary > .tool-state { color: var(--danger); }
+.process-fold > summary > svg { width: 1em; height: 1em; flex-shrink: 0; color: var(--muted); transition: transform .15s ease; }
+.process-fold[open] > summary > svg:last-child { transform: rotate(90deg); }
+.process-fold-body {
+  margin: calc(4 * var(--ui-px)) 0 calc(6 * var(--ui-px)) calc(5 * var(--ui-px));
+  padding-inline-start: calc(14 * var(--ui-px)); border-inline-start: 2px solid var(--line);
+}
+.message-content > .process-fold + :is(.markdown, .reply-thought, .answered-question),
+.message-content > :is(.markdown, .reply-thought) + .process-fold { margin-top: calc(12 * var(--ui-px)); }
+.message-content > .process-fold + .tool-block, .message-content > .tool-block + .process-fold { margin-top: calc(4 * var(--ui-px)); }
+.process-fold-body > .markdown + .reply-thought, .process-fold-body > .reply-thought + .markdown { margin-top: calc(10 * var(--ui-px)); }
+.process-fold-body > .markdown + .tool-block, .process-fold-body > .tool-block + .markdown { margin-top: calc(14 * var(--ui-px)); }
+.process-fold-body > .tool-block + .tool-block { margin-top: calc(6 * var(--ui-px)); }

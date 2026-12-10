@@ -17,7 +17,8 @@ import { boundaryId, lineId, translateStep, type AgyStep, type TranslateContext 
  * (USER_INPUT from USER_EXPLICIT) are printed, oldest first:
  *   T <offset> <created_at> <whole: 1|0> <answered: 1|0>   then its first HEAD bytes on a line of its own,
  *   P <the first SNIP bytes of its content>   for a line longer than HEAD,
- *   R <the first SNIP bytes of the first reply text after it, still JSON-escaped>   (if any),
+ *   R <the first SNIP bytes of the first reply text it shows with its work folded (MessageDisplay: the steps that call
+ *      tools before an answer, unless all they call is update_steps), still JSON-escaped>   (if any),
  *   C <offset> <created_at>   when it stopped at a CHECKPOINT: there is more before it.
  * `answered`: a model step (a reply or an API error) follows the prompt on the branch before the next prompt; a
  * command the model did not answer (/compact, before its CHECKPOINT) is no turn of the conversation, so none here.
@@ -35,7 +36,10 @@ function says(s,   v) { v = s; gsub(/\\\\[nrt]/, "", v); gsub(/^ +/, "", v); ret
   if (match($0, /"step_index":[0-9]+/)) {
     s = substr($0, RSTART + 13, RLENGTH - 13) + 0; k = sprintf("%.0f", o)
     t = match($0, /"type":"[A-Z_]+"/) ? substr($0, RSTART + 8, RLENGTH - 9) : ""
-    par[k] = (s > 0 && ((s - 1) in latest)) ? latest[s - 1] : ""
+    # The line with the index one less, or less still where agy left steps out (AgyTopology).
+    p = ""
+    for (j = s - 1; j >= 0 && p == ""; j--) if (j in latest) p = latest[j]
+    par[k] = p
     latest[s] = k
     if (t == "USER_INPUT" || t == "PLANNER_RESPONSE" || t == "CHECKPOINT" || t == "ERROR_MESSAGE") {
       c = index($0, "\\"tool_calls\\":["); top = c ? substr($0, 1, c - 1) : $0
@@ -46,18 +50,35 @@ function says(s,   v) { v = s; gsub(/\\\\[nrt]/, "", v); gsub(/^ +/, "", v); ret
       else {
         kind[k] = "A"
         if (t == "PLANNER_RESPONSE" && (i = index(top, "\\"content\\":\\""))) { r = substr(top, i + 11, SNIP); if (says(r)) text[k] = r }
+        # A step that calls tools (work unless all it calls is update_steps), or the answer that ends them (MessageDisplay).
+        if (t == "PLANNER_RESPONSE" && (i = index($0, "\\"tool_calls\\":[{"))) {
+          calls[k] = 1; rest = substr($0, i)
+          if (gsub(/[{]"name":"/, "&", rest) > gsub(/[{]"name":"update_steps"/, "&", rest)) work[k] = 1
+        } else if (t == "PLANNER_RESPONSE" && field(top, "status") == "DONE") answer[k] = 1
       }
     }
   }
   o += len
 }
+# The first reply text a turn shows with its work folded (MessageDisplay.processesOf), its steps seq[m-1] (first) to
+# seq[0]: a stretch of steps with calls hides when an answer ends it after work; any other text shows.
+function opening(m,   i, x, open, busy, held) {
+  open = 0; busy = 0; held = ""
+  for (i = m - 1; i >= 0; i--) {
+    x = seq[i]
+    if (x in calls) { if (!open) { open = 1; busy = 0; held = "" }; if (x in work) busy = 1 }
+    else if (open && (x in answer)) { open = 0; if (!busy && held != "") return held; if (x in text) return x; held = ""; continue }
+    else if (!open && (x in text)) return x
+    if (open && held == "" && (x in text)) held = x
+  }
+  return held
+}
 END {
-  n = 0; cur = TIP; steps = 0; reply = ""; answered = 0; stop = ""
+  n = 0; cur = TIP; steps = 0; m = 0; answered = 0; stop = ""
   while (cur != "" && (cur in par) && steps++ <= NR) {
     if (kind[cur] == "C") { stop = cur; break }
-    if (cur in text) reply = cur
-    if (kind[cur] == "A") answered = 1
-    if (kind[cur] == "P") { n++; found[n] = cur; first[n] = reply; said_to[n] = answered; reply = ""; answered = 0 }
+    if (kind[cur] == "A") { answered = 1; seq[m++] = cur }
+    if (kind[cur] == "P") { n++; found[n] = cur; first[n] = opening(m); said_to[n] = answered; m = 0; answered = 0 }
     cur = par[cur]
   }
   for (j = n; j >= 1; j--) {

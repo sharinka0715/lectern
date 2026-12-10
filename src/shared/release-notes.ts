@@ -35,6 +35,20 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.4.0',
+    features: [
+      ['Antigravity 对话里，回答写完后，之前的执行过程收成一行「执行过程 · 用时 · 调用 N 次工具」，点击展开。',
+        'In Antigravity conversations, once the answer is written, the work before it folds into one row (time taken, tool calls); click to expand.'],
+    ],
+    changes: [
+      ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
+    ],
+    fixes: [
+      ['Antigravity CLI 的模型请求出错后，出错之前的对话不再从对话里消失。', 'After an Antigravity CLI model request failed, the conversation before the error no longer disappears.'],
+      ['侧栏底部的预发布版本号不再折成两行。', 'A pre-release version number at the bottom of the sidebar no longer wraps onto two lines.'],
+    ],
+  },
+  {
     version: '0.4.0-beta.1',
     features: [
       ['支持 Antigravity CLI：侧栏顶部切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',

@@ -12,6 +12,7 @@
 - **读屏**：agy 的输入框、忙碌行、流式回复、排队区、权限框各有专用解析（`src/agy/screen.ts`），控制器按会话的 CLI 选用。
 - **新建对话**：agy 不接受预先指定的会话 id，启动后从状态栏回调读出 `conversation_id` 再绑定 pane。续接用 `--conversation=<id>`。
 - **模型与推理强度**：`agy models` 每个推理强度一行（`gemini-4-neon-high<TAB>Gemini 4 Neon (High)`），Lectern 像 agy 自己的 /model 面板一样按模型合并成一行、强度另选（`src/agy/models.ts`）；名称后缀不是强度的（`Orchestrator (Neon)`）或只有一个变体的保持原样。新对话默认值取 `agy -p /model --output-format json`（不开回合、不耗额度），启动用 `--model <基础 id> --effort <强度>`。运行中切换用 `/model <id>`、`/effort <强度>` 一步命令，以状态栏为准确认；agy 拒绝时把它在命令下方的回答报出来。两种切换 agy 都存为新对话的默认值，Lectern 随后重读这台机器的列表。状态栏的模型名带强度后缀，`modelFamily` 是去掉后缀的名字，用来对上菜单行。模型列表按机器和 CLI 分开缓存。
+- **执行过程折叠**：agy 的一轮在模型不再调用工具时结束，所以最后那个不带工具调用的回复步骤就是回答，此前（自上一个回答起）带工具调用的步骤连同结果、思考是执行过程（`transcript.ts` 给回复记录标 `agyStep`，`MessageDisplay.processesOf` 得出 `ChatMessage.processes`）。回答写入后，执行过程（含回答步骤的思考）收进一行概览「执行过程 · 用时 … · 调用 N 次工具」（`ProcessFold`；维护步骤清单的 update_steps 不算工具调用，只做了这件事的一段不折叠，同没有工具调用的回合），点开再看；运行中和回答流式输出时照常展开：流式输出时分不出是回答还是下一步的说明（见下面 1.5.28 补充）。/goal 的续接、唤醒 agy 的后台任务通知留在折叠之外，各自那段工作单独折叠；被中断、出错的回合没有回答，照常显示。复制、引用回复和轮次导航的回复开头都取回答（`shared/reply-process.ts`），「只搜索正文」把执行过程里的说明当正文，搜到时展开。步骤清单仍放在那一轮之后。
 - **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（间隔约 0.1 秒，只在空闲且框里有字时），绝不发 Ctrl+C（两次即退出 agy）。
 
 ## 测试
@@ -90,3 +91,8 @@
 - **上下文计数**：`context_window.total_input_tokens` 是 agy 对当前上下文的计数（每轮增加，`used_percentage` = 它 ÷ 窗口），`current_usage` 是模型接口为最近一次请求报告的用量，两者可差几千；Lectern 悬停用前者。登录账号 Shift+Tab 顺序 auto → plan → 默认 → accept-edits，网关模式没有 auto。
 - **额度分组**：`quota` 的 `gemini-5h`、`gemini-weekly`（Gemini 模型和所有 Orchestrator）与 `3p-5h`、`3p-weekly`（Claude、GPT），未用过的桶可能没有 `reset_time`；比例带小数，Lectern 底部栏取整、悬停给精确值。
 - **Orchestrator**（订阅实测）：`agy models` 列出 `Orchestrator (Neon/Carbon/Argon)` 三个 id，/model 面板合成一行，下面是 Planner、Executor（各自模型和强度），保存在 settings.json 的 `"orchestrator": {"planner", "executor"}`；状态 JSON 只报「Orchestrator (Neon)」，没有 effort；`/model <任一变体 id>` 一步切换且不改保存的 Planner/Executor；Orchestrator 下 `/effort` 被拒。Lectern 合成一行「Orchestrator」，Planner/Executor 只读显示，细调留给终端 /model。
+
+## agy 行为（1.5.28 补充）
+
+- **流式回复看不出是否会调用工具**（`scripts/agy-matrix/probe-answer-start.mjs`）：步骤的说明和最终回答在屏上一样（缩进两格的纯文字，样式相同）；忙碌行显示思考的标题或「Generating…」「Working…」，两者一样；工具行在整个回复到齐、这一步写进会话记录的同时才出现，回答那一行也在最后一块显示的同时写入。Gemini 把函数调用放在文字之后，文字还在流时谁也不知道后面有没有调用。
+- **出错的步骤不写会话记录**：模型请求最终失败时屏上显示错误和 Error ID，这一步的编号被占用但会话记录里没有这一行，下一条输入接着用后面的编号；父记录因此取此前最近存在的那一步（`AgyTopology`、轮次导航的 awk）。
