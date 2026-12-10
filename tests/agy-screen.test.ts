@@ -249,9 +249,26 @@ test('agy screen: running subagents listed under the box leave the box readable 
   assert.deepEqual([both.composer?.empty, both.tasks, both.subagents], [true, 1, 1]);
 });
 
+test('agy screen: the feedback survey as agy 1.5.27 shows it (real screen)', () => {
+  // Seen in 2 of 20 sandboxes after about 6 minutes of turns: two rows in place of the box, above the hint row.
+  const lines = screen('survey').replace(/\n+$/u, '').split('\n');
+  const parsed = parseAgyScreen(lines.join('\n'));
+  assert.ok(parsed.survey);
+  assert.equal(parsed.composer, undefined);
+  assert.equal(parsed.dialog, undefined);
+  assert.equal(parsed.busy, undefined);
+  assert.match(lines[parsed.survey!.span.top], /^ How's the CLI experience so far\? Help us improve:$/u);
+  assert.match(lines[parsed.survey!.span.top + 1], /^ \[1\] Good {2}\[2\] Fine {2}\[3\] Bad {2}\[0\] Skip$/u);
+  assert.equal(agyScreenStatus(parsed), 'idle');
+  // After Lectern's 0 (a real AgyBackend poll): the box is back, empty.
+  const after = parseAgyScreen(screen('survey-dismissed'));
+  assert.equal(after.survey, undefined);
+  assert.equal(after.composer?.empty, true);
+});
+
 /** The last row of rules as wide as agy's box. */
 const lastWide = (lines: string[]) => lines.map(line => /^─{100,}$/u.test(line)).lastIndexOf(true);
-/** A screen with agy's feedback survey in place of the box (synthetic: its layout was not seen; its question is agy's). */
+/** A screen with agy's feedback survey in place of the box, in other layouts than agy 1.5.27's (the test above). */
 function surveyScreen(...rows: string[]) {
   const top = screen('idle-empty').replace(/\n+$/u, '').split('\n');
   const box = lastWide(top) - 2;

@@ -1,0 +1,40 @@
+● Ran (false) failed (ctrl+o to expand)
+
+  I could not do it.
+
+────────────────────────────────────────────────────────────
+> ERRPLAN read the missing file 4
+
+● Explored 3 files (missing-1.txt, missing-2.txt, missing-3.txt)
+● Ran (false) failed (ctrl+o to expand)
+
+  I could not do it.
+
+────────────────────────────────────────────────────────────
+> ERRPLAN read the missing file 6
+
+● Explored 3 files (missing-1.txt, missing-2.txt, missing-3.txt)
+● Ran (false) failed (ctrl+o to expand)
+
+  I could not do it.
+
+────────────────────────────────────────────────────────────
+> ERRPLAN read the missing file 8
+
+● Explored 3 files (missing-1.txt, missing-2.txt, missing-3.txt)
+● Ran (false) failed (ctrl+o to expand)
+
+  I could not do it.
+
+────────────────────────────────────────────────────────────
+> ERRPLAN read the missing file 10
+
+● Explored 3 files (missing-1.txt, missing-2.txt, missing-3.txt)
+● Ran (false) failed (ctrl+o to expand)
+
+  I could not do it.
+
+ How's the CLI experience so far? Help us improve:
+ [1] Good  [2] Fine  [3] Bad  [0] Skip
+
+? for shortcuts                                                                                               Fake Model

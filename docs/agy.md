@@ -84,7 +84,7 @@
 - **技能**：`-p /skills --output-format json` 含 name、path、builtin；`.agents/workflows` 与 `commands/` 不是斜杠命令。USER_INPUT 的 `media` 是 agy 存的图片副本。
 - **步骤清单**：模型调 `update_steps` 时，转圈行变成「`N/M steps · …`」（另有 skipped、failed 计数），它和输入框之间画最多 7 行清单（`⎿  ● 步骤`，超出为 `⋮ N earlier` / `⋮ N more`），排队行在清单下方；权限框出现、按 Esc 中断或步骤全部完成时清单消失。Lectern 把转圈行、清单、Tip、排队、附件行一起当作输入框上方的状态行（`screen.ts` 的 `statusRows`）。
 - **子代理行**：运行中的子代理列在输入框下方、单独一条整宽横线之下（`● Agent(类型: 名称) · 模型  Generating · 9s`），回复结束后可能再停留约 0.3 秒；与后台任务列表一样跳过（`boxRules`），否则读不到输入框、发送被拒。
-- **调研窗口**：`How's the CLI experience so far? Help us improve:`，数字选项（0 关闭），按实验参数抽样（约 5%、会话 3 分钟后），本机未能触发，识别按问句加数字选项写，Lectern 自动按 0（每次弹出最多 2 次）。
+- **调研窗口**：输入框换成两行 ` How's the CLI experience so far? Help us improve:` 与 ` [1] Good  [2] Fine  [3] Bad  [0] Skip`（`screens/survey.txt`）；抽样弹出，沙箱里连续几轮读文件出错的对话约 4–6 分钟后 2/20、8/40 个会弹。Lectern 自动按 0（每次弹出最多 2 次）；用 AgyBackend 驱动 40 个真实 agy 实测，8 次全部一次关掉、约 0.1 秒后输入框恢复，之后发送正常。
 - **权限模式**：`cycle_mode` 为 `auto`、`plan`、`accept-edits`；默认模式不带这个键（启动认证时也可能不带）；`--dangerously-skip-permissions` 不改变它，Lectern 按自己的启动参数显示完全放行。登录账号 Shift+Tab 顺序 auto → plan → 默认 → accept-edits，网关模式没有 auto。
 - **额度分组**：`quota` 的 `gemini-5h`、`gemini-weekly`（Gemini 模型和所有 Orchestrator）与 `3p-5h`、`3p-weekly`（Claude、GPT），未用过的桶可能没有 `reset_time`；比例带小数，Lectern 底部栏取整、悬停给精确值。
 - **Orchestrator**（订阅实测）：`agy models` 列出 `Orchestrator (Neon/Carbon/Argon)` 三个 id，/model 面板合成一行，下面是 Planner、Executor（各自模型和强度），保存在 settings.json 的 `"orchestrator": {"planner", "executor"}`；状态 JSON 只报「Orchestrator (Neon)」，没有 effort；`/model <任一变体 id>` 一步切换且不改保存的 Planner/Executor；Orchestrator 下 `/effort` 被拒。Lectern 合成一行「Orchestrator」，Planner/Executor 只读显示，细调留给终端 /model。
