@@ -1801,7 +1801,7 @@ function ChatPane({ view, resumes, setResume }: {
           <button className="help-button" aria-label={t('app.diagnostics')} title={t('app.diagnosticsTitle')} onClick={() => setDiagnosticsOpen(true)}>
             <Bug size={16} />
           </button>
-          <span className="version">{info.version && "v" + info.version}</span>
+          <span className="version" title={info.version && "v" + info.version}>{info.version && "v" + info.version}</span>
           <button className="release-notes-button" type="button" title={t('app.releaseNotesTitle')} onClick={() => setReleaseNotesOpen(true)}>{t('app.releaseNotes')}</button>
         </div>
       </ResizableSidebar>}

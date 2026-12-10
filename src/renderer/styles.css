@@ -372,7 +372,12 @@ code, pre, kbd { font-family: var(--font-mono); }
 .help-button:first-child { padding-left: 7px; }
 .version {
   margin-left: auto;
+  min-width: 0;
   padding-right: 6px;
+  overflow: hidden;
+  /* A pre-release (v0.4.0-beta.1) must not break after the hyphen. */
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--rail-muted);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
