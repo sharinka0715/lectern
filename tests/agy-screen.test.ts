@@ -6,13 +6,13 @@ import { agyLastTurn, agyScreenStatus, parseAgyScreen } from '../src/agy/screen'
 const screen = (name: string, styled = false) => readFileSync(new URL(`./fixtures/agy/screens/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8');
 
 test('agy screen: the input box, empty or holding a draft', () => {
-  assert.deepEqual(parseAgyScreen(screen('idle-empty')).composer, { text: '', empty: true, folded: false });
+  assert.deepEqual(parseAgyScreen(screen('idle-empty')).composer, { text: '', empty: true, folded: false, bare: true });
   assert.deepEqual(parseAgyScreen(screen('idle-draft')).composer, { text: 'a draft message', empty: false, folded: false });
   assert.equal(parseAgyScreen(screen('idle-draft-multiline')).composer?.text, 'line one\nline two\n\nline four');
   // A signed-in account's empty box shows the permission mode in grey: still empty.
   const rule = '─'.repeat(120);
-  for (const hint of ['Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', 'Plan mode: research & plan only (shift+tab to cycle)'])
-    assert.deepEqual(parseAgyScreen(`${rule}\n> ${hint}\n${rule}\n`).composer, { text: '', empty: true, folded: false });
+  for (const [hint, modeHint] of [['Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', 'auto'], ['Plan mode: research & plan only (shift+tab to cycle)', 'plan']])
+    assert.deepEqual(parseAgyScreen(`${rule}\n> ${hint}\n${rule}\n`).composer, { text: '', empty: true, folded: false, modeHint });
   const idle = parseAgyScreen(screen('after-echo'));
   assert.equal(idle.busy, undefined);
   assert.equal(idle.dialog, undefined);
@@ -134,22 +134,22 @@ test('agy screen: the write-in answer field', async () => {
 test('agy screen: background tasks listed under the box, and a tip under the busy row', () => {
   // Idle, with a running task: its row and a rule of its own sit between the box and the hint row.
   const idle = parseAgyScreen(screen('background-idle'));
-  assert.deepEqual(idle.composer, { text: '', empty: true, folded: false });
+  assert.deepEqual(idle.composer, { text: '', empty: true, folded: false, bare: true });
   assert.equal(idle.busy, undefined);
   assert.equal(idle.dialog, undefined);
   const busy = parseAgyScreen(screen('background-busy'));
-  assert.deepEqual(busy.composer, { text: '', empty: true, folded: false });
+  assert.deepEqual(busy.composer, { text: '', empty: true, folded: false, bare: true });
   assert.match(busy.busy?.label ?? '', /^Running command\.\.\. 2s$/);
   assert.equal(idle.tasks, 1);
   assert.equal(parseAgyScreen(screen('idle-empty')).tasks, undefined);
   // Past four tasks: "↓ 1 more".
-  assert.deepEqual(parseAgyScreen(screen('background-more')).composer, { text: '', empty: true, folded: false });
+  assert.deepEqual(parseAgyScreen(screen('background-more')).composer, { text: '', empty: true, folded: false, bare: true });
   assert.equal(parseAgyScreen(screen('background-more')).tasks, 5);
   // The last turn ends above the box, not above the task list.
   assert.equal(agyLastTurn(screen('background-busy', true))?.prompt, 'fgtest please');
   const tip = parseAgyScreen(screen('busy-tip'));
   assert.match(tip.busy?.label ?? '', /^Running command\.\.\. 2s$/);
-  assert.deepEqual(tip.composer, { text: '', empty: true, folded: false });
+  assert.deepEqual(tip.composer, { text: '', empty: true, folded: false, bare: true });
   // agy's /tasks panel in place of the hint row is neither the box nor a dialog.
   const panel = parseAgyScreen(screen('tasks-panel'));
   assert.equal(panel.composer, undefined);
@@ -199,7 +199,7 @@ test('agy screen: the step checklist under the busy row (update_steps) leaves ag
     const parsed = parseAgyScreen(screen(name));
     assert.equal(parsed.busy?.label, label, name);
     assert.equal(parsed.steps, rows, name);
-    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false }, name);
+    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false, bare: true }, name);
     assert.equal(agyScreenStatus(parsed), 'working', name);
     assert.equal(parsed.interrupted, false, name);
   }
@@ -235,7 +235,7 @@ test('agy screen: running subagents listed under the box leave the box readable 
   // moment even after the main agent's reply to the subagent going idle.
   for (const name of ['subagent-running', 'subagent-lingering']) {
     const parsed = parseAgyScreen(screen(name));
-    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false }, name);
+    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false, bare: true }, name);
     assert.equal(parsed.subagents, 1, name);
     assert.equal(parsed.tasks, undefined, name);
     assert.equal(parsed.dialog, undefined, name);
@@ -247,6 +247,17 @@ test('agy screen: running subagents listed under the box leave the box readable 
   const both = parseAgyScreen(['> go', '  Working on it.', rule, '>', rule, '  ● [10:00:01] sleep 30 running', rule,
     '  ● Agent(self: Helper) · Fake Model  Generating · 3s', rule, '? for shortcuts'].join('\n'));
   assert.deepEqual([both.composer?.empty, both.tasks, both.subagents], [true, 1, 1]);
+});
+
+test('agy screen: the empty box\'s permission mode hint, or nothing at all (the default mode)', () => {
+  const lines = screen('idle-empty').replace(/\n+$/u, '').split('\n');
+  const box = lines.map(line => /^>( |$)/u.test(line)).lastIndexOf(true);
+  assert.deepEqual(parseAgyScreen(lines.join('\n')).composer, { text: '', empty: true, folded: false, bare: true });
+  for (const [hint, mode] of [['Auto mode: edits & safe commands auto-approved (shift+tab to cycle)', 'auto'],
+    ['Plan mode: research and plan before changes (shift+tab to cycle)', 'plan'], ['Accept-edits mode: edits auto-approved (shift+tab to cycle)', 'accept-edits']]) {
+    const composer = parseAgyScreen([...lines.slice(0, box), `> ${hint}`, ...lines.slice(box + 1)].join('\n')).composer;
+    assert.deepEqual(composer, { text: '', empty: true, folded: false, modeHint: mode });
+  }
 });
 
 test('agy screen: the feedback survey as agy 1.5.27 shows it (real screen)', () => {

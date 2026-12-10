@@ -110,16 +110,25 @@ test('agy status line: the permission mode reads as Claude Code\'s, in the user\
   const { agyExecutionMode } = await import('../src/agy/status-line');
   const { setLocale } = await import('../src/shared/i18n');
   const idle = { ...decodeAgyStatus(frame({ ...payload, agent_state: 'idle' }))!, mode: undefined };
-  const shown = (mode: string | undefined, bypass?: boolean, state = 'idle') => {
-    const observed = agyExecutionMode({ ...idle, mode, state }, bypass);
+  const bare = { composer: { bare: true } };
+  const shown = (mode: string | undefined, bypass?: boolean, state = 'idle', screen: Parameters<typeof agyExecutionMode>[2] = bare) => {
+    const observed = agyExecutionMode({ ...idle, mode, state }, bypass, screen);
     return observed && [observed.mode, observed.label];
   };
   // agy 1.5.27, signed in (shift+tab: auto → plan → default → accept-edits) or through a gateway (no auto).
   assert.deepEqual(shown('auto'), ['auto', '自动']);
   assert.deepEqual(shown('accept-edits'), ['acceptEdits', '自动接受编辑']);
   assert.deepEqual(shown('plan'), ['plan', '计划']);
-  // The default mode has no cycle_mode ("agentMode": "" in its settings) …
+  // The default mode has no cycle_mode ("agentMode": "" in its settings), its empty box no hint …
   assert.deepEqual(shown(undefined), ['default', '手动']);
+  // … but agy 1.5.27 leaves it out of other modes' samples too (a Google AI Pro account: "idle" with no cycle_mode right
+  // after signing in, then "idle"/"auto"; "Auto mode: …" in the box all along): the box's hint says which mode, and a
+  // box with a draft, or none read, says nothing (the last mode seen stays).
+  assert.deepEqual(shown(undefined, false, 'idle', { composer: { modeHint: 'auto' } }), ['auto', '自动']);
+  assert.deepEqual(shown(undefined, false, 'working', { composer: { modeHint: 'accept-edits' } }), ['acceptEdits', '自动接受编辑']);
+  assert.equal(shown(undefined, false, 'idle', { composer: {} }), undefined);
+  assert.equal(shown(undefined, false, 'idle', {}), undefined);
+  assert.equal(agyExecutionMode({ ...idle, mode: undefined, state: 'idle' }), undefined);
   // … nor has any mode while agy signs in; a mode it does report then counts.
   assert.equal(shown(undefined, false, 'authenticating'), undefined);
   assert.equal(shown(undefined, false, 'initializing'), undefined);

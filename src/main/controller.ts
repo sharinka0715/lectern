@@ -1019,7 +1019,7 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.hooks.status', { ...dialogHooks, enabled: (this.backend.dialogHooksEnabled?.() ?? false), records: result.dialogHooks?.records.length,
           rejected: result.dialogHooks?.rejected, started: result.dialogHooks?.started });
       }
-      const executionMode = !result.active ? undefined : result.agy ? agyExecutionMode(result.agy.status, result.agy.launch?.bypass) : parseExecutionMode(result.viewport ?? result.screen);
+      const executionMode = !result.active ? undefined : result.agy ? agyExecutionMode(result.agy.status, result.agy.launch?.bypass, result.agy.screen) : parseExecutionMode(result.viewport ?? result.screen);
       if (executionMode && watch.settingsHandle) this.executionModes.set(watch.settingsHandle, executionMode);
       // The composer border shows Ultracode; a named session's title hides it (undefined).
       const ultracode = result.active && result.viewport && !result.directoryTrust ? observeUltracode(result.viewport) : undefined;

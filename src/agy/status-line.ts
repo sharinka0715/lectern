@@ -181,15 +181,21 @@ const agyModes: Record<string, Exclude<ExecutionMode, 'other'>> = { auto: 'auto'
   bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions' };
 /** agy's permission mode (cycle_mode; shift+tab goes auto → plan → default → accept-edits) under Claude Code's names, as
  * Lectern's mode badge shows Claude Code's. agy 1.5.27 leaves cycle_mode out in its default mode (it asks before tools),
- * and while it signs in in any mode: absent once it has, the default. --dangerously-skip-permissions is no mode of agy's
- * (cycle_mode goes on as before): when Lectern started it so (`bypass`) tools run without asking, and only plan mode
- * still holds back. A mode Lectern doesn't know keeps agy's word. */
-export function agyExecutionMode(status: AgyStatus | undefined, bypass = false): ExecutionModeObservation | undefined {
-  if (!status?.state || !status.mode && /^(?:initializing|authenticating)$/.test(status.state)) return;
-  const key = status.mode?.toLowerCase().replace(/[^a-z]/g, '') ?? 'default';
+ * but also from some samples in other modes (while it signs in, and its first idle one after: "idle" with no cycle_mode,
+ * then "idle"/"auto", with "Auto mode: …" in the box all along). Without it the empty box's grey hint says which mode
+ * (`screen`), a box showing nothing is the default mode, and any other box says nothing (undefined: the last mode seen
+ * stays). --dangerously-skip-permissions is no mode of agy's (cycle_mode goes on as before): when Lectern started it so
+ * (`bypass`) tools run without asking, and only plan mode still holds back. A mode Lectern doesn't know keeps agy's word. */
+export function agyExecutionMode(status: AgyStatus | undefined, bypass = false,
+  screen?: { composer?: { modeHint?: string; bare?: boolean } }): ExecutionModeObservation | undefined {
+  if (!status?.state) return;
+  const box = screen?.composer;
+  const reported = status.mode ?? (/^(?:initializing|authenticating)$/.test(status.state) ? undefined : box?.modeHint ?? (box?.bare ? 'default' : undefined));
+  if (reported === undefined) return;
+  const key = reported.toLowerCase().replace(/[^a-z]/g, '');
   const known = Object.hasOwn(agyModes, key) ? agyModes[key] : undefined;
   const mode = bypass && known !== 'plan' ? 'bypassPermissions' : known;
-  const evidence = `${status.mode === undefined ? 'no cycle_mode' : `cycle_mode=${status.mode}`}${bypass ? ', --dangerously-skip-permissions' : ''}`;
+  const evidence = `${status.mode === undefined ? `no cycle_mode, the box ${box?.modeHint ? `hints ${box.modeHint}` : 'shows nothing'}` : `cycle_mode=${status.mode}`}${bypass ? ', --dangerously-skip-permissions' : ''}`;
   return mode ? { mode, label: t(executionModeLabels[mode]), source: 'native-footer', evidence }
-    : { mode: 'other', label: status.mode!, source: 'native-footer', evidence };
+    : { mode: 'other', label: reported, source: 'native-footer', evidence };
 }

@@ -17,6 +17,10 @@ export interface AgyComposer {
   empty: boolean;
   /** agy shows a placeholder for a long paste or scrolls a tall box: the text is not all there. */
   folded: boolean;
+  /** The grey permission mode hint in the empty box ("Auto mode: … (shift+tab to cycle)"); none in the default mode. */
+  modeHint?: 'auto' | 'plan' | 'accept-edits';
+  /** The box shows nothing at all: no draft, no hint, no note (the default mode's empty box). */
+  bare?: boolean;
 }
 export interface AgyBusy { label: string; retry?: { attempt: number; max: number } }
 export interface AgyDialogOption { number?: number; label: string; focused: boolean }
@@ -156,12 +160,17 @@ const FOLD = /^↑ \d+ more lines?$/u;
 const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/u;
 
 /** The grey hint agy shows in an empty box for the permission mode (none in the default mode). */
-const MODE_HINT = /^(?:Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/u;
+const MODE_HINT = /^(Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/u;
 /** The grey note in an empty box after attaching an image agy converted ("GIF converted to PNG (first frame only) — …"). */
 const CONVERTED_HINT = /^[A-Za-z0-9]+ converted to [A-Za-z0-9]+ \(.*\) — /u;
 function readComposer(rows: string[]): AgyComposer | undefined {
   if (!rows.length || !/^>( |$)/u.test(rows[0])) return undefined;
-  if (rows.length === 1 && [MODE_HINT, CONVERTED_HINT].some(hint => hint.test(rows[0].slice(2).trim()))) return { text: '', empty: true, folded: false };
+  if (rows.length === 1) {
+    const shown = rows[0].slice(2).trim(), hint = MODE_HINT.exec(shown);
+    if (hint) return { text: '', empty: true, folded: false, modeHint: hint[1].toLowerCase() as AgyComposer['modeHint'] };
+    if (CONVERTED_HINT.test(shown)) return { text: '', empty: true, folded: false };
+    if (!shown) return { text: '', empty: true, folded: false, bare: true };
+  }
   let folded = false;
   const text = rows.flatMap((row, index) => {
     const body = index === 0 ? row.slice(2) : row.startsWith('  ') ? row.slice(2) : row;

@@ -285,7 +285,7 @@ test('an Antigravity conversation has no prompt cache item, and its permission m
   assert.doesNotMatch(renderAgy({ statusLineManaged: true, statusLine: line, showCacheTtl: true }), /telemetry-cache|data-cache-ttl/);
   assert.match(render({ statusLineManaged: true, statusLine: line, showCacheTtl: true }), /data-cache-ttl/);
   const status = decodeAgyStatus(`${'0'.repeat(32)},4242,${Buffer.from(JSON.stringify({ agent_state: 'idle', cycle_mode: 'auto' })).toString('base64')}`);
-  const mode = (cycle: string | undefined, bypass?: boolean) => renderAgy({ executionMode: agyExecutionMode({ ...status!, mode: cycle }, bypass) });
+  const mode = (cycle: string | undefined, bypass?: boolean) => renderAgy({ executionMode: agyExecutionMode({ ...status!, mode: cycle }, bypass, { composer: { bare: true } }) });
   assert.match(mode('auto'), /data-execution-mode="auto"[^>]*data-tip="权限模式：自动"[^>]*><svg[^>]*lucide-zap[^>]*>.*?<\/svg>自动</s);
   assert.match(mode('accept-edits'), /data-execution-mode="acceptEdits".*?>自动接受编辑</s);
   assert.match(mode('plan'), /data-execution-mode="plan".*?>计划</s);
