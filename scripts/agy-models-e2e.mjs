@@ -90,16 +90,17 @@ try {
     await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'auto', null, { timeout: 30000 });
     assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), '自动');
     assert.equal(await page.locator('.telemetry-cache').count(), 0);
-    // agy's context share has decimals (about 14,000 of 1,048,576 tokens: 1.3…%): the bar shows a whole number, the
-    // hover the exact share, and agy's own context count (total_input_tokens), the one that share is of (not the
-    // gateway's 12,000 for the last request).
+    // agy's context share has decimals (12,000 to 14,000 of 1,048,576 tokens: 1.1…% to 1.3…%): the bar shows a whole
+    // number, the hover the exact share and agy's own context count (total_input_tokens), the one that share is of.
+    // (agy's first sample after a reply can still count the request's 12,000; later ones add the turn.)
     const context = page.locator('.session-context-usage');
     await page.waitForFunction(() => /^\d+%$/.test(document.querySelector('.session-context-usage .context-number')?.textContent?.trim() ?? ''), null, { timeout: 30000 });
     assert.equal((await context.locator('.context-number').innerText()).trim(), '1%');
     const hover = await context.getAttribute('data-tip-detail') ?? '';
     const [counted, window, share] = [/本次上下文输入 ([\d,]+) tokens/, /窗口容量 ([\d,]+) tokens/, /窗口已用 (\d+\.\d+)%/].map(re => Number(re.exec(hover)?.[1]?.replaceAll(',', '')));
-    assert.ok(share > 1 && share < 2 && counted !== 12000, hover);
-    assert.ok(Math.abs(counted / window * 100 - share) < 0.01, `the count over the window is the share: ${hover}`);
+    assert.ok(share > 1 && share < 2, hover);
+    // The hover gives two decimals: the count over the window rounds to it.
+    assert.ok(Math.abs(counted / window * 100 - share) <= 0.005 + 1e-9, `the count over the window is the share: ${hover}`);
 
     step('switch the effort, then the model, while it runs');
     await ready();
