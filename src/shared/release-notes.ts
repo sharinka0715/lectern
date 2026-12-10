@@ -35,7 +35,7 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.4.0',
+    version: '0.4.0-beta.1',
     features: [
       ['支持 Antigravity CLI：侧栏顶部切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',
         'Adds Antigravity CLI support: tabs at the top of the sidebar switch between Claude Code and Antigravity, each with its own machines, folders and discovery, and split panes can show one of each.'],
