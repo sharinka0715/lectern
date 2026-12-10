@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain, Menu, screen, type MenuItemConstructorOptions } from 'electron';
+import { petWindowBehavior } from './pet-window-options';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { diagnostic } from '../diagnostics';
@@ -156,7 +157,7 @@ export class PetWindow {
     this.sprite ??= restorePetPosition(petSizes[this.prefs.size], saved, screen.getAllDisplays(), screen.getPrimaryDisplay());
     const win = this.win = new BrowserWindow({
       ...this.sprite, show: false, frame: false, transparent: true, resizable: false, movable: false,
-      minimizable: false, maximizable: false, fullscreenable: false, focusable: false, skipTaskbar: true,
+      minimizable: false, maximizable: false, fullscreenable: false, ...petWindowBehavior(process.platform), skipTaskbar: true,
       hasShadow: false, alwaysOnTop: true, backgroundColor: '#00000000', title: t('pet.windowTitle'),
       webPreferences: {
         preload: path.join(__dirname, 'pet-preload.cjs'), contextIsolation: true, nodeIntegration: false,

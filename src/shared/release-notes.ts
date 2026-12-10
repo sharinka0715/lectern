@@ -46,6 +46,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Lectern warns when a machine\'s Claude Code is older than 2.1.321, as the compatibility tests no longer cover 2.1.300 and 2.1.310.'],
     ],
     fixes: [
+      ['macOS 上单击桌宠不再把被其他窗口挡住的 Lectern 带到最前，只有双击才会。',
+        'On macOS a single click on the desktop pet no longer brings a covered Lectern window to the front; only a double click does.'],
       ['! 命令的输出返回后，对话末尾不再一直显示「正在等待 Claude…」；运行中可以停止并把命令放回输入框。',
         'Once a ! command has printed its output, the chat no longer waits for Claude, and a running one can be stopped back into the input box.'],
       ['子代理启动的后台终端显示在活动卡片和任务栏，标明由哪个子代理启动、运行状态和输出，侧栏也把它们计入后台任务。',
