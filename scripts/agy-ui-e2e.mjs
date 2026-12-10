@@ -18,6 +18,8 @@ const plans = {
   SLOW: [{ chunks: [{ text: 'slow one\n' }, { text: 'slow two', delay: 3000 }] }],
   ASK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Which color do you prefer?', options: ['(Recommended) Blue', 'Green', 'Red'] }] } }] }, { text: 'Got the answer.' }],
   LAGGY: [{ chunks: [{ text: 'laggy one\n' }, { text: 'laggy two', delay: 4000 }] }],
+  // Its end comes well after its first part: another conversation shows before it, even on a slow runner.
+  UNREAD: [{ chunks: [{ text: 'unread one\n' }, { text: 'unread two', delay: 12000 }] }],
   HOLD: [{ chunks: [{ text: 'Starting a slow reply…\n' }, { text: 'never shown', delay: 60000 }] }],
   TOOL_RUN: [{ chunks: [{ text: 'Running it.' }], calls: [{ name: 'run_command', args: { CommandLine: 'echo from-tool > tool.txt', toolSummary: 'Write tool.txt', WaitMsBeforeAsync: 10000 } }] }, { text: 'Command done.' }],
   PICK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Pick a color?', options: ['Blue', 'Green', 'Red'] }] } }] }, { text: 'Picked.' }],
@@ -230,8 +232,15 @@ try {
     await waitReply('REPLY to: after the fork');
 
     step('a reply that ends while another conversation shows is unread');
-    await send('SLOW unread');
-    await waitReply('slow one', 15000);
+    const sentAt = Date.now();
+    await send('UNREAD go');
+    await waitReply('unread one', 15000);
+    // Only a reply that ends while another conversation shows is unread: it must still be going when that one shows
+    // (macOS CI once showed the first part only after a 3 s reply had ended).
+    const shownAfter = Date.now() - sentAt;
+    console.log(`the first part showed ${shownAfter} ms after sending`);
+    assert.equal(await page.locator(`.session-row[data-session-id="${forked}"]`).getAttribute('data-status'), 'working',
+      `still replying when another conversation shows (first part after ${shownAfter} ms)`);
     await page.locator(`.session-row[data-session-id="${original}"]`).click();
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') === 'true', forked, { timeout: 60000 });
     await page.locator(`.session-row[data-session-id="${forked}"]`).click();
