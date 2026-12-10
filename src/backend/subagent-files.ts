@@ -44,7 +44,7 @@ done`;
 const text = (value: unknown, max = 400) => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
 const isoTime = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? new Date(value).toISOString()
   : typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : undefined;
-type MetaFields = Pick<SubagentFile, 'agentType' | 'description' | 'toolUseId' | 'finished' | 'isBuiltIn' | 'revivedAt' | 'stoppedByUser' | 'foreground' | 'model'>;
+type MetaFields = Pick<SubagentFile, 'agentType' | 'description' | 'toolUseId' | 'finished' | 'isBuiltIn' | 'revivedAt' | 'stoppedByUser' | 'foreground' | 'model' | 'parentAgentId'>;
 
 /** What a subagent's `.meta.json` says (undefined when it is not a JSON object). */
 export function subagentMeta(json: string): MetaFields | undefined {
@@ -61,6 +61,7 @@ export function subagentMeta(json: string): MetaFields | undefined {
   if (m.requestShape === 'foreground') fields.foreground = true;
   fields.revivedAt = isoTime(m.revivedAt);
   fields.model = text(m.model, 160);
+  if (activityTaskId(m.parentAgentId)) fields.parentAgentId = m.parentAgentId;
   for (const key of Object.keys(fields) as (keyof MetaFields)[]) if (fields[key] === undefined) delete fields[key];
   return fields;
 }

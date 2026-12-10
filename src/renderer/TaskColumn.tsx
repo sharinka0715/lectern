@@ -100,7 +100,8 @@ export function TaskColumn(props: Props) {
                 <span className="task-name">{row.title}{row.note && <small>{row.note}</small>}</span>
                 {row.progress && <span className="task-progress" data-task-progress>{row.progress}</span>}
               </span>
-              <span className="task-state">{row.item ? t(states[row.status]) : row.status === 'completed' ? t(states.completed) : t('activity.subagentEarlier')}</span>
+              <span className="task-state" data-awaiting={row.item?.awaitingOwnWork || undefined}>{row.item ? t(row.item.awaitingOwnWork && row.status === 'running' ? 'activity.stateAwaiting' : states[row.status])
+                : row.status === 'completed' ? t(states.completed) : t('activity.subagentEarlier')}</span>
             </button>
           </li>)}</ul>
         </section>;

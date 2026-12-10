@@ -424,6 +424,8 @@ export interface SubagentFile {
   foreground?: boolean;
   /** Claude Code 2.1.330+: the subagent's model. */
   model?: string;
+  /** A subagent's own subagent: the agent ID of the one that launched it (2.1.332–2.1.341). */
+  parentAgentId?: string;
   /** When its meta file was last written: its launch, resume or end. */
   metaModifiedAt?: string;
   /** The time of its transcript's first record (its launch), when read. */

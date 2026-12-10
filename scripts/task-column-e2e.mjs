@@ -170,6 +170,11 @@ try {
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
   await windowWidth(1480);
 
+  // The reply is over and the review subagent runs: the banner above the conversation says so, as the card
+  // does. The layout below was measured without a banner: it stays out of the way until then.
+  await page.locator('.notice-banner', { hasText: '本轮已结束，1 个后台代理仍在运行。' }).waitFor();
+  const noBanner = await page.addStyleTag({ content: '.notice-banner { display: none !important; }' });
+
   // The activity card: Chinese names for the kinds; "查看详情" opens the column on the build.
   const card = page.locator('.activity-float');
   if (!await card.isVisible()) await page.locator('.activity-float-pill').click();
@@ -271,6 +276,7 @@ try {
   await pill.click();
   await activityIs(true);
   console.log(`PASS: activity fits, scrolls on content growth, folds on terminal open or resize, and respects the pill and toolbar choices (available: ${grown.available}px, content: ${grown.content}px).`);
+  await noBanner.evaluate(node => node.remove());
 
   const buildCard = page.locator('article.activity-card[data-activity-id="toolu_build"]');
   assert.equal(await buildCard.locator('.activity-title small').innerText(), '终端');

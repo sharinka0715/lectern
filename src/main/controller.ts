@@ -12,8 +12,8 @@ import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
 import { observeGoal, type GoalInputs } from './goal-observation';
 import { repairSlices } from '../backend/transcript-pages';
 import { observedSessionStatus } from '../core/observed-status';
-import { backgroundCounts, backgroundSummary } from '../core/background-work';
-import { runStart } from '../shared/activity';
+import { backgroundCounts, backgroundNotice, countsSummary } from '../core/background-work';
+import { runStart, type BackgroundCounts } from '../shared/activity';
 import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
@@ -21,7 +21,7 @@ import { TaskOutputReader } from './task-output-reader';
 import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan } from '../shared/types';
 import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
-import { listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
+import { awaitingOwnWork, listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import { mergeSubagentShells, SubagentShellSamples } from '../core/subagent-shells';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
@@ -103,6 +103,8 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   agyLaunch?: AgyLaunch;
   /** Running subagents' progress labels as the task rows below the input box last showed them (core/agent-progress.ts). */
   progressLabels?: ProgressLabels;
+  /** The background work the latest read counted while the reply was over (core/background-work.ts): the banner's. */
+  afterTurn?: BackgroundCounts;
   rewindInstance?: string;
   /** A previous sighting while the prefix is unknown, or a result waiting to be published. */
   goalProbe?: { previous?: GoalObservation; settled?: boolean };
@@ -144,8 +146,9 @@ function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: str
   // agy lists every subagent with its state in its own index (agy/backend.ts subagentFile).
   const listed = watch.workspace.agent === 'agy' || listsSubagents(cliVersion, files);
   const merged = listed ? mergeSubagents(base, files, { live, since: watch.nativeStartedAt }) : base;
-  const activity = mergeSubagentShells(merged, watch.subagentShells?.shells ?? [], { live, since: watch.nativeStartedAt, native: watch.nativeStatus,
-    notice: taskId => watch.display.activity.unclaimedNotice(taskId), output: taskId => watch.shellSamples?.output(taskId), files });
+  // A subagent whose own background shell or subagent still runs is not done (it resumes when that reports).
+  const activity = awaitingOwnWork(mergeSubagentShells(merged, watch.subagentShells?.shells ?? [], { live, since: watch.nativeStartedAt, native: watch.nativeStatus,
+    notice: taskId => watch.display.activity.unclaimedNotice(taskId), output: taskId => watch.shellSamples?.output(taskId), files }), files);
   // A fresh viewport of the live process: the task rows' labels; otherwise the last ones.
   if (viewport !== undefined) watch.progressLabels = observeProgressLabels(watch.progressLabels ?? new Map(), activity, agentTaskRows(viewport), Date.now());
   return { activity: withProgressLabels(activity, watch.progressLabels), listed };
@@ -161,6 +164,10 @@ const shownSubagentShells = (watch: Watch) => (watch.snapshot.activity ?? []).fi
  * no pane ran it at the last read and a subagent's state depends on it (one not finished, or none listed yet). */
 const looksElsewhere = (watch: Watch, listing: boolean) =>
   listing && watch.paneLive !== true && (!watch.subagents || watch.subagents.files.some(file => metaTracked(file) && !file.finished));
+
+/** The notice above the conversation: the display's (skipped records, an incomplete history, an
+ * interrupted preview), then the background agents and workflows still running after the reply. */
+const noticeOf = (watch: Watch) => [watch.display.notice, backgroundNotice(watch.afterTurn)].filter(Boolean).join(' ') || undefined;
 
 function historyPage(watch: Watch) {
   return { hasOlder: !!watch.older, cursor: watch.older?.ticket ?? '' };
@@ -310,7 +317,7 @@ export class Controller extends EventEmitter {
   relocalize() {
     const watch = this.watch;
     if (!watch || this.background) return;
-    watch.snapshot = { ...watch.snapshot, notice: watch.display.notice };
+    watch.snapshot = { ...watch.snapshot, notice: noticeOf(watch) };
     this.publish(watch, 'locale');
     if (this.polling) this.pollSoon = true;
     else this.schedulePoll(watch, 0);
@@ -657,7 +664,7 @@ export class Controller extends EventEmitter {
     const { activity, listed } = activityOf(watch, watch.snapshot.cliVersion);
     watch.snapshot = {
       ...watch.snapshot, messages: presentedMessages(watch), tasks: watch.nativeTasks ?? watch.display.tasks.list, historyPage: historyPage(watch),
-      contextUsage: watch.display.contextUsage, notice: watch.display.notice,
+      contextUsage: watch.display.contextUsage, notice: noticeOf(watch),
       lastCompact: watch.compactSamples.receipt(watch.display.activity.currentCompact),
       activity, subagentsListed: listed || undefined,
       // The records now reach further back; the screen part is the last poll's.
@@ -788,7 +795,7 @@ export class Controller extends EventEmitter {
   private publishStop(watch: Watch, restoredDraft?: string): void {
     if (this.watch !== watch) return;
     const controls = watch.snapshot.turnControls;
-    watch.snapshot = { ...watch.snapshot, messages: presentedMessages(watch), status: 'idle', notice: watch.display.notice, turnProgress: undefined,
+    watch.snapshot = { ...watch.snapshot, messages: presentedMessages(watch), status: 'idle', notice: noticeOf(watch), turnProgress: undefined,
       ...(controls && { turnControls: { ...controls, running: false, canStop: false, restoredDraft, draftOccupied: false } }) };
     this.publish(watch, 'turn-stop');
   }
@@ -1189,16 +1196,17 @@ export class Controller extends EventEmitter {
       const status: SessionStatus = result.hasMore ? 'connecting' : result.active
         ? observedSessionStatus(observedStatus && observedStatus !== 'unknown' ? observedStatus : watch.display.status,
           result.nativeStatus, result.session.status === 'error', delegated) : 'idle';
+      // What closing this conversation would stop, during or after a reply; after it, the sidebar's and the banner's.
+      const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed) : undefined;
+      watch.afterTurn = status === 'idle' ? counts : undefined;
       watch.snapshot = {
         workspaceId: watch.workspace.id, sessionId: watch.sessionId, paneId: result.session.paneId, panePid: result.panePid,
         transcriptPosition: result.transcriptPosition,
         pendingFork: this.backend.pendingFork?.(watch.workspace, watch.sessionId),
         activity, subagentsListed: listed || undefined,
         // The reply is done; background work Claude Code started still runs.
-        background: status === 'idle' && result.active && !result.hasMore
-          ? backgroundSummary(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed) ?? result.session.background : undefined,
-        // What closing this conversation would stop, during or after a reply.
-        backgroundWork: result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed) : undefined,
+        background: watch.afterTurn ? countsSummary(watch.afterTurn) ?? result.session.background : undefined,
+        backgroundWork: counts,
         lastCompact: result.hasMore ? undefined : watch.compactSamples.receipt(watch.display.activity.currentCompact), turnProgress, goal,
         tasks: watch.nativeTasks ?? watch.display.tasks.list,
         messages, historyPage: historyPage(watch), screen: result.agy?.display ?? result.screen, viewport: result.agy?.display ?? result.viewport,
@@ -1237,7 +1245,7 @@ export class Controller extends EventEmitter {
         contextUsage: result.hasMore ? watch.snapshot.contextUsage : watch.display.contextUsage,
         cliVersion, workingDirectory: workingDirectory(watch.display.workingDirectory, result.folderPaths),
         directoryTrust: watch.manualRecovery || watch.snapshot.terminalControl ? result.directoryTrust : settingsOverlap ? watch.snapshot.directoryTrust : result.directoryTrust,
-        status, notice: watch.display.notice, btw,
+        status, notice: noticeOf(watch), btw,
       };
     } catch (error) {
       if (watch.sshPaused) return;
@@ -1777,7 +1785,7 @@ export class Controller extends EventEmitter {
       watch.display.markInterrupted();
       watch.compactSamples.interrupt();
       diagnostic.event('controller.interrupt', { watchId: watch.id, reason: 'explicit-key', key });
-      watch.snapshot = { ...watch.snapshot, turnProgress: undefined, messages: watch.display.getMessages(), status: watch.display.status, notice: watch.display.notice };
+      watch.snapshot = { ...watch.snapshot, turnProgress: undefined, messages: watch.display.getMessages(), status: watch.display.status, notice: noticeOf(watch) };
       this.publish(watch, 'key');
     }
     });

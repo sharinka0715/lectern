@@ -64,7 +64,8 @@ const sameType = (row: AgentTaskRow, item: SessionActivity) => !item.agentType |
 export function observeProgressLabels(previous: ProgressLabels, activity: readonly SessionActivity[], rows: readonly AgentTaskRow[], now: number): Map<string, string> {
   const ms = (item: SessionActivity) => { const start = runStart(item); return start ? Date.parse(start) : NaN; };
   // Oldest launch first; the activity lists the newest first, so equal times keep the launch order reversed back.
-  const running = activity.filter(item => item.kind === 'agent' && item.status === 'running').reverse()
+  // One waiting on its own background work is not at work: no label.
+  const running = activity.filter(item => item.kind === 'agent' && item.status === 'running' && !item.awaitingOwnWork).reverse()
     .map((item, index) => ({ item, index, at: ms(item) })).sort((a, b) => (a.at || 0) - (b.at || 0) || a.index - b.index).map(entry => entry.item);
   const next = new Map([...previous].filter(([id]) => running.some(item => item.id === id)));
   const claimed = new Set<string>(), left: AgentTaskRow[] = [];

@@ -117,6 +117,37 @@ export function mergeSubagents(activity: readonly SessionActivity[], files: read
   return [...activity.map(item => replaced.get(item) ?? earlierProcess(item, context)), ...added];
 }
 
+/**
+ * Subagents waiting on background work of their own: their turn ended (the meta file says finished; the
+ * notice says "is waiting on its own background work" and the result may be interim) while a background
+ * shell they started (core/subagent-shells.ts) or a subagent they launched (its meta file's
+ * `parentAgentId`) still runs. Claude Code resumes such a subagent when that work reports, and it
+ * notifies again with the same task ID; it holds the report of one waiting on its own subagent and
+ * counts it as pending (turn_duration, 2.1.332–2.1.341). So it is running, `awaitingOwnWork`, until that
+ * work has ended and it reports without more to wait for. Applied to the whole activity (after the
+ * subagent shells are merged), every version.
+ */
+export function awaitingOwnWork(activity: readonly SessionActivity[], files: readonly SubagentFile[] = []): SessionActivity[] {
+  const parents = new Map(files.flatMap(file => file.parentAgentId ? [[file.agentId, file.parentAgentId] as const] : []));
+  const status = new Map(activity.flatMap(item => item.kind === 'agent' && item.taskId ? [[item.taskId, item.status] as const] : []));
+  const busy = new Set<string>();
+  for (const item of activity) if (item.kind !== 'agent' && item.status === 'running' && item.subagent) busy.add(item.subagent.id);
+  // Up the chain: a subagent running, or waiting on its own work, keeps the one that launched it waiting.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [child, parent] of parents) {
+      if (busy.has(parent) || status.get(parent) !== 'completed') continue;
+      if (status.get(child) === 'running' || busy.has(child)) { busy.add(parent); grew = true; }
+    }
+  }
+  if (!busy.size) return [...activity];
+  return activity.map(item => {
+    if (item.kind !== 'agent' || item.status !== 'completed' || !item.taskId || !busy.has(item.taskId)) return item;
+    const { endedAt: _ended, ...rest } = item;
+    return { ...rest, status: 'running', awaitingOwnWork: true };
+  });
+}
+
 /** A subagent without a tracked meta file that the transcript leaves running, though its
  * run began before the running process did: that process never ran it. */
 function earlierProcess(item: SessionActivity, context: SubagentContext): SessionActivity {

@@ -21,6 +21,7 @@ import { bangScenario } from './bang-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
 import { bypassScenario } from './bypass-scenario.mjs';
 import { subagentShellsScenario } from './subagent-shells-scenario.mjs';
+import { backgroundBannerScenario } from './background-banner-scenario.mjs';
 
 export const FEATURES = [
   { id: 'custom-settings', title: 'Default and custom settings layer correctly in all four combinations' },
@@ -82,6 +83,9 @@ export const FEATURES = [
   { id: 'background', title: 'Background shell and subagent ("running in background")' },
   { id: 'background-notice-order', title: 'Background shell completion appears between the original reply and the reply it triggers' },
   { id: 'background-settings', title: 'Model and effort switched from the pickers after the reply while a background subagent still runs' },
+  { id: 'subagent-awaiting', title: 'A background subagent that ended its turn while its own background shells run (notified "waiting on its own background work") shows 等待后台任务 and counts as running in the card and the banner, also after it resumes and reports again' },
+  { id: 'background-banner', title: 'The banner after a reply counts the background subagents the activity card shows running; once the waiting one has reported for good and the other ended, both say nothing runs' },
+  { id: 'background-banner-stopped', title: 'A reply stopped while background subagents run (no turn_duration) still shows the banner' },
   { id: 'preview-rows', title: "Live preview while background work runs: the reply's prose only, never the rows around it (waiting for agents, a subagent's message, folded and running commands, notifications)" },
   { id: 'subagent-column', title: "Subagent column: the subagent's own JSONL found, its turns shown live" },
   { id: 'subagent-resume', title: 'Subagent column: a SendMessage resume runs again with its new messages' },
@@ -1332,6 +1336,7 @@ export const SCENARIOS = [
   fileLinksScenario({ startChat, delay }),
   bypassScenario({ startChat, waitMode }),
   subagentShellsScenario({ startChat, poll, compareVersions }),
+  backgroundBannerScenario({ startChat, poll, delay }),
   {
     id: 'compact',
     features: ['compact'],

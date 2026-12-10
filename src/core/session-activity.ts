@@ -67,7 +67,10 @@ interface Entry { item: SessionActivity; stamp?: string; settledRead?: boolean; 
   /** Fingerprints of enqueued notifications whose delivery has not been seen yet. */
   notices?: string[];
   /** Its latest run ended with an interim notification: a later one replaces it. */
-  waiting?: boolean }
+  waiting?: boolean;
+  /** When its latest run first ended: a later interim notification moves `endedAt`, not this.
+   * Claude Code stops counting a subagent as pending once the first one is delivered. */
+  firstEnd?: string }
 type NoticeSource = 'enqueue' | 'remove' | 'delivery';
 export class SessionActivityStore {
   private entries = new Map<string, Entry>();
@@ -122,12 +125,13 @@ export class SessionActivityStore {
   get active() { return [...this.entries.values()].some(e => e.item.status === 'running'); }
 
   /** Background agents whose run was going at `at` and has ended since. A resumed
-   * agent counts from its resume, so the run before it never offsets a later turn. */
+   * agent counts from its resume, so the run before it never offsets a later turn; one that
+   * reported while its own background work ran ended then, whatever later notices say. */
   endedAgentsSince(at?: string) {
     if (!at) return 0;
-    return [...this.byTask.values()].filter(({ item }) => {
-      const start = runStart(item);
-      return item.kind === 'agent' && item.background && start && start <= at && item.endedAt && item.endedAt >= at;
+    return [...this.byTask.values()].filter(({ item, firstEnd }) => {
+      const start = runStart(item), end = firstEnd ?? item.endedAt;
+      return item.kind === 'agent' && item.background && start && start <= at && end && end >= at;
     }).length;
   }
 
@@ -285,6 +289,8 @@ export class SessionActivityStore {
     entry.item.status = status;
     entry.item.endedAt = at;
     entry.item.updatedAt = at ?? entry.item.updatedAt;
+    // Ending again after an interim notification: the run ended at the first.
+    if (!entry.waiting) entry.firstEnd = at;
     entry.waiting = false;
     return true;
   }

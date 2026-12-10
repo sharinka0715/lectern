@@ -97,7 +97,8 @@ export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDe
   return <section className="subagent-detail" data-subagent-detail={entry.agentId} data-state={entry.status}>
     <div className="subagent-detail-head">
       <strong title={entry.title}>{entry.title}</strong>
-      <span className="subagent-detail-state" data-state={entry.status}><StateIcon status={entry.status} />{t(states[entry.status])}</span>
+      <span className="subagent-detail-state" data-state={entry.status} data-awaiting={item?.awaitingOwnWork || undefined}><StateIcon status={entry.status} />
+        {t(item?.awaitingOwnWork && entry.status === 'running' ? 'activity.stateAwaiting' : states[entry.status])}</span>
       {facts && <small>{facts}</small>}
       {item?.progress && entry.status === 'running' && <p className="subagent-progress" data-subagent-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
         <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}

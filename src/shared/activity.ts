@@ -22,6 +22,10 @@ export interface SessionActivity {
   updatedAt?: string;
   /** The end of the latest run; absent while running again after a resume. */
   endedAt?: string;
+  /** A subagent whose turn ended while background work of its own runs (a background shell it started,
+   * a subagent it launched): Claude Code resumes it when that work reports, so it is still running
+   * (shown as waiting for it; core/subagent-status.ts awaitingOwnWork). */
+  awaitingOwnWork?: boolean;
   /** A finished or stopped subagent resumed with SendMessage: when its latest run began. */
   resumedAt?: string;
   /** How many times it was resumed. */

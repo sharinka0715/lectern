@@ -54,7 +54,7 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
     </button>
     {item.progress && item.status === 'running' && <p className="activity-progress" data-activity-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
       <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
-    <div className="activity-card-subhead"><span className="activity-state">{statusIcon}{t(states[item.status])}</span><span>{description}
+    <div className="activity-card-subhead"><span className="activity-state" data-awaiting={item.awaitingOwnWork || undefined}>{statusIcon}{t(item.awaitingOwnWork && item.status === 'running' ? 'activity.stateAwaiting' : states[item.status])}</span><span>{description}
       {owner && <>{description && ' · '}<span className="activity-card-subagent" data-activity-subagent={item.subagent!.id}>{t('activity.fromSubagent', { title: owner })}</span></>}</span>
       {onOpen && <button type="button" className="activity-open-conversation" data-open-task={item.id}
         title={t(item.kind === 'agent' ? 'activity.viewConversationTitle' : 'activity.viewDetailsTitle', { title: item.title })} onClick={onOpen}>

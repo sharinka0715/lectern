@@ -57,6 +57,7 @@ export function subagentShellsScenario({ startChat, poll, compareVersions }) {
         await section.waitFor({ timeout: 30_000 });
         if (!await section.locator('article.activity-card').count()) await section.locator('.activity-float-toggle').click();
       };
+      const waiting = '子代理 1 · 后台任务 1';
       const label = async id => page.locator(`${sel.row(id)} .session-background-label`).textContent({ timeout: 1_000 }).catch(() => null);
       let id, long, short, relaunched = false;
       try {
@@ -74,11 +75,12 @@ export function subagentShellsScenario({ startChat, poll, compareVersions }) {
           // Its recent output in the card, sampled like the session's own shells'.
           await page.locator(`${card(long)} .activity-card-heading`).click();
           await page.locator(`${card(long)} .activity-output pre`, { hasText: 'ccm-ssm-long-start' }).waitFor({ timeout: 30_000 });
-          // The sidebar counts it: a background task, not "background tasks running" (an unknown one).
+          // The sidebar counts it: a background task, not "background tasks running" (an unknown one); and the
+          // subagent, which waits on it (it resumes when the command reports), as a subagent still going.
           await ui.waitStatus('idle', 60_000);
-          const counted = await poll(() => label(id), text => text === '后台任务 1', 30_000);
+          const counted = await poll(() => label(id), text => text === waiting, 30_000);
           note('sidebar', counted);
-          assert.equal(counted, '后台任务 1');
+          assert.equal(counted, waiting);
           // The task column: its command and output, and which subagent started it.
           await page.locator(`${card(long)} ${sel.openSubagent}`).click();
           const detail = page.locator(sel.taskDetail(long));
@@ -98,7 +100,7 @@ export function subagentShellsScenario({ startChat, poll, compareVersions }) {
           await openShells();
           await page.locator(card(long, 'running')).waitFor({ timeout: 30_000 });
           await page.locator(card(short, 'completed')).waitFor({ timeout: 30_000 });
-          assert.equal(await poll(() => label(id), text => text === '后台任务 1', 30_000), '后台任务 1');
+          assert.equal(await poll(() => label(id), text => text === waiting, 30_000), waiting);
           await page.locator(`${card(long)} ${sel.openSubagent}`).click();
           await page.locator(sel.taskDetail(long)).locator('.task-output', { hasText: 'ccm-ssm-long-start' }).waitFor({ timeout: 30_000 });
         });

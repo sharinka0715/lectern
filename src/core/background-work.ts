@@ -37,8 +37,28 @@ export function backgroundCounts(activity: readonly SessionActivity[], pending?:
 
 /** The sidebar and title bar show this detail after Claude's reply. */
 export function backgroundSummary(activity: readonly SessionActivity[], pending?: PendingBackground, native?: string, since?: number, listed = false): string | undefined {
-  const parts = backgroundParts(backgroundCounts(activity, pending, native, since, listed));
+  return countsSummary(backgroundCounts(activity, pending, native, since, listed));
+}
+export function countsSummary(counts: BackgroundCounts): string | undefined {
+  const parts = backgroundParts(counts);
   if (!parts.length) return;
   const text = joinList(parts);
   return t(/[A-Za-z]$/.test(text) ? 'core.stillRunningLatin' : 'core.stillRunning', { what: text });
+}
+
+/**
+ * The banner above the conversation once its latest turn is over: the background subagents and
+ * workflows still going, from the same counts as the sidebar (backgroundCounts), so with Claude Code
+ * 2.1.310+ exactly the running background subagents of the activity card, now. Not turn_duration's
+ * `pendingBackgroundAgentCount`, a count as of when that record was written: it takes in subagents
+ * launched in any earlier turn, ended ones whose notice was not delivered yet, one whose own subagent
+ * still runs (its report held), but not one that ended its turn while its own background shells run
+ * (notified as waiting on them; it resumes when they report), which the card shows waiting and counts.
+ */
+export function backgroundNotice(counts: BackgroundCounts | undefined): string | undefined {
+  const agents = counts?.agents ?? 0, workflows = counts?.workflows ?? 0;
+  if (!agents && !workflows) return;
+  const parts = [agents && t('core.backgroundAgents', { count: agents }), workflows && t('core.workflows', { count: workflows })]
+    .filter((part): part is string => !!part);
+  return t('core.turnEndedRunning', { what: joinList(parts), count: agents + workflows });
 }

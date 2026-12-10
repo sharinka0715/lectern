@@ -11,7 +11,7 @@ import { isTranscriptTurnStart, recordRow, TranscriptStore, type TranscriptChang
 import { TranscriptUsage } from './session-telemetry';
 import { alignPreview, extractPreview, matchText, type ScreenPreview } from './screen';
 import { diagnostic, getDiagnosticsInfo, summarize } from '../diagnostics';
-import { joinList, t } from '../shared/i18n';
+import { t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
 import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
 
@@ -228,16 +228,12 @@ export class MessageDisplay {
     if (!this.pages && this.transcript.incomplete) return t('core.incompleteHistory');
     const turn = this.foreground;
     if (turn?.interrupted && turn.preview) return t('core.interruptedPreview');
-    const background = this.pendingBackground;
-    if (background) {
-      const pending = [background.agents && t('core.backgroundAgents', { count: background.agents }), background.workflows && t('core.workflows', { count: background.workflows })]
-        .filter((part): part is string => !!part);
-      return t('core.turnEndedRunning', { what: joinList(pending), count: (background.agents || 0) + (background.workflows || 0) });
-    }
   }
 
   /** Background agents and workflows the latest finished turn left running, from
-   * its turn_duration record (agents that have since ended are not counted). */
+   * its turn_duration record (agents that have since ended are not counted). The banner
+   * about them is the controller's (core/background-work.ts backgroundNotice): it counts
+   * what runs now, as the activity card lists it. */
   get pendingBackground(): { agents: number; workflows: number; at?: string } | undefined {
     const turn = this.foreground;
     if (!turn?.durationComplete || !(turn.backgroundAgents || turn.backgroundWorkflows)) return;

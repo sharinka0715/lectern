@@ -14,7 +14,7 @@ import { sessionPresenceScript, sessionProcess } from '../src/backend/native-pre
 import { applySubagentPoll, subagentMeta, subagentPollState } from '../src/backend/subagent-files';
 import { backgroundCounts, backgroundSummary } from '../src/core/background-work';
 import { SessionActivityStore } from '../src/core/session-activity';
-import { listsSubagents, mergeSubagents, metaState, runningSubagents, versionAtLeast, type SubagentContext } from '../src/core/subagent-status';
+import { awaitingOwnWork, listsSubagents, mergeSubagents, metaState, runningSubagents, versionAtLeast, type SubagentContext } from '../src/core/subagent-status';
 import { activityTally, runOrder, type SessionActivity } from '../src/shared/activity';
 import { subagentEntries } from '../src/renderer/subagent-entries';
 import { taskEntries } from '../src/renderer/task-entries';
@@ -384,4 +384,20 @@ test('the controller: with no Lectern pane, a live process of the session elsewh
     assert.deepEqual(agentStates(await later()), { aRun: 'interrupted', aDone: 'completed' }, 'launched before this process started');
     assert.deepEqual(asked.at(-1), { listing: true, elsewhere: false });
   } finally { await controller.dispose(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a finished subagent whose own background shell or subagent still runs is waiting on it: running, down the whole chain', () => {
+  const shell = (id: string, owner: string, status: SessionActivity['status']): SessionActivity =>
+    ({ id, kind: 'shell', status, title: id, background: true, taskId: 'b' + id, subagent: { id: owner }, events: [] });
+  const files = [file('aW', { finished: true }), file('aN', { finished: true }), file('aNN', { finished: true, parentAgentId: 'aN' }),
+    file('aX', { finished: true, parentAgentId: 'aNN' }), file('aS', { finished: true, stoppedByUser: true }), file('aD', { finished: true })];
+  const merged = mergeSubagents([], files, alive());
+  const shells = [shell('s1', 'aW', 'running'), shell('s2', 'aX', 'running'), shell('s3', 'aS', 'running'), shell('s4', 'aD', 'completed')];
+  const result = awaitingOwnWork([...merged, ...shells], files);
+  assert.deepEqual(states(result), { aW: 'running', aN: 'running', aNN: 'running', aX: 'running', aS: 'stopped', aD: 'completed' });
+  assert.deepEqual(result.filter(item => item.awaitingOwnWork).map(item => item.taskId).sort(), ['aN', 'aNN', 'aW', 'aX']);
+  assert.ok(result.every(item => !item.awaitingOwnWork || !item.endedAt), 'not ended');
+  assert.equal(runningSubagents(result), 4);
+  // Its shells done: done.
+  assert.deepEqual(states(awaitingOwnWork([...merged, shell('s1', 'aW', 'completed')], files)).aW, 'completed');
 });

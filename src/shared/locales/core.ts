@@ -37,7 +37,7 @@ export const core = {
   incompleteHistory: ['原生历史中有缺失或循环的父记录，当前仅展示可恢复的部分。', 'The native history has missing or cyclic parent records; only the recoverable part is shown.'],
   interruptedPreview: ['已中断。未写入 JSONL 的文字暂保留为终端预览。', 'Interrupted. Text not yet written to the JSONL is kept as a terminal preview.'],
   backgroundAgents: ['{count} 个后台代理', '{count, plural, one {# background agent} other {# background agents}}'],
-  turnEndedRunning: ['本轮结束时，{what}仍在运行。', 'When this turn ended, {what} {count, plural, one {was} other {were}} still running.'],
+  turnEndedRunning: ['本轮已结束，{what}仍在运行。', 'This turn has ended; {what} {count, plural, one {is} other {are}} still running.'],
   attachmentMissing: ['当前会话中找不到此附件', 'This attachment is not in the current conversation.'],
   toolResult: ['工具结果', 'Tool result'],
   subagent: ['子代理', 'Subagent'],

@@ -154,7 +154,7 @@ test('repeated legacy timing values belong to their respective foreground turns'
   display.ingestJsonl(encode(user('one', null), assistant('first', 'one', 10, null), timing));
   display.ingestJsonl(encode({ type: 'user', uuid: 'two', message: { content: 'two' } }, assistant('second', 'two', 20, null), timing, timing));
   assert.equal(display.contextUsage?.totalInputTokens, 20);
-  assert.match(display.notice ?? '', /1 个工作流/);
+  assert.deepEqual(display.pendingBackground, { agents: 0, workflows: 1, at: undefined });
   assert.equal(display.getMessages().at(-1)?.status, 'complete');
 });
 
@@ -228,7 +228,8 @@ test('a finished turn that left background agents or workflows running reports t
     { ...duration('done2', 'reply'), pendingBackgroundAgentCount: 2, pendingWorkflowCount: 1 }));
   assert.deepEqual(display.pendingBackground, { agents: 2, workflows: 1, at: undefined });
   assert.equal(display.status, 'idle');
-  assert.match(display.notice ?? '', /2 个后台代理、1 个工作流仍在运行/);
+  // The banner counts what runs now, as the activity card does (controller, core/background-work.ts).
+  assert.equal(display.notice, undefined);
   // The next turn (for example the task notification's) starts over.
   display.ingestJsonl(encode(user('next', 'done2')));
   assert.equal(display.pendingBackground, undefined);

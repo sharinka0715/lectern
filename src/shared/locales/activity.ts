@@ -44,6 +44,7 @@ export const activity = {
   panelShell: ['终端', 'Shell'],
   panelMonitor: ['监控', 'Monitor'],
   stateRunning: ['运行中', 'Running'],
+  stateAwaiting: ['等待后台任务', 'Waiting for its background work'],
   stateCompleted: ['已完成', 'Done'],
   stateFailed: ['失败', 'Failed'],
   stateStopped: ['已停止', 'Stopped'],

@@ -44,6 +44,10 @@ export const releaseNotes: ReleaseNote[] = [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [
+      ['回复结束后「本轮已结束，N 个后台代理仍在运行」按此刻仍在进行的子代理计数，与活动卡片、侧栏一致，中断后也显示。',
+        'The banner after a reply counts the background subagents still going, matching the activity card and sidebar, and also shows after a stopped reply.'],
+      ['子代理回合结束但它自己的后台命令或子代理仍在跑时，显示「等待后台任务」并算运行中，不再显示「已完成」。',
+        'A subagent whose turn ended while its own background commands or subagents still run shows as waiting and counts as running, not done.'],
       ['Antigravity CLI 的模型请求出错后，出错之前的对话不再从对话里消失。', 'After an Antigravity CLI model request failed, the conversation before the error no longer disappears.'],
       ['侧栏底部的预发布版本号不再折成两行。', 'A pre-release version number at the bottom of the sidebar no longer wraps onto two lines.'],
     ],
