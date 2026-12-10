@@ -312,6 +312,8 @@ async function checkGlobalSorting(sessionId, olderId, remoteUpdatedAt) {
       claude: { path: '/usr/bin/claude', version: '2.1.329 (Claude Code)' },
     } }));
     replace('discover', (_event, workspaceId) => workspaceId === remote.workspace.id ? remote : local);
+    // Open tabs keep readers in the main process: none for these synthetic conversations.
+    replace('setOpenChats', async () => {});
     replace('watchSession', (_event, workspaceId, sessionId) => {
       const isRemote = workspaceId === remote.workspace.id;
       const discovery = isRemote ? remote : local;

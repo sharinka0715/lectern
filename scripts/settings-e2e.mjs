@@ -63,7 +63,9 @@ try {
     f.publish = (sessionId = f.selected, patch = {}) => {
       if (sessionId === f.selected) sender.send('lectern:snapshot', { ...f.ensure(sessionId).snapshot, ...patch });
     };
-    for (const method of ['watchSession', 'unwatchSession', 'getSessionSetting', 'setSessionSetting']) ipcMain.removeHandler(`lectern:${method}`);
+    // Open tabs keep readers in the main process: none for these synthetic conversations.
+    for (const method of ['watchSession', 'unwatchSession', 'getSessionSetting', 'setSessionSetting', 'setOpenChats']) ipcMain.removeHandler(`lectern:${method}`);
+    ipcMain.handle('lectern:setOpenChats', async () => {});
     ipcMain.handle('lectern:watchSession', async (event, workspaceId, sessionId) => {
       f.selected = sessionId;
       if (f.watchDelay) await new Promise(resolve => setTimeout(resolve, f.watchDelay));

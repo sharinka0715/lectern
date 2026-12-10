@@ -56,6 +56,8 @@
 .chat-tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px; }
 .chat-tab-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-tab-title.draft { font-style: italic; }
+/* The tab's CLI (Claude Code or Antigravity CLI), while the window has tabs of both: its own mark, in its colors. */
+.chat-tab-agent { flex: 0 0 auto; width: 14px; height: 14px; margin: 0 2px 0 4px; object-fit: contain; -webkit-user-drag: none; }
 .chat-tab-close {
   flex: 0 0 auto;
   display: grid;

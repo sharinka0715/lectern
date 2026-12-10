@@ -168,6 +168,8 @@ const looksElsewhere = (watch: Watch, listing: boolean) =>
 /** The notice above the conversation: the display's (skipped records, an incomplete history, an
  * interrupted preview), then the background agents and workflows still running after the reply. */
 const noticeOf = (watch: Watch) => [watch.display.notice, backgroundNotice(watch.afterTurn)].filter(Boolean).join(' ') || undefined;
+/** How often saved history with a tab is read while no pane shows it. */
+const KEPT_HISTORY_POLL_MS = 30_000;
 
 function historyPage(watch: Watch) {
   return { hasOlder: !!watch.older, cursor: watch.older?.ticket ?? '' };
@@ -202,6 +204,8 @@ export class Controller extends EventEmitter {
   // A cached conversation outside both panes. It keeps its parsed history and
   // read cursor; a running pane keeps being read so reopening is immediate.
   private background = false;
+  /** The conversation has a tab (SessionViews.setOpenChats): off screen its saved history is still read now and then. */
+  private kept = false;
   private polling = false;
   private inFlight?: Promise<void>;
   private pollSoon = false;
@@ -305,7 +309,10 @@ export class Controller extends EventEmitter {
     if (value) {
       watch.terminalVisible = false;
       if (watch.snapshot.terminalControl) this.revokeTerminalControl(watch, 'background');
-      if (!this.readsInBackground(watch)) { clearTimeout(this.timer); this.timer = undefined; }
+      if (!this.readsInBackground(watch)) {
+        clearTimeout(this.timer); this.timer = undefined;
+        if (this.keptReading(watch) && !this.polling) this.schedulePoll(watch, KEPT_HISTORY_POLL_MS);
+      }
       return;
     }
     this.publish(watch, 'foreground', watch.inactiveHistory);
@@ -323,6 +330,17 @@ export class Controller extends EventEmitter {
     else this.schedulePoll(watch, 0);
   }
   private readsInBackground(watch: Watch) { return !!watch.snapshot.paneId && !watch.failures; }
+  /** Off screen, saved history of a conversation with a tab: read now and then (it may be resumed elsewhere). */
+  private keptReading(watch: Watch) { return this.kept && !watch.failures; }
+  /** Whether the conversation has a tab (shown or not): see `kept`. */
+  setKept(value: boolean) {
+    if (this.kept === value) return;
+    this.kept = value;
+    const watch = this.watch;
+    if (!watch || !this.background || this.polling || this.readsInBackground(watch)) return;
+    if (value) this.schedulePoll(watch, KEPT_HISTORY_POLL_MS);
+    else { clearTimeout(this.timer); this.timer = undefined; }
+  }
   /** Its machine answers again (a folder there was just read): a read that failed (the network
    * dropped) is tried now. Off screen a failed reader otherwise stops until it is shown, and on
    * screen it waits out its back-off (up to 15 s); either way its chat kept the stale
@@ -989,6 +1007,7 @@ export class Controller extends EventEmitter {
           watch.snapshot.navigationStatusDetail === result.session.statusDetail && watch.snapshot.screen === result.screen) {
         // Avoid reprojecting and sending every opened history page over IPC on idle polls.
         if (!this.background || this.pollSoon) this.schedulePoll(watch, this.pollSoon ? 0 : 5000, this.pollSoon && this.pollSoonFresh);
+        else if (this.keptReading(watch)) this.schedulePoll(watch, KEPT_HISTORY_POLL_MS);
         this.pollSoon = this.pollSoonFresh = false;
         return;
       }
@@ -1286,9 +1305,10 @@ export class Controller extends EventEmitter {
     const soon = this.pollSoon, soonFresh = soon && this.pollSoonFresh;
     this.pollSoon = this.pollSoonFresh = false;
     if (this.background && !soon) {
-      // Off screen: a running pane is read often enough to stay current; saved
-      // history needs no reads until it is shown again.
+      // Off screen: a running pane is read often enough to stay current; saved history of a tab now and then
+      // (resumed elsewhere it becomes running), other saved history not until it is shown again.
       if (this.readsInBackground(watch)) this.schedulePoll(watch, watch.snapshot.status === 'working' ? 1500 : 5000);
+      else if (this.keptReading(watch)) this.schedulePoll(watch, KEPT_HISTORY_POLL_MS);
       return;
     }
     const delay = soon ? 0 : watch.failures ? Math.min(15000, 1000 * 2 ** Math.min(watch.failures, 4))

@@ -1,0 +1,77 @@
+// Where the reader left each conversation that has a tab, while another one shows in its pane: switching back (a
+// tab, Ctrl+Tab, the sidebar, closing the tab shown, moving the tab to the other pane) brings it back there. Kept in
+// memory for this run; a closed tab forgets it. ConversationTranscript keeps it when it goes and asks for it when
+// the conversation's messages come in again.
+import type { ChatMessage } from "../shared/types";
+import { archiveKey, chatTabIn, subscribeDesktop, type ChatTarget } from "./desktop-state";
+
+/**
+ * Reading older messages: `message` was the first one in view, its top `offset` px from the top of the view (negative
+ * when it began above). `turn` is the record of the prompt that opens its turn and `after` how many messages after
+ * that prompt it is: message ids number the turns in the order a reader found them, so a fresh read (the reader left
+ * the cache, its folder was saved) gives them other ids, and the turn finds it again, once its page is read again.
+ * A conversation left at its latest message has none: it comes back at its latest message, new replies included.
+ */
+export interface ReadingPosition {
+  message: string;
+  turn?: string;
+  after: number;
+  offset: number;
+}
+
+type Chat = Pick<ChatTarget, "workspaceId" | "sessionId">;
+
+/** The first prompt record at or before `at`: the start of its turn, or -1 when none of the loaded ones opens it. */
+function turnStart(messages: readonly ChatMessage[], at: number) {
+  let start = at;
+  while (start >= 0 && !messages[start].recordUuid) start--;
+  return start;
+}
+
+/** The position of message `id`, `offset` px below the top of the view. */
+export function readingAnchor(messages: readonly ChatMessage[], id: string, offset: number): ReadingPosition | undefined {
+  const at = messages.findIndex(message => message.id === id);
+  if (at < 0) return undefined;
+  const start = turnStart(messages, at);
+  return start < 0 ? { message: id, after: at, offset } : { message: id, turn: messages[start].recordUuid, after: at - start, offset };
+}
+
+/**
+ * The index of the position's message among `messages`: the same id in the same turn, else the message as far after
+ * the turn's prompt (at most its last one). -1 while its turn is not loaded.
+ */
+export function anchorIndex(messages: readonly ChatMessage[], position: ReadingPosition): number {
+  const at = messages.findIndex(message => message.id === position.message);
+  if (at >= 0) {
+    const start = turnStart(messages, at);
+    // Without a turn (it came before any loaded prompt) the id is all there is.
+    if (!position.turn || start >= 0 && messages[start].recordUuid === position.turn) return at;
+  }
+  if (!position.turn) return -1;
+  const start = messages.findIndex(message => message.recordUuid === position.turn);
+  if (start < 0) return -1;
+  let end = start + 1;
+  while (end < messages.length && !messages[end].recordUuid) end++;
+  return Math.min(start + position.after, end - 1);
+}
+
+const positions = new Map<string, { chat: Chat; position: ReadingPosition }>();
+const hasTab = (chat: Chat) => !!chatTabIn({ ...chat, title: "" });
+
+/** The reader leaves `chat` reading older messages there; none: at its latest message (nothing to bring back). */
+export function keepReading(chat: Chat, position: ReadingPosition | undefined) {
+  const key = archiveKey(chat.workspaceId, chat.sessionId);
+  // A closed tab (or one replaced in place: a new session id, a started draft) forgets where it was.
+  if (position && chat.sessionId && hasTab(chat)) positions.set(key, { chat, position });
+  else positions.delete(key);
+}
+/** Where the reader left `chat`, now that it shows again (taken: the transcript showing it keeps it from now on). */
+export function takeReading(chat: Chat): ReadingPosition | undefined {
+  const key = archiveKey(chat.workspaceId, chat.sessionId), kept = positions.get(key);
+  positions.delete(key);
+  return kept?.position;
+}
+/** Closing a tab (or its pane) forgets where it was read. */
+subscribeDesktop(() => {
+  for (const [key, { chat }] of positions) if (!hasTab(chat)) positions.delete(key);
+});

@@ -29,6 +29,11 @@ export class SessionViews {
   // A folder save drops its readers. Keep only the goals of attached views when the target stayed the same.
   private readonly reopeningGoals = new Map<ChatView, { workspace: string; key: string; goal: NonNullable<SessionSnapshot['goal']> }>();
   private clock = 0;
+  /** The conversations with a tab, shown or not (setOpenChats). */
+  private open = new Map<string, { workspace: string; session: string }>();
+  /** setOpenChats came: until then no reader is let go for having no tab. */
+  private openKnown = false;
+  private opening?: Promise<void>;
 
   constructor(private readonly primary: Controller, private readonly emit: (snapshot: SessionSnapshot) => void,
     private readonly emitFrame: (event: TerminalFrameEvent) => void = () => {},
@@ -109,6 +114,7 @@ export class SessionViews {
   private create(workspace: string, session: string, background: boolean, previousGoal?: SessionSnapshot['goal']) {
     const controller = this.primary.sibling();
     const reader: Reader = { key: key(workspace, session), controller, views: new Set(), terminals: new Set(), shownAt: ++this.clock };
+    controller.setKept(this.open.has(reader.key));
     controller.on('snapshot', (snapshot: SessionSnapshot) => { if (reader.views.size) this.emit(snapshot); });
     controller.on('sidebar-status', (snapshot: SessionSnapshot) => this.updateSidebarStatus(reader, snapshot));
     controller.on('terminal-frame', (event: TerminalFrameEvent) => { if (reader.views.size) this.emitFrame(event); });
@@ -172,11 +178,50 @@ export class SessionViews {
       if (reader.terminals.delete(view) && snapshot)
         reader.controller.setTerminalVisible(snapshot.workspaceId, snapshot.sessionId, reader.terminals.size > 0);
       if (!reader.views.size) {
+        // Its tab closed: what it read goes with it (opening it again reads it again).
+        if (this.openKnown && !this.open.has(reader.key)) { this.forget(reader); continue; }
         reader.shownAt = ++this.clock;
         reader.controller.setBackground(true);
       }
     }
     this.trim();
+  }
+  /**
+   * The conversations open in tabs (both panes, shown or not; `available` decides which can be read now). Each keeps
+   * its reader: never evicted, reading in the background (a running pane as before, saved history now and then), its
+   * loaded pages kept, so showing its tab again is immediate. Readers of tabs not read yet start one at a time after
+   * the shown ones. A closed tab's reader goes once no pane shows it.
+   */
+  setOpenChats(chats: { workspaceId: string; sessionId: string }[], available: (workspace: string) => boolean = () => true) {
+    const open = new Map(chats.filter(chat => chat.workspaceId && chat.sessionId)
+      .map(chat => [key(chat.workspaceId, chat.sessionId), { workspace: chat.workspaceId, session: chat.sessionId }]));
+    const closed = [...this.open.keys()].filter(readerKey => !open.has(readerKey));
+    this.open = open;
+    this.openKnown = true;
+    for (const readerKey of closed) {
+      const reader = this.readers.get(readerKey);
+      if (reader && !reader.views.size) this.forget(reader);
+    }
+    for (const reader of this.readers.values()) {
+      const kept = open.has(reader.key);
+      reader.controller.setKept(kept);
+      if (kept) reader.speculative = false;
+    }
+    if (!this.opening) this.opening = this.openKept(available).finally(() => { this.opening = undefined; });
+  }
+  /** Readers for the tabs that have none, one at a time, after the readers the panes wait for. */
+  private async openKept(available: (workspace: string) => boolean) {
+    // Each once per call: one that cannot be read (offline, gone) waits for the next change of the tabs.
+    const tried = new Set<string>();
+    for (;;) {
+      await Promise.all([...this.readers.values()].filter(reader => reader.views.size && reader.opening).map(reader => reader.opening!.catch(() => {})));
+      const next = [...this.open.entries()].find(([readerKey, chat]) => !this.readers.has(readerKey) && !tried.has(readerKey) && available(chat.workspace));
+      if (!next) return;
+      tried.add(next[0]);
+      const reader = this.create(next[1].workspace, next[1].session, true);
+      this.trim();
+      await reader.opening?.catch(() => {});
+    }
   }
   private forget(reader: Reader) {
     if (this.readers.get(reader.key) !== reader) return;
@@ -189,7 +234,7 @@ export class SessionViews {
   }
   // Evict the least recently shown cached conversations, saved history first.
   private trim() {
-    const idle = [...this.readers.values()].filter(r => !r.views.size)
+    const idle = [...this.readers.values()].filter(r => !r.views.size && !this.open.has(r.key))
       .sort((a, b) => Number(!!a.controller.currentSnapshot?.paneId) - Number(!!b.controller.currentSnapshot?.paneId) || a.shownAt - b.shownAt);
     for (let excess = this.readers.size - cachedLimit; excess > 0 && idle.length; excess--) this.forget(idle.shift()!);
   }
@@ -229,6 +274,8 @@ export class SessionViews {
     }
   }
   close() {
+    // No tab is open until a window says so again (readers still being started for tabs stop there).
+    this.open = new Map();
     this.release('primary'); this.release('secondary');
     // A closed window keeps no cached conversation reading in the background.
     for (const reader of [...this.readers.values()]) this.forget(reader);

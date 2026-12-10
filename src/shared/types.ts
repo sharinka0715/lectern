@@ -788,6 +788,8 @@ export interface DesktopAPI {
   watchSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;
   /** Read a conversation's first page in the background before it is opened (e.g. on hover). */
   prefetchSession(workspaceId: string, sessionId: string): Promise<void>;
+  /** The conversations open in tabs (both panes): their readers stay and read in the background; a closed one's goes. */
+  setOpenChats(chats: { workspaceId: string; sessionId: string }[]): Promise<void>;
   loadEarlierMessages(workspaceId: string, sessionId: string, cursor: string, sizeMiB?: number): Promise<SessionSnapshot>;
   /** The turns of the selected branch older than the loaded messages, oldest first (backend/turn-index.ts). */
   turnIndex(workspaceId: string, sessionId: string): Promise<TurnScan>;

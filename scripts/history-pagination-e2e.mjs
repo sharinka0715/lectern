@@ -264,6 +264,7 @@ try {
 
   // Launch an older read and switch the same pane in the very same renderer task.
   await pane("primary").locator(".topbar-title").click();
+  const leftAt = await anchor("primary");
   await page.evaluate(id => {
     document.querySelector('.desk-pane[data-view="primary"] .history-page-control button').click();
     document.querySelector('.session-row[data-session-id="' + id + '"]').click();
@@ -273,10 +274,12 @@ try {
   await pane("primary").getByRole("button", { name: "滚动到最新消息" }).waitFor({ state: "hidden" });
   assert.equal((await pane("primary").locator(".message").allTextContents()).some(text => text.includes("普通会话")), false);
 
-  // Reopening a conversation keeps the pages it already loaded instead of
-  // reading its newest page again.
+  // Reopening a conversation (its tab) keeps the pages it already loaded instead of
+  // reading its newest page again, and shows where it was read (the older page read meanwhile above it).
   await row(long.sessionId).click();
-  await expectLatest("primary", long);
+  await pane("primary").getByText(long.expected.at(-1), { exact: true }).waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .history-page-control[aria-busy="true"]').length === 0);
+  report.reopenedReadingDriftPx = await assertAnchor("primary", leftAt);
   await assertPairedHead("primary");
   const reopened = await labels("primary");
   assert.ok(reopened.length > report.longInitial.messages, "A reopened conversation keeps the history it already loaded");

@@ -298,8 +298,10 @@ try {
   await page.locator('.desk-pane[data-view="secondary"] .conversation-scroll').focus();
   await page.keyboard.press(`${primary}+F`);
   await side("secondary").bar.getByRole("textbox").fill(WORD);
-  // Opened again from the cache: all its pages are loaded since step 4.
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="secondary"] .conversation-search-count')?.textContent === "6/6");
+  // Opened again from the cache: all its pages are loaded since step 4 (and it shows where it was read in the
+  // other pane, so the match nearest to that place is the current one).
+  await page.waitForFunction(() => /^\d\/6$/.test(document.querySelector('.desk-pane[data-view="secondary"] .conversation-search-count')?.textContent ?? ""));
+  const secondaryCount = await side("secondary").count.textContent();
   assert.equal(await side("primary").bar.count(), 0, "only the pane in use searches");
   await page.locator('.desk-pane[data-view="primary"] .conversation-scroll').click({ position: { x: 20, y: 20 } });
   await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"]')?.dataset.active === "true");
@@ -310,7 +312,7 @@ try {
   assert.equal(report.split, 8, "the six matches of one pane and the two of the other are all painted");
   await page.keyboard.press("F3");
   await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .conversation-search-count')?.textContent === "2/2");
-  assert.equal(await side("secondary").count.textContent(), "6/6", "the other pane's search did not move");
+  assert.equal(await side("secondary").count.textContent(), secondaryCount, "the other pane's search did not move");
   await page.screenshot({ path: path.join(output, "split.png") });
 
   assert.deepEqual(errors, []);

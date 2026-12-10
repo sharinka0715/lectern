@@ -1,18 +1,26 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { X } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
-import { t } from "../shared/i18n";
-import { otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
+import { cliName, t } from "../shared/i18n";
+import { workspaceAgent } from "./agents";
+import { mixedAgents, otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
   archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, openChat, placeChatTab,
-  readDraggedChat, sameChat, splitChat, useDesktopState, type ChatTarget,
+  readDraggedChat, sameChat, splitChat, useDesktopState, type AgentKind, type ChatTarget,
 } from "./desktop-state";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
 import { markNavigated } from "./ssh-machines";
+import { tip } from "./Tooltip";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
 import "./chat-tabs.css";
+
+/** Each CLI's own mark (the files say where they are from), on the tabs when the window has tabs of both. */
+const agentMarks: Record<AgentKind, string> = {
+  claude: new URL("./assets/claude-code.svg", import.meta.url).href,
+  agy: new URL("./assets/antigravity.svg", import.meta.url).href,
+};
 
 /** The sidebar's activity of each conversation, pushed by the main process. */
 function useObservations() {
@@ -60,6 +68,9 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const all = prefs.tabs[view], tabs = all.filter(tab => byId.has(tab.workspaceId));
   const shown = prefs.panes[view];
   const shownAt = tabIndex(tabs, shown);
+  const agentOf = (tab: ChatTarget) => { const workspace = byId.get(tab.workspaceId); return workspace && workspaceAgent(workspace); };
+  // Claude Code and Antigravity conversations open side by side (either pane): each tab names its CLI.
+  const mixed = mixedAgents(prefs, agentOf);
   // The shown tab stays in sight when the strip scrolls.
   useEffect(() => {
     const box = strip.current, tab = box?.querySelectorAll<HTMLElement>(".chat-tab")[shownAt];
@@ -131,6 +142,7 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
       {tabs.map((tab, at) => {
         const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
         const label = tabLabel(tab, workspace, session), state = status(tab, session), selected = at === shownAt;
+        const agent = mixed ? agentOf(tab) : undefined;
         const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
         return (
           <div key={tab.workspaceId + "\n" + tab.sessionId} className="chat-tab" data-shown={selected || undefined}
@@ -145,6 +157,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
               {state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />}
               <span className={`chat-tab-title${!tab.sessionId && tab.draft ? " draft" : ""}`}>{label}</span>
             </button>
+            {agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt={cliName(agent)} {...tip(cliName(agent))}
+              draggable={false} onClick={() => show(tab)} />}
             <button type="button" className="chat-tab-close" aria-label={t('workbench.closeTab')} title={t('workbench.closeTab')} tabIndex={-1}
               onClick={() => closeChatTab(view, tab)}><X size={13} /></button>
           </div>

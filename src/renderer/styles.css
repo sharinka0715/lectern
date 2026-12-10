@@ -516,6 +516,8 @@ code, pre, kbd { font-family: var(--font-mono); }
    area's height: room under the last message and below the jump button. */
 .conversation-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .transcript-area { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* The shown tab's transcript, in its own element (TranscriptSlots.tsx): no box of their own. */
+.transcript-host, .transcript-slot { display: contents; }
 .conversation-scroll {
   flex: 1; overflow-y: auto; min-height: 0; scroll-behavior: auto; overflow-anchor: none;
   padding-bottom: var(--dock-inset, 0px); scroll-padding-bottom: var(--dock-inset, 0px);

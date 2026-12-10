@@ -800,6 +800,15 @@ async function boot() {
       const workspace = controller.store.list().find(item => item.id === id);
       if (workspace && !controller.backend.isSshDisconnected(workspace)) controllers.prefetch(id, sid, true);
     },
+    setOpenChats: async chats => {
+      if (!Array.isArray(chats)) return;
+      const valid = chats.filter((chat): chat is { workspaceId: string; sessionId: string } =>
+        !!chat && typeof chat === 'object' && typeof chat.workspaceId === 'string' && typeof chat.sessionId === 'string').slice(0, 400);
+      controllers.setOpenChats(valid, id => {
+        const workspace = controller.store.list().find(item => item.id === id);
+        return !!workspace && !controller.backend.isSshDisconnected(workspace);
+      });
+    },
     loadEarlierMessages: (id, sid, cursor, sizeMiB) => controllers.forSession(id, sid).loadEarlierMessages(id, sid, cursor, sizeMiB),
     turnIndex: (id, sid) => controllers.forSession(id, sid).turnIndex(id, sid),
     loadThroughTurn: (id, sid, uuid, sizeMiB) => {

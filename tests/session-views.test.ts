@@ -18,6 +18,8 @@ class Reader extends EventEmitter {
     return this.currentSnapshot;
   }
   setBackground(value: boolean) { this.background = value; }
+  kept = false;
+  setKept(value: boolean) { this.kept = value; }
   refreshed = 0;
   async refresh() { this.refreshed++; return this.currentSnapshot; }
   revived = 0;
@@ -237,4 +239,47 @@ test('a folder read revives the conversations of the folders named, shown or cac
   views.revive(new Set(['gpu-a', 'gpu-b']));
   const revived = Object.fromEntries(primary.created.map(reader => [reader.currentSnapshot?.sessionId, reader.revived]));
   assert.deepEqual(revived, { shown: 1, cached: 1, elsewhere: 0 });
+});
+
+test('open tabs keep their readers: read in the background, never evicted, let go once closed', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  await views.watch('w', 'a', 'primary');
+  views.setOpenChats([{ workspaceId: 'w', sessionId: 'a' }, { workspaceId: 'w', sessionId: 'b' }, { workspaceId: 'x', sessionId: 'c' }],
+    workspace => workspace === 'w');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(opened(primary), ['a', 'b'], 'a tab not read yet gets its reader (its machine reachable)');
+  const [a, b] = primary.created;
+  assert.equal(a.kept && b.kept, true);
+  assert.equal(b.background, true, 'in the background');
+  await views.watch('w', 'b', 'primary');
+  assert.equal(a.background, true);
+  // Many more conversations pointed at: the tabs' readers stay.
+  for (let i = 0; i < 60; i++) views.prefetch('w', `hover-${i}`, true);
+  assert.equal(a.detached, false, 'a tab is never evicted');
+  views.setOpenChats([{ workspaceId: 'w', sessionId: 'b' }]);
+  assert.equal(a.detached, true, 'closed while in the background: its reader goes');
+  views.setOpenChats([]);
+  assert.equal(b.detached, false, 'still shown: kept until the pane shows another one');
+  await views.watch('w', 'd', 'primary');
+  assert.equal(b.detached, true, 'closed and then left: its reader goes');
+});
+
+test('until the tabs are known a conversation left stays cached as before', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  await views.watch('w', 'a', 'primary');
+  await views.watch('w', 'b', 'primary');
+  assert.equal(primary.created[0].detached, false);
+  assert.equal(primary.created[0].kept, false);
+});
+
+test('a closed window starts no reader for its tabs', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  await views.watch('w', 'a', 'primary');
+  views.setOpenChats([{ workspaceId: 'w', sessionId: 'a' }, { workspaceId: 'w', sessionId: 'b' }, { workspaceId: 'w', sessionId: 'c' }]);
+  views.close();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(primary.created.every(reader => reader.detached), 'every reader stopped, none started after');
 });

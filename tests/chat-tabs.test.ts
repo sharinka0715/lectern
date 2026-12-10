@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closedOtherTabs, closedTab, normalizedTabs, openedTab, placedTab, replacedTab, splitLayout, tabLabel, tabStep, type PaneLayout,
+  closedOtherTabs, closedTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, splitLayout, tabLabel, tabStep, type PaneLayout,
 } from '../src/renderer/chat-tabs';
 import type { ChatTarget } from '../src/renderer/desktop-state';
 
@@ -133,4 +133,16 @@ test('tab names and the keys stepping through tabs', () => {
   assert.equal(tabStep(key({ key: '}', code: 'BracketRight', metaKey: true, shiftKey: true }), false), 0, '⌘ only on macOS');
   assert.equal(tabStep(key({ key: 'Tab' }), false), 0);
   assert.equal(tabStep(key({ key: 'Tab', ctrlKey: true, altKey: true }), false), 0);
+});
+
+test('tabs name their CLI only while the window has tabs of both', () => {
+  const kinds: Record<string, 'claude' | 'agy'> = { w: 'claude', g: 'agy' };
+  const agentOf = (tab: ChatTarget) => kinds[tab.workspaceId];
+  const gemini: ChatTarget = { workspaceId: 'g', sessionId: 'x', title: 'x' }, draft: ChatTarget = { workspaceId: 'g', sessionId: '', title: '', draft: true };
+  assert.equal(mixedAgents(one([a, b]), agentOf), false, 'all Claude Code');
+  assert.equal(mixedAgents(one([gemini]), agentOf), false, 'all Antigravity');
+  assert.equal(mixedAgents(one([a, draft]), agentOf), true, 'a new chat counts');
+  assert.equal(mixedAgents(two([a], [gemini]), agentOf), true, 'across both panes');
+  assert.equal(mixedAgents({ split: false, tabs: { primary: [a], secondary: [gemini] } }, agentOf), false, 'a closed pane\'s tabs are gone');
+  assert.equal(mixedAgents(one([a, { workspaceId: 'unlisted', sessionId: 'y', title: 'y' }]), agentOf), false, 'a folder this window does not list');
 });

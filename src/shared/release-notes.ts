@@ -39,6 +39,11 @@ export const releaseNotes: ReleaseNote[] = [
     features: [
       ['Antigravity 对话里，回答写完后，之前的执行过程收成一行「执行过程 · 用时 · 调用 N 次工具」，点击展开。',
         'In Antigravity conversations, once the answer is written, the work before it folds into one row (time taken, tool calls); click to expand.'],
+      ['切回页签时回到离开时的阅读位置；离开时在最新处的，回来仍在最新处并带上期间的新回复。',
+        'Switching back to a tab returns to where you were reading; a tab left at the latest message comes back there, with any replies that arrived meanwhile.'],
+      ['打开的页签在后台保持读取，切换即时显示，不再先空白再重画；关闭页签才释放，再打开时重新读取。',
+        'Open tabs keep reading in the background and show at once when switched to, without a blank frame or a redraw; closing a tab lets it go.'],
+      ['同时打开 Claude Code 和 Antigravity 对话时，页签上显示所属 CLI 的标志。', 'With both Claude Code and Antigravity conversations open, each tab shows its CLI\'s mark.'],
     ],
     changes: [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],

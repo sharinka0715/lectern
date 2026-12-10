@@ -10,7 +10,7 @@ import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeTabsOutside,
 import { Search, Settings2 } from "lucide-react";
 import type { ChatView } from "../shared/types";
 import "./workbench.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
   Activity,
   ArrowUp,
@@ -68,6 +68,7 @@ const policyFor = (workspace: Workspace, text: string) => workspace.agent === "a
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
+import { TranscriptSlotsView, type TranscriptSlots } from "./TranscriptSlots";
 import { commandKey } from "./conversation-search";
 import { executionModeLabel } from "../shared/execution-mode";
 import { TurnClockProvider } from "./TurnTiming";
@@ -400,6 +401,19 @@ function ChatPane({ view, resumes, setResume }: {
   const loading = workspaceStates[workspaceId]?.loading ?? false;
   const sessionRequest = useRef(0);
   const selectionGeneration = sessionRequest.current;
+  /** The selection that came from another conversation (a tab switch, not a reload of the same one): its transcript
+   * shows where the reader left it (reading-position.ts). */
+  const resumedSelection = useRef(-1);
+  /** The transcripts of this pane's tabs as last shown (TranscriptSlots.tsx), and the slot each conversation's has:
+   * a new one when it is opened afresh or reloaded. */
+  const slots = useRef<TranscriptSlots>(new Map());
+  const transcriptKeys = useRef(new Map<string, string>());
+  const chatKey = workspaceId && sessionId ? archiveKey(workspaceId, sessionId) : undefined;
+  const transcriptKey = chatKey ? transcriptKeys.current.get(chatKey) ?? `${chatKey}\n${selectionGeneration}` : `pane\n${selectionGeneration}`;
+  const snapshotShown = !!snapshot && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId;
+  /** Back on a kept transcript before the conversation's snapshot is in: it shows as it was until then. */
+  const keptTranscript = !snapshotShown && chatKey ? slots.current.get(transcriptKey)?.element as ReactElement<{ messages?: ChatMessage[]; resume?: boolean;
+    loadEarlier?: (cursor: string) => Promise<void>; loadThroughTurn?: (uuid: string) => Promise<void> }> | undefined : undefined;
   const snapshotRevision = useRef(0);
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const disconnected = workspace?.kind === "ssh" && machineDisconnected(workspace);
@@ -528,8 +542,12 @@ function ChatPane({ view, resumes, setResume }: {
   // The messages that did not change keep their objects across snapshots (stable-messages.ts): only those that
   // did render again.
   const keptMessages = useRef<ChatMessage[] | undefined>(undefined);
-  const shownMessages = useMemo(() => keptMessages.current = reuseMessages(keptMessages.current, stopShown(displayedMessages, stopIntent, outgoingScope)),
-    [displayedMessages, stopIntent, outgoingScope]);
+  // Back on a kept transcript: its messages until the snapshot is in, then the snapshot's that did not change keep their objects.
+  const keptMessageList = keptTranscript?.props.messages;
+  const shownMessages = useMemo(() => {
+    const next = stopShown(displayedMessages, stopIntent, outgoingScope);
+    return keptMessages.current = !next && keptMessageList ? keptMessageList : reuseMessages(keptMessages.current, next);
+  }, [displayedMessages, stopIntent, outgoingScope, keptMessageList]);
   useEffect(() => {
     if (outgoing && outgoing.scope === outgoingScope && outgoingDelivered(snapshot?.messages, outgoing)) setOutgoing(undefined);
   }, [snapshot?.messages, outgoingScope, outgoing]);
@@ -683,6 +701,10 @@ function ChatPane({ view, resumes, setResume }: {
     async (wsId: string, id: string, { reveal = true, workspaceChanged = false, reconnect = false } = {}) => {
       const request = ++sessionRequest.current;
       const revision = snapshotRevision.current;
+      const switching = selected.current.workspaceId !== wsId || selected.current.sessionId !== id;
+      if (switching) resumedSelection.current = request;
+      // Back to a tab: its kept transcript. Opened afresh or reloaded: a new one.
+      if (!switching || !transcriptKeys.current.has(archiveKey(wsId, id))) transcriptKeys.current.set(archiveKey(wsId, id), `${archiveKey(wsId, id)}\n${request}`);
       selected.current = { workspaceId: wsId, sessionId: id };
       setFolderState(undefined);
       const currentTarget = desktopState().panes[view];
@@ -848,6 +870,15 @@ function ChatPane({ view, resumes, setResume }: {
     startupCheck.current = true;
     void checkSshMachines(sshMachines(desktopState().connections, workspacesRef.current));
   }, [primary, loaded, info.demo]);
+  // The conversations open in tabs keep their readers in the main process (SessionViews.setOpenChats): read in the
+  // background, shown again at once; a closed tab lets its reader go. The demo leaves other folders' tabs out.
+  const openChats = JSON.stringify((prefs.split ? [...prefs.tabs.primary, ...prefs.tabs.secondary] : prefs.tabs.primary)
+    .filter(tab => tab.sessionId && workspaces.some(item => item.id === tab.workspaceId)).map(tab => [tab.workspaceId, tab.sessionId]));
+  useEffect(() => {
+    if (!primary || !loaded) return;
+    const chats = (JSON.parse(openChats) as [string, string][]).map(([workspaceId, sessionId]) => ({ workspaceId, sessionId }));
+    void window.desktop.setOpenChats?.(chats).catch(() => { /* readers then follow the panes only */ });
+  }, [primary, loaded, openChats, workspaces]);
   // Folds of folders and machines that left the sidebar are dropped, so they do not pile
   // up. The demo shares the preferences but not the folders: it leaves them alone.
   useEffect(() => {
@@ -1710,6 +1741,84 @@ function ChatPane({ view, resumes, setResume }: {
     // The error above already names this machine and offers its login.
     && !(bannerText && !quietBanner && sshConnectionError(bannerText) && bannerOrigin?.kind === "ssh"
       && sshMachineKey(bannerOrigin.host ?? "", bannerOrigin.port) === machinePrompt.key) ? promptStatus : undefined;
+  // The shown conversation's transcript (kept for its tab when another one shows: TranscriptSlots.tsx).
+  const transcriptElement = (
+    <ConversationTranscript ref={transcript} dock={composerDock} dockQuiet={dockQuiet} workspace={workspace} sessionId={snapshot?.sessionId}
+      chat={workspaceId && sessionId ? { workspaceId, sessionId } : undefined} resume={resumedSelection.current === selectionGeneration}
+      replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
+      tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
+      turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
+      onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
+      onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
+      overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
+        attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
+        machine={{ name: machineName(workspace, info.platform, prefs.connections), remote: workspace.kind === "ssh" }}
+        terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
+        onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
+        onOpenTask={openTask} /> : undefined}>
+        <div className="welcome">
+          <LecternMark className="welcome-symbol" />
+          <h1>{workspace ? t('app.startNewChat') : primary ? (workspaces.length ? t('workbench.noOpenChat') : t('app.addProjectFolder')) : t('app.chooseSplitChat')}</h1>
+          <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
+            : primary ? (workspaces.length ? t('workbench.noOpenChatHint') : sshOnly(info.platform) ? t('app.welcomeWindows')
+              : t('app.welcomeIntro', words)) : t('app.splitHint')}</p>
+          {workspace ? (
+            <div className="welcome-workspace">
+              <span>
+                {workspace.kind === "ssh" ? (
+                  <Server size={16} />
+                ) : (
+                  <Folder size={16} />
+                )}
+              </span>
+              <div>
+                <strong>{workspace.name}</strong>
+                <code>{workspace.cwd}</code>
+              </div>
+              {sameMachineFolders.length > 1 && isDraft && !launch ? <select className="welcome-folder-switch" aria-label={t('app.draftFolder')}
+                value={workspace.id} onChange={event => {
+                  const next = sameMachineFolders.find(item => item.id === event.target.value);
+                  if (!next) return;
+                  // The typed text and choices move with the new chat (not copied,
+                  // and not over text already waiting in that folder).
+                  const from = draftKey(workspace.id, ""), to = draftKey(next.id, "");
+                  if (draft) unsentDrafts.set(to, mergeDraft(unsentDrafts.get(to) ?? "", draft));
+                  unsentDrafts.delete(from);
+                  if (!launchChoicesByFolder.has(next.id)) keepLaunchChoices(next.id, draftChoices);
+                  launchChoicesByFolder.delete(workspace.id);
+                  // The new chat moves to the other folder in its tab.
+                  markNavigated();
+                  enterDraft(next);
+                }}>
+                {sameMachineFolders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select> : <Check size={15} />}
+            </div>
+          ) : !primary ? (
+            primaryWorkspace && <button className="secondary-button" onClick={() => openDraft(primaryWorkspace)}>
+              <Plus size={16}/>{t('app.newChatIn', { name: primaryWorkspace.name })}
+            </button>
+          ) : workspaces.length ? null : (
+            <div className="welcome-connect-actions">
+              {!sshOnly(info.platform) && <>
+              <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
+                title={t('app.scanTitle', words)}>
+                <History size={17} />
+                {t('app.scanLocal')}
+              </button>
+              <button className="secondary-button" onClick={addLocalFolder} disabled={info.demo}>
+                <FolderPlus size={17} />
+                {t('app.addLocalFolder')}
+              </button>
+              </>}
+              <button className={sshOnly(info.platform) ? "primary-button" : "secondary-button"} onClick={() => setPreferencesOpen("new-machine")} disabled={info.demo}>
+                <Server size={17} />
+                {t('app.addSsh')}
+              </button>
+            </div>
+          )}
+        </div>
+    </ConversationTranscript>
+  );
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
@@ -1993,80 +2102,11 @@ function ChatPane({ view, resumes, setResume }: {
         <div className="conversation-stage">
         <LiveShells.Provider value={liveShells}>
         <TurnClockProvider zone={prefs.quotaTimeZone}>
-        <ConversationTranscript key={selectionGeneration} ref={transcript} dock={composerDock} dockQuiet={dockQuiet} workspace={workspace} sessionId={snapshot?.sessionId}
-          replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
-          tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
-          turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
-          onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
-          onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
-          overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
-            attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
-            machine={{ name: machineName(workspace, info.platform, prefs.connections), remote: workspace.kind === "ssh" }}
-            terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
-            onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
-            onOpenTask={openTask} /> : undefined}>
-            <div className="welcome">
-              <LecternMark className="welcome-symbol" />
-              <h1>{workspace ? t('app.startNewChat') : primary ? (workspaces.length ? t('workbench.noOpenChat') : t('app.addProjectFolder')) : t('app.chooseSplitChat')}</h1>
-              <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
-                : primary ? (workspaces.length ? t('workbench.noOpenChatHint') : sshOnly(info.platform) ? t('app.welcomeWindows')
-                  : t('app.welcomeIntro', words)) : t('app.splitHint')}</p>
-              {workspace ? (
-                <div className="welcome-workspace">
-                  <span>
-                    {workspace.kind === "ssh" ? (
-                      <Server size={16} />
-                    ) : (
-                      <Folder size={16} />
-                    )}
-                  </span>
-                  <div>
-                    <strong>{workspace.name}</strong>
-                    <code>{workspace.cwd}</code>
-                  </div>
-                  {sameMachineFolders.length > 1 && isDraft && !launch ? <select className="welcome-folder-switch" aria-label={t('app.draftFolder')}
-                    value={workspace.id} onChange={event => {
-                      const next = sameMachineFolders.find(item => item.id === event.target.value);
-                      if (!next) return;
-                      // The typed text and choices move with the new chat (not copied,
-                      // and not over text already waiting in that folder).
-                      const from = draftKey(workspace.id, ""), to = draftKey(next.id, "");
-                      if (draft) unsentDrafts.set(to, mergeDraft(unsentDrafts.get(to) ?? "", draft));
-                      unsentDrafts.delete(from);
-                      if (!launchChoicesByFolder.has(next.id)) keepLaunchChoices(next.id, draftChoices);
-                      launchChoicesByFolder.delete(workspace.id);
-                      // The new chat moves to the other folder in its tab.
-                      markNavigated();
-                      enterDraft(next);
-                    }}>
-                    {sameMachineFolders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select> : <Check size={15} />}
-                </div>
-              ) : !primary ? (
-                primaryWorkspace && <button className="secondary-button" onClick={() => openDraft(primaryWorkspace)}>
-                  <Plus size={16}/>{t('app.newChatIn', { name: primaryWorkspace.name })}
-                </button>
-              ) : workspaces.length ? null : (
-                <div className="welcome-connect-actions">
-                  {!sshOnly(info.platform) && <>
-                  <button className="primary-button" onClick={() => setHistoryImport({ initial: { target: { kind: "local" }, name: t('dialogs.thisComputer') } })} disabled={info.demo}
-                    title={t('app.scanTitle', words)}>
-                    <History size={17} />
-                    {t('app.scanLocal')}
-                  </button>
-                  <button className="secondary-button" onClick={addLocalFolder} disabled={info.demo}>
-                    <FolderPlus size={17} />
-                    {t('app.addLocalFolder')}
-                  </button>
-                  </>}
-                  <button className={sshOnly(info.platform) ? "primary-button" : "secondary-button"} onClick={() => setPreferencesOpen("new-machine")} disabled={info.demo}>
-                    <Server size={17} />
-                    {t('app.addSsh')}
-                  </button>
-                </div>
-              )}
-            </div>
-        </ConversationTranscript>
+        <TranscriptSlotsView slots={slots.current} keep={snapshotShown}
+          live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
+            element: keptTranscript ? cloneElement(keptTranscript, { resume: resumedSelection.current === selectionGeneration,
+              loadEarlier: loadEarlierMessages, loadThroughTurn }) : transcriptElement }}
+          kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
         </TurnClockProvider>
         </LiveShells.Provider>
 

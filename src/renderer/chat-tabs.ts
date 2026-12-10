@@ -1,6 +1,6 @@
 import type { ChatView, SessionInfo, Workspace } from "../shared/types";
 import { t } from "../shared/i18n";
-import type { ChatTarget, SplitEdge } from "./desktop-state";
+import type { AgentKind, ChatTarget, SplitEdge } from "./desktop-state";
 
 /**
  * Each pane keeps the conversations opened in it as tabs, in order; `panes[view]` is the
@@ -174,6 +174,19 @@ export function tabLabel(tab: ChatTarget, workspace: Workspace | undefined, sess
   if (tab.sessionId) return session?.title || tab.title || t('app.newChat');
   // A new chat names its folder: two folders' new chats are told apart.
   return tab.draft ? (workspace ? t('workbench.draftTabIn', { folder: workspace.name }) : t('app.newChat')) : workspace?.name || tab.title || t('app.chat');
+}
+
+/**
+ * Whether the window's tabs (both panes) hold conversations of both CLIs, Claude Code and Antigravity CLI: then
+ * each tab shows its CLI's mark. `agentOf` is a tab's CLI (its folder's), none for a folder this window does not list.
+ */
+export function mixedAgents(layout: Pick<PaneLayout, "split" | "tabs">, agentOf: (tab: ChatTarget) => AgentKind | undefined) {
+  const kinds = new Set<AgentKind>();
+  for (const view of views(layout)) for (const tab of layout.tabs[view]) {
+    const kind = agentOf(tab);
+    if (kind) kinds.add(kind);
+  }
+  return kinds.size > 1;
 }
 
 /** Ctrl+Tab / Ctrl+PageDown (⌘⇧] on macOS) shows the next tab, with Shift / PageUp (⌘⇧[) the previous one. */

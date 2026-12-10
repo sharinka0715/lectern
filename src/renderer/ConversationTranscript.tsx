@@ -13,12 +13,19 @@ import { ScrollHold } from './scroll-hold';
 import type { TaskPlacement } from './turn-tasks';
 import type { ReplyDetail } from "./desktop-state";
 import { DOCK_ITEMS, FADE_LEAVE_MS, FadeController, dockFades, prefersReducedMotion, transcriptFades, type PinnedBox } from "./content-fade";
+import { anchorIndex, keepReading, readingAnchor, takeReading, type ReadingPosition } from "./reading-position";
+import { reportDiagnostic } from "./diagnostics";
 import "./content-fade.css";
 import { t } from '../shared/i18n';
 
 interface Props {
   workspace?: Workspace;
   sessionId?: string;
+  /** The conversation the pane selected for this transcript: where the reader is when it goes is kept for its tab,
+   * and with `resume` (the pane came from another conversation, not a reload of this one) it shows there again
+   * once its messages are in (reading-position.ts). */
+  chat?: { workspaceId: string; sessionId: string };
+  resume?: boolean;
   replyDetail: ReplyDetail;
   showThinkingAsText: boolean;
   messages?: ChatMessage[];
@@ -64,6 +71,8 @@ interface ScrollAnchor {
   offset: number;
   /** With an Antigravity reply in view (`data-process-folds`): what is in view, top down (processAnchor). */
   shown?: ShownBlock[];
+  /** The same as a reading position, to find it again when an update drops its page (reading-position.ts). */
+  position?: ReadingPosition;
 }
 /** A message in view, or a block of an Antigravity reply in view (with the reply and where in it the block is), and its
  * offset from the view's top. */
@@ -75,6 +84,10 @@ interface BottomAnchor { element: Element; offset: number }
 function replyLayoutChanged(previous: Props, current: Props) {
   return previous.replyDetail !== current.replyDetail || previous.showThinkingAsText !== current.showThinkingAsText;
 }
+
+/** What bringing a reader's place back did (diagnostics: renderer.render "reading position: …", no content). */
+const readingStep = (step: string, data: Record<string, string | number | boolean | undefined>) =>
+  reportDiagnostic({ kind: "render", message: `reading position: ${step}`, data });
 
 /** No turns before the loaded ones (none read, or none to read). */
 const NO_SCAN: TurnScan = { entries: [] };
@@ -119,9 +132,20 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private noteFading = () => { this.fadingUntil = performance.now() + FADE_LEAVE_MS + 100; };
   /** Where the focus was before the search bar took it: it goes back there when the bar closes. */
   private searchReturn?: HTMLElement;
+  /** The first messages came in: the place the reader left this conversation was looked up (`resumeReading`). */
+  private resumeChecked = false;
+  /** That place, until it is in view: its page may have to be read again first (`restoreReading`). */
+  private restore?: ReadingPosition;
+  private restoreRead?: ReadingPosition;
+  private restoreRounds = 0;
+  /** The message at the top where the reader's own scrolling (or a restore) left it: what a tab keeps when it goes.
+   * Later resizes keep the line at the bottom edge instead (keepPosition), which moves the top: the place stays. */
+  private readPlace?: ScrollAnchor;
 
   componentDidMount() {
     this.mounted = true;
+    // The pane reloads this conversation (retry, a reconnected machine, a saved folder): from its latest message.
+    if (!this.props.resume && this.props.chat) takeReading(this.props.chat);
     this.scrollToLatest();
     this.props.onFollowLatest(true);
     const viewport = this.viewport.current;
@@ -143,10 +167,21 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     window.addEventListener("pointerup", this.releasePointer);
     window.addEventListener("pointercancel", this.releasePointer);
     this.readTurnIndex();
+    this.resumeReading();
   }
 
   componentWillUnmount() {
     this.mounted = false;
+    // The pane shows something else: where the reader is now (the messages are still laid out here) is kept for
+    // its tab, or the place still to be restored. Nothing shown yet: what was kept stays.
+    if (this.props.chat && this.resumeChecked) keepReading(this.props.chat, this.restore ?? this.readingPosition());
+    // A kept transcript (TranscriptSlots.tsx) mounts again when its tab shows: it looks the place up again then.
+    this.resumeChecked = false;
+    this.restore = this.restoreRead = undefined;
+    this.restoreRounds = 0;
+    this.readPlace = undefined;
+    // A turn of the rail still being read when the reader left is not brought into view later.
+    this.revealUuid = undefined;
     this.resize?.disconnect();
     this.fade?.dispose();
     this.endDockFade();
@@ -312,10 +347,19 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   }
 
   getSnapshotBeforeUpdate(previous: Props, previousState: State): ScrollAnchor | null {
+    // Kept out of sight (TranscriptSlots.tsx): nothing is laid out, and it mounts again before it shows.
+    if (!this.mounted) return null;
     this.measureDock();
-    const viewport = this.viewport.current;
-    if (!viewport || this.followLatest ||
+    if (this.followLatest ||
       (previous.messages === this.props.messages && !replyLayoutChanged(previous, this.props) && previousState.error === this.state.error)) return null;
+    const anchor = this.topAnchor(), id = anchor?.message.getAttribute("data-message-id");
+    return anchor && id ? { ...anchor, position: readingAnchor(previous.messages ?? [], id, anchor.offset) } : anchor;
+  }
+
+  /** The first message in view (or below the top edge) and how far its top is below that edge. */
+  private topAnchor(): ScrollAnchor | null {
+    const viewport = this.viewport.current;
+    if (!viewport) return null;
     const messages = viewport.getElementsByClassName("message");
     const top = viewport.getBoundingClientRect().top;
     let first = 0;
@@ -368,6 +412,81 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private held?: { element: Element; top: number; at: number };
   holdPlace = (element: Element) => { this.held = { element, top: element.getBoundingClientRect().top, at: performance.now() }; };
 
+  /** Where the reader is: none at the latest message. */
+  private readingPosition(): ReadingPosition | undefined {
+    const anchor = this.followLatest ? null : this.readPlace?.message.isConnected ? this.readPlace : this.topAnchor();
+    const id = anchor?.message.getAttribute("data-message-id");
+    return id ? readingAnchor(this.props.messages ?? [], id, anchor!.offset) : undefined;
+  }
+
+  /** The conversation's first messages are in: back where the reader left it, when it was not at the latest one. */
+  private resumeReading() {
+    const chat = this.props.chat;
+    if (this.resumeChecked || !chat || !this.props.messages?.length) return;
+    this.resumeChecked = true;
+    const position = this.props.resume ? takeReading(chat) : undefined;
+    if (!position) return;
+    readingStep("resume", { messages: this.props.messages.length, turn: !!position.turn, after: position.after });
+    this.restore = position;
+    this.restoreRounds = 0;
+    if (this.followLatest) this.props.onFollowLatest(false);
+    this.followLatest = false;
+    this.setState({ readingEarlier: true });
+    this.restoreReading();
+  }
+
+  /** The kept place in view once its message is in, reading older pages up to its turn when they were dropped
+   * meanwhile (a fresh read: the reader left the cache, the folder was saved). Gone (rewound): the latest message. */
+  private restoreReading() {
+    const position = this.restore, viewport = this.viewport.current, messages = this.props.messages;
+    if (!position || !viewport || !messages?.length) return;
+    const at = anchorIndex(messages, position);
+    const element = at >= 0 ? viewport.querySelector(`.message[data-message-id="${CSS.escape(messages[at].id)}"]`) : null;
+    if (element) {
+      readingStep("restored", { index: at, messages: messages.length });
+      this.restore = undefined;
+      this.readPlace = { message: element, offset: position.offset };
+      viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - position.offset;
+      this.lastScrollTop = viewport.scrollTop;
+      this.recordBottom();
+      return;
+    }
+    const page = this.props.historyPage, load = this.props.loadThroughTurn;
+    if (this.restoreRead === position) return;
+    // First its turn's pages at once (loadThroughTurn); when that brought nothing (the reader already holds the
+    // turn but does not show it yet), older pages one by one, while each brings some.
+    const read = this.restoreRounds === 0 && load ? () => load(position.turn!) : () => this.props.loadEarlier(page!.cursor);
+    if (at >= 0 || !position.turn || !page?.hasOlder || this.restoreRounds >= 16) {
+      readingStep("gave up", { index: at, turn: !!position.turn, older: !!page?.hasOlder, rounds: this.restoreRounds, messages: messages.length });
+      this.scrollToLatest();
+      return;
+    }
+    readingStep("reading older pages", { messages: messages.length, round: this.restoreRounds });
+    // Meanwhile the oldest loaded message, the nearest one, shows; the pages come in above it.
+    this.restoreRead = position;
+    this.restoreRounds++;
+    this.loading = true;
+    this.setState({ loading: true, error: undefined });
+    viewport.scrollTop = 0;
+    this.lastScrollTop = 0;
+    this.recordBottom();
+    const cursor = page.cursor;
+    Promise.resolve().then(read).catch(error => readingStep("read failed", { error: String(error).slice(0, 200) })).finally(() => {
+      this.loading = false;
+      // State always (a kept transcript out of sight shows it when it is back), the view only while it shows.
+      this.setState({ loading: false });
+      if (!this.mounted || this.restore !== position) return;
+      this.restoreRead = undefined;
+      // Nothing more came (or it failed), and not given up by the reader's own scrolling: the latest message.
+      if (this.props.historyPage?.cursor === cursor && this.restoreRounds > 1) {
+        readingStep("not found after reading", { messages: this.props.messages?.length ?? 0, older: !!this.props.historyPage?.hasOlder });
+        this.scrollToLatest();
+        return;
+      }
+      this.restoreReading();
+    });
+  }
+
   componentDidUpdate(previous: Props, previousState: State, anchor?: ScrollAnchor | null) {
     // Removed elements go back in place to fade out before positions are restored below. An older
     // page (or a fresh read: the page cursor changes, the first saved message too) and another reply
@@ -391,15 +510,28 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       const kept = this.processAnchor(anchor), element = kept?.element ?? anchor.message;
       const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
       viewport.scrollTop += offset - (kept?.offset ?? anchor.offset);
+    } else if (anchor?.position && !this.restore) {
+      // The pages it was in went (a fresh read: the reader was let go, its folder saved, the file replaced; not a rewind,
+      // which keeps the oldest turns): read back to it.
+      const oldest = previous.messages?.find(message => message.recordUuid)?.recordUuid;
+      if (oldest && !this.props.messages?.some(message => message.recordUuid === oldest)) {
+        readingStep("pages dropped", { before: previous.messages?.length ?? 0, after: this.props.messages?.length ?? 0 });
+        this.restore = anchor.position;
+        this.restoreRounds = 0;
+      }
     }
     this.lastScrollTop = viewport.scrollTop;
     this.recordBottom();
     if (this.revealUuid) this.revealLoaded();
+    if (!this.resumeChecked) this.resumeReading();
+    else if (this.restore) this.restoreReading();
   }
 
   scrollToLatest = () => {
     const viewport = this.viewport.current;
     this.held = undefined;
+    this.restore = undefined;
+    this.readPlace = undefined;
     if (!this.followLatest) this.props.onFollowLatest(true);
     this.followLatest = true;
     if (this.state.readingEarlier) this.setState({ readingEarlier: false });
@@ -421,10 +553,11 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       await this.props.loadEarlier(page.cursor);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (this.mounted) this.setState({ error: { cursor: page.cursor, message } });
+      this.setState({ error: { cursor: page.cursor, message } });
     } finally {
       this.loading = false;
-      if (this.mounted) this.setState({ loading: false });
+      // Also out of sight (a kept transcript, TranscriptSlots.tsx): it shows its state when it is back.
+      this.setState({ loading: false });
     }
   };
 
@@ -435,6 +568,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const upwards = top < this.lastScrollTop;
     this.lastScrollTop = top;
     const readingEarlier = viewport.scrollHeight - top - viewport.clientHeight > 2;
+    // The reader scrolls (a dot of the turn rail, a search match too) before the kept place is back: theirs wins.
+    if (this.restore && this.userScrolling) this.restore = undefined;
     // A scroll the reader did not make (zoom, a resized window or input box,
     // the browser restoring an offset) keeps the latest message in view.
     if (readingEarlier && this.followLatest && !this.userScrolling) {
@@ -449,6 +584,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // content before the ResizeObserver corrects the position: the scroll that correction caused
     // must not take the moved line as the new anchor (only the reader's own scrolling does).
     if (this.userScrolling || performance.now() >= this.fadingUntil) this.recordBottom();
+    if (this.userScrolling) this.readPlace = readingEarlier ? this.topAnchor() ?? undefined : undefined;
     if (upwards && top < 120) void this.loadEarlier();
   };
 
@@ -521,6 +657,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   /** A dot of the rail: its prompt to the top of the view, reading older pages up to it first when needed.
    * As the reader's own scrolling: the conversation stops following the latest message. */
   private jumpToTurn = (turn: RailTurn) => {
+    this.restore = undefined;
     if (turn.messageId) { this.revealUuid = undefined; this.revealMessage(turn.messageId); return; }
     const uuid = turn.uuid, load = this.props.loadThroughTurn;
     if (!uuid || !load || this.state.turnLoading) return;
@@ -529,12 +666,12 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.revealUuid = uuid;
     this.setState({ turnLoading: turn.key, turnFailed: undefined, readingEarlier: true });
     Promise.resolve().then(() => load(uuid)).then(() => {
-      if (!this.mounted) return;
       this.setState({ turnLoading: undefined });
+      if (!this.mounted) return;
       this.revealLoaded();
     }, error => {
       if (this.revealUuid === uuid) this.revealUuid = undefined;
-      if (this.mounted) this.setState({ turnLoading: undefined, turnFailed: { key: turn.key, message: error instanceof Error ? error.message : String(error) } });
+      this.setState({ turnLoading: undefined, turnFailed: { key: turn.key, message: error instanceof Error ? error.message : String(error) } });
     });
   };
   private revealLoaded() {

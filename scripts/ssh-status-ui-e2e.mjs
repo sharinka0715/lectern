@@ -56,6 +56,8 @@ try {
     replace('unwatchSession', async () => {});
     replace('resolveArtifactReferences', async () => []);
     replace('prefetchSession', async () => {});
+    // Open tabs keep readers in the main process: none against the synthetic machines.
+    replace('setOpenChats', async () => {});
     replace('prefetchFileIndex', async () => {});
     replace('gitChanges', async () => ({ kind: 'none' }));
     replace('modelCatalog', async () => ({ status: 'failed', error: 'synthetic: no model list' }));

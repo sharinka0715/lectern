@@ -128,6 +128,7 @@ const api: DesktopAPI = {
   bindSession: (id, session, pane) => ipcRenderer.invoke('lectern:bindSession', id, session, pane),
   watchSession: (id, session, view) => ipcRenderer.invoke('lectern:watchSession', id, session, view),
   prefetchSession: (id, session) => ipcRenderer.invoke('lectern:prefetchSession', id, session),
+  setOpenChats: chats => ipcRenderer.invoke('lectern:setOpenChats', chats),
   loadEarlierMessages: (id, session, cursor, sizeMiB) => ipcRenderer.invoke('lectern:loadEarlierMessages', id, session, cursor, sizeMiB),
   turnIndex: (id, session) => ipcRenderer.invoke('lectern:turnIndex', id, session),
   loadThroughTurn: (id, session, uuid, sizeMiB) => ipcRenderer.invoke('lectern:loadThroughTurn', id, session, uuid, sizeMiB),

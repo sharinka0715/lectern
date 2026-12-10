@@ -96,6 +96,8 @@ try {
     // Hovering a sidebar session starts its own reader in the main process.
     fixture.sessionPrefetches = [];
     replace('prefetchSession', async (_event, workspaceId, sessionId) => { fixture.sessionPrefetches.push({ workspaceId, sessionId }); });
+    // Open tabs keep readers in the main process: none against the synthetic machines.
+    replace('setOpenChats', async () => {});
     replace('discoverHistoryProjects', async (_event, target) => {
       fixture.scans.push(target);
       if (fixture.scanFail) throw new Error('Synthetic SSH: Permission denied (publickey).');
