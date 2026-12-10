@@ -44,8 +44,9 @@ export const SETTLE_MS = 5_000;
 
 /** What one read of a process's figures established, kept for its next read. */
 export interface QuotaSighting {
-  /** Each window's figures as read, for comparison; absent when not reported. */
-  figures: { fiveHour?: string; sevenDay?: string };
+  /** Each window's figures as read, for comparison; absent when not reported. Antigravity CLI: every group's
+   * windows ("gemini.fiveHour", …), which it reports at once whatever the model. */
+  figures: Record<string, string | undefined>;
   /** When this read began (this computer's clock, ms). */
   readAt: number;
   /** The main conversation's newest reply at this read (its timestamp, ms). */
@@ -66,10 +67,14 @@ export interface QuotaEvidence {
 const figure = (window?: SubscriptionWindow) => window && `${window.usedPercentage}@${window.resetsAt ?? ''}`;
 
 /** The next sighting of a process's figures (`now`: when this read began). */
-export function sightQuota(previous: QuotaSighting | undefined, line: Pick<NativeStatusLineObservation, 'fiveHour' | 'sevenDay'>,
+export function sightQuota(previous: QuotaSighting | undefined, line: Pick<NativeStatusLineObservation, 'fiveHour' | 'sevenDay' | 'agyQuota'>,
   evidence: QuotaEvidence, now: number): QuotaSighting {
-  const figures = { fiveHour: figure(line.fiveHour), sevenDay: figure(line.sevenDay) };
-  const reported = figures.fiveHour !== undefined || figures.sevenDay !== undefined;
+  // A switch to a model of another Antigravity CLI group shows that group's figures: no new reading.
+  const figures: QuotaSighting['figures'] = line.agyQuota
+    ? Object.fromEntries(Object.entries(line.agyQuota.groups).flatMap(([group, windows]) =>
+      (['fiveHour', 'sevenDay'] as const).map(name => [`${group}.${name}`, figure(windows?.[name])])))
+    : { fiveHour: figure(line.fiveHour), sevenDay: figure(line.sevenDay) };
+  const reported = Object.values(figures).some(value => value !== undefined);
   const reply = evidence.lastReply;
   const replySeenAt = reply === undefined || !previous ? undefined : previous.reply === reply ? previous.replySeenAt : now;
   const bounds: number[] = [];
@@ -77,7 +82,7 @@ export function sightQuota(previous: QuotaSighting | undefined, line: Pick<Nativ
   if (reported && evidence.processStart !== undefined) bounds.push(evidence.processStart);
   if (reply !== undefined && reply <= now - SETTLE_MS) bounds.push(reply);
   // A window that is gone (its reset passed) is no new reading; one that appears or differs is.
-  const changed = !!previous && (['fiveHour', 'sevenDay'] as const).some(name => figures[name] !== undefined && figures[name] !== previous.figures[name]);
+  const changed = !!previous && Object.entries(figures).some(([name, value]) => value !== undefined && value !== previous.figures[name]);
   if (changed && now - previous!.readAt <= LIVE_GAP_MS && replySeenAt !== undefined && now - replySeenAt <= LIVE_GAP_MS) bounds.push(now);
   const asOf = bounds.length ? Math.min(now, Math.max(...bounds)) : undefined;
   return { figures, readAt: now, ...(reply !== undefined && { reply }), ...(replySeenAt !== undefined && { replySeenAt }), ...(asOf !== undefined && { asOf }) };

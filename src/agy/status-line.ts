@@ -1,5 +1,7 @@
-import type { ExecutionModeObservation } from '../core/session-telemetry';
-import type { NativeStatusLineObservation } from '../shared/types';
+import type { ExecutionMode, ExecutionModeObservation } from '../core/session-telemetry';
+import { executionModeLabels } from '../shared/execution-mode';
+import { t } from '../shared/i18n';
+import type { AgyQuotaGroup, NativeStatusLineObservation, SubscriptionWindow } from '../shared/types';
 import type { EffortLevel } from '../shared/model-catalog';
 import { agyModelName } from './models';
 import { quoteShell as q } from '../backend/transport';
@@ -132,13 +134,25 @@ export function agyNativeActivity(status: AgyStatus | undefined): { status?: 'id
   return { status: 'busy' };
 }
 
-/** The quota group of a model: agy's buckets are "gemini-5h", "gemini-weekly" and "3p-…" (Claude and GPT models). */
-function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiveHour' | 'sevenDay'> {
+/** The quota group of a model, as `agy usage` lists them: "Claude and GPT models" ("3p"), else "Gemini Models", which
+ * has the Orchestrator models too ("Orchestrator (Neon)"). */
+export function agyQuotaGroup(model: string): AgyQuotaGroup {
+  return /^(?:Claude|GPT)\b/u.test(model) ? '3p' : 'gemini';
+}
+/** agy's buckets are "<group>-5h" and "<group>-weekly", each group counted on its own: the current model's group's
+ * windows, and every group's for the hover card. Shares keep their precision (the status bar rounds them). */
+function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiveHour' | 'sevenDay' | 'agyQuota'> {
   if (!status.quota) return {};
-  const group = /^(?:Claude|GPT)\b/u.test(status.modelName ?? status.modelId ?? '') ? '3p' : 'gemini';
-  const window = (bucket?: { remaining: number; resetsAt?: number }) => bucket && { usedPercentage: Math.round((1 - bucket.remaining) * 1000) / 10, ...(bucket.resetsAt && { resetsAt: bucket.resetsAt }) };
-  const fiveHour = window(status.quota[`${group}-5h`]), sevenDay = window(status.quota[`${group}-weekly`]);
-  return { ...(fiveHour && { fiveHour }), ...(sevenDay && { sevenDay }) };
+  const window = (bucket?: { remaining: number; resetsAt?: number }): SubscriptionWindow | undefined =>
+    bucket && { usedPercentage: (1 - bucket.remaining) * 100, ...(bucket.resetsAt && { resetsAt: bucket.resetsAt }) };
+  const groups: NonNullable<NativeStatusLineObservation['agyQuota']>['groups'] = {};
+  for (const group of ['gemini', '3p'] as const) {
+    const fiveHour = window(status.quota[`${group}-5h`]), sevenDay = window(status.quota[`${group}-weekly`]);
+    if (fiveHour || sevenDay) groups[group] = { ...(fiveHour && { fiveHour }), ...(sevenDay && { sevenDay }) };
+  }
+  const current = agyQuotaGroup(status.modelName ?? status.modelId ?? '');
+  if (!Object.keys(groups).length) return {};
+  return { ...groups[current], agyQuota: { current, groups } };
 }
 /** The status line observation Lectern shows for Claude Code (model, effort, context window, quota). */
 export function agyStatusObservation(status: AgyStatus): NativeStatusLineObservation | undefined {
@@ -160,10 +174,19 @@ export function agyGatewayObservation(line: NativeStatusLineObservation, launch:
     agyGateway: { ...(launch.model && { model: launch.model }), ...(launch.effort && { effort: launch.effort }) } };
 }
 
-/** agy's permission mode (cycle_mode, shift+tab) as Lectern's mode badge shows Claude Code's. */
-export function agyExecutionMode(status: AgyStatus | undefined): ExecutionModeObservation | undefined {
-  const mode = status?.mode?.toLowerCase().replace(/[^a-z]/g, '');
-  const known: Record<string, ExecutionModeObservation['mode']> = { auto: 'auto', plan: 'plan', acceptedits: 'acceptEdits', default: 'default', bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions' };
-  const value = mode ? known[mode] : undefined;
-  return value && { mode: value, label: status!.mode!, source: 'native-footer', evidence: `cycle_mode=${status!.mode}` };
+const agyModes: Record<string, Exclude<ExecutionMode, 'other'>> = { auto: 'auto', plan: 'plan', acceptedits: 'acceptEdits', default: 'default',
+  bypass: 'bypassPermissions', bypasspermissions: 'bypassPermissions' };
+/** agy's permission mode (cycle_mode; shift+tab goes auto → plan → default → accept-edits) under Claude Code's names, as
+ * Lectern's mode badge shows Claude Code's. agy 1.5.27 leaves cycle_mode out in its default mode (it asks before tools),
+ * and while it signs in in any mode: absent once it has, the default. --dangerously-skip-permissions is no mode of agy's
+ * (cycle_mode goes on as before): when Lectern started it so (`bypass`) tools run without asking, and only plan mode
+ * still holds back. A mode Lectern doesn't know keeps agy's word. */
+export function agyExecutionMode(status: AgyStatus | undefined, bypass = false): ExecutionModeObservation | undefined {
+  if (!status?.state || !status.mode && /^(?:initializing|authenticating)$/.test(status.state)) return;
+  const key = status.mode?.toLowerCase().replace(/[^a-z]/g, '') ?? 'default';
+  const known = Object.hasOwn(agyModes, key) ? agyModes[key] : undefined;
+  const mode = bypass && known !== 'plan' ? 'bypassPermissions' : known;
+  const evidence = `${status.mode === undefined ? 'no cycle_mode' : `cycle_mode=${status.mode}`}${bypass ? ', --dangerously-skip-permissions' : ''}`;
+  return mode ? { mode, label: t(executionModeLabels[mode]), source: 'native-footer', evidence }
+    : { mode: 'other', label: status.mode!, source: 'native-footer', evidence };
 }

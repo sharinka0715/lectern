@@ -73,6 +73,12 @@ try {
     await shows('model', 'Gemini 4 Neon');
     await shows('effort', 'high');
 
+    step('the status bar names agy\'s permission mode as Claude Code\'s and has no prompt cache item');
+    // A signed-in agy starts in its auto mode (cycle_mode "auto"); it reports no prompt cache.
+    await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'auto', null, { timeout: 30000 });
+    assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), '自动');
+    assert.equal(await page.locator('.telemetry-cache').count(), 0);
+
     step('switch the effort, then the model, while it runs');
     await ready();
     await pickExact('effort', 'low');
@@ -90,7 +96,7 @@ try {
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;
   }
-  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'switch', 'new defaults'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'mode and no cache', 'switch', 'new defaults'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

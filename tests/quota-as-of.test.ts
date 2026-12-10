@@ -99,3 +99,14 @@ test('the time never passes the read, whatever the target clock says', () => {
   const [, live] = reads([[five(30), {}, t0], [five(31), { lastReply: t0 + 3 * min }, t0 + 1000]]);
   assert.equal(live.asOf, t0 + 1000);
 });
+
+test('Antigravity CLI: a switch to a model of the other quota group shows its figures, no newer reading', () => {
+  const groups = (gemini: number, other: number) => ({ gemini: five(gemini), '3p': five(other) });
+  const on = (current: 'gemini' | '3p', gemini = 30, other = 10) => ({ ...groups(gemini, other)[current], agyQuota: { current, groups: groups(gemini, other) } });
+  // Read every second just after a reply: the figures on the bar change with the model, every group's stay the same.
+  const [, switched] = reads([[on('gemini'), { lastReply: t0 - 30 * min }, t0], [on('3p'), { lastReply: t0 + 500 }, t0 + 1000]]);
+  assert.equal(switched.asOf, t0 - 30 * min);
+  // Either group's figures changing is a new reading.
+  const [, changed] = reads([[on('gemini'), { lastReply: t0 - 30 * min }, t0], [on('gemini', 30, 12), { lastReply: t0 + 500 }, t0 + 1000]]);
+  assert.equal(changed.asOf, t0 + 1000);
+});

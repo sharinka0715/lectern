@@ -6,7 +6,8 @@ import type { ContextUsageObservation } from './request-usage';
 export type { ContextUsageObservation } from './request-usage';
 import { isEditorRule, stripTerminalEscapes, withoutRightNotice, withoutTaskRows } from './screen';
 
-export type ExecutionMode = 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions' | 'default' | 'dontAsk';
+/** `other`: Antigravity CLI reported a mode Lectern doesn't know (its label is that word). */
+export type ExecutionMode = 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions' | 'default' | 'dontAsk' | 'other';
 
 export interface ExecutionModeObservation {
   mode: ExecutionMode;

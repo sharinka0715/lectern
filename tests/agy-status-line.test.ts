@@ -64,12 +64,74 @@ test('agy status line: a signed-in account adds effort, its permission mode and 
   assert.equal(agyExecutionMode(status)?.mode, 'auto');
   const gemini = agyStatusObservation(status)!;
   assert.equal(gemini.effort, 'high');
-  assert.ok(gemini.fiveHour!.usedPercentage >= 0 && gemini.fiveHour!.usedPercentage < 1);
-  assert.equal(gemini.sevenDay?.usedPercentage, 9.6);
+  // The shares keep their precision: the status bar rounds them, the hover card shows them (session-telemetry-display).
+  const near = (actual: number | undefined, expected: number) => assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`);
+  near(gemini.fiveHour?.usedPercentage, 0.10105);
+  near(gemini.sevenDay?.usedPercentage, 9.5915);
   assert.equal(gemini.sevenDay?.resetsAt, Date.parse('2026-12-14T01:12:15Z') / 1000);
   // Claude and GPT models count against the other group; an unused 5h window has no reset time.
   const claude = agyStatusObservation({ ...status, modelName: 'Claude Opus 5.5 (High)' })!;
-  assert.equal(claude.sevenDay?.usedPercentage, 1.4);
+  near(claude.sevenDay?.usedPercentage, 1.3986);
   assert.equal(claude.fiveHour?.resetsAt, undefined);
   assert.equal(agyStatusObservation(decodeAgyStatus(frame(payload))!)?.fiveHour, undefined);
+  assert.equal(agyStatusObservation(decodeAgyStatus(frame(payload))!)?.agyQuota, undefined);
+});
+
+test('agy status line: each quota group counts on its own; the model picks the shown one and both go to the hover card', async () => {
+  const { readFileSync } = await import('node:fs');
+  const sample = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/agy/${name}`, import.meta.url), 'utf8'));
+  const status = decodeAgyStatus(frame({ ...sample('subscription-status.json'), conversation_id: payload.conversation_id }))!;
+  const observe = (modelName: string) => agyStatusObservation({ ...status, modelName, modelId: modelName })!;
+  // The names agy reports; Orchestrator is in the Gemini group, as `agy usage` lists it.
+  for (const [model, group] of [['Claude Opus 5.5 (High)', '3p'], ['Claude Sonnet 5.5 (Low)', '3p'], ['GPT-OSS 120B (Medium)', '3p'],
+    ['Gemini 4 Neon (XHigh)', 'gemini'], ['Gemini 4 Neon (High)', 'gemini'], ['Orchestrator', 'gemini'], ['Orchestrator (Neon)', 'gemini']] as const) {
+    const line = observe(model);
+    assert.equal(line.agyQuota?.current, group, model);
+    // The shown windows are the group's, and switching the model switches them.
+    assert.deepEqual([line.fiveHour, line.sevenDay], [line.agyQuota!.groups[group]!.fiveHour, line.agyQuota!.groups[group]!.sevenDay], model);
+  }
+  const { groups } = observe('Gemini 4 Neon (High)').agyQuota!;
+  assert.deepEqual(Object.keys(groups).sort(), ['3p', 'gemini']);
+  assert.equal(groups['3p']!.fiveHour!.usedPercentage, 0);
+  assert.equal(groups['3p']!.fiveHour!.resetsAt, undefined, 'reset_time 1970-01-01: none');
+  assert.equal(groups.gemini!.fiveHour!.resetsAt, Date.parse('2026-12-08T21:09:35Z') / 1000);
+  assert.notDeepEqual(observe('Claude Opus 5.5 (High)').sevenDay, observe('Gemini 4 Neon (High)').sevenDay);
+  // A real Orchestrator sample (its 3p 5h bucket has no reset time at all).
+  const orchestrator = agyStatusObservation(decodeAgyStatus(frame(sample('subscription-status-orchestrator.json')))!)!;
+  assert.equal(orchestrator.modelName, 'Orchestrator (Neon)');
+  assert.equal(orchestrator.agyQuota?.current, 'gemini');
+  assert.ok(Math.abs(orchestrator.fiveHour!.usedPercentage - 20.879805) < 1e-9);
+  assert.deepEqual(orchestrator.agyQuota?.groups['3p']?.fiveHour, { usedPercentage: 0 });
+});
+
+test('agy status line: the permission mode reads as Claude Code\'s, in the user\'s language', async () => {
+  const { agyExecutionMode } = await import('../src/agy/status-line');
+  const { setLocale } = await import('../src/shared/i18n');
+  const idle = { ...decodeAgyStatus(frame({ ...payload, agent_state: 'idle' }))!, mode: undefined };
+  const shown = (mode: string | undefined, bypass?: boolean, state = 'idle') => {
+    const observed = agyExecutionMode({ ...idle, mode, state }, bypass);
+    return observed && [observed.mode, observed.label];
+  };
+  // agy 1.5.27, signed in (shift+tab: auto → plan → default → accept-edits) or through a gateway (no auto).
+  assert.deepEqual(shown('auto'), ['auto', '自动']);
+  assert.deepEqual(shown('accept-edits'), ['acceptEdits', '自动接受编辑']);
+  assert.deepEqual(shown('plan'), ['plan', '计划']);
+  // The default mode has no cycle_mode ("agentMode": "" in its settings) …
+  assert.deepEqual(shown(undefined), ['default', '手动']);
+  // … nor has any mode while agy signs in; a mode it does report then counts.
+  assert.equal(shown(undefined, false, 'authenticating'), undefined);
+  assert.equal(shown(undefined, false, 'initializing'), undefined);
+  assert.deepEqual(shown('accept-edits', false, 'authenticating'), ['acceptEdits', '自动接受编辑']);
+  assert.equal(agyExecutionMode(undefined), undefined);
+  // --dangerously-skip-permissions leaves cycle_mode as it was ("auto" at start): tools no longer ask, except in plan mode.
+  assert.deepEqual(shown('auto', true), ['bypassPermissions', '完全放行']);
+  assert.deepEqual(shown(undefined, true), ['bypassPermissions', '完全放行']);
+  assert.deepEqual(shown('plan', true), ['plan', '计划']);
+  // A mode Lectern doesn't know: agy's word, as is.
+  assert.deepEqual(shown('turbo-mode'), ['other', 'turbo-mode']);
+  setLocale('en');
+  try {
+    assert.deepEqual(shown('accept-edits'), ['acceptEdits', 'Accept edits']);
+    assert.deepEqual(shown(undefined), ['default', 'Manual']);
+  } finally { setLocale('zh-CN'); }
 });

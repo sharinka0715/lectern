@@ -40,8 +40,10 @@ test('a Claude Code conversation reads them as before: Claude Code and Claude by
 });
 
 test('Antigravity CLI\'s own messages never name Claude', () => {
+  // Only as models: agy's quota group of Claude and GPT models, named as `agy usage` names it.
+  const models = /Claude (?:和|and) GPT (?:模型|models)/g;
   for (const { key, zh, en } of entries.filter(entry => entry.key.startsWith('agy.'))) for (const locale of locales)
-    assert.doesNotMatch(translate(locale, key, sample(zh, en)), /Claude/, key);
+    assert.doesNotMatch(translate(locale, key, sample(zh, en)).replace(models, ''), /Claude/, key);
 });
 
 test('the helpers that word an Antigravity conversation\'s texts take its CLI; a Claude Code one reads as before', () => {

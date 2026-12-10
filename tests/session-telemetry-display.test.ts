@@ -5,6 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { autoCompactWindowEstimate, SessionTelemetryDisplay, usageLevel } from '../src/renderer/SessionTelemetryDisplay';
 import type { SessionSnapshot } from '../src/shared/types';
 import { setLocale } from '../src/shared/i18n';
+import { readFileSync } from 'node:fs';
+import { AgentContext } from '../src/renderer/agents';
+import { agyExecutionMode, agyStatusObservation, decodeAgyStatus } from '../src/agy/status-line';
 
 const statusLine = { sessionId: 'sample', modelId: 'test-model', contextWindowSize: 1000000 };
 const contextUsage: NonNullable<SessionSnapshot['contextUsage']> = {
@@ -200,4 +203,96 @@ test('the auto-compact window is the roundest size that rounds to the reported s
   // Never the model window itself or more, even when the share would round there.
   assert.ok(autoCompactWindowEstimate(750000, 75, 1e6)! < 1e6);
   assert.equal(autoCompactWindowEstimate(750000, 75, 990000), undefined);
+});
+
+/** An Antigravity CLI conversation's status bar. */
+function renderAgy(fields: Partial<SessionSnapshot> & { showCacheTtl?: boolean }) {
+  return renderToStaticMarkup(createElement(AgentContext.Provider, { value: 'agy' }, createElement(SessionTelemetryDisplay, fields)));
+}
+/** A real signed-in Antigravity CLI sample (tests/fixtures/agy), its reset times moved to after now, on `modelName`. */
+function agySample(name: string, modelName?: string) {
+  const data = JSON.parse(readFileSync(new URL(`./fixtures/agy/${name}`, import.meta.url), 'utf8'));
+  for (const bucket of Object.values(data.quota) as { reset_in_seconds?: number; reset_time?: string }[]) {
+    if (bucket.reset_in_seconds! > 0) bucket.reset_time = new Date(Date.now() + bucket.reset_in_seconds! * 1000).toISOString();
+  }
+  const sample = Buffer.from(JSON.stringify({ ...data, conversation_id: '79b8729e-f219-4232-a8e5-a19147b248c5' })).toString('base64');
+  const status = decodeAgyStatus(`${'0'.repeat(32)},4242,${sample}`)!;
+  return agyStatusObservation({ ...status, ...(modelName && { modelName, modelId: modelName }) })!;
+}
+const attribute = (html: string, selector: RegExp, name: string) => new RegExp(`${name}="([^"]*)"`).exec(selector.exec(html)![0])![1];
+
+test('Antigravity CLI shares show whole on the status bar and exact on hover; Claude Code keeps its figures', () => {
+  // 14,295 of 1,048,576 tokens: agy says 1.3632774353027344%.
+  const line = agySample('subscription-status.json');
+  const html = renderAgy({ statusLineManaged: true, statusLine: line });
+  const context = /<span[^>]*session-context-usage[^>]*>/;
+  assert.match(html, /session-context-usage.*?class="context-number">1%</s);
+  assert.equal(attribute(html, context, 'data-tip'), '上下文：1.36%');
+  assert.match(attribute(html, context, 'data-tip-detail'), /\n窗口已用 1.36%\n/);
+  // The 5h and 7d windows: 0.10105% and 9.5915% used.
+  const five = /<span[^>]*data-quota-window="5h"[^>]*>/, seven = /<span[^>]*data-quota-window="7d"[^>]*>/;
+  assert.match(html, /data-quota-window="5h".*?class="context-number">0%</s);
+  assert.match(html, /data-quota-window="7d".*?class="context-number">10%</s);
+  assert.match(attribute(html, five, 'data-tip-detail'), /订阅 5h 窗口已用 0.1%，剩余 99.9%。/);
+  assert.match(attribute(html, seven, 'data-tip-detail'), /订阅 7d 窗口已用 9.59%，剩余 90.41%。/);
+  // The ring keeps the exact share; its colour follows the number shown (69.6% shows 70%: orange).
+  assert.match(html, /data-quota-window="7d".*?stroke-dasharray="9.59/s);
+  const level = renderAgy({ statusLineManaged: true, statusLine: { ...line, sevenDay: { usedPercentage: 69.6 }, usedPercentage: 39.6 } });
+  assert.match(level, /data-quota-window="7d".*?data-level="warn".*?>70%</s);
+  assert.match(level, /session-context-usage.*?data-level="mid".*?>40%</s);
+  // agy's share is of its whole window, never Claude Code's auto-compact window.
+  const apart = renderAgy({ statusLineManaged: true, statusLine: { ...statusLine, usedPercentage: 30.4, inputTokens: 200000 } });
+  assert.match(attribute(apart, context, 'data-tip-detail'), /窗口容量 1,000,000 tokens\n窗口已用 30.4%/);
+  assert.doesNotMatch(apart, /自动压缩/);
+  // Claude Code: as before.
+  const claude = native({ usedPercentage: 30.4, inputTokens: 304000, fiveHour: { usedPercentage: 71.3 } });
+  assert.match(claude, /session-context-usage.*?>30.4%</s);
+  assert.match(claude, /data-quota-window="5h".*?>71.3%</s);
+});
+
+test('an Antigravity subscription shows the current model\'s quota group, and both groups on hover', () => {
+  const detail = (html: string, label: string) => attribute(html, new RegExp(`<span[^>]*data-quota-window="${label}"[^>]*>`), 'data-tip-detail');
+  const gemini = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Gemini 4 Neon (XHigh)') });
+  assert.match(gemini, /data-quota-window="7d"[^>]*data-quota-group="gemini".*?>10%</s);
+  // Both groups, named, each with its share and reset; an unused 5h window of the other group has no reset time.
+  assert.match(detail(gemini, '5h'), /^Gemini 模型（当前模型）：\n订阅 5h 窗口已用 0.1%，剩余 99.9%。\n.*刷新（还有 4时5\d分）。\nClaude 和 GPT 模型：\n订阅 5h 窗口已用 0%，剩余 100%。\n重置时间未上报。\n截至/s);
+  assert.match(detail(gemini, '7d'), /^Gemini 模型（当前模型）：\n订阅 7d 窗口已用 9.59%，剩余 90.41%。\n.*刷新.*\nClaude 和 GPT 模型：\n订阅 7d 窗口已用 1.4%，剩余 98.6%。\n.*刷新/s);
+  assert.match(detail(gemini, '7d'), /Antigravity 订阅的额度分两组各自计算：Gemini 模型（含 Orchestrator）一组，Claude 和 GPT 模型一组。/);
+  assert.doesNotMatch(gemini, /Claude Code|Claude 订阅/);
+  // A Claude model: the other group on the bar (and the 5h window there has no reset), the marker moves.
+  const claude = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Sonnet 5.5 (Low)') });
+  assert.match(claude, /data-quota-window="5h"[^>]*data-quota-group="3p".*?>0%<\/span><\/span>/s);
+  assert.match(claude, /data-quota-window="7d"[^>]*data-quota-group="3p".*?>1%</s);
+  assert.match(detail(claude, '7d'), /^Gemini 模型：\n.*\nClaude 和 GPT 模型（当前模型）：\n订阅 7d 窗口已用 1.4%/s);
+  // Orchestrator counts in the Gemini group.
+  const orchestrator = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status-orchestrator.json') });
+  assert.match(orchestrator, /data-quota-window="5h"[^>]*data-quota-group="gemini".*?>21%</s);
+  assert.match(detail(orchestrator, '5h'), /^Gemini 模型（当前模型）：\n订阅 5h 窗口已用 20.88%/);
+  // A reset that passed in one group: said so there.
+  const line = agySample('subscription-status.json');
+  const passed = { ...line, agyQuota: { ...line.agyQuota!, groups: { ...line.agyQuota!.groups, '3p': { ...line.agyQuota!.groups['3p'], sevenDay: { usedPercentage: 50, resetsAt: 1 } } } } };
+  assert.match(detail(renderAgy({ statusLineManaged: true, statusLine: passed }), '7d'), /Claude 和 GPT 模型：\n上报的重置时间已过/);
+  setLocale('en');
+  try {
+    const english = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Opus 5.5 (High)') });
+    assert.match(detail(english, '7d'), /^Gemini models:\n.*\nClaude and GPT models \(current model\):\nSubscription 7d window: 1.4% used, 98.6% left\./s);
+    assert.match(detail(english, '7d'), /Antigravity subscription usage counts in two groups of its own: Gemini models \(Orchestrator included\)/);
+  } finally { setLocale('zh-CN'); }
+});
+
+test('an Antigravity conversation has no prompt cache item, and its permission modes read as Claude Code\'s', () => {
+  const line = agySample('subscription-status.json');
+  assert.doesNotMatch(renderAgy({ statusLineManaged: true, statusLine: line, showCacheTtl: true }), /telemetry-cache|data-cache-ttl/);
+  assert.match(render({ statusLineManaged: true, statusLine: line, showCacheTtl: true }), /data-cache-ttl/);
+  const status = decodeAgyStatus(`${'0'.repeat(32)},4242,${Buffer.from(JSON.stringify({ agent_state: 'idle', cycle_mode: 'auto' })).toString('base64')}`);
+  const mode = (cycle: string | undefined, bypass?: boolean) => renderAgy({ executionMode: agyExecutionMode({ ...status!, mode: cycle }, bypass) });
+  assert.match(mode('auto'), /data-execution-mode="auto"[^>]*data-tip="权限模式：自动"[^>]*><svg[^>]*lucide-zap[^>]*>.*?<\/svg>自动</s);
+  assert.match(mode('accept-edits'), /data-execution-mode="acceptEdits".*?>自动接受编辑</s);
+  assert.match(mode('plan'), /data-execution-mode="plan".*?>计划</s);
+  assert.match(mode(undefined), /data-execution-mode="default".*?>手动</s);
+  const bypass = mode('auto', true);
+  assert.match(bypass, /data-execution-mode="bypassPermissions".*?>完全放行</s);
+  assert.match(bypass, /系统禁止清单上的命令仍会被拦下/);
+  assert.doesNotMatch(bypass, /2 分钟/);
+  assert.match(mode('turbo'), /data-execution-mode="other"[^>]*data-tip-detail="Lectern 不认识 Antigravity CLI 报告的这个模式[^>]*><svg[^>]*lucide-circle-help[^>]*>.*?<\/svg>turbo</s);
 });

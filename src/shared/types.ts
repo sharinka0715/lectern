@@ -314,10 +314,16 @@ export interface SubscriptionWindow {
   /** Unix epoch seconds, never a relative duration. */
   resetsAt?: number;
 }
+/** Antigravity CLI's quota groups: Google's models ("gemini", Orchestrator included) and the others ("3p": Claude, GPT). */
+export type AgyQuotaGroup = 'gemini' | '3p';
 export interface NativeStatusLineObservation {
   promptCache?: { ttl?: '5m' | '1h'; expiresAt?: number; warm?: boolean; cachingObserved?: boolean };
+  /** The current model's windows (Antigravity CLI: its group's). */
   fiveHour?: SubscriptionWindow;
   sevenDay?: SubscriptionWindow;
+  /** Antigravity CLI signed in with a Google account: every group's windows, each group counted on its own, and the
+   * current model's group (the one `fiveHour` and `sevenDay` are of). */
+  agyQuota?: { current: AgyQuotaGroup; groups: Partial<Record<AgyQuotaGroup, { fiveHour?: SubscriptionWindow; sevenDay?: SubscriptionWindow }>> };
   /** Unix epoch seconds: the 5h and 7d figures are at least this recent (main/quota-as-of.ts). Absent: not known. */
   quotaAsOf?: number;
   /** Native gateway spend_limit or custom route observed in the live callback environment. */
