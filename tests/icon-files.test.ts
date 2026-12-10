@@ -74,5 +74,7 @@ test('the committed app icons match the package configuration (rerun scripts/ren
     assert.equal(readFileSync(file).readUInt32BE(16), size, file.pathname);
   }
   for (const resource of config.extraResources) assert.ok(existsSync(new URL(resource.from, root)), resource.from);
-  assert.equal(readFileSync(new URL('build/lectern-mark-small.png', root)).readUInt32BE(16), 64, 'sidebar mark, simplified artwork at 2x');
+  // Every size is the detailed artwork (2026-12-10); the simplified small variant is gone.
+  assert.ok(!existsSync(new URL('build/lectern-mark-small.png', root)), 'no simplified sidebar mark');
+  assert.ok(!existsSync(new URL('build/icon-source/lectern-small.svg', root)), 'no simplified source');
 });

@@ -1,15 +1,13 @@
 // Regenerates every icon file from the artwork in build/icon-source/, using Electron's
 // own Chromium (no ImageMagick, rsvg or extra packages):
-//   lectern-light.png  the full artwork, for every size above 32 px
-//   lectern-small.svg  the same book simplified for 32 px and below (no bow, frame lines or
-//                      page texture, a larger star), so it still reads in menus, lists and the
-//                      sidebar
-//   tray-template.svg the black book silhouette for the macOS menu bar
+//   lectern-light.png  the artwork, for every size (the user chose the detailed book at every
+//                      size, 2026-12-10; there is no simplified small variant any more)
+//   tray-template.svg the black book silhouette for the macOS menu bar (a template image
+//                      must be monochrome)
 // into
 //   build/icons/<n>x<n>.png       Linux icon set, in-app welcome mark, dev window icon
 //   build/lectern.icns            macOS (PNG entries, ARGB 16/32 px like iconutil)
 //   build/lectern.ico             Windows (PNG entries)
-//   build/lectern-mark-small.png  the small artwork at 64 px, for the 32 px sidebar mark on 2x screens
 //   build/tray/trayTemplate{,@2x}.png  the 16 and 32 px macOS template images
 // The app icon sources are square tiles with black outside corners. The tile is hand-drawn, not an
 // exact superellipse, so its edge is traced ray by ray from the centre (every 0.1°,
@@ -30,13 +28,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const build = path.join(root, 'build');
 const pngSizes = [16, 24, 32, 48, 64, 96, 128, 256, 512];
 const icoSizes = [16, 24, 32, 48, 64, 128, 256];
-const artFor = size => size <= 32 ? 'small' : 'full';
-// [type, pixels, artwork, ARGB instead of PNG]. The artwork follows the size the slot is shown
-// at: ic11 is 16 pt at 2x (32 px) and stays small; ic12 is 32 pt at 2x (64 px), where the
-// full book is legible.
-const icnsSlots = [['ic04', 16, 'small', true], ['ic05', 32, 'small', true], ['ic11', 32, 'small'], ['ic12', 64, 'full'],
-  ['ic07', 128, 'full'], ['ic13', 256, 'full'], ['ic08', 256, 'full'], ['ic14', 512, 'full'], ['ic09', 512, 'full'], ['ic10', 1024, 'full']];
-const smallMarkSize = 64;
+// [type, pixels, ARGB instead of PNG].
+const icnsSlots = [['ic04', 16, true], ['ic05', 32, true], ['ic11', 32], ['ic12', 64],
+  ['ic07', 128], ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024]];
 // Pull the mask this far inside the traced edge (source pixels), past the anti-aliased
 // ramp into black, so no dark fringe survives.
 const inset = 1.25;
@@ -160,30 +154,27 @@ async function generate() {
   await window.loadURL('about:blank');
   const page = code => window.webContents.executeJavaScript(code);
   await page(`window.kit = (${iconKit})(${inset}); 0`);
-  for (const [name, file, type] of [['full', 'lectern-light.png', 'image/png'], ['small', 'lectern-small.svg', 'image/svg+xml']]) {
-    await page(`window.kit.prepare(${JSON.stringify(name)}, ${JSON.stringify(await dataUrl(path.join(build, 'icon-source', file), type))})`);
-    console.log(`  traced and masked ${file}`);
-  }
+  await page(`window.kit.prepare('full', ${JSON.stringify(await dataUrl(path.join(build, 'icon-source', 'lectern-light.png'), 'image/png'))})`);
+  console.log('  traced and masked lectern-light.png');
   const cache = new Map();
-  const render = async (art, size, raw = false) => {
-    const key = `${art}:${size}:${raw}`;
-    if (!cache.has(key)) cache.set(key, await page(`window.kit.render(${JSON.stringify(art)}, ${size}, { raw: ${raw} })`));
+  const render = async (size, raw = false) => {
+    const key = `${size}:${raw}`;
+    if (!cache.has(key)) cache.set(key, await page(`window.kit.render('full', ${size}, { raw: ${raw} })`));
     return cache.get(key);
   };
 
   await mkdir(path.join(build, 'icons'), { recursive: true });
-  for (const size of pngSizes) await writeFile(path.join(build, 'icons', `${size}x${size}.png`), pngOf(await render(artFor(size), size)));
+  for (const size of pngSizes) await writeFile(path.join(build, 'icons', `${size}x${size}.png`), pngOf(await render(size)));
   const ico = [];
-  for (const size of icoSizes) ico.push({ size, png: pngOf(await render(artFor(size), size)) });
+  for (const size of icoSizes) ico.push({ size, png: pngOf(await render(size)) });
   await writeFile(path.join(build, 'lectern.ico'), icoFile(ico));
   const icns = [];
-  for (const [type, size, art, argb] of icnsSlots) {
-    const image = await render(art, size, !!argb);
+  for (const [type, size, argb] of icnsSlots) {
+    const image = await render(size, !!argb);
     icns.push([type, argb ? argbData(Uint8Array.from(image.rgba), size, size) : pngOf(image)]);
   }
   await writeFile(path.join(build, 'lectern.icns'), icnsFile(icns));
-  await writeFile(path.join(build, 'lectern-mark-small.png'), pngOf(await render('small', smallMarkSize)));
-  console.log('Wrote build/icons/*.png, lectern.icns, lectern.ico and lectern-mark-small.png');
+  console.log('Wrote build/icons/*.png, lectern.icns and lectern.ico');
 
   const tray = path.join(build, 'tray');
   const template = await dataUrl(path.join(build, 'icon-source', 'tray-template.svg'), 'image/svg+xml');
