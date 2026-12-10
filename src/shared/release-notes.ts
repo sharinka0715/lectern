@@ -35,6 +35,15 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7-antigravity.4',
+    features: [],
+    changes: [
+      ['功能与 0.3.7-antigravity.3 相同，补充了 Antigravity 状态栏显示的自动化测试。',
+        'Same as 0.3.7-antigravity.3, with automated tests for how the Antigravity status bar shows the context.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.3.7-antigravity.3',
     features: [],
     fixes: [
