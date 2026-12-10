@@ -2,8 +2,8 @@
 // Antigravity CLI conversations read like Claude Code's: the turn rail of a long saved conversation lists the turns
 // not loaded yet (the target's scan of agy's transcript), back to the nearest compaction, and past it once older
 // history is read (a rewound branch never counts); clicking an unloaded turn reads the history up to it. Each reply
-// shows when it ended and how long it took (also a stopped one), and an answered question leaves a card with what was
-// picked, typed in or skipped. The installed agy (AGY_BIN, PATH or ~/.local/bin) in an isolated HOME, a loopback fake
+// shows when it ended and how long it took (also a stopped one), a reply longer than agy keeps in its transcript shows
+// whole (src/agy/truncation.ts), and an answered question leaves a card with what was picked, typed in or skipped. The installed agy (AGY_BIN, PATH or ~/.local/bin) in an isolated HOME, a loopback fake
 // model gateway (scripts/agy-matrix/fake-gateway.mjs) and a private tmux; nothing reads the real ~/.gemini.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -26,7 +26,12 @@ const plans = {
   HOLD: [{ chunks: [{ text: 'Starting a slow reply…\n' }, { text: 'never shown', delay: 60000 }] }],
   // About 4.5 seconds from the prompt to the end of the reply; agy's transcript says only when the step started.
   SLOW: [{ chunks: [{ text: 'slow one\n', delay: 1500 }, { text: 'slow two', delay: 3000 }] }],
+  // About 9 KB: agy's transcript keeps its first and last 2 KB ("<truncated N bytes>" between); its database has it all.
+  LONG: [{ chunks: [{ text: longParagraphs('A') }, { text: '\n\nMIDDLE-SENTINEL-REPLY\n\n', delay: 300 }, { text: longParagraphs('B') + '\n\nLONG-REPLY-END', delay: 300 }] }],
 };
+function longParagraphs(tag) {
+  return Array.from({ length: 30 }, (_, i) => `第 ${tag}.${i} 段：这是一段用来测试长回复的中文文字，包含 **加粗**、\`代码\` 和 English words ${tag}-${i}.`).join('\n\n');
+}
 
 /** 300 turns appended to a saved conversation as agy writes them, from step `first` on: the last 100 with a large tool
  * result each (the first read, the transcript's last 2 MiB, holds only some of them), /compact after turn 120, and at
@@ -170,6 +175,31 @@ try {
     assert.match(timing.title, /^结束于 /);
     assert.doesNotMatch(timing.title, /Claude Code/, 'agy records no time without the waits');
 
+    step('a reply longer than agy keeps in its transcript shows whole: the middle comes back from its database');
+    await send('LONG please');
+    await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant:not([data-leaving]):not([data-source="preview"])')]
+      .some(element => element.innerText.includes('LONG-REPLY-END')), null, { timeout: 45000 });
+    const long = assistant.filter({ hasText: 'LONG-REPLY-END' }).last();
+    const text = await long.innerText();
+    assert.match(text, /第 A\.29 段[\s\S]*MIDDLE-SENTINEL-REPLY[\s\S]*第 B\.0 段[\s\S]*LONG-REPLY-END/);
+    assert.doesNotMatch(text, /<truncated|省去了/);
+    // On screen once its fade-in is over: its text and every element up to the message are opaque and visible.
+    const middle = () => long.evaluate(element => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent.includes('MIDDLE-SENTINEL-REPLY')) {
+        const chain = [];
+        for (let at = node.parentElement; at && at !== element.parentElement; at = at.parentElement) {
+          const style = getComputedStyle(at);
+          chain.push(`${at.tagName.toLowerCase()}.${[...at.classList].join('.')} opacity=${style.opacity} visibility=${style.visibility} display=${style.display} animations=${at.getAnimations().length}`);
+        }
+        return { visible: node.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }), chain };
+      }
+      return { visible: false, chain: ['no text node'] };
+    });
+    let seen = await middle();
+    for (const end = Date.now() + 5000; !seen.visible && Date.now() < end; seen = await middle()) await page.waitForTimeout(250);
+    assert.ok(seen.visible, `the middle is on screen: ${seen.chain.join(' < ')}`);
+
     step('two questions, the second typed in: a card with both answers');
     await send('ASKTWO now');
     const question = page.locator('section.permission-card:not([data-leaving])');
@@ -208,7 +238,7 @@ try {
     await stopped.waitFor({ timeout: 15000 });
     assert.match(await stopped.getAttribute('title'), /^中断于 .+\n从提问到中断共/);
   } catch (error) { await dump(error); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['rail of a long conversation', 'jump to an unloaded turn', 'rail past the compaction', 'timing', 'answered questions', 'skipped question', 'stopped timing'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['rail of a long conversation', 'jump to an unloaded turn', 'rail past the compaction', 'timing', 'long reply whole', 'answered questions', 'skipped question', 'stopped timing'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

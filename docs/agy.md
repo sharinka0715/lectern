@@ -76,6 +76,7 @@
 
 - **会话数据库** `conversations/<id>.db`（SQLite，WAL）：`steps` 表每步一行（当前分支；回退从该编号起改写，压缩不删），`metadata` 为 protobuf（时间戳见上），`step_payload` 字段 4 是前台命令已输出的内容（约每秒更新）。先写库再写会话记录行。
 - **时间**：会话记录的 `created_at` 是步骤开始时间（秒），回复整段结束才写这一行，所以会话记录里没有回复的结束时间；工具步内容头有 `Created At / Completed At / Duration`。
+- **截断**：会话记录里超过约 4 KB（UTF-8 字节）的字段只留开头和结尾各约 2 KB，中间写成 `\n<truncated N bytes>\n`（N 为省去的字节数），该行的 `truncated_fields` 列出被截的字段；回复正文、思考、工具结果、系统消息、压缩摘要都会被截，工具参数（JSON 文本）只留开头、后接 `\n<truncated N bytes>`。数据库 `steps.step_payload`（protobuf）存完整内容：回复在字段 20（1 正文、3 思考、7 每个工具调用：2 名称、3 参数 JSON）。Lectern（`agy/truncation.ts`）对带截断的行另发一条查询：用截断处前 256 字节（找不到再用 64 字节，压缩摘要的文字在数据库里跨字段）在该行定位，取回 N 字节，并核对其后的字节与截断处后面的文字一致、行的创建时间与 `created_at` 一致（回退会让编号指向别的步骤）；工具参数取整行重建。每次读取最多补 8 MiB（先补回复，再从新到旧补工具结果），本机命令以 `sh -c` 参数传入（Linux 单个参数上限 128 KiB），查询按约 24 KiB 拆成多条命令。补不回来时把标记换成一句说明，原样的 `<truncated …>` 会被 Markdown 当成 HTML 块，连带后面几行失去格式。命令输出过长时 agy 给模型的结果本身也省去中间（`<truncated X of Y bytes from the middle of the output>`，完整输出在 `steps/<idx>/output.txt`），补回的是模型看到的那份。
 - **自动压缩**（`AGY_CLI_AUTO_COMPACT_OVERRIDE` 可调阈值）只写 CHECKPOINT，位于触发它的提问之后、回复之前，屏上不画分隔线。
 - **排队**：回复中排队的多条消息合成一条 USER_INPUT（换行连接）；续接后下一条消息前多一条 SYSTEM_MESSAGE「[Notice] … stopped due to server restart」。
 - **拒绝权限**：有时是 `GENERIC status ERROR`（"user denied permission"），有时是 CANCELED「Step was canceled」，两种都按中断处理。

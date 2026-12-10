@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7-antigravity.6',
+    features: [],
+    fixes: [
+      ['Antigravity 的长回复不再缺中间一段，Lectern 会从 Antigravity CLI 的会话数据库读回会话记录里省去的内容。',
+        "Long Antigravity replies no longer lose their middle: Lectern reads what Antigravity CLI's transcript leaves out back from its conversation database."],
+    ],
+  },
+  {
     version: '0.3.7-antigravity.5',
     features: [],
     fixes: [

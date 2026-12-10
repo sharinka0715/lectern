@@ -26,9 +26,9 @@ function varint(bytes: Uint8Array, at: number): [number, number] {
     if (scale > 2 ** 63) throw new Error('varint too long');
   }
 }
-/** The top-level fields of a protobuf message: varints as numbers, length-delimited ones as bytes (first of each). */
-function fields(bytes: Uint8Array): Map<number, number | Uint8Array> {
-  const out = new Map<number, number | Uint8Array>();
+/** The top-level fields of a protobuf message in order, repeated ones each: varints as numbers, length-delimited ones as bytes. */
+export function protobufFields(bytes: Uint8Array): [number, number | Uint8Array][] {
+  const out: [number, number | Uint8Array][] = [];
   for (let at = 0; at < bytes.length;) {
     const [key, next] = varint(bytes, at);
     const field = Math.floor(key / 8), wire = key % 8;
@@ -39,8 +39,14 @@ function fields(bytes: Uint8Array): Map<number, number | Uint8Array> {
     else if (wire === 2) { const [length, start] = varint(bytes, at); value = bytes.subarray(start, start + length); at = start + length; }
     else throw new Error(`protobuf wire type ${wire}`);
     if (at > bytes.length) throw new Error('truncated field');
-    if (!out.has(field)) out.set(field, value);
+    out.push([field, value]);
   }
+  return out;
+}
+/** The top-level fields of a protobuf message, the first of each. */
+function fields(bytes: Uint8Array): Map<number, number | Uint8Array> {
+  const out = new Map<number, number | Uint8Array>();
+  for (const [field, value] of protobufFields(bytes)) if (!out.has(field)) out.set(field, value);
   return out;
 }
 /** A Timestamp field as milliseconds since the epoch. */

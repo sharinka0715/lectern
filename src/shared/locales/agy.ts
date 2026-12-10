@@ -10,6 +10,9 @@ export const agy = {
   dialogChanged: ['Antigravity CLI 的对话框已经变化，请看最新的卡片。', "Antigravity CLI's dialog has changed; see the latest card."],
   unsupported: ['Antigravity 对话暂不支持这个操作。', "This isn't supported for Antigravity conversations yet."],
   subagentUnknown: ['这个对话没有这个子代理。', "This conversation has no such subagent."],
+  // A long field cut short in agy's transcript that could not be read back from its database (src/agy/truncation.ts).
+  truncatedHere: ['〔Antigravity CLI 的会话记录在这里省去了 {bytes} 字节，Lectern 没能从它的数据库读回〕',
+    "[Antigravity CLI's transcript leaves {bytes} bytes out here, and Lectern couldn't read them back from its database]"],
   renameBeforeFirstMessage: ['Antigravity CLI 在第一条消息之后才建立对话，之后才能改名。', 'Antigravity CLI creates the conversation with the first message; rename it after that.'],
   goalNoClear: ['Antigravity CLI 没有清除目标的命令（/goal clear 会被当成新目标）。要结束目标，请让模型取消它，例如发送「取消这个目标」；停止回复只会暂停，下一条消息会继续这个目标。', 'Antigravity CLI has no command to clear a goal (/goal clear would become a new goal). To end it, ask the model to cancel it, for example "cancel this goal"; stopping the reply only pauses it, and the next message goes on with it.'],
   goalHowToEnd: ['Antigravity CLI 没有清除目标的命令：模型认为完成后目标才结束。要提前结束，请让模型取消它（例如发送「取消这个目标」）；停止回复只会暂停，下一条消息会继续这个目标。', 'Antigravity CLI has no command to clear a goal: it ends when the model judges it done. To end it early, ask the model to cancel it (for example, "cancel this goal"); stopping the reply only pauses it, and the next message goes on with it.'],

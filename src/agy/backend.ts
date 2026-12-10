@@ -28,7 +28,8 @@ import { tmuxLiteral } from '../backend/typed-input';
 import type { ActivityReadTarget } from '../core/session-activity';
 import { decodeActivityFiles } from '../backend/activity-files';
 import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
-import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranslateContext } from './transcript';
+import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
+import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
 import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -428,7 +429,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // or on a first read the index of the lines before the window.
     let topology = reset ? undefined : state!.topology;
     if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); }
-    const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const lines = conversation ? await this.restoreTruncated(workspace, conversation, read) : read;
     const endOf = this.endsOf(conversation ?? sessionId, window.times), fresh: Unended[] = [];
     const records = conversation ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf,
       unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology) : [];
@@ -469,6 +471,28 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
    * whose step's end this read brought, as revisions (the same record with its time, after this read's own records), and
    * the rest, still asked for in the next reads (the newest UNENDED_MAX, for UNENDED_MS). A live read can see a reply's
    * line before agy's database has the step's end; the turn is over either way, only its time waits. */
+  /** Lines with the long fields agy cut short in its transcript read back from its database (truncation.ts): one more
+   * command, only when the lines read have such cuts. What cannot come back says so in place of the marker. */
+  private async restoreTruncated(workspace: Workspace, conversation: string, lines: TranscriptLine[]): Promise<TranscriptLine[]> {
+    const found = findTruncations(lines);
+    if (!found.lines.length) return lines;
+    const cuts = restorable(found);
+    let rows: ReturnType<typeof parseRestoreRows>;
+    if (cuts.length) {
+      try {
+        const outputs: string[] = [];
+        for (const script of restoreScripts(conversation, cuts))
+          outputs.push((await this.transport.run(workspace, script, { tag: 'agy.restore', maxBytes: restoreOutputBytes(cuts) })).stdout.toString('utf8'));
+        rows = parseRestoreRows(outputs.join(''));
+      } catch (error) {
+        diagnostic.event('agy.restore.failed', { workspaceId: workspace.id, conversation, error: String(error) }, 'warn');
+      }
+    }
+    const result = applyRestores(lines, found, cuts, rows);
+    diagnostic.event('agy.restore', { workspaceId: workspace.id, conversation, lines: found.lines.length, cuts: found.cuts.length,
+      asked: cuts.length, restored: result.restored, left: result.left, database: rows !== undefined }, result.left ? 'info' : 'debug');
+    return result.lines;
+  }
   private settleEnds(endOf: (step: AgyStep) => string | undefined, earlier: readonly Unended[] = [], fresh: readonly Unended[] = [], now = Date.now()) {
     const revised: JsonRecord[] = [], waiting: Unended[] = [];
     for (const item of earlier) {
@@ -547,7 +571,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
     let topology = reset ? undefined : state!.topology;
     if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); }
-    const { lines, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const lines = await this.restoreTruncated(workspace, id, read);
     const endOf = this.endsOf(id, window.times), fresh: Unended[] = [];
     const records = translateLines(lines, { conversation: id, cwd: location.cwd, sessionId, agentId: id, endOf,
       unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology);
@@ -668,7 +693,8 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
     const window = decodeWindow(Buffer.concat([Buffer.from(`${inode} ${cursor.size} ${start} ${header[1]}\n`), stdout.subarray(newline + 1)]));
     const topology = new AgyTopology(conversation);
     for (const meta of window.index) topology.advance(meta);
-    const { lines, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
+    const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
+    const lines = await this.restoreTruncated(workspace, conversation, read);
     const records = translateLines(lines, { conversation, cwd: location.cwd, ...context, endOf: this.endsOf(conversation, window.times) }, topology);
     if (!context.agentId && context.sessionId) this.noteLaunched(this.key(workspace, context.sessionId), records);
     return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')),
