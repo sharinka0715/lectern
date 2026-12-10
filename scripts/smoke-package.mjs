@@ -33,7 +33,7 @@ try {
   assert.equal(native.icon.width, 512);
   for (const title of ['文件', '编辑', '显示', '窗口', '帮助']) assert.ok(native.menus.includes(title));
   assert.equal(await page.evaluate(() => navigator.language), 'zh-CN');
-  await page.waitForFunction(() => document.querySelector('.brand-mark')?.naturalWidth > 0);
+  await page.waitForFunction(() => document.querySelector('.titlebar-mark')?.naturalWidth > 0);
   await app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu().items.find(item => item.label === '帮助').submenu.items.find(item => item.label === '使用说明').click();
   });
