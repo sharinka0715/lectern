@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> BGWORK please
+
+  Background first.
+
+○ Ran (sleep 25; echo bgjob)
+○ Running (sleep 6; echo fgjob) (ctrl+o to expand)
+⣟  1/3 steps · Running command...
+  ⎿  ✓ Read the config
+     ● Map the modules
+     ○ Write the parser
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [08:45:36] sleep 25; echo bgjob running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                            Fake Model · 1 task(s) · /tasks
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

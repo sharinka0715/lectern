@@ -4,10 +4,12 @@ import type { NativePermissionScreen } from '../shared/native-permission';
  * Antigravity CLI's terminal, read from a tmux capture (plain text, one row per line).
  *
  * The bottom of the screen is the input box between two full-width rules, the status line
- * under it. Above the box: the busy row (a braille spinner and what agy is doing) and queued
- * messages ("▸ text (alt+m to send immediately)"). History turns are separated by shorter rules;
+ * under it. Above the box: the busy row (a braille spinner and what agy is doing), the step checklist
+ * under it (update_steps), and queued messages ("▸ text (alt+m to send immediately)"); under the box,
+ * lists of background tasks and subagents at work. History turns are separated by shorter rules;
  * a prompt row starts with "> ", its reply rows are indented two columns. A dialog (permission,
- * question, folder trust) replaces the box: it ends with a key hint row ("↑/↓ Navigate · …").
+ * question, folder trust) replaces the box: it ends with a key hint row ("↑/↓ Navigate · …"); so
+ * does agy's feedback survey now and then (readSurvey).
  */
 export interface AgyComposer {
   /** The draft as shown, prefixes removed; folded pastes stay as agy shows them. */
@@ -44,8 +46,14 @@ export interface AgyScreen {
   completion?: boolean;
   /** How many background tasks agy lists under the box as running. */
   tasks?: number;
+  /** How many subagents at work agy lists under the box. */
+  subagents?: number;
   /** Files attached to the draft (an image path pasted alone): "▸ 📎 2 media attached" right above the box. */
   attachments?: number;
+  /** Rows of agy's step checklist under the busy row (a turn that tracks its steps with update_steps). */
+  steps?: number;
+  /** agy's feedback survey in place of the box (readSurvey). */
+  survey?: AgySurvey;
 }
 
 const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
@@ -54,15 +62,82 @@ const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
 const ATTACHED = /^\s*▸ 📎 (\d+) media attached\b/u;
 const TIP = /^└ Tip: /u;
 const RULE = /^─+$/u;
+/** agy's live step checklist (1.5.27, a turn that tracks its steps with update_steps), right under the busy row (whose
+ * label then starts "N/M steps · "), queued messages below it: "  ⎿  ✓ step" first, "     ● step" for the rest; ✓ done,
+ * ● in progress, ○ pending, ✗ failed, – skipped; "⋮ 2 earlier" and "⋮ 3 more" stand for the steps a list past seven
+ * leaves out. Not reply text. */
+const STEP_FIRST = /^ {2}⎿ {2}[✓●○✗–⋮] \S/u;
+const STEP_ROW = /^ {5}[✓●○✗–⋮] \S/u;
+/** The first row of the step checklist that ends at row `at`, if one does. */
+function checklistFrom(lines: string[], at: number): number | undefined {
+  let index = at;
+  while (index >= 0 && STEP_ROW.test(lines[index])) index--;
+  return index >= 0 && STEP_FIRST.test(lines[index]) ? index : undefined;
+}
+interface StatusRows { top: number; busy?: number; queued: string[]; attachments?: number; steps?: number }
+/** The rows agy keeps between the turn and the box (whose top rule is row `above`), bottom up: the draft's attachments,
+ * queued messages, a tip, the step checklist, and the busy row over them. `top`: the first of them (the turn ends
+ * above it); `busy`: the busy row's index, when there is one; `steps`: the checklist's rows. */
+function statusRows(lines: string[], above: number): StatusRows {
+  const queued: string[] = [];
+  let attachments: number | undefined, steps: number | undefined;
+  let index = above - 1;
+  for (; index >= 0; index--) {
+    const attached = ATTACHED.exec(lines[index]);
+    if (attached) { attachments ??= Number(attached[1]); continue; }
+    if (TIP.test(lines[index])) continue;
+    const match = QUEUED.exec(lines[index]);
+    if (match) { queued.unshift(match[1]); continue; }
+    const first = steps === undefined ? checklistFrom(lines, index) : undefined;
+    if (first === undefined) break;
+    steps = index - first + 1;
+    index = first;
+  }
+  const busy = index >= 0 && SPINNER.test(lines[index]) ? index : undefined;
+  return { top: busy ?? index + 1, ...(busy !== undefined && { busy }), queued, ...(attachments !== undefined && { attachments }), ...(steps && { steps }) };
+}
 /** agy's running background tasks, listed under the box above a rule of their own: "  ● [18:07:27] command running",
- * and "  ↓ 1 more" past the fourth. */
+ * and "  ↓ 1 more" past the fourth; its running subagents the same way: "  ● Agent(self: Helper) · Model  Generating · 9s". */
 const TASK_ROW = /^ {2}[●○] \[\d{1,2}:\d{2}(?::\d{2})?\] \S/u;
 const TASK_MORE = /^ {2}↓ \d+ more$/u;
-const taskList = (rows: string[]) => rows.length > 0 && rows.every(row => TASK_ROW.test(row) || TASK_MORE.test(row));
+const SUBAGENT_ROW = /^ {2}\S Agent\([^)]*\)/u;
+const listRows = (rows: string[]) => rows.length > 0 && rows.every(row => TASK_ROW.test(row) || TASK_MORE.test(row) || SUBAGENT_ROW.test(row));
+/** The rows of the box's rules among the wide ones: the last two, or the two above the lists under the box; `listed`:
+ * those lists' rows. */
+function boxRules(lines: string[], wide: number[]): { top: number; bottom: number; listed: string[] } {
+  let end = wide.length - 1;
+  const listed: string[] = [];
+  for (; end >= 2 && listRows(lines.slice(wide[end - 1] + 1, wide[end])); end--) listed.unshift(...lines.slice(wide[end - 1] + 1, wide[end]));
+  return { top: wide[end - 1], bottom: wide[end], listed };
+}
 
-/** What agy's screen says it is doing: a dialog waits, the spinner row works, the box alone is idle. */
+/** What agy's screen says it is doing: a dialog waits, the spinner row works, the box (or the survey over it) alone is idle. */
 export function agyScreenStatus(screen: AgyScreen): 'waiting' | 'working' | 'idle' | 'unknown' {
-  return screen.dialog ? 'waiting' : screen.busy ? 'working' : screen.composer ? 'idle' : 'unknown';
+  return screen.dialog ? 'waiting' : screen.busy ? 'working' : screen.composer || screen.survey ? 'idle' : 'unknown';
+}
+
+/** agy's feedback survey ("How's the CLI experience so far? Help us improve:", sampled now and then, its options
+ * keys 1–3 and 0 to dismiss), in place of the box. Read only at the bottom of a screen without the box or a dialog
+ * (the same words in the conversation are not it); Lectern dismisses it with 0 (AgyBackend.dismissSurvey). */
+const SURVEY = /How['’]s the CLI experience so far\?/u;
+/** How many rows at the bottom of the screen the survey's question may be in. */
+const SURVEY_ROWS = 8;
+export interface AgySurvey {
+  /** Rows from its question to the bottom of the screen read: the 0 sent to dismiss it is bound to these (dialogKey). */
+  span: { top: number; footer: number };
+}
+export function readSurvey(lines: string[]): AgySurvey | undefined {
+  for (let at = lines.length - 1; at >= Math.max(0, lines.length - SURVEY_ROWS); at--) {
+    if (!SURVEY.test(lines[at])) continue;
+    // Its options: keys 1 to 3 and 0, on the question's row or under it. agy's box below it (a panel under the box hides
+    // the box from parseAgyScreen) or a panel's key hints ("Keyboard: ↑/↓ Navigate …") mean the words are another's.
+    const rows = lines.slice(at), wide = (row?: string) => !!row && RULE.test(row) && [...row].length >= 80;
+    if (rows.some((row, index) => /^\s*Keyboard: /u.test(row) || wide(row) && /^>( |$)/u.test(rows[index + 1] ?? '') && wide(rows[index + 2])))
+      return undefined;
+    const options = rows.join('\n').replace(SURVEY, '');
+    return /(?:^|[^\d.:])1(?!\d|[.:]\d)/u.test(options) && /(?:^|[^\d.:])0(?!\d|[.:]\d)/u.test(options)
+      ? { span: { top: at, footer: lines.length - 1 } } : undefined;
+  }
 }
 
 export function screenLines(screen: string): string[] {
@@ -101,11 +176,12 @@ export function parseAgyScreen(screen: string): AgyScreen {
   const lines = screenLines(screen);
   const wide = wideRules(lines);
   const result: AgyScreen = { queued: [], interrupted: false };
-  // Background tasks still running are listed between the box's bottom rule and one more.
-  const listed = wide.length >= 3 && taskList(lines.slice(wide[wide.length - 2] + 1, wide[wide.length - 1]));
-  const [top, bottom] = listed ? wide.slice(-3, -1) : wide.slice(-2);
-  if (listed) result.tasks = lines.slice(wide[wide.length - 2] + 1, wide[wide.length - 1])
-    .reduce((count, row) => count + (TASK_ROW.test(row) ? 1 : Number(/\d+/.exec(row)?.[0] ?? 0)), 0);
+  // Background tasks still running and subagents at work are listed between the box's bottom rule and one more.
+  const { top, bottom, listed } = boxRules(lines, wide);
+  const tasks = listed.reduce((count, row) => count + (TASK_ROW.test(row) ? 1 : TASK_MORE.test(row) ? Number(/\d+/.exec(row)?.[0] ?? 0) : 0), 0);
+  const subagents = listed.filter(row => SUBAGENT_ROW.test(row)).length;
+  if (tasks) result.tasks = tasks;
+  if (subagents) result.subagents = subagents;
   const last = wide[wide.length - 1];
   let above = lines.length;
   // Under the box: the hint row, or agy's completion list ("> /fork  Create a branch…" rows, then
@@ -117,25 +193,23 @@ export function parseAgyScreen(screen: string): AgyScreen {
     if (result.composer && completion) result.completion = true;
   }
   if (!result.composer) result.dialog = readDialog(lines);
-  // Busy row and queued messages sit right above the box.
-  let index = above - 1;
-  const queued: string[] = [];
-  for (; index >= 0; index--) {
-    const attached = ATTACHED.exec(lines[index]);
-    if (attached) { result.attachments ??= Number(attached[1]); continue; }
-    if (TIP.test(lines[index])) continue;
-    const match = QUEUED.exec(lines[index]);
-    if (!match) break;
-    queued.unshift(match[1]);
+  if (!result.composer && !result.dialog) {
+    result.survey = readSurvey(lines);
+    // The busy row (a reply still runs) is above the survey and the rule over it.
+    if (result.survey) for (above = result.survey.span.top; above > 0 && RULE.test(lines[above - 1]);) above--;
   }
-  result.queued = queued;
-  const spinner = index >= 0 && result.composer ? SPINNER.exec(lines[index]) : null;
+  // Busy row (with the step checklist under it) and queued messages sit right above the box.
+  const rows = statusRows(lines, above);
+  result.queued = rows.queued;
+  if (rows.attachments !== undefined) result.attachments = rows.attachments;
+  const spinner = rows.busy !== undefined && (result.composer || result.survey) ? SPINNER.exec(lines[rows.busy]) : null;
   if (spinner) {
     const label = spinner[1].trim();
     const retry = /\(attempt (\d+)\/(\d+)\)/u.exec(label);
     result.busy = { label, ...(retry && { retry: { attempt: +retry[1], max: +retry[2] } }) };
   }
-  const history = lines.slice(0, Math.max(0, spinner ? index : above));
+  if (rows.steps) result.steps = rows.steps;
+  const history = lines.slice(0, Math.max(0, spinner ? rows.busy! : rows.top));
   const lastPrompt = history.reduce((found, line, at) => /^> /u.test(line) ? at : found, -1);
   result.interrupted = lastPrompt >= 0 && history.slice(lastPrompt).some(line => /^\s*⎿\s+Interrupted\b/u.test(line));
   return result;
@@ -217,8 +291,9 @@ export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
   // The turn ends above the busy row, queued rows and the box's top rule (or the dialog).
   let end = plain.length;
   const wide = wideRules(plain);
-  if (parsed.composer && wide.length >= 2) end = wide[wide.length - 2];
-  if (parsed.composer && wide.length >= 3 && taskList(plain.slice(wide[wide.length - 2] + 1, wide[wide.length - 1]))) end = wide[wide.length - 3];
+  if (parsed.composer && wide.length >= 2) end = boxRules(plain, wide).top;
+  // The busy row, the step checklist under it, queued messages, a tip and attachments are no reply text.
+  if (parsed.composer) end = statusRows(plain, end).top;
   while (end > 0 && (!plain[end - 1] || [SPINNER, QUEUED, ATTACHED, TIP].some(row => row.test(plain[end - 1])))) end--;
   let start = -1;
   for (let i = end - 1; i >= 0; i--) if (/^> /u.test(plain[i]) && promptStyled(raw[i])) { start = i; break; }

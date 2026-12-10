@@ -1,6 +1,7 @@
 // npm run build && node scripts/agy-commands-e2e.mjs [packaged-executable]
 // Antigravity CLI's commands in the desktop app, with the installed agy (AGY_BIN, PATH or ~/.local/bin) in an isolated
-// HOME, a loopback fake model gateway and a private tmux: a foreground command's live card counts its output lines
+// HOME, a loopback fake model gateway and a private tmux: a turn tracking its steps (update_steps) is at work while agy
+// shows them, a foreground command's live card counts its output lines
 // (read from agy's own database: agy shows none), and a command that outlasts its wait goes on in the background,
 // shown in the activity card and the task column with its log, then finished. The permission cards are answered
 // with one round trip a key, and go as soon as their dialog closed. No real model request; the real ~/.gemini is
@@ -18,10 +19,17 @@ const agy = findAgy();
 if (!agy) { console.log('SKIP agy-commands-e2e: agy is not installed'); process.exit(0); }
 const foreground = 'for i in $(seq 1 7); do echo row $i; sleep 1; done';
 const background = 'for i in $(seq 1 10); do echo bg $i; sleep 1; done';
+const steps = (...statuses) => ({ name: 'update_steps', args: { steps: statuses.map((status, index) => ({ title: `Step number ${index + 1}`, status })) } });
 const plans = {
   FGRUN: [{ text: 'Counting rows.', calls: [{ name: 'run_command', args: { CommandLine: foreground, toolSummary: 'Row counter', WaitMsBeforeAsync: 10000 } }] }, { text: 'Rows done.' }],
   BGRUN: [{ text: 'Starting it.', calls: [{ name: 'run_command', args: { CommandLine: background, toolSummary: 'Bg counter', WaitMsBeforeAsync: 500 } }] },
     { text: 'It runs in the background.' }],
+  // A turn that tracks its steps: agy shows them under its busy row while the model thinks between them. Its first
+  // reply is long enough to scroll the prompt out of what Lectern reads of the screen, as a long turn's tool rounds do.
+  STEPS: [{ text: ['Planning the steps.', ...Array.from({ length: 200 }, (_, index) => `Plan line ${index + 1}.`)].join('\n'), calls: [steps('in_progress', 'pending', 'pending')] },
+    { chunks: [{ text: 'First step under way.', delay: 2500 }, { text: ' Still on it.', delay: 2500 }], calls: [steps('done', 'in_progress', 'pending')] },
+    { chunks: [{ text: 'Second step under way.', delay: 2500 }, { text: ' Nearly there.', delay: 2500 }], calls: [steps('done', 'done', 'in_progress')] },
+    { calls: [steps('done', 'done', 'done')] }, { text: 'All three steps done.' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-commands-')));
 const gateway = await startGateway({ plans });
@@ -82,6 +90,29 @@ try {
     await send('hello agy');
     await waitReply('REPLY to: hello agy');
 
+    step('a turn that tracks its steps: working, with a stop button, all the while agy shows its checklist');
+    await send('STEPS go');
+    const screen = () => privateServer.tmux('capture-pane', '-p', '-t', pane());
+    // agy 1.5.27 draws the steps under its busy row ("N/M steps · …"); Lectern used to read that as idle.
+    const checklist = /^ {2}⎿ {2}[✓●○] Step number 1$/mu;
+    const shown = () => page.evaluate(() => ({ row: document.querySelector('.session-row.active')?.getAttribute('data-status'),
+      stop: document.querySelector('form.composer .interrupt-button')?.disabled === false }));
+    let looks = 0;
+    for (const end = Date.now() + 40000; Date.now() < end && !/All three steps done\./u.test(screen());) {
+      if (checklist.test(screen())) {
+        // The checklist there before and after a few of Lectern's polls (250 ms apart in a reply): what they showed.
+        await new Promise(resolve => setTimeout(resolve, 700));
+        const state = await shown();
+        if (checklist.test(screen())) { looks++; assert.deepEqual(state, { row: 'working', stop: true }, `working while agy shows its steps (look ${looks})`); }
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    assert.ok(looks >= 4, `agy showed its steps long enough to look (${looks})`);
+    await waitReply('All three steps done.', 30000);
+    await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-status') === 'idle', null, { timeout: 30000 });
+    assert.deepEqual(await page.locator('.conversation-tasks li').evaluateAll(rows => rows.map(row => [row.textContent.trim(), row.dataset.taskStatus])),
+      [['Step number 1', 'completed'], ['Step number 2', 'completed'], ['Step number 3', 'completed']]);
+
     step('a foreground command: its live card counts the lines it printed');
     await send('FGRUN now');
     await allow(foreground);
@@ -124,7 +155,7 @@ try {
       .catch(async error => { console.error('CHAT', (await page.locator('article.message-assistant').last().innerText()).slice(0, 600)); throw error; });
     await column.getByRole('button', { name: '关闭后台任务栏' }).click();
   } catch (error) { await dump(error); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'foreground line count', 'background task'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'steps', 'foreground line count', 'background task'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

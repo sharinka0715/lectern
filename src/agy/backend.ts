@@ -68,6 +68,8 @@ export function subagentFile(row: AgySubagent): SubagentFile {
 /** A turn's end record read before its step's end was in agy's database (AgyBackend.settleEnds), since when (ms). */
 interface Unended { record: JsonRecord; step: Pick<AgyStep, 'step_index' | 'created_at'>; since: number }
 const UNENDED_MAX = 16, UNENDED_MS = 60_000;
+/** agy's feedback survey (screen.ts readSurvey): 0 pressed at most this often for one showing of it, this far apart. */
+const SURVEY_TRIES = 2, SURVEY_RETRY_MS = 5_000;
 
 /** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
 export class AgyBackend {
@@ -94,6 +96,9 @@ export class AgyBackend {
   private readonly launched = new Map<string, Set<string>>();
   /** Each session's last subagent listing: its revision changes with the rows; `ids` may be read (readSubagent). */
   private readonly subagentLists = new Map<string, { fingerprint: string; revision: number; ids: Set<string> }>();
+  /** Each pane's feedback survey while it shows: when 0 last went to it and how often (dismissSurvey). */
+  private readonly surveys = new Map<string, { at: number; tries: number }>();
+  private readonly surveyKeys = new Map<string, Promise<boolean>>();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -244,7 +249,7 @@ export class AgyBackend {
       const pane = await this.livePane(workspace, sessionId, expected);
       const conversation = this.conversationOf(sessionId, pane);
       if (!conversation) throw new Error(t('agy.relaunchFirstMessage'));
-      const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+      const screen = await this.boxScreen(workspace, sessionId, pane);
       if (!screen.composer?.empty || screen.busy || screen.dialog || screen.queued.length) throw new Error(t('agy.relaunchBusy'));
       const { stdout } = await this.transport.run(workspace, agySubagentsScript(conversation), { tag: 'agy.relaunch.subagents', maxBytes: 4 * 1024 * 1024 });
       if (parseAgySubagents(stdout.toString('utf8'))?.some(row => !subagentFile(row).finished)) throw new Error(t('agy.relaunchBusy'));
@@ -437,6 +442,10 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const listed = conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
     const subagents = listed && this.subagentListing(key, listed);
     const screen = parseAgyScreen(capture.replace(SGR, ''));
+    // agy's feedback survey over the box goes at once (dismissSurvey); a later read shows the box.
+    if (live && screen.survey) await this.dismissSurvey(workspace, sessionId, { paneId: pane!.id, pid: pane!.pid })
+      .catch(error => diagnostic.event('agy.survey.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
+    else if (pane) this.surveys.delete(pane.id);
     const lastTurn = live ? agyLastTurn(capture) : undefined;
     const activity = agyNativeActivity(status);
     // The screen decides: a dialog waits, the spinner row works. The status line can lag (agy runs the command
@@ -713,7 +722,7 @@ exit 0`, { tag: 'agy.dialog_key' });
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n/g, '\n'))) throw new Error(t('controller.invalidMessage'));
     const pane = await this.livePane(workspace, sessionId);
-    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    const before = await this.boxScreen(workspace, sessionId, pane);
     if (before.dialog) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer.empty) throw new Error(t('agy.draftInBox'));
@@ -819,6 +828,46 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (at < 0) throw new Error(t('agy.dialogChanged'));
     return { pane: checkedPane(parseAgyPanes(text.slice(0, at)), sessionId, expected), frame: text.slice(at + separator.length) };
   }
+  /** agy's feedback survey in place of the box (screen.ts readSurvey) goes with 0, as the user asked (it is no question
+   * of the conversation's): the pane and the screen read, then 0 in one target command bound to that pane and to the
+   * survey's rows as read (dialogKey). True when the box is back. A survey still there is pressed again at most once,
+   * SURVEY_RETRY_MS later; after a key whose effect is unknown, not again while it shows. */
+  async dismissSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
+    // One at a time a pane (a poll and a send can meet here): a second caller gets the first one's outcome.
+    const running = this.surveyKeys.get(expected.paneId);
+    if (running) return running;
+    const attempt = this.pressSurvey(workspace, sessionId, expected).finally(() => this.surveyKeys.delete(expected.paneId));
+    this.surveyKeys.set(expected.paneId, attempt);
+    return attempt;
+  }
+  private async pressSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
+    const last = this.surveys.get(expected.paneId);
+    if (last && (last.tries >= SURVEY_TRIES || Date.now() - last.at < SURVEY_RETRY_MS)) return false;
+    const seen = await this.observe(workspace, sessionId, expected);
+    const survey = parseAgyScreen(seen.frame).survey;
+    if (!survey) { this.surveys.delete(expected.paneId); return false; }
+    const tries = last?.tries ?? 0;
+    this.surveys.set(expected.paneId, { at: Date.now(), tries });
+    let after: string;
+    try { after = await this.dialogKey(workspace, seen.pane, seen.frame, survey.span, { keys: ['0'] }); }
+    catch (error) {
+      // Refused, nothing sent: the next read looks again. Sent with no answer: not again while it shows.
+      if (!(error instanceof DialogKeyNotSent)) this.surveys.set(expected.paneId, { at: Date.now(), tries: SURVEY_TRIES });
+      diagnostic.event('agy.survey.unsent', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, sent: !(error instanceof DialogKeyNotSent) });
+      return false;
+    }
+    this.surveys.set(expected.paneId, { at: Date.now(), tries: tries + 1 });
+    const screen = parseAgyScreen(after), closed = !screen.survey && !!screen.composer;
+    if (closed) this.surveys.delete(expected.paneId);
+    diagnostic.event('agy.survey.dismissed', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, closed, tries: tries + 1 });
+    return closed;
+  }
+  /** The pane's screen for a key that needs agy's box: a feedback survey over it dismissed first (dismissSurvey). */
+  private async boxScreen(workspace: Workspace, sessionId: string, pane: AgyPane): Promise<AgyScreen> {
+    const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+    if (!screen.survey || !await this.dismissSurvey(workspace, sessionId, { paneId: pane.id, pid: pane.pid })) return screen;
+    return parseAgyScreen(await this.capture(workspace, pane.id));
+  }
   /** Running conversations of a folder with their pane PIDs (quitting). */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
     const location = await this.locate(workspace);
@@ -833,10 +882,10 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (pid !== undefined && pane.pid !== pid) throw new Error('Terminal pane process changed; enable control again before sending input');
     return { id: pane.id, pid: pane.pid };
   }
-  /** Whether the conversation is idle now (closing idle ones when quitting): no reply, no queue, no background task. */
+  /** Whether the conversation is idle now (closing idle ones when quitting): no reply, no queue, no background task or subagent. */
   async idle(workspace: Workspace, paneId: string): Promise<boolean> {
     const screen = parseAgyScreen(await this.capture(workspace, paneId));
-    return !!screen.composer && !screen.busy && !screen.queued.length && !screen.tasks;
+    return !!screen.composer && !screen.busy && !screen.queued.length && !screen.tasks && !screen.subagents;
   }
   /** `agy models` (one "id<TAB>name" row per variant, from the user's login or gateway), grouped into models with
    * their reasoning efforts, and `agy -p /model` (no agent turn, no quota): the model and effort a new session
@@ -900,7 +949,7 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(value)) throw new Error(t('controller.nativeMenuChanged'));
     const pane = await this.livePane(workspace, sessionId);
     if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
-    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    const before = await this.boxScreen(workspace, sessionId, pane);
     if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
     const command = `/${kind} ${value}`;
     await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', command), { tag: `agy.${kind}` });
@@ -939,7 +988,7 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
    * keys up to it (focus checked), Enter. agy puts the prompt back into its box and forgets what came after. */
   async rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }> {
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    const before = await this.boxScreen(workspace, sessionId, pane);
     if (!before.composer?.empty || before.busy || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
     await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', '/rewind'), { tag: 'agy.rewind' });
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -1011,7 +1060,7 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
    * dismissed with Esc. The main turn goes on meanwhile. */
   async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    const before = parseAgyScreen(await this.capture(workspace, pane.id));
+    const before = await this.boxScreen(workspace, sessionId, pane);
     if (!before.composer?.empty || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
     const line = question.replace(/\s+/gu, ' ').trim();
     await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', `/btw ${line}`), { tag: 'agy.btw' });

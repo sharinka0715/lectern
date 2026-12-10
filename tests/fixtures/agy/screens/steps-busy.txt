@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.27
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> PLANWORK please
+
+  Planning.
+
+● Running (sleep 5; echo first) (ctrl+o to expand)
+⣻  0/9 steps · Running command... 1s
+  ⎿  ● Read the config
+     ○ Map the modules
+     ○ Write the parser
+     ○ Add unit tests
+     ○ Wire the command
+     ○ Update the docs
+     ⋮ 3 more
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                 Fake Model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

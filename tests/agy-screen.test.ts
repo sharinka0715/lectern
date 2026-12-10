@@ -189,3 +189,105 @@ test('agy screen: what the screen says agy is doing (the status after a terminal
   assert.deepEqual(['idle-empty', 'streaming', 'permission-command', 'background-idle', 'busy-tip', 'tasks-panel'].map(name => agyScreenStatus(parseAgyScreen(screen(name)))),
     ['idle', 'working', 'waiting', 'idle', 'working', 'unknown']);
 });
+
+test('agy screen: the step checklist under the busy row (update_steps) leaves agy busy, and is no reply text', async () => {
+  const { agyPreview } = await import('../src/agy/screen');
+  // agy 1.5.27: "N/M steps" on the busy row, then up to seven steps ("⋮ 3 more", "⋮ 2 earlier" for the rest) above the box.
+  const cases: [string, string, number][] = [['steps-busy', '0/9 steps · Running command... 1s', 7], ['steps-window', '2/8 steps · 1 skipped · 1 failed · Running command...', 7],
+    ['steps-streaming', '7/8 steps · 1 skipped · 1 failed · Running command... 4s', 7], ['steps-long', '0/3 steps · Running command... 1s', 3]];
+  for (const [name, label, rows] of cases) {
+    const parsed = parseAgyScreen(screen(name));
+    assert.equal(parsed.busy?.label, label, name);
+    assert.equal(parsed.steps, rows, name);
+    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false }, name);
+    assert.equal(agyScreenStatus(parsed), 'working', name);
+    assert.equal(parsed.interrupted, false, name);
+  }
+  // The reply's text ends above the busy row: no step in it; the text still streaming under the checklist reads.
+  assert.equal(agyLastTurn(screen('steps-busy', true))?.text, 'Planning.');
+  assert.equal(agyLastTurn(screen('steps-long', true))?.text, 'Long titles.');
+  const streaming = agyLastTurn(screen('steps-streaming', true))!;
+  assert.equal(streaming.prompt, 'PLANWORK please');
+  assert.match(streaming.text, /Thinking more\. Still thinking\.\n\nAll steps$/u);
+  // Whether or not the prompt is still on screen, the preview says agy works (an idle one let the turn end early).
+  assert.equal(agyPreview(parseAgyScreen(screen('steps-busy')), agyLastTurn(screen('steps-busy', true)), 'PLANWORK please').status, 'working');
+  assert.deepEqual(agyPreview(parseAgyScreen(screen('steps-window')), undefined, 'PLANWORK please'),
+    { text: '', anchored: false, status: 'working', reason: 'missing-anchor-and-overlap' });
+  // A message queued meanwhile sits under the checklist; background tasks still list under the box.
+  const queued = parseAgyScreen(screen('steps-queued'));
+  assert.deepEqual(queued.queued, ['queued while steps run']);
+  assert.match(queued.busy?.label ?? '', /^1\/9 steps · /u);
+  const tasks = parseAgyScreen(screen('steps-tasks'));
+  assert.equal(tasks.tasks, 1);
+  assert.equal(tasks.steps, 3);
+  assert.equal(agyScreenStatus(tasks), 'working');
+  assert.equal(agyLastTurn(screen('steps-tasks', true))?.text, 'Background first.');
+  // Once every step is done the checklist goes; the reply over, agy is idle.
+  const done = parseAgyScreen(screen('steps-done'));
+  assert.equal(done.busy, undefined);
+  assert.equal(done.steps, undefined);
+  assert.equal(agyScreenStatus(done), 'idle');
+  assert.match(agyLastTurn(screen('steps-done', true))?.text ?? '', /All steps finished\.$/u);
+});
+
+test('agy screen: running subagents listed under the box leave the box readable (sending went "native input in use")', () => {
+  // agy 1.5.27: "  ● Agent(self: Slow Helper) · Fake Model  Generating · 9s" between the box and a rule of its own, for a
+  // moment even after the main agent's reply to the subagent going idle.
+  for (const name of ['subagent-running', 'subagent-lingering']) {
+    const parsed = parseAgyScreen(screen(name));
+    assert.deepEqual(parsed.composer, { text: '', empty: true, folded: false }, name);
+    assert.equal(parsed.subagents, 1, name);
+    assert.equal(parsed.tasks, undefined, name);
+    assert.equal(parsed.dialog, undefined, name);
+    assert.equal(agyScreenStatus(parsed), 'idle', name);
+  }
+  assert.match(agyLastTurn(screen('subagent-lingering', true))?.text ?? '', /Main agent waits\.\n\n\[SUBSLOW done\]$/u);
+  // Tasks and subagents in lists of their own, one under the other.
+  const rule = '─'.repeat(120);
+  const both = parseAgyScreen(['> go', '  Working on it.', rule, '>', rule, '  ● [10:00:01] sleep 30 running', rule,
+    '  ● Agent(self: Helper) · Fake Model  Generating · 3s', rule, '? for shortcuts'].join('\n'));
+  assert.deepEqual([both.composer?.empty, both.tasks, both.subagents], [true, 1, 1]);
+});
+
+/** The last row of rules as wide as agy's box. */
+const lastWide = (lines: string[]) => lines.map(line => /^─{100,}$/u.test(line)).lastIndexOf(true);
+/** A screen with agy's feedback survey in place of the box (synthetic: its layout was not seen; its question is agy's). */
+function surveyScreen(...rows: string[]) {
+  const top = screen('idle-empty').replace(/\n+$/u, '').split('\n');
+  const box = lastWide(top) - 2;
+  return [...top.slice(0, box), ...rows, ''].join('\n');
+}
+test('agy screen: the feedback survey over the box, and the same words elsewhere', () => {
+  const rule = '─'.repeat(120);
+  const question = "How's the CLI experience so far? Help us improve:";
+  for (const rows of [[rule, `${question}  1 Good · 2 Fine · 3 Bad · 0 Dismiss`, rule, ''], [question, '  1. Good   2. Fine   3. Bad   0. Dismiss'],
+    [rule, `  ${question.replace("'", '’')}`, '  [1] Good  [2] Fine  [3] Bad', '  [0] Dismiss', rule]]) {
+    const lines = surveyScreen(...rows).replace(/\n+$/u, '').split('\n');
+    const parsed = parseAgyScreen(lines.join('\n'));
+    assert.equal(parsed.composer, undefined);
+    assert.equal(parsed.dialog, undefined);
+    assert.ok(parsed.survey, rows.join(' / '));
+    assert.match(lines[parsed.survey!.span.top], /How.s the CLI experience so far\?/u);
+    assert.equal(parsed.survey!.span.footer, lines.length - 1);
+    assert.equal(agyScreenStatus(parsed), 'idle');
+  }
+  // Over a reply still running: the busy row above it says so.
+  const busy = parseAgyScreen(surveyScreen('⣾  Generating...', rule, `${question}  1 Good  2 Fine  3 Bad  0 Dismiss`));
+  assert.ok(busy.survey);
+  assert.equal(busy.busy?.label, 'Generating...');
+  assert.equal(agyScreenStatus(busy), 'working');
+  // The words in the conversation, with the box there, a dialog open, or a panel at the bottom: no survey.
+  const said = `  ${question} 1 Good 2 Fine 3 Bad 0 Dismiss`;
+  const idle = screen('idle-empty').replace(/\n+$/u, '').split('\n');
+  const boxAt = lastWide(idle) - 2;
+  assert.equal(parseAgyScreen([...idle.slice(0, boxAt), said, ...idle.slice(boxAt)].join('\n')).survey, undefined);
+  const dialog = screen('permission-command').replace(/\n+$/u, '').split('\n');
+  assert.equal(parseAgyScreen([...dialog.slice(0, -12), said, ...dialog.slice(-12)].join('\n')).survey, undefined);
+  // agy's /tasks panel under the box: the box does not read, the words above it are close to the bottom.
+  const panel = screen('tasks-panel').replace(/\n+$/u, '').split('\n');
+  const panelBox = lastWide(panel) - 2;
+  for (const cut of [panelBox, panel.findIndex(line => line.startsWith('Keyboard: '))])
+    assert.equal(parseAgyScreen([...panel.slice(0, cut), said, ...panel.slice(cut)].join('\n')).survey, undefined);
+  // Not the survey without its keys.
+  assert.equal(parseAgyScreen(surveyScreen(rule, question, rule)).survey, undefined);
+});

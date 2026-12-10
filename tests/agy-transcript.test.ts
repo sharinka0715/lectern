@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MessageDisplay } from '../src/core/message-display';
 import { SessionActivityStore } from '../src/core/session-activity';
-import { lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
+import { AgyTopology, lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
 
 const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
 /** A fixture's lines with their byte offsets, as the backend reads them. */
@@ -148,4 +148,33 @@ test('agy transcript: background commands that fail, are killed, or outlast thei
   const promoted = background('background-promoted.transcript.jsonl', '030ed156-09bd-45f8-8a98-cfad2d86a4f4').activity;
   assert.deepEqual(promoted.filter(item => item.kind === 'shell').map(item => [item.title, item.background, item.status]),
     [['Row printing', true, 'completed'], ['Bg counter', true, 'running']]);
+});
+
+test('agy transcript: a long turn that tracks its steps runs on through tool rounds, background ends and an automatic compaction', () => {
+  // The shape of a real turn (placeholders only): update_steps four times, ~150 tool calls, six background commands and
+  // their end messages, an automatic compaction (CHECKPOINT) in the middle; only its last reply has no tool call.
+  const id = 'a7c41e52-0b6d-4f3e-9d28-5e1f7c3b9a60';
+  const source = fileLines('steps-turn.transcript.jsonl');
+  const display = new MessageDisplay(id);
+  const topology = new AgyTopology(id);
+  const ends: number[] = [];
+  source.forEach((line, index) => {
+    const records = translateLines([line], { conversation: id, sessionId: id }, topology);
+    if (records.some(record => record.subtype === 'turn_duration')) ends.push(index);
+    display.ingestJsonl(jsonl(records), index === 0, false);
+    // agy's screen while it works (the busy row over the step checklist, screen.ts); idle once the last reply is in.
+    if (index >= 4) display.ingestPreview(() => ({ status: index === source.length - 1 ? 'idle' : 'working', text: '', anchored: false, reason: 'missing-anchor-and-overlap' }));
+    if (index >= 4 && index < source.length - 1) assert.equal(display.status, 'working', `still working after line ${index} (${JSON.parse(line.text).type})`);
+  });
+  assert.deepEqual(ends, [1, 3, source.length - 1], 'only replies with no tool call end a turn');
+  assert.equal(display.status, 'idle');
+  const messages = display.getMessages();
+  // No prompt bubble from the compaction or the background ends: one reply for the one prompt.
+  assert.deepEqual(messages.map(message => message.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+  const reply = messages.at(-1)!;
+  assert.equal(reply.status, 'complete');
+  assert.equal(reply.taskNotifications?.length, 6);
+  assert.equal(reply.tools.filter(tool => tool.name === 'TodoWrite').length, 4);
+  assert.deepEqual(display.tasks.list.map(task => task.status), ['completed', 'completed', 'completed', 'completed', 'completed']);
+  assert.equal(display.activity.compactRecords, 1);
 });
