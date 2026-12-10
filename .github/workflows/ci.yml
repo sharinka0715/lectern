@@ -8,7 +8,7 @@
 # (the same compiler and sources everywhere; Linux paths are case-sensitive): the
 # builds only bundle (`npm run bundle`) and macOS and Windows skip the typecheck step
 # (`--skip-typecheck`). The first Linux shard
-# also runs the private-information guard and a production dependency audit. Each
+# also runs the private-information guard and a dependency audit. Each
 # job stays under 10 minutes. Optionally a packaging smoke test of the unpacked app
 # on every platform (on macOS and Linux also the SSH login's askpass relay in the
 # packaged app). Nothing here talks to a real model or SSH host. npm's download
@@ -119,9 +119,10 @@ jobs:
       - name: Private information guard
         if: matrix.id == 'linux-1'
         run: node scripts/check-private-info.mjs
-      - name: Audit production dependencies (reported, never blocks a release)
+      # All of them: the packages the app ships are bundled into dist/ and listed as devDependencies.
+      - name: Audit dependencies (reported, never blocks a release)
         if: matrix.id == 'linux-1'
-        run: npm audit --omit=dev --audit-level=high || echo "::warning::npm audit reports high-severity advisories in production dependencies"
+        run: npm audit --audit-level=high || echo "::warning::npm audit reports high-severity advisories"
       - name: Wait for tmux, Claude Code and agy (no model requests; e2e point them at loopback fakes)
         if: runner.os != 'Windows'
         run: |

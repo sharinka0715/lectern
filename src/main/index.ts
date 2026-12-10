@@ -40,7 +40,6 @@ import { maxThemeFileBytes, themeFilename } from '../shared/theme/theme-file';
 import { loadWindowColors, saveWindowColors, validateWindowColors } from './window-colors';
 import { configureDiagnostics, diagnostic, errorDetails, getDiagnosticsInfo, setDiagnosticContent, flushDiagnostics, closeDiagnostics } from '../diagnostics';
 
-process.setSourceMapsEnabled?.(true);
 app.setName('Lectern');
 if (process.platform === 'win32') app.setAppUserModelId('dev.lectern.desktop');
 protocol.registerSchemesAsPrivileged([{ scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);

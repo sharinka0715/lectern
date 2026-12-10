@@ -1,8 +1,20 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { thirdPartyNotice } from './scripts/third-party-licenses.mjs';
+
+// The packaged app has no node_modules: the npm packages ship inside these bundles, with their licences beside them.
+const licences: Plugin = {
+  name: 'third-party-licenses',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const modules = Object.values(bundle).flatMap(chunk => chunk.type === 'chunk' ? chunk.moduleIds : []);
+    this.emitFile({ type: 'asset', fileName: 'third-party-licenses.txt', source: thirdPartyNotice(modules, 'interface') });
+  },
+};
+
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [react(), {
+  plugins: [react(), licences, {
     // Chromium reads WOFF2: KaTeX's WOFF and TrueType copies of each font would only add ~1 MB.
     name: 'katex-woff2-only',
     enforce: 'pre' as const,

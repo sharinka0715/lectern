@@ -40,6 +40,18 @@ try {
   await page.getByRole('dialog', { name: '使用说明' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  // app.asar holds the bundles and their licences only: no node_modules, no source maps.
+  const contents = await app.evaluate(({ app }) => {
+    const fs = process.getBuiltinModule('node:fs');
+    const root = app.getAppPath(), listed = [];
+    const walk = folder => { for (const entry of fs.readdirSync(`${root}/${folder}`, { withFileTypes: true }))
+      entry.isDirectory() ? walk(`${folder}/${entry.name}`) : listed.push(`${folder}/${entry.name}`); };
+    walk('dist');
+    return { top: fs.readdirSync(root).sort(), maps: listed.filter(file => file.endsWith('.map')),
+      licences: listed.filter(file => file.endsWith('/third-party-licenses.txt')).sort() };
+  });
+  assert.deepEqual(contents, { top: ['dist', 'package.json'], maps: [],
+    licences: ['dist/main/third-party-licenses.txt', 'dist/renderer/third-party-licenses.txt'] });
   await mkdir('test-results', { recursive: true });
   if (!sshOnly) {
     await page.getByRole('button', { name: '添加本机文件夹', exact: true }).click();
@@ -56,7 +68,7 @@ try {
   const exited = new Promise(resolve => app.process().once('exit', resolve));
   await app.evaluate(({ app }) => { app.quit(); });
   await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Lectern did not quit')), 20_000))]);
-  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, onboarding, SSH workspace form, and explicit quit.');
+  console.log('PASS: packaged Chinese menus, app icon, isolated renderer, app.asar contents, onboarding, SSH workspace form, and explicit quit.');
 } finally {
   await app?.close().catch(() => {});
   await rm(profile, { recursive: true, force: true });
