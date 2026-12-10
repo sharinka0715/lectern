@@ -1,4 +1,5 @@
 import { namedEditorBorder } from './editor-border';
+import { onlyHints } from './key-hints';
 
 /**
  * Claude Code's native /goal on the screen (2.1.300–2.1.331, research in CLAUDE.md "目标"):
@@ -83,7 +84,7 @@ export function parseGoalPanelLines(rows: readonly string[]): GoalPanel | undefi
   const lines = rows.map(line => line.replace(/ /g, ' ').trimEnd());
   let end = lines.length - 1;
   while (end >= 0 && !lines[end].trim()) end--;
-  const esc = /(?:^|· )Esc to (dismiss|close)$/u.exec(lines[end]?.trim() ?? '');
+  const esc = escHint(lines[end]?.trim() ?? '');
   if (!esc) return;
   let rule = end - 1;
   while (rule >= 0 && end - rule <= 16 && !/^▔{20,}(?: .* ▔+)?$/u.test(lines[rule])) rule--;
@@ -95,6 +96,14 @@ export function parseGoalPanelLines(rows: readonly string[]): GoalPanel | undefi
   if (!title) return;
   const text = body.map(line => line.trim()).filter(Boolean).slice(1);
   // The last row's own hint goes; a separate "Esc to …" row goes entirely.
-  const last = text.at(-1)!.replace(/(?:^| · )Esc to (?:dismiss|close)$/u, '').trim();
-  return { title, lines: last ? [...text.slice(0, -1), last] : text.slice(0, -1), dismiss: esc[1] as 'dismiss' | 'close' };
+  const last = esc.before.trim();
+  return { title, lines: last ? [...text.slice(0, -1), last] : text.slice(0, -1), dismiss: esc.dismiss };
+}
+/** The panel's closing hint at the end of its last row ("… · Esc to dismiss", a lone "Esc to close"; any case of the key's
+ * name, key-hints.ts) and what comes before it on that row. */
+function escHint(row: string): { dismiss: 'dismiss' | 'close'; before: string } | undefined {
+  const at = row.lastIndexOf('· ');
+  const hint = row.slice(at < 0 ? 0 : at + 2), before = at < 0 ? '' : row.slice(0, at);
+  const dismiss = (['dismiss', 'close'] as const).find(action => onlyHints(hint, `Esc to ${action}`));
+  return dismiss && { dismiss, before };
 }

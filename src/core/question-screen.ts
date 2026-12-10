@@ -2,7 +2,7 @@ import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/nativ
 import { inTranscriptExample } from './dialog-boundary';
 import { stripTerminalEscapes, terminalCells } from './screen';
 import { namedEditorBorder } from './editor-border';
-import { hasHints, keyHints } from './key-hints';
+import { hasAnyHint, hasHints, keyHints } from './key-hints';
 
 export const ruler = /^─{8,}$/u;
 // Claude Code wraps by terminal cells. A break between two wide (CJK) characters
@@ -304,7 +304,7 @@ function askReview(section: string[]): (Pick<NativeQuestionScreen, 'options' | '
 function parseAskLayout(lines: string[], raw: string[], offset: number, evidence?: { pendingToolUse: true }): NativeQuestionScreen | undefined {
   const end = lines.length - 1;
   const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
-  if (!footer || !hasHints(footer, 'Esc to cancel') || !keyHints(footer)!.some(hint => /^(?:Enter to (?:select|submit|confirm)|Space to toggle)$/u.test(hint))) return;
+  if (!footer || !hasHints(footer, 'Esc to cancel') || !hasAnyHint(footer, 'Enter to select', 'Enter to submit', 'Enter to confirm', 'Space to toggle')) return;
   let start = end - 1;
   while (start >= 0 && !(ruler.test(lines[start]) && askStrip(lines[start + 1] ?? ''))) start--;
   if (start < 0) return;

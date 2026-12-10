@@ -1,0 +1,40 @@
+  │ Which plan should run tonight?
+  │
+  │ - Step 1: one more row that makes this dialog taller than the pane.
+  │ - Step 2: one more row that makes this dialog taller than the pane.
+  │ - Step 3: one more row that makes this dialog taller than the pane.
+  │ - Step 4: one more row that makes this dialog taller than the pane.
+  │ - Step 5: one more row that makes this dialog taller than the pane.
+  │ - Step 6: one more row that makes this dialog taller than the pane.
+  │ - Step 7: one more row that makes this dialog taller than the pane.
+  │ - Step 8: one more row that makes this dialog taller than the pane.
+  │ - Step 9: one more row that makes this dialog taller than the pane.
+  │ - Step 10: one more row that makes this dialog taller than the pane.
+  │ - Step 11: one more row that makes this dialog taller than the pane.
+  │ - Step 12: one more row that makes this dialog taller than the pane.
+  │ - Step 13: one more row that makes this dialog taller than the pane.
+  │ - Step 14: one more row that makes this dialog taller than the pane.
+  │ - Step 15: one more row that makes this dialog taller than the pane.
+  │ - Step 16: one more row that makes this dialog taller than the pane.
+  │ - Step 17: one more row that makes this dialog taller than the pane.
+  │ - Step 18: one more row that makes this dialog taller than the pane.
+  │ - Step 19: one more row that makes this dialog taller than the pane.
+  │ - Step 20: one more row that makes this dialog taller than the pane.
+  │ - Step 21: one more row that makes this dialog taller than the pane.
+  │ - Step 22: one more row that makes this dialog taller than the pane.
+  │ - Step 23: one more row that makes this dialog taller than the pane.
+  │ - Step 24: one more row that makes this dialog taller than the pane.
+  │ - Step 25: one more row that makes this dialog taller than the pane.
+  │ - Step 26: one more row that makes this dialog taller than the pane.
+  │ - Step 27: one more row that makes this dialog taller than the pane.
+  │ - Step 28: one more row that makes this dialog taller than the pane.
+  │ - Step 29: one more row that makes this dialo…
+  ❯ 1. Plan A
+       Run the full suite on every target, then publish the report.
+    2. Plan B
+       Run only the quick checks this time.
+    3. Plan C
+       Do nothing tonight and ask again tomorrow.
+    4. Type something else
+ ↑ 3 more lines
+  ↑/↓ to navigate · enter to select · esc to cancel

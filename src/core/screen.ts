@@ -9,6 +9,7 @@ import { goalTranscriptRow, withoutGoalIndicator } from './goal-screen';
 import { t } from '../shared/i18n';
 import { styledRows } from './screen-styles';
 import { dimmedRow, replyStart, rowPlace } from './reply-rows';
+import { mentionsHint, onlyHints } from './key-hints';
 
 export interface ScreenPreview {
   text: string;
@@ -179,31 +180,34 @@ function classifyLines(allLines: string[]): SessionScreenClassification {
   if (parseAutoModeNudgeLines(allLines)) return { status: 'waiting', detail: t('core.waitingAutoModeNudge') };
   const lines = allLines.slice(-64);
   const native = nativeEvidence(allLines).slice(-64);
-  const has = (last: number, matcher: RegExp) => lines.some((line, index) => index >= lines.length - last && native[index] && matcher.test(line));
+  const has = (last: number, matcher: RegExp | ((line: string) => boolean)) => lines.some((line, index) => index >= lines.length - last && native[index]
+    && (typeof matcher === 'function' ? matcher(line) : matcher.test(line)));
   // "Auto mode can't check actions in this session" holds the turn until answered. Even
   // a variant the card cannot parse (or one a short terminal cuts off) is a native prompt,
   // never an idle input box.
   if (showsAutoModeUnavailable(allLines) || (lines.some((line, index) => index >= lines.length - 40 && line.trim() === AUTO_MODE_UNAVAILABLE_TITLE)
-    && has(3, /\b(?:Enter to stay in auto mode|Esc to cancel)\b/))) return { status: 'waiting', detail: t('core.waitingAutoModeUnavailable') };
+    && has(3, line => mentionsHint(line, 'Enter to stay in auto mode', 'Esc to cancel')))) return { status: 'waiting', detail: t('core.waitingAutoModeUnavailable') };
   // The classifier billing notice (2.1.300–2.1.310 through a gateway) holds it the same way.
   if (showsAutoModeBillingNotice(allLines) || (lines.some((line, index) => index >= lines.length - 40 && line.trim() === AUTO_MODE_BILLING_TITLE)
-    && has(3, /\b(?:Enter to continue|Esc to cancel)\b/))) return { status: 'waiting', detail: t('core.waitingAutoModeBilling') };
+    && has(3, line => mentionsHint(line, 'Enter to continue', 'Esc to cancel')))) return { status: 'waiting', detail: t('core.waitingAutoModeBilling') };
   const theme = has(64, /^\s*Choose the text style that looks best with your terminal\.?\s*$/)
     && has(64, /^\s*❯\s*(?:✔\s*)?(?:\d+\.\s*)?(?:Auto|Dark|Light)\b/);
   if (theme) return { status: 'waiting', detail: t('core.waitingTheme') };
   if (has(30, /^\s*WARNING: Claude Code running in Bypass Permissions mode\s*$/) &&
     has(7, /^\s*(?:❯\s*)?No, exit\s*$/u) && has(7, /^\s*(?:❯\s*)?Yes, I accept\s*$/u) &&
-    has(2, /^\s*Enter to confirm\s*·\s*Esc to cancel\s*$/)) {
+    has(2, line => onlyHints(line, 'Enter to confirm', 'Esc to cancel'))) {
     return { status: 'waiting', detail: t('core.waitingBypass') };
   }
   if (has(10, /^\s*Press Enter to continue(?:…|\.{3})?\s*$/i)) return { status: 'waiting', detail: t('core.waitingStartupNotice') };
   // Also the /rewind list, whose hints start with "↑/↓ to navigate" from 2.1.337.
-  if (has(10, /^\s*(?:↑\/↓ to navigate\s*[·•]\s*)?Enter to continue\s*[·•]\s*Esc to cancel\s*$/)) return { status: 'waiting', detail: t('core.waitingTerminalNotice') };
+  if (has(10, line => onlyHints(line, 'Enter to continue', 'Esc to cancel') || onlyHints(line, '↑/↓ to navigate', 'Enter to continue', 'Esc to cancel'))) {
+    return { status: 'waiting', detail: t('core.waitingTerminalNotice') };
+  }
   const trustSelector = has(64, /^\s*Quick safety check: Is this a project you created or one you trust\?/i)
     && has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)\s*$/i)
     && has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?No, (?:exit|continue without these permissions)\s*$/i)
     && has(28, /^\s*❯\s*(?:\d+\.\s*)?(?:No, (?:exit|continue without these permissions)|Yes, I trust this (?:folder|directory))\s*$/i)
-    && has(10, /^\s*Enter to confirm\s*[·•]\s*Esc to cancel\s*$/i);
+    && has(10, line => onlyHints(line, 'Enter to confirm', 'Esc to cancel'));
   if (trustSelector) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*❯\s*(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)\s*$/i)) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*(?:Do you (?:want to (?:proceed|allow)|trust)|Allow (?:this|Claude)|Permission required|(?:❯\s*)?1\. Yes\b)/i)) return { status: 'waiting', detail: t('core.waitingConfirmation') };

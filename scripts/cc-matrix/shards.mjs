@@ -9,7 +9,8 @@
 // child of the first tool call that needs the check, beside its result. So the first shard runs
 // `main` from its start through interrupt-restore exactly as a whole run does (with interrupt-restore
 // first in a fresh sandbox, the notice took its stopped tool call and the reply lost its interrupted
-// mark: 2.1.340, 2026-12-10), and the second shard starts its own `main` sandbox at btw.
+// mark: 2.1.340, 2026-12-10; Lectern's bug, fixed in TranscriptStore on 2026-12-11, the order kept), and
+// the second shard starts its own `main` sandbox at btw.
 
 /** [shard, seconds] per scenario. Seconds on a GitHub runner (ubuntu-latest), the mean of the six
  * jobs for 2.1.332, 2.1.337 and 2.1.340 in compatibility runs 48538223854 and 48544156355

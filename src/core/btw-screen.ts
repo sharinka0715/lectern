@@ -2,6 +2,7 @@ import { classifySessionScreen, stripTerminalEscapes, terminalCells } from './sc
 import { styledRows, type CellStyle, type StyledRow } from './screen-styles';
 import type { BtwLine, BtwRun } from '../shared/btw';
 import { sgrTone } from '../shared/ansi-runs';
+import { onlyHints } from './key-hints';
 
 /**
  * Claude Code's /btw panel, which takes the place of the input box (2.1.300–2.1.332):
@@ -14,6 +15,7 @@ import { sgrTone } from '../shared/ansi-runs';
  *       The answer, or "✻ Answering…"      ← scroll arrows ↑ ↓ at the right edge (2.1.326+)
  *
  *     ↑/↓ to scroll · ⇧←/→ to browse · c to copy · f to fork · x to clear history · Esc to close
+ *     (2.1.341: ↑/↓ to scroll · tab to browse · c to copy · f to fork · x to clear history · esc to close)
  *
  * Questions are indented 4 (up to 2.1.321), 3 (2.1.326) or 2 (2.1.330+) cells, the answer two
  * more. The answer is complete when shown (it never streams) and is rendered Markdown.
@@ -39,8 +41,11 @@ export interface BtwPanel {
   hints: BtwHint[];
 }
 
-const hintNames: [RegExp, BtwHint][] = [[/^↑\/↓ to scroll$/u, 'scroll'], [/^⇧←\/→ to browse$/u, 'browse'], [/^(?:c to copy|Copied to clipboard)$/u, 'copy'],
-  [/^f to fork$/u, 'fork'], [/^x to clear history$/u, 'clear'], [/^Esc to close$/u, 'close']];
+// The keys' names in any case (2.1.341: "tab to browse · c to copy · f to fork · esc to close", key-hints.ts; ⇧←/→
+// still browse there); "c to copy" turns into "Copied to clipboard" for a moment once pressed.
+const hintNames: [string, BtwHint][] = [['↑/↓ to scroll', 'scroll'], ['⇧←/→ to browse', 'browse'], ['Tab to browse', 'browse'],
+  ['c to copy', 'copy'], ['f to fork', 'fork'], ['x to clear history', 'clear'], ['Esc to close', 'close']];
+const hintOf = (part: string) => part === 'Copied to clipboard' ? 'copy' : hintNames.find(([hint]) => onlyHints(part, hint))?.[1];
 const questionRow = /^( {2,4})(?:\/btw (.+)|\(\+(\d+) earlier \/btw\))$/u;
 const answeringRow = /^\S\s+Answering…$/u;
 const plainOf = (view: string) => stripTerminalEscapes(view).replace(/ /gu, ' ').split('\n').map(line => line.trimEnd());
@@ -58,7 +63,7 @@ export function readBtw(view: string): BtwPanel | undefined {
   const hintRow = /^( {2,4})(\S.*)$/u.exec(lines[footer] ?? '');
   if (!hintRow) return;
   const parts = hintRow[2].split(' · ');
-  const hints = parts.map(part => hintNames.find(([pattern]) => pattern.test(part))?.[1]);
+  const hints = parts.map(hintOf);
   if (hints.at(-1) !== 'close' || hints.some(hint => !hint)) return;
   let top = footer - 1;
   while (top >= 0 && !/^▔{8,}/u.test(lines[top]) && footer - top < 400) top--;

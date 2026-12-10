@@ -2,7 +2,7 @@ import { stripTerminalEscapes } from './screen';
 import { parseAutoModeBillingNoticeLines, parseAutoModeUnavailableLines } from './auto-mode-screen';
 import { parseNativeDialogLines } from './native-dialog-screen';
 import { parseGoalPanelLines } from './goal-screen';
-import { hasHints, keyHints } from './key-hints';
+import { hasHints, hintKey, keyHints } from './key-hints';
 import type { NativePermissionOption, NativePermissionScreen } from '../shared/native-permission';
 
 /**
@@ -19,7 +19,7 @@ import type { NativePermissionOption, NativePermissionScreen } from '../shared/n
  *      2. Yes, and always allow access to /work
  *         from this project         (wrapped option)
  *      3. No
- *    Esc to cancel · Tab to amend      (2.1.340: Tab to amend · Esc to cancel)
+ *    Esc to cancel · Tab to amend      (2.1.340: Tab to amend · Esc to cancel; 2.1.341: esc to cancel)
  */
 export type { NativePermissionOption, NativePermissionScreen } from '../shared/native-permission';
 
@@ -30,7 +30,7 @@ const optionRow = /^(❯| ) ([1-9])\. (\S.*)$/u;
 const plainRow = /^(❯| ) (?![1-9]\. )(\S.*)$/u;
 /** A tool dialog's key hints: "Esc to cancel", maybe "Tab to amend" (after it up to 2.1.337, before it from 2.1.340);
  * never an Enter or arrow hint, which other dialogs have. */
-const toolFooter = (row: string) => hasHints(row, 'Esc to cancel') && !keyHints(row)!.some(hint => /^(?:Enter|↑\/↓|←\/→) to /u.test(hint));
+const toolFooter = (row: string) => hasHints(row, 'Esc to cancel') && !keyHints(row)!.some(hint => ['enter', '↑/↓', '←/→'].includes(hintKey(hint)!));
 
 /** `generic`: when no known dialog matches, any native dialog in the common layout
  * (core/native-dialog-screen.ts). Only for a pane Claude Code itself reports waiting. */

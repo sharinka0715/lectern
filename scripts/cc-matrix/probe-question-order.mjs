@@ -72,7 +72,7 @@ for (const version of versions) {
       const start = Date.now();
       sandbox.tmux('send-keys', '-t', pane, 'Enter');
       for (const end = Date.now() + 30_000; Date.now() < end && sample.dialogMs === undefined; await delay(20))
-        if (/Enter to select/.test(sandbox.capture(pane))) sample.dialogMs = Date.now() - start;
+        if (/enter to select/i.test(sandbox.capture(pane))) sample.dialogMs = Date.now() - start;
       if (sample.dialogMs !== undefined) {
         if (frames) await writeFile(path.join(output, `${version}-${name}.txt`), sandbox.capture(pane).replaceAll(sandbox.root, '/tmp/ccm-sandbox'));
         // The dialog stays up: sample until well after the stream ended.

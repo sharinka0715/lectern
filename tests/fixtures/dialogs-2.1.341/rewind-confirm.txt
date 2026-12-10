@@ -1,0 +1,40 @@
+
+❯ Probe question-preview ccm:question-preview
+  ⎿  Invalid tool parameters
+
+● Done question-preview (ccm-question-preview-done).
+
+✻ Worked for 0s · done 4:17 PM
+
+❯ Probe question-long ccm:question-long
+
+● Answered Claude's questions:
+  ⎿  · We have two options for the deployment script, and each has trade-offs that matter for the team. The first keeps
+     the old flags; the second is simpler but breaks scripts. Which one should we use? → Keep flags
+
+● Done question-long (ccm-question-long-done).
+
+✻ Cogitated for 0s · done 4:17 PM
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /model sonnet
+  ⎿  Kept model as Opus 5.5 (default)
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore to the point before you sent this message:
+
+  │ /effort
+  │ (7s ago)
+
+  The conversation goes back to before this message.
+  The code will be unchanged.
+
+  ❯ 1. Restore conversation
+    2. Summarize from here
+    3. Summarize up to here
+    4. Never mind
+
+  enter to confirm · esc to go back

@@ -1,5 +1,5 @@
 import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/native-question';
-import { hasHints, keyHints } from './key-hints';
+import { hasAnyHint, hasHints, keyHints } from './key-hints';
 import { firstQuestionOption, footerPattern, insideQuestionFence, parseQuestionScreen, previewRows, questionLines, questionReview, ruler, standardRows, tabStrip, trimBlank } from './question-screen';
 import { terminalCells } from './screen';
 
@@ -132,7 +132,7 @@ function askFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestion
   const lines = questionLines(viewport);
   let end = lines.length - 1;
   const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
-  if (!footer || !hasHints(footer, 'Esc to cancel') || !keyHints(footer)!.some(hint => /^(?:Enter to (?:select|submit|confirm)|Space to toggle)$/u.test(hint))) return;
+  if (!footer || !hasHints(footer, 'Esc to cancel') || !hasAnyHint(footer, 'Enter to select', 'Enter to submit', 'Enter to confirm', 'Space to toggle')) return;
   end--;
   while (end >= 0 && (!lines[end].trim() || moreLines.test(lines[end]))) end--;
   let first = end;

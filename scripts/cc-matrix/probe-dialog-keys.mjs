@@ -2,7 +2,9 @@
 // Samples Claude Code's permission and question dialogs key by key, in the matrix sandbox (fresh config,
 // loopback fake API, private tmux, permissions.defaultMode "default"): a Write's and a Bash command's
 // dialog as first drawn (with styles), after each Down (keys `--gap` ms apart) and after Esc, and an
-// AskUserQuestion dialog the same way. Written for 2.1.340, whose dialogs Lectern stopped reading.
+// AskUserQuestion dialog the same way. Written for 2.1.340, whose dialogs Lectern stopped reading. Then the
+// panels slash commands open, after those turns: bare /goal, /effort, "Switch model?" (/model sonnet in a cached
+// conversation), and /rewind's list and its confirmation (2.1.341 writes the keys' names in lower case).
 // Writes probe.json per version.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +21,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const { versions } = await resolveVersions({ list: option('--versions') });
 const settings = JSON.stringify({ promptSuggestionEnabled: false, permissions: { defaultMode: 'default' } });
 const composerReady = screen => /^❯\s*$/m.test(screen) && /^\s*─{20,}/m.test(screen);
-const dialog = screen => /Do you want to|Esc to cancel|to navigate/.test(screen);
+const dialog = screen => /Do you want to|esc to cancel|to navigate/i.test(screen);
 const tidy = text => text.split('\n').map(row => row.trimEnd()).join('\n').replace(/\n+$/, '');
 
 async function settle(sandbox, pane, ms = 2500) {
@@ -82,6 +84,10 @@ for (const version of versions) {
     { id: 'question-long', block: ask([{ question: 'We have two options for the deployment script, and each has trade-offs that matter for the team. The first keeps the old flags; the second is simpler but breaks scripts.\n\nWhich one should we use?', header: 'Script', multiSelect: false,
       options: [{ label: 'Keep flags', description: 'Compatible.' }, { label: 'Simplify', description: 'Breaks old scripts that call it with the long flag names.' }] }]),
       keys: ['Enter'] },
+    { id: 'goal', command: '/goal', ready: /No goal set|Goal active/, keys: ['Escape'] },
+    { id: 'effort', command: '/effort', ready: /^\s*Effort\s*$/m, keys: ['Escape'] },
+    { id: 'model', command: '/model sonnet', ready: /Switch model\?/, keys: ['Escape'] },
+    { id: 'rewind', command: '/rewind', ready: /Restore the (?:code and\/or )?conversation/, keys: ['Up', 'Enter', 'Escape', 'Escape'] },
   ];
   const cases = only.length ? allCases.filter(item => only.includes(item.id)) : allCases;
   try {
@@ -94,10 +100,10 @@ for (const version of versions) {
     await waitFor(sandbox, pane, composerReady);
     for (const item of cases) {
       console.log(`${version} · ${item.id}`);
-      api.script(item.id, ({ step }) => step === 0 ? { blocks: [item.block] } : { text: `Done ${item.id} (ccm-${item.id}-done).` });
-      await send(sandbox, pane, `Probe ${item.id} ccm:${item.id}`);
+      if (item.block) api.script(item.id, ({ step }) => step === 0 ? { blocks: [item.block] } : { text: `Done ${item.id} (ccm-${item.id}-done).` });
+      await send(sandbox, pane, item.command ?? `Probe ${item.id} ccm:${item.id}`);
       const record = { frames: [] };
-      if (!await waitFor(sandbox, pane, dialog)) { record.missing = tidy(sandbox.capture(pane)); result.cases[item.id] = record; continue; }
+      if (!await waitFor(sandbox, pane, screen => item.ready ? item.ready.test(screen) : dialog(screen))) { record.missing = tidy(sandbox.capture(pane)); result.cases[item.id] = record; continue; }
       record.frames.push({ after: 'shown', ...await settle(sandbox, pane) });
       const keys = item.keys ?? [...Array.from({ length: item.downs }, () => 'Down'), 'Escape'];
       for (const [i, key] of keys.entries()) {
@@ -106,7 +112,7 @@ for (const version of versions) {
         record.frames.push({ after: `${i + 1}: ${typeof key === 'string' ? key : JSON.stringify(key.text)}`, ...await settle(sandbox, pane, key === 'Escape' || key === 'Enter' ? 4000 : 2500) });
       }
       // Whatever is still open goes away before the next case.
-      if (dialog(tidy(sandbox.capture(pane)))) { sandbox.tmux('send-keys', '-t', pane, 'Escape'); await delay(1500); }
+      if (!composerReady(tidy(sandbox.capture(pane)))) { sandbox.tmux('send-keys', '-t', pane, 'Escape'); await delay(1500); }
       result.cases[item.id] = record;
       await waitFor(sandbox, pane, composerReady, 10_000);
       await delay(800);

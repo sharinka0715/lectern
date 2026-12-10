@@ -3,6 +3,14 @@ import { diagnostic, summarize } from '../diagnostics';
 
 export type JsonRecord = Record<string, unknown>;
 
+/** Claude Code records each API request in the session's transcript (2.1.300–2.1.341 alike): api-request (about 1.3 KB),
+ * api-request-blob (a request message unlike its transcript record: merged turns, reminders, the system prompt; as
+ * large as what it holds), api-request-route, api-request-shape. No uuid, nothing Lectern shows: such a line is
+ * neither parsed nor kept, and one too long to read is no record missing. Each starts with its type. */
+const REQUEST_RECORD = '{"type":"api-request';
+export const isRequestRecord = (line: string | Buffer) => typeof line === 'string'
+  ? line.startsWith(REQUEST_RECORD) : line.subarray(0, REQUEST_RECORD.length).toString('latin1') === REQUEST_RECORD;
+
 /** A byte-oriented JSONL reader. A trailing partial line belongs to the next read. */
 export class JsonlDecoder {
   private decoder = new StringDecoder('utf8');
@@ -10,6 +18,8 @@ export class JsonlDecoder {
   private discarding = false;
   invalidLines = 0;
   oversizedLines = 0;
+  /** Request records passed over (isRequestRecord). */
+  requestLines = 0;
   private totalBytes = 0;
   private totalLines = 0;
   private totalRecords = 0;
@@ -17,7 +27,7 @@ export class JsonlDecoder {
   get stats() {
     return { totalBytes: this.totalBytes, totalLines: this.totalLines, totalRecords: this.totalRecords,
       pendingBytes: Buffer.byteLength(this.pending), discarding: this.discarding,
-      invalidLines: this.invalidLines, oversizedLines: this.oversizedLines, maxLineLength: this.maxLineLength };
+      invalidLines: this.invalidLines, oversizedLines: this.oversizedLines, requestLines: this.requestLines, maxLineLength: this.maxLineLength };
   }
 
   constructor(private readonly maxLineLength = 16 * 1024 * 1024) {}
@@ -29,6 +39,7 @@ export class JsonlDecoder {
     this.discarding = false;
     this.invalidLines = 0;
     this.oversizedLines = 0;
+    this.requestLines = 0;
     this.totalBytes = 0;
     this.totalLines = 0;
     this.totalRecords = 0;
@@ -55,6 +66,7 @@ export class JsonlDecoder {
       const line = text.slice(start, end).trim();
       start = end + 1;
       this.totalLines++;
+      if (isRequestRecord(line)) { this.requestLines++; continue; }
       if (line.length > this.maxLineLength) {
         this.oversizedLines++;
         diagnostic.event('jsonl.decoder.skipped', { reason: 'oversized-complete-line', line: this.totalLines, content: summarize(line), limit: this.maxLineLength }, 'warn');
@@ -75,10 +87,11 @@ export class JsonlDecoder {
     }
     this.pending = text.slice(start);
     if (this.pending.length > this.maxLineLength) {
-      diagnostic.event('jsonl.decoder.skipped', { reason: 'oversized-pending-line', line: this.totalLines + 1, content: summarize(this.pending), limit: this.maxLineLength }, 'warn');
+      const request = isRequestRecord(this.pending);
+      if (!request) diagnostic.event('jsonl.decoder.skipped', { reason: 'oversized-pending-line', line: this.totalLines + 1, content: summarize(this.pending), limit: this.maxLineLength }, 'warn');
       this.pending = '';
       this.discarding = true;
-      this.oversizedLines++;
+      if (!request) this.oversizedLines++;
     }
     this.totalRecords += records.length;
     diagnostic.event('jsonl.decoder.chunk', { incoming, decoded: records.length,

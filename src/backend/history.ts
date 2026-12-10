@@ -20,8 +20,10 @@ export function isMissingCwdReason(value: unknown): value is MissingCwdReason {
   return typeof value === 'string' && Object.hasOwn(missingCwdLabels, value);
 }
 
+// Also Claude Code's records of each API request (api-request…), the tools used and atis-latch, all without a uuid.
 const navigationRecords = new Set(['queue-operation', 'file-history-snapshot', 'custom-title', 'ai-title', 'summary',
-  'last-prompt', 'permission-mode', 'mode', 'tag', 'agent-name', 'agent-color', 'agent-setting', 'session-owner']);
+  'last-prompt', 'permission-mode', 'mode', 'tag', 'agent-name', 'agent-color', 'agent-setting', 'session-owner',
+  'api-request', 'api-request-blob', 'api-request-route', 'api-request-shape', 'tools-used', 'atis-latch']);
 
 // 只给已经完整读取的文件定性。窗口截断的大文件可能在中间包含有效对话。
 export function missingCwdReason(frame: MetadataFrame, bytes: number): MissingCwdReason {

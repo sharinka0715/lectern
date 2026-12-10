@@ -26,8 +26,9 @@ import { turnOpening as opening } from '../shared/turn-opening';
  * before the next candidate): a slash command it did not answer (/model, /compact's echo after the boundary)
  * is no turn of the conversation (MessageDisplay), so none on the rail either. A `!` command is a turn whether
  * or not the model answered it (its output is its result).
- * The top-level uuid is the first "uuid" key (records never nest one, 2.1.325–2.1.337); a wrong one only
- * ends the walk early, never jumps elsewhere: parseTurnIndex checks it against the parsed record.
+ * The top-level uuid is the first "uuid" key (records never nest one, 2.1.325–2.1.341; request records,
+ * api-request…, have none); a wrong one only ends the walk early, never jumps elsewhere: parseTurnIndex checks it
+ * against the parsed record.
  */
 export const TURN_INDEX_AWK = `
 function key(s, name,   i, v) {

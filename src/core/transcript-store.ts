@@ -530,6 +530,10 @@ export class TranscriptStore {
         replace = true;
       }
       const direct = row.parent === this.leaf;
+      // A hidden record the leaf ended on is no turn of its own: a row beside it, under the record it hangs off,
+      // carries the branch on. 2.1.340+ write auto mode's once-per-configuration notice (system/informational) as a
+      // child of the first tool call that needs the check, ahead of that call's result and an interruption after it.
+      const continues = direct || !!row.parent && this.besideHiddenLeaf(row.parent);
       // A detached duration/result or additional block of an earlier response
       // cannot choose a new foreground turn. The projection attaches it by ID.
       const retained = this.compactionKeys.has(key) && key !== this.boundary?.preservation?.anchor;
@@ -543,7 +547,7 @@ export class TranscriptStore {
       const repairsLeaf = fillsGap && this.isAncestor(key, this.leaf);
       const partialTurn = this.partialStart && (row.kind === 'result' || row.kind === 'notification') &&
         this.leaf === null && !this.cut && !this.checkpointOrders.size;
-      if (!old && !repairsLeaf && !retained && (direct || partialTurn || foreground && !sibling && !this.isDiscarded(key))) {
+      if (!old && !repairsLeaf && !retained && (continues || partialTurn || foreground && !sibling && !this.isDiscarded(key))) {
         this.leaf = key;
         if (row.kind === 'compact') this.rememberCompaction(row);
         else if (!direct && row.parent === null) this.rememberCompaction(undefined);
@@ -591,6 +595,16 @@ export class TranscriptStore {
       seen.add(next.key);
       tip = next.key;
     }
+  }
+
+  /** `parent` is a record the hidden leaf hangs off: its parent, or above it through hidden records only. */
+  private besideHiddenLeaf(parent: string): boolean {
+    let row = this.leaf ? this.nodes.get(this.leaf) : undefined;
+    for (let steps = 0; row?.kind === 'hidden' && row.parent && steps < 64; steps++) {
+      if (row.parent === parent) return true;
+      row = this.nodes.get(row.parent);
+    }
+    return false;
   }
 
   private isDiscarded(key: string): boolean {

@@ -1,5 +1,6 @@
 import { stripTerminalEscapes } from './screen';
 import { inTranscriptExample } from './dialog-boundary';
+import { onlyHints } from './key-hints';
 
 /** Observation only: consuming this value never authorizes trusting a directory. */
 export interface DirectoryTrustDialog {
@@ -41,7 +42,7 @@ export function parseDirectoryTrust(viewport: string): DirectoryTrustDialog | un
   if (before.length && !rule.test(before.at(-1)!)) return;
   if (inTranscriptExample(before)) return;
   const section = lines.slice(start + 1).filter(Boolean);
-  if (!/^Enter to confirm\s*[·•]\s*Esc to cancel$/.test(section.at(-1) ?? '')) return;
+  if (!onlyHints(section.at(-1) ?? '', 'Enter to confirm', 'Esc to cancel')) return;
   const cwd = section[0];
   // Never reconstruct a clipped/multiline/relative path. The backend compares
   // this exact observation with the session's validated directory aliases.
@@ -98,8 +99,8 @@ const bypassText = ('In Bypass Permissions mode, Claude Code will not ask for yo
   'By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode. https://code.claude.com/docs/en/security').replace(/\s+/g, '');
 
 /** The consent Claude Code asks for the first time it starts with --dangerously-skip-permissions on a
- * machine, before anything else (2.1.300–2.1.337, the same text): "No, exit", focused at first, or
- * "Yes, I accept" (unnumbered; Enter confirms, Esc exits as well). Accepting writes
+ * machine, before anything else (2.1.300–2.1.341, the same text; 2.1.341 writes the keys' names in lower case):
+ * "No, exit", focused at first, or "Yes, I accept" (unnumbered; Enter confirms, Esc exits as well). Accepting writes
  * `skipDangerousModePermissionPrompt` to the user's settings, and it is not asked again. */
 export function parseBypassConsent(viewport: string): DirectoryTrustDialog | undefined {
   const lines = stripTerminalEscapes(viewport).split('\n').map(line => line.trim());
@@ -110,7 +111,7 @@ export function parseBypassConsent(viewport: string): DirectoryTrustDialog | und
   if (before.length && !rule.test(before.at(-1)!)) return;
   if (inTranscriptExample(before)) return;
   const section = lines.slice(start + 1).filter(Boolean);
-  if (section.length < 4 || !/^Enter to confirm\s*[·•]\s*Esc to cancel$/.test(section.at(-1)!)) return;
+  if (section.length < 4 || !onlyHints(section.at(-1)!, 'Enter to confirm', 'Esc to cancel')) return;
   const choices = section.slice(-3, -1).map(line => /^(❯\s*)?(No, exit|Yes, I accept)$/.exec(line));
   if (choices[0]?.[2] !== 'No, exit' || choices[1]?.[2] !== 'Yes, I accept' || !!choices[0][1] === !!choices[1][1]) return;
   if (section.slice(0, -3).join('').replace(/\s+/g, '') !== bypassText) return;

@@ -1,0 +1,40 @@
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? → Tea[39m
+     [37m· Which size? → Large[39m
+
+[97m●[39m Done question-two (ccm-question-two-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mCooked for 0s · done 4:17 PM[0m[39m[49m
+
+[37m[40m❯ [97mProbe question-two-multi ccm:question-two-multi[39m
+
+[37m[49m●[39m Answered Claude's questions:
+[2m[37m  ⎿  [0m[37m[49m· Which drink should we serve? → Tea[39m
+     [37m· Which snacks should we pack? → Fruit, Bread[39m
+
+[97m●[39m Done question-two-multi (ccm-question-two-multi-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mWorked for 0s · done 4:17 PM[0m[39m[49m
+
+[37m[40m❯ [97mProbe question-preview ccm:question-preview[39m
+[2m[37m[49m  ⎿  [0m[95m[49mInvalid tool parameters[39m
+
+[97m●[39m Done question-preview (ccm-question-preview-done).
+
+[2m[37m✻[0m[39m[49m [2m[37mWorked for 0s · done 4:17 PM
+
+[0m[37m[40m❯ [97mProbe question-long ccm:question-long[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0;2m[37m[49m · [0m[39m[49mScript
+
+  [2m│[0m[39m[49m We have two options for the deployment script, and each has trade-offs that matter for the team. The first keeps
+  [2m│[0m[39m[49m the old flags; the second is simpler but breaks scripts.
+  [2m│[0m[39m[49m
+  [2m│[0m[39m[49m Which one should we use?
+  [97m❯[39m [2m[37m1.[0m[39m[49m [97mKeep flags[39m
+       [2m[37mCompatible.[0m[39m[49m
+    [2m[37m2.[0m[39m[49m Simplify
+       [2m[37mBreaks old scripts that call it with the long flag names.[0m[39m[49m
+    [2m[37m3. [0m[37m[49mType something else[39m
+
+  [2m[37m↑/↓ to navigate · enter to select · esc to cancel[0m[39m[49m

@@ -1,0 +1,40 @@
+
+[31m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m[39m[49m [2m[37mv2.1.341[0m[39m[49m
+[31m▝▜[40m█████[49m█▀[39m  [2m[37mOpus 5.5 · API Usage Billing[0m[39m[49m
+[31m ▝▝   ▝▝ [39m  [2m[37m/tmp/ccm-sandbox/work[0m[39m[49m
+
+
+[37m[40m❯ [97mHello there ccm:hello[39m
+[49m
+[97m●[39m OK.
+
+[2m[37m✻[0m[39m[49m [2m[37mBrewed for 0s · done 4:18 PM
+[0m[39m[49m
+[37m∷[39m [2m[37mAuto mode lets Claude handle permission prompts automatically — Claude checks each tool call for risky actions[0m[39m[49m
+  [2m[37mand prompt injection before executing. Actions Claude identifies as safe are executed, while actions Claude [0m[39m[49m
+  [2m[37midentifies as risky are blocked and Claude may try a different approach. Ideal for long-running tasks. [0m[39m[49m
+  [2m[37mSessions are slightly more expensive. Claude can make mistakes that allow harmful commands to run, it's [0m[39m[49m
+  [2m[37mrecommended to only use in isolated environments. Shift+Tab to change mode.[0m[39m[49m
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [2m[37m(+4 earlier /btw)[0m[39m[49m
+  [2m[37m/btw question number 0 ccm:btwb[0m[39m[49m
+  [2m[37m/btw question number 1 ccm:btwb[0m[39m[49m
+  [2m[37m/btw question number 2 ccm:btwb[0m[39m[49m
+  [2m[37m/btw question number 3 ccm:btwb[0m[39m[49m
+  [2m[37m/btw question number 4 ccm:btwb[0m[39m[49m
+  [1m/btw [0;2m[37m[49mthe last of many ccm:btwb[0m[39m[49m
+
+    Short side answer.
+
+  [2m[37mtab to browse · c to copy · f to fork · x to clear history · esc to close[0m[39m[49m

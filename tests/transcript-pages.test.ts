@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { Backend, projectSlug } from '../src/backend';
 import { Transport, type CommandOptions } from '../src/backend/transport';
-import { TranscriptPages } from '../src/backend/transcript-pages';
+import { TranscriptPages, type HistoryCursor } from '../src/backend/transcript-pages';
 import { JsonlDecoder } from '../src/core/jsonl';
 import { Controller } from '../src/main/controller';
 import { WorkspaceStore } from '../src/main/store';
@@ -112,6 +112,24 @@ test('cold tail, reverse pages and forward appends cover each original byte exac
   assert.equal(decoder.invalidLines, 0);
   assert.deepEqual(Buffer.concat([...pages, live.jsonl]), Buffer.concat([original, appended]));
   assert.equal((await poll()).jsonl.length, 0);
+});
+
+test('request records (api-request…, no uuid) are no rows of the first page', posix, async t => {
+  const { workspace, sessionId, file, backend, row, poll } = await fixture(t);
+  // Claude Code records each API request; a turn of tool calls has one per call.
+  const request = (i: number) => JSON.stringify({ type: 'api-request', sessionId, id: `r${i}` }) + '\n';
+  const original = Buffer.from(Array.from({ length: 60 }, (_, i) =>
+    row('user', 'u' + i, '第' + i + '问') + Array.from({ length: 10 }, (_, j) => request(10 * i + j)).join('') + row('assistant', 'a' + i, '答' + i)).join(''));
+  await writeFile(file, original);
+  const first = await poll();
+  assert.equal(new JsonlDecoder().push(first.jsonl).filter(r => r.type === 'user').length, 24, 'not cut at 256 lines');
+  const pages = [first.jsonl];
+  for (let cursor: HistoryCursor | undefined = first.olderCursor; cursor;) {
+    const page = await backend.readOlderHistory(workspace, sessionId, cursor);
+    pages.unshift(page.jsonl);
+    cursor = page.olderCursor;
+  }
+  assert.deepEqual(Buffer.concat(pages), original, 'every byte once');
 });
 
 test('首屏补齐跨过 5 MiB 工具回执的整轮，普通上翻不重读回执', posix, async t => {

@@ -28,7 +28,7 @@ export function btwScenario({ startChat, poll, delay }) {
       const status = () => page.locator(panel).getAttribute('data-btw-status', { timeout: 2_000 }).catch(() => null);
       const waitStatus = (wanted, timeout = 30_000) => page.waitForFunction(([selector, value]) => document.querySelector(selector)?.dataset.btwStatus === value, [panel, wanted], { timeout });
       /** Claude Code's own input box is back (its panel closed). */
-      const boxBack = () => poll(() => ui.screen(), screen => /^❯ /mu.test(screen ?? '') && !/Esc to close\s*$/u.test((screen ?? '').trimEnd()), 20_000);
+      const boxBack = () => poll(() => ui.screen(), screen => /^❯ /mu.test(screen ?? '') && !/esc to close\s*$/iu.test((screen ?? '').trimEnd()), 20_000);
       const ask = async question => {
         await page.locator(sel.composer).fill(`/btw ${question}`);
         await page.locator(sel.composer).press('Enter');

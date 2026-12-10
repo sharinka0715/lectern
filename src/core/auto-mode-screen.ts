@@ -1,3 +1,5 @@
+import { onlyHints } from './key-hints';
+
 /** "Make auto mode your default permission mode?", which Claude Code 2.1.300+
  * shows at startup to a user whose own default permission mode is manual. Lectern
  * starts its sessions with auto mode as the default (launch-settings.ts), so it does
@@ -14,8 +16,8 @@ const YES = 'Yes, set auto mode as my default permission mode';
 const NO = 'No, keep manual mode';
 const BODY = 'Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.';
 
-/** Lines without terminal escapes (screen.ts parseAutoModeNudge takes a viewport);
- * kept import-free so the screen classifier can use it without a dependency cycle. */
+/** Lines without terminal escapes (screen.ts parseAutoModeNudge takes a viewport); this file
+ * imports nothing that imports screen.ts, so the screen classifier can use it without a cycle. */
 export function parseAutoModeNudgeLines(rawLines: readonly string[]): AutoModeNudge | undefined {
   const lines = rawLines.map(line => line.replace(/\u00a0/g, ' ').trimEnd());
   while (lines.length && !lines.at(-1)) lines.pop();
@@ -59,12 +61,13 @@ export function parseAutoModeNudgeLines(rawLines: readonly string[]): AutoModeNu
  *     Enter to stay in auto mode · shift+Tab to leave for accept edits mode and stop · Esc to cancel
  *
  * Shift+Tab is refused while the dialog does not fit the terminal; the footer then
- * says "… and stop (needs a taller window)". Esc stops the turn. Never answered by
- * Lectern on its own: the choice is a safety decision. */
+ * says "… and stop (needs a taller window)". Esc stops the turn. 2.1.341 writes the keys'
+ * names in lower case ("enter to stay … · shift+tab to leave … · esc to cancel"). Never
+ * answered by Lectern on its own: the choice is a safety decision. */
 export interface AutoModeUnavailable { title: string; paragraphs: string[]; footer: string; canLeave: boolean }
 
 export const AUTO_MODE_UNAVAILABLE_TITLE = "Auto mode can't check actions in this session";
-const UNAVAILABLE_FOOTER = /^Enter to stay in auto mode · shift\+Tab to leave for accept edits mode and stop( \(needs a taller window\))? · Esc to cancel$/u;
+const STAY = 'Enter to stay in auto mode', LEAVE = 'shift+Tab to leave for accept edits mode and stop', CANCEL = 'Esc to cancel';
 
 /** A keyed dialog: its exact `heading` under a full-width rule, with only paragraphs
  * indented alike below it, as the last thing on screen; also when a short terminal cuts
@@ -98,9 +101,9 @@ export function parseAutoModeUnavailableLines(rawLines: readonly string[]): Auto
   if (!body) return;
   const paragraphs = paragraphsOf(body);
   const footer = paragraphs.pop() ?? '';
-  const keys = UNAVAILABLE_FOOTER.exec(footer);
-  if (!keys || paragraphs.length < 2) return;
-  return { title: AUTO_MODE_UNAVAILABLE_TITLE, paragraphs, footer, canLeave: !keys[1] };
+  const canLeave = onlyHints(footer, STAY, LEAVE, CANCEL);
+  if (!canLeave && !onlyHints(footer, STAY, `${LEAVE} (needs a taller window)`, CANCEL) || paragraphs.length < 2) return;
+  return { title: AUTO_MODE_UNAVAILABLE_TITLE, paragraphs, footer, canLeave };
 }
 
 /** Claude Code 2.1.300–2.1.310 in the same situation as "Auto mode can't check actions"
@@ -126,7 +129,6 @@ export function parseAutoModeUnavailableLines(rawLines: readonly string[]): Auto
  * back, so it is read by its heading and footer, not by version. Only the card answers it. */
 export interface AutoModeBillingNotice { title: string; paragraphs: string[]; footer: string }
 export const AUTO_MODE_BILLING_TITLE = "We're changing auto mode to no longer charge for classifier requests in Claude Code.";
-export const AUTO_MODE_BILLING_FOOTER = 'Enter to continue · Esc to cancel';
 
 /** True while the notice holds the screen, readable or not (screen.ts classifies it as waiting). */
 export function showsAutoModeBillingNotice(lines: readonly string[]): boolean {
@@ -138,7 +140,7 @@ export function parseAutoModeBillingNoticeLines(rawLines: readonly string[]): Au
   if (!body) return;
   const paragraphs = paragraphsOf(body);
   const footer = paragraphs.pop() ?? '';
-  if (footer !== AUTO_MODE_BILLING_FOOTER || paragraphs.length < 2) return;
+  if (!onlyHints(footer, 'Enter to continue', CANCEL) || paragraphs.length < 2) return;
   // Every known wording says why this session is left out and that the requests stay billed.
   if (!/^However, this session isn't eligible\b/u.test(paragraphs[0]) || !paragraphs.some(part => /\bclassifier requests are billed as before\b/u.test(part))) return;
   return { title: AUTO_MODE_BILLING_TITLE, paragraphs, footer };

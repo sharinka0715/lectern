@@ -125,7 +125,7 @@ async function probe(write) {
     const before = await rows(); current.pending = {toolUse:before.some(r=>Array.isArray(r.message?.content)&&r.message.content.some(b=>b.id===toolId)),status:registration.status,waitingFor:registration.waitingFor??null};
     assert.deepEqual(current.pending,{toolUse:true,status:'waiting',waitingFor:'input needed'});
     await drive();
-    await wait(s=>!s.includes('Enter to select') && !s.includes('Ready to submit your answers?'),name+' closed');
+    await wait(s=>!/enter to select/i.test(s) && !s.includes('Ready to submit your answers?'),name+' closed');
     let outcome;
     for(let i=0;i<60;i++) {
       outcome = (await rows()).flatMap(row => { const content=row.message?.content;

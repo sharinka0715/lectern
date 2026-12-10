@@ -1,4 +1,5 @@
 import { inTranscriptExample } from './dialog-boundary';
+import { onlyHints } from './key-hints';
 
 /** Parsed evidence only. The caller must separately match a user-authorized target. */
 export interface ModelSwitchConfirmation {
@@ -41,7 +42,7 @@ export function parseCacheConfirmationLines(rawLines: readonly string[]): ModelS
   if (inTranscriptExample(done < 0 ? before : lines.slice(done + 1, start).filter(Boolean))) return;
   const kind = lines[start] === 'Switch model?' ? 'model' as const : 'effort' as const;
   const section = lines.slice(start + 1).filter(Boolean);
-  const footerObserved = /^Enter to confirm\s*[·•]\s*Esc to cancel$/.test(section.at(-1) ?? '');
+  const footerObserved = onlyHints(section.at(-1) ?? '', 'Enter to confirm', 'Esc to cancel');
   // Claude 2.1.319 ends this exact dialog immediately after its two choices.
   // Without printed key hints, also require the native separator above it.
   if (!footerObserved && (!before.length || kind === 'effort')) return;

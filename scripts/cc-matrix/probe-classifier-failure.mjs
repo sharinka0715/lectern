@@ -54,7 +54,7 @@ const localCheck = args.includes('--local') ? { CLAUDE_CODE_AUTO_MODE_SERVER: '0
 const screenOf = (sandbox, pane) => sandbox.capture(pane).split('\n').map(row => row.trimEnd()).join('\n').replace(/\n+$/, '');
 const composerReady = screen => /^❯\s*$/m.test(screen) && /^\s*─{20,}/m.test(screen);
 // A native prompt waiting for an answer: an option list or a key-hint footer at the bottom.
-const prompting = screen => /(?:Esc to cancel(?: · [^\n]*)?|Enter to \S[^\n]*)\s*$/.test(screen) && !composerReady(screen.split('\n').slice(-4).join('\n'));
+const prompting = screen => /(?:Esc to cancel(?: · [^\n]*)?|Enter to \S[^\n]*)\s*$/i.test(screen) && !composerReady(screen.split('\n').slice(-4).join('\n'));
 const running = screen => /esc to interrupt/i.test(screen);
 const footerMode = screen => screen.split('\n').map(row => row.trim()).filter(Boolean).reverse().find(row => /mode on|manual mode|accept edits|bypass|shift\+tab/i.test(row)) ?? '';
 

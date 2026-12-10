@@ -49,7 +49,7 @@ for (const version of versions) {
     const until = async (test, ms = 30_000) => { for (const end = Date.now() + ms; Date.now() < end; await delay(150)) if (test(screen())) return true; note('timeout', screen()); return false; };
     const idle = () => until(s => /^❯\s*$/m.test(s) && !/esc to interrupt/.test(s));
     const send = async (text, reply) => { keys('-l', text); await delay(400); keys('Enter'); if (reply) { await until(s => s.includes(reply)); await delay(600); await idle(); } };
-    const btw = async question => { keys('-l', `/btw ${question}`); await delay(500); keys('Enter'); await until(s => /Esc to close/.test(s) && !/Answering…/.test(s)); await delay(400); };
+    const btw = async question => { keys('-l', `/btw ${question}`); await delay(500); keys('Enter'); await until(s => /esc to close/i.test(s) && !/Answering…/.test(s)); await delay(400); };
     await idle();
     await send('First prompt ccm:rw1', 'Reply 1.');
     await btw('a quick side question'); keys('Escape'); await delay(500); await idle();

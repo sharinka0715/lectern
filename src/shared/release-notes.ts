@@ -51,6 +51,11 @@ export const releaseNotes: ReleaseNote[] = [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [
+      ['Claude Code 2.1.341 的目录信任、完全放行、切换模型、权限、问答、/btw、回退等对话框重新显示为卡片并可以操作。',
+        'Claude Code 2.1.341 dialogs (folder trust, full access, switching model, permissions, questions, /btw, rewind) show as cards and work again.'],
+      ['停止正在运行的工具调用后，回复不再偶尔丢失「已中断」标记（Claude Code 2.1.340 起）。',
+        'A reply whose running tool call was stopped no longer sometimes loses its interrupted mark (Claude Code 2.1.340 and later).'],
+      ['对话记录里特别长的请求记录不再引起「有记录无法读取」提示。', 'An overlong request record in the transcript no longer shows "some records could not be read".'],
       ['回复结束后「本轮已结束，N 个后台代理仍在运行」按此刻仍在进行的子代理计数，与活动卡片、侧栏一致，中断后也显示。',
         'The banner after a reply counts the background subagents still going, matching the activity card and sidebar, and also shows after a stopped reply.'],
       ['子代理回合结束但它自己的后台命令或子代理仍在跑时，显示「等待后台任务」并算运行中，不再显示「已完成」。',

@@ -1,9 +1,12 @@
+import { isRequestRecord } from './jsonl';
+
 /** Only durable, newline-terminated main-session replies can raise a sidebar notification.
  * In particular an idle redraw, tool result, truncated answer or lone timing row cannot. */
 export function completedReplyOffset(data: Buffer, start: number, after: number, sessionId: string): number | undefined {
   let completed: number | undefined;
   let candidate: string | null | undefined;
   for (let at = 0, lf: number; (lf = data.indexOf(10, at)) !== -1; at = lf + 1) {
+    if (isRequestRecord(data.subarray(at, lf))) continue;
     let row;
     try { row = JSON.parse(data.toString('utf8', at, lf)); } catch { candidate = undefined; continue; }
     if (!row || typeof row !== 'object' || row.isSidechain || row.sessionId && row.sessionId !== sessionId) continue;

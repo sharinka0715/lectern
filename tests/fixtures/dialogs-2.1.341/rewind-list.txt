@@ -1,0 +1,40 @@
+
+
+✻ Sautéed for 0s · done 1:32 PM
+
+❯ Second fixture prompt ccm:rewind-compact-before
+
+● Fixture second reply.
+
+✻ Sautéed for 0s · done 1:32 PM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+
+❯ Third fixture prompt ccm:rewind-compact-after
+
+● Fixture third reply.
+
+✻ Worked for 0s · done 1:32 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    First fixture prompt ccm:rewind-compact-early
+    No code changes
+
+    Second fixture prompt ccm:rewind-compact-before
+    No code changes
+
+    /compact
+    No code changes
+
+    Third fixture prompt ccm:rewind-compact-after
+    No code changes
+
+  ❯ (current)
+
+
+
+  ↑/↓ to navigate · enter to continue · esc to cancel

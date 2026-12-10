@@ -14,14 +14,15 @@ const page = (name: string) => readFileSync(new URL(`./fixtures/btw/${name}.txt`
 const text = (name: string) => { const panel = readBtw(page(name))!; return btwText(btwLines(panel.rows, panel.width)); };
 
 test('the panel reads in every layout: questions, the one shown, its answer or the spinner, the keys offered', () => {
-  for (const version of ['2.1.300', '2.1.321', '2.1.326', '2.1.330', '2.1.332']) {
+  for (const version of ['2.1.300', '2.1.321', '2.1.326', '2.1.330', '2.1.332', '2.1.341']) {
     const panel = readBtw(page(`${version}-settled`))!;
     assert.deepEqual([panel.questions, panel.selected, panel.answering, panel.width], [['stream please ccm:btws'], 0, false, 120], version);
     assert.equal(panel.indent, version < '2.1.326' ? 4 : version === '2.1.326' ? 3 : 2, version);
     assert.ok(panel.hints.includes('copy') && panel.hints.includes('fork') && panel.hints.at(-1) === 'close', version);
     assert.match(text(`${version}-settled`), /^Streaming side answer: word0 .* word39$/u, `${version}: one line, its wrapping undone`);
   }
-  for (const name of ['2.1.330-answering', '2.1.332-answering', '2.1.300-busy-answering', '2.1.326-busy-answering', '2.1.332-busy-answering']) {
+  for (const name of ['2.1.330-answering', '2.1.332-answering', '2.1.300-busy-answering', '2.1.326-busy-answering', '2.1.332-busy-answering',
+    '2.1.341-answering', '2.1.341-busy-answering']) {
     const panel = readBtw(page(name))!;
     assert.equal(panel.answering, true, name);
     assert.ok(!panel.hints.includes('copy'), name);
@@ -35,6 +36,12 @@ test('the panel reads in every layout: questions, the one shown, its answer or t
   assert.deepEqual([browse.selected, browse.hints.includes('fork')], [2, false]);
   assert.ok(showsQuestion(readBtw(page('2.1.332-long-question'))!, 'a long question that wraps ' + Array.from({ length: 30 }, (_, i) => `part${i}`).join(' ') + ' ccm:btwb'));
   assert.equal(text('2.1.332-error'), '(API error: 400 Scripted failure)');
+  // 2.1.341: the keys' names in lower case, "tab to browse" for "⇧←/→ to browse".
+  assert.deepEqual(readBtw(page('2.1.341-many'))!.hints, ['browse', 'copy', 'fork', 'clear', 'close']);
+  assert.deepEqual([readBtw(page('2.1.341-many'))!.earlier, readBtw(page('2.1.341-browse'))!.hints.includes('fork')], [4, false]);
+  assert.deepEqual(readBtw(page('2.1.341-long-top'))!.hints, ['scroll', 'browse', 'copy', 'fork', 'clear', 'close']);
+  assert.equal(text('2.1.341-error'), '(API error: 400 Scripted failure)');
+  assert.deepEqual(['2.1.341-answering', '2.1.341-busy-answering', '2.1.341-busy-settled'].map(name => btwMainWorking(page(name))), [false, true, true]);
   // Not the panel: the input box, a rewind menu.
   assert.equal(readBtw(readFileSync(new URL('./fixtures/rewind-choices/2.1.332-code-confirm.txt', import.meta.url), 'utf8')), undefined);
   assert.equal(readBtw(page('2.1.332-settled').replace(/Esc to close/u, 'Esc to cancel')), undefined);

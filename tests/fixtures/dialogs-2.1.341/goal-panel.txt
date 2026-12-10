@@ -1,0 +1,40 @@
+  ⎿  · Which drink should we serve? → Tea
+     · Which size? → Large
+
+● Done question-two (ccm-question-two-done).
+
+✻ Cooked for 0s · done 4:17 PM
+
+❯ Probe question-two-multi ccm:question-two-multi
+
+● Answered Claude's questions:
+  ⎿  · Which drink should we serve? → Tea
+     · Which snacks should we pack? → Fruit, Bread
+
+● Done question-two-multi (ccm-question-two-multi-done).
+
+✻ Worked for 0s · done 4:17 PM
+
+❯ Probe question-preview ccm:question-preview
+  ⎿  Invalid tool parameters
+
+● Done question-preview (ccm-question-preview-done).
+
+✻ Worked for 0s · done 4:17 PM
+
+❯ Probe question-long ccm:question-long
+
+● Answered Claude's questions:
+  ⎿  · We have two options for the deployment script, and each has trade-offs that matter for the team. The first keeps
+     the old flags; the second is simpler but breaks scripts. Which one should we use? → Keep flags
+
+● Done question-long (ccm-question-long-done).
+
+✻ Cogitated for 0s · done 4:17 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Goal
+
+  No goal set
+  /goal <condition> to set one
+
+  esc to close

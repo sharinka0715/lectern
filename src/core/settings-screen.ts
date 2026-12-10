@@ -8,6 +8,7 @@ import { withoutGoalIndicator } from './goal-screen';
 import { parseCacheConfirmationLines, type ModelSwitchConfirmation } from './model-switch-confirmation';
 import { hasCurrentApiErrorBeforeRetry } from './api-error-recovery';
 import { turnComposer } from './turn-controls';
+import { hasHints } from './key-hints';
 export type { ModelSwitchConfirmation } from './model-switch-confirmation';
 
 export type SettingKind = 'model' | 'effort';
@@ -221,7 +222,7 @@ function parseEffort(lines: string[], bounds: { start: number; end: number }): S
     current: false, focused: index === focus[0].index }));
   // Offered only when dynamic workflows are on and the model supports it.
   const toggle = /\bUltracode\s+(on|off)\s*$/u.exec(section[trackIndex].slice(track.index + track[0].length));
-  const ultracode = toggle && /\bTab to toggle\s*$/u.test(labels) ? toggle[1] as 'on' | 'off' : undefined;
+  const ultracode = toggle && hasHints(labels.trim().split(/\s{2,}/u).at(-1)!, 'Tab to toggle') ? toggle[1] as 'on' | 'off' : undefined;
   return finishMenu({ kind: 'effort', options, ...pagination(section), ...controls(lines[bounds.end]), ...(ultracode && { ultracode }),
     effortFocusCell: { linesAboveFooter: section.length - labelRow, column: cells[focus[0].index].column },
     observedEffort: { value: options[focus[0].index].label, source: 'effort-focus' } });

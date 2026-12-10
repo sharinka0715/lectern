@@ -3,7 +3,7 @@ import { t } from '../shared/i18n';
 import { isTranscriptTurnStart } from '../core/transcript-store';
 import { adoptSidechain } from '../core/subagent-records';
 import { goalStatusOf } from '../core/goal-records';
-import type { JsonRecord } from '../core/jsonl';
+import { isRequestRecord, type JsonRecord } from '../core/jsonl';
 import { diagnostic } from '../diagnostics';
 import type { Workspace } from '../shared/types';
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
@@ -363,15 +363,17 @@ start=0; end=${cursor.before}
     while (newline >= 0) {
       const start = newline === 0 ? 0 : data.lastIndexOf(10, newline - 1) + 1;
       const bytes = data.subarray(start, newline);
+      // A request record (jsonl.ts isRequestRecord) is no row of the conversation.
+      const request = isRequestRecord(bytes);
       // Larger records can be displayed; avoid parsing a multi-MB attachment
       // again merely to decide where to cut this page.
-      if (bytes.length < WINDOW) {
+      if (bytes.length < WINDOW && !request) {
         try {
           const record = JSON.parse(bytes.toString('utf8'));
           if (record && typeof record === 'object' && this.turnStart(record)) turns++;
         } catch { /* The normal decoder reports malformed records. */ }
       }
-      if (++rows >= PAGE_ROWS || turns >= PAGE_TURNS) { first = start; break; }
+      if (!request && ++rows >= PAGE_ROWS || turns >= PAGE_TURNS) { first = start; break; }
       newline = start - 1;
     }
     // Keep intersected turns. Only the projected branch can tell whether a

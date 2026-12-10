@@ -63,7 +63,7 @@ async function sample(version, width, named, binary, out) {
     send('-l', 'Ask the three sample questions ccm:mixed');
     await delay(200);
     send('Enter');
-    await wait(/Enter to select/, 'first question');
+    await wait(/enter to select/i, 'first question');
     await delay(500);
     save('first');
     const { tool_input: input } = JSON.parse(await readFile(hook, 'utf8'));
