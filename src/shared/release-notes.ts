@@ -36,12 +36,24 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.3.7-antigravity.2',
-    features: [],
+    features: [
+      ['Antigravity 的模型菜单里可以切到 Orchestrator，悬停可查看保存的 Planner 和 Executor。',
+        'Antigravity conversations can switch to Orchestrator from the model menu; the hover shows the saved Planner and Executor.'],
+    ],
     changes: [
+      ['Antigravity 底部栏的上下文和额度显示为整数，悬停时给出精确值。',
+        "Antigravity's status bar shows context and quota as whole percentages, with the exact value on hover."],
+      ['Antigravity 订阅额度按当前模型显示 Gemini 或 Claude 与 GPT 一组，悬停时列出两组。',
+        "Antigravity's subscription quota shows the current model's group (Gemini, or Claude and GPT); the hover lists both."],
+      ['Antigravity 的权限模式改用与 Claude Code 相同的名称，也不再显示提示缓存倒计时。',
+        "Antigravity's permission mode uses the same names as Claude Code's, and the prompt cache countdown is no longer shown."],
       ['目标机的 Claude Code 早于 2.1.321 时提示版本过旧，兼容测试不再覆盖 2.1.300 和 2.1.310。',
         'Lectern warns when a machine\'s Claude Code is older than 2.1.321, as the compatibility tests no longer cover 2.1.300 and 2.1.310.'],
     ],
-    fixes: [],
+    fixes: [
+      ['订阅登录时 Antigravity 的模型按钮不再把推理强度显示两遍。',
+        "On a signed-in account, Antigravity's model button no longer shows the reasoning effort twice."],
+    ],
   },
   {
     version: '0.3.7-antigravity.1',
