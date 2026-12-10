@@ -1,0 +1,52 @@
+{
+ "cwd": "/home/user/project-sandbox/ws",
+ "session_id": "075ed343-f510-4ac3-a255-9bb125ebda7f",
+ "conversation_id": "075ed343-f510-4ac3-a255-9bb125ebda7f",
+ "transcript_path": "/home/user/project-sandbox/home/.gemini/antigravity/brain/075ed343-f510-4ac3-a255-9bb125ebda7f/.system_generated/logs/transcript.jsonl",
+ "model": {
+  "id": "Orchestrator (Neon)",
+  "display_name": "Orchestrator (Neon)"
+ },
+ "workspace": {
+  "current_dir": "/home/user/project-sandbox/ws",
+  "project_dir": "/home/user/project-sandbox/ws"
+ },
+ "version": "1.5.27",
+ "context_window": {
+  "total_input_tokens": 0,
+  "total_output_tokens": 0,
+  "context_window_size": 1048576,
+  "used_percentage": 0,
+  "remaining_percentage": 100,
+  "current_usage": null
+ },
+ "exceeds_200k_tokens": null,
+ "product": "antigravity",
+ "quota": {
+  "3p-5h": {
+   "remaining_fraction": 1
+  },
+  "3p-weekly": {
+   "remaining_fraction": 0.986014,
+   "reset_time": "2026-12-15T07:45:42Z",
+   "reset_in_seconds": 457980
+  },
+  "gemini-5h": {
+   "remaining_fraction": 0.79120195,
+   "reset_time": "2026-12-10T04:47:24Z",
+   "reset_in_seconds": 15282
+  },
+  "gemini-weekly": {
+   "remaining_fraction": 0.83529985,
+   "reset_time": "2026-12-14T01:12:15Z",
+   "reset_in_seconds": 347973
+  }
+ },
+ "agent_state": "idle",
+ "cycle_mode": "auto",
+ "sandbox": {
+  "enabled": false
+ },
+ "plan_tier": "Google AI Pro",
+ "terminal_width": 140
+}

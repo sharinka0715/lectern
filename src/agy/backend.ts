@@ -11,7 +11,7 @@ import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, Subagent
 import { agentWords, t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
-import { agyModelCatalog, agyModelName } from './models';
+import { agyModelCatalog, agyModelFamily, agyModelName, agyOrchestratorSettings, parseAgyModelList } from './models';
 import { agySkillItems } from '../shared/agy-commands';
 import { agyImageMentions, agyPastedPath } from './attachments';
 import { diagnostic } from '../diagnostics';
@@ -38,6 +38,8 @@ import { AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFO
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
 /** agy's own settings (what a conversation's settings file adds to or replaces). */
 const AGY_SETTINGS = '~/.gemini/antigravity-cli/settings.json';
+/** How much of a settings file the model list reads for the Orchestrator's roles. */
+const SAVED_LIMIT = 256 * 1024;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Text compared with what agy shows: no whitespace (the box wraps and indents rows). */
@@ -76,6 +78,8 @@ export class AgyBackend {
   private readonly rewinding = new Map<string, number>();
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
+  /** Model ids → the names agy reports them by (its model lists as read): what a `/model <id>` switch is confirmed by. */
+  private readonly modelNames = new Map<string, string>();
   /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
   /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
   private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string>;
@@ -850,11 +854,19 @@ ${bounded(`${agy} models </dev/null 2>/dev/null`)}
 printf '\\0'
 ${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}
 printf '\\0'
-case "\${AGY_LLM_GATEWAY_URL:-}" in ('') printf none ;; (*) printf gateway ;; esac`,
-      { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 256 * 1024 });
-    const [version, list = '', current = '', route = ''] = stdout.toString('utf8').split('\0');
-    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined, route.trim() === 'gateway');
+case "\${AGY_LLM_GATEWAY_URL:-}" in ('') printf none ;; (*) printf gateway ;; esac
+printf '\\0'
+head -c ${SAVED_LIMIT} ${expandPath(AGY_SETTINGS)} 2>/dev/null
+printf '\\0'
+${settings ? `head -c ${SAVED_LIMIT} ${settingsPathExpression(settings)} 2>/dev/null` : ':'}`,
+      { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 1024 * 1024 });
+    const [version, list = '', current = '', route = '', own = '', custom = ''] = stdout.toString('utf8').split('\0');
+    // The Orchestrator's Planner and Executor, saved where agy keeps them: read with the list, so a list read again
+    // after a switch has them too.
+    const catalog = agyModelCatalog(list, current, /^\d+\.\d+\.\d+/.test(version.trim()) ? version.trim() : undefined, route.trim() === 'gateway',
+      agyOrchestratorSettings(own, custom));
     if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed', agentWords('agy')));
+    for (const row of parseAgyModelList(list)) this.modelNames.set(row.id, row.label);
     return catalog;
   }
   /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
@@ -907,9 +919,12 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
       throw new Error(t('agy.dialogChanged'));
     }
     await this.keys(workspace, pane.id, 'Enter');
+    // A model: by the name the list gives that id when it names no effort ("Orchestrator (Neon)", which other variants
+    // share a row with); a model with efforts by its row's name, at whatever effort agy gives it.
+    const listed = this.modelNames.get(value), exact = listed && !agyModelName(listed).effort ? listed : undefined;
     const matches = (status: AgyStatus | undefined) => kind === 'effort' ? status?.effort?.toLowerCase() === value
-      : !!status && [status.modelId, status.modelName, status.modelName && agyModelName(status.modelName).base].includes(label)
-        || status?.modelId === value;
+      : !!status && (status.modelId === value || (exact ? [status.modelId, status.modelName].includes(exact)
+        : [status.modelId, status.modelName, status.modelName && agyModelName(status.modelName).base, status.modelName && agyModelFamily(status.modelName)].includes(label)));
     for (let attempt = 0; attempt < 50; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 200));
       const { stdout } = await this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: `agy.${kind}.status` });

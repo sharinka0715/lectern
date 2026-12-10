@@ -76,4 +76,13 @@ export const agy = {
   relaunchFooter: ['选择后确认，即用新强度重启对话', 'Choose a level and confirm to restart the conversation at it'],
   relaunched: ['已用 {level} 强度重启对话', 'Restarted the conversation at {level} effort'],
   writeInUnconfirmed: ['没有确认答案已填进 Antigravity CLI 的输入栏，请在终端里查看。', "Couldn't confirm the answer reached Antigravity CLI's answer field; check the terminal."],
+  orchestratorRoles: ['Planner：{planner}；Executor：{executor}', 'Planner: {planner}; Executor: {executor}'],
+  orchestratorRoleUnsaved: ['默认', 'default'],
+  orchestratorUnsavedShort: ['Planner 和 Executor 用默认设置', 'Planner and Executor on their defaults'],
+  orchestratorSaved: ['这台机器保存的设置：{roles}', 'Saved on this machine: {roles}'],
+  orchestratorUnsaved: ['这台机器没有保存 Planner 和 Executor 的设置，用 Antigravity CLI 的默认设置', "This machine has no Planner or Executor saved, so Antigravity CLI's defaults apply"],
+  orchestratorModel: ['Orchestrator 由 Planner 规划、Executor 执行。{saved}。它们的模型和推理强度请在终端里用 /model 调整。',
+    'Orchestrator plans with a Planner and works with an Executor. {saved}. Set their models and efforts with /model in the terminal.'],
+  orchestratorEffort: ['Orchestrator 没有统一的推理强度：Planner 和 Executor 各有自己的模型和强度，请在终端里用 /model 调整。{saved}。',
+    'Orchestrator has no single effort: the Planner and the Executor each have their own model and effort; set them with /model in the terminal. {saved}.'],
 } as const;

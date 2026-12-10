@@ -5,6 +5,7 @@ import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices,
 import { tip } from "./Tooltip";
 import { reportActionError } from "./diagnostics";
 import { agentWords, t } from '../shared/i18n';
+import { orchestratorRoles, orchestratorSaved } from '../shared/agy-orchestrator';
 
 type Kind = "model" | "effort";
 const names = (kind: Kind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -82,12 +83,16 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
   // Antigravity CLI through an enterprise model gateway: each model's own default level (none for one it doesn't know).
   const fallback = catalog?.gateway ? (modelRow ?? defaultRow)?.defaultEffort : catalog?.defaults.effort;
   const defaultEffort = fallback && levels.includes(fallback) ? fallback : undefined;
+  // Antigravity CLI's Orchestrator: its saved Planner and Executor, each with its own effort (set in the terminal).
+  const orchestrator = (modelRow ?? (choices.model === undefined ? defaultRow : undefined))?.orchestrator;
+  const saved = orchestrator && orchestratorSaved(orchestrator);
   const label = (kind: Kind) => kind === "model"
     ? modelRow?.label ?? (defaultRow ? t('settings.defaultValue', { value: defaultRow.label }) : names("model"))
     : choices.effort ?? (defaultEffort ? t('settings.defaultValue', { value: defaultEffort }) : names("effort"));
   const rows = openKind === "model"
     ? [{ key: "", value: undefined, label: t('settings.default'), description: defaultRow ? t('settings.defaultModelFor', { label: defaultRow.label }) : t('settings.defaultModel') },
-      ...(catalog?.models ?? []).filter(row => row.value !== "default").map(row => ({ key: row.value, value: row.value, label: row.label, description: row.description }))]
+      ...(catalog?.models ?? []).filter(row => row.value !== "default").map(row => ({ key: row.value, value: row.value, label: row.label,
+        description: row.description ?? (row.orchestrator && orchestratorRoles(row.orchestrator)) }))]
     : [{ key: "", value: undefined, label: t('settings.default'), description: defaultEffort ? t('settings.defaultEffortFor', { label: defaultEffort }) : t('settings.defaultEffort') },
       ...levels.map(level => ({ key: level, value: level, label: level, description: undefined }))];
   function choose(value: string | undefined) {
@@ -99,8 +104,9 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
     {(["model", "effort"] as const).map(kind => <button key={kind} type="button" className={`session-setting-trigger${openKind === kind ? " selected" : ""}`}
       data-setting-kind={kind} aria-label={t('settings.choose', { kind })} aria-haspopup="dialog" aria-expanded={openKind === kind}
       disabled={disabled || (kind === "effort" && !!catalog && !levels.length)}
-      {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length ? t('settings.effortUnsupported')
-        : `${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`)}
+      {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length
+        ? saved ? t('agy.orchestratorEffort', { saved }) : t('settings.effortUnsupported')
+        : `${kind === "model" && saved ? `${t('agy.orchestratorModel', { saved })}\n` : ""}${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`)}
       onClick={() => setOpenKind(openKind === kind ? undefined : kind)}>
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}

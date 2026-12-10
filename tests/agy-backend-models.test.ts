@@ -4,6 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
@@ -34,6 +36,9 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
   const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agymodels', ...args].map(q).join(' '), 'agymodels', agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
+  // The Orchestrator's roles as agy saves them from its /model panel (which this sign-in doesn't show).
+  const settingsFile = join(sandbox.state, 'settings.json'), roles = { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 3.5 Flash (Low)' };
+  writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, 'utf8')), orchestrator: roles }, null, 2));
   const workspace: Workspace = { id: 'agy-adc', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
   const status = async (id: string) => (await backend.readSession(workspace, id)).statusLine;
   try {
@@ -68,6 +73,20 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
     // An effort the model lacks is refused by agy, and the switch reports agy's words.
     await idle();
     await assert.rejects(backend.switchSetting(workspace, id, pid, 'effort', 'xhigh', 'xhigh'), /has no "xhigh" effort/);
+    // The Orchestrator in one step (`/model <id>`, its saved Planner and Executor kept), with no effort of its own; and back.
+    const orchestrator = again.models.find(row => row.orchestrator);
+    assert.deepEqual(orchestrator && [orchestrator.value, orchestrator.label, orchestrator.orchestrator], ['gemini-pro-orchestrator', 'Orchestrator', roles]);
+    await idle();
+    await backend.switchSetting(workspace, id, pid, 'model', orchestrator!.value, orchestrator!.label);
+    assert.deepEqual([(await status(id))?.modelFamily, (await status(id))?.effort], ['Orchestrator', undefined]);
+    assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')).orchestrator, roles);
+    const saved = await backend.modelCatalog(workspace);
+    assert.deepEqual([saved.defaults.settingModel, saved.models.find(row => row.orchestrator)?.orchestrator], ['gemini-pro-orchestrator', roles]);
+    await idle();
+    await assert.rejects(backend.switchSetting(workspace, id, pid, 'effort', 'high', 'high'), /isn't adjustable for Orchestrator/);
+    await idle();
+    await backend.switchSetting(workspace, id, pid, 'model', 'gemini-4-neon', 'Gemini 4 Neon');
+    assert.equal((await status(id))?.modelFamily, 'Gemini 4 Neon');
   } finally {
     await transport.dispose();
     tmux.cleanup();

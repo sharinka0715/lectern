@@ -331,8 +331,8 @@ export interface NativeStatusLineObservation {
   sessionId: string;
   modelId: string;
   modelName?: string;
-  /** Antigravity CLI: the model without its effort suffix ("Gemini 4 Neon" for "Gemini 4 Neon (High)"), as
-   * Lectern's model menu lists it. */
+  /** Antigravity CLI: the model without its effort suffix ("Gemini 4 Neon" for "Gemini 4 Neon (High)"), or
+   * "Orchestrator" for one of its variants ("Orchestrator (Neon)"), as Lectern's model menu lists it. */
   modelFamily?: string;
   effort?: string;
   /** Antigravity CLI through an enterprise model gateway, which reports no effort and can't change it mid-conversation:
@@ -612,6 +612,8 @@ export interface SessionSettingsState {
   ultracode?: boolean;
   /** The Claude Code version that reported the machine's model list. */
   cliVersion?: string;
+  /** Antigravity CLI running its Orchestrator: the Planner and Executor the machine's model list read as saved. */
+  orchestrator?: import('./model-catalog').AgyOrchestrator;
 }
 export interface SessionSettingOption { id: string; label: string; description?: string; current: boolean; disabled?: boolean }
 export type SettingSwitchMode = 'inline' | 'menu';

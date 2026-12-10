@@ -5,7 +5,7 @@
 // defaults a later new chat starts with. No real model request; nothing reads the real ~/.gemini.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
@@ -23,9 +23,14 @@ const sandbox = agySandbox({ gatewayPort: gateway.port, root, adc: { ca: certifi
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));
 const profile = path.join(root, 'profile'), folder = sandbox.folder('agy-models').path;
 sandbox.trust([folder]);
+// The Orchestrator's Planner and Executor as agy saves them from its /model panel (which this sign-in doesn't show).
+const settingsFile = path.join(sandbox.state, 'settings.json');
+const roles = 'Planner：Gemini 4 Neon (High)；Executor：Gemini 3.5 Flash (Low)';
 let app;
 const step = name => console.log(`STEP ${name}`);
 try {
+  await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(await readFile(settingsFile, 'utf8')),
+    orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 3.5 Flash (Low)' } }, null, 2));
   await mkdir(profile, { recursive: true });
   await mkdir(path.join(sandbox.home, '.local', 'bin'), { recursive: true });
   await symlink(agy, path.join(sandbox.home, '.local', 'bin', 'agy'));
@@ -45,6 +50,9 @@ try {
   const shows = (kind, text, timeout = 30000) => page.waitForFunction(([kind, text]) =>
     document.querySelector(`.session-settings button[data-setting-kind="${kind}"]`)?.textContent?.includes(text), [kind, text], { timeout });
   const options = () => page.locator('.setting-options button[role="option"]').allInnerTexts();
+  const text = async kind => (await trigger(kind).innerText()).trim();
+  const detail = async kind => await trigger(kind).getAttribute('data-tip-detail') ?? '';
+  const live = () => page.waitForFunction(() => document.querySelector('.session-settings')?.getAttribute('data-setting-initialization') === 'ready', null, { timeout: 30000 });
   const option = label => page.locator('.setting-options button[role="option"]').filter({ has: page.locator('strong', { hasText: new RegExp(`^${label.replace(/[.()]/g, '\\$&')}$`) }) });
   const pickExact = async (kind, label) => { await trigger(kind).click(); await option(label).first().click(); };
   const newChat = async () => { await page.getByRole('button', { name: '在 agy 模型 新建对话' }).click(); await page.locator('.draft-settings[data-draft-settings="ready"]').waitFor(); };
@@ -69,9 +77,13 @@ try {
     await input.fill('hello models');
     await page.locator('form.composer .send-button').click();
     await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].some(el => el.innerText.includes('REPLY to: hello models')), null, { timeout: 40000 });
-    await page.waitForFunction(() => document.querySelector('.session-settings')?.getAttribute('data-setting-initialization') === 'ready', null, { timeout: 30000 });
+    await live();
     await shows('model', 'Gemini 4 Neon');
     await shows('effort', 'high');
+    // agy reports "Gemini 4 Neon (High)": the model button names the row, the effort shows once, on its own button.
+    assert.equal(await text('model'), 'Gemini 4 Neon');
+    assert.match(await detail('model'), /状态栏上报的模型 · Gemini 4 Neon。/);
+    assert.doesNotMatch(await detail('model'), /\(High\)/);
 
     step('the status bar names agy\'s permission mode as Claude Code\'s and has no prompt cache item');
     // A signed-in agy starts in its auto mode (cycle_mode "auto"); it reports no prompt cache.
@@ -83,20 +95,50 @@ try {
     await ready();
     await pickExact('effort', 'low');
     await shows('effort', 'low');
+
+    step('the Orchestrator: one row with the saved Planner and Executor, one step in and out, no effort of its own');
+    await ready();
+    await trigger('model').click();
+    assert.deepEqual((await options()).filter(text => text.startsWith('Orchestrator')).map(text => text.split('\n').map(line => line.trim()).filter(Boolean)),
+      [['Orchestrator', roles]]);
+    await option('Orchestrator').click();
+    await shows('model', 'Orchestrator');
+    await page.waitForFunction(() => document.querySelector('.session-settings button[data-setting-kind="effort"]')?.textContent?.trim() === '推理强度');
+    assert.equal(await text('model'), 'Orchestrator');
+    assert.ok((await detail('model')).includes(`这台机器保存的设置：${roles}。它们的模型和推理强度请在终端里用 /model 调整。`), await detail('model'));
+    assert.match(await detail('effort'), /^Orchestrator 没有统一的推理强度/);
+    await trigger('effort').click();
+    assert.deepEqual(await options(), []);
+    await page.locator('.setting-menu-note', { hasText: 'Orchestrator 没有统一的推理强度' }).waitFor();
+    await trigger('effort').click();
     await ready();
     await pickExact('model', 'Gemini 4 Hydrogen');
     await shows('model', 'Gemini 4 Hydrogen');
+    assert.equal(await text('model'), 'Gemini 4 Hydrogen');
     assert.ok(!(await page.locator('article.message-user').allInnerTexts()).some(text => /\/(model|effort)\b/.test(text)), 'no /model or /effort prompt');
 
     step('a later new chat starts on the defaults agy saved');
     await newChat();
     await shows('model', '默认 · Gemini 4 Hydrogen');
+
+    step('a new chat on the Orchestrator: no effort to choose, then it runs on it');
+    await pickExact('model', 'Orchestrator');
+    await shows('model', 'Orchestrator');
+    assert.equal(await trigger('effort').isDisabled(), true);
+    assert.match(await detail('effort'), /^Orchestrator 没有统一的推理强度/);
+    await ready();
+    await input.fill('hello orchestrator');
+    await page.locator('form.composer .send-button').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].some(el => el.innerText.includes('REPLY to: hello orchestrator')), null, { timeout: 40000 });
+    await live();
+    await page.waitForFunction(() => document.querySelector('.session-settings button[data-setting-kind="model"]')?.getAttribute('data-tip-detail')?.includes('状态栏上报的模型 · Orchestrator'), null, { timeout: 30000 });
+    assert.equal(await text('model'), 'Orchestrator');
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;
   }
-  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'mode and no cache', 'switch', 'new defaults'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'mode and no cache', 'switch', 'orchestrator', 'new defaults', 'new chat on orchestrator'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

@@ -2,7 +2,8 @@
 // signed-in account's models come in reasoning-effort variants ("gemini-4-neon-high<TAB>Gemini 4 Neon (High)"),
 // which agy's own /model picker shows as one row with an effort gauge. Lectern does the same: one row per base
 // model (`--model gemini-4-neon`, which agy accepts with `--effort`), its variants' levels as the efforts.
-import { EFFORT_LEVELS, defaultModelChoice, isEffortLevel, type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
+import { EFFORT_LEVELS, defaultModelChoice, isAgyOrchestratorName, isEffortLevel, type AgyOrchestrator, type EffortLevel, type LaunchChoices, type ModelCatalog,
+  type ModelChoice } from '../shared/model-catalog';
 
 const SUFFIX = /^(.*\S)\s+\((low|medium|high|xhigh|max)\)$/i;
 
@@ -13,6 +14,14 @@ export function agyModelName(label: string): { base: string; effort?: EffortLeve
   return match && isEffortLevel(effort) ? { base: match[1], effort } : { base: label.trim() };
 }
 
+/** The row Lectern's model menu lists a reported model under: "Gemini 4 Neon" for "Gemini 4 Neon (High)",
+ * "Orchestrator" for "Orchestrator (Neon)"; none for a name that is its own row. */
+export function agyModelFamily(name: string): string | undefined {
+  if (isAgyOrchestratorName(name)) return 'Orchestrator';
+  const { base, effort } = agyModelName(name);
+  return effort ? base : undefined;
+}
+
 /** `agy models` output: the "id<TAB>label" rows (progress and errors go to stderr). */
 export function parseAgyModelList(text: string): { id: string; label: string }[] {
   return text.split('\n').flatMap(line => {
@@ -21,17 +30,35 @@ export function parseAgyModelList(text: string): { id: string; label: string }[]
   });
 }
 
+/** The Orchestrator rows' key in agyModelChoices (no model name starts with a control character). */
+const ORCHESTRATOR = '\u0001orchestrator';
+
+/** What agyModelChoices knows besides the list: the Orchestrator's saved Planner and Executor, and the model a new
+ * session starts with (`agy -p /model`). */
+export interface AgySaved { orchestrator?: AgyOrchestrator; current?: { id?: string; label?: string } }
+
+/** The variant the Orchestrator row switches to: the one a new session starts with, else the first listed. Which one
+ * hardly matters: on a Google AI Pro account (agy 1.5.27) `/model` to any of "Orchestrator (Neon/Carbon/Argon)" keeps
+ * the saved Planner and Executor ("orchestrator" in settings.json), and the /model panel shows those for each. */
+function orchestratorVariant(variants: { id: string; label: string }[], saved: AgySaved): string {
+  const current = saved.current && variants.find(row => row.id === saved.current!.id || row.label === saved.current!.label);
+  return (current ?? variants[0]).id;
+}
+
 /** The variants grouped as agy's picker groups them: the same name before an effort suffix, and ids that are one
- * base id plus "-<level>" (or the base id itself). Anything else, and a lone variant, stays its own row. */
-export function agyModelChoices(list: { id: string; label: string }[]): ModelChoice[] {
+ * base id plus "-<level>" (or the base id itself). Anything else, and a lone variant, stays its own row. The
+ * Orchestrator variants are one row "Orchestrator", where the first is listed, as in agy's /model panel: no effort
+ * of its own (the Planner and Executor each have one, set in the terminal's /model). */
+export function agyModelChoices(list: { id: string; label: string }[], saved: AgySaved = {}): ModelChoice[] {
   const groups = new Map<string, { id: string; label: string; effort?: EffortLevel; baseId: string }[]>();
   for (const row of list) {
     const { base, effort } = agyModelName(row.label);
     const baseId = effort && row.id.toLowerCase().endsWith(`-${effort}`) ? row.id.slice(0, -effort.length - 1) : row.id;
-    const key = effort ? base : `\0${row.id}`;
+    const key = isAgyOrchestratorName(row.label) ? ORCHESTRATOR : effort ? base : `\0${row.id}`;
     groups.set(key, [...groups.get(key) ?? [], { ...row, effort, baseId }]);
   }
-  return [...groups.values()].flatMap(rows => {
+  return [...groups.entries()].flatMap(([key, rows]) => {
+    if (key === ORCHESTRATOR) return [{ value: orchestratorVariant(rows, saved), label: 'Orchestrator', efforts: [], orchestrator: { ...saved.orchestrator } }];
     const value = rows[0].baseId;
     const grouped = rows.length > 1 && rows.every(row => row.effort && row.baseId === value) && new Set(rows.map(row => row.effort)).size === rows.length;
     if (!grouped) return rows.map(row => ({ value: row.id, label: row.label, efforts: [] }));
@@ -56,7 +83,29 @@ export function agyModelRow(models: ModelChoice[], model: { id?: string; label?:
   const base = model.label ? agyModelName(model.label).base : undefined;
   return models.find(row => row.value === model.id) ?? models.find(row => row.label === model.label)
     ?? (base !== undefined ? models.find(row => row.efforts.length && row.label === base) : undefined)
-    ?? (model.id ? models.find(row => row.efforts.some(level => `${row.value}-${level}` === model.id)) : undefined);
+    ?? (model.id ? models.find(row => row.efforts.some(level => `${row.value}-${level}` === model.id)) : undefined)
+    ?? (isAgyOrchestratorName(model.label) ? models.find(row => row.orchestrator) : undefined);
+}
+
+/** A saved role: agy's model name with its effort ("Claude Opus 5.5 (High)"), shown as text. */
+const role = (value: unknown) => typeof value === 'string' && value.trim() && value.length <= 200
+  // eslint-disable-next-line no-control-regex
+  && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(value) ? value.trim() : undefined;
+
+/** The Orchestrator's Planner and Executor saved in agy's settings ("orchestrator": { "planner": …, "executor": … }):
+ * the user's settings.json, then a conversation's settings file, the later one winning for each role. Unreadable
+ * or missing: none. */
+export function agyOrchestratorSettings(...texts: string[]): AgyOrchestrator {
+  const saved: AgyOrchestrator = {};
+  for (const text of texts) {
+    let data: { orchestrator?: Record<string, unknown> } | undefined;
+    try { data = JSON.parse(text); } catch { continue; }
+    const roles = data && typeof data === 'object' && data.orchestrator && typeof data.orchestrator === 'object' ? data.orchestrator : undefined;
+    const planner = role(roles?.planner), executor = role(roles?.executor);
+    if (planner) saved.planner = planner;
+    if (executor) saved.executor = executor;
+  }
+  return saved;
 }
 
 /** The levels `--effort` sets through an enterprise model gateway (agy 1.5.27: sent as thinkingLevel LOW/MEDIUM/HIGH
@@ -73,10 +122,11 @@ export function agyGatewayModelChoices(list: { id: string; label: string }[]): M
   });
 }
 
-/** `gateway`: agy runs through an enterprise model gateway (AGY_LLM_GATEWAY_URL set where it runs). */
-export function agyModelCatalog(list: string, current: string, version?: string, gateway = false): ModelCatalog {
-  const models = gateway ? agyGatewayModelChoices(parseAgyModelList(list)) : agyModelChoices(parseAgyModelList(list));
+/** `gateway`: agy runs through an enterprise model gateway (AGY_LLM_GATEWAY_URL set where it runs). `orchestrator`:
+ * the saved Planner and Executor (agyOrchestratorSettings). */
+export function agyModelCatalog(list: string, current: string, version?: string, gateway = false, orchestrator?: AgyOrchestrator): ModelCatalog {
   const now = parseAgyCurrentModel(current);
+  const models = gateway ? agyGatewayModelChoices(parseAgyModelList(list)) : agyModelChoices(parseAgyModelList(list), { orchestrator, current: now });
   const row = now && agyModelRow(models, now);
   const effort = gateway ? row?.defaultEffort : now?.effort ?? (now?.label ? agyModelName(now.label).effort : undefined);
   return { observedAt: new Date().toISOString(), ...(version && { version }), models, ...(gateway && { gateway }),

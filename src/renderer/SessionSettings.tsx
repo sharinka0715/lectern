@@ -19,6 +19,7 @@ import {
 } from "./session-settings-state";
 import { agentWords, cliName, localeTag, t } from '../shared/i18n';
 import { useAgent } from './agents';
+import { orchestratorSaved } from '../shared/agy-orchestrator';
 
 /** "Model" / "Effort", in the current language. */
 const names = (kind: SessionSettingKind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -98,8 +99,13 @@ export function SessionSettings({
   const canBrowse = !!paneId && !!settings && pending?.action !== "apply";
   const menu = openKind ? menus[openKind] : undefined;
   const current = confirmedSettingOption(menu);
+  // Antigravity CLI names a model with its effort ("Gemini 4 Neon (High)", which the effort button shows) and an
+  // Orchestrator by a variant ("Orchestrator (Neon)"): the menu's row for it. Through a gateway the name is that already.
+  const modelFamily = statusLine?.agyGateway ? undefined : statusLine?.modelFamily;
   const reportedValue = (kind: SessionSettingKind) => statusLineManaged && (kind === "model"
-    ? statusLine?.modelName || statusLine?.modelId : statusLine?.effort);
+    ? modelFamily || statusLine?.modelName || statusLine?.modelId : statusLine?.effort);
+  // Its Planner and Executor are set in the terminal's /model: shown as the machine saved them, no effort of its own.
+  const saved = settings?.orchestrator && orchestratorSaved(settings.orchestrator);
   const observedValue = openKind && (reportedValue(openKind) || settings?.observed?.[openKind]?.label);
   const reading = pending?.action === "read";
   const needsRefresh = settingMenuNeedsRefresh(menu);
@@ -268,7 +274,7 @@ export function SessionSettings({
         const title = launched
           ? confirmed ? t('agy.gatewayEffortTip', { value: confirmed.label }) : t('settings.notReported', { kind })
           : reported
-          ? t('settings.reportedBy', { ...words, kind, value: kind === "model" ? statusLine?.modelId || reported : reported })
+          ? t('settings.reportedBy', { ...words, kind, value: kind === "model" ? modelFamily || statusLine?.modelId || reported : reported })
           : confirmed || restored
             ? t('settings.lastConfirmed', { kind, value: confirmed?.label || restored?.label })
             : t('settings.notReported', { kind });
@@ -292,8 +298,10 @@ export function SessionSettings({
                 setOpenKind(kind);
               }
             }}
-            {...tip(label === names(kind) ? names(kind) : t('settings.labelWithValue', { name: names(kind), value: label }), [
+            {...tip(label === names(kind) ? names(kind) : t('settings.labelWithValue', { name: names(kind), value: label }), kind === "effort" && saved
+              ? t('agy.orchestratorEffort', { saved }) : [
               t('settings.sentence', { text: title }),
+              kind === "model" && saved ? t('agy.orchestratorModel', { saved }) : "",
               t(kind === "model" ? 'settings.modelHelp' : 'settings.effortHelp', words),
               kind === "effort" && settings?.ultracode ? t('settings.ultracodeActive') : "",
               launched ? t('agy.gatewayEffortNote') : t('settings.switchModeHelp'),
