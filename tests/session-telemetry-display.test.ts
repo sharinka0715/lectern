@@ -346,7 +346,8 @@ test('a quota card shows its window over a bar, when it resets, how long until t
   const [meter] = meters(card);
   assert.deepEqual([meter.label, meter.percent, meter.level, meter.name], ['', 71, 'warn', '订阅 5h 窗口已用比例']);
   assert.equal(meter.foot!.length, 1);
-  assert.match(meter.foot![0].text, /^\d\d:\d\d 刷新$/);
+  // The reset is 2h10m away: after 21:50 UTC it falls on the next day, which the card names.
+  assert.match(meter.foot![0].text, /^(明天 )?\d\d:\d\d 刷新$/);
   assert.match(meter.foot![0].muted!, /^还有 2时1\d分$/);
   assert.equal(meter.foot![0].end, '剩余 29%');
   // Nothing below the bar and its line: no notes, no colour scale.
@@ -366,7 +367,7 @@ test('a quota card shows its window over a bar, when it resets, how long until t
     const english = cardOf(renderToStaticMarkup(createElement(SessionTelemetryDisplay, { statusLineManaged: true, timeZone: 'UTC',
       statusLine: { ...statusLine, fiveHour: { usedPercentage: 71, resetsAt: Math.ceil(now) + 2 * 3600 + 600 } } })), five);
     assert.equal(english.title, '5-hour subscription usage');
-    assert.match(meters(english)[0].foot![0].text, /^Resets \d\d:\d\d$/);
+    assert.match(meters(english)[0].foot![0].text, /^Resets (tomorrow )?\d\d:\d\d$/);
     assert.equal(meters(english)[0].foot![0].end, '29% left');
     assert.equal(english.subtitle, 'As of: unknown · UTC (GMT+0)');
   } finally { setLocale('zh-CN'); }
