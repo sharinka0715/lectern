@@ -94,8 +94,10 @@ try {
     // number, the hover the exact share and agy's own context count (total_input_tokens), the one that share is of.
     // (agy's first sample after a reply can still count the request's 12,000; later ones add the turn.)
     const context = page.locator('.session-context-usage');
-    await page.waitForFunction(() => /^\d+%$/.test(document.querySelector('.session-context-usage .context-number')?.textContent?.trim() ?? ''), null, { timeout: 30000 });
-    assert.equal((await context.locator('.context-number').innerText()).trim(), '1%');
+    // agy's status line lags: a sample from before the reply was counted shows 0% first (Lectern shows the latest sample).
+    const shownShare = () => page.evaluate(() => document.querySelector('.session-context-usage .context-number')?.textContent?.trim() ?? '');
+    await page.waitForFunction(() => document.querySelector('.session-context-usage .context-number')?.textContent?.trim() === '1%', null, { timeout: 30000 })
+      .catch(async error => { throw new Error(`the context share never read 1% (it reads ${JSON.stringify(await shownShare())})`, { cause: error }); });
     const hover = await context.getAttribute('data-tip-detail') ?? '';
     const [counted, window, share] = [/本次上下文输入 ([\d,]+) tokens/, /窗口容量 ([\d,]+) tokens/, /窗口已用 (\d+\.\d+)%/].map(re => Number(re.exec(hover)?.[1]?.replaceAll(',', '')));
     assert.ok(share > 1 && share < 2, hover);
