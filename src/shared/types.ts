@@ -786,6 +786,8 @@ export interface DesktopAPI {
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;
   bindSession(workspaceId: string, sessionId: string, paneId: string): Promise<void>;
   watchSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;
+  /** Show the conversation in `view` read afresh: what Lectern read of it is dropped (its pane and session stay). */
+  reloadSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;
   /** Read a conversation's first page in the background before it is opened (e.g. on hover). */
   prefetchSession(workspaceId: string, sessionId: string): Promise<void>;
   /** The conversations open in tabs (both panes): their readers stay and read in the background; a closed one's goes. */

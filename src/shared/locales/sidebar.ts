@@ -72,6 +72,7 @@ export const sidebar = {
   removeFolderMessage: ['只从侧栏移除这个项目文件夹。目录里的文件、{assistant} 会话记录和正在运行的会话都会保留，之后可以重新添加。', 'This only removes the project folder from the sidebar. Its files, {assistant} conversation records and running sessions stay, and you can add it back later.'],
   open: ['打开', 'Open'],
   openBeside: ['在旁边分屏打开', 'Open in split view'],
+  reloadChat: ['重新加载对话', 'Reload conversation'],
   markUnread: ['标记为未读', 'Mark as unread'],
   markRead: ['标记为已读', 'Mark as read'],
   pin: ['置顶对话', 'Pin conversation'],

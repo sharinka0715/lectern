@@ -82,6 +82,8 @@ export const app = {
   addProjectFolder: ['添加项目文件夹', 'Add a project folder'],
   chooseSplitChat: ['选择分屏对话', 'Choose a conversation for this pane'],
   readingFolder: ['正在读取这个目录的对话…', "Reading this folder's conversations…"],
+  loadingChat: ['正在读取对话…', 'Reading the conversation…'],
+  loadFailed: ['无法读取这段对话', 'Could not read this conversation'],
   firstMessageHint: ['发送第一条消息后才会启动 {cli}；在输入框右下角选的模型和推理强度只用于这次对话。', '{cli} starts when you send the first message. The model and effort chosen at the bottom right of the input box apply to this conversation only.'],
   welcomeWindows: ['Windows 版通过 SSH 连接 macOS 或 Linux 机器。添加 SSH 机器后，在左侧这台机器右边添加项目文件夹。', 'Lectern for Windows connects to macOS or Linux machines over SSH. Add an SSH machine, then add project folders next to it on the left.'],
   welcomeIntro: ['扫描本机已有的 {cli} 对话，或添加本机文件夹、SSH 远程机器。之后可在左侧各台机器右边继续添加文件夹。', 'Scan the {cli} conversations already on this computer, or add a local folder or an SSH machine. Add more folders next to each machine on the left later.'],

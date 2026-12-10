@@ -794,6 +794,7 @@ async function boot() {
     forkSession: (id, sid, pane, pid) => controllers.forSession(id, sid).forkSession(id, sid, pane, pid),
     bindSession: (id, sid, pane) => controller.bindSession(id, sid, pane),
     watchSession: (id, sid, view) => controllers.watch(id, sid, view),
+    reloadSession: (id, sid, view) => controllers.reload(id, sid, view),
     prefetchSession: async (id, sid) => {
       if (typeof id !== 'string' || typeof sid !== 'string') return;
       const workspace = controller.store.list().find(item => item.id === id);
@@ -860,7 +861,7 @@ async function boot() {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
       // Record method/context only. Argument bodies may contain prompts or credentials.
       if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return handler(...args);
-      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
       return diagnostic.operation(`ipc.${name}`, {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
         sessionId: sessionMethods.has(name) && typeof args[1] === 'string' ? args[1] : undefined,

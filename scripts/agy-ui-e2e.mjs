@@ -284,6 +284,21 @@ try {
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') === 'true', forked, { timeout: 60000 });
     await page.locator(`.session-row[data-session-id="${forked}"]`).click();
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') !== 'true', forked, { timeout: 30000 });
+
+    step('reload the running conversation from the sidebar: read afresh, its pane untouched');
+    await ready();
+    await waitReply('unread two', 30000);
+    const shown = await page.locator('.conversation-scroll').elementHandle();
+    const panes = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid}');
+    await page.locator(`.session-row[data-session-id="${forked}"]`).click({ button: 'right' });
+    await page.locator('.context-menu:popover-open').getByRole('menuitem', { name: '重新加载对话', exact: true }).click();
+    await page.waitForFunction(old => !old.isConnected, shown);
+    await shown.dispose();
+    // A new reader of agy's conversation reads it from its tail again (it used to go on from the old one's offset: nothing).
+    await waitReply('unread two', 30000);
+    await waitReply('REPLY to: after the fork', 30000);
+    await ready();
+    assert.equal(tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid}'), panes, 'the panes and their processes are untouched');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
     step('a settings file for a new chat, folder trust as a card, then the first message');
@@ -306,7 +321,7 @@ try {
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'settings file', 'trust'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'settings file', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

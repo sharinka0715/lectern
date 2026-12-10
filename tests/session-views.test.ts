@@ -283,3 +283,58 @@ test('a closed window starts no reader for its tabs', async () => {
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(primary.created.every(reader => reader.detached), 'every reader stopped, none started after');
 });
+
+test('reloading reads afresh whatever reader held the conversation: shown, kept for a tab, cached or read ahead', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  await views.watch('w', 'a', 'primary');
+  const [a] = primary.created;
+  const goal = { status: 'active', source: 'transcript', condition: 'Finish the fixture', checks: 0 } as const;
+  a.currentSnapshot!.goal = goal;
+  views.setTerminalVisible('w', 'a', true, 'primary');
+  const reloaded = await views.reload('w', 'a', 'primary');
+  const fresh = primary.created.at(-1)!;
+  assert.ok(a.detached && fresh !== a, 'the old reader goes, with its pages and cursors');
+  assert.equal(reloaded, fresh.currentSnapshot);
+  assert.deepEqual(reloaded.goal, goal, 'the goal it showed stays while it is read again');
+  assert.equal(fresh.background, false);
+  assert.equal(fresh.terminalVisible, true, 'the terminal open below it stays open');
+  assert.equal(views.forSession('w', 'a'), fresh);
+  // Kept for its tab while another one shows: read afresh and shown here; the other one is kept in turn.
+  views.setOpenChats([{ workspaceId: 'w', sessionId: 'a' }, { workspaceId: 'w', sessionId: 'b' }]);
+  await views.watch('w', 'b', 'primary');
+  const b = views.forSession('w', 'b') as unknown as Reader;
+  assert.equal(fresh.background, true);
+  await views.reload('w', 'a', 'primary');
+  assert.equal(fresh.detached, true);
+  assert.equal((views.forSession('w', 'a') as unknown as Reader).background, false);
+  assert.ok(b.background && !b.detached, 'the tab shown before keeps its reader');
+  // Read ahead (pointed at), or never read: a new reader either way.
+  views.prefetch('w', 'c', true);
+  const c = primary.created.at(-1)!;
+  await views.reload('w', 'c', 'secondary');
+  assert.equal(c.detached, true);
+  assert.equal(views.forSession('w', 'c'), primary.created.at(-1));
+  const before = primary.created.length;
+  await views.reload('w', 'd', 'secondary');
+  assert.equal(primary.created.length, before + 1);
+  assert.equal(c.currentSnapshot, undefined);
+  assert.throws(() => views.forSession('w', 'c'), 'no tab and out of the pane: its reader went');
+});
+
+test('reloading a conversation two panes show leaves both on the new reader', async () => {
+  const primary = new Reader(), emitted: string[] = [];
+  const views = new SessionViews(primary as unknown as Controller, s => emitted.push(s.sessionId));
+  await Promise.all([views.watch('w', 'a', 'primary'), views.watch('w', 'a', 'secondary')]);
+  views.setTerminalVisible('w', 'a', true, 'secondary');
+  await views.reload('w', 'a', 'primary');
+  const [old, fresh] = primary.created;
+  assert.equal(old.detached, true);
+  assert.equal(fresh.terminalVisible, true, 'the other pane\'s terminal stays open');
+  fresh.emit('snapshot', fresh.currentSnapshot);
+  assert.deepEqual(emitted, ['a'], 'its snapshots reach the panes');
+  views.release('primary');
+  assert.equal(fresh.background, false, 'still shown in the other pane');
+  views.release('secondary');
+  assert.equal(fresh.background, true);
+});

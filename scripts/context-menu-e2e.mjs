@@ -47,7 +47,7 @@ try {
   const sessionId = await row.getAttribute('data-session-id');
   await row.click({ button: 'right' });
   const sessionItems = await items();
-  for (const label of ['打开', '在旁边分屏打开', '重命名…F2', '复制会话 ID', '复制续接命令', '归档对话运行中 [disabled]']) assert.ok(sessionItems.includes(label), `${label} in ${sessionItems}`);
+  for (const label of ['打开', '在旁边分屏打开', '重新加载对话', '重命名…F2', '复制会话 ID', '复制续接命令', '归档对话运行中 [disabled]']) assert.ok(sessionItems.includes(label), `${label} in ${sessionItems}`);
   await choose('复制会话 ID');
   assert.equal(await clipboard(), sessionId);
   const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());

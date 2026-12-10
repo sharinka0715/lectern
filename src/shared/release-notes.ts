@@ -56,6 +56,8 @@ export const releaseNotes: ReleaseNote[] = [
       ['悬停卡片重新设计：用量画成进度条，用量高时变橙、变红。', 'Hover cards were redesigned: usage shows as bars that turn orange and red as it gets high.'],
       ['内置 Inter、HarmonyOS Sans 和 JetBrains Mono 字体，各平台显示一致；设置 › 外观 › 字体可改回系统字体。',
         'Lectern bundles Inter, HarmonyOS Sans and JetBrains Mono so it looks alike on every platform; Settings › Appearance › Font switches back to system fonts.'],
+      ['打开对话读取稍慢时显示转圈，读取失败时原位显示原因和「重试」；侧栏右键「重新加载对话」可强制完整重读。',
+        'Opening a conversation shows a spinner while a slow first read runs and the error with a retry when it fails; Reload conversation in the sidebar menu reads it afresh.'],
       ['以 ! 开头的命令作为一轮对话显示：命令用等宽字体和 shell 语法高亮，输出作为这一轮的结果，较长时折叠。',
         'Commands starting with ! show as a turn: the command in monospace with shell highlighting, its output as the result, folded when long.'],
     ],

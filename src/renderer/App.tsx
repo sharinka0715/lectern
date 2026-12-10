@@ -77,6 +77,8 @@ import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
 import { TranscriptSlotsView, type TranscriptSlots } from "./TranscriptSlots";
+import { TranscriptLoadView } from "./TranscriptLoad";
+import { transcriptLoad } from "./transcript-load";
 import { commandKey } from "./conversation-search";
 import { executionModeLabel } from "../shared/execution-mode";
 import { TurnClockProvider } from "./TurnTiming";
@@ -139,6 +141,8 @@ import { reuseMessages, sameValue } from './stable-messages';
 // Message keys, translated when shown.
 /** The command center's "bind a tmux pane" (for the focused pane: the detail names it). */
 const bindTmuxEvent = "lectern-bind-tmux";
+/** The sidebar's 「重新加载对话」: the pane named in its detail reads that conversation afresh (openSession's `reload`). */
+const reloadChatEvent = "lectern-reload-chat";
 const statusLabels = {
   connecting: 'app.statusConnecting',
   idle: 'app.statusIdle',
@@ -341,6 +345,8 @@ function ChatPane({ view, resumes, setResume }: {
   const [errorState, setErrorState] = useState<{ text: string; origin?: Workspace }>({ text: "" });
   const error = errorState.text;
   const setError = useCallback((text: string, origin?: Workspace) => setErrorState({ text, origin }), []);
+  /** Opening a conversation failed before any read could (watchSession rejected): said in its place (TranscriptLoad). */
+  const [openFailure, setOpenFailure] = useState<{ chat: string; message: string }>();
   const [draft, setDraft] = useState("");
   // Folders are always added on a machine (or edited); there is no machine-less form.
   const [workspaceModal, setWorkspaceModal] = useState<
@@ -713,13 +719,14 @@ function ChatPane({ view, resumes, setResume }: {
   }, [workspaceId,sessionId,draft]);
   // `reveal`: open its folder in the sidebar's tree (see useWorkspaceTree's expand).
   const openSession = useCallback(
-    async (wsId: string, id: string, { reveal = true, workspaceChanged = false, reconnect = false } = {}) => {
+    // `reload`: the sidebar's 「重新加载对话」, read afresh (SessionViews.reload) and back where the reader was.
+    async (wsId: string, id: string, { reveal = true, workspaceChanged = false, reconnect = false, reload = false } = {}) => {
       const request = ++sessionRequest.current;
       const revision = snapshotRevision.current;
       const switching = selected.current.workspaceId !== wsId || selected.current.sessionId !== id;
-      if (switching) resumedSelection.current = request;
+      if (switching || reload) resumedSelection.current = request;
       // Back to a tab: its kept transcript. Opened afresh or reloaded: a new one.
-      if (!switching || !transcriptKeys.current.has(archiveKey(wsId, id))) transcriptKeys.current.set(archiveKey(wsId, id), `${archiveKey(wsId, id)}\n${request}`);
+      if (reload || !switching || !transcriptKeys.current.has(archiveKey(wsId, id))) transcriptKeys.current.set(archiveKey(wsId, id), `${archiveKey(wsId, id)}\n${request}`);
       selected.current = { workspaceId: wsId, sessionId: id };
       setFolderState(undefined);
       const currentTarget = desktopState().panes[view];
@@ -737,6 +744,7 @@ function ChatPane({ view, resumes, setResume }: {
         ? { workspaceId: wsId, sessionId: id, messages: [], screen: "", status: "connecting", goal: current.goal }
         : undefined);
       setError("");
+      setOpenFailure(undefined);
       setDraft(unsentDrafts.get(draftKey(wsId,id)) || "");
       try {
         if (reconnect && targetWorkspace?.kind === "ssh" && targetWorkspace.host && machineDisconnected(targetWorkspace)) {
@@ -744,7 +752,7 @@ function ChatPane({ view, resumes, setResume }: {
             machineName(targetWorkspace, "", desktopState().connections));
           if (sessionRequest.current !== request) return;
         }
-        const next = await window.desktop.watchSession(wsId, id, view);
+        const next = await (reload ? window.desktop.reloadSession(wsId, id, view) : window.desktop.watchSession(wsId, id, view));
         if (
           sessionRequest.current === request &&
           snapshotRevision.current === revision &&
@@ -758,8 +766,10 @@ function ChatPane({ view, resumes, setResume }: {
           snapshotRevision.current === revision &&
           selected.current.workspaceId === wsId &&
           selected.current.sessionId === id
-        )
+        ) {
           setError(errorText(e));
+          setOpenFailure({ chat: archiveKey(wsId, id), message: errorText(e) });
+        }
       }
     },
     [expandWorkspace,view],
@@ -1600,6 +1610,16 @@ function ChatPane({ view, resumes, setResume }: {
           !await connectSshMachine({ host: target.host, port: target.port }, machineLabel(target))) return;
       splitChat({ workspaceId: target.id, sessionId: chat.id, title: chat.title || t('app.chat') }, "right");
     },
+    reload: (target, id) => {
+      navigateTo(target);
+      expandWorkspace(target);
+      const chat: ChatTarget = { workspaceId: target.id, sessionId: id, title: workspaceStates[target.id]?.data?.sessions.find(c => c.id === id)?.title || t('app.chat') };
+      // Where it shows, else its tab, else a new tab in the focused pane; that pane reads it afresh (reloadChatEvent).
+      const destination = shownIn(desktopState(), chat) ?? chatTabIn(chat) ?? desktopState().active;
+      openChat(destination, chat);
+      focusChat(destination);
+      window.dispatchEvent(new CustomEvent(reloadChatEvent, { detail: { view: destination, workspaceId: target.id, sessionId: id } }));
+    },
     archiveSession: archiveTreeSession,
     editConversationSettings: (target, chat) => void editConversationSettings(target, chat),
   };
@@ -1817,6 +1837,16 @@ function ChatPane({ view, resumes, setResume }: {
     window.addEventListener("lectern-return-to-chat", returnToChat);
     return () => window.removeEventListener("lectern-return-to-chat", returnToChat);
   }, [view]);
+  // The sidebar's 「重新加载对话」 for this pane (menuActions.reload put the conversation in it first).
+  useEffect(() => {
+    const reload = (event: Event) => {
+      const detail = (event as CustomEvent<{ view: ChatView; workspaceId: string; sessionId: string }>).detail;
+      if (detail?.view !== view) return;
+      void openSession(detail.workspaceId, detail.sessionId, { reload: true, reconnect: true });
+    };
+    window.addEventListener(reloadChatEvent, reload);
+    return () => window.removeEventListener(reloadChatEvent, reload);
+  }, [view, openSession]);
   // Not while a switch runs: an Antigravity CLI gateway effort restarts the conversation (no pane for a moment).
   const savedSessionReady = !!sessionId && snapshot?.status === "idle" && !snapshot.pendingFork && !snapshot.settingBusy && !paneId && !!session?.path;
   // A saved chat's resume bar that comes with opening it (its first read and the folder list in, which a slow
@@ -1824,6 +1854,17 @@ function ChatPane({ view, resumes, setResume }: {
   const openedAt = useRef({ key: "", at: 0 }), openKey = `${workspaceId}:${sessionId ?? ""}`;
   if (openedAt.current.key !== openKey) openedAt.current = { key: openKey, at: Date.now() };
   const dockQuiet = savedSessionReady && Date.now() - openedAt.current.at < 10_000 ? `saved:${openKey}` : undefined;
+  // Nothing of the conversation in yet: its first read under way (a spinner) or failed (why, and 「重试」), in its place.
+  const load = transcriptLoad({ sessionId,
+    shown: !!shownMessages?.length || !!taskPlaces.bottom?.length || (snapshotShown && !!snapshot?.historyPage?.hasOlder),
+    snapshot: snapshotShown ? snapshot : undefined, disconnected: t('backend.sshDisconnected'),
+    openError: openFailure?.chat === chatKey ? openFailure?.message : undefined });
+  // The error banner's 「重试」 for a conversation: its folder's list and the conversation read again.
+  const retryOpen = () => {
+    if (!workspaceId || !sessionId) return;
+    if (workspace) void refresh(workspace.id);
+    void openSession(workspaceId, sessionId, { reconnect: true });
+  };
   const currentError = error || snapshot?.error || workspaceError;
   const resumeError = savedSessionReady && !currentError && resumeState && 'error' in resumeState ? resumeState.error : '';
   // After a refusal of full access (as root) or a declined consent, the way on is a usual resume.
@@ -1831,17 +1872,19 @@ function ChatPane({ view, resumes, setResume }: {
   const resumeNotice = !!paneId && resumeState && 'notice' in resumeState ? resumeState.notice : '';
   const bannerText = currentError || resumeError;
   const bannerOrigin = error ? errorState.origin ?? workspace : workspace;
+  // The conversation's place says it (TranscriptLoad), with 「重试」 and the login there.
+  const errorInPlace = load?.state === "failed" && load.message === bannerText;
   // At startup a machine that is not connected shows only in the sidebar: what
   // was restored from last time raises no connection prompt until the user
   // goes somewhere (a machine, folder or conversation) or acts on a folder.
   const quietBanner = !navigated && sshConnectionError(bannerText)
     // The machine's notice below already says what is missing and how to install it.
-    || isMissingToolsError(bannerText) && hostLacks.length > 0;
+    || isMissingToolsError(bannerText) && hostLacks.length > 0 || errorInPlace;
   const hostConnection = workspace?.kind === "ssh" ? connectionOf(sshMachineKey(workspace.host ?? "", workspace.port))?.state : undefined;
   const promptStatus = machinePrompt && connectionOf(machinePrompt.key);
   const promptConnection = promptStatus && (promptStatus.state === "login" || promptStatus.state === "unreachable" || promptStatus.state === "unsupported")
     // The error above already names this machine and offers its login.
-    && !(bannerText && !quietBanner && sshConnectionError(bannerText) && bannerOrigin?.kind === "ssh"
+    && !(bannerText && (!quietBanner || errorInPlace) && sshConnectionError(bannerText) && bannerOrigin?.kind === "ssh"
       && sshMachineKey(bannerOrigin.host ?? "", bannerOrigin.port) === machinePrompt.key) ? promptStatus : undefined;
   // The shown conversation's transcript (kept for its tab when another one shows: TranscriptSlots.tsx).
   const transcriptElement = (
@@ -1858,7 +1901,10 @@ function ChatPane({ view, resumes, setResume }: {
         terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
         onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
         onOpenTask={openTask} /> : undefined}>
-        <div className="welcome">
+        {load ? <TranscriptLoadView key={`${load.state}\n${transcriptKey}`} load={load} onRetry={retryOpen}
+          login={load.state === "failed" && workspace?.kind === "ssh" && workspace.host && needsSshLogin(load.message)
+            ? { label: t('app.login', { machine: machineLabel(workspace) }), run: () => loginTo({ host: workspace.host!, port: workspace.port }) } : undefined} />
+        : <div className="welcome">
           <LecternMark className="welcome-symbol" />
           <h1>{workspace ? t('app.startNewChat') : primary ? (workspaces.length ? t('workbench.noOpenChat') : t('app.addProjectFolder')) : t('app.chooseSplitChat')}</h1>
           <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
@@ -1918,7 +1964,7 @@ function ChatPane({ view, resumes, setResume }: {
               </button>
             </div>
           )}
-        </div>
+        </div>}
     </ConversationTranscript>
   );
   // The pane's connection state at the right of its breadcrumbs: a remote machine's own trouble first, else the
@@ -2111,10 +2157,8 @@ function ChatPane({ view, resumes, setResume }: {
                   setError("");
                   void refresh(errorState.origin.id);
                 } else if (workspace) {
-                  if (sessionId) {
-                    void refresh(workspace.id);
-                    void openSession(workspace.id, sessionId);
-                  } else if (selected.current.draft) {
+                  if (sessionId) retryOpen();
+                  else if (selected.current.draft) {
                     // A new chat stays a new chat: its text is still in the input box.
                     setError("");
                     void refresh(workspace.id);

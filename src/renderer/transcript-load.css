@@ -1,0 +1,31 @@
+/* A conversation's first read: a spinner while it takes a moment, or why it failed (TranscriptLoad.tsx). Centred
+   where its messages will be, like the welcome it stands in for. */
+.transcript-load {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(10 * var(--ui-px));
+  padding: calc(56 * var(--ui-px)) 30px calc(40 * var(--ui-px));
+  text-align: center;
+}
+.transcript-load p { max-width: 34em; margin: 0; color: var(--muted); font-size: var(--text-ui); line-height: 1.7; }
+.transcript-load[data-shown] { animation: transcript-load-in .2s ease-out both; }
+.transcript-load-spinner {
+  width: calc(28 * var(--ui-px));
+  height: calc(28 * var(--ui-px));
+  border: calc(2.5 * var(--ui-px)) solid color-mix(in srgb, var(--accent) 20%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: rotate .8s linear infinite;
+}
+.transcript-load h2 { margin: 0; color: var(--text); font-size: var(--text-body); font-weight: 620; }
+.transcript-load-icon { color: var(--danger); }
+.transcript-load .transcript-load-message { color: var(--secondary-text); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.transcript-load-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: calc(6 * var(--ui-px)); }
+@keyframes transcript-load-in { from { opacity: 0; } }
+/* Still: the ring keeps its accent quarter, the words say it is reading. */
+@media (prefers-reduced-motion: reduce) {
+  .transcript-load[data-shown], .transcript-load-spinner { animation: none; }
+}

@@ -155,6 +155,28 @@ export class SessionViews {
     reader.views.add(view);
     return reader.opening!;
   }
+  /**
+   * Read the conversation afresh in `view` (the sidebar's 「重新加载对话」): its reader, whatever it holds (shown,
+   * kept for a tab, cached or read ahead), goes with its pages and cursors, and a new one reads it from the tail, as
+   * on a first open. Only what Lectern read is dropped: the pane and Claude Code's (or agy's) session are not touched.
+   * Another pane that showed it shows the new reader too.
+   */
+  reload(workspace: string, session: string, view: ChatView = 'primary') {
+    this.view(view);
+    const existing = this.readers.get(key(workspace, session));
+    const previousGoal = existing?.controller.currentSnapshot?.goal;
+    const elsewhere = [...existing?.views ?? []].filter(other => other !== view);
+    // A terminal open below it stays open (the panes do not tell it again).
+    const terminals = [...existing?.terminals ?? []].filter(other => other === view || elsewhere.includes(other));
+    this.release(view);
+    if (existing) this.forget(existing);
+    const reader = this.create(workspace, session, false, previousGoal);
+    for (const other of [view, ...elsewhere]) reader.views.add(other);
+    for (const other of terminals) reader.terminals.add(other);
+    if (terminals.length) reader.controller.setTerminalVisible(workspace, session, true);
+    this.trim();
+    return reader.opening!;
+  }
   /** Start reading a conversation that no pane shows yet: a running one, or
    * one the user points at (`speculative`), so opening it shows at once. */
   prefetch(workspace: string, session: string, speculative = false) {

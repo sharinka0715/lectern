@@ -1273,6 +1273,9 @@ remaining=$(list_target)
     const key = `${workspaceId}:${sessionId}`;
     this.screenCache = undefined;
     this.cursors.delete(key);
+    // An Antigravity CLI conversation's read state too: a new reader of it (a reload, a retry, a closed tab opened
+    // again) went on from the old reader's offset and showed only what came since, often nothing.
+    this.agyCli.resetRead(workspaceId, sessionId);
     this.readGenerations.set(key, (this.readGenerations.get(key) ?? 0) + 1);
     diagnostic.event('backend.jsonl.cursor_reset', { workspaceId, sessionId, generation: this.readGenerations.get(key) }, 'debug');
   }

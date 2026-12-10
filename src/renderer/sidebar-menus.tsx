@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, RotateCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
@@ -30,6 +30,8 @@ export interface SidebarMenuActions {
   removeWorkspace(id: string): Promise<void>;
   open(workspace: Workspace, sessionId: string): void;
   openBeside(workspace: Workspace, session: SessionInfo): void;
+  /** Show it read afresh (opened if it is not): what Lectern read of it goes, its pane and session stay. */
+  reload(workspace: Workspace, sessionId: string): void;
   editConversationSettings(workspace: Workspace, session: SessionInfo): void;
   /** Hide from the sidebar (Settings → 回收站 restores); the target's files stay. */
   archiveSession(workspace: Workspace, session: SessionInfo): void;
@@ -118,6 +120,10 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
     { label: t('sidebar.openBeside'), icon: icon(Columns2), onSelect: () => {
       revisitTreeSession(workspace, session.id);
       actions.openBeside(workspace, session);
+    } },
+    { label: t('sidebar.reloadChat'), icon: icon(RotateCw), onSelect: () => {
+      revisitTreeSession(workspace, session.id);
+      actions.reload(workspace, session.id);
     } },
     { label: t(unread ? 'sidebar.markRead' : 'sidebar.markUnread'), icon: icon(unread ? MailOpen : Mail),
       onSelect: () => setTreeSessionUnread(workspace, session.id, !unread) },
