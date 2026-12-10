@@ -26,7 +26,8 @@ export function ResizableSidebar({ children }: { children: ReactNode }) {
     // The group contains the sidebar and the chat panes. Each pane holds its
     // own activity and file panels, which dock or overlay within the pane.
     const group = sidebar.current!.parentElement!;
-    const measure = () => setAvailable(group.clientWidth);
+    // Less the activity bar beside it.
+    const measure = () => setAvailable(group.clientWidth - (group.querySelector<HTMLElement>(":scope > .activity-bar")?.offsetWidth ?? 0));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(group);
@@ -36,10 +37,6 @@ export function ResizableSidebar({ children }: { children: ReactNode }) {
   const limit = Math.max(minWidth, Math.min(maxWidth, available - minChatWidth));
   const clamp = (value: number) => Math.max(minWidth, Math.min(limit, Math.round(value)));
   const width = clamp(draft ?? preferred);
-  useLayoutEffect(() => {
-    const frame = sidebar.current?.closest<HTMLElement>(".desktop-window");
-    frame?.style.setProperty("--titlebar-rail-width", width + "px");
-  }, [width]);
 
   function remember(value: number) {
     setPreferred(value);

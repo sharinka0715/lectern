@@ -13,6 +13,7 @@ import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-composer-e2e: agy is not installed'); process.exit(0); }
@@ -78,7 +79,7 @@ try {
   const screen = () => { const id = agyPane(); return id ? tmux('capture-pane', '-p', '-t', id) : ''; };
   try {
     step('a new Antigravity chat and its first reply');
-    await page.getByRole('tab', { name: 'Antigravity' }).click();
+    await showAgentView(page, 'Antigravity');
     await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
     await send('hello agy');
     await waitReply('REPLY to: hello agy');
@@ -179,9 +180,9 @@ try {
     assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: 'typed in terminal' }).count(), 1);
 
     step('a split with a Claude Code draft: each box lists its own CLI\'s commands');
-    await page.getByRole('tab', { name: 'Claude Code' }).click();
+    await showAgentView(page, 'Claude Code');
     await page.getByRole('button', { name: '在 cc 项目 新建对话' }).click();
-    await page.getByRole('tab', { name: 'Antigravity' }).click();
+    await showAgentView(page, 'Antigravity');
     await page.locator(`.session-row[data-session-id="${agyChat}"]`).click({ button: 'right' });
     await page.getByRole('menuitem', { name: '在旁边分屏打开' }).click();
     await pane('secondary').locator('article.message-assistant', { hasText: 'REPLY to: after the terminal' }).waitFor();

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
 import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
 import { tip } from "./Tooltip";
+import { settingCard } from "./TipCard";
 import { reportActionError } from "./diagnostics";
 import { agentWords, t } from '../shared/i18n';
 import { orchestratorRoles, orchestratorSaved } from '../shared/agy-orchestrator';
@@ -106,7 +107,12 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       disabled={disabled || (kind === "effort" && !!catalog && !levels.length)}
       {...tip(t('settings.draftTitle', { kind, label: label(kind) }), kind === "effort" && catalog && !levels.length
         ? saved ? t('agy.orchestratorEffort', { saved }) : t('settings.effortUnsupported')
-        : `${kind === "model" && saved ? `${t('agy.orchestratorModel', { saved })}\n` : ""}${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`)}
+        : `${kind === "model" && saved ? `${t('agy.orchestratorModel', { saved })}\n` : ""}${t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined))}\n${t('settings.draftScope', agentWords(agy ? 'agy' : undefined))}`,
+        settingCard(t(kind === "model" ? 'settings.model' : 'settings.effort'), label(kind), kind === "effort" && catalog && !levels.length
+          ? [saved ? t('agy.orchestratorEffort', { saved }) : t('settings.effortUnsupported')]
+          : [t(kind === "model" ? 'settings.draftModelHelp' : 'settings.draftEffortHelp', agentWords(agy ? 'agy' : undefined)),
+            kind === "model" && saved ? t('agy.orchestratorModel', { saved }) : ""],
+          undefined, t('settings.draftScope', agentWords(agy ? 'agy' : undefined))))}
       onClick={() => setOpenKind(openKind === kind ? undefined : kind)}>
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}

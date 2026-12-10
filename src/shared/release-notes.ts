@@ -35,8 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.4.0',
+    version: '0.4.0-beta.2',
     features: [
+      ['主界面改成 VS Code 式布局：左侧活动栏切换 Claude Code / Antigravity，底部状态栏显示机器、连接、上下文和额度。',
+        'A VS Code-style layout: an activity bar switches between Claude Code and Antigravity; a status bar shows the machine, connection, context and usage.'],
+      ['标题栏的命令中心（Ctrl+P / ⌘P）可以搜索对话、文件夹和操作，取代原来的文件夹下拉。',
+        'The title bar\'s command center (Ctrl+P / ⌘P) searches conversations, folders and actions, replacing the folder menu.'],
+      ['分屏的操作按钮移到页签栏右侧，标题行换成「机器 › 文件夹 › 对话」。', 'Each pane\'s actions sit at the right of its tab bar, and its title row became a machine › folder › conversation breadcrumb.'],
+      ['悬停卡片重新设计：用量画成进度条，用量高时变橙、变红。', 'Hover cards were redesigned: usage shows as bars that turn orange and red as it gets high.'],
+      ['内置 Inter、HarmonyOS Sans 和 JetBrains Mono 字体，各平台显示一致；设置 › 外观 › 字体可改回系统字体。',
+        'Lectern bundles Inter, HarmonyOS Sans and JetBrains Mono so it looks alike on every platform; Settings › Appearance › Font switches back to system fonts.'],
       ['Antigravity 对话里，回答写完后，之前的执行过程收成一行「执行过程 · 用时 · 调用 N 次工具」，点击展开。',
         'In Antigravity conversations, once the answer is written, the work before it folds into one row (time taken, tool calls); click to expand.'],
       ['切回页签时回到离开时的阅读位置；离开时在最新处的，回来仍在最新处并带上期间的新回复。',

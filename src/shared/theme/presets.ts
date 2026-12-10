@@ -10,9 +10,10 @@ export const presetSidebarStyle: Record<PresetId, 'card' | 'flat'> = {
 export const isPreset = (id: unknown): id is PresetId => presetIds.some(preset => preset === id);
 export const presetLabel = (id: PresetId): MessageKey => `theme.${id}`;
 export const isCustomThemeId = (id: unknown): id is string => typeof id === 'string' && /^custom-[0-9a-f]{8}$/.test(id);
+// The window buttons of Windows and Linux on Paper's title bar (its rail and text).
 export const PAPER_CAPTIONS = {
-  light: { caption: '#f7f7f8', symbol: '#202124' },
-  dark: { caption: '#191a1c', symbol: '#f2f2f3' },
+  light: { caption: '#f1ebdf', symbol: '#2a2622' },
+  dark: { caption: '#1c1916', symbol: '#ede6da' },
 } as const;
 
 // Paper mirrors styles.css, including its tuned colors and legacy alpha values.

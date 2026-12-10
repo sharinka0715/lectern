@@ -11,6 +11,7 @@ import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-ui-e2e: agy is not installed'); process.exit(0); }
@@ -50,7 +51,7 @@ try {
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
   // Antigravity's folders are on their own sidebar tab.
-  await page.getByRole('tab', { name: 'Antigravity' }).click();
+  await showAgentView(page, 'Antigravity');
   const input = page.locator('form.composer textarea');
   const ready = (timeout = 30000) => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout });
   const assistant = page.locator('article.message-assistant:not([data-leaving])');
@@ -197,7 +198,7 @@ try {
 
     step('close the conversation, then resume it');
     await ready();
-    await page.locator('button.toolbar-button', { hasText: '关闭对话' }).first().click();
+    await page.locator('button.editor-action[aria-label="关闭当前对话"]').first().click();
     await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
     const resume = page.getByRole('button', { name: '续接会话', exact: true });
     await resume.waitFor({ timeout: 30000 });

@@ -1259,7 +1259,7 @@ export const SCENARIOS = [
         if (compareVersions(ctx.version, '2.1.336') >= 0) {
           // The native share is of the auto-compact window; the ring keeps it and the card names both windows.
           assert.equal(label, '60%');
-          assert.match(detail, new RegExp(`模型窗口 ${model.toLocaleString('en-US')} tokens，已用 ${modelShare.replace('.', '\\.')}\\n自动压缩窗口约 100,000 tokens，已用 60%\\n圆环是自动压缩窗口的已用比例`));
+          assert.match(detail, new RegExp(`模型窗口 ${model.toLocaleString('en-US')} tokens，已用 ${modelShare.replace('.', '\\.')}\\n自动压缩窗口约 100,000 tokens，已用 60%$`));
         } else {
           // Older versions report the share of the model window: one window, as before.
           assert.equal(label, `${Math.round(60000 / model * 100)}%`);
@@ -2290,7 +2290,7 @@ export const SCENARIOS = [
         const before = await goalRecords(sandbox, id);
         // Closed while the goal's continued turn runs: Lectern stops Claude Code (TERM) and keeps the
         // chat as history (ui.closeChat would also kill a pane still there after 0.8 s).
-        await page.locator('.toolbar-button[aria-label="关闭当前对话"]').click();
+        await page.locator('.editor-action[aria-label="关闭当前对话"]').click();
         await page.locator('dialog.confirm-action[open] button[type="submit"]').click();
         await page.locator('.resume-bar:not([data-leaving])').waitFor({ timeout: 30_000 });
         api.release('goal-resume');

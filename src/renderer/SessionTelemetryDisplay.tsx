@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { BellOff, CircleHelp, Clock, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
 import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
-import { fullResetTime, quotaCountdown, zonedAsOf, zonedReset } from "./quota-time";
+import { fullResetTime, quotaCountdown, zoneOffset, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime } from "./quota-time";
 import { tip } from "./Tooltip";
+import type { TipCardData, TipItem, TipLevel, TipMeter } from "./TipCard";
 import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from "../shared/i18n";
 import { useAgent } from "./agents";
 import { rich } from "./i18n";
@@ -31,6 +32,11 @@ const share = (percent: number) => percent > 0 && percent < 0.1 ? "<0.1%" : `${n
 const preciseShare = (percent: number) => percent > 0 && percent < 0.01 ? "<0.01%" : percent > 99.99 && percent < 100 ? ">99.99%"
   : `${formatNumber(percent, { maximumFractionDigits: 2 })}%`;
 const wholeShare = (percent: number) => `${formatNumber(Math.round(percent))}%`;
+const tokenCount = (value: number) => `${number.format(value)} tokens`;
+const fact = (label: MessageKey, value: string): TipItem => ({ kind: "fact", label: t(label), value });
+/** A window of the context card: its name and size, then its share over a bar. */
+const windowMeter = (label: MessageKey, detail: string, percent: number | undefined, value: string): TipMeter =>
+  ({ kind: "meter", label: t(label), detail, value, percent, level: usageLevel(percent), name: t(label) });
 
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
@@ -52,11 +58,12 @@ function contextDisplay({
       const percentageLabel = percent === undefined ? undefined : agy ? preciseShare(percent) : share(percent);
       const unknown = t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
       const label = percent !== undefined && agy ? wholeShare(percent) : percentageLabel ?? unknown;
+      const shown = percent !== undefined && agy ? Math.round(percent) : percent;
       const estimate = autoCompact ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       return {
         inputTokens, percent, counts, label, caption: t('telemetry.context'), autoCompact,
         // The share the hover card names, and the one the ring's colour follows (the number shown).
-        exactLabel: percentageLabel ?? unknown, shown: percent !== undefined && agy ? Math.round(percent) : percent,
+        exactLabel: percentageLabel ?? unknown, shown,
         title: [
           t('telemetry.sourceStatusLine', words),
           inputTokens === undefined ? t('telemetry.noInputYet') : t('telemetry.contextInput', { tokens: number.format(inputTokens) }),
@@ -69,6 +76,20 @@ function contextDisplay({
             percentageLabel ? t('telemetry.windowUsed', { percent: percentageLabel }) : null,
           ],
         ].filter(Boolean).join("\n"),
+        card: {
+          title: t('telemetry.context'), value: percentageLabel ?? unknown, level: usageLevel(shown),
+          subtitle: t('telemetry.sourceStatusLine', words),
+          sections: [{ items: [
+            ...autoCompact ? [
+              windowMeter('telemetry.cardAutoCompactWindow', estimate === undefined ? t('telemetry.cardTooCoarse')
+                : t('telemetry.cardAboutTokens', { tokens: number.format(estimate) }), usedPercentage, label),
+              windowMeter('telemetry.cardModelWindow', tokenCount(capacity!), exact, share(exact!)),
+            // One window: the title row carries its share, a fact its size.
+            ] : [{ kind: "meter", label: "", value: percentageLabel ?? unknown, percent, level: usageLevel(shown), name: t('telemetry.cardContextWindow') } satisfies TipMeter,
+              fact('telemetry.cardCapacity', capacity === undefined ? t('telemetry.unknown') : tokenCount(capacity))],
+            fact('telemetry.cardInput', inputTokens === undefined ? t('telemetry.cardNotYet') : tokenCount(inputTokens)),
+          ] }],
+        } satisfies TipCardData,
       };
     }
   }
@@ -84,9 +105,19 @@ function contextDisplay({
         t('telemetry.inputBreakdown', { input: number.format(usage.inputTokens), read: number.format(usage.cacheReadInputTokens), write: number.format(usage.cacheCreationInputTokens) }),
         t('telemetry.updatedAfterReply'),
       ].join("\n"),
+      card: {
+        title: t(statusLineManaged ? 'telemetry.lastInput' : 'telemetry.contextInputCaption'), value: tokenCount(usage.totalInputTokens),
+        sections: [{ items: [
+          fact('telemetry.cardLastRequest', tokenCount(usage.totalInputTokens)), fact('telemetry.cardNewInput', number.format(usage.inputTokens)),
+          fact('telemetry.cardCacheRead', number.format(usage.cacheReadInputTokens)), fact('telemetry.cardCacheWrite', number.format(usage.cacheCreationInputTokens)),
+          fact('telemetry.cardCapacity', t('telemetry.unknown')),
+        ] }],
+        notes: [t('telemetry.updatedAfterReply')],
+      } satisfies TipCardData,
     };
   }
-  return { caption: t('telemetry.context'), label: t('telemetry.usageUnknown'), counts: undefined, title: t('telemetry.noContextUsage'), inputTokens: undefined, percent: undefined, autoCompact: false };
+  return { caption: t('telemetry.context'), label: t('telemetry.usageUnknown'), counts: undefined, title: t('telemetry.noContextUsage'), inputTokens: undefined, percent: undefined, autoCompact: false,
+    card: { title: t('telemetry.context'), value: t('telemetry.usageUnknown'), sections: [{ items: [{ kind: "text", text: t('telemetry.noContextUsage') }] }] } satisfies TipCardData };
 }
 
 type Props = Pick<SessionSnapshot, 'executionMode' | 'executionModeLastObserved' | 'contextUsage' | 'statusLineManaged' | 'statusLine' | 'endpointBilling'> & {
@@ -120,6 +151,27 @@ function cacheState(line: NativeStatusLineObservation | undefined, context: Sess
   return { label: t('telemetry.unknown'), title: t('telemetry.noCacheInfo') };
 }
 
+/** The prompt cache's card: the time left over a bar that drains as the lifetime runs out (its colour turning as the
+ * expiry nears), when it expires, the lifetime, and where the figures come from. */
+function cacheCard(cache: ReturnType<typeof cacheState>, ttl: '5m' | '1h' | undefined, now: number, zone?: string): TipCardData {
+  const lifetime = ttl === '5m' ? 300 : ttl === '1h' ? 3600 : undefined;
+  const left = cache.expires !== undefined && cache.expires > now ? cache.expires - now : undefined;
+  const share = left !== undefined && lifetime ? Math.min(100, left / lifetime * 100) : undefined;
+  const level = share === undefined ? undefined : usageLevel(100 - share);
+  return {
+    title: t('telemetry.cardCache'), level,
+    value: cache.expires === undefined ? cache.label : left === undefined ? t(cache.estimated ? 'telemetry.estimatedExpired' : 'telemetry.expired')
+      : cache.estimated ? `${t('telemetry.estimated').trim()} ${countdown(left)}` : countdown(left),
+    sections: [{ items: [
+      // The title row carries the time left.
+      ...left !== undefined ? [{ kind: "meter", label: "", value: countdown(left), percent: share, level, name: t('telemetry.cardCacheLeft'),
+        foot: [{ icon: "clock", text: t('telemetry.cardExpiresAt', { time: zonedReset(cache.expires!, now, zone) }) }] } satisfies TipMeter] : [],
+      ...ttl ? [fact('telemetry.cardPrefix', ttl)] : [],
+    ] }],
+    notes: [cache.title, t('telemetry.cacheHelp')],
+  };
+}
+
 const billingLabels: Record<EndpointBilling, MessageKey> = {
   subscription: 'telemetry.billingSubscription', api: 'telemetry.billingApi', 'third-party': 'telemetry.billingThirdParty',
   'signed-out': 'telemetry.billingSignedOut', unknown: 'telemetry.billingUnknown',
@@ -143,7 +195,7 @@ const modeIcons: Record<string, LucideIcon> = {
 };
 
 /** How full a meter is: green while little is used, then blue, orange and red as the share nears the limit. */
-export function usageLevel(percent: number | undefined) {
+export function usageLevel(percent: number | undefined): TipLevel | undefined {
   return percent === undefined ? undefined : percent >= 90 ? "high" : percent >= 70 ? "warn" : percent >= 40 ? "mid" : "low";
 }
 
@@ -179,10 +231,30 @@ function windowDetail(label: string, window: SubscriptionWindow, now: number, pr
     window.resetsAt === undefined ? t('telemetry.resetUnknown') : t('telemetry.resetsAt', { time: fullResetTime(window.resetsAt, zone), left: countdown(window.resetsAt - now) })];
 }
 
+/** How long until a window resets, on its card: days and hours, hours and minutes, or minutes (not the cache's m:ss). */
+const resetIn = (seconds: number) => seconds >= 3600 ? countdown(seconds) : t('telemetry.cardMinutes', { m: Math.max(1, Math.ceil(seconds / 60)) });
+
+/** A window on its card: the used share over a bar, then when it resets, how long until then and what is left. A group's
+ * (Antigravity CLI) carries the group's name, and a badge when the current model is in it. */
+function windowItems(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: string,
+  group?: { name: string; current: boolean }): TipItem[] {
+  const meter = { kind: "meter", label: group?.name ?? "", badge: group?.current ? t('telemetry.cardCurrent') : undefined,
+    name: group ? `${group.name} · ${t('telemetry.windowUsedLabel', { label })}` : t('telemetry.windowUsedLabel', { label }) } as const;
+  if (window.resetsAt !== undefined && now >= window.resetsAt) return [{ ...meter, value: t('telemetry.pendingUpdate') },
+    { kind: "text", text: t('telemetry.resetPassed'), tone: "warn" }];
+  const { percent, used, remaining } = windowShares(window, precise);
+  return [{ ...meter, value: used, percent, level: usageLevel(precise ? Math.round(percent) : percent), foot: [{
+    icon: "reset", end: t('telemetry.cardRemaining', { remaining }),
+    ...window.resetsAt === undefined ? { text: t('telemetry.cardResetUnknown') } : {
+      text: t('telemetry.cardResets', { time: zonedResetTime(window.resetsAt, now, zone) }), muted: t('telemetry.cacheLeft', { left: resetIn(window.resetsAt - now) }),
+    },
+  }] }];
+}
+
 /** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. `agy`: an Antigravity
  * CLI conversation (whole shares on the bar), with its quota groups when signed in with a Google account (every group's
  * window on the card). */
-function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number, words: MessageParams, zone?: string, asOf?: number,
+function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number, zone?: string, asOf?: number,
   agy?: { quota?: NativeStatusLineObservation['agyQuota'] }) {
   const expired = window.resetsAt !== undefined && now >= window.resetsAt;
   const { percent, used, remaining } = windowShares(window, !!agy);
@@ -195,14 +267,23 @@ function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number,
   const detail = [
     ...groups.length ? groups : windowDetail(label, window, now, !!agy, zone),
     asOf === undefined ? t('telemetry.asOfUnknown') : t('telemetry.asOf', { time: zonedAsOf(asOf, now, zone) }),
-    t('telemetry.asOfHelp', words),
-    t(label === '5h' ? 'telemetry.fiveHourHelp' : 'telemetry.sevenDayHelp', words),
-    groups.length && t('agy.quotaGroupsHelp'),
-    t('telemetry.ringHelp'),
-  ].filter(Boolean).join('\n');
+  ].join('\n');
+  const sections = quota ? (['gemini', '3p'] as const).flatMap(group => {
+    const own = quota.groups[group]?.[name];
+    return own ? [{ items: windowItems(label, own, now, true, zone, { name: t(quotaGroupNames[group]), current: group === quota.current }) }] : [];
+  }) : [];
+  const card: TipCardData = {
+    title: t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }),
+    // With groups, each says its own share; the status bar's is the current one's.
+    ...!sections.length && { value: expired ? t('telemetry.pendingUpdate') : shown, level: expired ? undefined : usageLevel(agy ? Math.round(percent) : percent) },
+    // How recent, and the zone of that time and of every reset time on the card.
+    subtitle: `${asOf === undefined ? t('telemetry.cardAsOfUnknown') : t('telemetry.cardAsOf', { time: zonedPastTime(asOf, now, zone) })} · ${
+      t('telemetry.cardZoneValue', { zone: zone || t('telemetry.localTimeZone'), offset: zoneOffset(zone) })}`,
+    sections: sections.length ? sections : [{ items: windowItems(label, window, now, !!agy, zone) }],
+  };
   return <span key={label} className="telemetry-item session-quota-usage" data-quota-window={label} data-quota-as-of={asOf ?? ""}
     {...quota && { "data-quota-group": quota.current }}
-    {...tip(t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }), detail)}>
+    {...tip(t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }), detail, card)}>
     <span>{label}</span>
     <UsageRing percent={expired ? undefined : percent} tone={expired ? undefined : usageLevel(agy ? Math.round(percent) : percent)} />
     {!expired && <progress className="telemetry-sr-only" aria-label={t('telemetry.windowUsedLabel', { label })} max={100} value={percent}
@@ -246,23 +327,34 @@ export function SessionTelemetryDisplay({
     : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription', words)
     : t('telemetry.sourceLogin', words);
   const billingText = line?.nonSubscriptionRoute === 'custom' ? t('telemetry.customRoute') : t(billingLabels[billing]);
+  const modeHelpText = executionMode ? (help[executionMode.mode] ? t(help[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown');
+  const modeSource = executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : agent === 'agy' ? 'agy.modeFromStatusLine' : 'telemetry.modeFromFooter');
+  const modeCard: TipCardData = {
+    title: t('telemetry.cardMode'), value: executionMode ? executionMode.label + (executionModeLastObserved ? t('telemetry.modeLast') : "") : t('telemetry.unknown'),
+    sections: [{ items: [
+      ...modeHelpText ? [{ kind: "text", text: modeHelpText } as const] : [],
+      ...modeSource ? [{ kind: "text", text: modeSource, icon: "info", tone: "muted" } as const] : [],
+      { kind: "text", text: t('telemetry.modeSwitchHint'), icon: "key", tone: "muted" },
+    ] }],
+  };
+  const cacheTtl = line?.promptCache ? line.promptCache.ttl : cache.estimated ? usage.contextUsage?.cacheCreationTtl : undefined;
+  const billingCard: TipCardData = { title: t('telemetry.cardBilling'), value: billingText, sections: [{ items: [
+    { kind: "text", text: t('telemetry.billingHelp', words) }, { kind: "text", text: sourceTitle, icon: "info", tone: "muted" },
+  ] }] };
   return (
     // Three groups that wrap as units on narrow chats: mode, context and cache, subscription.
     <div className="session-telemetry">
       <span className="telemetry-group">
       <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
-        {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'), [
-          executionMode ? (help[executionMode.mode] ? t(help[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown'),
-          executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : agent === 'agy' ? 'agy.modeFromStatusLine' : 'telemetry.modeFromFooter'),
-          t('telemetry.modeSwitchHint'),
-        ].filter(Boolean).join("\n"))}>
+        {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'),
+          [modeHelpText, modeSource, t('telemetry.modeSwitchHint')].filter(Boolean).join("\n"), modeCard)}>
         <ModeIcon size={12} aria-hidden="true" />
         {executionMode?.label ?? t('telemetry.modeUnknown')}{executionMode && executionModeLastObserved ? t('telemetry.modeLast') : ""}
       </span>
       </span>
       <span className="telemetry-group">
       <span className="telemetry-item session-context-usage" data-context-input-tokens={context.inputTokens ?? ""}
-        {...tip(t('telemetry.contextTitle', { label: context.exactLabel ?? context.label }), `${context.title}\n${t(context.autoCompact && agent !== 'agy' ? 'telemetry.autoCompactHelp' : 'telemetry.contextHelp', words)}\n${t('telemetry.ringHelp')}`)}>
+        {...tip(t('telemetry.contextTitle', { label: context.exactLabel ?? context.label }), context.title, context.card)}>
         <span>{context.caption}</span>
         <UsageRing percent={context.percent} tone={usageLevel(context.shown ?? context.percent)} />
         {context.percent !== undefined && <progress className="telemetry-sr-only" aria-label={t(context.autoCompact ? 'telemetry.autoCompactUsedLabel' : 'telemetry.contextUsedLabel')} max={100} value={context.percent}
@@ -272,13 +364,13 @@ export function SessionTelemetryDisplay({
       </span>
       {showCacheTtl && <span className="telemetry-item telemetry-chip telemetry-cache" data-cache-ttl=""
         {...tip(t('telemetry.cacheTitle', { state: cache.expires === undefined ? cache.label : cache.expires <= now ? t('telemetry.expired') : t('telemetry.cacheLeft', { left: countdown(cache.expires - now) }) }),
-          `${cache.title}\n${t('telemetry.cacheHelp')}`)}>{rich('telemetry.cacheChip', { state: cacheText })}</span>}
+          `${cache.title}\n${t('telemetry.cacheHelp')}`, cacheCard(cache, cacheTtl, now, timeZone))}>{rich('telemetry.cacheChip', { state: cacheText })}</span>}
       </span>
       {showSubscriptionQuota && <span className="telemetry-group telemetry-quota">
       <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
-        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`)}>{billingText}</span>
-      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, words, timeZone, line.quotaAsOf, agy)}
-      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, words, timeZone, line.quotaAsOf, agy)}
+        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`, billingCard)}>{billingText}</span>
+      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, timeZone, line.quotaAsOf, agy)}
+      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, timeZone, line.quotaAsOf, agy)}
       {showLimits && !line?.fiveHour && !line?.sevenDay && <span className="telemetry-item telemetry-chip" {...tip(t('telemetry.quotaMissing'), t('telemetry.quotaMissingHelp'))}>{t('telemetry.quotaMissing')}</span>}
       </span>}
     </div>

@@ -13,6 +13,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const output = path.resolve('test-results', 'chat-tabs-reading');
 await rm(output, { recursive: true, force: true });
@@ -241,7 +242,7 @@ try {
 
   // Agent marks: none while every tab is Claude Code's; with an Antigravity tab open, one on every tab.
   assert.equal(await page.locator('.chat-tab-agent').count(), 0, 'one CLI: no marks');
-  await page.getByRole('tab', { name: 'Antigravity', exact: true }).click();
+  await showAgentView(page, 'Antigravity');
   await page.locator('.new-chat-button').click();
   await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor();
   const marks = await page.evaluate(() => [...document.querySelectorAll('.chat-tab')].map(tab => {

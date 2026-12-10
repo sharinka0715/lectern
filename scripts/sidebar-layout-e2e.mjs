@@ -512,6 +512,8 @@ try {
   await dragBy(250);
   await expectSidebarWidth(480);
 
+  // At the 850 px minimum the sidebar leaves the chat 500 px beside the activity bar.
+  const narrowest = 850 - (await page.locator('.activity-bar').boundingBox()).width - 500;
   const openDrawer = () => page.getByRole('button', { name: '浏览工作目录', exact: true }).click();
   const closeDrawer = () => page.getByRole('button', { name: '关闭文件预览', exact: true }).click();
   const drawer = page.locator('.artifact-drawer');
@@ -531,28 +533,33 @@ try {
   await expectSidebarWidth(480);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.artifact-drawer')).position === 'absolute');
   assert.ok(await width(main()) >= 499, 'An overlaid preview leaves the conversation its width');
-  const header = await page.locator('.topbar').evaluate(bar => {
-    const title = bar.querySelector('.topbar-title'), actions = bar.querySelector('.topbar-actions');
-    return { right: title.getBoundingClientRect().right, startOfActions: actions.getBoundingClientRect().left, overflow: getComputedStyle(title).overflowX };
+  // The pane's actions sit at the right end of its tab bar: the tabs, with their titles, end before them; under it the
+  // breadcrumbs' long titles truncate within their row.
+  const header = await main().evaluate(area => {
+    const box = selector => area.querySelector(selector).getBoundingClientRect();
+    const overflow = selector => getComputedStyle(area.querySelector(selector)).overflowX;
+    return { tabsEnd: box('.chat-tabs').right, startOfActions: box('.editor-actions').left, tabTitle: overflow('.chat-tab[data-shown] .chat-tab-title'),
+      titleEnd: box('.editor-breadcrumbs .topbar-title').right, rowEnd: box('.editor-breadcrumbs').right, title: overflow('.editor-breadcrumbs .topbar-title') };
   });
-  assert.ok(header.right <= header.startOfActions + 1 && header.overflow !== 'visible', 'A long workspace title must truncate before the toolbar buttons');
+  assert.ok(header.tabsEnd <= header.startOfActions + 1 && header.tabTitle !== 'visible', 'Tab titles must truncate before the pane\'s actions: ' + JSON.stringify(header));
+  assert.ok(header.titleEnd <= header.rowEnd + 1 && header.title !== 'visible', 'A long title must truncate within the breadcrumbs: ' + JSON.stringify(header));
   await page.screenshot({ path: path.join(resultDirectory, 'docked-preview.png') });
   await closeDrawer();
   await expectSidebarWidth(480);
 
   await resizeWindow(850);
-  await expectSidebarWidth(350);
+  await expectSidebarWidth(narrowest);
   await checkRows();
   await openDrawer();
   await drawer.getByText('此文件夹为空。', { exact: true }).waitFor();
-  await expectSidebarWidth(350);
+  await expectSidebarWidth(narrowest);
   await page.screenshot({ path: path.join(resultDirectory, 'narrow-preview.png') });
   await closeDrawer();
   await resizeWindow(1280);
   await expectSidebarWidth(480);
   await resizeWindow(850);
   await dragBy(400);
-  await expectSidebarWidth(350);
+  await expectSidebarWidth(narrowest);
   assert.ok(await width(main()) >= 499, 'Dragging at minimum window width must keep the conversation usable');
   await resizeWindow(1280);
   await separator().dblclick();

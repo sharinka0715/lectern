@@ -1,0 +1,51 @@
+/* Lectern's own fonts: the default of Settings › Appearance › Fonts (shared/theme/fonts.ts), so the interface looks the
+   same on macOS, Windows and Linux. Packaged with the app and loaded from it (CSP font-src 'self'), never the network.
+   Each file is unmodified from its publisher's release, with its licence beside it:
+   - inter/: Inter 4.1 (SIL OFL 1.1), github.com/rsms/inter (Inter-4.1.zip, web/InterVariable*.woff2), Latin, Greek and
+     Cyrillic, and the digits: close to the system's SF Pro and Segoe UI.
+   - harmonyos-sans/: HarmonyOS Sans SC 2.400 Regular, Medium and Semibold, from Huawei's HarmonyOS-Sans.zip
+     (developer.huawei.com/images/download/next/HarmonyOS-Sans.zip), Simplified Chinese, the closest freely bundled match
+     to PingFang SC. Its licence (HarmonyOS Sans Fonts License Agreement, LICENSE.txt as published in
+     github.com/openharmony/resources) allows bundling unmodified copies with software, never alone, and asks for a notice
+     in the software: Settings › Appearance › Fonts names it. Three weights, as PingFang SC has: Medium from 450 and
+     Semibold from 550, so the interface's 560 and 650 land where they do with PingFang on a Mac.
+   - jetbrains-mono/: JetBrains Mono 2.304 (SIL OFL 1.1), github.com/JetBrains/JetBrainsMono (JetBrainsMono-2.304.zip,
+     fonts/variable/*.ttf, renamed without the brackets).
+   Lectern's own family names keep an installed copy of another version out of the mix. Text waits for them (block)
+   rather than flashing the system font, and the main window's first render waits for them too (theme/runtime.ts,
+   bundledFontsReady). */
+@font-face {
+  font-family: "Lectern Sans";
+  src: url("./inter/InterVariable.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Sans";
+  src: url("./inter/InterVariable-Italic.woff2") format("woff2");
+  font-weight: 100 900; font-style: italic; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Sans SC";
+  src: url("./harmonyos-sans/HarmonyOS_SansSC_Regular.ttf") format("truetype");
+  font-weight: 100 449; font-style: normal; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Sans SC";
+  src: url("./harmonyos-sans/HarmonyOS_SansSC_Medium.ttf") format("truetype");
+  font-weight: 450 549; font-style: normal; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Sans SC";
+  src: url("./harmonyos-sans/HarmonyOS_SansSC_Semibold.ttf") format("truetype");
+  font-weight: 550 900; font-style: normal; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Mono";
+  src: url("./jetbrains-mono/JetBrainsMono-Variable.ttf") format("truetype");
+  font-weight: 100 800; font-style: normal; font-display: block;
+}
+@font-face {
+  font-family: "Lectern Mono";
+  src: url("./jetbrains-mono/JetBrainsMono-Italic-Variable.ttf") format("truetype");
+  font-weight: 100 800; font-style: italic; font-display: block;
+}

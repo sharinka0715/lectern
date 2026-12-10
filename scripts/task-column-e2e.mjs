@@ -82,10 +82,13 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await resizeWindow(app, page, 1480, 940);
   await page.locator('.message-assistant').first().waitFor();
-  // The layout checks below were set for the conversation without the tab strip above it (its height follows the font
-  // size): the window grows by it, so the space above the terminal is what they expect.
-  const strip = await page.locator('.chat-tabs').first().evaluate(node => Math.round(node.getBoundingClientRect().height));
-  const windowHeight = 940 + strip;
+  // The layout checks below were set for a 940 px window whose chrome above and below the conversation took 123 px:
+  // the 44 px title bar, the 48 px pane header with its border, and the 30 px status row under the input box. The
+  // window now takes what today's chrome takes instead (title bar, tab bar, breadcrumbs and status bar; their heights
+  // follow the font size), so the space above the terminal is what the checks expect.
+  const chrome = await page.evaluate(() => ['.window-titlebar', '.editor-tabbar', '.editor-breadcrumbs', '.status-bar']
+    .reduce((sum, selector) => sum + document.querySelector(selector).getBoundingClientRect().height, 0));
+  const windowHeight = Math.round(940 - 123 + chrome);
   await resizeWindow(app, page, 1480, windowHeight);
   await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-session-live') === 'true');
   const sid = await page.locator('.session-row.active').getAttribute('data-session-id');
@@ -150,7 +153,9 @@ try {
     await page.waitForFunction(width => innerWidth === width, width);
   };
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
-  const needed = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--conversation-width'))) + 2 * (336 + 14);
+  // The activity bar stays at the left with the sidebar hidden.
+  const needed = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--conversation-width'))
+    + document.querySelector('.activity-bar').getBoundingClientRect().width) + 2 * (336 + 14);
   for (const [width, roomy] of [[needed + 40, true], [needed - 40, false]]) {
     await windowWidth(width);
     await page.locator(roomy ? '.activity-float' : '.activity-float-pill').waitFor();
@@ -200,7 +205,8 @@ try {
   };
   const activityIs = async open => {
     await (open ? card : pill).waitFor();
-    await activityButton.and(page.locator(`[aria-expanded="${open}"]${open ? '.selected' : ':not(.selected)'}`)).waitFor();
+    // The pane's activity button shows its state through aria-expanded (and its style follows it).
+    await activityButton.and(page.locator(`[aria-expanded="${open}"]`)).waitFor();
     assert.equal(await (open ? pill : card).count(), 0);
   };
   // Fails at once when the card goes (it folded) or keeps moving, instead of waiting for frames that never settle.
@@ -443,7 +449,8 @@ try {
   await expand();
   await layouts('split');
   // The narrowest side-by-side split (770 px; narrower stacks the panes): each pane is under 520 px.
-  const sidebarWidth = await page.locator('.sidebar').evaluate(node => node.getBoundingClientRect().width);
+  // Beside the sidebar and the activity bar.
+  const sidebarWidth = await page.evaluate(() => ['.sidebar', '.activity-bar'].reduce((sum, selector) => sum + document.querySelector(selector).getBoundingClientRect().width, 0));
   await windowWidth(Math.ceil(sidebarWidth) + 790);
   await page.locator('.split-workspace.divided[data-direction="columns"]').waitFor();
   await expand();

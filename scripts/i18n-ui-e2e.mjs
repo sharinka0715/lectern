@@ -55,7 +55,7 @@ try {
   assert.equal((await page.evaluate(() => window.desktop.localeState())).locale, 'en');
   const sidebar = page.locator('.sidebar');
   await sidebar.getByRole('button', { name: /New conversation/ }).first().waitFor();
-  await sidebar.locator('.sidebar-section-heading').getByText('Conversations', { exact: true }).waitFor();
+  await sidebar.getByRole('toolbar', { name: 'Conversations', exact: true }).waitFor();
   await sidebar.getByText('Product Studio').first().waitFor();
   await page.getByRole('button', { name: 'What\'s new', exact: true }).waitFor();
   await page.getByRole('textbox', { name: 'Message to Claude' }).waitFor();
@@ -71,8 +71,8 @@ try {
   await page.waitForTimeout(300);
   console.log('stage: English main window');
   // Tooltips, labels and placeholders are translated too.
-  const attributes = await page.evaluate(() => [...document.querySelectorAll('[data-tip],[data-tip-detail],[title],[aria-label],[placeholder]')]
-    .flatMap(node => ['data-tip', 'data-tip-detail', 'title', 'aria-label', 'placeholder'].map(name => node.getAttribute(name) ?? '')));
+  const attributes = await page.evaluate(() => [...document.querySelectorAll('[data-tip],[data-tip-detail],[data-tip-card],[title],[aria-label],[placeholder]')]
+    .flatMap(node => ['data-tip', 'data-tip-detail', 'data-tip-card', 'title', 'aria-label', 'placeholder'].map(name => node.getAttribute(name) ?? '')));
   assert.deepEqual(attributes.filter(value => han.test(value)), [], 'no Chinese in tooltips, titles, labels or placeholders');
 
   console.log('stage: tooltips and labels');

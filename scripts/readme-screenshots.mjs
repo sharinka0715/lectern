@@ -517,7 +517,7 @@ async function previewShot(demo, s, locale) {
 async function tasksShot(demo, s, locale) {
   const { page } = demo;
   await primary(page).locator('.message-assistant').filter({ hasText: s.reviewStarted }).waitFor();
-  await primary(page).locator('.connection-status').getByText(tr(locale, '回复完成', 'Reply complete'), { exact: true }).waitFor();
+  await page.locator('.status-bar .connection-status').getByText(tr(locale, '回复完成', 'Reply complete'), { exact: true }).waitFor();
   await toggleSidebar(page, locale, false);
   const card = page.locator('.activity-float');
   if (!await card.isVisible()) await page.locator('.activity-float-pill').click();

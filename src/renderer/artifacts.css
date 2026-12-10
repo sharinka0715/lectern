@@ -125,8 +125,6 @@
 .artifact-note, .artifact-error { margin: calc(10 * var(--ui-px)) 14px; font-size: var(--text-label); line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
 .artifact-error { color: var(--danger); }
 .artifact-more { margin: calc(10 * var(--ui-px)) 0; }
-.artifact-open .topbar { padding-inline: 16px; gap: 8px; }
-.artifact-open .toolbar-button > span { display: none; }
 /* Each split pane has its own preview. It docks beside the chat when the pane
    leaves the chat 500px, otherwise it shows over the chat. */
 @container chatpane (max-width: 839px) {

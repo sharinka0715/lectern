@@ -7,20 +7,16 @@ import { mixedAgents, otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs
 import { showContextMenu } from "./ContextMenu";
 import {
   archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, openChat, placeChatTab,
-  readDraggedChat, sameChat, splitChat, useDesktopState, type AgentKind, type ChatTarget,
+  readDraggedChat, sameChat, splitChat, useDesktopState, type ChatTarget,
 } from "./desktop-state";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
 import { markNavigated } from "./ssh-machines";
 import { tip } from "./Tooltip";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
+import { agentMarks } from "./agent-marks";
 import "./chat-tabs.css";
 
-/** Each CLI's own mark (the files say where they are from), on the tabs when the window has tabs of both. */
-const agentMarks: Record<AgentKind, string> = {
-  claude: new URL("./assets/claude-code.svg", import.meta.url).href,
-  agy: new URL("./assets/antigravity.svg", import.meta.url).href,
-};
 
 /** The sidebar's activity of each conversation, pushed by the main process. */
 function useObservations() {

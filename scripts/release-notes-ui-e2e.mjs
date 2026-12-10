@@ -19,7 +19,8 @@ try {
   app = await _electron.launch({ executablePath, args: executablePath ? demo : ['.', ...demo], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
-  await page.locator('.sidebar-bottom').getByText(`v${version}`, { exact: true }).waitFor();
+  // The version is in the hover card of the activity bar's release notes button.
+  await page.locator(`.activity-bar [data-tip-detail$="v${version}"]`).waitFor();
   await page.getByRole('button', { name: '更新说明', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '更新说明' });
   await dialog.waitFor();

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { t, type MessageKey } from '../../shared/i18n';
-import { normalizeFontName } from '../../shared/theme/fonts';
+import { fontSources, fontStacks, normalizeFontName } from '../../shared/theme/fonts';
 import { resolveTheme } from '../../shared/theme/resolve';
 import { parseThemeFile, serializeThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
 import { modes } from '../../shared/theme/tokens';
@@ -158,9 +158,28 @@ function FontSetting({ setting, suggestions }: { setting: FontPreference; sugges
   </>;
 }
 
+const fontSourceNames = { lectern: 'theme.fontLectern', system: 'theme.fontSystem' } as const satisfies Record<string, MessageKey>;
+
+/** Lectern's fonts or the system's, each card showing a sample in its own fonts. */
+function FontSourceSetting() {
+  const { fontSource } = useDesktopState();
+  return <section className="theme-section font-section">
+    <h3>{t('theme.fontSource')}</h3>
+    <div className="font-cards" role="radiogroup" aria-label={t('theme.fontSource')}>
+      {fontSources.map(source => <button key={source} type="button" role="radio" aria-checked={fontSource === source}
+        className="font-card" data-font-source={source} onClick={() => setDesktop({ fontSource: source })}>
+        <span className="font-card-sample" aria-hidden="true" style={{ fontFamily: fontStacks(source).sans }}>{t('theme.fontSample')}</span>
+        <span className="font-card-name">{t(fontSourceNames[source])}</span>
+      </button>)}
+    </div>
+    <p>{t('theme.fontSourceHelp')}</p>
+  </section>;
+}
+
 export function ThemeFontSettings({ platform }: { platform: string }) {
   const suggestions = fontSuggestions[platform === 'darwin' || platform === 'win32' ? platform : 'linux'];
   return <>
+    <FontSourceSetting />
     <FontSetting setting="uiFont" suggestions={suggestions.uiFont} />
     <FontSetting setting="monoFont" suggestions={suggestions.monoFont} />
   </>;

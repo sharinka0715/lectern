@@ -250,7 +250,7 @@ try {
 
   await openDemoChat();
   const primaryPane = page.locator(primaryPaneSelector);
-  await primaryPane.locator('.topbar-actions').getByTitle('查看终端原屏', { exact: true }).click();
+  await primaryPane.locator('.editor-actions').getByTitle('查看终端原屏', { exact: true }).click();
   await primaryPane.locator('.terminal-panel button[data-terminal-action="take"]').click();
   const terminalSelector = primaryPaneSelector + ' .terminal-panel[data-terminal-control="true"] .terminal-grid > .xterm';
   const terminal = page.locator(terminalSelector);

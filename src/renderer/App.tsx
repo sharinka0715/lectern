@@ -3,11 +3,19 @@ import type { SettingsOverrideSource } from '../shared/conversation-settings';
 import { PreferencesDialog } from "./PreferencesDialog";
 import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
-import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS } from "../shared/theme/fonts";
 import { SplitButtons, SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, sameChat, setDesktop, showChat, shownIn, sidebarFoldsKept, splitChat, unfocusedChat, useDesktopState, type ChatTarget } from "./desktop-state";
-import { Search, Settings2 } from "lucide-react";
+import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { Columns2, CopyMinus, Download, Laptop, Moon, PanelLeft, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
+import { ActivityBar } from "./ActivityBar";
+import { ServerPlusIcon } from "./ServerPlusIcon";
+import { StatusBar, StatusBarItems, versionNumber, type RemoteTone } from "./StatusBar";
+import { InSlot, WorkbenchSlotsContext } from "./workbench-slots";
+import { openCommandCenter } from "./CommandCenter";
+import type { PickAction } from "./command-center";
+import { agentMarks } from "./agent-marks";
+import { machineMenu } from "./sidebar-menus";
+import "./workbench-layout.css";
 import type { ChatView } from "../shared/types";
 import "./workbench.css";
 import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
@@ -80,9 +88,8 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
-import { AgentContext, agentConnections, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { AgentContext, agentConnections, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
 import { taskPlacement } from "./turn-tasks";
-import { AgentTabs } from "./AgentTabs";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
 import { AgyVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
@@ -113,7 +120,7 @@ import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type Out
 import { sessionSidebarState } from "./sidebar-status";
 import { HistoryImportDialog } from "./HistoryImportDialog";
 import type { DiscoverMachine } from "./DiscoverMachinePicker";
-import { confirmAction, ContextMenuHost, showToast } from "./ContextMenu";
+import { confirmAction, ContextMenuHost, showContextMenu, showToast, type MenuEntry } from "./ContextMenu";
 import { closeConfirmation } from "./close-confirmation";
 import type { SidebarMenuActions } from "./sidebar-menus";
 import { HandoffHistoryDialog } from "./HandoffHistoryDialog";
@@ -139,7 +146,11 @@ const statusLabels = {
   error: 'app.statusError',
 } as const;
 /** Every state the title bar's status shows for a chat, to reserve the widest. */
-const sessionStateKeys = [...Object.values(statusLabels), 'app.history', 'app.statusUnconfirmed', 'app.sessionError', 'app.replyComplete'] as const;
+/** A remote machine's own trouble, which the status bar's remote block shows before the conversation's state. */
+const machineStateLabels = { login: 'sidebar.stateLogin', unreachable: 'sidebar.stateOffline', unsupported: 'sidebar.stateUnsupported',
+  disconnected: 'prefs.sshDisconnected' } as const;
+const sessionStateKeys = [...Object.values(statusLabels), 'app.history', 'app.statusUnconfirmed', 'app.sessionError', 'app.replyComplete',
+  ...Object.values(machineStateLabels)] as const;
 function errorText(e: unknown) {
   reportActionError(e);
   return e instanceof Error
@@ -211,10 +222,6 @@ function ChatPane({ view, resumes, setResume }: {
     const root = document.documentElement;
     root.dataset.theme = prefs.theme;
     root.style.setProperty("--ui-font-size", prefs.fontSize + "px");
-    if (prefs.uiFont) root.style.setProperty("--font-sans", '"' + prefs.uiFont + '", ' + DEFAULT_FONT_SANS);
-    else root.style.removeProperty("--font-sans");
-    if (prefs.monoFont) root.style.setProperty("--font-mono", '"' + prefs.monoFont + '", ' + DEFAULT_FONT_MONO);
-    else root.style.removeProperty("--font-mono");
     root.style.setProperty("--ui-spacing", String(prefs.rowSpacing / 100));
     root.style.setProperty("--composer-max-lines", String(prefs.composerMaxLines));
     root.style.setProperty("--chat-line-height", String(prefs.chatLineHeight / 100));
@@ -225,7 +232,7 @@ function ChatPane({ view, resumes, setResume }: {
     root.style.setProperty("--preview-code-line-height", String(prefs.previewCodeLineHeight / 100));
     root.style.setProperty("--preview-text-font-size", prefs.previewTextFontSize + "px");
     root.style.setProperty("--preview-text-line-height", String(prefs.previewTextLineHeight / 100));
-  }, [primary, prefs.theme, prefs.uiFont, prefs.monoFont, prefs.fontSize, prefs.rowSpacing, prefs.composerMaxLines, prefs.chatLineHeight,
+  }, [primary, prefs.theme, prefs.fontSize, prefs.rowSpacing, prefs.composerMaxLines, prefs.chatLineHeight,
     prefs.composerLineHeight, prefs.toolSummaryFontSize, prefs.conversationWidth, prefs.previewCodeFontSize,
     prefs.previewCodeLineHeight, prefs.previewTextFontSize, prefs.previewTextLineHeight]);
   useEffect(() => {
@@ -355,6 +362,9 @@ function ChatPane({ view, resumes, setResume }: {
   const setSidebarOpen = (open: boolean) => setDesktop({sidebarOpen:open});
   const [helpOpen, setHelpOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  // The window's status bar, where the focused pane shows its items.
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
+  const chromeSlots = useMemo(() => ({ status: statusSlot }), [statusSlot]);
   // "Discover conversations" open: on its machine step, or (`initial`) for one machine.
   const [historyImport, setHistoryImport] = useState<false | { initial?: DiscoverMachine }>(false);
   const historyImportOpen = !!historyImport;
@@ -1665,6 +1675,78 @@ function ChatPane({ view, resumes, setResume }: {
   // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
   const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, paneAgent === "agy", activeStatus === "working" || activeStatus === "waiting");
   const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
+  // The pane whose items the window's status bar and title bar show (workbench-slots.tsx).
+  const focusedPane = prefs.split ? prefs.active === view : primary;
+  const cliVersion = versionNumber((snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.cliVersion : undefined)
+    ?? (hostStatus && "tools" in hostStatus ? hostStatus.tools?.[paneAgent === "agy" ? "agy" : "claude"]?.version : undefined));
+  /** The status bar's machine: the sidebar's menu of that machine (connection, folders, discovery). */
+  function showMachineMenu(event: React.MouseEvent<HTMLElement>, target: Workspace) {
+    const agent = workspaceAgent(target);
+    const machine = workspaceMachines(info.platform, agentConnections(prefs.connections, agent), agentWorkspaces(workspaces, agent))
+      .find(item => item.key === machineKey(target));
+    if (!machine) return;
+    const actions = { ...menuActions, agent }, remote = machine.endpoint.kind === "ssh";
+    const state = remote && machineDisconnected(target) ? "disconnected" as const : undefined;
+    const updated = remote && !info.demo && !state
+      ? window.desktop.sshMasterState({ host: machine.endpoint.host!, port: machine.endpoint.port }).then(master => machineMenu(machine, actions, master))
+      : undefined;
+    // A machine in trouble (not logged in, unreachable): also check it again, as the machine's prompt offers.
+    const status = remote ? connectionOf(machine.key) : undefined;
+    const retry: MenuEntry[] = remote && (status?.state === "login" || status?.state === "unreachable" || status?.state === "unsupported")
+      ? [{ label: t('app.retry'), icon: <RefreshCw size={14} />, onSelect: () => recheckMachine({ host: machine.endpoint.host!, port: machine.endpoint.port }) }, "separator"]
+      : [];
+    showContextMenu(event, [...retry, ...machineMenu(machine, actions, state)], machine.name, updated?.then(items => [...retry, ...items]));
+  }
+  /** Splitting to a conversation on a disconnected machine connects it first. */
+  const connectBeforeSplit = (target: ChatTarget) => {
+    const toOpen = workspacesRef.current.find(item => item.id === target.workspaceId);
+    return toOpen?.kind === "ssh" && toOpen.host && machineDisconnected(toOpen)
+      ? connectSshMachine({ host: toOpen.host, port: toOpen.port }, machineLabel(toOpen)) : true;
+  };
+  /** The title bar's split control: another conversation beside this one, or back to one pane. */
+  function toggleSplit() {
+    if (prefs.split) { closeSplit("secondary"); return; }
+    const ready = alternativeSession ? connectBeforeSplit(alternativeSession) : true;
+    if (ready === true) splitChat(alternativeSession, "right");
+    else if (ready) void ready.then(connected => { if (connected) splitChat(alternativeSession, "right"); });
+  }
+  /** An activity bar view: that CLI's machines and folders; the one shown again hides the side bar, as in VS Code. */
+  function chooseView(agent: AgentKind) {
+    if (agent === prefs.sidebarAgent && prefs.sidebarOpen) setDesktop({ sidebarOpen: false });
+    else setDesktop({ sidebarAgent: agent, sidebarOpen: true });
+  }
+  /** The side bar's "collapse all": every folder, or every group when the conversations are grouped. */
+  function collapseSidebar() {
+    if (prefs.sidebarSort === "projects") setSidebarFolds({ expandedFolders: [] });
+    else setSidebarFolds({ collapsedGroups: [...sidebarGroups] });
+  }
+  /** The command center's actions (CommandCenter.tsx): what the sidebar header, its footer and the menus offer. */
+  function paletteActions(): PickAction[] {
+    const key = info.platform === "darwin" ? "⌘" : "Ctrl+", current = t('workbench.current');
+    const action = (id: string, label: string, icon: PickAction["icon"], run: () => void, hint?: string): PickAction =>
+      ({ kind: "action", key: id, label, icon, run, hint });
+    return [
+      action("new-chat", t('app.newChatButton'), SquarePen, newChat, `${key}N`),
+      ...(["claude", "agy"] as const).map(agent => ({ ...action(`view:${agent}`, t('workbench.switchToAgent', { name: agentLabel(agent) }),
+        undefined, () => setDesktop({ sidebarAgent: agent, sidebarOpen: true }), tab === agent ? current : undefined), image: agentMarks[agent] })),
+      action("filter", t('workbench.filterSidebar'), Search, () => { setSidebarOpen(true); requestAnimationFrame(() => filterRef.current?.focus()); }, `${key}K`),
+      action("sidebar", prefs.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar'), PanelLeft, () => setSidebarOpen(!prefs.sidebarOpen)),
+      action("split", prefs.split ? t('workbench.closeSplit') : t('workbench.openSideBySide'), Columns2, toggleSplit),
+      ...info.demo ? [] : [
+        action("discover", t('app.discoverLocal'), History, () => setHistoryImport({})),
+        action("add-ssh", t('app.addSshMachine'), Server, () => setPreferencesOpen("new-machine")),
+        ...sshOnly(info.platform) ? [] : [action("add-folder", t('workbench.addLocalFolder'), FolderPlus, addLocalFolder)],
+      ],
+      action("settings", t('app.settingsTitle'), Settings2, () => setPreferencesOpen(true), `${key},`),
+      ...(["light", "dark", "system"] as const).map(theme => action(`theme:${theme}`,
+        t('workbench.themeAction', { name: t(theme === "light" ? 'prefs.themeLight' : theme === "dark" ? 'prefs.themeDark' : 'prefs.themeSystem') }),
+        theme === "light" ? Sun : theme === "dark" ? Moon : SunMoon, () => setDesktop({ theme }), prefs.theme === theme ? current : undefined)),
+      action("guide", t('app.guide'), CircleHelp, () => setHelpOpen(true)),
+      action("diagnostics", t('app.diagnostics'), Bug, () => setDiagnosticsOpen(true)),
+      action("release-notes", t('app.releaseNotes'), Sparkles, () => setReleaseNotesOpen(true), info.version && `v${info.version}`),
+      ...info.demo ? [] : [action("updates", t('update.menuCheck'), Download, checkForUpdatesFromMenu)],
+    ];
+  }
   // The sidebar follows the conversation in front: a split may show a Claude Code conversation beside an Antigravity
   // one, and the active pane's decides the tab (the user can still switch it by hand).
   const frontWorkspace = workspaces.find(w => w.id === visibleSelection?.workspaceId);
@@ -1819,45 +1901,61 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
     </ConversationTranscript>
   );
+  // The status bar's remote block: a remote machine's own trouble first, else the conversation's state (as VS Code
+  // shows a remote's state there).
+  const hostStatusInfo = workspace?.kind === "ssh" ? connectionOf(sshMachineKey(workspace.host ?? "", workspace.port)) : undefined;
+  const machineState = disconnected ? "disconnected" as const
+    : hostStatusInfo?.state === "login" || hostStatusInfo?.state === "unreachable" || hostStatusInfo?.state === "unsupported" ? hostStatusInfo.state : undefined;
+  const machineMessage = hostStatusInfo && "message" in hostStatusInfo ? hostStatusInfo.message : undefined;
+  const statusKind = machineState === "disconnected" ? "disconnected" : machineState ? "problem"
+    : navigationState?.kind === "history" || navigationState?.kind === "unknown" ? "offline" : (navigationState?.kind ?? activeStatus);
+  const remoteTone: RemoteTone = statusKind === "problem" || statusKind === "disconnected" || statusKind === "error" ? statusKind
+    : statusKind === "waiting" ? "waiting" : "ok";
+  const connectionStatus = (
+    <span className={`connection-status status-${statusKind}`} title={!machineState && navigationState?.background ? navigationState.detail : undefined}>
+      <span className="connection-dot" />
+      {/* As wide as its longest state, so state changes never shift the status bar. */}
+      <span className="connection-label">
+        <span>{machineState ? t(machineStateLabels[machineState])
+          : sessionId
+            ? navigationState?.kind === "history"
+              ? t('app.history')
+              : navigationState?.kind === "unknown"
+                ? t('app.statusUnconfirmed')
+                : navigationState?.kind === "error"
+                  ? t('app.sessionError')
+                  : navigationState?.background ? navigationState.label : t(statusLabels[activeStatus])
+            : !workspace ? t('app.statusOffline')
+              : workspace.kind === "ssh" ? t('app.sshConnection') : t('app.localConnection')}</span>
+        {sessionId && sessionStateKeys.map(key => <i key={key} aria-hidden="true" data-text={t(key)} />)}
+      </span>
+    </span>
+  );
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
+      {primary && <ActivityBar agent={tab} sidebarOpen={sidebarOpen} version={info.version} onSelect={chooseView}
+        onSettings={() => setPreferencesOpen(true)} onGuide={() => setHelpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)}
+        onReleaseNotes={() => setReleaseNotesOpen(true)} />}
       {primary && <ResizableSidebar>
-        <div className="sidebar-brand">
-          <LecternMark className="brand-mark" small />
-          <span>Lectern</span>
-        </div>
-        <AgentTabs value={tab} onChange={agent => setDesktop({ sidebarAgent: agent })} />
-        <button
-          className="new-chat-button"
-          onClick={newChat}
-        >
-          <SquarePen size={17} />
-          {t('app.newChatButton')}<span>{info.platform === "darwin" ? "⌘ N" : "Ctrl N"}</span>
-        </button>
-        <label className="project-filter"><Search size={14}/><input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){setFilter("");e.currentTarget.blur();}}}/></label>
-        <div className="sidebar-section-heading">
-          <span>{t('app.conversations')}</span>
-          <div className="sidebar-heading-actions">
-          <SidebarSortButton mode={prefs.sidebarSort} />
-          {/* Remote machines too: on Windows (SSH only) the machine step lists those alone. */}
-          <button
-            className="icon-button"
-            aria-label={t('app.discoverLocal')}
-            onClick={() => setHistoryImport({})}
-            disabled={info.demo}
-            title={
-              info.demo
-                ? t('app.discoverDemo')
-                : t('app.discoverTitle', agentWords(tab))
-            }
-          >
-            <History size={15} />
-          </button>
-          <button className="machine-create" aria-label={t('app.addSshMachine')} title={t('app.addSshMachine')} disabled={info.demo}
-            onClick={() => setPreferencesOpen("new-machine")}><Plus size={12}/>SSH</button>
+        {/* VS Code's side bar header: the view's name and its actions. */}
+        <div className="sidebar-header">
+          <h2 className="sidebar-title">{agentLabel(tab)}</h2>
+          <div className="sidebar-heading-actions" role="toolbar" aria-label={t('app.conversations')}>
+            <button type="button" className="icon-button new-chat-button" aria-label={t('app.newChatButton')}
+              {...tip(t('app.newChatButton'), info.platform === "darwin" ? "⌘N" : "Ctrl+N")} onClick={newChat}><SquarePen size={16} /></button>
+            {/* Remote machines too: on Windows (SSH only) the machine step lists those alone. */}
+            <button type="button" className="icon-button" aria-label={t('app.discoverLocal')} disabled={info.demo}
+              {...tip(t('app.discoverLocal'), info.demo ? t('app.discoverDemo') : t('app.discoverTitle', agentWords(tab)))}
+              onClick={() => setHistoryImport({})}><History size={16} /></button>
+            <button type="button" className="icon-button machine-create" aria-label={t('app.addSshMachine')} {...tip(t('app.addSshMachine'))}
+              disabled={info.demo} onClick={() => setPreferencesOpen("new-machine")}><ServerPlusIcon size={16} /></button>
+            <SidebarSortButton mode={prefs.sidebarSort} />
+            <button type="button" className="icon-button" aria-label={t('workbench.collapseAll')} {...tip(t('workbench.collapseAll'))}
+              onClick={collapseSidebar}><CopyMinus size={15} /></button>
           </div>
         </div>
+        <label className="project-filter"><Search size={14}/><input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){setFilter("");e.currentTarget.blur();}}}/></label>
         <SidebarTree
           platform={info.platform}
           onAddFolder={machine => setWorkspaceModal({ machine })}
@@ -1902,107 +2000,83 @@ function ChatPane({ view, resumes, setResume }: {
           onScanHistory={target => void scanHistory(target)}
           menuActions={menuActions}
         />
-        <div className="sidebar-bottom">
-          <button className="help-button" aria-label={t('app.settingsTitle')} title={t('app.settingsTitle')} onClick={()=>setPreferencesOpen(true)}><Settings2 size={16}/><span>{t('app.settings')}</span></button>
-          <button className="help-button" aria-label={t('app.guide')} title={t('app.guide')} onClick={() => setHelpOpen(true)}>
-            <CircleHelp size={16} />
-          </button>
-          <button className="help-button" aria-label={t('app.diagnostics')} title={t('app.diagnosticsTitle')} onClick={() => setDiagnosticsOpen(true)}>
-            <Bug size={16} />
-          </button>
-          <span className="version" title={info.version && "v" + info.version}>{info.version && "v" + info.version}</span>
-          <button className="release-notes-button" type="button" title={t('app.releaseNotesTitle')} onClick={() => setReleaseNotesOpen(true)}>{t('app.releaseNotes')}</button>
-        </div>
       </ResizableSidebar>}
 
       <SplitWorkspace view={view} second={primary && prefs.split
         ? <ChatPane view="secondary" resumes={resumes} setResume={setResume} /> : null}>
       <main className={`main-area${drawer || taskShown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
+        {/* VS Code's editor title: the pane's tabs, its actions at the right end. */}
+        <div className="editor-tabbar">
         <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
           origin={item => `${item.name} · ${machineName(item, info.platform, prefs.connections)}`} />
-        <header className="topbar">
-          <div className="topbar-left">
-            <span className="topbar-title" title={session?.title || workspace?.name}>
-              {session?.title || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
-            </span>
-            {info.demo && <span className="demo-badge">{t('app.demoBadge')}</span>}
-          </div>
-          <div className="topbar-actions">
-            <SplitButtons view={view} alternative={alternativeSession} connect={target => {
-              const toOpen = workspacesRef.current.find(item => item.id === target.workspaceId);
-              return toOpen?.kind === "ssh" && toOpen.host && machineDisconnected(toOpen)
-                ? connectSshMachine({ host: toOpen.host, port: toOpen.port }, machineLabel(toOpen)) : true;
-            }}/>
-            {hasHandoff && <button type="button" className="toolbar-button" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
-              onClick={() => setHandoffScope(activityScope)}><History size={16} /><span>{t('app.handoff')}</span></button>}
-            {sessionId && <button className={`toolbar-button${activityShown ? " selected" : ""}`} title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={activityShown}
+          <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
+            {/* Rewind (also /rewind in the input box): its picker opens over this pane. */}
+            {paneId && snapshot && (snapshot.historyPage?.hasOlder || snapshot.messages.some(m => m.rewindUuid)) && <button type="button"
+              className="editor-action rewind-launch" aria-label={t('app.rewind')} aria-haspopup="dialog" disabled={!canRewind} onClick={openRewind}
+              {...tip(t('app.rewind'), t('app.rewindTip'))}><History size={16} /></button>}
+            {hasHandoff &&<button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
+              onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /></button>}
+            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={activityShown}
               onClick={() => chooseActivity(!activityShown)}>
-              <Activity size={16} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
-            {workspace && <button className={`toolbar-button${drawer ? " selected" : ""}`} aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={!!drawer}
-              onClick={() => drawer ? closeArtifact() : openArtifact({ path: "." })}><Folder size={16} /><span>{t('app.files')}</span></button>}
+              <Activity size={16} />{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
+            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={!!drawer}
+              onClick={() => drawer ? closeArtifact() : openArtifact({ path: "." })}><Folder size={16} /></button>}
             {sessionId && (
               <>
-                <button
-                  className={`toolbar-button${terminalOpen ? " selected" : ""}`}
+                <button type="button" className="editor-action" aria-label={t('app.terminal')} title={t('app.terminalTitle')} aria-pressed={terminalOpen}
                   onClick={() => {
                     if (terminalOpen) terminalPanelRef.current?.close();
                     else setTerminalOpen(true);
-                  }}
-                  aria-pressed={terminalOpen}
-                  title={t('app.terminalTitle')}
-                >
+                  }}>
                   <Terminal size={16} />
-                  <span>{t('app.terminal')}</span>
                 </button>
-                <button
-                  className="icon-button"
+                <button type="button" className="editor-action" title={t('app.bindTmux')} aria-label={t('app.bindTmux')}
                   onClick={() => {
                     setBindingOpen(true);
                     if (workspace) void refresh(workspace.id);
-                  }}
-                  title={t('app.bindTmux')}
-                  aria-label={t('app.bindTmux')}
-                >
-                  <Link2 size={17} />
+                  }}>
+                  <Link2 size={16} />
                 </button>
-                <div className="toolbar-divider" />
-                {/* Mounted while the chat has a pane, so the buttons left of it never move under the pointer. */}
                 {paneId && (
-                  <button
-                    className="toolbar-button"
+                  <button type="button" className="editor-action"
                     disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
                     onClick={() => void closeConversation()}
                     title={t('app.closeChatTitle', words)}
                     aria-label={t('app.closeChatLabel')}
                   >
                     <Unplug size={16} />
-                    <span>{t('app.closeChat')}</span>
                   </button>
                 )}
               </>
             )}
-            <span
-              className={`connection-status status-${navigationState?.kind === "history" || navigationState?.kind === "unknown" ? "offline" : (navigationState?.kind ?? activeStatus)}`}
-              title={navigationState?.background ? navigationState.detail : undefined}
-            >
-              <span className="connection-dot" />
-              {/* As wide as its longest state, so state changes never shift the toolbar. */}
-              <span className="connection-label">
-                <span>{sessionId
-                  ? navigationState?.kind === "history"
-                    ? t('app.history')
-                    : navigationState?.kind === "unknown"
-                      ? t('app.statusUnconfirmed')
-                      : navigationState?.kind === "error"
-                        ? t('app.sessionError')
-                        : navigationState?.background ? navigationState.label : t(statusLabels[activeStatus])
-                  : !workspace ? t('app.statusOffline')
-                    : workspace.kind === "ssh" ? t('app.sshConnection') : t('app.localConnection')}</span>
-                {sessionId && sessionStateKeys.map(key => <i key={key} aria-hidden="true" data-text={t(key)} />)}
-              </span>
-            </span>
+            {(sessionId || workspace) && <span className="editor-actions-divider" aria-hidden="true" />}
+            <SplitButtons view={view} alternative={alternativeSession} connect={connectBeforeSplit}/>
           </div>
-        </header>
+        </div>
+        {/* VS Code's breadcrumbs: machine › folder › conversation; the machine and the folder find conversations there. */}
+        <nav className="editor-breadcrumbs" aria-label={t('workbench.breadcrumbs')}>
+          <ol>
+            {workspace && <li>
+              <button type="button" className="breadcrumb" aria-label={t('workbench.findOnMachine', { name: machineName(workspace, info.platform, prefs.connections) })}
+                {...tip(t('workbench.findOnMachine', { name: machineName(workspace, info.platform, prefs.connections) }))}
+                onClick={() => openCommandCenter(machineName(workspace, info.platform, prefs.connections))}>
+                {workspace.kind === "ssh" ? <Server size={13} /> : <Laptop size={13} />}<span>{machineName(workspace, info.platform, prefs.connections)}</span>
+              </button>
+            </li>}
+            {workspace && <li>
+              <button type="button" className="breadcrumb" aria-label={t('workbench.findInFolder', { name: workspace.name })}
+                {...tip(t('workbench.findInFolder', { name: workspace.name }), workspace.cwd)} onClick={() => openCommandCenter(workspace.name)}>
+                <Folder size={13} /><span>{workspace.name}</span>
+              </button>
+            </li>}
+            <li aria-current="page">
+              <span className="topbar-title" title={session?.title || workspace?.name}>
+                {session?.title || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
+              </span>
+            </li>
+          </ol>
+          {info.demo && <span className="demo-badge">{t('app.demoBadge')}</span>}
+        </nav>
         {info.demo && (
           <div className="notice-banner demo-notice" role="status">
             <span>
@@ -2344,18 +2418,20 @@ function ChatPane({ view, resumes, setResume }: {
             </div>
           </form>
           </>}
-          <div className="composer-footnote">
-            {paneId && snapshot && (snapshot.historyPage?.hasOlder || snapshot.messages.some(m => m.rewindUuid)) && <button className="rewind-launch" type="button"
-              aria-label={t('app.rewind')} disabled={!canRewind} onClick={openRewind}
-              {...tip(t('app.rewind'), t('app.rewindTip'))}><History size={15}/></button>}
-            {/* The status bar: permission mode, context and cache, subscription windows. */}
-            {!isDraft && <div className="composer-context">
-              <SessionTelemetryDisplay executionMode={snapshot?.executionMode} executionModeLastObserved={snapshot?.executionModeLastObserved}
-                contextUsage={snapshot?.contextUsage} statusLineManaged={statusLineManaged} statusLine={statusLine}
-                endpointBilling={snapshot?.endpointBilling} showCacheTtl={prefs.showCacheTtl} showSubscriptionQuota={prefs.showSubscriptionQuota}
-                timeZone={prefs.quotaTimeZone}/>
-            </div>}
-          </div>
+          {/* The window's status bar shows the focused pane's machine and state, CLI and telemetry (permission mode,
+              context and cache, subscription windows). */}
+          {workspace && <InSlot slot="status" shown={focusedPane}>
+            <StatusBarItems machine={machineName(workspace, info.platform, prefs.connections)} remote={workspace.kind === "ssh"}
+              tone={remoteTone} state={connectionStatus} detail={navigationState?.background && !machineState ? false : machineMessage}
+              agent={paneAgent} version={cliVersion} onMachine={event => showMachineMenu(event, workspace)}>
+              {!isDraft && <div className="status-telemetry">
+                <SessionTelemetryDisplay executionMode={snapshot?.executionMode} executionModeLastObserved={snapshot?.executionModeLastObserved}
+                  contextUsage={snapshot?.contextUsage} statusLineManaged={statusLineManaged} statusLine={statusLine}
+                  endpointBilling={snapshot?.endpointBilling} showCacheTtl={prefs.showCacheTtl} showSubscriptionQuota={prefs.showSubscriptionQuota}
+                  timeZone={prefs.quotaTimeZone}/>
+              </div>}
+            </StatusBarItems>
+          </InSlot>}
           {!question && rewindOpen && snapshot && <RewindPicker snapshot={snapshot} busy={sending || busy || terminalLocked}
             onClose={() => setRewindScope(undefined)} onLoadEarlier={async () => {
               if (snapshot.historyPage?.hasOlder) await loadEarlierMessages(snapshot.historyPage.cursor);
@@ -2443,13 +2519,17 @@ function ChatPane({ view, resumes, setResume }: {
   const provided = <AgentContext.Provider value={paneAgent}>{content}</AgentContext.Provider>;
   if (!primary) return provided;
   return (
+    <WorkbenchSlotsContext.Provider value={chromeSlots}>
     <div className="desktop-window">
-      <WindowTitlebar workspaces={workspaces} platform={info.platform}
-/>
+      <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates} actions={paletteActions()}
+        machine={item => machineName(item, info.platform, prefs.connections)} onOpenChat={(target, id) => void selectFromTree(target, id)}
+        onToggleSplit={toggleSplit} />
       {provided}
+      <StatusBar slot={setStatusSlot} />
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />
     </div>
+    </WorkbenchSlotsContext.Provider>
   );
 }
 

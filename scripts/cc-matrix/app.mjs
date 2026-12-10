@@ -138,7 +138,7 @@ export function ui(page, sandbox) {
     },
     async closeChat() {
       const pane = await helpers.pane();
-      const button = page.locator('.toolbar-button[aria-label="关闭当前对话"], .toolbar-button[aria-label="Close this conversation"]').first();
+      const button = page.locator('.editor-action[aria-label="关闭当前对话"], .editor-action[aria-label="Close this conversation"]').first();
       if (await button.count()) {
         await button.click().catch(() => {});
         // "Close conversation" asks first; confirm with the dialog's submit button.

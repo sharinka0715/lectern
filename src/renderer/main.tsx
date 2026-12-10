@@ -7,8 +7,9 @@ import { applyLocale, useLocale } from "./i18n";
 import { systemLocale } from "../shared/i18n";
 import "katex/dist/katex.min.css";
 import { installFormulaCopy } from "./markdown-math";
+import "./fonts/fonts.css";
 import "./styles.css";
-import { installThemeRuntime } from "./theme/runtime";
+import { bundledFontsReady, installThemeRuntime } from "./theme/runtime";
 
 installRendererDiagnostics();
 installThemeRuntime();
@@ -22,12 +23,14 @@ function Root() {
 }
 
 async function start() {
+  const fonts = bundledFontsReady();
   // The main process owns the language (Settings, LECTERN_LOCALE, the OS); take
   // it before the first render so nothing flashes in the other language.
   try {
     applyLocale(window.desktop ? (await window.desktop.localeState()).locale : systemLocale(navigator.languages));
     window.desktop?.onLocaleChange(state => applyLocale(state.locale));
   } catch { /* Keep the default language. */ }
+  await fonts;
   createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <ErrorBoundary>

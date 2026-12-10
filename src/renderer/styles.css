@@ -5,9 +5,11 @@
    cobalt = where you are attached or unread, ochre = your move, red = broken. */
 :root {
   color-scheme: light dark;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+  /* Lectern's own fonts (fonts/fonts.css) by default; Settings › Appearance › Fonts sets these on the root element
+     (shared/theme/fonts.ts, which must match): the system's alone, or a named font first. */
+  --font-sans: "Lectern Sans", "Lectern Sans SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
     "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-mono: "Lectern Mono", "Lectern Sans SC", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-family: var(--font-sans);
   font-size: var(--ui-font-size, 18px);
   /* One pixel at the default 18px font size. Text rows size their height, line
@@ -135,7 +137,9 @@
 /* Inside the rail, surfaces read one cream deeper; text and state colors stay. */
 .sidebar,
 .pref-layout > nav,
-.window-navigation[data-sidebar="open"] {
+.window-titlebar,
+.activity-bar,
+.status-bar {
   --surface: var(--rail);
   --surface-raised: var(--rail-raised);
   --surface-muted: var(--rail-hover);
@@ -183,6 +187,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
 ::-webkit-scrollbar-track { background: transparent; }
 code, pre, kbd { font-family: var(--font-mono); }
+/* Code shows exactly what was typed: JetBrains Mono's contextual ligatures would draw === as one glyph and => as an
+   arrow (and Inter's turn -> into an arrow). */
+:root { font-variant-ligatures: no-contextual; }
 
 /* ───────── Shell ───────── */
 .app-shell { display: flex; height: 100vh; min-height: 480px; overflow: hidden; }
@@ -203,9 +210,9 @@ code, pre, kbd { font-family: var(--font-mono); }
    bars and the input box. These keep the font size's scale alone: square buttons, badges and
    icons stay square; the title bar keeps its height beside the system window buttons; a
    message and a previewed Markdown file are read text, spaced by their own settings. */
-:where(.message, .artifact-markdown, .code-copy, .window-project-trigger,
+:where(.message, .artifact-markdown, .code-copy,
   .sidebar-heading-actions .icon-button, .machine-add, .machine-login, .tree-note .icon-button,
-  .topbar-actions > .icon-button, .task-detail-label .icon-button,
+  .editor-action, .task-detail-label .icon-button,
   .activity-float > header .icon-button, .activity-float-refresh, .activity-type-icon,
   .activity-float-pill b, .activity-toolbar-count, .composer-attach, .composer-turn-action,
   .send-button, .interrupt-button, .welcome-workspace > span) { --ui-px: var(--ui-font-px); }
@@ -218,7 +225,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   flex-direction: column;
   background: var(--rail);
   box-shadow: inset -1px 0 var(--rail-edge);
-  padding: calc(6 * var(--ui-px)) 10px calc(8 * var(--ui-px));
+  padding: 0 8px calc(4 * var(--ui-px));
   color: var(--rail-text);
 }
 .sidebar-separator {
@@ -244,147 +251,11 @@ code, pre, kbd { font-family: var(--font-mono); }
 .sidebar-separator:focus-visible::after,
 .sidebar-separator[data-dragging]::after { opacity: .7; }
 .conversation-layout:has(.sidebar-separator[data-dragging]) { user-select: none; }
-.sidebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: calc(34 * var(--ui-px));
-  margin: 0 6px calc(10 * var(--ui-px));
-}
-/* The icon artwork carries its own margin and shadow. */
-.brand-mark { width: 32px; height: 32px; flex: none; margin: 0 -4px; }
-.sidebar-brand > span {
-  color: var(--rail-text);
-  font-size: var(--text-ui);
-  font-weight: 650;
-  letter-spacing: .01em;
-}
-/* Claude Code or Antigravity: the sidebar below shows that CLI's machines and folders (AgentTabs.tsx). */
-.agent-tabs {
-  display: flex;
-  gap: 2px;
-  margin: 0 0 calc(8 * var(--ui-px));
-  padding: 2px;
-  border-radius: 9px;
-  border: 1px solid var(--rail-line);
-  background: var(--rail-field);
-}
-.agent-tab {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: calc(28 * var(--ui-px));
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--rail-muted);
-  font-size: var(--text-ui);
-  font-weight: 560;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color .12s ease, color .12s ease;
-}
-.agent-tab:hover:not([aria-selected="true"]) { background: var(--rail-hover); color: var(--rail-text); }
-.agent-tab[aria-selected="true"] { background: var(--rail-raised); color: var(--rail-text); box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 8%); }
-.new-chat-button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: calc(38 * var(--ui-px));
-  margin: 0 0 calc(12 * var(--ui-px));
-  padding: 0 8px 0 11px;
-  border-radius: 9px;
-  border: 1px solid var(--rail-line);
-  background: var(--rail-raised);
-  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 5%);
-  color: var(--rail-text);
-  font-size: var(--text-ui);
-  font-weight: 560;
-  transition: background-color .12s ease, border-color .12s ease;
-}
-.new-chat-button > svg { color: var(--rail-ice); }
-.new-chat-button:hover:not(:disabled) { background: var(--surface-raised); border-color: var(--line-strong); }
-.new-chat-button > span {
-  margin-left: auto;
-  padding: calc(2 * var(--ui-px)) 6px;
-  border-radius: 5px;
-  background: var(--keycap);
-  color: var(--rail-muted);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-}
-.sidebar-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: calc(30 * var(--ui-px));
-  margin-top: calc(4 * var(--ui-px));
-  padding: 0 2px 0 6px;
-  color: var(--rail-muted);
-  font-size: var(--text-meta);
-  font-weight: 600;
-}
-.sidebar-heading-actions { display: flex; align-items: center; gap: 1px; }
-.sidebar-heading-actions .icon-button { width: calc(26 * var(--ui-px)); height: calc(26 * var(--ui-px)); padding: 0; color: var(--rail-muted); }
-.sidebar-heading-actions .icon-button:hover:not(:disabled) { color: var(--rail-text); }
-.machine-create {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: calc(24 * var(--ui-px));
-  padding: 0 7px 0 5px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--rail-secondary);
-  font-size: var(--text-caption);
-  font-weight: 560;
-}
-.machine-create:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-text); }
 .sidebar-tree { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: calc(2 * var(--ui-px)) 0 calc(10 * var(--ui-px)); }
 .tree-empty { color: var(--rail-muted); font-size: var(--text-meta); padding: calc(12 * var(--ui-px)) 8px; }
-.sidebar-bottom {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: calc(6 * var(--ui-px));
-  padding: calc(8 * var(--ui-px)) 0 0;
-  border-top: 1px solid var(--rail-line);
-}
-.help-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: calc(30 * var(--ui-px));
-  min-width: calc(30 * var(--ui-px));
-  padding: 0 8px;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--rail-secondary);
-  font-size: var(--text-label);
-}
-.help-button:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-text); }
-/* Longer labels (English) must not squeeze the icon. */
-.help-button > svg { flex: none; }
-.help-button > span { white-space: nowrap; }
-.help-button:first-child { padding-left: 7px; }
-.version {
-  margin-left: auto;
-  min-width: 0;
-  padding-right: 6px;
-  overflow: hidden;
-  /* A pre-release (v0.4.0-beta.1) must not break after the hyphen. */
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--rail-muted);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-}
 .sidebar-collapsed .sidebar { display: none; }
 
-/* ───────── Main pane header ───────── */
+/* ───────── Main pane ───────── */
 .main-area {
   container: conversation / inline-size;
   flex: 1;
@@ -393,53 +264,6 @@ code, pre, kbd { font-family: var(--font-mono); }
   flex-direction: column;
   background: var(--surface);
 }
-.topbar {
-  height: calc(48 * var(--ui-px));
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 18px 0 24px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-.topbar button { -webkit-app-region: no-drag; }
-.topbar-left, .topbar-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.topbar-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-body);
-  font-weight: 640;
-  letter-spacing: -.005em;
-}
-.topbar-actions { flex-shrink: 0; gap: 2px; }
-.toolbar-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(32 * var(--ui-px));
-  padding: 0 10px;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--secondary-text);
-  font-size: var(--text-label);
-  white-space: nowrap;
-  transition: background-color .12s ease, color .12s ease;
-}
-.toolbar-button > svg { color: var(--muted); }
-.toolbar-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.toolbar-button:hover:not(:disabled) > svg { color: var(--text); }
-.toolbar-button.selected, .toolbar-button[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.toolbar-button.selected > svg, .toolbar-button[aria-pressed="true"] > svg { color: var(--accent); }
-.topbar-actions > .icon-button { width: calc(32 * var(--ui-px)); height: calc(32 * var(--ui-px)); padding: 0; border-radius: 8px; }
-.toolbar-divider { height: calc(18 * var(--ui-px)); width: 1px; background: var(--line); margin: 0 6px; }
 .connection-status {
   display: inline-flex;
   align-items: center;
@@ -1560,12 +1384,6 @@ dialog:modal { animation: dialog-in .16s ease-out; }
   .composer-area { --dock-fade: calc(12 * var(--ui-px)); padding-bottom: calc(14 * var(--ui-px)); }
   .welcome { padding-inline: 20px; }
 }
-@container conversation (max-width: 760px) {
-  .topbar { gap: 8px; padding-inline: 14px 10px; }
-  .toolbar-button { padding: 0 8px; }
-  .toolbar-button > span { display: none; }
-  .connection-status { margin-left: 4px; }
-}
 @container conversation (max-width: 640px) {
   .composer-footnote { justify-content: flex-end; }
   .connection-status { padding: 0 8px; }
@@ -1579,8 +1397,6 @@ dialog:modal { animation: dialog-in .16s ease-out; }
   .telemetry-group + .telemetry-group::before { display: none; }
 }
 @container conversation (max-width: 455px) {
-  .topbar { gap: 5px; padding-inline: 10px 6px; }
-  .toolbar-divider { display: none; }
   .connection-status { gap: 4px; font-size: var(--text-caption); }
   .session-telemetry { gap: 2px 6px; }
 }
@@ -1595,8 +1411,6 @@ dialog:modal { animation: dialog-in .16s ease-out; }
 }
 
 /* ───────── Release notes ───────── */
-.release-notes-button { flex: none; padding: calc(2 * var(--ui-px)) 6px; border-radius: 6px; background: transparent; color: var(--rail-ice); font-size: var(--text-caption); white-space: nowrap; }
-.release-notes-button:hover, .release-notes-button:focus-visible { background: var(--rail-hover); }
 .release-notes.modal { width: min(620px, calc(100vw - 32px)); }
 .release-notes-body { display: grid; gap: calc(18 * var(--ui-px)); max-height: min(64vh, 620px); margin-top: calc(14 * var(--ui-px)); padding-right: 4px; overflow-y: auto; overscroll-behavior: contain; }
 /* Update prompt (UpdatePrompt.tsx) */

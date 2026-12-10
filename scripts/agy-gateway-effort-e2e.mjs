@@ -13,6 +13,7 @@ import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy } from './agy-matrix/sandbox.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-gateway-effort-e2e: agy is not installed'); process.exit(0); }
@@ -38,7 +39,7 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
-  await page.getByRole('tab', { name: 'Antigravity' }).click();
+  await showAgentView(page, 'Antigravity');
   const input = page.locator('form.composer textarea');
   const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout: 30000 });
   const send = async text => { await ready(); await input.fill(text); await page.locator('form.composer .send-button').click(); };
@@ -112,7 +113,7 @@ try {
     assert.deepEqual(gateway.requests.filter(item => !item.title).map(item => item.url.split('/').pop().split(':')[0]).filter((id, index, all) => all.indexOf(id) === index), ['gemini-4-carbon']);
 
     step('closed and resumed: still low');
-    await page.locator('button.toolbar-button', { hasText: '关闭对话' }).first().click();
+    await page.locator('button.editor-action[aria-label="关闭当前对话"]').first().click();
     await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
     const resume = page.getByRole('button', { name: '续接会话', exact: true });
     await resume.waitFor({ timeout: 30000 });

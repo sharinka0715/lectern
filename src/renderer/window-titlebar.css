@@ -10,25 +10,23 @@
   height: auto;
   flex: 1;
 }
+/* The title bar (WindowTitlebar.tsx), VS Code's layout: the app's mark, back and forward with the command
+   center in the middle, layout controls at the right. It shares the side bar's colours. */
 .window-titlebar {
   --caption-left: 0px;
   --caption-right: 0px;
   position: relative;
   z-index: 65;
-  height: max(44px, env(titlebar-area-height, 44px));
+  height: max(40px, env(titlebar-area-height, 40px));
   flex: none;
-  background: var(--surface);
-  color: var(--text);
+  border-bottom: 1px solid var(--rail-edge);
+  background: var(--rail);
+  color: var(--rail-text);
   -webkit-app-region: drag;
   user-select: none;
 }
-/* With the rail open, its slate runs up behind the window controls. */
-.window-titlebar:has(.window-navigation[data-sidebar="open"]) {
-  background: linear-gradient(90deg, var(--rail) 0 calc(var(--titlebar-rail-width, 304px) - 1px),
-    var(--rail-edge) 0 var(--titlebar-rail-width, 304px), var(--surface) 0);
-}
 .window-titlebar[data-platform="darwin"] {
-  --caption-left: 92px;
+  --caption-left: 84px;
 }
 .window-titlebar:is([data-platform="win32"], [data-platform="linux"]) {
   --caption-right: 144px;
@@ -40,135 +38,34 @@
     titlebar-area-width,
     calc(100% - var(--safe-left) - var(--caption-right))
   );
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   height: 100%;
 }
-.window-navigation {
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  width: max(114px, calc(var(--titlebar-rail-width, 304px) - var(--safe-left)));
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-left: 8px;
-}
-.window-navigation[data-sidebar="closed"] {
-  width: 114px;
-}
-.window-navigation button,
-.window-project button,
-.window-project-menu {
-  -webkit-app-region: no-drag;
-}
-.window-navigation .icon-button {
-  width: 30px;
-  height: 28px;
+.titlebar-start, .titlebar-end { display: flex; align-items: center; min-width: 0; }
+.titlebar-start { padding-left: 14px; }
+.titlebar-end { justify-content: flex-end; gap: 2px; padding-right: 8px; }
+.titlebar-center { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.titlebar-mark { width: 20px; height: 20px; flex: none; }
+.window-titlebar[data-platform="darwin"] .titlebar-start { padding-left: 4px; }
+.window-titlebar button { -webkit-app-region: no-drag; }
+/* Back, forward and the layout controls: square icon buttons. */
+.titlebar-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: calc(26 * var(--ui-font-px));
   padding: 0;
-  color: var(--muted);
-}
-.window-navigation .icon-button:hover:not(:disabled) { color: var(--text); }
-.window-navigation .icon-button:disabled {
-  opacity: 0.35;
-}
-.window-project {
-  position: relative;
-  min-width: 0;
-  max-width: min(48vw, 540px);
-  display: flex;
-  align-items: center;
-  padding-left: 9px;
-}
-.window-project::before {
-  position: absolute;
-  left: 0;
-  width: 1px;
-  height: 16px;
-  background: var(--line);
-  content: "";
-}
-.window-navigation[data-sidebar="open"] + .window-project { padding-left: 14px; }
-.window-navigation[data-sidebar="open"] + .window-project::before { display: none; }
-.window-project-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: calc(30 * var(--ui-px));
-  min-width: 0;
-  padding: 0 9px;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--secondary-text);
-  font-size: var(--text-label);
-  font-weight: 560;
+  color: var(--rail-muted);
+  transition: background-color .12s ease, color .12s ease;
 }
-.window-project-trigger > svg:first-child { color: var(--muted); }
-.window-project-trigger:hover > svg:first-child, .window-project-trigger[aria-expanded="true"] > svg:first-child { color: var(--accent); }
-.window-project-trigger:hover,
-.window-project-trigger[aria-expanded="true"] {
-  background: var(--hover);
-  color: var(--text);
-}
-.window-project-trigger span,
-.window-project-menu strong,
-.window-project-menu small {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.window-project svg {
-  flex: none;
-}
-.window-project-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 8px;
-  width: min(340px, 85vw);
-  max-height: min(420px, 70vh);
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: calc(5 * var(--ui-px)) 5px;
-  box-shadow: var(--shadow-pop);
-  background: var(--surface-raised);
-}
-.window-project-menu button {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  width: 100%;
-  min-height: calc(34 * var(--ui-px));
-  padding: calc(7 * var(--ui-px)) 9px;
-  text-align: left;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-label);
-  border-radius: 8px;
-}
-.window-project-menu button > svg { flex: none; color: var(--muted); }
-.window-project-menu button[aria-checked="true"] { background: var(--selected); }
-.window-project-menu button[aria-checked="true"] > svg { color: var(--accent); }
-.window-project-menu button:hover,
-.window-project-menu button:focus-visible {
-  background: var(--hover);
-  outline: none;
-}
-.window-project-menu button span {
-  flex: 1;
-  min-width: 0;
-}
-.window-project-menu strong,
-.window-project-menu small {
-  display: block;
-}
-.window-project-menu strong {
-  font-weight: 550;
-}
-.window-project-menu small {
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-family: var(--font-mono);
-}
+.titlebar-button:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-text); }
+.titlebar-button:disabled { opacity: .35; }
+.titlebar-button[data-on] { color: var(--rail-text); }
+.titlebar-center > .titlebar-button:nth-child(2) { margin-right: 6px; }
 @media (display-mode: fullscreen) {
   .window-titlebar-safe {
     --safe-left: 0px;

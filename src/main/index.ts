@@ -206,8 +206,8 @@ function createWindow() {
     title: 'Lectern', icon: appIcon, backgroundColor: currentWindowColors().background,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
-      ? { titleBarOverlay: { height: 44 }, trafficLightPosition: { x: 16, y: 15 } }
-      : { titleBarOverlay: { height: 44, ...captionColors() }, autoHideMenuBar: true }),
+      ? { titleBarOverlay: { height: 40 }, trafficLightPosition: { x: 14, y: 13 } }
+      : { titleBarOverlay: { height: 40, ...captionColors() }, autoHideMenuBar: true }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,

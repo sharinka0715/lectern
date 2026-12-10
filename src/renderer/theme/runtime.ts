@@ -3,6 +3,7 @@ import { t } from '../../shared/i18n';
 import { isCustomThemeId, isPreset, PAPER_CAPTIONS, presetIds, presetLabel, presetSidebarStyle } from '../../shared/theme/presets';
 import { compileThemeCss, isPaperTheme, presetDefinition, resolveTheme, type ResolvedTheme, type ThemeDefinition } from '../../shared/theme/resolve';
 import { parseThemeFile, validateThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
+import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS, fontStacks } from '../../shared/theme/fonts';
 import type { Mode } from '../../shared/theme/tokens';
 import type { WindowColors } from '../../shared/types';
 import { desktopPreferencesKey, desktopState, reloadDesktopThemePreferences, setDesktop, subscribeDesktop } from '../desktop-state';
@@ -120,8 +121,9 @@ export function displayedMode(root = document.documentElement, prefersDark = win
 function windowColors(theme: ResolvedTheme): WindowColors {
   const original = isPaperTheme(theme);
   const colors = (mode: Mode) => {
-    const { surface, text } = theme[mode];
-    return { background: surface, ...(original ? PAPER_CAPTIONS[mode] : { caption: surface, symbol: text }) };
+    // The system's window buttons sit on the title bar, which has the side bar's colour.
+    const { surface, rail, text } = theme[mode];
+    return { background: surface, ...(original ? PAPER_CAPTIONS[mode] : { caption: rail, symbol: text }) };
   };
   return { light: colors('light'), dark: colors('dark') };
 }
@@ -169,6 +171,29 @@ export function previewTheme(def: ThemeDefinition | null, mode: Mode | null = nu
   applyActiveTheme();
 }
 
+/** Settings › Appearance › Fonts on the root: the stylesheet's stacks are Lectern's fonts (fonts/fonts.css); the system's
+ * fonts or a named font replace them. Before the first render, so text never shows in the other set first. */
+function applyFonts() {
+  const { fontSource, uiFont, monoFont } = desktopState(), root = document.documentElement;
+  const fonts = fontStacks(fontSource, uiFont, monoFont);
+  for (const [name, value, stylesheet] of [['--font-sans', fonts.sans, DEFAULT_FONT_SANS], ['--font-mono', fonts.mono, DEFAULT_FONT_MONO]]) {
+    if (value === stylesheet) root.style.removeProperty(name);
+    else if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+  }
+  if (root.dataset.fonts !== fontSource) root.dataset.fonts = fontSource;
+}
+
+/** Resolves once Lectern's fonts are ready to draw (the Chinese one is three files of about 8 MB), or after `limit` ms;
+ * at once with the system's fonts. The main window renders after it: text appears once, in
+ * its font, instead of invisible (font-display: block) and then drawn. */
+export function bundledFontsReady(limit = 1500): Promise<void> {
+  if (desktopState().fontSource !== 'lectern' || !document.fonts) return Promise.resolve();
+  // The Chinese font comes in three files (regular, medium, semibold); the others are variable.
+  const loads = ['400 1em "Lectern Sans SC"', '500 1em "Lectern Sans SC"', '600 1em "Lectern Sans SC"', '1em "Lectern Sans"', '1em "Lectern Mono"']
+    .map(font => document.fonts.load(font, '永A').catch(() => []));
+  return Promise.race([Promise.all(loads).then(() => undefined), new Promise<void>(resolve => setTimeout(resolve, limit))]);
+}
+
 export function installThemeRuntime(): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key === themesKey || event.key === null) storeChanged();
@@ -176,11 +201,13 @@ export function installThemeRuntime(): () => void {
   };
   const offDesktop = subscribeDesktop(() => {
     if (desktopState().colorTheme !== handledThemeId) applyActiveTheme();
+    applyFonts();
   });
   const offStore = subscribeStore(applyActiveTheme);
   window.addEventListener('storage', onStorage);
   document.documentElement.dataset.theme = desktopState().theme;
   applyActiveTheme();
+  applyFonts();
   return () => {
     window.removeEventListener('storage', onStorage);
     offDesktop();

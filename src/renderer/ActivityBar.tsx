@@ -1,0 +1,61 @@
+import { Bug, CircleHelp, Settings, Sparkles } from "lucide-react";
+import type { AgentKind } from "./desktop-state";
+import { agentLabel } from "./agents";
+import { agentMarks } from "./agent-marks";
+import { tip } from "./Tooltip";
+import { t } from "../shared/i18n";
+import "./activity-bar.css";
+
+const AGENTS: AgentKind[] = ["claude", "agy"];
+
+interface Props {
+  agent: AgentKind;
+  sidebarOpen: boolean;
+  version: string;
+  /** A view's icon: shows that CLI's machines and folders in the side bar; the shown one again hides the side bar. */
+  onSelect(agent: AgentKind): void;
+  onSettings(): void;
+  onGuide(): void;
+  onDiagnostics(): void;
+  onReleaseNotes(): void;
+}
+
+/** The narrow column at the far left, as in VS Code: the side bar's two views (Claude Code and Antigravity, each
+ * with its own machines, folders and conversations) at the top; settings, the guide, diagnostics and the release
+ * notes at the bottom. The views are a vertical tab list (arrow keys move between them). */
+export function ActivityBar({ agent, sidebarOpen, version, onSelect, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
+  return (
+    <nav className="activity-bar" aria-label={t('workbench.activityBar')}>
+      <div className="activity-bar-views agent-tabs" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}
+        onKeyDown={event => {
+          if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+          event.preventDefault();
+          const next = AGENTS[(AGENTS.indexOf(agent) + (event.key === "ArrowDown" ? 1 : AGENTS.length - 1)) % AGENTS.length];
+          onSelect(next);
+          requestAnimationFrame(() => (event.currentTarget.querySelector(`[data-agent="${next}"]`) as HTMLElement | null)?.focus());
+        }}>
+        {AGENTS.map(item => (
+          <button key={item} type="button" role="tab" className="activity-bar-item agent-tab" data-agent={item}
+            aria-selected={agent === item} data-open={agent === item && sidebarOpen || undefined} tabIndex={agent === item ? 0 : -1}
+            aria-label={agentLabel(item)} {...tip(agentLabel(item), t(item === "agy" ? 'app.agentTabAgyHelp' : 'app.agentTabClaudeHelp'))}
+            onClick={() => onSelect(item)}>
+            <img src={agentMarks[item]} alt="" draggable={false} />
+            {/* The name as text too (screen readers read the label; the text is for tools that read the tab's text). */}
+            <span className="activity-bar-label">{agentLabel(item)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="activity-bar-bottom">
+        <button type="button" className="activity-bar-item" aria-label={t('app.settingsTitle')} {...tip(t('app.settings'), t('app.settingsTitle'))}
+          onClick={onSettings}><Settings size={21} /></button>
+        <button type="button" className="activity-bar-item" aria-label={t('app.guide')} {...tip(t('app.guide'))}
+          onClick={onGuide}><CircleHelp size={21} /></button>
+        <button type="button" className="activity-bar-item" aria-label={t('app.diagnostics')} {...tip(t('app.diagnostics'), t('app.diagnosticsTitle'))}
+          onClick={onDiagnostics}><Bug size={21} /></button>
+        <button type="button" className="activity-bar-item" aria-label={t('app.releaseNotes')}
+          {...tip(t('app.releaseNotes'), [t('app.releaseNotesTitle'), version && t('workbench.versionTip', { version })].filter(Boolean).join("\n"))}
+          onClick={onReleaseNotes}><Sparkles size={20} /></button>
+      </div>
+    </nav>
+  );
+}

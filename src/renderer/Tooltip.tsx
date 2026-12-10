@@ -1,18 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { readTipCard, TipCard, type TipCardData } from "./TipCard";
 
 /**
  * Hover card props: a short name and, optionally, what it means in more detail
  * (lines separated by "\n"). Shown by <TooltipHost/> instead of the native title,
- * which appears late and holds one plain line.
+ * which appears late and holds one plain line. A `card` (TipCard.tsx) is drawn instead of the
+ * lines, which stay as its plain text.
  */
-export function tip(title: string, detail?: string | false) {
-  return { "data-tip": title, ...(detail ? { "data-tip-detail": detail } : {}) };
+export function tip(title: string, detail?: string | false, card?: TipCardData) {
+  return { "data-tip": title, ...(detail ? { "data-tip-detail": detail } : {}), ...(card ? { "data-tip-card": JSON.stringify(card) } : {}) };
 }
 
 const delay = 300;
-type Shown = { element: HTMLElement; title: string; detail?: string };
-const read = (element: HTMLElement): Shown => ({ element, title: element.dataset.tip ?? "", detail: element.dataset.tipDetail });
+type Shown = { element: HTMLElement; title: string; detail?: string; card?: string };
+const read = (element: HTMLElement): Shown => ({ element, title: element.dataset.tip ?? "", detail: element.dataset.tipDetail, card: element.dataset.tipCard });
+/** Each element's card is drawn afresh (its bars fill in again) when the pointer moves to it, not when its figures change. */
+const cardKeys = new WeakMap<HTMLElement, number>();
+let cardCount = 0;
+const cardKey = (element: HTMLElement) => cardKeys.get(element) ?? (cardKeys.set(element, ++cardCount), cardCount);
 
 /** One floating card for every element with `data-tip`: on hover after a moment, or at once on keyboard focus. */
 export function TooltipHost() {
@@ -97,7 +103,7 @@ export function TooltipHost() {
     const timer = window.setInterval(() => {
       if (!shown.element.isConnected || !shown.element.dataset.tip) { setShown(undefined); return; }
       const next = read(shown.element);
-      if (next.title !== shown.title || next.detail !== shown.detail) setShown(next);
+      if (next.title !== shown.title || next.detail !== shown.detail || next.card !== shown.card) setShown(next);
     }, 1000);
     return () => window.clearInterval(timer);
   }, [shown]);
@@ -112,9 +118,12 @@ export function TooltipHost() {
   }, [shown]);
 
   if (!shown) return null;
-  return createPortal(<div ref={card} className="hover-tip" role="tooltip" data-below={place?.below || undefined}
+  const rich = readTipCard(shown.card);
+  return createPortal(<div ref={card} className="hover-tip" role="tooltip" data-below={place?.below || undefined} data-card={rich ? "" : undefined}
     style={place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: "hidden" }}>
-    <strong>{shown.title}</strong>
-    {shown.detail?.split("\n").filter(Boolean).map((line, index) => <p key={index}>{line}</p>)}
+    {rich ? <TipCard key={cardKey(shown.element)} card={rich} /> : <>
+      <strong>{shown.title}</strong>
+      {shown.detail?.split("\n").filter(Boolean).map((line, index) => <p key={index}>{line}</p>)}
+    </>}
   </div>, document.body);
 }

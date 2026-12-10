@@ -33,7 +33,12 @@ const errors = [];
 const pane = view => page.locator('.desk-pane[data-view="' + view + '"]');
 const titlebar = () => page.locator('.window-titlebar');
 const button = (parent, name) => parent.getByRole('button', { name, exact: true });
-const switcher = () => button(titlebar(), '切换工作目录');
+// The command center (CommandCenter.tsx): names the focused pane's conversation and folder; it opens a quick pick of
+// conversations, folders and actions, where a folder does what the old folder switcher did.
+const commandCenter = () => button(titlebar(), '命令中心');
+const quickPick = () => page.getByRole('dialog', { name: '命令中心', exact: true });
+const pickKey = process.platform === 'darwin' ? 'Meta+P' : 'Control+P';
+const exactly = text => new RegExp('^' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
 
 async function prepareProjects() {
   await Promise.all([profile, output].map(dir => mkdir(dir, { recursive: true })));
@@ -60,15 +65,19 @@ async function prepareProjects() {
 
 async function activeProject(view, project) {
   await pane(view).getByText(project.reply, { exact: true }).waitFor();
-  await switcher().getByText(project.name, { exact: true }).waitFor();
+  await commandCenter().getByText(project.name, { exact: true }).waitFor();
   assert.equal(await pane(view).getAttribute('data-active'), 'true');
 }
 
+/** The folder's row in the open quick pick: among the folders, labelled with its name. */
+const folderOption = project => quickPick().locator('[role="option"][data-kind="folder"]')
+  .filter({ has: page.locator('.quick-pick-label', { hasText: exactly(project.name) }) });
+
 async function chooseProject(project) {
-  await switcher().click();
-  const menu = page.getByRole('menu', { name: '工作目录' });
-  await menu.getByRole('menuitemradio', { name: project.name, exact: true }).click();
-  await menu.waitFor({ state: 'hidden' });
+  await commandCenter().click();
+  await quickPick().getByRole('combobox').fill(project.name);
+  await folderOption(project).click();
+  await quickPick().waitFor({ state: 'hidden' });
 }
 
 async function checkLayout() {
@@ -85,7 +94,7 @@ async function checkLayout() {
     const surface = bounds(bar);
     const controls = [...bar.querySelectorAll('button')].filter(el => el.getClientRects().length)
       .map(el => ({ label: el.getAttribute('aria-label') || el.textContent, region: region(el), box: bounds(el) }));
-    const content = [...document.querySelectorAll('.sidebar, .main-area, .artifact-drawer, .activity-float')]
+    const content = [...document.querySelectorAll('.activity-bar, .sidebar, .main-area, .artifact-drawer, .activity-float')]
       .filter(el => el.getClientRects().length).map(el => ({ name: el.className, box: bounds(el) }));
     const overlay = navigator.windowControlsOverlay;
     const safe = overlay?.visible ? overlay.getTitlebarAreaRect().toJSON() : null;
@@ -95,13 +104,18 @@ async function checkLayout() {
       dragRun = hit && bar.contains(hit) && region(hit) === 'drag' ? dragRun + 8 : 0;
       longestDragRun = Math.max(longestDragRun, dragRun);
     }
-    return { width: innerWidth, surface, controls, content, safe, longestDragRun };
+    // Back, forward and the command center: in the middle of the area between the system's window buttons.
+    const middle = box => box.left + box.width / 2;
+    const centre = { group: middle(bar.querySelector('.titlebar-center').getBoundingClientRect()),
+      area: middle(bar.querySelector('.window-titlebar-safe').getBoundingClientRect()) };
+    return { width: innerWidth, surface, controls, content, safe, longestDragRun, centre };
   });
   const { width, surface, content, controls, safe } = metrics;
   assert.equal(surface.top, 0);
   assert.equal(surface.left, 0);
   assert.equal(surface.right, width, 'Title bar spans the window even with a drawer or second chat');
-  assert.equal(surface.height, Math.max(44, safe?.height ?? 0));
+  assert.equal(surface.height, Math.max(40, safe?.height ?? 0));
+  assert.ok(Math.abs(metrics.centre.group - metrics.centre.area) <= 1, 'The command center sits in the middle of the title bar: ' + JSON.stringify(metrics.centre));
   assert.ok(metrics.longestDragRun >= 80, 'A continuous part of the title bar must move the window');
   assert.ok(content.length > 0);
   for (const { name, box } of content) {
@@ -121,7 +135,7 @@ async function checkLayout() {
     assert.ok(box.left >= (safe?.left ?? 0) - 1 && box.right <= (safe?.right ?? width) + 1, label + ' overlaps the native controls');
     if (traffic) assert.ok(box.left >= traffic.x + 60, label + ' overlaps the macOS traffic lights');
   }
-  return { width, height: surface.height, safe, longestDragRun: metrics.longestDragRun };
+  return { width, height: surface.height, safe, longestDragRun: metrics.longestDragRun, centre: metrics.centre.group };
 }
 
 try {
@@ -136,24 +150,27 @@ try {
   await resizeWindow(app, page, 1280, 800);
   await activeProject('primary', design);
   const normal = await checkLayout();
-  const projectX = (await switcher().boundingBox()).x;
+  const centerX = (await commandCenter().boundingBox()).x;
   const resizer = page.getByRole('separator', { name: '调整侧栏宽度' });
   const sidebarWidth = (await page.locator('.sidebar').boundingBox()).width;
   await resizer.press('ArrowRight');
   const widerSidebar = (await page.locator('.sidebar').boundingBox()).width;
   assert.ok(widerSidebar > sidebarWidth);
-  assert.equal((await switcher().boundingBox()).x - projectX, widerSidebar - sidebarWidth,
-    'The project switcher follows the sidebar divider');
+  assert.equal((await commandCenter().boundingBox()).x, centerX, 'The command center stays in the middle when the sidebar is resized');
   await resizer.press('ArrowLeft');
-  const projectMenu = page.getByRole('menu', { name: '工作目录' });
-  await switcher().click();
-  await projectMenu.waitFor();
-  await switcher().click();
-  await projectMenu.waitFor({ state: 'hidden' });
-  await switcher().press('ArrowDown');
-  await projectMenu.waitFor();
+  // A click opens and closes it; Ctrl+P (⌘P) opens it with the focus in its box, Esc closes it and the focus goes back.
+  await commandCenter().click();
+  await quickPick().waitFor();
+  await commandCenter().click();
+  await quickPick().waitFor({ state: 'hidden' });
+  await commandCenter().focus();
+  await page.keyboard.press(pickKey);
+  await quickPick().waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches('.quick-pick-input'));
+  assert.ok(await folderOption(development).count() === 1 && await folderOption(empty).count() === 1, 'Every folder is listed');
   await page.keyboard.press('Escape');
-  await projectMenu.waitFor({ state: 'hidden' });
+  await quickPick().waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.activeElement?.matches('.command-center-trigger'));
   await chooseProject(development);
   await activeProject('primary', development);
   await back.click();
@@ -226,9 +243,10 @@ try {
   const minimum = await checkLayout();
   await page.screenshot({ path: path.join(output, 'minimum-split-drawer.png') });
   await button(pane('secondary'), '关闭文件预览').click();
-  // Folders are added on a machine in the sidebar; the title bar's project menu only switches.
-  await switcher().click();
-  assert.equal(await projectMenu.getByRole('menuitem', { name: '添加工作目录…' }).count(), 0);
+  // Folders are added on a machine in the sidebar; the command center's folder rows only switch between them.
+  await commandCenter().click();
+  assert.deepEqual(await quickPick().locator('[role="option"][data-kind="folder"] .quick-pick-label').allTextContents(),
+    projects.map(project => project.name));
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '在 本地 添加项目文件夹', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加项目文件夹' });
@@ -262,8 +280,8 @@ try {
   await button(titlebar(), '展开侧栏').click();
   await button(page, '关闭文件预览').click();
   await chooseProject(empty);
-  await switcher().getByText(empty.name, { exact: true }).waitFor();
-  // The card's title, not the same name among the folder switcher's options (shown once the draft settles).
+  await commandCenter().getByText(empty.name, { exact: true }).waitFor();
+  // The card's title, not the same name among the draft's folder options (shown once the draft settles).
   await pane('primary').locator('.welcome-workspace').getByText(empty.name, { exact: true }).and(page.locator('strong')).waitFor();
   await back.click();
   await activeProject('primary', development);

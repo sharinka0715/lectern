@@ -179,6 +179,13 @@
       {
         "from": "build/tray/",
         "to": "tray/"
+      },
+      {
+        "from": "src/renderer/fonts/",
+        "to": "fonts/",
+        "filter": [
+          "*/*.txt"
+        ]
       }
     ],
     "nsis": {

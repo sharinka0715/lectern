@@ -1,0 +1,118 @@
+/* VS Code's layout (App.tsx): the side bar's header, each pane's tab bar with its actions, and its breadcrumbs. */
+
+/* The side bar's header: the view's name, then its actions. */
+.sidebar-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(36 * var(--ui-px));
+  padding-left: 6px;
+}
+.sidebar-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--rail-secondary);
+  font-size: var(--text-caption);
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.sidebar-heading-actions { flex: none; display: flex; align-items: center; gap: 1px; }
+.sidebar-heading-actions .icon-button {
+  position: relative;
+  width: calc(26 * var(--ui-px));
+  height: calc(26 * var(--ui-px));
+  padding: 0;
+  border-radius: 6px;
+  color: var(--rail-muted);
+}
+.sidebar-heading-actions .icon-button:hover:not(:disabled) { color: var(--rail-text); background: var(--rail-hover); }
+
+/* Each pane's tab bar: the tabs (ChatTabs.tsx), then the editor actions at the right end. */
+.editor-tabbar { flex: none; display: flex; min-width: 0; }
+.editor-tabbar > .chat-tabs { flex: 1 1 auto; min-width: 0; }
+.editor-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 6px 0 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+.editor-action, .editor-actions .icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(28 * var(--ui-px));
+  height: calc(28 * var(--ui-px));
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.editor-action:hover:not(:disabled), .editor-actions .icon-button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.editor-action:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--selected); color: var(--accent); }
+/* turn-controls.css pads the rewind launcher for its old place under the input box. */
+.editor-actions .rewind-launch { padding: 0; }
+.editor-actions-divider { flex: none; width: 1px; height: calc(16 * var(--ui-px)); margin: 0 4px; background: var(--line-strong); }
+/* Running activity: a small count on the activity button's corner. */
+.editor-action .activity-toolbar-count {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* The breadcrumbs under the tabs: machine › folder › conversation, the conversation's state at the right. */
+.editor-breadcrumbs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: calc(28 * var(--ui-px));
+  padding: 0 10px 0 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.editor-breadcrumbs ol { flex: 1; display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }
+.editor-breadcrumbs li { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+.editor-breadcrumbs li:last-child { flex: 0 10 auto; }
+.editor-breadcrumbs li + li::before { content: "›"; flex: none; padding: 0 2px; color: var(--muted); font-size: var(--text-label); }
+.breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 240px;
+  height: calc(22 * var(--ui-px));
+  padding: 0 5px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.breadcrumb > svg { flex: none; }
+.breadcrumb:hover { background: var(--hover); color: var(--text); }
+.breadcrumb > span, .editor-breadcrumbs .topbar-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.editor-breadcrumbs .topbar-title { padding: 0 5px; color: var(--secondary-text); }
+.editor-breadcrumbs .demo-badge { flex: none; }
+@container chatpane (max-width: 560px) {
+  .editor-breadcrumbs li:first-child { display: none; }
+  .editor-breadcrumbs li:nth-child(2)::before { display: none; }
+}
+
+/* Two panes: the one without the focus is quieter (its shown tab has no accent, as in VS Code's inactive group). */
+.split-workspace.divided > .desk-pane[data-active="false"] .chat-tab[data-shown] { color: var(--secondary-text); }
+.split-workspace.divided > .desk-pane[data-active="false"] :is(.editor-actions, .editor-breadcrumbs) { opacity: .72; }

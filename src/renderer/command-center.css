@@ -1,0 +1,97 @@
+/* The command center in the title bar and its quick pick (CommandCenter.tsx). */
+.command-center {
+  position: relative;
+  min-width: 0;
+  width: clamp(180px, 38vw, 560px);
+  -webkit-app-region: no-drag;
+}
+.command-center-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: calc(26 * var(--ui-font-px));
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--secondary-text);
+  font-size: var(--text-label);
+  white-space: nowrap;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+.command-center-trigger:hover, .command-center-trigger[aria-expanded="true"] { border-color: var(--line-strong); color: var(--text); }
+.command-center-trigger > svg { flex: none; color: var(--muted); }
+.command-center-label, .command-center-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Both shrink by their length, so a long conversation title never hides the folder in a narrow window. */
+.command-center-label, .command-center-detail { flex: 0 1 auto; }
+.command-center-detail { color: var(--muted); }
+.command-center-detail::before { content: "— "; }
+
+.quick-pick {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 90px));
+  transform: translateX(-50%);
+  padding: 6px;
+  border: 1px solid var(--page-line);
+  border-radius: 10px;
+  background: var(--page-surface-raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--page-text);
+  -webkit-app-region: no-drag;
+  animation: quick-pick-in .14s ease-out;
+}
+@keyframes quick-pick-in { from { transform: translateX(-50%) translateY(-4px); } }
+.quick-pick-input {
+  flex: none;
+  height: calc(32 * var(--ui-px));
+  margin-bottom: calc(4 * var(--ui-px));
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--page-surface);
+  color: var(--page-text);
+  font-size: var(--text-ui);
+}
+.quick-pick-input:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.quick-pick-input::placeholder { color: var(--page-muted); }
+.quick-pick-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.quick-pick-group {
+  padding: calc(8 * var(--ui-px)) 8px calc(3 * var(--ui-px));
+  color: var(--page-muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.quick-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: calc(28 * var(--ui-px));
+  padding: calc(3 * var(--ui-px)) 8px;
+  border-radius: 6px;
+  font-size: var(--text-label);
+  cursor: default;
+}
+.quick-pick-item[aria-selected="true"] { background: var(--selection); }
+.quick-pick-icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--page-muted); }
+img.quick-pick-icon { width: 15px; height: 15px; }
+.quick-pick-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--page-text); }
+.quick-pick-label mark { background: transparent; color: var(--accent); font-weight: 650; }
+.quick-pick-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--page-muted);
+  font-size: var(--text-meta);
+}
+.quick-pick-hint { flex: none; margin-left: auto; padding-left: 8px; color: var(--page-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+.quick-pick-empty { padding: calc(14 * var(--ui-px)) 10px; color: var(--page-muted); font-size: var(--text-label); }

@@ -11,6 +11,7 @@ import { reportActionError } from "./diagnostics";
 import { desktopState } from "./desktop-state";
 import { settingMenuNeedsRefresh } from "../shared/session-setting-ticket";
 import { tip } from "./Tooltip";
+import { settingCard } from "./TipCard";
 import { confirmAction } from "./ContextMenu";
 import {
   confirmedSettingOption,
@@ -305,7 +306,13 @@ export function SessionSettings({
               t(kind === "model" ? 'settings.modelHelp' : 'settings.effortHelp', words),
               kind === "effort" && settings?.ultracode ? t('settings.ultracodeActive') : "",
               launched ? t('agy.gatewayEffortNote') : t('settings.switchModeHelp'),
-            ].filter(Boolean).join("\n"))}
+            ].filter(Boolean).join("\n"), settingCard(names(kind), label === names(kind) ? undefined : label, kind === "effort" && saved
+              ? [t('agy.orchestratorEffort', { saved })] : [
+              t(kind === "model" ? 'settings.modelHelp' : 'settings.effortHelp', words),
+              kind === "model" && saved ? t('agy.orchestratorModel', { saved }) : "",
+              kind === "effort" && settings?.ultracode ? t('settings.ultracodeActive') : "",
+            ], kind === "effort" && saved ? undefined : t('settings.sentence', { text: title }),
+              kind === "effort" && saved ? undefined : t(launched ? 'agy.gatewayEffortNote' : 'settings.switchModeHelp')))}
           >
             {kind === "model" && (
               <span className="mini-claude" aria-hidden="true">

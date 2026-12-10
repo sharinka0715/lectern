@@ -28,16 +28,6 @@
       calc((100% - 6px) * var(--pane-ratio))
     ) 6px minmax(0, 1fr);
 }
-.split-workspace.divided
-  > .desk-pane[data-active="true"]
-  > .main-area
-  > .topbar,
-.split-workspace.divided
-  > .desk-pane[data-active="true"]
-  > .desk-secondary
-  .topbar {
-  box-shadow: inset 0 -2px var(--accent);
-}
 .split-separator {
   touch-action: none;
   cursor: col-resize;
@@ -134,11 +124,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: calc(34 * var(--ui-px));
-  margin: calc(2 * var(--ui-px)) 0 calc(6 * var(--ui-px));
-  padding: 0 10px;
+  flex: none;
+  height: calc(30 * var(--ui-px));
+  margin: 0 0 calc(6 * var(--ui-px));
+  padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 6px;
   color: var(--rail-muted);
   background: var(--rail-field);
   box-shadow: inset 0 0 0 1px var(--rail-line);
@@ -160,7 +151,7 @@
 .project-filter:focus-within {
   border-color: var(--accent);
   background: var(--rail-raised);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .project-group-heading {
   padding: calc(10 * var(--ui-px)) 8px calc(4 * var(--ui-px));
@@ -385,24 +376,9 @@
 .pref-actions {
   justify-content: flex-end;
 }
-@container chatpane (max-width: 750px) {
-  .topbar .toolbar-button > span {
-    display: none;
-  }
-  .topbar {
-    padding-inline: 12px;
-    gap: 5px;
-  }
-  .topbar-actions {
-    gap: 2px;
-  }
-}
 @container chatpane (max-width: 520px) {
   .composer-controls {
     flex-wrap: wrap;
-  }
-  .topbar .topbar-title {
-    font-size: var(--text-label);
   }
   .composer-footnote {
     flex-wrap: wrap;

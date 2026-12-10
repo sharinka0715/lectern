@@ -1,0 +1,53 @@
+/* The activity bar (ActivityBar.tsx): the side bar's views at the top, app actions at the bottom. */
+.activity-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 48px;
+  padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px));
+  background: var(--rail);
+  box-shadow: inset -1px 0 var(--rail-edge);
+  -webkit-app-region: no-drag;
+}
+.activity-bar-views, .activity-bar-bottom { display: flex; flex-direction: column; }
+.activity-bar-item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: calc(46 * var(--ui-font-px));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--rail-muted);
+  transition: color .12s ease;
+}
+.activity-bar-item:hover:not(:disabled) { color: var(--rail-text); }
+.activity-bar-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: 8px; }
+.activity-bar-item > img {
+  width: 24px;
+  height: 24px;
+  filter: grayscale(1);
+  opacity: .5;
+  transition: opacity .12s ease, filter .12s ease;
+}
+.activity-bar-item:hover > img { opacity: .8; }
+.activity-bar-item[aria-selected="true"] > img { filter: none; opacity: 1; }
+/* The shown view, while the side bar is open: a bar on the left edge, as in VS Code. */
+.activity-bar-item[data-open]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+.activity-bar-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

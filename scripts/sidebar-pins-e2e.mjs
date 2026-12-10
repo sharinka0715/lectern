@@ -83,8 +83,10 @@ async function sortBy(mode, label) {
 
 async function expectPins(mode, ordered, below) {
   await pins().nth(ordered.length - 1).waitFor();
-  assert.equal(await page.locator('.sidebar-section-heading + nav.sidebar-tree').count(), 1, 'The tree follows the sidebar heading');
-  assert.equal(await page.locator('.sidebar-section-heading > span').innerText(), '对话', `Sidebar heading in ${mode}`);
+  // The side bar's header (the view's name and the conversations' actions), then the filter, then the tree.
+  assert.equal(await page.locator('.sidebar-header + .project-filter + nav.sidebar-tree').count(), 1, 'The tree follows the sidebar heading');
+  assert.equal(await page.locator('.sidebar-header .sidebar-title').textContent(), 'Claude Code', `Sidebar heading in ${mode}`);
+  assert.equal(await page.locator('.sidebar-header').getByRole('toolbar', { name: '对话', exact: true }).count(), 1, `Sidebar actions in ${mode}`);
   const first = mode === 'projects' ? '.sidebar-tree > :first-child' : '.sidebar-global > :first-child';
   assert.equal(await page.locator(first).getAttribute('data-sort-group'), 'pinned', `Pins are first in ${mode}`);
   assert.deepEqual(await pins().evaluateAll(rows => rows.map(row => row.dataset.sessionId)), ordered.map(chat => chat.sessionId));
@@ -184,7 +186,7 @@ try {
   for (let batch = 0; batch < 3; batch++) await showMore.click();
 
   const geometry = await tree().evaluate(scroll => {
-    const heading = scroll.previousElementSibling;
+    const heading = scroll.parentElement.querySelector(':scope > .sidebar-header');
     const headerTopBefore = heading.getBoundingClientRect().top;
     scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'instant' });
     const pinned = scroll.querySelector('[data-sort-group="pinned"]');
@@ -194,7 +196,7 @@ try {
       pinsAboveViewport: pinned.getBoundingClientRect().bottom <= viewport.top + 1,
       headerMovedBy: header.top - headerTopBefore,
       headerVisible: document.elementFromPoint(header.left + header.width / 2, header.top + header.height / 2)
-        ?.closest('.sidebar-section-heading') === heading,
+        ?.closest('.sidebar-header') === heading,
     };
   });
   assert.ok(geometry.atBottom && geometry.pinsAboveViewport, 'Scrolling the tree to the bottom moves the pins out of view');

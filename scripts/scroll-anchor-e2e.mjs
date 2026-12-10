@@ -141,7 +141,7 @@ try {
   // scrolls by itself it scrolls the draft.
   const scrollTop = () => page.evaluate(() => document.querySelector(".conversation-scroll").scrollTop);
   const latestTop = await scrollTop();
-  await page.locator(".composer-footnote").hover();
+  await page.locator(".composer-controls").hover();
   await page.mouse.wheel(0, -300);
   await page.waitForFunction(top => document.querySelector(".conversation-scroll").scrollTop <= top - 290, latestTop);
   await page.getByRole("button", { name: "滚动到最新消息", exact: true }).waitFor();

@@ -8,6 +8,7 @@ import { setLocale } from '../src/shared/i18n';
 import { readFileSync } from 'node:fs';
 import { AgentContext } from '../src/renderer/agents';
 import { agyExecutionMode, agyStatusObservation, decodeAgyStatus } from '../src/agy/status-line';
+import type { TipCardData, TipMeter } from '../src/renderer/TipCard';
 
 const statusLine = { sessionId: 'sample', modelId: 'test-model', contextWindowSize: 1000000 };
 const contextUsage: NonNullable<SessionSnapshot['contextUsage']> = {
@@ -140,7 +141,8 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
   const html = shown(recent, 'UTC');
   const clock = new Date(recent * 1000).toISOString().slice(11, 16);
   for (const label of ['5h', '7d']) {
-    assert.match(detail(html, label), new RegExp(`\\n截至 (昨天 )?${clock} GMT\\+0。\\n这是该对话最近一次模型请求时的用量：Claude Code 只在发出请求时更新`));
+    // The as-of line ends the text: the help that followed it is gone.
+    assert.match(detail(html, label), new RegExp(`\\n截至 (昨天 )?${clock} GMT\\+0。$`));
     assert.match(html, new RegExp(`data-quota-window="${label}" data-quota-as-of="${recent}"`));
   }
   // Two days ago in Shanghai: the date.
@@ -158,7 +160,7 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
   setLocale('en');
   try {
     const english = shown(recent, 'UTC');
-    assert.match(detail(english, '5h'), new RegExp(`\\nAs of (yesterday )?${clock} GMT\\+0\\.\\nThis is the usage as of this conversation's latest model request`));
+    assert.match(detail(english, '5h'), new RegExp(`\\nAs of (yesterday )?${clock} GMT\\+0\\.$`));
     assert.match(detail(shown(undefined), '7d'), /As of: unknown, from before this conversation was opened\./);
   } finally { setLocale('zh-CN'); }
 });
@@ -175,11 +177,12 @@ test('a share of the auto-compact window (2.1.336+) is told apart from the model
     '来源：Claude Code 状态栏', '本次上下文输入 300,562 tokens（含缓存）',
     '模型窗口 1,000,000 tokens，已用 30.1%', '自动压缩窗口约 400,000 tokens，已用 75%',
   ].join('\n'));
-  assert.match(detail(autoCompact), /\n圆环是自动压缩窗口的已用比例/);
-  assert.doesNotMatch(detail(autoCompact), /窗口容量|窗口已用|上下文窗口里已用的比例/);
+  // The windows end the text: no explanation below them.
+  assert.equal(detail(autoCompact).split('\n').length, 4);
+  assert.doesNotMatch(detail(autoCompact), /窗口容量|窗口已用|圆环|上下文窗口里已用的比例/);
   // Before 2.1.336, or with auto-compact off, the share is of the model window: one window, as before.
   const modelWindow = native({ usedPercentage: 30, inputTokens: 300562 });
-  assert.match(detail(modelWindow), /本次上下文输入 300,562 tokens（含缓存）\n窗口容量 1,000,000 tokens\n窗口已用 30%\n上下文窗口里已用的比例/);
+  assert.match(detail(modelWindow), /本次上下文输入 300,562 tokens（含缓存）\n窗口容量 1,000,000 tokens\n窗口已用 30%$/);
   assert.match(modelWindow, /aria-label="上下文窗口已用比例"/);
   assert.doesNotMatch(detail(modelWindow), /自动压缩/);
   // Too coarse to infer a size: the share alone.
@@ -188,7 +191,7 @@ test('a share of the auto-compact window (2.1.336+) is told apart from the model
   setLocale('en');
   try {
     assert.match(detail(native({ usedPercentage: 75, inputTokens: 300562 })),
-      /Model window: 1,000,000 tokens, 30.1% used\nAuto-compact window: about 400,000 tokens, 75% used\nThe ring is the share of the auto-compact window/);
+      /Model window: 1,000,000 tokens, 30.1% used\nAuto-compact window: about 400,000 tokens, 75% used$/);
   } finally { setLocale('zh-CN'); }
 });
 
@@ -228,7 +231,7 @@ test('Antigravity CLI shares show whole on the status bar and exact on hover; Cl
   const context = /<span[^>]*session-context-usage[^>]*>/;
   assert.match(html, /session-context-usage.*?class="context-number">1%</s);
   assert.equal(attribute(html, context, 'data-tip'), '上下文：1.36%');
-  assert.match(attribute(html, context, 'data-tip-detail'), /\n窗口已用 1.36%\n/);
+  assert.match(attribute(html, context, 'data-tip-detail'), /\n窗口已用 1.36%$/);
   // The 5h and 7d windows: 0.10105% and 9.5915% used.
   const five = /<span[^>]*data-quota-window="5h"[^>]*>/, seven = /<span[^>]*data-quota-window="7d"[^>]*>/;
   assert.match(html, /data-quota-window="5h".*?class="context-number">0%</s);
@@ -257,7 +260,7 @@ test('an Antigravity subscription shows the current model\'s quota group, and bo
   // Both groups, named, each with its share and reset; an unused 5h window of the other group has no reset time.
   assert.match(detail(gemini, '5h'), /^Gemini 模型（当前模型）：\n订阅 5h 窗口已用 0.1%，剩余 99.9%。\n.*刷新（还有 4时5\d分）。\nClaude 和 GPT 模型：\n订阅 5h 窗口已用 0%，剩余 100%。\n重置时间未上报。\n截至/s);
   assert.match(detail(gemini, '7d'), /^Gemini 模型（当前模型）：\n订阅 7d 窗口已用 9.59%，剩余 90.41%。\n.*刷新.*\nClaude 和 GPT 模型：\n订阅 7d 窗口已用 1.4%，剩余 98.6%。\n.*刷新/s);
-  assert.match(detail(gemini, '7d'), /Antigravity 订阅的额度分两组各自计算：Gemini 模型（含 Orchestrator）一组，Claude 和 GPT 模型一组。/);
+  assert.match(detail(gemini, '7d'), /\n截至[^\n]*$/, 'the as-of line ends the text, no help below it');
   assert.doesNotMatch(gemini, /Claude Code|Claude 订阅/);
   // A Claude model: the other group on the bar (and the 5h window there has no reset), the marker moves.
   const claude = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Sonnet 5.5 (Low)') });
@@ -276,7 +279,7 @@ test('an Antigravity subscription shows the current model\'s quota group, and bo
   try {
     const english = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Opus 5.5 (High)') });
     assert.match(detail(english, '7d'), /^Gemini models:\n.*\nClaude and GPT models \(current model\):\nSubscription 7d window: 1.4% used, 98.6% left\./s);
-    assert.match(detail(english, '7d'), /Antigravity subscription usage counts in two groups of its own: Gemini models \(Orchestrator included\)/);
+    assert.match(detail(english, '7d'), /\nAs of[^\n]*$/);
   } finally { setLocale('zh-CN'); }
 });
 
@@ -295,4 +298,146 @@ test('an Antigravity conversation has no prompt cache item, and its permission m
   assert.match(bypass, /系统禁止清单上的命令仍会被拦下/);
   assert.doesNotMatch(bypass, /2 分钟/);
   assert.match(mode('turbo'), /data-execution-mode="other"[^>]*data-tip-detail="Lectern 不认识 Antigravity CLI 报告的这个模式[^>]*><svg[^>]*lucide-circle-help[^>]*>.*?<\/svg>turbo</s);
+});
+
+/** The structured hover card (TipCard.tsx) an element carries in `data-tip-card`. */
+function cardOf(html: string, selector: RegExp): TipCardData {
+  const raw = new RegExp('data-tip-card="([^"]*)"').exec(selector.exec(html)![0])![1];
+  return JSON.parse(raw.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+}
+const meters = (card: TipCardData) => card.sections.flatMap(section => section.items).filter((item): item is TipMeter => item.kind === 'meter');
+const facts = (card: TipCardData) => Object.fromEntries(card.sections.flatMap(section => section.items)
+  .flatMap(item => item.kind === 'fact' ? [[item.label, item.value]] : []));
+
+test('the context card puts each window over its own bar, coloured by its share, with the input and help apart', () => {
+  const context = /<span[^>]*session-context-usage[^>]*>/;
+  // 2.1.336+: the auto-compact window and the model window, each with its size and share.
+  const two = cardOf(native({ usedPercentage: 75, inputTokens: 300562 }), context);
+  assert.deepEqual([two.title, two.value, two.level, two.subtitle], ['上下文', '75%', 'warn', '来源：Claude Code 状态栏']);
+  assert.deepEqual(meters(two).map(({ label, detail, value, level }) => [label, detail, value, level]),
+    [['自动压缩窗口', '约 400,000 tokens', '75%', 'warn'], ['模型窗口', '1,000,000 tokens', '30.1%', 'low']]);
+  assert.equal(meters(two)[1].percent!.toFixed(4), '30.0562');
+  assert.deepEqual(facts(two), { '本次输入（含缓存）': '300,562 tokens' });
+  // No explanation or colour scale under the bars and facts.
+  assert.equal(two.notes, undefined);
+  // One window: the title row carries the share, the bar has no label of its own, and the size is a fact.
+  const one = cardOf(native({ usedPercentage: 30, inputTokens: 300562 }), context);
+  assert.deepEqual(meters(one).map(({ label, percent, level }) => [label, percent, level]), [['', 30, 'low']]);
+  assert.deepEqual(facts(one), { '窗口容量': '1,000,000 tokens', '本次输入（含缓存）': '300,562 tokens' });
+  // Too coarse to infer the auto-compact window's size.
+  assert.equal(meters(cardOf(native({ usedPercentage: 8, inputTokens: 16000 }), context))[0].detail, '推算不出大小');
+  // Not reported yet: no bar.
+  assert.deepEqual(meters(cardOf(native({}), context)).map(meter => meter.percent), [undefined]);
+  // The last completed request: its input broken down, the capacity unknown.
+  const history = cardOf(render({ contextUsage }), context);
+  assert.deepEqual([history.title, history.value], ['上下文输入', '29,000 tokens']);
+  assert.deepEqual(facts(history), { '最近一次已完成请求的输入': '29,000 tokens', '新输入': '1,000', '缓存读取': '27,000', '缓存写入': '1,000', '窗口容量': '未知' });
+});
+
+test('a quota card shows its window over a bar, when it resets, how long until then and what is left', () => {
+  const now = Date.now() / 1000, recent = Math.floor(now) - 60;
+  const five = /<span[^>]*data-quota-window="5h"[^>]*>/, seven = /<span[^>]*data-quota-window="7d"[^>]*>/;
+  const html = renderToStaticMarkup(createElement(SessionTelemetryDisplay, { statusLineManaged: true, timeZone: 'UTC', statusLine: { ...statusLine,
+    quotaAsOf: recent, fiveHour: { usedPercentage: 71, resetsAt: Math.ceil(now) + 2 * 3600 + 600 }, sevenDay: { usedPercentage: 46 } } }));
+  const card = cardOf(html, five), clock = new Date(recent * 1000).toISOString().slice(11, 16);
+  assert.deepEqual([card.title, card.value, card.level], ['5 小时订阅额度', '71%', 'warn']);
+  // How recent, and the zone every time on the card is in.
+  assert.match(card.subtitle!, new RegExp(`^截至 (昨天 )?${clock} · UTC（GMT\\+0）$`));
+  const [meter] = meters(card);
+  assert.deepEqual([meter.label, meter.percent, meter.level, meter.name], ['', 71, 'warn', '订阅 5h 窗口已用比例']);
+  assert.equal(meter.foot!.length, 1);
+  assert.match(meter.foot![0].text, /^\d\d:\d\d 刷新$/);
+  assert.match(meter.foot![0].muted!, /^还有 2时1\d分$/);
+  assert.equal(meter.foot![0].end, '剩余 29%');
+  // Nothing below the bar and its line: no notes, no colour scale.
+  assert.equal(card.notes, undefined);
+  // No reset reported; figures from before the conversation was opened.
+  const unknown = cardOf(native({ sevenDay: { usedPercentage: 46 } }), seven);
+  assert.deepEqual(meters(unknown)[0].foot, [{ icon: 'reset', end: '剩余 54%', text: '重置时间未上报' }]);
+  assert.match(unknown.subtitle!, /^截至时间未知 · 本机时区（GMT[+-]\d+(:\d\d)?）$/);
+  assert.equal(unknown.notes, undefined);
+  // The reset passed: pending, no bar, and why.
+  const passed = cardOf(native({ fiveHour: { usedPercentage: 90, resetsAt: 1 } }), five);
+  assert.deepEqual([passed.value, passed.level], ['待更新', undefined]);
+  assert.deepEqual(passed.sections[0].items, [{ kind: 'meter', label: '', name: '订阅 5h 窗口已用比例', value: '待更新' },
+    { kind: 'text', text: '上报的重置时间已过，等待新的状态栏数据。', tone: 'warn' }]);
+  setLocale('en');
+  try {
+    const english = cardOf(renderToStaticMarkup(createElement(SessionTelemetryDisplay, { statusLineManaged: true, timeZone: 'UTC',
+      statusLine: { ...statusLine, fiveHour: { usedPercentage: 71, resetsAt: Math.ceil(now) + 2 * 3600 + 600 } } })), five);
+    assert.equal(english.title, '5-hour subscription usage');
+    assert.match(meters(english)[0].foot![0].text, /^Resets \d\d:\d\d$/);
+    assert.equal(meters(english)[0].foot![0].end, '29% left');
+    assert.equal(english.subtitle, 'As of: unknown · UTC (GMT+0)');
+  } finally { setLocale('zh-CN'); }
+});
+
+test('an Antigravity quota card gives each group its own bar, marks the current one and keeps the exact shares', () => {
+  const five = /<span[^>]*data-quota-window="5h"[^>]*>/, seven = /<span[^>]*data-quota-window="7d"[^>]*>/;
+  const gemini = renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Gemini 4 Neon (XHigh)') });
+  const card = cardOf(gemini, seven);
+  // The groups say their own shares, so the title row has none.
+  assert.deepEqual([card.title, card.value], ['7 天订阅额度', undefined]);
+  assert.deepEqual(card.sections.map(section => meters({ ...card, sections: [section] }).map(({ label, badge, value, level }) => [label, badge, value, level])),
+    [[['Gemini 模型', '当前模型', '9.59%', 'low']], [['Claude 和 GPT 模型', undefined, '1.4%', 'low']]]);
+  assert.equal(card.notes, undefined);
+  // An unused 5h window of the other group has no reset time; its share is still there.
+  const other = meters(cardOf(gemini, five))[1];
+  assert.deepEqual([other.label, other.value, other.foot], ['Claude 和 GPT 模型', '0%', [{ icon: 'reset', end: '剩余 100%', text: '重置时间未上报' }]]);
+  assert.match(meters(cardOf(gemini, five))[0].foot![0].muted!, /^还有 4时5\d分$/);
+  // A Claude model: the badge moves.
+  const claude = cardOf(renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Sonnet 5.5 (Low)') }), seven);
+  assert.deepEqual(meters(claude).map(meter => meter.badge), [undefined, '当前模型']);
+  // High usage: the colour follows the whole share the status bar shows (89.6% shows 90%: red).
+  const line = agySample('subscription-status.json');
+  const high = { ...line, agyQuota: { ...line.agyQuota!, groups: { ...line.agyQuota!.groups,
+    '3p': { fiveHour: { usedPercentage: 89.6 }, sevenDay: { usedPercentage: 97.81, resetsAt: 1 } } } } };
+  const busy = renderAgy({ statusLineManaged: true, statusLine: high });
+  assert.deepEqual(meters(cardOf(busy, five)).map(meter => [meter.value, meter.level]), [['0.1%', 'low'], ['89.6%', 'high']]);
+  // A reset that passed in one group: said so in that group.
+  assert.deepEqual(cardOf(busy, seven).sections[1].items[1], { kind: 'text', text: '上报的重置时间已过，等待新的状态栏数据。', tone: 'warn' });
+  // The context card keeps the exact share and says the whole window is Antigravity CLI's.
+  const context = cardOf(gemini, /<span[^>]*session-context-usage[^>]*>/);
+  assert.deepEqual([context.value, context.subtitle], ['1.36%', '来源：Antigravity CLI 状态栏']);
+  assert.doesNotMatch(JSON.stringify([context, cardOf(gemini, /<span[^>]*session-execution-mode[^>]*>/)]), /Claude/);
+  setLocale('en');
+  try {
+    const english = cardOf(renderAgy({ statusLineManaged: true, statusLine: agySample('subscription-status.json', 'Claude Opus 5.5 (High)') }), seven);
+    assert.deepEqual(meters(english).map(meter => [meter.label, meter.badge]), [['Gemini models', undefined], ['Claude and GPT models', 'current model']]);
+  } finally { setLocale('zh-CN'); }
+});
+
+test('the cache card drains a bar over the prefix lifetime; mode and billing cards set their sentences apart', () => {
+  const now = Math.ceil(Date.now() / 1000), cache = /<span[^>]*telemetry-cache[^>]*>/;
+  // Five minutes of an hour left: nearly run out, red.
+  const live = cardOf(native({ promptCache: { ttl: '1h', expiresAt: now + 300, warm: true } }), cache);
+  assert.deepEqual([live.title, live.level], ['提示缓存', 'high']);
+  assert.match(live.value!, /^[45]:\d\d$/);
+  const [meter] = meters(live);
+  assert.ok(meter.percent! > 8 && meter.percent! < 8.4, String(meter.percent));
+  assert.match(meter.foot![0].text, /^(明天 )?\d\d:\d\d GMT[+-]\d+(:\d\d)? 到期$/);
+  assert.deepEqual(facts(live), { '前缀有效期': '1h' });
+  assert.match(live.notes![0], /^来源：Claude Code 状态栏；前缀有效期 1h。/);
+  // Estimated from the transcript: said on the title row, as on the status bar.
+  const estimated = cardOf(render({ contextUsage: { ...contextUsage, cacheCreationTtl: '5m', timestamp: new Date().toISOString() } }), cache);
+  assert.match(estimated.value!, /^估计 [45]:\d\d$/);
+  assert.equal(meters(estimated)[0].level, 'low');
+  // Expired or not observed: no bar.
+  assert.deepEqual([cardOf(native({ promptCache: { ttl: '1h', expiresAt: 1 } }), cache).value, meters(cardOf(native({ promptCache: { ttl: '1h', expiresAt: 1 } }), cache))], ['已到期', []]);
+  // The permission mode: what it means, where it was read, how to switch.
+  const mode = cardOf(render({ executionMode: { mode: 'auto', label: '自动', source: 'native-footer', evidence: 'auto mode on' }, executionModeLastObserved: true }),
+    /<span[^>]*session-execution-mode[^>]*>/);
+  assert.deepEqual([mode.title, mode.value], ['权限模式', '自动（上次）']);
+  assert.deepEqual(mode.sections[0].items.map(item => item.kind === 'text' && [item.icon, item.text.slice(0, 8)]),
+    [[undefined, 'Claude 自'], ['info', '这是最近一次在终'], ['key', '需要切换时，在原']]);
+  const billing = cardOf(render({ endpointBilling: 'subscription' }), /<span[^>]*telemetry-billing[^>]*>/);
+  assert.deepEqual([billing.title, billing.value], ['付费来源', '订阅']);
+});
+
+test('a quota card counts down to a reset in days, hours or minutes, never as a clock', () => {
+  const now = Math.ceil(Date.now() / 1000), five = /<span[^>]*data-quota-window="5h"[^>]*>/;
+  const left = (seconds: number) => meters(cardOf(native({ fiveHour: { usedPercentage: 50, resetsAt: now + seconds } }), five))[0].foot![0].muted;
+  assert.match(left(47 * 60)!, /^还有 4[78]分$/);
+  assert.match(left(2 * 3600 + 600)!, /^还有 2时1\d分$/);
+  assert.match(left(3 * 86400 + 3600)!, /^还有 3天[01]时$/);
 });

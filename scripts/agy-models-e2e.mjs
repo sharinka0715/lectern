@@ -12,6 +12,7 @@ import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, vertexCertificates, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
 if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
@@ -43,7 +44,7 @@ try {
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
   // Antigravity's folders are on their own sidebar tab.
-  await page.getByRole('tab', { name: 'Antigravity' }).click();
+  await showAgentView(page, 'Antigravity');
   const input = page.locator('form.composer textarea');
   const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout: 30000 });
   const trigger = kind => page.locator(`.session-settings button[data-setting-kind="${kind}"]`);

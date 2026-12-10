@@ -1,7 +1,7 @@
 // Where an Antigravity CLI conversation's desktop e2e checks that nothing reads "Claude": the chat pane's text and
 // everything it offers on hover or to assistive technology (titles, labels, tooltips, placeholders), and any open
 // dialog, menu or tooltip. The sidebar's tab strip (which names Claude Code to switch to it) is not part of it.
-const ATTRIBUTES = ['title', 'aria-label', 'placeholder', 'data-tip', 'data-tip-detail', 'aria-description', 'aria-valuetext'];
+const ATTRIBUTES = ['title', 'aria-label', 'placeholder', 'data-tip', 'data-tip-detail', 'data-tip-card', 'aria-description', 'aria-valuetext'];
 
 /** Each "Claude" the page shows there, with a little context; [] when there is none. */
 export function claudeMentions(page) {

@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron } from './fixtures/electron.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
 
 const root = await realpath(await mkdtemp('/tmp/lectern-host-check-'));
 const privateServer = createPrivateTmux(root);
@@ -151,7 +152,7 @@ try {
   assert.ok(result.ok && result.tools.tmux.path && result.tools.claude.version === '2.1.250 (Claude Code)', JSON.stringify(result));
 
   // 3b. An Antigravity folder with an Antigravity CLI older than the tested release: a gentle warning and its update command.
-  await page.getByRole('tab', { name: 'Antigravity', exact: true }).click();
+  await showAgentView(page, 'Antigravity');
   await page.locator('.sidebar .workspace-row[data-workspace-id="agy-folder"] .workspace-select').click();
   const agyVersion = page.locator('.host-tools-outdated[data-agy-version="older"]');
   await agyVersion.waitFor();
@@ -159,7 +160,7 @@ try {
   assert.match(await agyVersion.innerText(), /agy update/);
   assert.equal(await page.locator('.host-tools-notice').count(), 0, 'agy is installed: nothing is missing');
   await page.screenshot({ path: path.join(results, 'host-check-agy-version-zh-CN.png') });
-  await page.getByRole('tab', { name: 'Claude Code', exact: true }).click();
+  await showAgentView(page, 'Claude Code');
   await sessionRow(page).click();
   await page.locator('.message-assistant').getByText('历史仍可阅读。').waitFor();
 

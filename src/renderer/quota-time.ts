@@ -39,10 +39,14 @@ export function quotaCountdown(seconds: number) {
 
 /** The refill moment in the zone: the time today, "明天 09:00", the weekday within a week, else the date; then the offset. */
 export function zonedReset(resetsAt: number, now: number, zone?: string) {
+  return `${zonedResetTime(resetsAt, now, zone)} ${parts(resetsAt, zone).offset}`;
+}
+
+/** The refill moment without its offset, where the zone is shown once beside it (the hover cards). */
+export function zonedResetTime(resetsAt: number, now: number, zone?: string) {
   const at = parts(resetsAt, zone), today = parts(now, zone);
   const days = Math.round((Date.UTC(at.year, at.month - 1, at.day) - Date.UTC(today.year, today.month - 1, today.day)) / 86400000);
-  const when = days <= 0 ? at.time : days === 1 ? t('telemetry.tomorrow', { time: at.time }) : days < 7 ? `${at.weekday} ${at.time}` : `${at.month}/${at.day} ${at.time}`;
-  return `${when} ${at.offset}`;
+  return days <= 0 ? at.time : days === 1 ? t('telemetry.tomorrow', { time: at.time }) : days < 7 ? `${at.weekday} ${at.time}` : `${at.month}/${at.day} ${at.time}`;
 }
 
 /** How recent the figures are, in the zone: the time today, "昨天 14:32", else the date (with

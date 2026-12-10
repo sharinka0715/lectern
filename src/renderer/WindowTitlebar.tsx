@@ -1,15 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Folder,
-  PanelLeft,
-  Server,
-} from "lucide-react";
+import { useLayoutEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Columns2, PanelLeft } from "lucide-react";
 import type { ChatView, Workspace } from "../shared/types";
 import {
+  archiveKey,
   orderProjects,
   sameChat,
   setDesktop,
@@ -17,6 +10,11 @@ import {
   useDesktopState,
   type ChatTarget,
 } from "./desktop-state";
+import { CommandCenter } from "./CommandCenter";
+import type { PickAction } from "./command-center";
+import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
+import { LecternMark } from "./LecternMark";
+import { tip } from "./Tooltip";
 import "./window-titlebar.css";
 import { t } from '../shared/i18n';
 
@@ -36,13 +34,20 @@ function rememberVisit(trail: Trail, target: ChatTarget | null): Trail {
   return { entries, index: entries.length - 1 };
 }
 
-export function WindowTitlebar({
-  workspaces,
-  platform,
-}: {
+interface Props {
   workspaces: Workspace[];
   platform: string;
-}) {
+  /** The folders' conversations, for the command center. */
+  states: Record<string, WorkspaceDiscoveryState>;
+  machine(workspace: Workspace): string;
+  actions: PickAction[];
+  onOpenChat(workspace: Workspace, sessionId: string): void;
+  onToggleSplit(): void;
+}
+
+/** The window's title bar, as in VS Code: back and forward beside the command center in the middle, layout
+ * controls at the right; the system's window buttons keep their corner (macOS left, Windows and Linux right). */
+export function WindowTitlebar({ workspaces, platform, states, machine, actions, onOpenChat, onToggleSplit }: Props) {
   const state = useDesktopState();
   const selected = state.panes[state.active];
   const workspace = workspaces.find((w) => w.id === selected?.workspaceId);
@@ -50,10 +55,10 @@ export function WindowTitlebar({
     primary: emptyTrail,
     secondary: emptyTrail,
   });
-  const [menuOpen, setMenuOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const ordered = orderProjects(workspaces, state.projectOrder);
+  const ordered = useMemo(() => orderProjects(workspaces, state.projectOrder), [workspaces, state.projectOrder]);
+  const archived = useMemo(() => new Set(state.archivedSessions.map(item => archiveKey(item.workspaceId, item.sessionId))), [state.archivedSessions]);
+  const sources = useMemo(() => ({ workspaces: ordered, states, machine,
+    archived: (workspaceId: string, sessionId: string) => archived.has(archiveKey(workspaceId, sessionId)) }), [ordered, states, machine, archived]);
 
   useLayoutEffect(() => {
     setTrails((previous) => {
@@ -66,36 +71,6 @@ export function WindowTitlebar({
         : { primary, secondary };
     });
   }, [state.panes, state.split]);
-
-  useLayoutEffect(() => {
-    if (!menuOpen) return;
-    const menu = menuRef.current;
-    const item =
-      menu?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
-      menu?.querySelector<HTMLButtonElement>("button");
-    item?.focus({ preventScroll: true });
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !menuRef.current?.contains(event.target) &&
-        !triggerRef.current?.contains(event.target)
-      )
-        setMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", dismiss, true);
-    window.addEventListener("blur", close);
-    function close() {
-      setMenuOpen(false);
-    }
-    return () => {
-      window.removeEventListener("pointerdown", dismiss, true);
-      window.removeEventListener("blur", close);
-    };
-  }, [menuOpen]);
 
   const trail = trails[state.active];
   // Back and forward skip a conversation the other pane has a tab of: one conversation, one pane.
@@ -115,7 +90,6 @@ export function WindowTitlebar({
   };
   function navigate(index: number) {
     if (index < 0) return;
-    setMenuOpen(false);
     setTrails((previous) => ({
       ...previous,
       [state.active]: { ...trail, index },
@@ -123,12 +97,8 @@ export function WindowTitlebar({
     // Its tab shows, or it opens in a new one.
     openChat(state.active, trail.entries[index]);
   }
-  function closeMenu() {
-    setMenuOpen(false);
-    triggerRef.current?.focus({ preventScroll: true });
-  }
-  function choose(item: Workspace) {
-    closeMenu();
+  /** A folder from the command center: what the old folder switcher did, its conversation in the focused pane. */
+  function openFolder(item: Workspace) {
     if (item.id !== workspace?.id)
       openChat(state.active, {
         workspaceId: item.id,
@@ -140,146 +110,40 @@ export function WindowTitlebar({
   const back = nextIndex(-1);
   const forward = nextIndex(1);
   const sidebarLabel = state.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar');
+  // The box names the focused pane's conversation and its folder.
+  const chatTitle = selected?.sessionId ? states[selected.workspaceId]?.data?.sessions.find(s => s.id === selected.sessionId)?.title
+    || selected.title || t('app.newChat') : selected?.draft ? t('app.newChat') : undefined;
+  const label = chatTitle ?? workspace?.name ?? t('workbench.commandCenterPlaceholder');
+  const detail = chatTitle && workspace ? workspace.name : undefined;
   return (
-    <header
-      className="window-titlebar"
-      data-platform={platform}
-      aria-label={t('workbench.titlebar')}
-    >
+    <header className="window-titlebar" data-platform={platform} aria-label={t('workbench.titlebar')}>
       <div className="window-titlebar-safe">
-        <div
-          className="window-navigation"
-          data-sidebar={state.sidebarOpen ? "open" : "closed"}
-        >
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t('workbench.back')}
-            title={t('workbench.back')}
-            disabled={back < 0}
-            onClick={() => navigate(back)}
-          >
+        <div className="titlebar-start">
+          <LecternMark className="titlebar-mark" small />
+        </div>
+        <div className="titlebar-center">
+          <button type="button" className="titlebar-button" aria-label={t('workbench.back')} {...tip(t('workbench.back'))}
+            disabled={back < 0} onClick={() => navigate(back)}>
             <ArrowLeft size={16} />
           </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t('workbench.forward')}
-            title={t('workbench.forward')}
-            disabled={forward < 0}
-            onClick={() => navigate(forward)}
-          >
+          <button type="button" className="titlebar-button" aria-label={t('workbench.forward')} {...tip(t('workbench.forward'))}
+            disabled={forward < 0} onClick={() => navigate(forward)}>
             <ArrowRight size={16} />
           </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={sidebarLabel}
-            title={sidebarLabel}
-            aria-controls="workspace-sidebar"
-            aria-expanded={state.sidebarOpen}
-            onClick={() => setDesktop({ sidebarOpen: !state.sidebarOpen })}
-          >
+          <CommandCenter sources={sources} actions={actions} label={label} detail={detail} mac={platform === "darwin"}
+            onOpenChat={onOpenChat} onOpenFolder={openFolder} />
+        </div>
+        <div className="titlebar-end" role="toolbar" aria-label={t('workbench.layoutControls')}>
+          <button type="button" className="titlebar-button" aria-label={sidebarLabel} {...tip(sidebarLabel)}
+            aria-controls="workspace-sidebar" aria-expanded={state.sidebarOpen} data-on={state.sidebarOpen || undefined}
+            onClick={() => setDesktop({ sidebarOpen: !state.sidebarOpen })}>
             <PanelLeft size={16} />
           </button>
-        </div>
-        <div className="window-project">
-          <button
-            type="button"
-            ref={triggerRef}
-            className="window-project-trigger"
-            aria-label={t('workbench.switchFolder')}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? "window-project-menu" : undefined}
-            title={
-              workspace
-                ? workspace.name + " · " + workspace.cwd
-                : t('workbench.chooseFolder')
-            }
-            disabled={!ordered.length}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setMenuOpen(true);
-              }
-            }}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <Folder size={17} />
-            <span>{workspace?.name || t('workbench.chooseFolder')}</span>
-            <ChevronDown size={13} />
+          <button type="button" className="titlebar-button" aria-label={t('workbench.toggleSplit')}
+            {...tip(t('workbench.toggleSplit'), state.split ? t('workbench.closeSplit') : t('workbench.openSideBySide'))}
+            aria-pressed={state.split} data-on={state.split || undefined} onClick={onToggleSplit}>
+            <Columns2 size={16} />
           </button>
-          {menuOpen && (
-            <div
-              ref={menuRef}
-              className="window-project-menu"
-              role="menu"
-              id="window-project-menu"
-              aria-label={t('workbench.folders')}
-              onBlur={(event) => {
-                if (
-                  event.relatedTarget &&
-                  event.relatedTarget !== triggerRef.current &&
-                  !event.currentTarget.contains(event.relatedTarget)
-                )
-                  setMenuOpen(false);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  closeMenu();
-                  return;
-                }
-                const buttons = Array.from(
-                  event.currentTarget.querySelectorAll("button"),
-                );
-                const at = buttons.indexOf(
-                  document.activeElement as HTMLButtonElement,
-                );
-                const last = buttons.length - 1;
-                const index =
-                  event.key === "ArrowDown"
-                    ? (at + 1) % buttons.length
-                    : event.key === "ArrowUp"
-                      ? (at - 1 + buttons.length) % buttons.length
-                      : event.key === "Home"
-                        ? 0
-                        : event.key === "End"
-                          ? last
-                          : -1;
-                if (index >= 0) {
-                  event.preventDefault();
-                  buttons[index].focus();
-                }
-              }}
-            >
-              {ordered.map((item) => (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-label={item.name}
-                  aria-checked={workspace?.id === item.id}
-                  key={item.id}
-                  onClick={() => choose(item)}
-                >
-                  {item.kind === "ssh" ? (
-                    <Server size={15} />
-                  ) : (
-                    <Folder size={15} />
-                  )}
-                  <span>
-                    <strong>{item.name}</strong>
-                    <small>
-                      {item.host ? item.host + " · " : ""}
-                      {item.cwd}
-                    </small>
-                  </span>
-                  {workspace?.id === item.id && <Check size={15} />}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </header>

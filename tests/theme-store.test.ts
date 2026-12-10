@@ -5,6 +5,7 @@ import { desktopPreferencesKey, desktopState, loadDesktopState, setDesktop } fro
 import { deleteCustomTheme, installThemeRuntime, previewTheme, resolvedCurrent, saveCustomTheme, themeChangeEvent, themesKey, ThemeStoreError } from '../src/renderer/theme/runtime';
 import { presetSidebarStyle } from '../src/shared/theme/presets';
 import { presetDefinition } from '../src/shared/theme/resolve';
+import { SYSTEM_FONT_MONO, SYSTEM_FONT_SANS } from '../src/shared/theme/fonts';
 import type { WindowColors } from '../src/shared/types';
 
 function fakeStorage(t: TestContext) {
@@ -16,9 +17,12 @@ function fakeStorage(t: TestContext) {
     setWindowColors: async (colors: WindowColors) => { windowColors.push(colors); },
   } });
   const dataset: Record<string, string> = {};
+  const properties = new Map<string, string>();
+  const rootStyle = { setProperty: (name: string, value: string) => { properties.set(name, value); },
+    removeProperty: (name: string) => { properties.delete(name); }, getPropertyValue: (name: string) => properties.get(name) ?? '' };
   let style: { id: string; textContent: string; remove(): void } | undefined;
   const doc = {
-    documentElement: { dataset },
+    documentElement: { dataset, style: rootStyle },
     getElementById: (id: string) => style?.id === id ? style : undefined,
     createElement: () => ({ id: '', textContent: '', remove: () => { style = undefined; } }),
     head: { append: (el: typeof style) => { style = el; } },
@@ -32,7 +36,7 @@ function fakeStorage(t: TestContext) {
       else Reflect.deleteProperty(globalThis, name);
     });
   }
-  return { store, diagnostics, dataset, windowColors, win, style: () => style,
+  return { store, diagnostics, dataset, properties, windowColors, win, style: () => style,
     themes: () => JSON.parse(store.getItem(themesKey) ?? '{"themes":[]}').themes };
 }
 
@@ -94,10 +98,17 @@ test('invalid theme and font preferences fall back independently', () => {
 });
 
 test('runtime repairs a missing selection, responds to storage and keeps previews out of window color IPC', async t => {
-  const { store, diagnostics, dataset, win, windowColors, style } = fakeStorage(t);
+  const { store, diagnostics, dataset, properties, win, windowColors, style } = fakeStorage(t);
   setDesktop({ colorTheme: 'custom-12345678' });
   const dispose = installThemeRuntime();
   try {
+    // Lectern's fonts are the stylesheet's; the system's, or a named font, go on the root before the first render.
+    assert.deepEqual([dataset.fonts, properties.size], ['lectern', 0]);
+    setDesktop({ fontSource: 'system', monoFont: 'Fira Code' });
+    assert.deepEqual([dataset.fonts, properties.get('--font-sans'), properties.get('--font-mono')],
+      ['system', SYSTEM_FONT_SANS, `"Fira Code", ${SYSTEM_FONT_MONO}`]);
+    setDesktop({ fontSource: 'lectern', monoFont: '' });
+    assert.deepEqual([dataset.fonts, properties.size], ['lectern', 0]);
     assert.equal(dataset.colorTheme, 'paper');
     assert.equal(dataset.sidebarStyle, 'card');
     assert.equal(desktopState().colorTheme, 'paper');
@@ -125,8 +136,8 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
     assert.equal(changes, 3);
     await delay(325);
     assert.deepEqual(windowColors, [{
-      light: { background: '#ffffff', caption: '#ffffff', symbol: '#1f2329' },
-      dark: { background: '#1a1d23', caption: '#1a1d23', symbol: '#e3e6eb' },
+      light: { background: '#ffffff', caption: '#dde7f6', symbol: '#1f2329' },
+      dark: { background: '#1a1d23', caption: '#14171c', symbol: '#e3e6eb' },
     }]);
     const id = saveCustomTheme({ ...custom, base: 'bamboo' });
     setDesktop({ colorTheme: id });

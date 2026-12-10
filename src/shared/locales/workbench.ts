@@ -31,10 +31,41 @@ export const workbench = {
   titlebar: ['窗口顶栏', 'Window title bar'],
   back: ['后退', 'Back'],
   forward: ['前进', 'Forward'],
-  switchFolder: ['切换工作目录', 'Switch folder'],
-  chooseFolder: ['选择工作目录', 'Choose a folder'],
   folders: ['工作目录', 'Folders'],
   resizeSidebar: ['调整侧栏宽度', 'Resize sidebar'],
   pixels: ['{width} 像素', '{width} pixels'],
   resizeSidebarTitle: ['拖动或用左右方向键调整宽度，双击恢复默认', 'Drag or use the left and right arrow keys to resize; double-click to reset'],
+  // The command center in the title bar and its quick pick (CommandCenter.tsx).
+  commandCenter: ['命令中心', 'Command center'],
+  commandCenterPlaceholder: ['搜索对话、文件夹和操作', 'Search conversations, folders and actions'],
+  commandCenterTip: ['搜索对话、文件夹和操作，输入 > 只看操作', 'Search conversations, folders and actions; type > for actions only'],
+  recentChats: ['最近的对话', 'Recent conversations'],
+  actions: ['操作', 'Actions'],
+  noMatches: ['没有匹配的对话、文件夹或操作', 'No matching conversations, folders or actions'],
+  switchToAgent: ['切换到 {name}', 'Switch to {name}'],
+  addLocalFolder: ['添加本机文件夹', 'Add a folder on this computer'],
+  filterSidebar: ['筛选侧栏', 'Filter the sidebar'],
+  closeSplit: ['关闭分屏', 'Close the split'],
+  themeAction: ['界面主题：{name}', 'Theme: {name}'],
+  current: ['当前', 'current'],
+  // Layout controls at the right of the title bar.
+  layoutControls: ['布局', 'Layout'],
+  toggleSplit: ['切换分屏', 'Toggle split'],
+  // The activity bar at the far left (ActivityBar.tsx).
+  activityBar: ['视图', 'Views'],
+  versionTip: ['当前版本 v{version}', 'Version v{version}'],
+  // The side bar's header.
+  collapseAll: ['全部折叠', 'Collapse all'],
+  // Each pane's editor actions and breadcrumbs.
+  editorActions: ['对话操作', 'Conversation actions'],
+  breadcrumbs: ['对话位置', 'Conversation location'],
+  findOnMachine: ['查找 {name} 上的对话', 'Find conversations on {name}'],
+  findInFolder: ['查找 {name} 中的对话', 'Find conversations in {name}'],
+  // The status bar at the bottom of the window (StatusBar.tsx).
+  statusBar: ['状态栏', 'Status bar'],
+  remoteSsh: ['SSH: {name}', 'SSH: {name}'],
+  remoteTip: ['{name}：点击查看连接操作', '{name}: click for connection actions'],
+  cliVersion: ['{cli} {version}', '{cli} {version}'],
+  cliVersionTip: ['{cli} 版本 {version}', '{cli} version {version}'],
+  cliVersionUnknown: ['尚未读到 {cli} 的版本', 'The {cli} version is not known yet'],
 } as const satisfies Namespace;

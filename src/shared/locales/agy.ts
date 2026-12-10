@@ -60,8 +60,6 @@ export const agy = {
   quotaGemini: ['Gemini 模型', 'Gemini models'],
   quotaThirdParty: ['Claude 和 GPT 模型', 'Claude and GPT models'],
   quotaGroup: ['{group}{current, select, yes {（当前模型）} other {}}：', '{group}{current, select, yes { (current model)} other {}}:'],
-  quotaGroupsHelp: ['Antigravity 订阅的额度分两组各自计算：Gemini 模型（含 Orchestrator）一组，Claude 和 GPT 模型一组。状态栏显示当前模型所在组的用量。',
-    "Antigravity subscription usage counts in two groups of its own: Gemini models (Orchestrator included), and Claude and GPT models. The status bar shows the current model's group."],
   commandLeftInBox: ['没能确认切换，Lectern 输入的 {command} 还留在 Antigravity CLI 的输入框里，请在终端里清空它。',
     "Couldn't confirm the switch, and the {command} Lectern typed is still in Antigravity CLI's input box; clear it in the terminal."],
   signInAfter: ['安装后在这台机器的终端里运行一次 Antigravity CLI，完成登录和首次设置。', 'After installing, run Antigravity CLI once in a terminal on that machine to sign in and finish the first-run setup.'],
