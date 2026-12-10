@@ -18,7 +18,9 @@ const frame = (data: object, pid = 4242) => `${nonce},${pid},${Buffer.from(JSON.
 test('agy status line: the sample decodes to the conversation, model, context and state', () => {
   const status = decodeAgyStatus(frame(payload))!;
   assert.deepEqual([status.conversationId, status.pid, status.title, status.modelId, status.contextWindowSize, status.usedPercentage, status.inputTokens],
-    ['79b8729e-f219-4232-a8e5-a19147b248c5', 4242, 'Fake title', 'Fake Model', 1000000, 1.3, 12000]);
+    ['79b8729e-f219-4232-a8e5-a19147b248c5', 4242, 'Fake title', 'Fake Model', 1000000, 1.3, 13057]);
+  // The context count is agy's (used_percentage is it over the window); the last request's usage only without it.
+  assert.equal(decodeAgyStatus(frame({ ...payload, context_window: { ...payload.context_window, total_input_tokens: 0 } }))!.inputTokens, 12000);
   assert.deepEqual([status.state, status.confirmationPending, status.pendingInputs], ['tool_use', true, 1]);
   assert.deepEqual(agyNativeActivity(status), { status: 'waiting', waitingFor: 'permission prompt' });
   assert.deepEqual(agyNativeActivity({ ...status, confirmationPending: false }), { status: 'busy' });

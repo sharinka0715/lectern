@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.3.7-antigravity.3',
+    features: [],
+    fixes: [
+      ['Antigravity 上下文悬停里的本次输入改用与上下文比例相同的计数。',
+        "The Antigravity context hover counts the input the same way as the context share it shows."],
+    ],
+  },
+  {
     version: '0.3.7-antigravity.2',
     features: [
       ['Antigravity 的模型菜单里可以切到 Orchestrator，悬停可查看保存的 Planner 和 Executor。',
