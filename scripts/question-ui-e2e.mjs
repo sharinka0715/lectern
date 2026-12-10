@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { tsImport } from 'tsx/esm/api';
+import { closePane, openBeside, toggleDirection } from './fixtures/split.mjs';
 
 const { parseQuestionScreen } = await tsImport('../src/core/question-screen.ts', import.meta.url);
 const { stripTerminalEscapes } = await tsImport('../src/core/screen.ts', import.meta.url);
@@ -167,11 +168,11 @@ try {
   // A short row split can scroll all the way to the final buttons without
   // enlarging either pane. Use a long display projection only for this layout check.
   await resizeWindow(app, page, 950, 640);
-  await primary.getByRole('button',{name:'并排打开对话'}).click();
+  await openBeside(page);
   const long = {...parseQuestionScreen(scenarios.preview.screens.start),preview:'前端溢出验证\n'.repeat(150)+'x'.repeat(500)};
   await show('preview','start',{question:long});
   await primary.locator('.question-preview pre').waitFor();
-  if ((await page.locator('.split-workspace.divided').getAttribute('data-direction'))!=='rows') await primary.getByRole('button',{name:'切换分屏方向'}).click();
+  if ((await page.locator('.split-workspace.divided').getAttribute('data-direction'))!=='rows') await toggleDirection(page);
   const bounds = await card.evaluate(el => new Promise((resolve, reject) => {
     const pane = el.closest('.desk-pane'), dock = el.closest('.composer-area');
     let previous, frame;
@@ -198,7 +199,7 @@ try {
   }));
   assert.deepEqual(bounds,{scroll:true,contained:true,width:true});
   await button('取消问答').scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(results,'scroll-split.png')});
-  await page.locator('.desk-pane[data-view="secondary"]').getByRole('button',{name:'关闭此分屏'}).click();
+  await closePane(page, 'secondary');
   await show('other','focus'); await other.fill('不应跨题保留的草稿'); await clear();
   await show('other','focus'); assert.equal(await other.inputValue(),'');
   await app.evaluate(()=>{const f=globalThis.questionUI; f.hold=true; f.fail=true;});

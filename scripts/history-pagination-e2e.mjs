@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, appendFile, realpath, ren
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
+import { openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "lectern-history-pages-")));
 const privateServer = createPrivateTmux(root);
@@ -252,7 +253,7 @@ try {
   report.appendReadingDriftPx = await assertAnchor("primary", reading);
   assert.equal(await pane("primary").getByRole("button", { name: "滚动到最新消息" }).isVisible(), true);
 
-  await pane("primary").getByRole("button", { name: "并排打开对话" }).click();
+  await openBeside(page);
   await row(compact.sessionId).click();
   await expectLatest("secondary", compact);
   report.compactInitial = await assertInitial("secondary", compact);

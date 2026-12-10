@@ -138,8 +138,7 @@
 .sidebar,
 .pref-layout > nav,
 .window-titlebar,
-.activity-bar,
-.status-bar {
+.activity-bar {
   --surface: var(--rail);
   --surface-raised: var(--rail-raised);
   --surface-muted: var(--rail-hover);

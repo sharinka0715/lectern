@@ -9,6 +9,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { _electron } from './fixtures/electron.mjs';
 import { Backend, projectSlug } from '../src/backend/index.ts';
+import { closePane, openBeside } from './fixtures/split.mjs';
 
 const exec = promisify(execFile);
 // A full model ID the operator's Claude Code can use (LECTERN_NATIVE_MODEL); the report checks replies came from it.
@@ -81,7 +82,7 @@ try {
     },{id:session.id,model});
   }
   await prepare(leftPane,left);
-  await leftPane.getByRole('button',{name:'并排打开对话',exact:true}).click();
+  await openBeside(page);
   await rightPane.waitFor();
   await prepare(rightPane,right);
   const id=randomUUID().slice(0,7);
@@ -120,7 +121,7 @@ try {
   await page.screenshot({path:path.join(out,'two-live-conversations.png')});
   const retained='UNSENT_RIGHT_'+id;
   await boxes[1].fill(retained);
-  await leftPane.getByRole('button',{name:'关闭此分屏',exact:true}).click();
+  await closePane(page, 'primary');
   await rightPane.waitFor({state:'detached'});
   await page.waitForFunction(tag=>document.querySelector('.desk-pane[data-view="primary"] .conversation')?.textContent.includes(tag),tags[1]);
   await page.waitForFunction(draft=>document.querySelector('.desk-pane[data-view="primary"] textarea')?.value===draft,retained);

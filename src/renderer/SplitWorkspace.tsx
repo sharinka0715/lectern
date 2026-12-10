@@ -1,15 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Columns2, Rows2, X } from "lucide-react";
 import {
   chatDragType,
-  closeSplit,
   currentChatDrag,
   dropChat,
   focusChat,
   planChatDrop,
   readDraggedChat,
   setDesktop,
-  splitChat,
   useDesktopState,
   type ChatTarget,
   type SplitEdge,
@@ -18,60 +15,6 @@ import type { ChatView } from "../shared/types";
 /** Sent by a tab strip that took a dragged conversation. */
 export const chatDroppedEvent = "lectern-chat-dropped";
 import { t } from '../shared/i18n';
-
-export function SplitButtons({
-  view,
-  alternative,
-  connect,
-}: {
-  view: ChatView;
-  alternative: ChatTarget | null;
-  connect(target: ChatTarget): boolean | Promise<boolean>;
-}) {
-  const state = useDesktopState();
-  const open = (edge: SplitEdge) => {
-    const ready = alternative ? connect(alternative) : true;
-    if (ready === true) splitChat(alternative, edge);
-    else if (ready) void ready.then(connected => { if (connected) splitChat(alternative, edge); });
-  };
-  return state.split ? (
-    <>
-      <button
-        className="icon-button"
-        aria-label={t('workbench.toggleDirection')}
-        title={t('workbench.toggleDirection')}
-        onClick={() =>
-          setDesktop({
-            direction: state.direction === "rows" ? "columns" : "rows",
-          })
-        }
-      >
-        {state.direction === "rows" ? (
-          <Columns2 size={16} />
-        ) : (
-          <Rows2 size={16} />
-        )}
-      </button>
-      <button
-        className="icon-button"
-        aria-label={t('workbench.closePane')}
-        title={t('workbench.closePane')}
-        onClick={() => closeSplit(view)}
-      >
-        <X size={15} />
-      </button>
-    </>
-  ) : (
-    <button
-      className="icon-button"
-      aria-label={t('workbench.openSideBySide')}
-      title={t('workbench.openSideBySide')}
-      onClick={() => open("right")}
-    >
-      <Columns2 size={16} />
-    </button>
-  );
-}
 
 export function SplitWorkspace({
   view,

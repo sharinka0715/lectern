@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Columns2, PanelLeft } from "lucide-react";
+import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import type { ChatView, Workspace } from "../shared/types";
 import {
   archiveKey,
@@ -43,12 +43,11 @@ interface Props {
   machine(workspace: Workspace): string;
   actions: PickAction[];
   onOpenChat(workspace: Workspace, sessionId: string): void;
-  onToggleSplit(): void;
 }
 
-/** The window's title bar, as in VS Code: back and forward beside the command center in the middle, layout
- * controls at the right; the system's window buttons keep their corner (macOS left, Windows and Linux right). */
-export function WindowTitlebar({ workspaces, platform, states, machine, actions, onOpenChat, onToggleSplit }: Props) {
+/** The window's title bar, as in VS Code: back and forward beside the command center in the middle, the sidebar
+ * toggle at the right; the system's window buttons keep their corner (macOS left, Windows and Linux right). */
+export function WindowTitlebar({ workspaces, platform, states, machine, actions, onOpenChat }: Props) {
   const state = useDesktopState();
   const selected = state.panes[state.active];
   const workspace = workspaces.find((w) => w.id === selected?.workspaceId);
@@ -139,11 +138,6 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
             aria-controls="workspace-sidebar" aria-expanded={state.sidebarOpen} data-on={state.sidebarOpen || undefined}
             onClick={() => setDesktop({ sidebarOpen: !state.sidebarOpen })}>
             <PanelLeft size={16} />
-          </button>
-          <button type="button" className="titlebar-button" aria-label={t('workbench.toggleSplit')}
-            {...tip(t('workbench.toggleSplit'), state.split ? t('workbench.closeSplit') : t('workbench.openSideBySide'))}
-            aria-pressed={state.split} data-on={state.split || undefined} onClick={onToggleSplit}>
-            <Columns2 size={16} />
           </button>
         </div>
       </div>

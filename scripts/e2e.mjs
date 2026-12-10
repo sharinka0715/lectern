@@ -75,11 +75,9 @@ try {
     `默认最多长到 10 行再滚动（${tall.height}px，行高 ${tall.line}px）`);
   await input.fill('');
   assert.equal((await sizing()).height, empty.height, '清空后回到单行');
-  // The conversation's figures are in the window's status bar, below the input box and at the bar's right end.
-  const form = await page.locator('form.composer').boundingBox(), footer = await page.locator('.status-bar .status-telemetry').boundingBox();
-  const bar = await page.locator('.status-bar').boundingBox(), viewportHeight = await page.evaluate(() => innerHeight);
-  assert.ok(footer.y >= form.y + form.height && Math.abs(footer.x + footer.width - bar.x - bar.width) < 10 && Math.abs(bar.y + bar.height - viewportHeight) <= 1,
-    JSON.stringify({ form, footer, bar, viewportHeight }));
+  // The conversation's figures are under the input box, at its right end.
+  const form = await page.locator('form.composer').boundingBox(), footer = await page.locator('.composer-context').boundingBox();
+  assert.ok(footer.y >= form.y + form.height && Math.abs(footer.x + footer.width - form.x - form.width) < 6, JSON.stringify({ form, footer }));
   await page.locator('.composer-area').screenshot({ path: path.join(results, 'composer-018.png') });
   // Buttons and figures around the input box explain themselves on hover; the input box itself does not.
   assert.equal(await input.getAttribute('title'), null);

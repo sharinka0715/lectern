@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
 import { refreshFolderUntil } from "./fixtures/sidebar-refresh.mjs";
+import { openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "trn-")));
 const privateServer = createPrivateTmux(root);
@@ -84,7 +85,7 @@ try {
   assert.equal((await readFile(archive, "utf8")).split("\n")[0], JSON.stringify(seed));
   report.checks.push("unselected archive renamed, title trimmed, history still offline, primary view preserved");
 
-  await page.getByRole("button", { name: "并排打开对话", exact: true }).click();
+  await openBeside(page);
   await header("secondary").filter({ hasText: archiveTitle }).waitFor();
   // The live chat is already on the left: clicking it focuses that pane, never a second copy.
   await row(liveId).click();

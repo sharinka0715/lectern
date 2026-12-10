@@ -280,7 +280,7 @@ try {
   const bounds = await page.locator('form.composer .session-settings').boundingBox(), sendBounds = await page.getByRole('button', { name: '发送消息', exact: true }).boundingBox();
   assert.ok(bounds.x + bounds.width <= sendBounds.x && Math.abs(bounds.y + bounds.height / 2 - sendBounds.y - sendBounds.height / 2) <= 2 && bounds.x >= 0,
     '模型和推理强度在输入框右下角、发送按钮左边，窄窗口内完整可见');
-  const status = await page.locator('.status-bar .status-telemetry').boundingBox();
+  const status = await page.locator('.composer-context').boundingBox();
   assert.ok(status.y >= sendBounds.y + sendBounds.height && status.x + status.width <= 900, '状态栏在输入框下方');
   await page.screenshot({ path: path.join(resultDirectory, 'cached-settings-compact.png') });
   const beforeStatus = await calls();

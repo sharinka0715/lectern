@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closePane, openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-titlebar-')));
 const privateServer = createPrivateTmux(root);
@@ -199,7 +200,7 @@ try {
   await checkLayout();
   await button(titlebar(), '展开侧栏').click();
   await page.locator('.sidebar').waitFor();
-  await button(pane('primary'), '并排打开对话').click();
+  await openBeside(page);
   await pane('secondary').waitFor();
   await chooseProject(collaboration);
   await activeProject('secondary', collaboration);
@@ -269,7 +270,7 @@ try {
   await button(added, '扫描所有对话').click();
   await activeProject('secondary', newProject);
   await pane('primary').getByText(development.reply, { exact: true }).waitFor();
-  await button(pane('secondary'), '关闭此分屏').click();
+  await closePane(page, 'secondary');
   await activeProject('primary', development);
   await button(pane('primary'), '浏览工作目录').click();
   await page.locator('.artifact-drawer').waitFor();

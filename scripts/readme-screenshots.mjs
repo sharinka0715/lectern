@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from './fixtures/electron.mjs';
+import { closePane } from './fixtures/split.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
@@ -486,7 +487,7 @@ async function splitShot(demo, s, locale) {
   await settle(page);
   await shoot(page, 'split', locale);
   await toggleSidebar(page, locale, true);
-  await secondary.getByRole('button', { name: tr(locale, '关闭此分屏', 'Close this pane'), exact: true }).click();
+  await closePane(page, 'secondary');
   await secondary.waitFor({ state: 'detached' });
 }
 
@@ -517,7 +518,7 @@ async function previewShot(demo, s, locale) {
 async function tasksShot(demo, s, locale) {
   const { page } = demo;
   await primary(page).locator('.message-assistant').filter({ hasText: s.reviewStarted }).waitFor();
-  await page.locator('.status-bar .connection-status').getByText(tr(locale, '回复完成', 'Reply complete'), { exact: true }).waitFor();
+  await primary(page).locator('.connection-status').getByText(tr(locale, '回复完成', 'Reply complete'), { exact: true }).waitFor();
   await toggleSidebar(page, locale, false);
   const card = page.locator('.activity-float');
   if (!await card.isVisible()) await page.locator('.activity-float-pill').click();

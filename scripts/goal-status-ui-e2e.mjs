@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closePane } from './fixtures/split.mjs';
 
 // Record both pushed snapshots and DOM mutations, including a removal undone by the fade observer.
 function traceGoal(sessionId) {
@@ -252,7 +253,7 @@ try {
     await row(session.id).click();
     await pane('secondary').and(page.locator('[data-active="true"]')).waitFor();
     await endTrace(`open in split and focus again (${source})`);
-    await pane('secondary').getByRole('button', { name: '关闭此分屏' }).click();
+    await closePane(page, 'secondary');
     await row(session.id).click();
     await pausedFrom(source).waitFor();
   }

@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
+import { closePane, toggleDirection } from './fixtures/split.mjs';
 
 const root = await realpath(
   await mkdtemp(path.join(os.tmpdir(), "lectern-desk-")),
@@ -348,9 +349,9 @@ try {
   const ratio = +(await handle.getAttribute("aria-valuenow"));
   assert.ok(ratio > 53);
   results.dragRatio = ratio;
-  await pane("secondary").getByRole("button", { name: "切换分屏方向" }).click();
+  await toggleDirection(page);
   assert.equal(await handle.getAttribute("aria-orientation"), "horizontal");
-  await pane("secondary").getByRole("button", { name: "切换分屏方向" }).click();
+  await toggleDirection(page);
   await page
     .getByRole("button", { name: "展开 开发笔记", exact: true })
     .click();
@@ -472,7 +473,7 @@ try {
   await page.waitForFunction(() => window.innerWidth === 1160 && document.querySelector('.split-workspace')?.dataset.direction === 'columns');
   assert.ok(await checkChatLayout("secondary", customLayout) < customLayout.width, 'The narrow split must fit within its pane');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 920));
-  await pane("secondary").getByRole("button", { name: "关闭此分屏" }).click();
+  await closePane(page, "secondary");
   await expectText("primary", 0);
   assert.equal(await pane("secondary").count(), 0);
   results.restored = true;

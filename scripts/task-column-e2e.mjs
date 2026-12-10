@@ -17,6 +17,7 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openBeside } from './fixtures/split.mjs';
 
 const results = path.resolve('test-results');
 await mkdir(results, { recursive: true });
@@ -84,10 +85,11 @@ try {
   await page.locator('.message-assistant').first().waitFor();
   // The layout checks below were set for a 940 px window whose chrome above and below the conversation took 123 px:
   // the 44 px title bar, the 48 px pane header with its border, and the 30 px status row under the input box. The
-  // window now takes what today's chrome takes instead (title bar, tab bar, breadcrumbs and status bar; their heights
-  // follow the font size), so the space above the terminal is what the checks expect.
-  const chrome = await page.evaluate(() => ['.window-titlebar', '.editor-tabbar', '.editor-breadcrumbs', '.status-bar']
-    .reduce((sum, selector) => sum + document.querySelector(selector).getBoundingClientRect().height, 0));
+  // window now takes what today's chrome takes instead (title bar, tab bar, breadcrumbs and the status row with its
+  // margin; their heights follow the font size), so the space above the terminal is what the checks expect.
+  const chrome = await page.evaluate(() => ['.window-titlebar', '.editor-tabbar', '.editor-breadcrumbs', '.composer-footnote']
+    .reduce((sum, selector) => { const node = document.querySelector(selector);
+      return sum + node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop); }, 0));
   const windowHeight = Math.round(940 - 123 + chrome);
   await resizeWindow(app, page, 1480, windowHeight);
   await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-session-live') === 'true');
@@ -444,7 +446,7 @@ try {
   };
   await expand();
   await layouts('single');
-  await page.getByRole('button', { name: '并排打开对话', exact: true }).click();
+  await openBeside(page);
   await page.locator('.split-workspace.divided[data-direction="columns"]').waitFor();
   await expand();
   await layouts('split');

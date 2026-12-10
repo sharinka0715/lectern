@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closePane } from './fixtures/split.mjs';
 
 const output = path.resolve('test-results', 'sidebar-split');
 await rm(output, { recursive: true, force: true });
@@ -21,14 +22,14 @@ const locales = {
   'zh-CN': {
     designs: '设计稿', notes: '开发笔记', chat: n => `对话 ${n}`, note: n => `笔记 ${n}`, reply: title => `回复：${title}`,
     expand: name => `展开 ${name}`, collapse: name => `收起 ${name}`, group: name => `${name} 的会话`,
-    showMore: name => `展开更多 ${name} 的对话`, more: count => `还有 ${count} 个`, openBeside: '在旁边分屏打开', closePane: '关闭此分屏',
+    showMore: name => `展开更多 ${name} 的对话`, more: count => `还有 ${count} 个`, openBeside: '在旁边分屏打开', files: '浏览工作目录',
     splitOpen: '在另一侧分屏中打开', inFolder: '另一侧分屏打开了此文件夹中的对话', draft: '另一侧分屏是此文件夹的新对话草稿',
     logs: '日志', log: n => `日志 ${n}`, sort: '对话排序', recent: '最近更新', byProject: '按项目',
   },
   en: {
     designs: 'Designs', notes: 'Notes', chat: n => `Chat ${n}`, note: n => `Note ${n}`, reply: title => `Reply: ${title}`,
     expand: name => `Expand ${name}`, collapse: name => `Collapse ${name}`, group: name => `Conversations in ${name}`,
-    showMore: name => `Show more conversations in ${name}`, more: count => `${count} more`, openBeside: 'Open in split view', closePane: 'Close this pane',
+    showMore: name => `Show more conversations in ${name}`, more: count => `${count} more`, openBeside: 'Open in split view', files: 'Browse the folder',
     splitOpen: 'Open in the other pane', inFolder: 'The other pane shows a conversation from this folder', draft: 'The other pane has a new conversation draft in this folder',
     logs: 'Logs', log: n => `Log ${n}`, sort: 'Sort conversations', recent: 'Most recently updated', byProject: 'By project',
   },
@@ -183,7 +184,7 @@ async function run(locale) {
     await moveAway();
     await sidebarShot('swapped');
     // Keyboard: the focus moving into the right pane (Tab) swaps them back.
-    await pane('secondary').getByRole('button', { name: L.closePane }).focus();
+    await pane('secondary').getByRole('button', { name: L.files }).focus();
     await focusedPane('secondary');
     await expectMarks(newest, oldest, 'focus moved into the right pane');
     // Clicking the blue row focuses the pane that shows it, rather than opening a copy.
@@ -244,7 +245,7 @@ async function run(locale) {
     assert.equal(await folder('designs').getAttribute('data-split-open'), null, 'its row carries the mark again');
 
     // One pane again (closing the left one): nothing is blue.
-    await pane('primary').getByRole('button', { name: L.closePane }).click();
+    await closePane(page, 'primary');
     await pane('secondary').waitFor({ state: 'detached' });
     await pane('primary').getByText(L.reply(chats[6]), { exact: true }).waitFor();
     await expectMarks(newest, null, 'split closed');
@@ -262,7 +263,7 @@ async function run(locale) {
     await page.waitForFunction(() => document.querySelector('.workspace-row[data-workspace-id="notes"] .workspace-select')?.getAttribute('aria-current') === 'page');
     await expectMarks(null, designs[2], 'the focused pane holds a draft');
     assert.equal(await folder('notes').getAttribute('data-split-open'), null, 'the focused draft keeps its own mark');
-    await pane('secondary').getByRole('button', { name: L.closePane }).focus();
+    await pane('secondary').getByRole('button', { name: L.files }).focus();
     await focusedPane('secondary');
     await expectMarks(designs[2], null, 'the draft is in the other pane now');
     assert.equal(await folder('notes').getAttribute('data-split-open'), 'draft');

@@ -45,12 +45,10 @@ export const workbench = {
   switchToAgent: ['切换到 {name}', 'Switch to {name}'],
   addLocalFolder: ['添加本机文件夹', 'Add a folder on this computer'],
   filterSidebar: ['筛选侧栏', 'Filter the sidebar'],
-  closeSplit: ['关闭分屏', 'Close the split'],
   themeAction: ['界面主题：{name}', 'Theme: {name}'],
   current: ['当前', 'current'],
   // Layout controls at the right of the title bar.
   layoutControls: ['布局', 'Layout'],
-  toggleSplit: ['切换分屏', 'Toggle split'],
   // The activity bar at the far left (ActivityBar.tsx).
   activityBar: ['视图', 'Views'],
   versionTip: ['当前版本 v{version}', 'Version v{version}'],
@@ -61,11 +59,6 @@ export const workbench = {
   breadcrumbs: ['对话位置', 'Conversation location'],
   findOnMachine: ['查找 {name} 上的对话', 'Find conversations on {name}'],
   findInFolder: ['查找 {name} 中的对话', 'Find conversations in {name}'],
-  // The status bar at the bottom of the window (StatusBar.tsx).
-  statusBar: ['状态栏', 'Status bar'],
-  remoteSsh: ['SSH: {name}', 'SSH: {name}'],
+  // The pane's connection state at the right of its breadcrumbs.
   remoteTip: ['{name}：点击查看连接操作', '{name}: click for connection actions'],
-  cliVersion: ['{cli} {version}', '{cli} {version}'],
-  cliVersionTip: ['{cli} 版本 {version}', '{cli} version {version}'],
-  cliVersionUnknown: ['尚未读到 {cli} 的版本', 'The {cli} version is not known yet'],
 } as const satisfies Namespace;

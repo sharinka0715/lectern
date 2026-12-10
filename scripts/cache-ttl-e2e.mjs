@@ -136,8 +136,8 @@ try {
   const unset = { main: null, other: null };
   /** The status bar's cache chip: its lifetime (hover card) and the time left it counts down. */
   const chip = async ttl => {
-    const cache = page.locator('.status-bar .telemetry-cache');
-    await page.waitForFunction(ttl => document.querySelector('.status-bar .telemetry-cache')?.getAttribute('data-tip-detail')?.includes(`前缀有效期 ${ttl}`), ttl, { timeout: 30000 })
+    const cache = page.locator('.composer-context .telemetry-cache');
+    await page.waitForFunction(ttl => document.querySelector('.composer-context .telemetry-cache')?.getAttribute('data-tip-detail')?.includes(`前缀有效期 ${ttl}`), ttl, { timeout: 30000 })
       .catch(async error => { console.error('CHIP', await cache.getAttribute('data-tip-detail').catch(() => '')); throw error; });
     // "59:58", or "1时0分" for a full hour.
     const text = await cache.innerText(), clock = /(\d+):\d\d/.exec(text), hours = /(\d+)时(\d+)分/.exec(text);

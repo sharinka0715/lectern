@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { closePane, openBeside } from './fixtures/split.mjs';
 
 const root = await mkdtemp(path.join(tmpdir(), 'lectern-ssh-ui-'));
 const resultDirectory = path.resolve('test-results', `ssh-ui-${Date.now()}`);
@@ -296,7 +297,7 @@ try {
 
   // The right-hand chat becomes the primary view when the left pane closes.
   await openConversation(0);
-  await page.getByRole('button', { name: '并排打开对话', exact: true }).click();
+  await openBeside(page);
   const primary = page.locator('.desk-pane[data-view="primary"]');
   const secondary = page.locator('.desk-pane[data-view="secondary"]');
   const secondaryResume = secondary.getByRole('button', { name: '续接会话', exact: true });
@@ -305,7 +306,7 @@ try {
   await holdResumes(second.id);
   await secondaryResume.click();
   await secondaryResume.locator('.rotating').waitFor();
-  await primary.getByRole('button', { name: '关闭此分屏', exact: true }).click();
+  await closePane(page, 'primary');
   await secondary.waitFor({ state: 'detached' });
   await primary.locator('.message-assistant').filter({ hasText: paths[1] }).waitFor();
   await promotedResume.locator('.rotating').waitFor();

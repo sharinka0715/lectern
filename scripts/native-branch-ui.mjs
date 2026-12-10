@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { nativeBranchFixture } from '../tests/helpers/native-branch-fixture.ts';
+import { openBeside } from './fixtures/split.mjs';
 
 const {root, cwd, ws, env: fixture, originalId, ids} = await nativeBranchFixture(36);
 const profile = path.join(root,'profile'), logs = path.join(root,'logs');
@@ -34,7 +35,7 @@ try {
   await page.evaluate(()=>{window.__observed={}; window.desktop.onSnapshot(s=>window.__observed[s.sessionId]=s);});
   stage='resume fixture'; await row(originalId).click(); await button(pane('primary'),'续接会话').click(); await ready(originalId);
   const sourcePane=await page.evaluate(id=>window.__observed[id].paneId,originalId);
-  stage='split'; await button(pane('primary'),'并排打开对话').click();
+  stage='split'; await openBeside(page);
   await pane('secondary').click({position:{x:20,y:20}}); await row(originalId).click(); await shows('secondary',originalId);
   stage='fork and retain sibling'; await send('secondary','/fork'); const firstFork=await nextBranch();
   await shows('secondary',firstFork); await shows('primary',originalId); await ready(firstFork); await ready(originalId);
