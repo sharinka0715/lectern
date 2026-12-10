@@ -202,6 +202,10 @@ try {
       window.desktop.onSnapshot(snapshot => { if (snapshot.sessionId === id) window.__longReads.push(snapshot.messages.length); });
     }, long.sessionId);
     await show(long);
+    // Its kept transcript shows at once, where it was left, so the place is checked only once the fresh read is in: it
+    // comes later (the folder is located and read again first: 0.6 s on a busy macOS runner), drops the older pages and
+    // reads them again. Checked before it, the place was the kept transcript's and no snapshot had come yet.
+    await page.waitForFunction(() => window.__longReads.some(count => count < 120), null, { timeout: 15000 }).catch(() => {});
     await settled('primary', older, 'older history read again: the same place');
     const reads = await page.evaluate(() => window.__longReads);
     assert.ok(reads.length && Math.min(...reads) < 120, `a fresh read (messages per snapshot: ${reads})`);

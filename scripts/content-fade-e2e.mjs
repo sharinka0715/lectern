@@ -479,8 +479,12 @@ try {
   // a paragraph "1" becoming a list, a paragraph of pipes becoming a table, an emoji sequence, code.
   // What was shown stays as it is, whatever element holds it now; only new characters fade, in the bold
   // text, list items, cells and code too. Copied while its text fades, the reply gives its text as is.
-  await input.fill("mock-markdown 演示");
+  // Its first frame (`**` not closed yet) is held until the preview shows it: the reply streams as soon as it is sent,
+  // a frame every 500 ms, and a busy runner reads the preview less often than that (macOS: every 0.8 s, frames 1 and 3 missed).
+  await input.fill("mock-markdown mock-hold 演示");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.message-assistant[data-source="preview"]')].at(-1)?.textContent.includes("**这段加"));
+  await writeFile(path.join(path.dirname(stateFile), "mock-release"), "");
   // Once the list is there (more text fades into it, the table and the code afterwards).
   await page.locator('.message-assistant[data-source="preview"] .markdown ol > li').last().waitFor();
   const copied = await copyWhileFading();
@@ -493,12 +497,14 @@ try {
   const shapes = texts.snaps.filter(snap => snap.source === "preview").map(snap => snap.text);
   report.shapedText = { fresh: read.fresh.map(span => `${span.parent}: ${span.text}`), going: read.going.length, refaded: read.refaded, unknown: read.unknown,
     orphans: read.orphans, shapes: shapes.slice(0, 6), left: texts.left, copied: { ...copied, pieces: copied.pieces.length } };
-  // Which changes of shape the preview showed depends on when it was read (a frame read late comes
-  // with the next one): at least one of them, the final shape without any syntax left.
+  // The bold text's shape before `**` closes was held until it showed. Whether the others showed depends on when the
+  // preview was read (a frame read late comes with the next one): a paragraph "1" before the list, the header row as a
+  // paragraph of pipes before the table (that frame ends before the row's last `|`, which comes with the delimiter row).
+  // The final shape has no syntax left.
   const changed = report.shapedText.changed = Object.entries({
-    bold: shapes.some(text => text.includes("**这段加")), list: shapes.some(text => text.endsWith("吧。1")), table: shapes.some(text => text.includes("|列A|列B|")),
+    bold: shapes.some(text => text.includes("**这段加")), list: shapes.some(text => text.endsWith("吧。1")), table: shapes.some(text => text.includes("|列A|列B")),
   }).filter(([, seen]) => seen).map(([shape]) => shape);
-  assert.ok(changed.length && shapes.at(-1).includes("这段加粗要到后面才闭合") && !/[*|]/.test(shapes.at(-1)), "the Markdown changed shape as it streamed: " + JSON.stringify(shapes));
+  assert.ok(changed.includes("bold") && shapes.at(-1).includes("这段加粗要到后面才闭合") && !/[*|]/.test(shapes.at(-1)), "the Markdown changed shape as it streamed: " + JSON.stringify(shapes));
   assert.deepEqual(read.refaded, [], "text shown before does not fade again when the Markdown changes shape");
   assert.deepEqual(read.unknown, [], "every fading span is text of the reply");
   assert.deepEqual(read.orphans, [], "a fade going on continues one that started earlier, from its own start");
