@@ -4,7 +4,7 @@ import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-
 import { markNavigated } from "./ssh-machines";
 import { validTimeZone } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
-import { normalizeFontName, normalizeFontSource, type FontSource } from "../shared/theme/fonts";
+import { fontChoiceOf, type FontSource } from "../shared/theme/fonts";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
 import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
@@ -121,10 +121,11 @@ type PreviewSettings = typeof defaultPreview;
 interface DesktopState extends ChatLayout, PreviewSettings {
   theme: "system" | "light" | "dark";
   colorTheme: string;
-  /** Lectern's own fonts (packaged, the same on every platform) or the computer's; a named uiFont/monoFont goes first. */
+  /** Lectern's own fonts (packaged, the same on every platform), the computer's, or installed families of one's choosing
+   * (the custom ones count only under "custom", and are kept for switching back). */
   fontSource: FontSource;
-  uiFont: string;
-  monoFont: string;
+  customUiFont: string;
+  customMonoFont: string;
   pet: PetPreferences;
   fontSize: number;
   /** Percent of the usual height and vertical padding of interface rows (--ui-spacing). */
@@ -174,8 +175,8 @@ export const defaultAppearance = {
   theme: "system",
   colorTheme: "paper",
   fontSource: "lectern",
-  uiFont: "",
-  monoFont: "",
+  customUiFont: "",
+  customMonoFont: "",
   fontSize: defaultFontSize,
   rowSpacing: 100,
   composerMaxLines: 10,
@@ -288,9 +289,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       ...preview,
       theme: p.theme === "dark" || p.theme === "light" ? p.theme : "system",
       colorTheme: isPreset(colorTheme) || isCustomThemeId(colorTheme) ? colorTheme : defaultAppearance.colorTheme,
-      fontSource: normalizeFontSource(p.fontSource),
-      uiFont: normalizeFontName(p.uiFont),
-      monoFont: normalizeFontName(p.monoFont),
+      ...fontChoiceOf(p),
       pet: petPreferencesOf(p.pet),
       fontSize: bounded(p.fontSize, 14, 20, defaultFontSize),
       rowSpacing: stepped(p.rowSpacing, rowSpacingRange, defaultAppearance.rowSpacing),
@@ -362,10 +361,10 @@ export const useDesktopState = () =>
 
 /** Synchronize appearance across windows without replacing their chat layout. */
 export function reloadDesktopThemePreferences() {
-  const { theme, colorTheme, fontSource, uiFont, monoFont } = loadDesktopState();
-  if (theme === state.theme && colorTheme === state.colorTheme && fontSource === state.fontSource && uiFont === state.uiFont
-    && monoFont === state.monoFont) return;
-  state = { ...state, theme, colorTheme, fontSource, uiFont, monoFont };
+  const { theme, colorTheme, fontSource, customUiFont, customMonoFont } = loadDesktopState();
+  if (theme === state.theme && colorTheme === state.colorTheme && fontSource === state.fontSource && customUiFont === state.customUiFont
+    && customMonoFont === state.customMonoFont) return;
+  state = { ...state, theme, colorTheme, fontSource, customUiFont, customMonoFont };
   listeners.forEach(fn => fn());
 }
 

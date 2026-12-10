@@ -5,7 +5,7 @@ import { desktopPreferencesKey, desktopState, loadDesktopState, setDesktop } fro
 import { deleteCustomTheme, installThemeRuntime, previewTheme, resolvedCurrent, saveCustomTheme, themeChangeEvent, themesKey, ThemeStoreError } from '../src/renderer/theme/runtime';
 import { presetSidebarStyle } from '../src/shared/theme/presets';
 import { presetDefinition } from '../src/shared/theme/resolve';
-import { SYSTEM_FONT_MONO, SYSTEM_FONT_SANS } from '../src/shared/theme/fonts';
+import { DEFAULT_FONT_MONO, SYSTEM_FONT_MONO, SYSTEM_FONT_SANS } from '../src/shared/theme/fonts';
 import type { WindowColors } from '../src/shared/types';
 
 function fakeStorage(t: TestContext) {
@@ -87,13 +87,14 @@ test('invalid theme and font preferences fall back independently', () => {
     assert.equal(read({ colorTheme }).colorTheme, colorTheme);
   }
   assert.equal(read({ colorTheme: 'lagoon' }).colorTheme, 'sky');
-  const valid = read({ uiFont: '  中文字体 2 ', monoFont: 'Font_2-Name.' });
-  assert.equal(valid.uiFont, '中文字体 2');
-  assert.equal(valid.monoFont, 'Font_2-Name.');
-  for (const font of [null, '-Font', 'Font"', '😀', 'Font\nOther', 'A'.repeat(65)]) {
-    const invalid = read({ uiFont: font, monoFont: font });
-    assert.equal(invalid.uiFont, '');
-    assert.equal(invalid.monoFont, '');
+  const valid = read({ fontSource: 'custom', customUiFont: '  中文字体 2 ', customMonoFont: 'Font_2-Name.' });
+  assert.deepEqual([valid.customUiFont, valid.customMonoFont], ['中文字体 2', 'Font_2-Name.']);
+  // Installed families' names: any punctuation or space but a quote or backslash, which CSS would need escaped.
+  for (const font of ['M+ 1p', 'ＭＳ ゴシック', "Font (Bold) & Co's", 'A'.repeat(100)])
+    assert.equal(read({ fontSource: 'custom', customUiFont: font }).customUiFont, font);
+  for (const font of [null, '-Font', '.SF NS', 'Font"', 'Back\\slash', '😀', 'Font\nOther', 'Font\u200bZero', 'A'.repeat(101)]) {
+    const invalid = read({ fontSource: 'custom', customUiFont: font, customMonoFont: font });
+    assert.deepEqual([invalid.customUiFont, invalid.customMonoFont], ['', ''], String(font));
   }
 });
 
@@ -104,11 +105,15 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
   try {
     // Lectern's fonts are the stylesheet's; the system's, or a named font, go on the root before the first render.
     assert.deepEqual([dataset.fonts, properties.size], ['lectern', 0]);
-    setDesktop({ fontSource: 'system', monoFont: 'Fira Code' });
+    setDesktop({ fontSource: 'system', customMonoFont: 'Fira Code' });
     assert.deepEqual([dataset.fonts, properties.get('--font-sans'), properties.get('--font-mono')],
-      ['system', SYSTEM_FONT_SANS, `"Fira Code", ${SYSTEM_FONT_MONO}`]);
-    setDesktop({ fontSource: 'lectern', monoFont: '' });
+      ['system', SYSTEM_FONT_SANS, SYSTEM_FONT_MONO]);
+    setDesktop({ fontSource: 'custom' });
+    assert.deepEqual([dataset.fonts, properties.has('--font-sans'), properties.get('--font-mono')],
+      ['custom', false, `"Fira Code", ${DEFAULT_FONT_MONO}`]);
+    setDesktop({ fontSource: 'lectern' });
     assert.deepEqual([dataset.fonts, properties.size], ['lectern', 0]);
+    setDesktop({ customMonoFont: '' });
     assert.equal(dataset.colorTheme, 'paper');
     assert.equal(dataset.sidebarStyle, 'card');
     assert.equal(desktopState().colorTheme, 'paper');

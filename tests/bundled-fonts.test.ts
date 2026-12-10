@@ -1,27 +1,37 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import test from 'node:test';
-import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS, fontStacks, normalizeFontSource, SYSTEM_FONT_MONO, SYSTEM_FONT_SANS } from '../src/shared/theme/fonts';
+import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS, fontSources, fontStacks, normalizeFontSource, SYSTEM_FONT_MONO, SYSTEM_FONT_SANS, terminalFontName,
+  type FontSource } from '../src/shared/theme/fonts';
 import { loadDesktopState } from '../src/renderer/desktop-state';
 import { setLocale, t } from '../src/shared/i18n';
 
 const fonts = new URL('../src/renderer/fonts/', import.meta.url);
 const read = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
-test("Lectern's fonts come first by default; the system's alone, or a named font before either, when chosen", () => {
-  assert.deepEqual(fontStacks('lectern'), { sans: DEFAULT_FONT_SANS, mono: DEFAULT_FONT_MONO });
+test("Lectern's fonts by default, the system's alone, or custom families before Lectern's", () => {
+  const stacks = (fontSource: FontSource, customUiFont = '', customMonoFont = '') => fontStacks({ fontSource, customUiFont, customMonoFont });
+  assert.deepEqual(stacks('lectern'), { sans: DEFAULT_FONT_SANS, mono: DEFAULT_FONT_MONO });
   assert.ok(DEFAULT_FONT_SANS.startsWith('"Lectern Sans", "Lectern Sans SC", -apple-system'));
   assert.ok(DEFAULT_FONT_MONO.startsWith('"Lectern Mono", "Lectern Sans SC", ui-monospace'));
-  assert.deepEqual(fontStacks('system'), { sans: SYSTEM_FONT_SANS, mono: SYSTEM_FONT_MONO });
+  assert.deepEqual(stacks('system'), { sans: SYSTEM_FONT_SANS, mono: SYSTEM_FONT_MONO });
   assert.doesNotMatch(SYSTEM_FONT_SANS + SYSTEM_FONT_MONO, /Lectern/);
-  assert.deepEqual(fontStacks('system', 'LXGW WenKai', 'Fira Code'),
-    { sans: `"LXGW WenKai", ${SYSTEM_FONT_SANS}`, mono: `"Fira Code", ${SYSTEM_FONT_MONO}` });
-  assert.equal(fontStacks('lectern', 'LXGW WenKai').sans, `"LXGW WenKai", ${DEFAULT_FONT_SANS}`);
-  // Saved preferences: Lectern's unless the system's were chosen; older ones have no field.
-  assert.deepEqual(['system', 'lectern', undefined, 'System', 7].map(normalizeFontSource), ['system', 'lectern', 'lectern', 'lectern', 'lectern']);
+  assert.deepEqual(stacks('custom', 'LXGW WenKai', 'Fira Code'),
+    { sans: `"LXGW WenKai", ${DEFAULT_FONT_SANS}`, mono: `"Fira Code", ${DEFAULT_FONT_MONO}` });
+  // An empty custom slot is the default's; the kept custom families count only under Custom.
+  assert.deepEqual(stacks('custom', '', 'Fira Code'), { sans: DEFAULT_FONT_SANS, mono: `"Fira Code", ${DEFAULT_FONT_MONO}` });
+  assert.deepEqual(stacks('lectern', 'LXGW WenKai', 'Fira Code'), stacks('lectern'));
+  assert.deepEqual(stacks('system', 'LXGW WenKai', 'Fira Code'), stacks('system'));
+  // The terminal keeps its own stack: never Lectern's fonts, the custom monospace family only under Custom.
+  const terminal = (fontSource: FontSource) => terminalFontName({ fontSource, customUiFont: 'A', customMonoFont: 'Fira Code' });
+  assert.deepEqual(fontSources.map(terminal), ['', '', 'Fira Code']);
+  assert.match(read('../src/renderer/TerminalViewport.tsx'), /fontFamily\(terminalFontName\(desktopState\(\)\)\)/);
+  // Saved preferences: Lectern's unless another choice was made; older ones have no field.
+  assert.deepEqual(['system', 'custom', 'lectern', undefined, 'System', 7].map(normalizeFontSource),
+    ['system', 'custom', 'lectern', 'lectern', 'lectern', 'lectern']);
   const load = (values: unknown) => loadDesktopState({ getItem: () => JSON.stringify(values) });
   assert.equal(load({}).fontSource, 'lectern');
-  assert.equal(load({ fontSource: 'system', uiFont: 'Font A' }).fontSource, 'system');
+  assert.equal(load({ fontSource: 'system', customUiFont: 'Font A' }).fontSource, 'system');
   assert.equal(load({ fontSource: 'comic' }).fontSource, 'lectern');
 });
 

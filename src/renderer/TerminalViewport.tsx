@@ -8,6 +8,7 @@ import { t } from '../shared/i18n';
 import { desktopState, useDesktopState } from './desktop-state';
 import { colorSchemeQuery, displayedMode, resolvedCurrent, themeChangeEvent } from './theme/runtime';
 import type { AnsiToken } from '../shared/theme/tokens';
+import { terminalFontName } from '../shared/theme/fonts';
 
 const ansiKeys = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
   'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'] as const;
@@ -50,7 +51,7 @@ export default function TerminalViewport(props: Props) {
     const root = document.documentElement, media = window.matchMedia(colorSchemeQuery);
     const appearance = () => xtermTheme(getComputedStyle(viewer), resolvedCurrent()[displayedMode(root, media.matches)]);
     const term = new Terminal({ cols: frame.cols, rows: frame.rows, scrollback: 0, allowProposedApi: false,
-      fontFamily: fontFamily(desktopState().monoFont), fontSize: parseFloat(style.fontSize), lineHeight: 1.25,
+      fontFamily: fontFamily(terminalFontName(desktopState())), fontSize: parseFloat(style.fontSize), lineHeight: 1.25,
       cursorInactiveStyle: 'outline', theme: appearance(),
       // The pane follows the app theme, which may be light. Claude Code's own
       // colors assume whatever terminal it was styled for, so lift any color
@@ -134,7 +135,7 @@ export default function TerminalViewport(props: Props) {
 
   // The grid's text is the viewport's (var(--text-meta)), so it follows the interface font
   // size. App applies a new size in its own effect, after this one: read it a frame later.
-  const { fontSize, monoFont } = useDesktopState();
+  const prefs = useDesktopState(), { fontSize } = prefs, monoFont = terminalFontName(prefs);
   useEffect(() => {
     const next = requestAnimationFrame(() => {
       const term = terminal.current, viewer = viewport.current;

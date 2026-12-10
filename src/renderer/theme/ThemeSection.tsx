@@ -1,13 +1,14 @@
-import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { t, type MessageKey } from '../../shared/i18n';
-import { fontSources, fontStacks, normalizeFontName } from '../../shared/theme/fonts';
+import { fontSlots, fontSources, fontStacks, type FontChoice, type FontSource } from '../../shared/theme/fonts';
 import { resolveTheme } from '../../shared/theme/resolve';
 import { parseThemeFile, serializeThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
 import { modes } from '../../shared/theme/tokens';
 import { showContextMenu } from '../ContextMenu';
 import { setDesktop, useDesktopState } from '../desktop-state';
-import { fontAvailable } from './font-check';
+import { FontPicker, fontSlotLabel } from './FontPicker';
+import { clearMissingFonts, useInstalledFonts, useMissingFonts } from './local-fonts';
 import { deleteCustomTheme, saveCustomTheme, ThemeStoreError, useThemeList, type ThemeListItem } from './runtime';
 import { ThemeEditor } from './ThemeEditor';
 import './theme.css';
@@ -115,72 +116,39 @@ export function ThemeSection() {
   </section>;
 }
 
-const fontSuggestions = {
-  darwin: {
-    uiFont: ['PingFang SC', 'SF Pro Text', 'Hiragino Sans GB', 'LXGW WenKai'],
-    monoFont: ['SF Mono', 'Menlo', 'JetBrains Mono', 'Fira Code'],
-  },
-  win32: {
-    uiFont: ['Microsoft YaHei UI', 'Segoe UI', 'HarmonyOS Sans SC', 'LXGW WenKai'],
-    monoFont: ['Cascadia Code', 'Consolas', 'JetBrains Mono'],
-  },
-  linux: {
-    uiFont: ['Noto Sans CJK SC', 'Source Han Sans SC', 'LXGW WenKai'],
-    monoFont: ['JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', 'Noto Sans Mono'],
-  },
+const fontSourceNames = {
+  lectern: 'theme.fontLectern', system: 'theme.fontSystem', custom: 'theme.fontCustom',
+} as const satisfies Record<FontSource, MessageKey>;
+const chooseFonts = (patch: Partial<FontChoice>) => {
+  clearMissingFonts();
+  setDesktop(patch);
 };
 
-const fontLabels = { uiFont: 'theme.uiFont', monoFont: 'theme.monoFont' } as const satisfies Record<string, MessageKey>;
-type FontPreference = keyof typeof fontLabels;
-
-function FontSetting({ setting, suggestions }: { setting: FontPreference; suggestions: string[] }) {
-  const value = useDesktopState()[setting];
-  const [text, setText] = useState(value);
-  const id = useId();
-  useEffect(() => { setText(value); }, [value]);
-  const missing = useMemo(() => value !== '' && !fontAvailable(value), [value]);
-  const invalid = !!text.trim() && !normalizeFontName(text);
-  return <>
-    <label className="theme-font-setting">
-      {t(fontLabels[setting])}
-      <input list={id} value={text} placeholder={t('theme.defaultFont')} spellCheck={false}
-        aria-invalid={invalid || undefined} aria-describedby={missing ? id + '-missing' : undefined}
-        onChange={event => {
-          const next = event.currentTarget.value;
-          setText(next);
-          const font = normalizeFontName(next);
-          if ((font || !next.trim()) && font !== value) setDesktop({ [setting]: font });
-        }}
-        onBlur={() => { if (!invalid) setText(value); }} />
-    </label>
-    <datalist id={id}>{suggestions.map(font => <option key={font} value={font} />)}</datalist>
-    {missing && <p className="theme-font-note" id={id + '-missing'} role="status">{t('theme.missingFont')}</p>}
-  </>;
+function CustomFonts() {
+  const prefs = useDesktopState(), list = useInstalledFonts();
+  return <div className="theme-custom-fonts">
+    {fontSlots.map(slot => <FontPicker key={slot} slot={slot} value={prefs[slot]} list={list}
+      onChange={family => chooseFonts({ [slot]: family })} />)}
+  </div>;
 }
 
-const fontSourceNames = { lectern: 'theme.fontLectern', system: 'theme.fontSystem' } as const satisfies Record<string, MessageKey>;
-
-/** Lectern's fonts or the system's, each card showing a sample in its own fonts. */
-function FontSourceSetting() {
-  const { fontSource } = useDesktopState();
+/** Default (Lectern's fonts), System or Custom, each card showing a sample in its own fonts; Custom picks installed families. */
+export function ThemeFontSettings() {
+  const prefs = useDesktopState(), missing = useMissingFonts();
   return <section className="theme-section font-section">
     <h3>{t('theme.fontSource')}</h3>
     <div className="font-cards" role="radiogroup" aria-label={t('theme.fontSource')}>
-      {fontSources.map(source => <button key={source} type="button" role="radio" aria-checked={fontSource === source}
-        className="font-card" data-font-source={source} onClick={() => setDesktop({ fontSource: source })}>
-        <span className="font-card-sample" aria-hidden="true" style={{ fontFamily: fontStacks(source).sans }}>{t('theme.fontSample')}</span>
+      {fontSources.map(source => <button key={source} type="button" role="radio" aria-checked={prefs.fontSource === source}
+        className="font-card" data-font-source={source} onClick={() => { if (prefs.fontSource !== source) chooseFonts({ fontSource: source }); }}>
+        <span className="font-card-sample" aria-hidden="true" style={{ fontFamily: fontStacks({ ...prefs, fontSource: source }).sans }}>
+          {t('theme.fontSample')}</span>
         <span className="font-card-name">{t(fontSourceNames[source])}</span>
       </button>)}
     </div>
+    {/* HarmonyOS Sans' licence asks for this notice in the software. */}
     <p>{t('theme.fontSourceHelp')}</p>
+    {missing.map(font => <p key={font.slot} className="theme-font-note" role="status">
+      {t('theme.fontMissing', { slot: fontSlotLabel(font.slot), name: font.name })}</p>)}
+    {prefs.fontSource === 'custom' && <CustomFonts />}
   </section>;
-}
-
-export function ThemeFontSettings({ platform }: { platform: string }) {
-  const suggestions = fontSuggestions[platform === 'darwin' || platform === 'win32' ? platform : 'linux'];
-  return <>
-    <FontSourceSetting />
-    <FontSetting setting="uiFont" suggestions={suggestions.uiFont} />
-    <FontSetting setting="monoFont" suggestions={suggestions.monoFont} />
-  </>;
 }

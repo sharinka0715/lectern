@@ -10,9 +10,12 @@ import { installFormulaCopy } from "./markdown-math";
 import "./fonts/fonts.css";
 import "./styles.css";
 import { bundledFontsReady, installThemeRuntime } from "./theme/runtime";
+import { checkSavedFonts } from "./theme/local-fonts";
 
 installRendererDiagnostics();
 installThemeRuntime();
+// A custom font uninstalled since the last run goes back to the default (shown meanwhile: it falls back to it anyway).
+void checkSavedFonts();
 // Copying a selection with a formula gives its TeX source as text.
 installFormulaCopy();
 

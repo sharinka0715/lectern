@@ -239,7 +239,7 @@ export function PreferencesDialog({
                 </select>
               </label>
               <ThemeSection />
-              <ThemeFontSettings platform={platform} />
+              <ThemeFontSettings />
               <label>
                 {t('prefs.fontSize')}
                 <span>

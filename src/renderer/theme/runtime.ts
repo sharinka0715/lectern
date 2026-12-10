@@ -172,10 +172,10 @@ export function previewTheme(def: ThemeDefinition | null, mode: Mode | null = nu
 }
 
 /** Settings › Appearance › Fonts on the root: the stylesheet's stacks are Lectern's fonts (fonts/fonts.css); the system's
- * fonts or a named font replace them. Before the first render, so text never shows in the other set first. */
+ * fonts or custom families replace them. Before the first render, so text never shows in the other set first. */
 function applyFonts() {
-  const { fontSource, uiFont, monoFont } = desktopState(), root = document.documentElement;
-  const fonts = fontStacks(fontSource, uiFont, monoFont);
+  const { fontSource } = desktopState(), root = document.documentElement;
+  const fonts = fontStacks(desktopState());
   for (const [name, value, stylesheet] of [['--font-sans', fonts.sans, DEFAULT_FONT_SANS], ['--font-mono', fonts.mono, DEFAULT_FONT_MONO]]) {
     if (value === stylesheet) root.style.removeProperty(name);
     else if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
@@ -184,10 +184,11 @@ function applyFonts() {
 }
 
 /** Resolves once Lectern's fonts are ready to draw (the Chinese one is three files of about 8 MB), or after `limit` ms;
- * at once with the system's fonts. The main window renders after it: text appears once, in
- * its font, instead of invisible (font-display: block) and then drawn. */
+ * at once when neither stack starts with them (the system's fonts, or two custom families). The main window renders after
+ * it: text appears once, in its font, instead of invisible (font-display: block) and then drawn. */
 export function bundledFontsReady(limit = 1500): Promise<void> {
-  if (desktopState().fontSource !== 'lectern' || !document.fonts) return Promise.resolve();
+  const { sans, mono } = fontStacks(desktopState());
+  if (sans !== DEFAULT_FONT_SANS && mono !== DEFAULT_FONT_MONO || !document.fonts) return Promise.resolve();
   // The Chinese font comes in three files (regular, medium, semibold); the others are variable.
   const loads = ['400 1em "Lectern Sans SC"', '500 1em "Lectern Sans SC"', '600 1em "Lectern Sans SC"', '1em "Lectern Sans"', '1em "Lectern Mono"']
     .map(font => document.fonts.load(font, '永A').catch(() => []));

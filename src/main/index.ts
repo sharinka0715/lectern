@@ -4,7 +4,6 @@ import { editMenuItems } from './edit-menu';
 import { artifactMediaType } from '../backend/artifact-media';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { mkdir, open, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { Backend, validateWorkspace, WorkspaceChangedError } from '../backend';
@@ -27,6 +26,7 @@ import { setupDemo } from './demo';
 import { readSshConfigHosts } from './ssh-config-hosts';
 import { createUpdates } from './updates';
 import { routeExternalLinks } from './external-links';
+import { isAppUrl, rendererPermission } from './renderer-permissions';
 import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDeadline, type FolderCheck, type QuitReason } from './quit-guard';
 import { QuitSettings } from './quit-settings';
 import { SshSettings } from './ssh-settings';
@@ -396,9 +396,15 @@ async function boot() {
   nativeTheme.on('updated', applyWindowColors);
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(appIcon);
   app.setAboutPanelOptions({ applicationName: 'Lectern', applicationVersion: app.getVersion(), iconPath: appIcon });
-  // Renderer cannot fetch remote images, analytics, or arbitrary cloud resources.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Renderer cannot fetch remote images, analytics, or arbitrary cloud resources. Its one permission is listing the
+  // installed fonts, for the main window's own page (renderer-permissions.ts).
+  const rendererDir = path.join(__dirname, '../renderer');
+  const ownPage = (contents: Electron.WebContents | null, permission: string, url = '', mainFrame: boolean) => rendererPermission(
+    { permission, url, mainFrame, mainWindow: !!contents && !!window && !window.isDestroyed() && contents === window.webContents }, rendererDir, devUrl);
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(ownPage(contents, permission, details.requestingUrl, details.isMainFrame)));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    ownPage(contents, permission, details.requestingUrl, details.isMainFrame));
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     // 正文缩略图使用当前窗口的 blob URL。文件预览沿用 data URL。
     const localImage = details.resourceType === 'image' && details.webContentsId === window?.webContents.id && details.url.startsWith('blob:');
@@ -406,16 +412,7 @@ async function boot() {
       || details.resourceType === 'subFrame' && details.url.startsWith('data:application/pdf;base64,');
     const pdfViewer = details.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/')
       || details.url.startsWith('chrome://resources/');
-    let appAsset = false;
-    try {
-      if (details.url.startsWith('file:')) {
-        const relative = path.relative(path.join(__dirname, '../renderer'), fileURLToPath(details.url));
-        appAsset = relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-      } else if (devUrl && /^(?:https?|wss?):/.test(details.url)) {
-        const origin = new URL(details.url.replace(/^ws/, 'http')).origin;
-        appAsset = origin === new URL(devUrl).origin;
-      }
-    } catch { /* Reject malformed resource URLs. */ }
+    const appAsset = isAppUrl(details.url, rendererDir, devUrl);
     const allowed = inlineMedia || pdfViewer || appAsset || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
     callback({ cancel: !allowed });
   });

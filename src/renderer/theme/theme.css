@@ -49,13 +49,6 @@
 .theme-buttons { display: flex; flex-wrap: wrap; gap: calc(8 * var(--ui-px)) 8px; }
 .theme-editor .theme-buttons { justify-content: flex-end; }
 .pref-section .theme-section [role="alert"] { color: var(--danger); }
-.pref-section .theme-font-note {
-  margin: 0 0 calc(6 * var(--ui-px));
-  color: var(--warning);
-  text-align: end;
-}
-.theme-font-setting > input { width: min(100%, 245px); }
-.pref-section .theme-font-setting input[aria-invalid="true"],
 .pref-section .theme-color-row input[aria-invalid="true"],
 .pref-section .theme-editor > label input[aria-invalid="true"] { border-color: var(--danger); }
 .theme-editor-modes { width: fit-content; margin: calc(12 * var(--ui-px)) 0; }
@@ -152,10 +145,11 @@
 .theme-sample-dots { display: inline-flex; gap: 5px; }
 .theme-sample-dots > span { width: 8px; aspect-ratio: 1; border-radius: 50%; }
 .theme-sample-terminal { background: var(--terminal); color: var(--terminal-text); border-color: var(--terminal-line); }
-/* Settings › Appearance › Fonts: Lectern's or the system's, each card in its own fonts. */
+/* Settings › Appearance › Fonts: Default, System or Custom, each card in its own fonts; Custom's pickers (FontPicker.tsx). */
 .font-section { padding-top: calc(4 * var(--ui-px)); }
 .font-section > p { margin-bottom: 0; }
-.font-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(10 * var(--ui-px)) 10px; }
+.pref-section .font-section > .theme-font-note { margin-top: calc(6 * var(--ui-px)); color: var(--warning); }
+.font-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(10 * var(--ui-px)) 10px; }
 .font-card {
   display: grid; gap: calc(3 * var(--ui-px)); min-width: 0;
   padding: calc(10 * var(--ui-px)) 14px calc(9 * var(--ui-px));
@@ -170,3 +164,45 @@
   font-size: 1.375rem; font-weight: 500; line-height: 1.35; letter-spacing: -.01em;
 }
 .font-card-name { color: var(--secondary-text); font-size: var(--text-label); }
+.theme-custom-fonts { margin-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--line); }
+.theme-font-setting {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: calc(48 * var(--ui-px)); border-bottom: 1px solid var(--line); font-size: var(--text-label);
+}
+.theme-font-setting:last-child { border-bottom: 0; }
+.font-picker-trigger {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: min(100%, 280px);
+  padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: var(--text-label); text-align: start;
+}
+.font-picker-trigger:hover, .font-picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
+.font-picker-trigger > svg { flex: none; color: var(--muted); }
+.font-picker-value { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A popover above the Settings dialog, placed by FontPicker; hidden until React has drawn it open. */
+.font-picker {
+  inset: auto; margin: 0; flex-direction: column; padding: 6px;
+  border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-pop);
+}
+.font-picker:popover-open { display: flex; }
+.font-picker:not([data-open]) { visibility: hidden; }
+.font-picker-search { flex: none; margin-bottom: calc(4 * var(--ui-px)); }
+.font-picker-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.font-picker-group {
+  padding: calc(8 * var(--ui-px)) 8px calc(3 * var(--ui-px));
+  color: var(--muted); font-size: var(--text-caption); font-weight: 600;
+}
+.font-picker-option {
+  display: flex; align-items: center; gap: 8px; min-height: calc(30 * var(--ui-px)); padding: calc(3 * var(--ui-px)) 8px;
+  border-radius: 6px; font-size: var(--text-ui); cursor: default;
+  /* Rows out of view are not drawn, so only the fonts in view are loaded. */
+  content-visibility: auto; contain-intrinsic-size: auto calc(30 * var(--ui-px));
+}
+.font-picker-option[aria-selected="true"] { background: var(--selection); }
+.font-picker-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.font-picker-option > svg { flex: none; color: var(--accent); }
+.font-picker-note {
+  display: flex; align-items: center; gap: 7px; padding: calc(10 * var(--ui-px)) 8px;
+  color: var(--muted); font-size: var(--text-label);
+}
+.font-picker-note[role="alert"] { color: var(--warning); }

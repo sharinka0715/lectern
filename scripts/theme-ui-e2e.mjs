@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -131,6 +132,166 @@ async function actions(name) {
   return menu;
 }
 
+const fontChoices = () => settings().getByRole('radiogroup', { name: '字体', exact: true });
+const fontChoice = name => fontChoices().getByRole('radio', { name, exact: true });
+const fontPicker = slot => settings().locator(`.theme-font-setting[data-font-slot="${slot}"]`);
+const openPopup = () => page.locator('.font-picker:popover-open');
+const prefsKey = 'lectern.desktop.preferences.v1';
+const storedPrefs = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), prefsKey);
+// The computed family of text in each stack: the interface (inherits --font-sans) and code (--font-mono).
+// Chromium quotes a family name in a computed style only when it is not an identifier ("Fira Code", but Menlo).
+const leads = (value, family) => value.startsWith(`"${family}", `) || value.startsWith(`${family}, `);
+const drawnFamilies = () => page.evaluate(() => {
+  const code = document.body.appendChild(document.createElement('code'));
+  const families = { sans: getComputedStyle(document.body).fontFamily, mono: getComputedStyle(code).fontFamily };
+  code.remove();
+  return families;
+});
+
+async function openPicker(slot) {
+  await fontPicker(slot).locator('.font-picker-trigger').click();
+  const popup = fontPicker(slot).locator('.font-picker:popover-open[data-open]');
+  await popup.locator('[role="option"][data-family]:not([data-family=""])').first().waitFor();
+  return popup;
+}
+
+/** The picker's rows: the default first, then the installed families (each drawn in itself), grouped for code. */
+async function pickerRows(popup) {
+  return popup.locator('[role="option"]').evaluateAll(nodes => nodes.map(node => ({
+    family: node.dataset.family, chosen: node.dataset.chosen === 'true',
+    mono: node.closest('[role="group"]')?.getAttribute('aria-label') === '等宽',
+    drawnIn: node.querySelector('.font-picker-name').style.fontFamily,
+  })));
+}
+
+/** On Linux the fonts are fontconfig's: whether a family is one of theirs (any of its localized names). fc-list leaves out
+ * fonts it sees no characters in (Chromium lists and draws some): fc-scan reads the files in fontconfig's folders. */
+function fontconfigFamilies() {
+  if (process.platform !== 'linux') return undefined;
+  const names = (command, args) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n')
+    .flatMap(line => line.split(',')).map(name => name.trim()).filter(Boolean);
+  try {
+    const listed = new Set(names('fc-list', [':', 'family']));
+    let scanned;
+    return family => listed.has(family) || (scanned ??= new Set(names('fc-scan', ['--format', '%{family}\\n',
+      ...new Set(execFileSync('fc-list', ['--format', '%{file}\\n'], { encoding: 'utf8' }).split('\n').filter(Boolean).map(path.dirname))]))).has(family);
+  } catch { return undefined; }
+}
+
+/** Settings › Appearance › Fonts: Default, System, Custom; Custom picks installed families, searchable, each in itself. */
+async function verifyFontChoice() {
+  assert.deepEqual(await fontChoices().locator('.font-card-name').allTextContents(), ['默认', '系统', '自定义']);
+  assert.equal(await fontChoice('默认').getAttribute('aria-checked'), 'true');
+  const samples = await fontChoices().locator('.font-card-sample').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontFamily));
+  assert.match(samples[0], /^"Lectern Sans", "Lectern Sans SC"/);
+  assert.match(samples[1], /^-apple-system/);
+  assert.match(await settings().locator('.font-section > p').first().textContent(), /Inter、HarmonyOS Sans、JetBrains Mono/);
+  assert.equal(await settings().locator('.theme-font-setting').count(), 0, 'no pickers until Custom');
+  await fontChoices().scrollIntoViewIfNeeded();
+  await screenshots('theme-fonts-default');
+
+  await fontChoice('自定义').click();
+  assert.equal(await fontChoice('自定义').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(await settings().locator('.font-picker-value').allTextContents(), ['默认（Inter、HarmonyOS Sans）', '默认（JetBrains Mono）']);
+  const rootFonts = () => page.evaluate(() => ['--font-sans', '--font-mono'].map(name => document.documentElement.style.getPropertyValue(name)));
+  assert.deepEqual(await rootFonts(), ['', ''], 'nothing picked yet: the default fonts');
+
+  // Code: the monospaced families first; only installed ones (fontconfig's on Linux), each once, each drawn in itself.
+  let popup = await openPicker('customMonoFont');
+  const rows = await pickerRows(popup), families = rows.slice(1);
+  assert.deepEqual([rows[0].family, rows[0].chosen], ['', true]);
+  assert.ok(families.length > 0, 'installed families are listed');
+  assert.equal(new Set(families.map(row => row.family.toLowerCase())).size, families.length);
+  for (const row of families) assert.ok(leads(row.drawnIn, row.family), `${row.family} in itself: ${row.drawnIn}`);
+  const firstOther = families.findIndex(row => !row.mono);
+  assert.ok(firstOther < 0 || families.slice(firstOther).every(row => !row.mono), 'monospaced families first');
+  const known = fontconfigFamilies();
+  if (known) for (const row of families) assert.ok(known(row.family), `${row.family} is installed`);
+  const listed = name => families.find(row => row.family === name);
+  for (const name of ['DejaVu Sans Mono', 'Liberation Mono', 'Menlo', 'Courier New']) if (listed(name)) assert.ok(listed(name).mono, name);
+  for (const name of ['DejaVu Sans', 'Liberation Sans', 'Helvetica', 'Arial']) if (listed(name)) assert.equal(listed(name).mono, false, name);
+  const mono = ['DejaVu Sans Mono', 'Liberation Mono', 'Menlo'].find(listed) ?? (families.find(row => row.mono) ?? families[0]).family;
+  const ui = ['DejaVu Sans', 'Liberation Sans', 'Helvetica'].find(listed) ?? (families.find(row => !row.mono) ?? families[0]).family;
+  console.log(`stage: ${families.length} installed families, ${families.filter(row => row.mono).length} monospaced; picking ${ui} / ${mono}`);
+
+  // Search in any case, then the keyboard: arrows to the family, Enter.
+  const search = popup.getByRole('combobox', { name: '搜索已安装的字体', exact: true });
+  assert.ok(await search.evaluate(node => node === document.activeElement), 'the search box has the focus');
+  await search.fill(mono.toUpperCase());
+  const matches = await popup.locator('[role="option"]').evaluateAll(nodes => nodes.map(node => node.dataset.family));
+  assert.ok(matches.length && matches.every(family => family.toLowerCase().includes(mono.toLowerCase())), matches.join(', '));
+  for (let i = 0; i < matches.indexOf(mono); i++) await search.press('ArrowDown');
+  await search.press('Enter');
+  await openPopup().waitFor({ state: 'detached' });
+  await settings().waitFor();
+  assert.equal(await fontPicker('customMonoFont').locator('.font-picker-value').textContent(), mono);
+  const drawn = await drawnFamilies();
+  assert.ok(leads(drawn.mono, mono) && drawn.mono.includes(', "Lectern Mono", '), `code is drawn in it, Lectern's fonts after: ${drawn.mono}`);
+
+  // The interface: a click on the family. Escape closes only the picker.
+  popup = await openPicker('customUiFont');
+  await popup.locator(`[role="option"][data-family="${ui}"]`).click();
+  await openPopup().waitFor({ state: 'detached' });
+  assert.ok(leads((await drawnFamilies()).sans, ui));
+  assert.ok(leads(await settings().locator('h3').first().evaluate(node => getComputedStyle(node).fontFamily), ui));
+  popup = await openPicker('customUiFont');
+  assert.equal(await popup.locator('[role="option"][data-chosen="true"]').getAttribute('data-family'), ui);
+  await screenshots('theme-fonts-custom-ui-open');
+  await page.keyboard.press('Escape');
+  await openPopup().waitFor({ state: 'detached' });
+  await settings().waitFor();
+  await openPicker('customMonoFont');
+  await screenshots('theme-fonts-custom-mono-open');
+  await page.keyboard.press('Escape');
+  await mode('dark');
+  await openPicker('customMonoFont');
+  await screenshots('theme-fonts-dark');
+  await page.keyboard.press('Escape');
+  await mode('light');
+
+  // Saved as Custom with both families; Default puts Lectern's back and keeps them for switching back.
+  const prefs = await storedPrefs();
+  assert.deepEqual([prefs.fontSource, prefs.customUiFont, prefs.customMonoFont, 'uiFont' in prefs], ['custom', ui, mono, false]);
+  await fontChoice('默认').click();
+  await page.waitForFunction(() => !document.documentElement.style.getPropertyValue('--font-sans'));
+  assert.deepEqual(await rootFonts(), ['', '']);
+  assert.equal(await settings().locator('.theme-font-setting').count(), 0);
+  await fontChoice('自定义').click();
+  assert.deepEqual(await settings().locator('.font-picker-value').allTextContents(), [ui, mono]);
+  assert.ok(leads((await drawnFamilies()).mono, mono));
+  return { ui, mono };
+}
+
+/** At start, preferences from before 0.4.0 (typed names): an installed one makes it Custom (in the installed spelling), one
+ * that isn't goes back to the default and Settings says so; the old fields are gone. */
+async function verifyFontStart(ui) {
+  await page.evaluate(([key, ui]) => {
+    const { customUiFont, customMonoFont, ...prefs } = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...prefs, fontSource: 'system', uiFont: ui.toLowerCase(), monoFont: 'Nonexistent Font 123' }));
+  }, [prefsKey, ui]);
+  await page.reload();
+  await shell().waitFor();
+  await page.waitForFunction(([key, ui]) => {
+    const prefs = JSON.parse(localStorage.getItem(key));
+    return prefs.customUiFont === ui && prefs.customMonoFont === '';
+  }, [prefsKey, ui]);
+  const prefs = await storedPrefs();
+  assert.deepEqual([prefs.fontSource, 'uiFont' in prefs, 'monoFont' in prefs], ['custom', false, false]);
+  const drawn = await drawnFamilies();
+  assert.ok(leads(drawn.sans, ui) && drawn.mono.startsWith('"Lectern Mono", '), JSON.stringify(drawn));
+  await openSettings();
+  assert.equal(await fontChoice('自定义').getAttribute('aria-checked'), 'true');
+  await settings().locator('.theme-font-note[role="status"]')
+    .filter({ hasText: /^这台电脑上已没有等宽字体「Nonexistent Font 123」，已改用默认字体$/ }).waitFor();
+  assert.deepEqual(await settings().locator('.font-picker-value').allTextContents(), [ui, '默认（JetBrains Mono）']);
+  await fontChoices().scrollIntoViewIfNeeded();
+  await screenshots('theme-fonts-missing');
+  // Choosing fonts again clears the notice.
+  await fontChoice('默认').click();
+  await settings().locator('.theme-font-note').waitFor({ state: 'detached' });
+  await closeSettings();
+}
+
 try {
   await launch();
   await openSettings();
@@ -238,14 +399,7 @@ try {
   await selectedCard('纸张').waitFor();
   await waitColor('surface', '#f8f4ec');
 
-  const monoFont = settings().getByLabel('等宽字体', { exact: true });
-  await monoFont.fill('Nonexistent Font 123');
-  const fontNote = settings().locator('.theme-font-note[role="status"]')
-    .filter({ hasText: /^本机未检测到这个字体，已回退到默认字体$/ });
-  await fontNote.waitFor();
-  assert.equal(await monoFont.getAttribute('aria-describedby'), await fontNote.getAttribute('id'));
-  await page.waitForFunction(() => getComputedStyle(document.documentElement)
-    .getPropertyValue('--font-mono').trim().startsWith('"Nonexistent Font 123"'));
+  const fonts = await verifyFontChoice();
   await closeSettings();
 
   await openDemoChat();
@@ -265,13 +419,17 @@ try {
     });
   }, [terminalSelector, rgb(hex)]);
   await expectTerminalColor('#fdfaf3');
+  // The terminal keeps its own stack: the custom monospace family first, never Lectern's fonts.
+  const terminalFont = await terminal.locator('.xterm-rows').evaluate(node => getComputedStyle(node).fontFamily);
+  assert.ok(leads(terminalFont, fonts.mono) && !/Lectern/.test(terminalFont), terminalFont);
   await openSettings();
   await card('晴空').click();
   await expectTerminalColor(skyLight.terminal);
   await closeSettings();
   assert.equal(await terminal.getAttribute('data-theme-fixture'), 'same-terminal');
+  await verifyFontStart(fonts.ui);
   assert.deepEqual(pageErrors, []);
-  console.log('PASS: theme schemes, persistence, live editing, import/export, deletion, fonts and terminal colors.');
+  console.log('PASS: theme schemes, persistence, live editing, import/export, deletion, font choices, installed-font pickers, migration and terminal colors.');
 } finally {
   try { await app?.close(); }
   finally {
