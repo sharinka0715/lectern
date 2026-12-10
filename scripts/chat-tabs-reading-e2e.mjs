@@ -19,7 +19,7 @@ const output = path.resolve('test-results', 'chat-tabs-reading');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-tab-reading-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-tab-reading-')));
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));
 const profile = path.join(root, 'profile'), claudeDir = path.join(root, 'config'), home = path.join(root, 'home');
 const folders = { notes: path.join(root, 'notes'), other: path.join(root, 'other'), ag: path.join(root, 'ag') };

@@ -18,7 +18,9 @@ import { refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
 const output = path.resolve('test-results', 'conversation-load');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-load-')));
+// macOS: under os.tmpdir() (/private/var/folders/…) the private tmux socket path passes the ~103-byte limit
+// ("File name too long"), and the demo could not start.
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-load-')));
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));
 const env = { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', TMPDIR: root, LECTERN_USER_DATA: path.join(root, 'profile'),
   LECTERN_NODE_BINARY: process.execPath, LECTERN_LOG_DIR: path.join(output, 'diagnostics'), LECTERN_DIAGNOSTIC_CONTENT: '0' };

@@ -31,7 +31,7 @@ async function history(claudeDir, cwd, titles) {
   }));
 }
 
-const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-tabs-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-tabs-')));
 const privateServer = await createPrivateTmux(path.join(root, 'tmux'));
 const profile = path.join(root, 'profile'), claudeDir = path.join(root, 'config');
 const env = { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', CLAUDE_CONFIG_DIR: claudeDir, LECTERN_USER_DATA: profile, LECTERN_LOG_DIR: path.join(root, 'logs') };
