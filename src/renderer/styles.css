@@ -405,15 +405,12 @@ code, pre, kbd { font-family: var(--font-mono); }
   padding-bottom: var(--dock-inset, 0px); scroll-padding-bottom: var(--dock-inset, 0px);
 }
 .conversation-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* One column for the conversation and the input area: centered, or, while the activity card is docked at the
-   right (--activity-reserve, activity-float.css), moved left just clear of it, and narrowed only once it reaches
-   the left margin. Without a reserve this is the set width centered between the margins. The jump button
-   below is centered on the same column. */
+/* One column for the conversation and the input area: the set width centered between the margins (the activity
+   card floats over it, activity-float.css). The jump button below is centered on the same column. */
 .conversation, .composer-area, .scroll-latest {
   --gutter: clamp(12px, 4cqi, 40px);
-  --col: min(var(--conversation-width, 800px), var(--avail, 100%) - 2 * var(--gutter),
-    var(--avail, 100%) - var(--activity-reserve, 0px) - var(--gutter));
-  --col-start: max(var(--gutter), min((var(--avail, 100%) - var(--col)) / 2, var(--avail, 100%) - var(--activity-reserve, 0px) - var(--col)));
+  --col: min(var(--conversation-width, 800px), var(--avail, 100%) - 2 * var(--gutter));
+  --col-start: max(var(--gutter), (var(--avail, 100%) - var(--col)) / 2);
 }
 .conversation, .composer-area { width: var(--col); margin-inline: var(--col-start) auto; }
 /* The conversation is in the scrolling box, 8 px narrower for its scrollbar: the input area and the jump button

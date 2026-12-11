@@ -44,14 +44,10 @@ const statusNames: Record<GitChange["status"], MessageKey> = { modified: 'activi
   renamed: 'activity.gitRenamed', untracked: 'activity.gitUntracked', conflict: 'activity.gitConflict' };
 const kindLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor' } as const;
 const kindIcons = { agent: Bot, shell: Terminal, monitor: Radio } as const;
-/** The conversation's scrollbar, and the gap the docked card keeps from the column (activity-float.css). */
-const SCROLLBAR = 8, DOCK_GAP = 16;
+/** The conversation's scrollbar (styles.css, Transcript). */
+const SCROLLBAR = 8;
 /** The least gap the folded pill keeps from the end of the conversation's lines. */
 const PILL_GAP = 6;
-/** The narrowest column the docked card leaves the conversation (or its set width, if narrower): below it, a popover. */
-const MIN_DOCKED_COLUMN = 520;
-/** The stage each card last marked, so a card going away clears only its own mark. */
-const stageMarks = new WeakMap<Element, object>();
 
 function Section({ icon, title, summary, open, onToggle, children, action }: {
   icon: ReactNode; title: string; summary?: ReactNode; open: boolean; onToggle?: () => void; children?: ReactNode; action?: ReactNode;
@@ -114,8 +110,7 @@ export function ActivityFloat(props: Props) {
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const [roomy, setRoomy] = useState(true);
-  const [dockable, setDockable] = useState(true);
-  // Folded: the room between the centered column and the pill's edge of the area (without the card, no reserve).
+  // Folded: the room between the centered column and the pill's edge of the area.
   const [pillRoom, setPillRoom] = useState(Infinity);
   useLayoutEffect(() => {
     const anchor = root.current, area = anchor?.parentElement;
@@ -127,12 +122,9 @@ export function ActivityFloat(props: Props) {
       const style = getComputedStyle(anchor), card = parseFloat(style.getPropertyValue("--activity-float-width")) || 336;
       const inset = parseFloat(style.right) || 0;
       setRoomy((area.clientWidth - column) / 2 >= card + inset);
-      // Docked, the column keeps clear of the card (styles.css, Transcript: the scrollbar, the reserve of
-      // activity-float.css, the left margin of 4% of the pane). Too narrow a column then: a popover instead.
+      // The centered column (styles.css, Transcript: the scrollbar, the left margin of 4% of the pane).
       const pane = area.closest(".main-area")?.clientWidth ?? area.clientWidth;
       const gutter = Math.min(40, Math.max(12, pane * .04)), avail = area.clientWidth - SCROLLBAR;
-      const squeezed = avail - (card + inset + DOCK_GAP) - gutter;
-      setDockable(squeezed >= Math.min(column, MIN_DOCKED_COLUMN));
       setPillRoom(Math.floor(area.clientWidth - inset - (avail + Math.min(column, avail - 2 * gutter)) / 2 - PILL_GAP));
     };
     measure();
@@ -191,53 +183,8 @@ export function ActivityFloat(props: Props) {
   }, [running, open]);
   const repo = git.result?.kind === "repo" ? git.result.changes : undefined;
   useLayoutEffect(() => { props.onShownChange(open); }, [open, props.onShownChange]);
-  // Open, the card docks: the conversation and the input area keep clear of it (they move left, and narrow only
-  // past the left margin), where the column stays wide enough and no terminal is open (the terminal is centered
-  // in the pane). Otherwise it floats over the conversation. Marked on the stage directly, not through the
-  // window's render: the column follows in CSS, and the transcript keeps the line being read (its resize observer).
-  const mode = open ? (dockable && !terminalOpen ? "docked" : "popover") : undefined;
-  useLayoutEffect(() => {
-    const stage = root.current?.closest<HTMLElement>(".conversation-stage");
-    if (!stage || !mode) return;
-    stage.dataset.activity = mode;
-    stageMarks.set(stage, root);
-    return () => {
-      if (stageMarks.get(stage) !== root) return;
-      stageMarks.delete(stage);
-      delete stage.dataset.activity;
-    };
-  }, [mode]);
-  // The popover goes on a press elsewhere in its pane (not on the pane's activity button: that one toggles it) or
-  // on an Escape nothing else used. Not above an open terminal: there it stays until the terminal closes.
-  const choose = useRef(props.onChoice);
-  choose.current = props.onChoice;
-  const dismissable = mode === "popover" && !terminalOpen;
-  useEffect(() => {
-    const pane = root.current?.closest(".main-area");
-    if (!dismissable || !pane) return;
-    let timer = 0;
-    const press = (event: PointerEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target || !pane.contains(target) || card.current?.contains(target)) return;
-      if (target.closest(".editor-action[aria-expanded]")?.getAttribute("aria-label") === t('app.activityTitle')) return;
-      choose.current(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open], :popover-open")) return;
-      const desk = pane.closest(".desk-pane");
-      if (desk?.getAttribute("data-active") === "false" && desk.parentElement?.classList.contains("divided")) return;
-      // Once every other listener had it: an Escape that closed a menu or the file preview was theirs.
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => { if (!event.defaultPrevented) choose.current(false); });
-    };
-    window.addEventListener("pointerdown", press, true);
-    window.addEventListener("keydown", escape);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("keydown", escape);
-    };
-  }, [dismissable]);
+  // Open, the card floats over the conversation at the top right; the conversation keeps its column. It stays
+  // until folded with its button or the pane's activity button (not on a press elsewhere).
   // Opening, the card plays its entrance once; open when its conversation first shows, or shown again with its
   // tab, it does not (entrance.ts).
   useEntrance(card, open, false);

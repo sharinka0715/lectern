@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.4.1',
     features: [],
+    changes: [
+      ['活动卡片展开时改回浮在对话上方，对话和输入框不再为它让出一列，点对话或按 Esc 也不会收起它。',
+        'The activity card opens over the conversation again: the conversation and input box no longer make room for it, and clicking the conversation or pressing Esc does not fold it.'],
+    ],
     fixes: [
       ['Antigravity 对话回复结束后仍有后台命令在跑时，侧栏不再显示为空闲，而是显示后台任务及其数量。',
         'An Antigravity conversation whose background commands run on after the reply no longer shows as idle in the sidebar; it shows its background tasks and their number.'],

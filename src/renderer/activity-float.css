@@ -1,21 +1,15 @@
-/* The chat's activity card, floating at the top right of its conversation. ActivityFloat
-   reads the width and the right inset: the card opens by itself only where both fit
-   beside the conversation column. Set on the stage, so the column's reserve below sees it too. */
+/* The chat's activity card, floating over its conversation at the top right; the conversation keeps its column.
+   ActivityFloat reads the width and the right inset: the card opens by itself only where both fit beside the
+   conversation column. */
 .conversation-stage { --activity-float-width: 336px; }
-/* Open and docked (ActivityFloat sets data-activity on its stage): the conversation and the input area keep
-   clear of the card, its right inset (14 px) and a 16 px gap (styles.css, Transcript). ActivityFloat docks it
-   only where the column stays wide enough; otherwise it opens as a popover over the conversation. */
-.conversation-stage[data-activity="docked"] { --activity-reserve: calc(var(--activity-float-width) + 14px + 16px); }
 .activity-float-anchor { position: absolute; top: calc(12px + var(--search-height, 0px)); right: 14px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end;
   max-width: calc(100% - 28px); height: 100%; max-height: calc(100% - 24px - var(--dock-inset, 0px) - var(--search-height, 0px)); pointer-events: none; }
 .activity-float, .activity-float-pill { pointer-events: auto; }
 .activity-float {
   display: flex; flex-direction: column; width: var(--activity-float-width); max-width: 100%; max-height: 100%; overflow: auto;
-  border: 0; border-radius: var(--r-xl); background: var(--surface-raised); color: var(--text);
+  border: 0; border-radius: var(--r-xl); background: var(--glass-bg); backdrop-filter: var(--glass-filter); color: var(--text);
   box-shadow: var(--shadow-float), var(--glass-ring); font-size: var(--text-label); transform-origin: top right;
 }
-/* Over the conversation (too narrow to dock, or above an open terminal): the page's raised surface. */
-.conversation-stage[data-activity="popover"] .activity-float { background: var(--glass-bg); backdrop-filter: var(--glass-filter); }
 /* Keep the header and sections at their natural height inside the scrolling card. */
 .activity-float > * { flex-shrink: 0; }
 /* Repository name and the fold button, then the branch and the Claude Code version. */

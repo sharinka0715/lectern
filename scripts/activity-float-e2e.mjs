@@ -1,10 +1,9 @@
 // Run after npm run build. An optional first argument selects a packaged Electron executable.
-// The activity card does not cover the conversation. Opened where the column can make room, it docks: the
-// conversation and the input box move left (and narrow) just clear of it, their left edges together, and are
-// centered again when it folds; the line being read stays where it was both ways. Where the column would get too
-// narrow, the card opens as a popover over the conversation instead, which a press elsewhere in the pane or Escape
-// folds (the pane's activity button folds it too, not open it again). Its entrance plays once: not again when its
-// tab shows again. Saved history only, no CLI runs. Screenshots in test-results/activity-dock/.
+// The activity card floats over the conversation at the top right: opening it does not move or narrow the
+// conversation, the input box or the jump button, and the line being read stays where it was. It stays open on a
+// press on the conversation or Escape, until its own button or the pane's activity button folds it. Folded, its pill
+// does not lie over the ends of the lines. Its entrance plays once: not again when its tab shows again. Saved history
+// only, no CLI runs. Screenshots in test-results/activity-float/.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,11 +13,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 
-const output = path.resolve('test-results', 'activity-dock');
+const output = path.resolve('test-results', 'activity-float');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 
-const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-activity-dock-')));
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-activity-float-')));
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));
 const profile = path.join(root, 'profile'), claudeDir = path.join(root, 'config'), home = path.join(root, 'home'), folder = path.join(root, 'notes');
 // Long replies: a narrower column wraps them into more lines.
@@ -122,8 +121,7 @@ try {
   assert.equal(centered.column.width, 1200, `the set width: ${JSON.stringify(centered)}`);
   assert.ok(Math.abs((centered.column.left - centered.view.left) - (centered.view.right - centered.column.right)) <= 1, `centered: ${JSON.stringify(centered)}`);
 
-  // Reading older messages: the card docks, the column moves left and narrows (its lines wrap again), and the
-  // message at the bottom edge stays there.
+  // Reading older messages, the card opens over the conversation: nothing under it moves.
   const box = await pane().locator('.conversation-scroll').boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
   for (let left = 2400; left > 0; left -= 400) { await page.mouse.wheel(0, -400); await page.waitForTimeout(40); }
@@ -134,20 +132,18 @@ try {
   await watchEntrances();
   await activityButton().click();
   await card().waitFor();
-  const docked = await layout();
-  results.docked = docked;
-  assert.equal(docked.mark, 'docked', JSON.stringify(docked));
-  assert.ok(docked.card.left >= docked.column.right, `the card is beside the column, not over it: ${JSON.stringify(docked)}`);
-  assert.ok(Math.abs(docked.composer.left - docked.column.left) <= 1 && Math.abs(docked.composer.right - docked.column.right) <= 1,
-    `the input box keeps to the column: ${JSON.stringify(docked)}`);
-  assert.ok(docked.column.width < 1200 && docked.column.width >= 520, `narrowed to make room: ${JSON.stringify(docked)}`);
+  const opened = await layout();
+  results.opened = opened;
+  assert.equal(opened.mark, null, `nothing on the stage: ${JSON.stringify(opened)}`);
+  assert.deepEqual([opened.column, opened.composer], [centered.column, centered.composer], `the conversation and the input box stay: ${JSON.stringify(opened)}`);
+  assert.ok(opened.card.left < opened.column.right, `the card is over the column: ${JSON.stringify(opened)}`);
   const middle = side => (side.left + side.right) / 2;
-  assert.ok(Math.abs(middle(docked.latest) - middle(docked.column)) <= 1, `the jump button stays on the column: ${JSON.stringify(docked)}`);
+  assert.ok(Math.abs(middle(opened.latest) - middle(opened.column)) <= 1, `the jump button stays on the column: ${JSON.stringify(opened)}`);
   const kept = await offsetOf(read);
-  results.reading = { message: read.text, before: read.offset, docked: kept };
+  results.reading = { message: read.text, before: read.offset, opened: kept };
   assert.ok(Math.abs(kept - read.offset) <= 1, `the line being read stays: ${read.offset} → ${kept}`);
   if (!await reducedMotion()) assert.deepEqual(await entrances(), ['card:float-in'], 'opening plays the entrance');
-  await page.screenshot({ path: path.join(output, 'docked.png') });
+  await page.screenshot({ path: path.join(output, 'open.png') });
 
   // Another tab and back: the card is there as it was, its entrance not played again.
   await tab(other).click();
@@ -157,7 +153,7 @@ try {
   await card().waitFor();
   const back = await card().evaluate(node => ({ running: node.getAnimations().map(animation => animation.animationName), enter: node.hasAttribute('data-enter') }));
   assert.deepEqual(back, { running: [], enter: false }, 'back on its tab: no entrance');
-  assert.equal((await layout()).mark, 'docked');
+  assert.deepEqual((await layout()).column, centered.column);
   assert.deepEqual(await entrances(), [], 'back on its tab: no entrance started');
   // The search bar, also over the conversation: its entrance as it opens, not again when its tab shows again.
   await pane().locator('.conversation-scroll').focus();
@@ -194,37 +190,33 @@ try {
   results.pill = { narrow: folded.pill, wide: wide.pill };
   assert.ok(!wide.compact && wide.pill.left >= wide.column.right, `with room the whole pill shows, beside the lines: ${JSON.stringify(wide)}`);
 
-  // Too narrow to dock: a popover over the conversation, which keeps its column.
+  // A narrow window: the same, over the conversation, which keeps its column.
   await resizeWindow(app, page, 900, 900);
   const narrow = await layout();
   assert.ok(narrow.compact && narrow.pill.left >= narrow.column.right, `the pill beside the lines: ${JSON.stringify(narrow)}`);
   await pill().click();
   await card().waitFor();
-  const popover = await layout();
-  results.popover = popover;
-  assert.equal(popover.mark, 'popover', JSON.stringify(popover));
-  assert.deepEqual(popover.column, narrow.column, 'the conversation does not move for a popover');
-  await page.screenshot({ path: path.join(output, 'popover.png') });
-  // A press inside it keeps it; one elsewhere in the pane folds it.
+  const over = await layout();
+  results.narrow = over;
+  assert.equal(over.mark, null, JSON.stringify(over));
+  assert.deepEqual(over.column, narrow.column, 'the conversation does not move for the card');
+  await page.screenshot({ path: path.join(output, 'narrow.png') });
+  // A press inside it, on the conversation (inside the column's left part: the turn rail is in the margin, the card at
+  // the right) or Escape: it stays.
   await card().locator('.activity-float-repo').click();
-  assert.equal(await card().count(), 1, 'a press inside the popover keeps it');
-  // On the conversation, inside the column's left part (the turn rail is in the margin, the card at the right).
   const view = await pane().locator('.conversation-scroll').boundingBox();
-  await page.mouse.click(popover.column.left + 30, view.y + view.height / 2);
-  await pill().waitFor();
-  assert.equal(await card().count(), 0);
-  assert.equal((await layout()).mark, null);
-  assert.equal(await activityButton().getAttribute('aria-expanded'), 'false');
-  // Escape folds it; so does the pane's activity button (it does not open it again).
-  await pill().click();
-  await card().waitFor();
+  await page.mouse.click(over.column.left + 30, view.y + view.height / 2);
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  assert.equal(await card().count(), 1, 'the card stays until folded');
+  assert.equal(await activityButton().getAttribute('aria-expanded'), 'true');
+  // The pane's activity button folds it, and opens it again.
+  await activityButton().click();
   await pill().waitFor();
+  assert.equal(await activityButton().getAttribute('aria-expanded'), 'false', 'the activity button folds the card');
   await activityButton().click();
   await card().waitFor();
-  await activityButton().click();
-  await pill().waitFor();
-  assert.equal(await activityButton().getAttribute('aria-expanded'), 'false', 'the activity button folds the popover');
+  assert.deepEqual((await layout()).column, narrow.column);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, output, results }));
 } catch (error) {

@@ -237,8 +237,6 @@ try {
   // Opening a section changes only the content height. A taller dock can fold the same card.
   await openTerminal(340);
   await activityIs(true);
-  // The terminal is centered in the pane: the conversation does not make room for the card over it.
-  assert.notEqual(await page.evaluate(() => document.querySelector('.conversation-stage').dataset.activity), 'docked');
   const compact = await activityLayout();
   assert.equal(compact.content, compact.viewport, 'the compact activity card fits above the open terminal');
   await shellToggle.click();
