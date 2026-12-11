@@ -1,0 +1,103 @@
+// npm run build && node scripts/agy-unread-e2e.mjs [packaged-executable]
+// An Antigravity conversation the user is not looking at, whose reply ends with a command running in the background:
+// when the command ends agy wakes the model, which replies again. Its sidebar row must read as replying while it does
+// (it used to read unread from the first reply on), as background work in between, and unread only once it is done.
+// The installed agy in an isolated HOME, a loopback fake gateway and a private tmux; no real model request.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { createPrivateTmux } from './fixtures/private-tmux.mjs';
+import { startGateway } from './agy-matrix/fake-gateway.mjs';
+import { agySandbox, askBeforeTools, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { showAgentView } from './fixtures/agent-view.mjs';
+
+const agy = findAgy();
+if (!agy) { console.log('SKIP agy-unread-e2e: agy is not installed'); process.exit(0); }
+const command = 'sleep 8; echo woke';
+const plans = {
+  WAKE: [{ text: 'Starting it.', calls: [{ name: 'run_command', args: { CommandLine: command, toolSummary: 'Sleeper', WaitMsBeforeAsync: 500 } }] },
+    // The reply ends while the user looks at another chat.
+    { chunks: [{ text: 'Started; ' }, { text: 'waiting for it.', delay: 4000 }] },
+    // Woken by the command's end: a reply that takes a while.
+    { chunks: [{ text: 'Back after the command.\n' }, { text: 'Woken reply done.', delay: 6000 }] }],
+};
+const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-unread-')));
+const gateway = await startGateway({ plans });
+const sandbox = agySandbox({ gatewayPort: gateway.port, root });
+const privateServer = createPrivateTmux(path.join(root, 'tmux'));
+const profile = path.join(root, 'profile'), project = sandbox.folder('agy-project').path;
+sandbox.trust([project]);
+let app;
+const step = name => console.log(`STEP ${name}`);
+try {
+  await mkdir(profile, { recursive: true });
+  await mkdir(path.join(sandbox.home, '.local', 'bin'), { recursive: true });
+  await symlink(agy, path.join(sandbox.home, '.local', 'bin', 'agy'));
+  await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([{ id: 'agy', name: 'agy 项目', kind: 'local', cwd: project, agent: 'agy' }]));
+  const env = { ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOG_DIR: path.join(root, 'diagnostics') };
+  delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
+  const exe = process.argv[2];
+  app = await _electron.launch({ args: [...(exe ? [] : ['.']), ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], ...(exe && { executablePath: path.resolve(exe) }), env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(30000);
+  await resizeWindow(app, page, 1400, 900).catch(() => {});
+  await showAgentView(page, 'Antigravity');
+  const input = page.locator('form.composer textarea');
+  const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
+  const waitReply = (needle, timeout = 30000) => page.waitForFunction(text => [...document.querySelectorAll('article.message-assistant:not([data-leaving])')].some(el => el.innerText.includes(text)), needle, { timeout });
+  const send = async text => { await ready(); await input.fill(text); await page.locator('form.composer .send-button').click(); };
+  const pane = () => privateServer.tmux('list-panes', '-a', '-F', '#{pane_id} #{session_name}').split('\n').find(line => / lectern-agy-/.test(line))?.split(' ')[0];
+  /** The conversation's sidebar row: its state, dot, label and markers. */
+  const rowState = id => page.evaluate(id => {
+    const row = document.querySelector(`.session-row[data-session-id="${id}"]`);
+    if (!row) return 'gone';
+    const dot = [...row.querySelector('.session-status-dot')?.classList ?? []].filter(name => name.startsWith('state-')).join('+');
+    const label = row.getAttribute('aria-label')?.split(/[，,]\s*/).slice(1).join(' / ') ?? '';
+    return `${row.getAttribute('data-status')} dot=${dot || '-'}${row.hasAttribute('data-unread') ? ' unread' : ''}${row.hasAttribute('data-background') ? ' background' : ''} | ${label}`;
+  }, id);
+  try {
+    step('a reply that leaves a command running in the background');
+    await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
+    await send('hello agy');
+    await waitReply('REPLY to: hello agy');
+    // agy 1.5.29's auto mode would run the command in its own sandbox: ask before tools instead (the card allows it).
+    await askBeforeTools((...args) => privateServer.tmux(...args), pane());
+    await send('WAKE now');
+    const card = page.locator('section.permission-card:not([data-leaving])');
+    await card.waitFor({ timeout: 30000 });
+    const id = await page.locator('.session-row.active').getAttribute('data-session-id');
+    await card.locator('[data-permission-option="1"]').click();
+    step('another chat in front before the reply ends; the first goes on in the background');
+    await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
+    await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.classList.contains('active'), id);
+    const seen = [];
+    const woken = () => gateway.requests.filter(request => request.plan === 'WAKE' && request.step === 2);
+    for (const end = Date.now() + 60000; Date.now() < end; await page.waitForTimeout(250)) {
+      const state = await rowState(id);
+      if (seen.at(-1)?.state !== state) seen.push({ at: Date.now(), state, woken: woken().length });
+      if (woken().length && /dot=state-unread/.test(state) && Date.now() - Date.parse(woken()[0].at) > 8000) break;
+    }
+    console.log('ROW STATES\n' + seen.map(({ state, woken }) => `  ${woken ? 'after wake ' : 'before wake'} ${state}`).join('\n'));
+    const wakeAt = Date.parse(woken()[0]?.at ?? '');
+    assert.ok(wakeAt, 'agy woke the model when the command ended');
+    // Waiting on the command: background work, not unread.
+    assert.ok(seen.some(({ state, woken }) => !woken && /^idle dot=state-background background \|/.test(state)), 'background work before the wake');
+    // Woken: replying, not unread (the woken reply takes about 6 s).
+    assert.ok(seen.some(({ state, woken }) => woken && /^working dot=state-working \|/.test(state)), 'replying after the wake');
+    const early = seen.filter(({ state, at }) => /unread/.test(state) && at < wakeAt + 5500);
+    assert.deepEqual(early.map(({ state }) => state), [], 'no unread marker before the woken reply is done');
+    // Done: unread.
+    assert.match(seen.at(-1).state, /^idle dot=state-unread unread \| 未读$/);
+  } catch (error) {
+    console.error('FAILED', error?.message ?? error);
+    console.error('PANE\n' + (pane() ? privateServer.tmux('capture-pane', '-p', '-t', pane()) : '(none)').split('\n').filter(l => l.trim()).slice(-14).join('\n'));
+    throw error;
+  }
+} finally {
+  await app?.close().catch(() => {});
+  await stopAgyServer(privateServer);
+  await gateway.close();
+  if (!process.env.LECTERN_KEEP_E2E) await rm(root, { recursive: true, force: true });
+}

@@ -43,6 +43,8 @@ export const releaseNotes: ReleaseNote[] = [
     changes: [
       ['上下文圆环改为在自动压缩阈值处填满，悬停时分别显示距自动压缩和模型窗口两条进度条。',
         'The context ring now fills at the auto-compact threshold; its hover card shows that and the model window as two bars.'],
+      ['侧栏里正在回复的对话显示「回复中」，不再被之前未读的回复盖住。',
+        'A conversation that is replying shows so in the sidebar, no longer hidden by an earlier unread reply.'],
       ['活动卡片展开时改回浮在对话上方，对话和输入框不再为它让出一列，点对话或按 Esc 也不会收起它。',
         'The activity card opens over the conversation again: the conversation and input box no longer make room for it, and clicking the conversation or pressing Esc does not fold it.'],
     ],
@@ -61,6 +63,8 @@ export const releaseNotes: ReleaseNote[] = [
         'An Antigravity conversation can rewind to a many-line or long prompt, and long one-line messages send again.'],
       ['Antigravity 对话回退到第一条提问后隔一会儿再发送，回复不再跑到另一段对话里。',
         'After an Antigravity rewind to the first prompt, a later message keeps its reply in the same conversation.'],
+      ['Antigravity 对话在后台命令或子代理还在跑时不再提前标为未读，要等它全部做完。',
+        'An Antigravity conversation is no longer marked unread while its background commands or subagents still run.'],
     ],
   },
   {

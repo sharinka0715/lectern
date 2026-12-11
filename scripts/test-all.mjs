@@ -50,6 +50,7 @@ export const e2eScripts = [
   'agy-models-e2e',
   'agy-commands-e2e',
   'agy-rewind-e2e',
+  'agy-unread-e2e',
   'agy-gateway-effort-e2e',
   'agy-composer-e2e',
   'agy-transcript-e2e',

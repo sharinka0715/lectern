@@ -155,8 +155,9 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
     };
   }
   const offline = options.snapshot?.status === 'offline' || (!options.snapshot && !!options.scanError);
+  // A conversation at work shows so over an earlier reply not read yet (that one is still in its detail and label).
   const dot: SessionDot | undefined = offline || state.kind === 'error' ? 'error' : state.kind === 'waiting' ? 'waiting' :
-    options.unread ? 'unread' : state.kind === 'working' ? 'working' : state.live === true ? 'idle' : undefined;
+    state.kind === 'working' ? 'working' : options.unread ? 'unread' : state.live === true ? 'idle' : undefined;
   return {
     ...state, dot, detail: withUnread(state.detail),
     label: dot === 'unread' && state.kind !== 'working' ? t('sidebar.unread') : state.label,

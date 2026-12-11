@@ -59,10 +59,13 @@ test('offscreen observations preserve and clear working status only for the boun
   assert.equal(sessionSidebarState({ ...live, paneId: undefined, status: 'history' }, { observation }).kind, 'history');
   assert.equal(sessionSidebarState(live, { observation, scanError: 'SSH disconnected' }).kind, 'unknown');
   assert.equal(sessionSidebarState(live, { observation, snapshot }).kind, 'history');
+  // Replying again with an earlier reply not read yet: it shows as replying; the unread reply is in its detail.
   const replyingWithUnread = sessionSidebarState(live, { observation, unread: true });
   assert.equal(replyingWithUnread.label, offscreen.label);
-  assert.equal(replyingWithUnread.dot, 'unread');
+  assert.equal(replyingWithUnread.dot, 'working');
+  assert.equal(replyingWithUnread.unread, true);
   assert.ok(replyingWithUnread.detail.includes(offscreen.detail));
+  assert.match(replyingWithUnread.detail, /未读/);
   const finishedWithUnread = sessionSidebarState({ ...live, status: 'working' }, {
     observation: { ...observation, status: 'idle' }, unread: true,
   });
