@@ -21,6 +21,8 @@ export interface TurnControls {
   running: boolean;
   canStop: boolean;
   queued: string[];
+  /** Antigravity CLI: "send now" went (alt+m); the queue goes in when the current step ends. */
+  queueSending?: boolean;
   rewind?: RewindMenu;
   /** A native rewind put this prompt back in the input box. */
   restoredDraft?: string;

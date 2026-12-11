@@ -2121,5 +2121,6 @@ export class Controller extends EventEmitter {
 function agyTurnControls(read: NonNullable<ReadResult['agy']>, memory: TurnMemory | undefined, controls: { running: boolean; canStop: boolean; queued: string[] }) {
   const box = read.screen.composer, flat = (text: string) => text.replace(/\s+/gu, '');
   const restoredDraft = memory?.restoredDraft && box && !box.empty && !read.screen.busy && (box.folded || flat(box.text) === flat(memory.restoredDraft)) ? memory.restoredDraft : undefined;
-  return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy };
+  return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy,
+    ...(read.screen.queueSending && controls.queued.length && { queueSending: true }) };
 }

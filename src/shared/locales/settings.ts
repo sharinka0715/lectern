@@ -95,4 +95,5 @@ export const settings = {
   waitingToSend: ['等待发送', 'Waiting to send'],
   sendAfterCompact: ['压缩完成后发送', 'Sent after compacting'],
   flushQueue: ['立即发送队列', 'Send queue now'],
+  queueSending: ['正在发送，当前这一步结束后送达', 'Sending: they go in when the current step ends'],
 } as const satisfies Namespace;

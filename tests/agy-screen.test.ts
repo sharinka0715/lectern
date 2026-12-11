@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agyLastTurn, agyScreenStatus, parseAgyScreen } from '../src/agy/screen';
+import { agyLastTurn, agyScreenStatus, parseAgyScreen, queueSpan } from '../src/agy/screen';
 
 const screen = (name: string, styled = false) => readFileSync(new URL(`./fixtures/agy/screens/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8');
 
@@ -33,6 +33,46 @@ test('agy screen: the busy row, queued messages and an interrupted turn', () => 
   assert.equal(stopped.interrupted, true);
   assert.equal(stopped.busy, undefined);
   assert.equal(parseAgyScreen(screen('after-tool')).interrupted, false);
+});
+
+test('agy screen: several queued messages, and "send now" (agy 1.5.29, captured)', () => {
+  // Only the last queued row carries the alt+m hint; the ones above are bare. Read as idle (no busy row) before.
+  const several = parseAgyScreen(screen('queued-several'));
+  assert.equal(several.busy?.label, 'Generating...');
+  assert.deepEqual(several.queued, ['first queued', 'second queued...',
+    'third queued long words long words long words long words long words long words long wor...']);
+  assert.equal(several.queueSending, undefined);
+  assert.equal(several.composer?.empty, true);
+  // The rows alt+m acts on: the queue through the box's bottom rule.
+  const lines = screen('queued-several').replace(/\n$/, '').split('\n');
+  const span = queueSpan(screen('queued-several'))!;
+  assert.match(lines[span.top], /^▸ first queued$/u);
+  assert.match(lines[span.footer], /^─{100,}$/u);
+  assert.match(lines[span.footer - 1], /^>$/u);
+  // After alt+m: no hint on any row, "Sending to agent..." under them, the reply still at work.
+  const sending = parseAgyScreen(screen('queued-sending'));
+  assert.equal(sending.busy?.label, 'Generating...');
+  assert.equal(sending.queued.length, 3);
+  assert.equal(sending.queueSending, true);
+  // Under a step checklist.
+  const steps = parseAgyScreen(screen('steps-queued-several'));
+  assert.deepEqual(steps.queued, ['one while steps run', 'two while steps run']);
+  assert.equal(steps.steps, 2);
+  assert.match(steps.busy?.label ?? '', /^0\/2 steps · /u);
+  const stepsSending = parseAgyScreen(screen('steps-queued-sending'));
+  assert.deepEqual(stepsSending.queued, ['one while steps run', 'two while steps run']);
+  assert.equal(stepsSending.queueSending, true);
+  assert.equal(stepsSending.steps, 2);
+  // The reply on screen ends above them all.
+  assert.equal(agyLastTurn(screen('queued-sending', true))?.text, 'Starting a slow reply.');
+  // A bare "▸ " row not under a hinted one is no queue: a collapsed thought right above an idle box.
+  const rule = '─'.repeat(120);
+  const thought = parseAgyScreen(['> hi', '', '  hello', '▸ Thought for 1s', rule, '>', rule, '  ? for shortcuts', ''].join('\n'));
+  assert.deepEqual(thought.queued, []);
+  assert.equal(queueSpan(['> hi', '▸ Thought for 1s', rule, '>', rule, ''].join('\n')), undefined);
+  // Nothing queued, or a draft in the box (alt+m would send the draft): nothing for alt+m.
+  assert.equal(queueSpan(screen('streaming')), undefined);
+  assert.equal(queueSpan(screen('queued-several').replace(/^>$/mu, '> a draft')), undefined);
 });
 
 test('agy screen: permission, question and trust dialogs', () => {

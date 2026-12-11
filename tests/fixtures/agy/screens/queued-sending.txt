@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD go
+
+  Starting a slow reply.
+⢿  Generating...
+▸ first queued
+▸ second queued...
+▸ third queued long words long words long words long words long words long words long words long words long words lon...
+  ⎿  Sending to agent...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                                     auto · Fake Model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -19,7 +19,7 @@ import { normalizeSessionTitle } from '../shared/session-title';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrides, settingsPathExpression, writePrivateSettings, type PrivateSettingsFile } from '../backend/conversation-settings';
 import { renameReceipts, renameSavedConversation } from './rename';
-import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
@@ -885,6 +885,7 @@ exit 0`, { tag: 'agy.dialog_key' });
       await this.sendMessage(workspace, sessionId, action.text, action.kind === 'steer'); return {};
     }
     if (action.kind === 'sendRestored') { await this.sendRestored(workspace, sessionId, action.text); return {}; }
+    if (action.kind === 'flushQueue') { await this.flushQueue(workspace, sessionId, { paneId, pid: panePid }); return {}; }
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     const screen = parseAgyScreen(await this.capture(workspace, pane.id));
@@ -895,6 +896,28 @@ exit 0`, { tag: 'agy.dialog_key' });
     // Esc stops a reply; with a dialog open it dismisses that instead (a refused tool also ends the turn).
     if (screen.busy || screen.dialog || starting) await this.keys(workspace, pane.id, 'Escape');
     return {};
+  }
+  /**
+   * "Send queue now": alt+m on agy's empty box, as its own hint under the queue says. agy does not stop the reply; it
+   * hands the queued messages over (one USER_INPUT, joined by newlines) once the current step ends, showing "Sending to
+   * agent..." under them until then. Only while a reply runs with messages queued and the box empty (alt+m would send
+   * a draft instead): the key goes in one command that checks the pane and the queue and box rows as read.
+   */
+  private async flushQueue(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId, expected);
+    const frame = await this.capture(workspace, pane.id), screen = parseAgyScreen(frame);
+    if (screen.queueSending) return;
+    const span = queueSpan(frame);
+    if (!screen.busy || screen.dialog || !screen.queued.length || !span) throw new Error(t('native.screenChanged'));
+    let after: AgyScreen;
+    try { after = parseAgyScreen(await this.dialogKey(workspace, pane, frame, span, { keys: ['M-m'] })); }
+    catch (error) { if (error instanceof DialogKeyNotSent) throw new Error(t('native.screenChanged')); throw error; }
+    for (let attempt = 0; !after.queueSending && after.queued.length; attempt++) {
+      if (attempt >= 30) throw new Error(t('native.commandUnconfirmed'));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      after = parseAgyScreen(await this.capture(workspace, pane.id));
+    }
+    diagnostic.event('agy.queue_flushed', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: screen.queued.length });
   }
   /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it: returned as the
    * folder lists it now (`rediscover`; quitting closes many and reads nothing afterwards), with its title. */

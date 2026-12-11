@@ -43,6 +43,8 @@ export interface AgyScreen {
   composer?: AgyComposer;
   busy?: AgyBusy;
   queued: string[];
+  /** alt+m sent the queued messages: agy hands them over once the current step ends ("Sending to agent..."). */
+  queueSending?: boolean;
   dialog?: AgyDialog;
   /** The last turn on screen ended with agy's "Interrupted" row. */
   interrupted: boolean;
@@ -62,6 +64,11 @@ export interface AgyScreen {
 
 const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
 const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
+/** agy 1.5.29 puts the alt+m hint on the last queued message only; the ones above are a bare "▸ text" (a message of
+ * several lines shows its first, a long one ends in "..."), as are all of them once alt+m sent them, with
+ * "  ⎿  Sending to agent..." under them until the current step ends and they go in. */
+const QUEUED_ROW = /^▸ (?!📎 )(.+)$/u;
+const QUEUE_SENDING = /^ {2}⎿ {2}Sending to agent\.\.\.$/u;
 /** The draft's attachments, and a tip agy shows under the busy row: neither ends the rows above the box. */
 const ATTACHED = /^\s*▸ 📎 (\d+) media attached\b/u;
 const TIP = /^└ Tip: /u;
@@ -78,27 +85,32 @@ function checklistFrom(lines: string[], at: number): number | undefined {
   while (index >= 0 && STEP_ROW.test(lines[index])) index--;
   return index >= 0 && STEP_FIRST.test(lines[index]) ? index : undefined;
 }
-interface StatusRows { top: number; busy?: number; queued: string[]; attachments?: number; steps?: number }
+interface StatusRows { top: number; busy?: number; queued: string[]; queueTop?: number; sending?: boolean; attachments?: number; steps?: number }
 /** The rows agy keeps between the turn and the box (whose top rule is row `above`), bottom up: the draft's attachments,
  * queued messages, a tip, the step checklist, and the busy row over them. `top`: the first of them (the turn ends
  * above it); `busy`: the busy row's index, when there is one; `steps`: the checklist's rows. */
 function statusRows(lines: string[], above: number): StatusRows {
   const queued: string[] = [];
-  let attachments: number | undefined, steps: number | undefined;
+  let attachments: number | undefined, steps: number | undefined, queueTop: number | undefined, sending = false;
+  // Within the queue: a bare "▸ " row belongs to it only right above its hinted row or its "Sending" row (a collapsed
+  // thought in the turn reads "▸ Thought for 1s" too).
+  let inQueue = false;
   let index = above - 1;
   for (; index >= 0; index--) {
     const attached = ATTACHED.exec(lines[index]);
-    if (attached) { attachments ??= Number(attached[1]); continue; }
-    if (TIP.test(lines[index])) continue;
-    const match = QUEUED.exec(lines[index]);
-    if (match) { queued.unshift(match[1]); continue; }
+    if (attached) { attachments ??= Number(attached[1]); inQueue = false; continue; }
+    if (TIP.test(lines[index])) { inQueue = false; continue; }
+    if (!queued.length && !sending && QUEUE_SENDING.test(lines[index])) { sending = inQueue = true; continue; }
+    const match = QUEUED.exec(lines[index]) ?? (inQueue ? QUEUED_ROW.exec(lines[index]) : null);
+    if (match) { queued.unshift(match[1]); queueTop = index; inQueue = true; continue; }
+    inQueue = false;
     const first = steps === undefined ? checklistFrom(lines, index) : undefined;
     if (first === undefined) break;
     steps = index - first + 1;
     index = first;
   }
   const busy = index >= 0 && SPINNER.test(lines[index]) ? index : undefined;
-  return { top: busy ?? index + 1, ...(busy !== undefined && { busy }), queued, ...(attachments !== undefined && { attachments }), ...(steps && { steps }) };
+  return { top: busy ?? index + 1, ...(busy !== undefined && { busy }), queued, ...(queueTop !== undefined && { queueTop }), ...(sending && { sending }), ...(attachments !== undefined && { attachments }), ...(steps && { steps }) };
 }
 /** agy's running background tasks, listed under the box above a rule of their own: "  ● [18:07:27] command running",
  * and "  ↓ 1 more" past the fourth; its running subagents the same way: "  ● Agent(self: Helper) · Model  Generating · 9s". */
@@ -182,6 +194,18 @@ function readComposer(rows: string[]): AgyComposer | undefined {
   return { text, empty: !text.trim() && !folded, folded };
 }
 
+/** The rows alt+m acts on (send the queue now): the queued messages through the box's bottom rule, the box empty; none
+ * when nothing is queued or a dialog or survey is up. */
+export function queueSpan(screen: string): { top: number; footer: number } | undefined {
+  const lines = screenLines(screen);
+  const wide = wideRules(lines);
+  if (wide.length < 2) return undefined;
+  const { top, bottom } = boxRules(lines, wide);
+  if (bottom <= top || !readComposer(lines.slice(top + 1, bottom))?.empty) return undefined;
+  const rows = statusRows(lines, top);
+  return rows.queueTop === undefined ? undefined : { top: rows.queueTop, footer: bottom };
+}
+
 export function parseAgyScreen(screen: string): AgyScreen {
   const lines = screenLines(screen);
   const wide = wideRules(lines);
@@ -211,6 +235,7 @@ export function parseAgyScreen(screen: string): AgyScreen {
   // Busy row (with the step checklist under it) and queued messages sit right above the box.
   const rows = statusRows(lines, above);
   result.queued = rows.queued;
+  if (rows.sending) result.queueSending = true;
   if (rows.attachments !== undefined) result.attachments = rows.attachments;
   const spinner = rows.busy !== undefined && (result.composer || result.survey) ? SPINNER.exec(lines[rows.busy]) : null;
   if (spinner) {

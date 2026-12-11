@@ -27,6 +27,10 @@ const plans = {
   SUBAGENT: [{ text: 'Delegating.', calls: [{ name: 'invoke_subagent', args: { TypeName: 'self', Role: 'Greeting Helper', Prompt: 'CHILDJOB say hi' } }] }, { text: 'Main agent done.' }],
   CHILDJOB: [{ text: 'Hi from the subagent.' }],
   GOALX: [{ chunks: [{ text: 'working on it\n' }, { text: 'still going', delay: 5000 }] }, { text: 'all done <!-- GOAL_COMPLETE -->' }],
+  // A turn of several steps (update_steps between them): "send queue now" puts the queue in before its next step.
+  FLUSH: [{ text: 'Flush turn starts.', calls: [{ name: 'update_steps', args: { steps: [{ title: 'Wait', status: 'in_progress' }] } }] },
+    { chunks: [{ text: 'Still on the first step.', delay: 8000 }], calls: [{ name: 'update_steps', args: { steps: [{ title: 'Wait', status: 'done' }] } }] },
+    { text: 'Flush turn finished alone.' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-ui-')));
 const gateway = await startGateway({ plans });
@@ -142,6 +146,20 @@ try {
     await page.locator('form.composer .composer-turn-action').first().click();
     await page.locator('section.turn-queue:not([data-leaving])').waitFor({ timeout: 10000 });
     await waitReply('REPLY to: after the slow one', 30000);
+    step('send the queue now: two queued, alt+m, they go in before the next step');
+    await send('FLUSH go');
+    await waitReply('Flush turn starts.', 15000);
+    for (const text of ['first flushed', 'second flushed']) {
+      await input.fill(text);
+      await page.locator('form.composer .composer-turn-action').first().click();
+      await page.waitForFunction(wanted => [...document.querySelectorAll('section.turn-queue:not([data-leaving]) li')].some(li => li.textContent === wanted), text, { timeout: 10000 });
+    }
+    await page.locator('section.turn-queue:not([data-leaving]) button', { hasText: '立即发送队列' }).click();
+    await page.locator('section.turn-queue [data-queue-sending]').waitFor({ timeout: 10000 });
+    await waitReply('REPLY to: first flushed', 30000);
+    assert.ok(await page.locator('article.message-user:not([data-leaving])', { hasText: 'second flushed' }).count(), 'the queue went in as one message');
+    assert.equal(await page.locator('article.message-assistant:not([data-leaving])', { hasText: 'Flush turn finished alone.' }).count(), 0,
+      'it went in before the turn\'s next step, not after the turn');
     step('switch the model from the picker');
     await ready();
     await page.waitForFunction(() => document.querySelector('.session-settings')?.getAttribute('data-setting-initialization') === 'ready', null, { timeout: 30000 });
@@ -323,7 +341,7 @@ try {
     await waitReply('REPLY to: hello trust', 40000);
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'model', 'terminal', 'btw', 'question', 'write-in',
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'model', 'terminal', 'btw', 'question', 'write-in',
     'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'settings file', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});

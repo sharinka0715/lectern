@@ -1,0 +1,79 @@
+// "Send queue now" in an Antigravity CLI conversation (AgyBackend.flushQueue): a real agy behind the loopback gateway.
+// Two messages queued while a turn of several steps runs (agy 1.5.29 marks only the last with its alt+m hint), alt+m on
+// the empty box: agy hands them over as one message before the turn's next step instead of after the turn.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isolateTmux } from './helpers/private-tmux';
+import { Transport, quoteShell as q } from '../src/backend/transport';
+import { AgyBackend } from '../src/agy/backend';
+import { MessageDisplay } from '../src/core/message-display';
+import type { Workspace } from '../src/shared/types';
+import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
+import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
+
+const agy = findAgy();
+const steps = (status: string) => ({ name: 'update_steps', args: { steps: [{ title: 'Wait', status }] } });
+const plans = {
+  FLUSH: [{ text: 'Flush turn starts.', calls: [steps('in_progress')] },
+    { chunks: [{ text: 'Still on the first step.', delay: 8000 }], calls: [steps('done')] },
+    { text: 'Flush turn finished alone.' }],
+};
+const until = async <T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 20000): Promise<T> => {
+  for (const end = Date.now() + timeoutMs; ;) {
+    const value = await read();
+    if (value !== undefined) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+};
+
+test('agy send queue now: alt+m puts two queued messages in before the next step', { skip: !agy && 'agy is not installed', timeout: 180000 }, async () => {
+  const gateway = await startGateway({ plans });
+  const sandbox = agySandbox({ gatewayPort: gateway.port });
+  const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, sandbox.env);
+  const tmux = isolateTmux('agyflush');
+  const transport = new Transport(undefined, {});
+  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agyflush', ...args].map(q).join(' '), 'agyflush', agy!);
+  const folder = sandbox.folder('project');
+  sandbox.trust([folder.path]);
+  const workspace: Workspace = { id: 'agy-folder', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
+  try {
+    const { id, paneId } = await backend.createSession(workspace);
+    let display = new MessageDisplay(id);
+    const read = async () => {
+      const result = await backend.readSession(workspace, id);
+      display.ingestJsonl(result.jsonl, result.reset, result.reset ? !!result.olderCursor : undefined);
+      return result;
+    };
+    const texts = (role: 'user' | 'assistant') => display.getMessages().filter(message => message.role === role).map(message => message.text);
+    const { panePid } = await until(async () => { const result = await read(); return result.active && result.nativeStatus === 'idle' && result.agy?.screen.composer?.empty ? result : undefined; }, 'an idle box');
+    // Nothing queued: nothing to send now.
+    await assert.rejects(backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' }));
+    await backend.sendMessage(workspace, id, 'FLUSH go');
+    display = new MessageDisplay(id);
+    await until(async () => (await read(), texts('assistant').some(text => text.includes('Flush turn starts.')) || undefined), 'the turn\'s first step');
+    await backend.sendMessage(workspace, id, 'first flushed');
+    await until(async () => { const result = await read(); return result.agy?.screen.queued.length === 1 && result.agy.screen.composer?.empty ? true : undefined; }, 'the first queued');
+    await backend.sendMessage(workspace, id, 'second flushed');
+    const queued = await until(async () => { const result = await read(); return result.agy?.screen.queued.length === 2 ? result : undefined; }, 'both queued');
+    assert.equal(queued.nativeStatus, 'busy', 'busy with two queued (only the last row has the hint)');
+    assert.deepEqual(queued.agy?.screen.queued, ['first flushed', 'second flushed']);
+    await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
+    const after = await read();
+    assert.ok(after.agy?.screen.queueSending || !after.agy?.screen.queued.length, 'sending (or already in)');
+    // Again while they are on their way: nothing more to do.
+    if (after.agy?.screen.queueSending) await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
+    await until(async () => (await read(), texts('assistant').some(text => text.includes('REPLY to: first flushed')) || undefined), 'the reply to the queue', 30000);
+    await until(async () => { const result = await read(); return result.nativeStatus === 'idle' ? result : undefined; }, 'the end of the turn', 30000);
+    assert.ok(texts('user').some(text => text === 'first flushed\nsecond flushed'), `one message: ${JSON.stringify(texts('user'))}`);
+    assert.ok(!texts('assistant').some(text => text.includes('Flush turn finished alone.')), 'in before the next step, not after the turn');
+  } finally {
+    await transport.dispose();
+    await stopAgyServer(tmux);
+    tmux.cleanup();
+    sandbox.remove();
+    await gateway.close();
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});

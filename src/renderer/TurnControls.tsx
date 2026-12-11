@@ -23,6 +23,7 @@ export function TurnPanel({ state, busy, act }: { state?: TurnControls; busy: bo
   if (!state?.queued.length) return null;
   return <section className="turn-queue" aria-label={t('settings.queueLabel')}><header><ListOrdered size={15}/><strong>{t('settings.waitingToSend')}</strong>
     {state.compacting ? <span className="turn-queue-note">{t('settings.sendAfterCompact')}</span>
+      : state.queueSending ? <span className="turn-queue-note" data-queue-sending>{t('settings.queueSending')}</span>
       : <button type="button" disabled={!state.running || busy} onClick={() => act({kind:'flushQueue'})}>{t('settings.flushQueue')}</button>}
   </header><ol>{state.queued.map((text, index) => <li key={index}>{text}</li>)}</ol></section>;
 }

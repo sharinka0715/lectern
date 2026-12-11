@@ -36,8 +36,13 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.4.2',
-    features: [],
+    features: [
+      ['Antigravity 对话支持「立即发送队列」：排队的消息在当前这一步结束后就送进去，不等这一轮结束。',
+        'Antigravity conversations support "Send queue now": queued messages go in once the current step ends instead of after the whole turn (as Antigravity CLI\'s Alt+M does).'],
+    ],
     fixes: [
+      ['Antigravity 对话排了两条以上消息时，不再显示为空闲、停止按钮不再消失，队列也不再只列出最后一条。',
+        'With two or more messages queued, an Antigravity conversation no longer shows as idle or loses its stop button, and the queue lists all of them, not just the last.'],
       ['给 Antigravity 发出消息后，在它开始回复前的一瞬间对话不再显示为空闲、停止按钮也不再消失；这时点停止同样能停下回复。',
         'Right after a message goes to Antigravity, before its reply starts, the conversation no longer shows as idle for a moment and the stop button stays; stopping then stops the reply.'],
     ],
