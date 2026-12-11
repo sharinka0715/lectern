@@ -33,7 +33,8 @@ import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOu
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
 import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
-import { AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
+import { countsSummary } from '../core/background-work';
+import { AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
@@ -183,7 +184,7 @@ export class AgyBackend {
       if (conversation) listed.add(conversation);
       sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), titleSource: row?.title ? 'ai' : undefined,
         ...(conversation && { path: `agy:${conversation}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
-        paneId: pane.id, mapping: 'exact', status: agyAlive(pane) ? states.get(pane.id) ?? 'unknown' : 'history' });
+        paneId: pane.id, mapping: 'exact', ...(agyAlive(pane) ? { status: 'unknown', ...states.get(pane.id) } : { status: 'history' }) });
     }
     // Saved conversations of this folder; one a new chat became stays under the chat's id.
     const owner = new Map([...this.aliases].map(([session, conversation]) => [conversation, session]));
@@ -239,16 +240,19 @@ export class AgyBackend {
     }
   }
   /** The sidebar state of running panes: their screens (a dialog waits, the spinner row works), as in the chat. */
-  private async paneStates(workspace: Workspace, panes: AgyPane[]): Promise<Map<string, SessionInfo['status']>> {
-    const states = new Map<string, SessionInfo['status']>();
+  /** Each pane's state by its screen, with the background work agy lists under its box (`background`, as Claude Code's
+   * discovery gives it: the sidebar shows it for a conversation not open). */
+  private async paneStates(workspace: Workspace, panes: AgyPane[]): Promise<Map<string, Pick<SessionInfo, 'status' | 'background'>>> {
+    const states = new Map<string, Pick<SessionInfo, 'status' | 'background'>>();
     if (!panes.length) return states;
     const separator = `__LECTERN_AGY_${randomUUID()}__`;
     const script = panes.map(pane => `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null; printf '%s' ${q(separator)}`).join('\n');
     const { stdout } = await this.transport.run(workspace, script, { tag: 'agy.states' }).catch(() => ({ stdout: Buffer.alloc(0) }));
     stdout.toString('utf8').split(separator).forEach((screen, index) => {
       if (!panes[index] || !screen.trim()) return;
-      const parsed = parseAgyScreen(screen);
-      states.set(panes[index].id, agyScreenStatus(parsed));
+      const parsed = parseAgyScreen(screen), status = agyScreenStatus(parsed);
+      const background = status === 'idle' ? countsSummary({ shells: parsed.tasks ?? 0, agents: parsed.subagents ?? 0, monitors: 0, workflows: 0 }) : undefined;
+      states.set(panes[index].id, { status, ...(background && { background }) });
     });
     return states;
   }
@@ -277,7 +281,8 @@ export class AgyBackend {
       const conversation = this.conversationOf(sessionId, pane);
       if (!conversation) throw new Error(t('agy.relaunchFirstMessage'));
       const screen = await this.boxScreen(workspace, sessionId, pane);
-      if (!screen.composer?.empty || screen.busy || screen.dialog || screen.queued.length) throw new Error(t('agy.relaunchBusy'));
+      // Restarting ends agy's background commands (it kills them on exit) and subagents.
+      if (!screen.composer?.empty || screen.busy || screen.dialog || screen.queued.length || screen.tasks || screen.subagents) throw new Error(t('agy.relaunchBusy'));
       const { stdout } = await this.transport.run(workspace, agySubagentsScript(conversation), { tag: 'agy.relaunch.subagents', maxBytes: 4 * 1024 * 1024 });
       if (parseAgySubagents(stdout.toString('utf8'))?.some(row => !subagentFile(row).finished)) throw new Error(t('agy.relaunchBusy'));
       await this.livePane(workspace, sessionId, expected);
@@ -393,6 +398,8 @@ fi
 printf '\\0'
 if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-J', '-S', '-150', '-t')} "$p" 2>/dev/null; fi
 printf '\\0'
+${AGY_PROCESS_AGE}
+printf '\\0'
 ${subagents && conversation ? agySubagentsScript(conversation) : ':'}
 ${extra ? `printf '%s' ${q(extra)}
 ${activity || ':'}
@@ -424,7 +431,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
-    const [paneText = '', statusFrame = '', capture = '', subagentRows] = main.split('\0');
+    const [paneText = '', statusFrame = '', capture = '', age = '', subagentRows] = main.split('\0');
     const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
@@ -478,7 +485,11 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const activity = agyNativeActivity(status);
     // The screen decides: a dialog waits, the spinner row works. The status line can lag (agy runs the command
     // now and then) and reports initializing or authenticating while the box already takes input.
-    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting' : 'idle';
+    // Idle with background commands agy lists under its box: Claude Code's "shell" (background-work.ts counts them from
+    // that list; idle then means none, a command killed with an earlier agy included).
+    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting'
+      : screen.tasks ? 'shell' : 'idle';
+    const nativeStartedAt = live ? agyProcessStart(age) : undefined;
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
     const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
     const launch = live ? pane!.launch : undefined;
@@ -488,6 +499,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       screen: '', viewport: '', jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
       hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
+      ...(nativeStartedAt !== undefined && { nativeStartedAt }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
       screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
@@ -952,7 +964,7 @@ exit 0`, { tag: 'agy.dialog_key' });
     const panes = (await this.panes(workspace)).filter(pane => agyAlive(pane) && this.belongs(pane, location) && pane.sessionId);
     const states = await this.paneStates(workspace, panes);
     return panes.map(pane => ({ id: pane.sessionId!, title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const,
-      status: states.get(pane.id) ?? 'unknown' }));
+      status: states.get(pane.id)?.status ?? 'unknown' }));
   }
   /** The pane keys may go to (terminal takeover): agy running there, the PID the caller verified. */
   async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {

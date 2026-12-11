@@ -12,7 +12,7 @@ import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
 import { observeGoal, type GoalInputs } from './goal-observation';
 import { repairSlices } from '../backend/transcript-pages';
 import { observedSessionStatus } from '../core/observed-status';
-import { backgroundCounts, backgroundNotice, countsSummary } from '../core/background-work';
+import { backgroundCounts, backgroundNotice, countsSummary, endedWithEarlierProcess } from '../core/background-work';
 import { runStart, type BackgroundCounts } from '../shared/activity';
 import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
@@ -141,7 +141,9 @@ export function workingDirectory(current: string | undefined, folder: readonly s
  * subagent of the session's folder, each with the state its meta file and the process give
  * (core/subagent-status.ts); otherwise what the loaded transcript says. */
 function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: string) {
-  const live = watch.live ?? 'unknown', base = watch.display.activity.snapshot(live === 'alive');
+  const live = watch.live ?? 'unknown', snapshot = watch.display.activity.snapshot(live === 'alive');
+  // agy kills its background commands when it exits and writes no end for them.
+  const base = watch.workspace.agent === 'agy' ? endedWithEarlierProcess(snapshot, watch.nativeStartedAt) : snapshot;
   const files = watch.subagents?.files ?? [];
   // agy lists every subagent with its state in its own index (agy/backend.ts subagentFile).
   const listed = watch.workspace.agent === 'agy' || listsSubagents(cliVersion, files);
@@ -1216,7 +1218,8 @@ export class Controller extends EventEmitter {
         ? observedSessionStatus(observedStatus && observedStatus !== 'unknown' ? observedStatus : watch.display.status,
           result.nativeStatus, result.session.status === 'error', delegated) : 'idle';
       // What closing this conversation would stop, during or after a reply; after it, the sidebar's and the banner's.
-      const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed) : undefined;
+      const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed,
+        result.agy ? result.agy.screen.tasks ?? 0 : undefined) : undefined;
       watch.afterTurn = status === 'idle' ? counts : undefined;
       watch.snapshot = {
         workspaceId: watch.workspace.id, sessionId: watch.sessionId, paneId: result.session.paneId, panePid: result.panePid,

@@ -1,0 +1,134 @@
+// A real agy (sandbox HOME, loopback fake gateway, private tmux) driven by AgyBackend: a background command after the
+// reply is agy's "shell" state (the conversation idle, the command listed under its box), the sidebar's discovery
+// says so too, and one that agy ended when it exited counts no more once it runs again. Skipped where agy is not installed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { isolateTmux } from './helpers/private-tmux';
+import { Transport, quoteShell as q } from '../src/backend/transport';
+import { AgyBackend } from '../src/agy/backend';
+import { agyPermissionScreen } from '../src/agy/screen';
+import { MessageDisplay } from '../src/core/message-display';
+import { backgroundCounts, endedWithEarlierProcess } from '../src/core/background-work';
+import type { Workspace } from '../src/shared/types';
+import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
+import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+
+const agy = findAgy();
+const command = (line: string, summary: string) => ({ name: 'run_command', args: { CommandLine: line, toolSummary: summary, WaitMsBeforeAsync: 500 } });
+// A loop no other test runs, to see whether it outlives agy. (agy runs commands it deems safe, a bare sleep, in its own
+// sandbox without asking; loops it asks for, and runs them outside.)
+const LONG = 'for i in $(seq 1 293); do sleep 1; done; echo lectern-agy-bg-test';
+const plans = {
+  SHORTBG: [{ text: 'Starting it.', calls: [command('for i in $(seq 1 8); do echo short $i; sleep 1; done', 'Short sleeper')] }, { text: 'It runs.' }],
+  LONGBG: [{ text: 'Starting the long one.', calls: [command(LONG, 'Long sleeper')] }, { text: 'Long one runs.' }],
+};
+const until = async <T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 30000): Promise<T> => {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await read();
+    if (value !== undefined) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+};
+// The long command's processes under agy (its pid), and which of them still run: only the test's own are touched.
+const longUnder = (agyPid: number) => {
+  const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,args=']).toString().trim().split('\n').map(line => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line))
+    .flatMap(match => match ? [{ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] }] : []);
+  const under = new Set([agyPid]);
+  for (let grew = true; grew;) { grew = false; for (const row of rows) if (under.has(row.ppid) && !under.has(row.pid)) { under.add(row.pid); grew = true; } }
+  return rows.filter(row => under.has(row.pid) && row.args.includes('lectern-agy-bg-test')).map(row => row.pid);
+};
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('agy backend: background commands after the reply, in the sidebar, and across a restart', { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
+  const gateway = await startGateway({ plans });
+  const sandbox = agySandbox({ gatewayPort: gateway.port });
+  const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, sandbox.env);
+  const tmux = isolateTmux('agybackground');
+  const transport = new Transport(undefined, {});
+  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agybackground', ...args].map(q).join(' '), 'agybackground', agy!);
+  const folder = sandbox.folder('project');
+  sandbox.trust([folder.path]);
+  const workspace: Workspace = { id: 'agy-background', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
+  let display = new MessageDisplay('');
+  const read = async (id: string) => {
+    const result = await backend.readSession(workspace, id);
+    display.ingestJsonl(result.jsonl, result.reset, result.reset ? !!result.olderCursor : undefined);
+    return result;
+  };
+  type Read = Awaited<ReturnType<typeof read>>;
+  const replied = (text: string) => display.getMessages().some(message => message.role === 'assistant' && message.text.includes(text));
+  const shells = (status: string) => display.activity.snapshot(true).filter(item => item.kind === 'shell' && item.status === status);
+  // As the controller counts them (activityOf, the poll's backgroundCounts).
+  const counts = (r: Read) => backgroundCounts(endedWithEarlierProcess(display.activity.snapshot(true), r.nativeStartedAt), undefined,
+    r.nativeStatus, r.nativeStartedAt, true, r.agy?.screen.tasks ?? 0);
+  // agy's auto mode may run the command without asking: allow it when it asks.
+  const allow = async (id: string, reply: string) => {
+    const dialog = await until(async () => { const r = await read(id); return r.agy?.screen.dialog ?? (replied(reply) ? null : undefined); }, 'the permission dialog or the reply');
+    if (!dialog) return;
+    const frame = await read(id);
+    await backend.answerPermission(workspace, id, frame.session.paneId!, frame.panePid!, agyPermissionScreen(dialog), { kind: 'choose', number: 1 });
+  };
+  const idleBox = (id: string, what: string) => until(async () => { const r = await read(id); return r.active && r.agy?.screen.composer?.empty && !r.agy.screen.busy ? r : undefined; }, what);
+  const longPids: number[] = [];
+  try {
+    // Full access (agy 1.5.29 runs commands it deems safe in a sandbox of its own, which this container may not have):
+    // a first message names the conversation, then it resumes with --dangerously-skip-permissions.
+    const id = (await backend.createSession(workspace)).id;
+    display = new MessageDisplay(id);
+    const first = await idleBox(id, 'an idle box');
+    await backend.sendMessage(workspace, id, 'hello');
+    await until(async () => (await read(id), replied('REPLY to: hello') || undefined), 'the first reply');
+    await backend.closeSession(workspace, id, first.session.paneId!, first.panePid!);
+    const before = Date.now();
+    await backend.resumeSession(workspace, id, true);
+    backend.resetRead(workspace.id, id);
+    display = new MessageDisplay(id);
+    const idle = await idleBox(id, 'the box with full access');
+    // When the process started, to the second (this machine is the target).
+    assert.ok(idle.nativeStartedAt !== undefined && idle.nativeStartedAt > before - 2000 && idle.nativeStartedAt <= Date.now(), `${idle.nativeStartedAt} vs ${before}`);
+    assert.equal(idle.nativeStatus, 'idle');
+    await backend.sendMessage(workspace, id, 'SHORTBG now');
+    await allow(id, 'It runs.');
+    // The reply done, its command runs on: listed under the box, agy's "shell", the conversation idle, one shell running.
+    const running = await until(async () => { const r = await read(id); return replied('It runs.') && !r.agy?.screen.busy && r.agy?.screen.tasks === 1 ? r : undefined; }, 'the reply with its command running');
+    assert.deepEqual([running.nativeStatus, running.session.status, counts(running).shells], ['shell', 'idle', 1]);
+    const listed = (await backend.discover(workspace)).sessions.find(session => session.id === id);
+    assert.deepEqual([listed?.status, listed?.background], ['idle', '1 个终端仍在运行']);
+    // It ends: agy reports it, then nothing runs.
+    const ended = await until(async () => { const r = await read(id); return !r.agy?.screen.busy && !r.agy?.screen.tasks && shells('completed').length ? r : undefined; }, 'the command\'s end');
+    assert.deepEqual([ended.nativeStatus, counts(ended).shells], ['idle', 0]);
+    assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.background, undefined);
+    // A restart: agy ends the command still running and writes no end for it.
+    await backend.sendMessage(workspace, id, 'LONGBG now');
+    await allow(id, 'Long one runs.');
+    const long = await until(async () => { const r = await read(id); return replied('Long one runs.') && !r.agy?.screen.busy && r.agy?.screen.tasks === 1 ? r : undefined; }, 'the long command running');
+    assert.equal(counts(long).shells, 1);
+    longPids.push(...longUnder(long.panePid!));
+    assert.ok(longPids.length > 0, 'the long command runs under agy');
+    // A process start is known to the second (agyProcessStart): the restart comes a few seconds after the command began.
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    await backend.closeSession(workspace, id, long.session.paneId!, long.panePid!);
+    await until(async () => longPids.every(pid => !alive(pid)) || undefined, 'the long command ended with agy', 10000);
+    await backend.resumeSession(workspace, id, true);
+    backend.resetRead(workspace.id, id);
+    display = new MessageDisplay(id);
+    const again = await idleBox(id, 'the resumed box');
+    // The transcript still has it running; it started before this process, so it is not.
+    assert.equal(shells('running').length, 1);
+    assert.ok(again.nativeStartedAt! > long.nativeStartedAt!);
+    assert.deepEqual(endedWithEarlierProcess(shells('running'), again.nativeStartedAt).map(item => item.status), ['unobserved'],
+      JSON.stringify({ since: again.nativeStartedAt, shell: shells('running').map(item => [item.startedAt, item.resumedAt]) }));
+    assert.deepEqual([again.nativeStatus, counts(again).shells], ['idle', 0]);
+  } finally {
+    // Only the test's own command, should it have outlived agy.
+    for (const pid of longPids) if (alive(pid)) try { process.kill(pid); } catch { /* gone */ }
+    await transport.dispose();
+    tmux.cleanup();
+    await gateway.close();
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});

@@ -53,6 +53,20 @@ export function parseAgyPanes(text: string): AgyPane[] {
 }
 /** agy runs as the pane's own process (the launch shell execs it). */
 export const agyAlive = (pane: AgyPane) => !pane.dead && /(^|\/)agy$/.test(pane.command);
+/** In the poll (`$p` the pane, `$lectern_panes` agyPaneProbe's rows): the target's clock and how long the pane's agy
+ * has run (`ps -o etime=`, "[[dd-]hh:]mm:ss" on Linux and macOS). agy ends its background commands when it exits and
+ * writes no end for them: one started before the current process died with an earlier one (agyProcessStart). */
+export const AGY_PROCESS_AGE = `if [ -n "$p" ]; then
+  pp=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v p="$p" '$1 == p {print $2; exit}')
+  case "$pp" in (''|*[!0-9]*) ;; (*) printf '%s %s' "$(date +%s)" "$(ps -o etime= -p "$pp" 2>/dev/null)" ;; esac
+fi`;
+/** When the pane's agy started (ms since the epoch, the target's clock, to the second), from AGY_PROCESS_AGE. */
+export function agyProcessStart(text: string): number | undefined {
+  const match = /^(\d+) +(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text.trim());
+  if (!match) return;
+  const [, now, days = '0', hours = '0', minutes, seconds] = match;
+  return (Number(now) - ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 - Number(seconds)) * 1000;
+}
 
 export interface AgyConversation {
   id: string;

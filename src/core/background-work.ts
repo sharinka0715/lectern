@@ -19,20 +19,34 @@ export interface PendingBackground { agents: number; workflows: number; at?: str
  * subagent with the state its meta file gives, already checked against the process;
  * the subagents counted are exactly the running ones it lists, as the activity card and
  * the task column show them.
+ *
+ * `nativeShells` (Antigravity CLI, agy/screen.ts `tasks`): how many background commands agy lists
+ * under its box as running, its "shell" state; the count then, as a command started on a transcript
+ * page not loaded yet is in it and one killed with an earlier agy process (no end record) is not.
  */
-export function backgroundCounts(activity: readonly SessionActivity[], pending?: PendingBackground, native?: string, since?: number, listed = false): BackgroundCounts {
+export function backgroundCounts(activity: readonly SessionActivity[], pending?: PendingBackground, native?: string, since?: number, listed = false,
+  nativeShells?: number): BackgroundCounts {
   const current = (at?: string) => since === undefined || !at || Date.parse(at) >= since - 1000;
   const running = activity.filter(item => item.status === 'running' && (item.kind === 'monitor' || item.background === true) && (listed && item.kind === 'agent' || current(runStart(item))));
   const count = (kind: SessionActivity['kind']) => running.filter(item => item.kind === kind).length;
   const shellsAllowed = native !== 'idle', delegationAllowed = native !== 'idle' && native !== 'shell';
   const waiting = pending && current(pending.at) ? pending : undefined;
-  const shells = shellsAllowed ? count('shell') : 0;
+  const shells = !shellsAllowed ? 0 : nativeShells ?? count('shell');
   return {
     shells, monitors: count('monitor'),
     agents: listed ? count('agent') : delegationAllowed ? Math.max(count('agent'), waiting?.agents ?? 0) : 0,
     workflows: delegationAllowed ? waiting?.workflows ?? 0 : 0,
     ...(!shells && native === 'shell' && { unknownShells: true }),
   };
+}
+
+/** Antigravity CLI ends its background commands when it exits and writes no end record for them: one of the
+ * conversation's own started before the current agy process (`since`, its start, known to about a second) no longer
+ * runs, its end unknown. One started within a second or two of a restart may be missed; the count is agy's list. */
+export function endedWithEarlierProcess(activity: SessionActivity[], since: number | undefined): SessionActivity[] {
+  if (since === undefined) return activity;
+  return activity.map(item => item.kind === 'shell' && item.background === true && !item.subagent && item.status === 'running'
+    && Date.parse(runStart(item) ?? '') < since - 1000 ? { ...item, status: 'unobserved' } : item);
 }
 
 /** The sidebar and title bar show this detail after Claude's reply. */

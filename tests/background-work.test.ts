@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backgroundCounts, backgroundSummary } from '../src/core/background-work';
+import { backgroundCounts, backgroundSummary, endedWithEarlierProcess } from '../src/core/background-work';
 import { observedSessionStatus } from '../src/core/observed-status';
 import { closeConfirmation } from '../src/renderer/close-confirmation';
 import type { SessionActivity } from '../src/shared/activity';
@@ -64,4 +64,28 @@ test('closing a conversation always asks, and names what it stops with counts', 
     '以下仍在运行，将被停止：正在进行的回复、1 个终端、2 个子代理、1 个监控、1 个工作流。');
   assert.equal(closeConfirmation(false, { shells: 0, agents: 0, monitors: 0, workflows: 0, unknownShells: true }).detail, '回复完成。以下仍在运行，将被停止：终端。');
   assert.equal(closeConfirmation(true).detail, '以下仍在运行，将被停止：正在进行的回复。');
+});
+
+test('Antigravity CLI lists its running background commands under its box: the count is that list\'s', () => {
+  const at = '2026-11-20T10:00:00.000Z';
+  const shell = (id: string) => item(id, 'shell', { background: true, startedAt: at });
+  // Two listed, one of them started on a page of the transcript not loaded yet.
+  assert.deepEqual(backgroundCounts([shell('a')], undefined, 'shell', undefined, true, 2), { shells: 2, monitors: 0, agents: 0, workflows: 0 });
+  // One listed while the transcript still has two running (the other's end not read yet).
+  assert.equal(backgroundCounts([shell('a'), shell('b')], undefined, 'shell', undefined, true, 1).shells, 1);
+  // None listed: none running, whatever the transcript says (one killed with an earlier agy has no end record).
+  assert.equal(backgroundCounts([shell('a')], undefined, 'idle', undefined, true, 0).shells, 0);
+  // Subagents are counted from their list either way.
+  assert.equal(backgroundCounts([shell('a'), item('s', 'agent', { background: true, startedAt: at })], undefined, 'shell', undefined, true, 1).agents, 1);
+});
+
+test('an Antigravity CLI background command started before the current agy process ended with the earlier one', () => {
+  const since = Date.parse('2026-11-20T11:00:00.000Z');
+  const old = item('old', 'shell', { background: true, startedAt: '2026-11-20T10:00:00.000Z' });
+  const fresh = item('new', 'shell', { background: true, startedAt: '2026-11-20T11:00:05.000Z' });
+  const sub = item('sub', 'shell', { background: true, subagent: { id: 'agent-1' }, startedAt: '2026-11-20T10:00:00.000Z' });
+  const done = item('done', 'shell', { background: true, status: 'completed', startedAt: '2026-11-20T10:00:00.000Z' });
+  assert.deepEqual(endedWithEarlierProcess([old, fresh, sub, done], since).map(entry => entry.status), ['unobserved', 'running', 'running', 'completed']);
+  // No process start known (the process not read): unchanged.
+  assert.deepEqual(endedWithEarlierProcess([old], undefined).map(entry => entry.status), ['running']);
 });

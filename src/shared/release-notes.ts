@@ -35,6 +35,18 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.4.1',
+    features: [],
+    fixes: [
+      ['Antigravity 对话回复结束后仍有后台命令在跑时，侧栏不再显示为空闲，而是显示后台任务及其数量。',
+        'An Antigravity conversation whose background commands run on after the reply no longer shows as idle in the sidebar; it shows its background tasks and their number.'],
+      ['Antigravity CLI 退出时结束的后台命令，续接后不再一直显示为运行中。',
+        'Background commands that ended when Antigravity CLI exited no longer show as running after the conversation resumes.'],
+      ['网关模式下换推理强度需要重启 Antigravity CLI，有后台命令在跑时不再允许，以免把它们一起结束。',
+        'Changing the reasoning effort in gateway mode, which restarts Antigravity CLI, is no longer allowed while background commands run, so they are not ended with it.'],
+    ],
+  },
+  {
     version: '0.4.0',
     features: [
       ['支持 Antigravity CLI：左侧活动栏切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',
