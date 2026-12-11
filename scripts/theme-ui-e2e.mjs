@@ -301,11 +301,15 @@ async function verifyGlass() {
   env.LECTERN_GLASS = '1';
   try { await restart(); } finally { delete env.LECTERN_GLASS; }
   await page.waitForFunction(() => document.documentElement.dataset.glass === 'on');
-  assert.equal((await state()).filter, 'blur(24px) saturate(1.7)');
+  // The system's setting is emulated both ways: macOS runners have "Reduce transparency" on, so the host's own
+  // setting made the glass solid there (the app doing as it should, the check assuming it off).
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  const transparencyPref = value => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] });
+  await transparencyPref('no-preference');
+  assert.equal((await state()).filter, 'blur(24px) saturate(1.7)');
+  await transparencyPref('reduce');
   assert.deepEqual(await state(), { glass: 'on', filter: 'none' }, 'the system reduces transparency');
-  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+  await transparencyPref('no-preference');
   assert.equal((await state()).filter, 'blur(24px) saturate(1.7)');
   await openSettings();
   const transparency = settings().getByRole('combobox', { name: '透明效果', exact: true });
@@ -317,6 +321,7 @@ async function verifyGlass() {
   await transparency.selectOption('auto');
   await page.waitForFunction(() => document.documentElement.dataset.glass === 'on');
   await closeSettings();
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
 }
 
 try {

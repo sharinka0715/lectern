@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { CompactReceipt, SessionSnapshot } from '../shared/types';
 import { tip } from './Tooltip';
 import { useAgentWords } from './agents';
@@ -39,12 +40,30 @@ const dots = <svg viewBox="0 0 16 16" width="16" height="16" focusable="false" a
   <circle cx="8" cy="2.5" r="1.6" /><circle cx="4" cy="4.3" r="1.35" opacity=".7" /><circle cx="2.6" cy="8.3" r="1" opacity=".48" />
 </svg>;
 
+/** How long a reply runs with no progress row read before the 正在回复 stand-in comes up in an empty spot. */
+export const STAND_IN_AFTER_MS = 800;
+/** Whether the 正在回复 stand-in shows: at once where a pill was showing (a progress row missed for a read keeps
+ * the pill in place), otherwise only once the reply has run STAND_IN_AFTER_MS with no row. Shown at once, it popped
+ * in as an answered card left and out again as the reply ended: the input area eased twice (content-fade-e2e). */
+function useStandIn(wanted: boolean, pill: boolean) {
+  const [late, setLate] = useState(false), shown = useRef(false);
+  useEffect(() => {
+    if (!wanted) { setLate(false); return; }
+    const timer = setTimeout(() => setLate(true), STAND_IN_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [wanted]);
+  const show = wanted && (late || shown.current);
+  useEffect(() => { shown.current = pill || show; });
+  return show;
+}
+
 /** The pill above the input box: the native progress row while a reply runs (verb, time, tokens), or, while one
  * runs with no such row read (Antigravity's screen, a catch-up read, a settings menu in the way), the same pill
  * saying 正在回复: the breadcrumbs keep that state quiet, so it is always written near the input box. */
 export function TurnProgress({ snapshot, working }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact'> | null; working?: boolean }) {
   const live = snapshot?.turnProgress, words = useAgentWords();
-  if (!live && working) return <div className="turn-progress turn-progress-live" data-turn-progress="working">
+  const standIn = useStandIn(!live && !!working, !!live);
+  if (!live && standIn) return <div className="turn-progress turn-progress-live" data-turn-progress="working">
     {dots}<span role="status" className="turn-progress-label">{t('app.statusWorking')}</span>
   </div>;
   if (!live) return snapshot?.lastCompact ? <CompactSummary key={`${snapshot.sessionId}:${snapshot.lastCompact.id}`} receipt={snapshot.lastCompact} /> : null;
