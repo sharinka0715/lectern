@@ -69,8 +69,10 @@ function kindOf(body) {
   if (/security monitor for autonomous AI coding agents/i.test(systemOf(body))) return 'classifier';
   // The /goal evaluator: a prompt Stop hook asked whether the user's condition holds (all three signs).
   if (!tools.length && /You are evaluating a stop-condition hook in Claude Code/.test(systemOf(body)) && /^Condition: /m.test(lastText)) return 'goal';
-  // The compaction prompt (not a task notification, whose XML also has a <summary> tag).
-  if (!/<task-notification>/.test(lastText) && /create a detailed summary of the conversation|summary of the conversation so far|an <analysis> block followed by a <summary> block/i.test(lastText)) return 'compact';
+  // The compaction prompt (not a task notification, whose XML also has a <summary> tag). 2.1.346's rewind "Summarize
+  // from here" has none of the older phrases, only its closing reminder ("Respond with plain text only — a <summary>
+  // block"); answered with the script of the prompt it names, it got a tool call and failed ("Couldn't summarize").
+  if (!/<task-notification>/.test(lastText) && /create a detailed summary of the conversation|summary of the conversation so far|an <analysis> block followed by a <summary> block|Respond with plain text only\W+an? <summary> block/i.test(lastText)) return 'compact';
   // A background subagent's 3-5 word progress label (every 30 s): a fork of its conversation
   // (its tools, then this prompt) or a request of its own with the label writer's system prompt.
   if (/progress label for a background agent/.test(systemOf(body)) || /Describe (?:your|the agent's) most recent action in 3-5 words/.test(lastText)) return 'progress';

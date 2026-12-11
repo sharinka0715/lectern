@@ -102,6 +102,12 @@ test('compatibility matrix fake API: the marker picks the script, the step follo
     // A task notification's <summary> tag is not the compaction prompt.
     const note = await ask([{ role: 'user', content: '<task-notification><summary>done</summary></task-notification>' }]);
     assert.doesNotMatch(note, /Primary Request/);
+    // 2.1.346's rewind "Summarize from here": only its closing reminder says what it is, while it names a scripted
+    // prompt (answered with that script's tool call it failed: "Couldn't summarize").
+    const from = await ask([{ role: 'user', content: 'go ccm:loop' }, { role: 'user', content: 'Your summary replaces everything from there to the end.\n\n'
+      + 'REMINDER: Do NOT call any tools. Respond with plain text only \u2014 a <summary> block. Tool calls will be rejected and you will fail the task.' }]);
+    assert.match(from, /Primary Request/);
+    assert.doesNotMatch(from, /"name":"Bash"/);
     const models = await fetch(`${api.url}/v1/models`).then(r => r.json());
     assert.ok(models.data.length > 1);
     assert.equal(api.external.length, 0);
