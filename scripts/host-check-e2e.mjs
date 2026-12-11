@@ -11,7 +11,7 @@ import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron } from './fixtures/electron.mjs';
@@ -156,7 +156,9 @@ try {
   await page.locator('.sidebar .workspace-row[data-workspace-id="agy-folder"] .workspace-select').click();
   const agyVersion = page.locator('.host-tools-outdated[data-agy-version="older"]');
   await agyVersion.waitFor();
-  assert.match(await agyVersion.innerText(), /本机的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.5\.28/);
+  // The tested release as the app has it, so a new one needs no change here.
+  const tested = /export const TESTED_AGY = '([^']+)'/.exec(readFileSync(new URL('../src/shared/host-tools.ts', import.meta.url), 'utf8'))[1];
+  assert.match(await agyVersion.innerText(), new RegExp(`本机的 Antigravity CLI 1\\.5\\.20 早于 Lectern 测试过的 ${tested.replaceAll('.', '\\.')}`));
   assert.match(await agyVersion.innerText(), /agy update/);
   assert.equal(await page.locator('.host-tools-notice').count(), 0, 'agy is installed: nothing is missing');
   await page.screenshot({ path: path.join(results, 'host-check-agy-version-zh-CN.png') });

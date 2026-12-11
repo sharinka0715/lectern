@@ -533,6 +533,11 @@ try {
   await page.locator('.message-assistant[data-source="preview"]').last().getByText("已收到你的消息：继续讲讲", { exact: true }).waitFor();
   await scrollBack();
   await settle();
+  // The reply's progress pill shows in the input area before the line is chosen: it comes once the reply has
+  // begun (the fallback one after 800 ms without a progress row, TurnProgress), and the input area growing after
+  // the choice would cover a line chosen just 40 px above it (seen on macOS CI).
+  await page.locator(".turn-progress").waitFor();
+  await settle();
   const reading = await readLine();
   await startFrames();
   await writeFile(path.join(path.dirname(stateFile), "mock-release"), "");
@@ -546,7 +551,7 @@ try {
   report.reading = { line: reading, drift, frames: frames.length, covered: Math.min(...frames.map(frame => frame.read)),
     dock: [frames[0].dock, frames.at(-1).dock].map(Math.round) };
   assert.ok(drift <= 4, `the line being read does not move on screen while new content fades in below (${drift}px)`);
-  assert.ok(report.reading.covered >= 40, "the input area never covers it");
+  assert.ok(report.reading.covered >= 40, "the input area never covers it: " + JSON.stringify(report.reading));
   // Afterwards it is still the same message, where it was. (Not "still the message at the bottom edge":
   // the input area drops by the pill's height and uncovers what was under it, so the next message may
   // now start above the edge, depending on fonts and line wrapping: on CI, without CJK fonts, it did.)
