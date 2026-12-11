@@ -40,6 +40,8 @@ export const agy = {
   composerWaitingPermission: ['Antigravity 在等待工具授权，请在上方选择…', 'Antigravity is waiting for tool permission; choose above…'],
   composerWaitingTerminal: ['Antigravity 正在等待终端里的确认，请查看终端…', 'Antigravity is waiting for a confirmation in the terminal; check it…'],
   composerWorkingNoInput: ['Antigravity 正在处理，暂未识别到它的输入框，请查看终端…', 'Antigravity is working and its input box is not recognized yet; check the terminal…'],
+  withdrawUnread: ['排队的消息已回到 Antigravity CLI 的输入框，但 Lectern 读不全它们，留在了那里。请在终端里修改或清除。',
+    "The queued messages are back in Antigravity CLI's input box, but Lectern couldn't read them whole and left them there. Edit or clear them in the terminal."],
   attachmentsInBox: ['Antigravity CLI 的输入框里已经附有文件，Lectern 没有发送。请在终端里发送或清除它们后再试。',
     "Antigravity CLI's input box already has attachments, so Lectern didn't send. Send or clear them in the terminal, then try again."],
   imageNotAttached: ['Antigravity CLI 没有接受图片 {name} 作为附件（文件不在或无法读取），Lectern 没有发送这条消息。',

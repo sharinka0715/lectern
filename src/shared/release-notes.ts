@@ -43,6 +43,8 @@ export const releaseNotes: ReleaseNote[] = [
     features: [
       ['Antigravity 对话支持「立即发送队列」：排队的消息在当前这一步结束后就送进去，不等这一轮结束。',
         'Antigravity conversations support "Send queue now": queued messages go in once the current step ends instead of after the whole turn (as Antigravity CLI\'s Alt+M does).'],
+      ['回复进行中可以把排队的消息撤回到输入框（Claude Code 和 Antigravity），回复不受影响。',
+        'While a reply runs, queued messages can be taken back into the box to edit (Claude Code and Antigravity); the reply goes on.'],
     ],
     fixes: [
       ['Antigravity 的自动压缩不再被标成手动压缩，压缩结果也有了用时。', 'Antigravity\'s automatic compactions are no longer labelled manual, and their compaction line has a duration.'],

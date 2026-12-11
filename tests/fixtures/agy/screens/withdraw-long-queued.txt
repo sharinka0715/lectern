@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD multi
+
+  Starting a slow reply.
+  held part two
+  held part three
+
+────────────────────────────────────────────────────────────
+> HOLD long
+
+  Starting a slow reply.
+⣻  Generating...
+└ Tip: Use /skills to browse and manage agent skills.
+▸ oscar long word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 wo...
+▸ papa short (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

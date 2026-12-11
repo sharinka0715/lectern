@@ -19,7 +19,8 @@ import { normalizeSessionTitle } from '../shared/session-title';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrides, settingsPathExpression, writePrivateSettings, type PrivateSettingsFile } from '../backend/conversation-settings';
 import { renameReceipts, renameSavedConversation } from './rename';
-import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { agyLastTurn, agyScreenStatus, composerSpan, composerWhole, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, type AgyComposer, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
+import { matchQueued, withdrawnInBox } from './withdraw';
 import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
 import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
@@ -115,6 +116,9 @@ export class AgyBackend {
   private readonly surveyKeys = new Map<string, Promise<boolean>>();
   /** Messages sent until their replies show (send-start.ts): at work meanwhile. */
   private readonly starts = new SendStarts();
+  /** Messages Lectern sent while a reply ran (agy queued them), by pane and its process, oldest first: the text "Back
+   * to the box" returns (agy's queue rows show only first lines). The latest QUEUED_KEPT. */
+  private readonly queuedSent = new Map<string, { pid: number; texts: string[] }>();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -775,19 +779,22 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
    * changes (every 20 ms, at most REDRAW_POLLS times) and the screen read back: one round trip a key over SSH.
    * Refused (nothing sent): DialogKeyNotSent. The transport failing after the guards: the key may have gone.
    */
-  private async dialogKey(workspace: Workspace, pane: AgyPane, frame: string, span: { top: number; footer: number }, send: { keys: string[] } | { text: string }): Promise<string> {
+  private async dialogKey(workspace: Workspace, pane: AgyPane, frame: string, span: { top: number; footer: number }, send: DialogSend,
+    settle?: { holds: string; polls: number }): Promise<string> {
     const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
     const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
     const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
     const refused = `LECTERN_AGY_NOT_SENT_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
-    const key = 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
+    const key = 'commands' in send ? send.commands.join('\n')
+      : 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
+    // `settle`: the screen changed is not enough while this shell test (on $lectern_now) holds.
     const { stdout } = await this.transport.run(workspace, `[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || { printf '%s' ${q(refused)}; exit 0; }
 lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
 [ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || { printf '%s' ${q(refused)}; exit 0; }
 lectern_before=$(${capture})
 ${key}
 lectern_wait=0
-while [ "$lectern_wait" -lt ${REDRAW_POLLS} ]; do sleep 0.02; [ "$(${capture})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done
+while [ "$lectern_wait" -lt ${settle?.polls ?? REDRAW_POLLS} ]; do sleep 0.02; lectern_now=$(${capture}); [ "$lectern_now" != "$lectern_before" ] && ! { ${settle?.holds ?? 'false'}; } && break; lectern_wait=$((lectern_wait + 1)); done
 printf '%s' ${q(sent)}
 ${capture}
 exit 0`, { tag: 'agy.dialog_key' });
@@ -836,7 +843,10 @@ exit 0`, { tag: 'agy.dialog_key' });
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
+    // While a reply runs agy queues it (alt+m too, until the step ends): kept for "Back to the box" (withdrawQueue).
+    const queues = steer || !!before.busy || before.queued.length > 0 || this.starts.pending(pane.id);
     await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
+    if (queues) this.noteQueued(pane, text.replace(/\r\n/g, '\n'));
     // A slash command may run at once with no reply at all (/clear, /rename): only a message waits for its reply.
     if (!text.trimStart().startsWith('/')) this.starts.note(pane.id);
     diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length, images: images.length });
@@ -886,6 +896,7 @@ exit 0`, { tag: 'agy.dialog_key' });
     }
     if (action.kind === 'sendRestored') { await this.sendRestored(workspace, sessionId, action.text); return {}; }
     if (action.kind === 'flushQueue') { await this.flushQueue(workspace, sessionId, { paneId, pid: panePid }); return {}; }
+    if (action.kind === 'withdrawQueue') return this.withdrawQueue(workspace, sessionId, { paneId, pid: panePid });
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     const screen = parseAgyScreen(await this.capture(workspace, pane.id));
@@ -918,6 +929,110 @@ exit 0`, { tag: 'agy.dialog_key' });
       after = parseAgyScreen(await this.capture(workspace, pane.id));
     }
     diagnostic.event('agy.queue_flushed', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: screen.queued.length });
+  }
+  /**
+   * "Back to the box": agy's Up on the box's top line takes all the queued messages back into its box (joined by
+   * newlines; also once alt+m sent them) and the reply goes on. Up in an empty box with nothing queued brings back
+   * agy's history instead, and the turn can end (agy sending the queue) between reading the rows and the key: then the
+   * box would show the message just sent, the same text. So a letter goes in first, in the same guarded command: Up
+   * puts the queue in its place, or (nothing queued any more) leaves it, and the letter means the queue went out.
+   * The box is then emptied without Esc (which stops the reply). The text returned is what Lectern queued (the rows
+   * show first lines only); the screen's only when the box shows all of it.
+   */
+  private async withdrawQueue(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<{ withdrawn?: string; alreadySent?: boolean }> {
+    const pane = await this.livePane(workspace, sessionId, expected);
+    let rows: string[] = [], after: string | undefined, sentinel = SENTINEL;
+    for (let attempt = 0; after === undefined; attempt++) {
+      const frame = await this.capture(workspace, pane.id), screen = parseAgyScreen(frame), span = queueSpan(frame);
+      // A refused guard, and the rows went with the box still empty: the turn ended and agy sent them (nothing typed).
+      if (attempt && !screen.queued.length && screen.composer?.empty && !screen.dialog) { this.forgetQueued(pane, matchQueued(rows, this.queuedTexts(pane))); return { alreadySent: true }; }
+      if (!screen.queued.length || !span || screen.dialog || screen.survey || screen.completion || screen.attachments || !screen.composer?.empty)
+        throw new Error(t('native.screenChanged'));
+      rows = screen.queued;
+      // A message that is the letter itself would look like the queue gone: another letter then.
+      sentinel = rows.length === 1 && rows[0].trim() === SENTINEL ? 'y' : SENTINEL;
+      try {
+        after = await this.dialogKey(workspace, pane, frame, span, { commands: [this.tmux('send-keys', '-l', '-t', pane.id, sentinel), this.tmux('send-keys', '-t', pane.id, 'Up')] },
+          { holds: `printf '%s\\n' "$lectern_now" | grep -qx ${q(`> ${sentinel}`)}`, polls: 50 });
+      } catch (error) {
+        if (!(error instanceof DialogKeyNotSent)) throw error;
+        if (attempt + 1 >= WITHDRAW_TRIES) throw new Error(t('native.screenChanged'));
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    }
+    let screen = parseAgyScreen(after);
+    // agy slow to take the Up: the letter still over the queue rows (Up comes before any later key).
+    for (let wait = 0; screen.composer?.text === sentinel && screen.queued.length && wait < 20; wait++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      after = await this.capture(workspace, pane.id); screen = parseAgyScreen(after);
+    }
+    if (screen.composer?.text === sentinel && !screen.composer.folded) {
+      if (screen.queued.length) throw new Error(t('native.commandUnconfirmed'));
+      // Up found nothing queued: the turn ended as it came and agy had sent the queue. The letter goes again.
+      await this.eraseBox(workspace, pane, after, 1);
+      this.forgetQueued(pane, matchQueued(rows, this.queuedTexts(pane)));
+      diagnostic.event('agy.queue_withdraw_late', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: rows.length });
+      return { alreadySent: true };
+    }
+    if (!screen.composer || screen.composer.empty || screen.queued.length) throw new Error(t('native.commandUnconfirmed'));
+    return this.takeWithdrawn(workspace, sessionId, pane, rows, after, screen.composer);
+  }
+  /** The queue is in agy's box (`frame`): its text as queued, then the box emptied. Lectern's own record of what it
+   * queued when every row matches one and the box shows that; else the box itself when it shows all of it, as typed.
+   * Neither: the text stays in agy's box for the user (agy.withdrawUnread). */
+  private async takeWithdrawn(workspace: Workspace, sessionId: string, pane: AgyPane, rows: string[], frame: string, box: AgyComposer): Promise<{ withdrawn: string }> {
+    const matched = matchQueued(rows, this.queuedTexts(pane));
+    const recorded = matched.every(text => text !== undefined) ? matched.join('\n') : undefined;
+    const source = recorded !== undefined && withdrawnInBox(recorded, box) ? 'record' : composerWhole(frame) ? 'screen' : undefined;
+    diagnostic.event('agy.queue_withdrawn', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: rows.length,
+      matched: matched.filter(Boolean).length, folded: box.folded, source: source ?? 'none' });
+    if (!source) throw new Error(t('agy.withdrawUnread'));
+    const withdrawn = source === 'record' ? recorded! : box.text;
+    await this.eraseBox(workspace, pane, frame, Math.max(withdrawn.split('\n').length, box.text.split('\n').length) + 1);
+    this.forgetQueued(pane, matched);
+    return { withdrawn };
+  }
+  /**
+   * Empty agy's box with no Esc (it would stop the reply) and no Ctrl+C (twice quits agy): from the end of the draft,
+   * Ctrl+U (the line up to the cursor) and Backspace (into the line above) for each of `lines` (more do nothing), bound
+   * to the box's rows as read (`frame`). Read back until empty; a refused guard or a box not yet empty, again (twice).
+   */
+  private async eraseBox(workspace: Workspace, pane: AgyPane, frame: string, lines: number): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const span = composerSpan(frame);
+      if (!span) throw new Error(t('native.commandUnconfirmed'));
+      const commands = [this.tmux('send-keys', '-t', pane.id, 'C-End')];
+      for (let left = lines; left > 0; left -= ERASE_CHUNK)
+        commands.push(this.tmux('send-keys', '-t', pane.id, ...Array.from({ length: Math.min(left, ERASE_CHUNK) }, () => ['C-u', 'BSpace']).flat()));
+      commands.push(this.tmux('send-keys', '-t', pane.id, 'C-u'));
+      try { frame = await this.dialogKey(workspace, pane, frame, span, { commands }); }
+      catch (error) { if (!(error instanceof DialogKeyNotSent)) throw error; frame = await this.capture(workspace, pane.id); }
+      for (let read = 0; read < 10; read++) {
+        const box = parseAgyScreen(frame).composer;
+        if (box?.empty) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        frame = await this.capture(workspace, pane.id);
+      }
+    }
+    throw new Error(t('native.commandUnconfirmed'));
+  }
+  private noteQueued(pane: AgyPane, text: string) {
+    const kept = this.queuedSent.get(pane.id);
+    const texts = kept?.pid === pane.pid ? kept.texts : [];
+    texts.push(text);
+    this.queuedSent.set(pane.id, { pid: pane.pid, texts: texts.slice(-QUEUED_KEPT) });
+  }
+  private queuedTexts(pane: AgyPane): string[] {
+    const kept = this.queuedSent.get(pane.id);
+    return kept?.pid === pane.pid ? kept.texts : [];
+  }
+  /** Drop the record of messages no longer queued (taken back, or sent): the newest of each text. */
+  private forgetQueued(pane: AgyPane, texts: (string | undefined)[]) {
+    const kept = this.queuedTexts(pane);
+    for (const text of texts) {
+      const at = text === undefined ? -1 : kept.lastIndexOf(text);
+      if (at >= 0) kept.splice(at, 1);
+    }
   }
   /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it: returned as the
    * folder lists it now (`rediscover`; quitting closes many and reads nothing afterwards), with its title. */
@@ -1222,6 +1337,17 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
 }
 
 /** The session's running pane among `panes`, as keys may go to it: agy alive there, the expected pane and process. */
+/** What a guarded key command sends (dialogKey): named keys, literal text, or tmux commands run one after another. */
+type DialogSend = { keys: string[] } | { text: string } | { commands: string[] };
+/** The letter typed before Up when taking the queue back (withdrawQueue): Up on the box's top line puts the queue in
+ * place of a draft, and leaves a draft alone with nothing queued, where in an empty box it brings back agy's history. */
+const SENTINEL = 'x';
+/** Guard refusals (a Tip row came or went, the spinner's label moved into the rows) read again and tried again. */
+const WITHDRAW_TRIES = 4;
+/** Ctrl+U and Backspace pairs per send-keys when emptying the box (eraseBox). */
+const ERASE_CHUNK = 64;
+/** Queued messages kept per pane (AgyBackend.queuedSent). */
+const QUEUED_KEPT = 32;
 function checkedPane(panes: AgyPane[], sessionId: string, expected?: { paneId: string; pid: number }): AgyPane {
   const pane = panes.find(item => item.sessionId === sessionId.toLowerCase());
   if (!pane || pane.dead) throw new Error(t('agy.noPane'));

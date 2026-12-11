@@ -168,7 +168,9 @@ function wideRules(lines: string[]): number[] {
   return lines.flatMap((line, index) => RULE.test(line) && [...line].length >= Math.max(80, widest - 2) ? [index] : []);
 }
 
-const FOLD = /^↑ \d+ more lines?$/u;
+/** A tall draft scrolls in the box: "↑ N more lines" over it (the cursor near its end, as after Up took the queue back),
+ * "↓ N more lines" under it (the cursor near its start). */
+const FOLD = /^[↑↓] \d+ more lines?$/u;
 // "[Pasted text #1 +40 lines]"; agy 1.5.29 also folds a long single line: "[Pasted text #1 2640 chars]".
 const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?| \d+ chars?)?\]/u;
 
@@ -204,6 +206,37 @@ export function queueSpan(screen: string): { top: number; footer: number } | und
   if (bottom <= top || !readComposer(lines.slice(top + 1, bottom))?.empty) return undefined;
   const rows = statusRows(lines, top);
   return rows.queueTop === undefined ? undefined : { top: rows.queueTop, footer: bottom };
+}
+
+/** The box from its top rule to its bottom rule: keys that edit the draft are bound to these rows (dialogKey). */
+export function composerSpan(screen: string): { top: number; footer: number } | undefined {
+  const lines = screenLines(screen);
+  const wide = wideRules(lines);
+  if (wide.length < 2) return undefined;
+  const { top, bottom } = boxRules(lines, wide);
+  return bottom > top && readComposer(lines.slice(top + 1, bottom)) ? { top, footer: bottom } : undefined;
+}
+
+/** Terminal cells a row takes: East Asian wide and emoji characters count two. */
+function cells(text: string): number {
+  let count = 0;
+  for (const char of text) count += /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u.test(char) ? 2 : 1;
+  return count;
+}
+/** The box shows its draft whole and as typed: nothing scrolled out or folded into a placeholder, and no row agy may
+ * have wrapped. agy wraps a line at a space when the next word does not fit (a long word at the box's edge), so a row
+ * break is a newline of the draft only where the next row's first word would have fitted on the row (with a margin). */
+export function composerWhole(screen: string): boolean {
+  const lines = screenLines(screen);
+  const wide = wideRules(lines);
+  if (wide.length < 2) return false;
+  const { top, bottom } = boxRules(lines, wide);
+  const rows = lines.slice(top + 1, bottom), box = readComposer(rows);
+  if (!box || box.folded) return false;
+  // Text columns: the rule's width less the two of the "> " prefix and one agy keeps free.
+  const width = [...lines[top]].length - 3;
+  const texts = rows.map((row, index) => index === 0 || row.startsWith('  ') ? row.slice(2) : row);
+  return texts.every((row, index) => index === texts.length - 1 || cells(row) + 1 + cells(texts[index + 1].trimStart().split(' ')[0]) <= width - 2);
 }
 
 export function parseAgyScreen(screen: string): AgyScreen {

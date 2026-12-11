@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD one
+
+  Starting a slow reply.
+  held part two
+  held part three
+
+────────────────────────────────────────────────────────────
+> HOLD two
+
+  Starting a slow reply.
+⣻  Generating...
+└ Tip: In /diff, press c to add inline comments and send them as feedback.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> bravo first
+  bravo second
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

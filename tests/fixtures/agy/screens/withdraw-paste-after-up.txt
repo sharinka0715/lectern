@@ -1,0 +1,40 @@
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD chars
+
+  Starting a slow reply.
+  held part two
+  held part three
+
+────────────────────────────────────────────────────────────
+> HOLD lines
+
+  Starting a slow reply.
+⣟  Working...
+└ Tip: Press ? to see keyboard shortcuts.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> ↑ 20 more lines
+  romeo pasted line 21
+  romeo pasted line 22
+  romeo pasted line 23
+  romeo pasted line 24
+  romeo pasted line 25
+  romeo pasted line 26
+  romeo pasted line 27
+  romeo pasted line 28
+  romeo pasted line 29
+  romeo pasted line 30
+  romeo pasted line 31
+  romeo pasted line 32
+  romeo pasted line 33
+  romeo pasted line 34
+  romeo pasted line 35
+  romeo pasted line 36
+  romeo pasted line 37
+  romeo pasted line 38
+  romeo pasted line 39
+  romeo pasted line 40
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

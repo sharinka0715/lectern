@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD multi
+
+  Starting a slow reply.
+⣷  Generating...
+└ Tip: Press ctrl+b to send a long task to the background.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> mike line one
+  mike line two
+  mike line three
+  november single
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

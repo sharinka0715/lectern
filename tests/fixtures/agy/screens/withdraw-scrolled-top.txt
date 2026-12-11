@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       Enterprise Gateway
+    ▀▀▀▀▀▀▀▀      Fake Model
+   ▄▀▀    ▀▀▄     /home/user/project
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> HOLD top
+
+  Starting a slow reply.
+⣻  Generating...
+└ Tip: Use /tasks to see background tasks and their status.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> romeo pasted line 1
+  romeo pasted line 2
+  romeo pasted line 3
+  romeo pasted line 4
+  romeo pasted line 5
+  romeo pasted line 6
+  romeo pasted line 7
+  romeo pasted line 8
+  romeo pasted line 9
+  romeo pasted line 10
+  romeo pasted line 11
+  romeo pasted line 12
+  romeo pasted line 13
+  romeo pasted line 14
+  romeo pasted line 15
+  romeo pasted line 16
+  romeo pasted line 17
+  romeo pasted line 18
+  romeo pasted line 19
+  romeo pasted line 20
+  ↓ 20 more lines
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
