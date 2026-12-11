@@ -34,7 +34,7 @@ import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
 import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { countsSummary } from '../core/background-work';
-import { AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
+import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
@@ -400,6 +400,8 @@ if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-J', '-S', '-150',
 printf '\\0'
 ${AGY_PROCESS_AGE}
 printf '\\0'
+${AGY_COMPACT_OVERRIDE}
+printf '\\0'
 ${subagents && conversation ? agySubagentsScript(conversation) : ':'}
 ${extra ? `printf '%s' ${q(extra)}
 ${activity || ':'}
@@ -431,7 +433,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
-    const [paneText = '', statusFrame = '', capture = '', age = '', subagentRows] = main.split('\0');
+    const [paneText = '', statusFrame = '', capture = '', age = '', compactOverride = '', subagentRows] = main.split('\0');
     const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
@@ -491,7 +493,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       : screen.tasks ? 'shell' : 'idle';
     const nativeStartedAt = live ? agyProcessStart(age) : undefined;
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
-    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }) : undefined;
+    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }, live ? compactOverride.trim() || undefined : undefined) : undefined;
     const launch = live ? pane!.launch : undefined;
     const observation = line && launch?.gateway ? agyGatewayObservation(line, launch) : line;
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),

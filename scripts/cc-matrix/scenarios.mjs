@@ -66,7 +66,7 @@ export const FEATURES = [
   { id: 'hooks-off', title: 'Recording hooks turned off again: a new chat\'s --settings has no hooks, Settings says the screen is read' },
   { id: 'thinking', title: 'Thinking folded into a thought row' },
   { id: 'tasks', title: 'Task list tool (TodoWrite / TaskCreate)' },
-  { id: 'context-window', title: 'Context hover card with a 100K auto-compact window: from 2.1.336 the native share is of that window, shown beside the model window' },
+  { id: 'context-window', title: 'Context ring and hover card with a 100K auto-compact window: full where Claude Code compacts (that window less 33,000; from 2.1.336 inferred from the native share), the model window beside it' },
   { id: 'queue', title: 'Queue a message during a reply' },
   { id: 'steer', title: 'Steer (send now) during a reply' },
   { id: 'interrupt', title: 'Interrupt a reply (stop button)' },
@@ -1256,16 +1256,24 @@ export const SCENARIOS = [
         const model = Number(/(?:模型窗口|窗口容量) ([\d,]+) tokens/.exec(detail)?.[1].replace(/,/g, ''));
         assert.ok(model > 100000, `the model window is named: ${detail}`);
         const modelShare = `${Math.round(60000 / model * 1000) / 10}%`;
+        const tokens = value => value.toLocaleString('en-US'), escape = text => text.replace(/[.()]/g, '\\$&');
         if (compareVersions(ctx.version, '2.1.336') >= 0) {
-          // The native share is of the auto-compact window; the ring keeps it and the card names both windows.
-          assert.equal(label, '60%');
-          assert.match(detail, new RegExp(`模型窗口 ${model.toLocaleString('en-US')} tokens，已用 ${modelShare.replace('.', '\\.')}\\n自动压缩窗口约 100,000 tokens，已用 60%$`));
+          // The native share is of the 100,000 auto-compact window; Claude Code compacts 33,000 short of it, at 67,000
+          // (probe-compact-threshold.mjs): the ring is 60,000 of that, the card names both.
+          assert.equal(label, '90%');
+          assert.match(detail, new RegExp(`自动压缩阈值约 67,000 tokens，已用 89\\.6%\\n模型窗口 ${tokens(model)} tokens，已用 ${escape(modelShare)}$`));
         } else {
-          // Older versions report the share of the model window: one window, as before.
-          assert.equal(label, `${Math.round(60000 / model * 100)}%`);
-          assert.match(detail, new RegExp(`窗口容量 ${model.toLocaleString('en-US')} tokens\\n窗口已用 ${Math.round(60000 / model * 100)}%`));
-          assert.doesNotMatch(detail, /自动压缩/);
+          // Older versions report the share of the model window: the threshold is worked out from that window.
+          const threshold = model - 33000, share = Math.round(60000 / threshold * 1000) / 10;
+          assert.equal(label, `${Math.round(60000 / threshold * 100)}%`);
+          assert.match(detail, new RegExp(`自动压缩阈值 ${tokens(threshold)} tokens，已用 ${escape(`${share}%`)}\\n模型窗口 ${tokens(model)} tokens，已用 ${escape(modelShare)}$`));
         }
+        // For the record: the ring and its card (both bars).
+        await meter.hover();
+        await page.locator('.hover-tip[data-card]').waitFor({ timeout: 5_000 }).catch(() => {});
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: path.join(ctx.dir, 'context-window.hover.png') }).catch(() => {});
+        await page.mouse.move(5, 5);
       });
     },
   },

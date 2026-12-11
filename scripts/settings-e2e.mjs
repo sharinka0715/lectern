@@ -339,7 +339,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-setting-kind="model"]')?.textContent.includes('Reported model'));
   assert.equal((await effort.innerText()).trim(), '推理强度', 'Missing report does not borrow an older menu effort');
   assert.match(await page.locator('.session-context-usage').innerText(), /用量未知/);
-  assert.match(await page.locator('.session-context-usage').getAttribute('data-tip-detail'), /窗口容量 1,000,000 tokens/);
+  assert.match(await page.locator('.session-context-usage').getAttribute('data-tip-detail'), /模型窗口 1,000,000 tokens/);
   await app.evaluate(() => {
     const f = globalThis.__settingsFixture, s = f.ensure(f.selected).snapshot;
     Object.assign(s.statusLine, { effort: 'medium', usedPercentage: 3, inputTokens: 28971 }); f.publish();
@@ -348,7 +348,7 @@ try {
   assert.match(await effort.getAttribute('data-tip-detail'), /状态栏上报/);
   assert.equal(await effort.getAttribute('data-current-option-id'), '');
   assert.match(await page.locator('.session-context-usage').innerText(), /3%/);
-  assert.match(await page.locator('.session-context-usage progress').getAttribute('aria-valuetext'), /28,971 \/ 1,000,000 tokens/);
+  assert.match(await page.locator('.session-context-usage progress').getAttribute('aria-valuetext'), /28,971 \/ 967,000 tokens/);
   assert.equal(await calls(), beforeStatus, 'Incoming status lines cause no picker reads');
   await effort.click();
   const nativeEffort = page.locator('[data-setting-menu="effort"]');

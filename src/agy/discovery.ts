@@ -60,6 +60,13 @@ export const AGY_PROCESS_AGE = `if [ -n "$p" ]; then
   pp=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v p="$p" '$1 == p {print $2; exit}')
   case "$pp" in (''|*[!0-9]*) ;; (*) printf '%s %s' "$(date +%s)" "$(ps -o etime= -p "$pp" 2>/dev/null)" ;; esac
 fi`;
+/** AGY_CLI_AUTO_COMPACT_OVERRIDE in the environment agy started with (after AGY_PROCESS_AGE, which finds its pid
+ * `pp`): /proc on Linux, `ps -E` (the command, then its environment) on macOS. Lectern checks the value
+ * (compact-threshold.ts); one with a space is none agy takes. */
+export const AGY_COMPACT_OVERRIDE = `case "\${pp:-}" in (''|*[!0-9]*) ;; (*)
+  if [ -r "/proc/$pp/environ" ]; then tr '\\000' '\\n' < "/proc/$pp/environ"
+  else ps -E -ww -o command= -p "$pp" 2>/dev/null | tr ' ' '\\n'; fi | sed -n 's/^AGY_CLI_AUTO_COMPACT_OVERRIDE=//p' | head -n 1 | head -c 64 ;;
+esac`;
 /** When the pane's agy started (ms since the epoch, the target's clock, to the second), from AGY_PROCESS_AGE. */
 export function agyProcessStart(text: string): number | undefined {
   const match = /^(\d+) +(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text.trim());

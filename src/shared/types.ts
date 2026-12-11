@@ -360,6 +360,8 @@ export interface NativeStatusLineObservation {
   inputTokens?: number;
   /** The running CLI's version, from the status line callback. */
   version?: string;
+  /** Antigravity CLI: where it compacts on its own (Claude Code's is worked out from the shares above). */
+  compactThreshold?: import('./compact-threshold').CompactThreshold;
 }
 export interface ConversationTask {
   id: string;

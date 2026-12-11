@@ -22,3 +22,20 @@ test('the poll script finds the pane\'s process and how long it has run', { skip
   // No pane: nothing printed.
   assert.equal(execFileSync('sh', ['-c', `p=; lectern_panes=$1\n${AGY_PROCESS_AGE}`, 'sh', panes]).toString(), '');
 });
+
+test('the poll script reads AGY_CLI_AUTO_COMPACT_OVERRIDE from the environment agy started with', { skip: process.platform === 'win32' && 'POSIX sh' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const { AGY_COMPACT_OVERRIDE } = await import('../src/agy/discovery');
+  // Stand-ins for agy: one started with the variable (among others), one without.
+  const start = (env: NodeJS.ProcessEnv) => spawn('sleep', ['30'], { env: { PATH: process.env.PATH, ...env }, stdio: 'ignore' });
+  const withIt = start({ A_BEFORE: 'x y', AGY_CLI_AUTO_COMPACT_OVERRIDE: '80%', Z_AFTER: '1' }), without = start({ OTHER: '1' });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const read = (pid: string) => execFileSync('sh', ['-c', `pp=${pid}\n${AGY_COMPACT_OVERRIDE}`]).toString();
+    assert.equal(read(String(withIt.pid)).trim(), '80%');
+    assert.equal(read(String(without.pid)).trim(), '');
+    // No process known (no pane): nothing.
+    assert.equal(execFileSync('sh', ['-c', `pp=\n${AGY_COMPACT_OVERRIDE}`]).toString(), '');
+    assert.equal(execFileSync('sh', ['-c', `pp='1;x'\n${AGY_COMPACT_OVERRIDE}`]).toString(), '');
+  } finally { withIt.kill(); without.kill(); }
+});

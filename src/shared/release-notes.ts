@@ -36,8 +36,13 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.4.1',
-    features: [],
+    features: [
+      ['Antigravity 对话按模型给出自动压缩阈值，设了 AGY_CLI_AUTO_COMPACT_OVERRIDE 时按它的值。',
+        'Antigravity conversations know where they compact for each model, or by AGY_CLI_AUTO_COMPACT_OVERRIDE when set.'],
+    ],
     changes: [
+      ['上下文圆环改为在自动压缩阈值处填满，悬停时分别显示距自动压缩和模型窗口两条进度条。',
+        'The context ring now fills at the auto-compact threshold; its hover card shows that and the model window as two bars.'],
       ['活动卡片展开时改回浮在对话上方，对话和输入框不再为它让出一列，点对话或按 Esc 也不会收起它。',
         'The activity card opens over the conversation again: the conversation and input box no longer make room for it, and clicking the conversation or pressing Esc does not fold it.'],
     ],

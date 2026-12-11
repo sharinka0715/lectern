@@ -2,6 +2,7 @@ import type { ExecutionMode, ExecutionModeObservation } from '../core/session-te
 import { executionModeLabels } from '../shared/execution-mode';
 import { t } from '../shared/i18n';
 import type { AgyQuotaGroup, NativeStatusLineObservation, SubscriptionWindow } from '../shared/types';
+import { agyCompactThreshold } from '../shared/compact-threshold';
 import type { EffortLevel } from '../shared/model-catalog';
 import { agyModelFamily } from './models';
 import { quoteShell as q } from '../backend/transport';
@@ -157,15 +158,17 @@ function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiv
   if (!Object.keys(groups).length) return {};
   return { ...groups[current], agyQuota: { current, groups } };
 }
-/** The status line observation Lectern shows for Claude Code (model, effort, context window, quota). */
-export function agyStatusObservation(status: AgyStatus): NativeStatusLineObservation | undefined {
+/** The status line observation Lectern shows for Claude Code (model, effort, context window, quota), and where agy
+ * compacts (`compactOverride`: AGY_CLI_AUTO_COMPACT_OVERRIDE in its environment). */
+export function agyStatusObservation(status: AgyStatus, compactOverride?: string): NativeStatusLineObservation | undefined {
   if (!status.conversationId || !status.modelId) return;
   const family = status.modelName ? agyModelFamily(status.modelName) : undefined;
+  const compactThreshold = agyCompactThreshold(`${status.modelId} ${status.modelName ?? ''}`, status.contextWindowSize, compactOverride);
   return { sessionId: status.conversationId, modelId: status.modelId, ...quotaWindows(status), ...(status.effort && { effort: status.effort }),
     ...(status.modelName && { modelName: status.modelName }), ...(family && { modelFamily: family }), ...(status.version && { version: status.version }),
     ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),
     ...(status.usedPercentage !== undefined && { usedPercentage: status.usedPercentage }),
-    ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }) };
+    ...(status.inputTokens !== undefined && { inputTokens: status.inputTokens }), compactThreshold };
 }
 
 /** Through an enterprise model gateway agy names the model by its default variant ("Gemini 4 Carbon (Medium)") at

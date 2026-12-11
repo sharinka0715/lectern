@@ -4,6 +4,7 @@ import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, Sessi
 import { fullResetTime, quotaCountdown, zoneOffset, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime } from "./quota-time";
 import { tip } from "./Tooltip";
 import type { TipCardData, TipItem, TipLevel, TipMeter } from "./TipCard";
+import { agyCompactThreshold, claudeCompactThreshold } from "../shared/compact-threshold";
 import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from "../shared/i18n";
 import { useAgent } from "./agents";
 import { rich } from "./i18n";
@@ -34,9 +35,10 @@ const preciseShare = (percent: number) => percent > 0 && percent < 0.01 ? "<0.01
 const wholeShare = (percent: number) => `${formatNumber(Math.round(percent))}%`;
 const tokenCount = (value: number) => `${number.format(value)} tokens`;
 const fact = (label: MessageKey, value: string): TipItem => ({ kind: "fact", label: t(label), value });
-/** A window of the context card: its name and size, then its share over a bar. */
+/** A window of the context card: its name and size, then its share over a bar, coloured as the whole share the status
+ * bar would show (89.6% shows 90%: red, as the card's title). */
 const windowMeter = (label: MessageKey, detail: string, percent: number | undefined, value: string): TipMeter =>
-  ({ kind: "meter", label: t(label), detail, value, percent, level: usageLevel(percent), name: t(label) });
+  ({ kind: "meter", label: t(label), detail, value, percent, level: usageLevel(percent === undefined ? undefined : Math.round(percent)), name: t(label) });
 
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
@@ -46,20 +48,35 @@ function contextDisplay({
     const { usedPercentage, contextWindowSize: capacity, inputTokens } = statusLine;
     if (capacity !== undefined || inputTokens !== undefined || usedPercentage !== undefined) {
       const exact = capacity !== undefined && capacity > 0 && inputTokens !== undefined ? Math.min(100, inputTokens / capacity * 100) : undefined;
-      // Native percentages can be rounded. Only exact counters can supply a token count.
-      const percent = usedPercentage ?? exact;
-      // From 2.1.336, with auto-compact on, the native share is of the auto-compact window while the capacity stays the
-      // model's window. A share that the exact counters cannot round to is of that smaller window.
+      // From 2.1.336, with auto-compact on, Claude Code's share is of its auto-compact window while the capacity stays
+      // the model's window: a share that the exact counters cannot round to is of that smaller window.
       // Antigravity CLI's share is of its whole window (its total input; the counters are of the latest request).
-      const autoCompact = !agy && usedPercentage !== undefined && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
+      const autoWindow = !agy && usedPercentage !== undefined && usedPercentage > 0 && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
+      const estimate = autoWindow ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
+      // Where the CLI compacts on its own (compact-threshold.ts): the ring is full there.
+      const threshold = agy ? statusLine.compactThreshold ?? agyCompactThreshold(`${statusLine.modelId} ${statusLine.modelName ?? ''}`, capacity)
+        : autoWindow ? claudeCompactThreshold(estimate ?? Math.round(inputTokens! * 100 / usedPercentage!), 'estimate')
+        : capacity ? claudeCompactThreshold(capacity, 'window') : undefined;
+      const toCompact = threshold && inputTokens !== undefined ? Math.min(100, inputTokens / threshold.tokens * 100) : undefined;
+      // Native percentages can be rounded. Only exact counters can supply a token count.
+      const percent = toCompact ?? usedPercentage ?? exact;
+      const autoCompact = toCompact !== undefined;
       const counts = inputTokens !== undefined || capacity !== undefined
-        ? `${inputTokens === undefined ? "—" : number.format(inputTokens)} / ${capacity === undefined ? "—" : number.format(capacity)} tokens`
+        ? `${inputTokens === undefined ? "—" : number.format(inputTokens)} / ${threshold ? number.format(threshold.tokens) : capacity === undefined ? "—" : number.format(capacity)} tokens`
         : t('telemetry.tokensUnknown');
-      const percentageLabel = percent === undefined ? undefined : agy ? preciseShare(percent) : share(percent);
+      // The status bar shows whole shares, its hover card Claude Code's to a tenth, Antigravity CLI's to a hundredth.
+      const fine = (value: number) => agy ? preciseShare(value) : share(value);
+      const percentageLabel = percent === undefined ? undefined : fine(percent);
       const unknown = t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
-      const label = percent !== undefined && agy ? wholeShare(percent) : percentageLabel ?? unknown;
-      const shown = percent !== undefined && agy ? Math.round(percent) : percent;
-      const estimate = autoCompact ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
+      const label = percent === undefined ? unknown : percent > 0 && percent < 1 ? '<1%' : wholeShare(percent);
+      // The whole window's share: Antigravity CLI's own figure (its total input), else the exact counters'.
+      const windowShare = agy ? usedPercentage ?? exact : exact;
+      const shown = percent === undefined ? undefined : Math.round(percent);
+      const compactTokens = threshold && number.format(threshold.tokens);
+      const compactLine = !threshold ? null : t(threshold.source === 'estimate' ? 'telemetry.compactAtAboutUsed' : threshold.source === 'override' ? 'telemetry.compactAtCustomUsed' : 'telemetry.compactAtUsed',
+        { tokens: compactTokens!, percent: toCompact === undefined ? '—' : fine(toCompact), setting: `AGY_CLI_AUTO_COMPACT_OVERRIDE=${threshold.override ?? ''}` });
+      const compactDetail = !threshold ? '' : threshold.source === 'estimate' ? t('telemetry.cardAboutTokens', { tokens: compactTokens! })
+        : threshold.source === 'override' ? `${tokenCount(threshold.tokens)} · ${t('telemetry.cardCustom')}` : tokenCount(threshold.tokens);
       return {
         inputTokens, percent, counts, label, caption: t('telemetry.context'), autoCompact,
         // The share the hover card names, and the one the ring's colour follows (the number shown).
@@ -67,10 +84,8 @@ function contextDisplay({
         title: [
           t('telemetry.sourceStatusLine', words),
           inputTokens === undefined ? t('telemetry.noInputYet') : t('telemetry.contextInput', { tokens: number.format(inputTokens) }),
-          ...autoCompact ? [
-            t('telemetry.modelWindowUsed', { tokens: number.format(capacity!), percent: share(exact!) }),
-            estimate === undefined ? t('telemetry.autoCompactShareOnly', { percent: label })
-              : t('telemetry.autoCompactWindowUsed', { tokens: number.format(estimate), percent: label }),
+          ...threshold ? [compactLine,
+            capacity === undefined ? t('telemetry.windowUnknown') : t('telemetry.modelWindowUsed', { tokens: number.format(capacity), percent: windowShare === undefined ? '—' : fine(windowShare) }),
           ] : [
             capacity === undefined ? t('telemetry.windowUnknown') : t('telemetry.windowSize', { tokens: number.format(capacity) }),
             percentageLabel ? t('telemetry.windowUsed', { percent: percentageLabel }) : null,
@@ -80,10 +95,10 @@ function contextDisplay({
           title: t('telemetry.context'), value: percentageLabel ?? unknown, level: usageLevel(shown),
           subtitle: t('telemetry.sourceStatusLine', words),
           sections: [{ items: [
-            ...autoCompact ? [
-              windowMeter('telemetry.cardAutoCompactWindow', estimate === undefined ? t('telemetry.cardTooCoarse')
-                : t('telemetry.cardAboutTokens', { tokens: number.format(estimate) }), usedPercentage, label),
-              windowMeter('telemetry.cardModelWindow', tokenCount(capacity!), exact, share(exact!)),
+            // Two bars: up to where the CLI compacts (the ring's), and of the model's whole window.
+            ...threshold ? [
+              windowMeter('telemetry.cardCompactAt', compactDetail, toCompact, toCompact === undefined ? unknown : fine(toCompact)),
+              windowMeter('telemetry.cardModelWindow', capacity === undefined ? t('telemetry.unknown') : tokenCount(capacity), windowShare, windowShare === undefined ? t('telemetry.unknown') : fine(windowShare)),
             // One window: the title row carries its share, a fact its size.
             ] : [{ kind: "meter", label: "", value: percentageLabel ?? unknown, percent, level: usageLevel(shown), name: t('telemetry.cardContextWindow') } satisfies TipMeter,
               fact('telemetry.cardCapacity', capacity === undefined ? t('telemetry.unknown') : tokenCount(capacity))],

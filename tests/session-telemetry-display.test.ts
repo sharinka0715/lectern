@@ -44,27 +44,29 @@ test('missing telemetry and last-observed native mode are identified', () => {
 });
 
 test('current native input and window counts are visible with a real progress bar, including zero', () => {
+  // Claude Code compacts 33,000 tokens short of its window: the ring is full at 967,000 of 1,000,000.
   const capacity = native({});
   assert.match(capacity, /用量未知/);
-  assert.match(capacity, />— \/ 1,000,000 tokens</);
+  assert.match(capacity, />— \/ 967,000 tokens</);
   assert.doesNotMatch(capacity, /0%|<progress/);
   const zero = native({ usedPercentage: 0, inputTokens: 0 });
   assert.match(zero, /<progress[^>]*value="0"/);
-  assert.match(zero, />0 \/ 1,000,000 tokens</);
+  assert.match(zero, />0 \/ 967,000 tokens</);
   const used = native({ usedPercentage: 3, inputTokens: 28971 });
-  assert.match(used, /<progress[^>]*value="3"/);
+  assert.match(used, /<progress[^>]*value="2.99/);
   assert.match(used, />3%</);
-  assert.match(used, />28,971 \/ 1,000,000 tokens</);
+  assert.match(used, />28,971 \/ 967,000 tokens</);
 });
 
 test('derive percentages only from exact matching counters, never token counts from a rounded percentage', () => {
   const exact = native({ inputTokens: 12345 });
-  assert.match(exact, /<progress[^>]*value="1.2345/);
-  assert.match(exact, />1.2%</);
-  assert.match(native({ inputTokens: 1 }), /&lt;0.1%/);
+  assert.match(exact, /<progress[^>]*value="1.27/);
+  assert.match(exact, />1%</);
+  // A share under 1% shows as such on the status bar, never as 0%.
+  assert.match(native({ inputTokens: 1 }), />&lt;1%</);
   const rounded = native({ usedPercentage: 3 });
   assert.match(rounded, /<progress[^>]*value="3"/);
-  assert.match(rounded, />— \/ 1,000,000 tokens</);
+  assert.match(rounded, />— \/ 967,000 tokens</);
   assert.doesNotMatch(rounded, /30,000/);
 });
 
@@ -165,33 +167,35 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
   } finally { setLocale('zh-CN'); }
 });
 
-test('a share of the auto-compact window (2.1.336+) is told apart from the model window in the hover card', () => {
+test('the ring is full where Claude Code compacts: its auto-compact window less 33,000, the model window apart', () => {
   const tag = (html: string) => /<span[^>]*session-context-usage[^>]*>/.exec(html)![0];
   const detail = (html: string) => /data-tip-detail="([^"]*)"/.exec(tag(html))![1];
-  // 300,562 of a 1M window is 30%; the native 75% is of a ~400K auto-compact window. The ring keeps the native share.
+  // 2.1.336+: 300,562 of a 1M window is 30%; the native 75% is of a ~400K auto-compact window, which compacts at 367,000.
   const autoCompact = native({ usedPercentage: 75, inputTokens: 300562 });
-  assert.match(autoCompact, /stroke-dasharray="75 100"/);
-  assert.match(autoCompact, /<progress[^>]*aria-label="自动压缩窗口已用比例"[^>]*value="75"/);
-  assert.match(autoCompact, /class="context-number">75%</);
-  assert.equal(detail(autoCompact).split('\n').slice(0, 4).join('\n'), [
+  assert.match(autoCompact, /stroke-dasharray="81.8/);
+  assert.match(autoCompact, /<progress[^>]*aria-label="自动压缩阈值已用比例"[^>]*value="81.8/);
+  assert.match(autoCompact, /class="context-number">82%</);
+  assert.equal(detail(autoCompact), [
     '来源：Claude Code 状态栏', '本次上下文输入 300,562 tokens（含缓存）',
-    '模型窗口 1,000,000 tokens，已用 30.1%', '自动压缩窗口约 400,000 tokens，已用 75%',
+    '自动压缩阈值约 367,000 tokens，已用 81.9%', '模型窗口 1,000,000 tokens，已用 30.1%',
   ].join('\n'));
-  // The windows end the text: no explanation below them.
-  assert.equal(detail(autoCompact).split('\n').length, 4);
-  assert.doesNotMatch(detail(autoCompact), /窗口容量|窗口已用|圆环|上下文窗口里已用的比例/);
-  // Before 2.1.336, or with auto-compact off, the share is of the model window: one window, as before.
+  assert.doesNotMatch(detail(autoCompact), /窗口容量|窗口已用|圆环/);
+  // The share of the model window (before 2.1.336, or a window the size of the model's): it compacts at 967,000.
   const modelWindow = native({ usedPercentage: 30, inputTokens: 300562 });
-  assert.match(detail(modelWindow), /本次上下文输入 300,562 tokens（含缓存）\n窗口容量 1,000,000 tokens\n窗口已用 30%$/);
-  assert.match(modelWindow, /aria-label="上下文窗口已用比例"/);
-  assert.doesNotMatch(detail(modelWindow), /自动压缩/);
-  // Too coarse to infer a size: the share alone.
-  assert.match(detail(native({ usedPercentage: 8, inputTokens: 16000 })), /模型窗口 1,000,000 tokens，已用 1.6%\n自动压缩窗口已用 8%（比例太粗，推算不出窗口大小）/);
-  assert.match(detail(native({ usedPercentage: 100, inputTokens: 400000 })), /自动压缩窗口已用 100%（比例太粗/);
+  assert.match(detail(modelWindow), /本次上下文输入 300,562 tokens（含缓存）\n自动压缩阈值 967,000 tokens，已用 31.1%\n模型窗口 1,000,000 tokens，已用 30.1%$/);
+  assert.match(modelWindow, /aria-label="自动压缩阈值已用比例"/);
+  assert.match(modelWindow, /class="context-number">31%</);
+  // Too coarse for a round window: the share's own, about.
+  assert.match(detail(native({ usedPercentage: 8, inputTokens: 16000 })), /自动压缩阈值约 167,000 tokens，已用 9.6%\n模型窗口 1,000,000 tokens，已用 1.6%/);
+  // Over the threshold for a moment (it compacts before the next request): the ring stays full, the number 100%.
+  const over = native({ usedPercentage: 100, inputTokens: 400000 });
+  assert.match(detail(over), /自动压缩阈值约 367,000 tokens，已用 100%/);
+  assert.match(over, /stroke-dasharray="100 100"/);
+  assert.match(over, /class="context-number">100%</);
   setLocale('en');
   try {
     assert.match(detail(native({ usedPercentage: 75, inputTokens: 300562 })),
-      /Model window: 1,000,000 tokens, 30.1% used\nAuto-compact window: about 400,000 tokens, 75% used$/);
+      /Auto-compact threshold: about 367,000 tokens, 81.9% used\nModel window: 1,000,000 tokens, 30.1% used$/);
   } finally { setLocale('zh-CN'); }
 });
 
@@ -225,13 +229,14 @@ function agySample(name: string, modelName?: string) {
 const attribute = (html: string, selector: RegExp, name: string) => new RegExp(`${name}="([^"]*)"`).exec(selector.exec(html)![0])![1];
 
 test('Antigravity CLI shares show whole on the status bar and exact on hover; Claude Code keeps its figures', () => {
-  // 14,295 of 1,048,576 tokens: agy says 1.3632774353027344%.
+  // 14,295 tokens on Gemini 4 Neon, which agy compacts at 512,000 (2.79%); of its 1,048,576-token window agy says 1.3632774353027344%.
   const line = agySample('subscription-status.json');
+  assert.deepEqual(line.compactThreshold, { tokens: 512000, source: 'model' });
   const html = renderAgy({ statusLineManaged: true, statusLine: line });
   const context = /<span[^>]*session-context-usage[^>]*>/;
-  assert.match(html, /session-context-usage.*?class="context-number">1%</s);
-  assert.equal(attribute(html, context, 'data-tip'), '上下文：1.36%');
-  assert.match(attribute(html, context, 'data-tip-detail'), /\n窗口已用 1.36%$/);
+  assert.match(html, /session-context-usage.*?class="context-number">3%</s);
+  assert.equal(attribute(html, context, 'data-tip'), '上下文：2.79%');
+  assert.match(attribute(html, context, 'data-tip-detail'), /\n自动压缩阈值 512,000 tokens，已用 2.79%\n模型窗口 1,048,576 tokens，已用 1.36%$/);
   // The 5h and 7d windows: 0.10105% and 9.5915% used.
   const five = /<span[^>]*data-quota-window="5h"[^>]*>/, seven = /<span[^>]*data-quota-window="7d"[^>]*>/;
   assert.match(html, /data-quota-window="5h".*?class="context-number">0%</s);
@@ -240,16 +245,17 @@ test('Antigravity CLI shares show whole on the status bar and exact on hover; Cl
   assert.match(attribute(html, seven, 'data-tip-detail'), /订阅 7d 窗口已用 9.59%，剩余 90.41%。/);
   // The ring keeps the exact share; its colour follows the number shown (69.6% shows 70%: orange).
   assert.match(html, /data-quota-window="7d".*?stroke-dasharray="9.59/s);
-  const level = renderAgy({ statusLineManaged: true, statusLine: { ...line, sevenDay: { usedPercentage: 69.6 }, usedPercentage: 39.6 } });
+  const level = renderAgy({ statusLineManaged: true, statusLine: { ...line, sevenDay: { usedPercentage: 69.6 }, inputTokens: 202752 } });
   assert.match(level, /data-quota-window="7d".*?data-level="warn".*?>70%</s);
   assert.match(level, /session-context-usage.*?data-level="mid".*?>40%</s);
-  // agy's share is of its whole window, never Claude Code's auto-compact window.
+  // A model agy has no value of its own for: 256,000, also without one in the snapshot. Its window share is agy's own,
+  // never taken for Claude Code's auto-compact window.
   const apart = renderAgy({ statusLineManaged: true, statusLine: { ...statusLine, usedPercentage: 30.4, inputTokens: 200000 } });
-  assert.match(attribute(apart, context, 'data-tip-detail'), /窗口容量 1,000,000 tokens\n窗口已用 30.4%/);
-  assert.doesNotMatch(apart, /自动压缩/);
-  // Claude Code: as before.
+  assert.match(attribute(apart, context, 'data-tip-detail'), /自动压缩阈值 256,000 tokens，已用 78.13%\n模型窗口 1,000,000 tokens，已用 30.4%$/);
+  assert.doesNotMatch(apart, /约/);
+  // Claude Code: 304,000 of the 967,000 where it compacts.
   const claude = native({ usedPercentage: 30.4, inputTokens: 304000, fiveHour: { usedPercentage: 71.3 } });
-  assert.match(claude, /session-context-usage.*?>30.4%</s);
+  assert.match(claude, /session-context-usage.*?>31%</s);
   assert.match(claude, /data-quota-window="5h".*?>71.3%</s);
 });
 
@@ -311,23 +317,37 @@ const facts = (card: TipCardData) => Object.fromEntries(card.sections.flatMap(se
 
 test('the context card puts each window over its own bar, coloured by its share, with the input and help apart', () => {
   const context = /<span[^>]*session-context-usage[^>]*>/;
-  // 2.1.336+: the auto-compact window and the model window, each with its size and share.
+  // Two bars: up to where the CLI compacts (the ring's share, 2.1.336+: about 400K less 33,000), and the model window.
   const two = cardOf(native({ usedPercentage: 75, inputTokens: 300562 }), context);
-  assert.deepEqual([two.title, two.value, two.level, two.subtitle], ['上下文', '75%', 'warn', '来源：Claude Code 状态栏']);
+  assert.deepEqual([two.title, two.value, two.level, two.subtitle], ['上下文', '81.9%', 'warn', '来源：Claude Code 状态栏']);
   assert.deepEqual(meters(two).map(({ label, detail, value, level }) => [label, detail, value, level]),
-    [['自动压缩窗口', '约 400,000 tokens', '75%', 'warn'], ['模型窗口', '1,000,000 tokens', '30.1%', 'low']]);
+    [['自动压缩阈值', '约 367,000 tokens', '81.9%', 'warn'], ['模型窗口', '1,000,000 tokens', '30.1%', 'low']]);
   assert.equal(meters(two)[1].percent!.toFixed(4), '30.0562');
   assert.deepEqual(facts(two), { '本次输入（含缓存）': '300,562 tokens' });
   // No explanation or colour scale under the bars and facts.
   assert.equal(two.notes, undefined);
-  // One window: the title row carries the share, the bar has no label of its own, and the size is a fact.
+  // A share of the model window: Claude Code compacts 33,000 short of it.
   const one = cardOf(native({ usedPercentage: 30, inputTokens: 300562 }), context);
-  assert.deepEqual(meters(one).map(({ label, percent, level }) => [label, percent, level]), [['', 30, 'low']]);
-  assert.deepEqual(facts(one), { '窗口容量': '1,000,000 tokens', '本次输入（含缓存）': '300,562 tokens' });
-  // Too coarse to infer the auto-compact window's size.
-  assert.equal(meters(cardOf(native({ usedPercentage: 8, inputTokens: 16000 }), context))[0].detail, '推算不出大小');
-  // Not reported yet: no bar.
-  assert.deepEqual(meters(cardOf(native({}), context)).map(meter => meter.percent), [undefined]);
+  assert.deepEqual(meters(one).map(({ label, detail, value, level }) => [label, detail, value, level]),
+    [['自动压缩阈值', '967,000 tokens', '31.1%', 'low'], ['模型窗口', '1,000,000 tokens', '30.1%', 'low']]);
+  // Too coarse for a round window: about the share's own.
+  assert.equal(meters(cardOf(native({ usedPercentage: 8, inputTokens: 16000 }), context))[0].detail, '约 167,000 tokens');
+  // Each bar takes the colour of the whole share the status bar shows, as the title does (89.6% shows 90%: red).
+  const edge = cardOf(native({ usedPercentage: 60, inputTokens: 60000, contextWindowSize: 1000000 }), context);
+  assert.deepEqual([edge.value, edge.level, meters(edge)[0].level], ['89.6%', 'high', 'high']);
+  // Not reported yet: no bars, and no share of either said.
+  const none = cardOf(native({}), context);
+  assert.deepEqual(meters(none).map(meter => [meter.percent, meter.value]), [[undefined, '用量未知'], [undefined, '未知']]);
+  assert.match(attribute(native({}), context, 'data-tip-detail'), /\n自动压缩阈值 967,000 tokens，已用 —\n模型窗口 1,000,000 tokens，已用 —$/);
+  // Only a rounded share (of a window, not of the threshold): the threshold's own share stays unknown.
+  assert.match(attribute(native({ usedPercentage: 3 }), context, 'data-tip-detail'), /自动压缩阈值 967,000 tokens，已用 —/);
+  // Antigravity CLI started with AGY_CLI_AUTO_COMPACT_OVERRIDE: its value, said to be custom.
+  const custom = { ...statusLine, inputTokens: 150000, usedPercentage: 15, compactThreshold: { tokens: 300000, source: 'override' as const, override: '300K' } };
+  const agyCard = cardOf(renderAgy({ statusLineManaged: true, statusLine: custom }), context);
+  assert.deepEqual(meters(agyCard).map(({ label, detail, value }) => [label, detail, value]),
+    [['自动压缩阈值', '300,000 tokens · 自定义', '50%'], ['模型窗口', '1,000,000 tokens', '15%']]);
+  assert.match(attribute(renderAgy({ statusLineManaged: true, statusLine: custom }), context, 'data-tip-detail'),
+    /\n自动压缩阈值 300,000 tokens（AGY_CLI_AUTO_COMPACT_OVERRIDE=300K），已用 50%\n/);
   // The last completed request: its input broken down, the capacity unknown.
   const history = cardOf(render({ contextUsage }), context);
   assert.deepEqual([history.title, history.value], ['上下文输入', '29,000 tokens']);
@@ -397,9 +417,10 @@ test('an Antigravity quota card gives each group its own bar, marks the current 
   assert.deepEqual(meters(cardOf(busy, five)).map(meter => [meter.value, meter.level]), [['0.1%', 'low'], ['89.6%', 'high']]);
   // A reset that passed in one group: said so in that group.
   assert.deepEqual(cardOf(busy, seven).sections[1].items[1], { kind: 'text', text: '上报的重置时间已过，等待新的状态栏数据。', tone: 'warn' });
-  // The context card keeps the exact share and says the whole window is Antigravity CLI's.
+  // The context card keeps the exact shares (of Gemini 4 Neon's 512,000 and of agy's own window) and names Antigravity CLI.
   const context = cardOf(gemini, /<span[^>]*session-context-usage[^>]*>/);
-  assert.deepEqual([context.value, context.subtitle], ['1.36%', '来源：Antigravity CLI 状态栏']);
+  assert.deepEqual([context.value, context.subtitle], ['2.79%', '来源：Antigravity CLI 状态栏']);
+  assert.deepEqual(meters(context).map(meter => meter.value), ['2.79%', '1.36%']);
   assert.doesNotMatch(JSON.stringify([context, cardOf(gemini, /<span[^>]*session-execution-mode[^>]*>/)]), /Claude/);
   setLocale('en');
   try {

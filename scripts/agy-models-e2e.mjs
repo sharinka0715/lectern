@@ -91,19 +91,25 @@ try {
     await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'auto', null, { timeout: 30000 });
     assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), '自动');
     assert.equal(await page.locator('.telemetry-cache').count(), 0);
-    // agy's context share has decimals (12,000 to 14,000 of 1,048,576 tokens: 1.1…% to 1.3…%): the bar shows a whole
-    // number, the hover the exact share and agy's own context count (total_input_tokens), the one that share is of.
-    // (agy's first sample after a reply can still count the request's 12,000; later ones add the turn.)
+    // agy's context: the bar shows a whole share of where agy compacts (512,000 for this sign-in's default Gemini 4 model,
+    // compact-threshold.ts), the
+    // hover that share and the window's (12,000 to 14,000 of 1,048,576 tokens: 1.1…% to 1.3…%) to two decimals, of agy's
+    // own context count (total_input_tokens). (agy's first sample after a reply can still count the request's 12,000.)
     const context = page.locator('.session-context-usage');
     // agy's status line lags: a sample from before the reply was counted shows 0% first (Lectern shows the latest sample).
     const shownShare = () => page.evaluate(() => document.querySelector('.session-context-usage .context-number')?.textContent?.trim() ?? '');
-    await page.waitForFunction(() => document.querySelector('.session-context-usage .context-number')?.textContent?.trim() === '1%', null, { timeout: 30000 })
-      .catch(async error => { throw new Error(`the context share never read 1% (it reads ${JSON.stringify(await shownShare())})`, { cause: error }); });
+    await page.waitForFunction(() => /^[1-9]\d*%$/.test(document.querySelector('.session-context-usage .context-number')?.textContent?.trim() ?? ''), null, { timeout: 30000 })
+      .catch(async error => { throw new Error(`the context share never read above 0% (it reads ${JSON.stringify(await shownShare())})`, { cause: error }); });
     const hover = await context.getAttribute('data-tip-detail') ?? '';
-    const [counted, window, share] = [/本次上下文输入 ([\d,]+) tokens/, /窗口容量 ([\d,]+) tokens/, /窗口已用 (\d+\.\d+)%/].map(re => Number(re.exec(hover)?.[1]?.replaceAll(',', '')));
+    const figure = re => Number(re.exec(hover)?.[1]?.replaceAll(',', ''));
+    const [counted, threshold, toCompact, window, share] = [/本次上下文输入 ([\d,]+) tokens/, /自动压缩阈值 ([\d,]+) tokens/,
+      /自动压缩阈值 [\d,]+ tokens，已用 (\d+(?:\.\d+)?)%/, /模型窗口 ([\d,]+) tokens/, /模型窗口 [\d,]+ tokens，已用 (\d+\.\d+)%/].map(figure);
+    assert.equal(threshold, 512000, hover);
     assert.ok(share > 1 && share < 2, hover);
-    // The hover gives two decimals: the count over the window rounds to it.
+    // The hover gives two decimals: the count over the window, and over the threshold, rounds to each.
     assert.ok(Math.abs(counted / window * 100 - share) <= 0.005 + 1e-9, `the count over the window is the share: ${hover}`);
+    assert.ok(Math.abs(counted / threshold * 100 - toCompact) <= 0.005 + 1e-9, `the count over the threshold is the ring's share: ${hover}`);
+    assert.equal(await shownShare(), `${Math.round(toCompact)}%`);
 
     step('switch the effort, then the model, while it runs');
     await ready();
