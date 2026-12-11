@@ -34,3 +34,19 @@ for (const name of ['basic.transcript.jsonl', 'rewind.transcript.jsonl']) {
     assert.deepEqual(page, all.slice(at, at + page.length));
   });
 }
+
+// The first read of a file longer than one live read (1 MiB) took `max` bytes from `tail` before the end: the middle
+// of a long conversation, its newest turns only on the next polls (seen first: older turns, then a jump).
+test('agy read: a first read takes the whole tail, up to the file\'s end; later reads at most `max`', () => {
+  const path = fileURLToPath(new URL('./fixtures/agy/basic.transcript.jsonl', import.meta.url));
+  const size = Number(run(`wc -c < ${q(path)}`).toString().trim());
+  const first = decodeWindow(run(transcriptWindowScript(q(path), undefined, 500, 2000)));
+  assert.equal(first.start, size - 2000);
+  assert.equal(first.start + first.data.length, size, 'the first read ends at the end of the file');
+  const stale = decodeWindow(run(transcriptWindowScript(q(path), { inode: '1', offset: 10 }, 500, 2000)));
+  assert.equal(stale.start + stale.data.length, size, 'another file under the path reads like a first read');
+  const ino = run(`ls -di ${q(path)} | awk '{print $1}'`).toString().trim();
+  const next = decodeWindow(run(transcriptWindowScript(q(path), { inode: ino, offset: 100 }, 500, 2000)));
+  assert.equal(next.start, 100);
+  assert.equal(next.data.length, 500, 'a live read goes on in steps of `max`');
+});

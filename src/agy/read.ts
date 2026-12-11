@@ -9,7 +9,8 @@ export const LIVE_BYTES = 1024 * 1024;
 
 export interface AgyCursor { inode: string; offset: number }
 
-/** Prints "inode size start count\n", `count` bytes from start (at most `max`) and, with `index`, one
+/** Prints "inode size start count\n", `count` bytes from start (at most `max`; a first read, with no cursor or a
+ * stale one, the whole of the last `tail` bytes: up to the file's end, so that it shows the newest turns at once) and, with `index`, one
  * "offset step type calls" row for each line before start (AGY_INDEX_AWK); or "missing\n". With `ends`: then a line
  * "@ends" and when the replies that end a turn in those bytes ended (step-times.ts), from the line that starts at
  * `ends.from` when the read goes on from the cursor (the line it had read part of), and of the steps `ends.steps` (read
@@ -22,11 +23,11 @@ export function transcriptWindowScript(path: string, cursor: AgyCursor | undefin
 if [ -f "$f" ]; then
   ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
   size=$(wc -c < "$f" | tr -d ' ')
-  start=${cursor ? cursor.offset : -1}
+  start=${cursor ? cursor.offset : -1}; limit=${max}
   if [ "$ino" != ${inode ? `'${inode}'` : "''"} ] || [ "$start" -lt 0 ] || [ "$start" -gt "$size" ]; then
-    start=$(( size > ${tail} ? size - ${tail} : 0 ))
+    start=$(( size > ${tail} ? size - ${tail} : 0 )); limit=${Math.max(max, tail)}
   fi
-  count=$(( size - start )); [ "$count" -gt ${max} ] && count=${max}
+  count=$(( size - start )); [ "$count" -gt "$limit" ] && count=$limit
   printf '%s %s %s %s\n' "$ino" "$size" "$start" "$count"
   if [ "$count" -gt 0 ]; then tail -c +$((start + 1)) "$f" | head -c "$count"; fi
   ${index ? `if [ "$start" -gt 0 ]; then head -c "$start" "$f" | LC_ALL=C awk ${shellQuote(AGY_INDEX_AWK)}; fi` : ':'}

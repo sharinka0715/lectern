@@ -35,13 +35,6 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.4.1',
-    features: [],
-    fixes: [
-      ['打开或往上翻较长的 Antigravity 对话时，可能报「历史游标未向前移动」读不出来，或者翻页时丢掉、重复一些记录。', 'Opening or scrolling up a long Antigravity conversation could fail with "The history cursor did not move back", or lose or repeat some records.'],
-    ],
-  },
-  {
     version: '0.4.0',
     features: [
       ['支持 Antigravity CLI：左侧活动栏切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',
@@ -80,6 +73,8 @@ export const releaseNotes: ReleaseNote[] = [
       ['所有尺寸的应用图标都用精细版，不再给小图标换简化版。', 'The app icon uses the detailed artwork at every size; small sizes no longer switch to a simplified version.'],
     ],
     fixes: [
+      ['较长的 Antigravity 对话打开时先显示较早的内容，最新几轮要稍后才出现。', 'Long Antigravity conversations opened on older turns and showed the newest ones only a moment later.'],
+      ['较长的 Antigravity 对话可能报「历史游标未向前移动」而打不开，往上翻时也可能丢掉或重复记录。', 'Long Antigravity conversations could fail to open with "The history cursor did not move back", or lose or repeat records when scrolling up.'],
       ['Claude Code 2.1.341 的目录信任、完全放行、切换模型、权限、问答、/btw、回退等对话框重新显示为卡片并可以操作。',
         'Claude Code 2.1.341 dialogs (folder trust, full access, switching model, permissions, questions, /btw, rewind) show as cards and work again.'],
       ['停止正在运行的工具调用后，回复不再偶尔丢失「已中断」标记（Claude Code 2.1.340 起）。',
