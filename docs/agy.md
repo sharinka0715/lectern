@@ -13,7 +13,7 @@
 - **新建对话**：agy 不接受预先指定的会话 id，启动后从状态栏回调读出 `conversation_id` 再绑定 pane。续接用 `--conversation=<id>`。
 - **模型与推理强度**：`agy models` 每个推理强度一行（`gemini-4-neon-high<TAB>Gemini 4 Neon (High)`），Lectern 像 agy 自己的 /model 面板一样按模型合并成一行、强度另选（`src/agy/models.ts`）；名称后缀不是强度的（`Orchestrator (Neon)`）或只有一个变体的保持原样。新对话默认值取 `agy -p /model --output-format json`（不开回合、不耗额度），启动用 `--model <基础 id> --effort <强度>`。运行中切换用 `/model <id>`、`/effort <强度>` 一步命令，以状态栏为准确认；agy 拒绝时把它在命令下方的回答报出来。两种切换 agy 都存为新对话的默认值，Lectern 随后重读这台机器的列表。状态栏的模型名带强度后缀，`modelFamily` 是去掉后缀的名字，用来对上菜单行。模型列表按机器和 CLI 分开缓存。
 - **执行过程折叠**：agy 的一轮在模型不再调用工具时结束，所以最后那个不带工具调用的回复步骤就是回答，此前（自上一个回答起）带工具调用的步骤连同结果、思考是执行过程（`transcript.ts` 给回复记录标 `agyStep`，`MessageDisplay.processesOf` 得出 `ChatMessage.processes`）。回答写入后，执行过程（含回答步骤的思考）收进一行概览「执行过程 · 用时 … · 调用 N 次工具」（`ProcessFold`；维护步骤清单的 update_steps 不算工具调用，只做了这件事的一段不折叠，同没有工具调用的回合），点开再看；运行中和回答流式输出时照常展开：流式输出时分不出是回答还是下一步的说明（见下面 1.5.28 补充）。/goal 的续接、唤醒 agy 的后台任务通知留在折叠之外，各自那段工作单独折叠；被中断、出错的回合没有回答，照常显示。复制、引用回复和轮次导航的回复开头都取回答（`shared/reply-process.ts`），「只搜索正文」把执行过程里的说明当正文，搜到时展开。步骤清单仍放在那一轮之后。
-- **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（间隔约 0.1 秒，只在空闲且框里有字时），绝不发 Ctrl+C（两次即退出 agy）。
+- **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（只在空闲且框里有字时；1.5.29 只认间隔约 60–250 毫秒的两下，所以两下在目标机上用同一条命令发、中间 `sleep 0.12`，分两条命令发会被 SSH 往返拆开），绝不发 Ctrl+C（两次即退出 agy）。
 
 ## 测试
 
@@ -65,7 +65,7 @@
 - **状态栏 JSON**：`conversation_id`、`model`、`context_window`、`agent_state`（initializing、authenticating、idle、working、tool_use）、`tool_confirmation_pending`、`pending_input_count`；登录账号另有 `model.effort`、`quota`、`cycle_mode`、`plan_tier`、`email`（Lectern 不读邮箱）。`transcript_path` 少了 `-cli`，不可用。命令只是时不时运行，状态以屏幕为准。
 - **屏幕**：不用备用屏；提问行粗体蓝，回复不带样式；输入框上下各一条整宽横线，回合之间是半宽横线；忙碌行是盲文转圈字符加说明；排队行 `▸ 文本 (alt+m to send immediately)`；中断 `⎿  Interrupted · …`；登录账号的空框里有灰色的模式提示。
 - **对话框**：命令权限（4 个选项）、新建文件、修改文件（带差异）、提问（编号选项 + Write-in）、信任文件夹；页脚 `↑/↓ Navigate · …`。回退列表和 Switch Model 面板的页脚是 `Keyboard: ↑/↓ Navigate …`，长列表下方有 `[a-b of n items]`。
-- **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 0.1 秒）清空有字的框，框空且有历史时打开回退列表；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
+- **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 60–250 毫秒，0 或 300 毫秒都不算）清空有字的框，框空且有历史时打开回退列表；回退列表（1.5.29）把多行提问合成一行、长的用 `...` 截断；回退到第一条后，新会话 id 要等下一条消息发出才出现；超长单行粘贴折叠成 `[Pasted text #1 N chars]`；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
 - **/btw**：答案出现在输入框上方带竖线的块里，Tab 展开，Enter/Esc 收起，主回合不受影响。
 - **完全放行**：`--dangerously-skip-permissions` 没有确认框。
 - **子代理**：类型有 `self`、`research`、`image-generator`；状态栏 `subagents` 只有名称和状态，`role` 字段运行中常是别的文字，不可靠；被 `manage_subagents kill` 的子代理收不到消息，`send_message` 会报错。

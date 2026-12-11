@@ -8,6 +8,11 @@ const screen = (name: string, styled = false) => readFileSync(new URL(`./fixture
 test('agy screen: the input box, empty or holding a draft', () => {
   assert.deepEqual(parseAgyScreen(screen('idle-empty')).composer, { text: '', empty: true, folded: false, bare: true });
   assert.deepEqual(parseAgyScreen(screen('idle-draft')).composer, { text: 'a draft message', empty: false, folded: false });
+  // A long paste folds: "+N lines" for many lines, and in agy 1.5.29 "N chars" for one long line (seen live; Lectern
+  // used to take that for other text in the box and refused to press Enter).
+  const line = '─'.repeat(120);
+  for (const fold of ['[Pasted text #1 +30 lines]', '[Pasted text #1 2640 chars]'])
+    assert.deepEqual(parseAgyScreen(`${line}\n> ${fold}\n${line}\n`).composer, { text: fold, empty: false, folded: true });
   assert.equal(parseAgyScreen(screen('idle-draft-multiline')).composer?.text, 'line one\nline two\n\nline four');
   // A signed-in account's empty box shows the permission mode in grey: still empty.
   const rule = '─'.repeat(120);
@@ -107,6 +112,15 @@ test('agy screen: the rewind list, its window line and matching a row to a promp
   assert.equal(rewindRowIs('last one', 'last one\nsecond line'), true);
   assert.equal(rewindRowIs('a long prompt that agy cut…', 'a long prompt that agy cut short here'), true);
   assert.equal(rewindRowIs('same words', 'other words'), false);
+  // agy 1.5.29 (its own list, seen live): a prompt's lines joined with spaces (a blank line leaves two), a long one cut
+  // with "...". Lectern used to miss both and could not rewind to them.
+  assert.equal(rewindRowIs('第一行：说明 第二行：再说明一些内容  第四行：结尾', '第一行：说明\n第二行：再说明一些内容\n\n第四行：结尾'), true);
+  assert.equal(rewindRowIs('请帮我检查一下这个项目里的测试脚本，请帮...', '请帮我检查一下这个项目里的测试脚本，请帮我检查一下这个项目里的测试脚本，最后告诉我结果。'), true);
+  assert.equal(rewindRowIs('请帮我检查...', '请帮你检查一下'), false);
+  assert.equal(rewindRowIs('...', 'anything'), false);
+  // The window of a long list starts at item 3 here: its first row is not the conversation's first prompt.
+  assert.equal(menu.from, 3);
+  assert.equal(parseAgyRewindMenu(screen.replace('  [3-6 of 6 items]\n', ''))!.from, 1);
   assert.equal(rewindCommandRow('/compact'), true);
   assert.equal(rewindCommandRow('/compact keep the tests'), true);
   // A typed /goal is a prompt in Lectern's list too (transcript.ts translates it as one).

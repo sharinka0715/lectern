@@ -860,9 +860,14 @@ exit 0`, { tag: 'agy.dialog_key' });
       for (let attempt = 0; attempt < 15 && !screen.composer?.empty; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); screen = await read(); }
     }
     if (!screen.composer?.empty || !screen.attachments || screen.busy) return;
-    await this.keys(workspace, paneId, 'Escape');
-    await new Promise(resolve => setTimeout(resolve, 120));
-    await this.keys(workspace, paneId, 'Escape');
+    await this.escapeTwice(workspace, paneId);
+  }
+  /** Two Escapes 0.12 s apart, timed on the target in one command: agy 1.5.29 takes them as one double Esc only when
+   * they come about 60–250 ms apart (none at 30 ms or 300 ms), and two commands would also wait out a network round
+   * trip between them over SSH. */
+  private escapeTwice(workspace: Workspace, paneId: string) {
+    const escape = this.tmux('send-keys', '-t', paneId, 'Escape');
+    return this.transport.run(workspace, `${escape} && sleep 0.12 && ${escape}`, { tag: 'agy.escape_twice' });
   }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
     // `command` (a /goal during a reply): agy queues it like a message.
@@ -1109,7 +1114,10 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
       if (!rewindCommandRow(focusedRow()?.label ?? '')) prompt++;
     }
     if (!rewindRowIs(focusedRow()?.label ?? '', prompts[0])) { await this.keys(workspace, pane.id, 'Escape'); throw new Error(t('controller.rewindTargetUnverified')); }
-    this.rewinding.set(pane.id, Date.now() + 15_000);
+    // Rewinding to the first prompt empties the conversation: agy names the new one only once the next message goes
+    // (it can be minutes away), so the pane follows whenever that comes; other rewinds keep the conversation.
+    const first = menuNow.from === 1 && !!menuNow.rows[0]?.focused;
+    this.rewinding.set(pane.id, first ? Number.POSITIVE_INFINITY : Date.now() + 15_000);
     await this.keys(workspace, pane.id, 'Enter');
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -1137,12 +1145,17 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
     return false;
   }
   private async clearBox(workspace: Workspace, paneId: string): Promise<boolean> {
-    await this.keys(workspace, paneId, 'Escape');
-    await new Promise(resolve => setTimeout(resolve, 120));
-    await this.keys(workspace, paneId, 'Escape');
-    for (let attempt = 0; attempt < 15; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      if (parseAgyScreen(await this.capture(workspace, paneId)).composer?.empty) return true;
+    // Once more if the text is still there (a busy target can stretch the gap): never on an empty box, where two
+    // Escapes open the rewind list.
+    for (let round = 0; round < 2; round++) {
+      await this.escapeTwice(workspace, paneId);
+      let box: AgyScreen['composer'];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        box = parseAgyScreen(await this.capture(workspace, paneId)).composer;
+        if (box?.empty) return true;
+      }
+      if (!box) return false;
     }
     return false;
   }

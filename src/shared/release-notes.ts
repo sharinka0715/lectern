@@ -50,6 +50,12 @@ export const releaseNotes: ReleaseNote[] = [
         'Support for Antigravity CLI 1.5.29: with it, Lectern no longer says it is newer than the version it was tested with.'],
       ['网关模式下换推理强度需要重启 Antigravity CLI，有后台命令在跑时不再允许，以免把它们一起结束。',
         'Changing the reasoning effort in gateway mode, which restarts Antigravity CLI, is no longer allowed while background commands run, so they are not ended with it.'],
+      ['经 SSH 使用时，Antigravity 对话回退后改写提问再发送，不再报「输入框里已有文字」。',
+        'Over SSH, sending an edited prompt after an Antigravity rewind no longer says the box already holds text.'],
+      ['Antigravity 对话可以回退到多行或较长的提问，较长的单行消息也能正常发送了。',
+        'An Antigravity conversation can rewind to a many-line or long prompt, and long one-line messages send again.'],
+      ['Antigravity 对话回退到第一条提问后隔一会儿再发送，回复不再跑到另一段对话里。',
+        'After an Antigravity rewind to the first prompt, a later message keeps its reply in the same conversation.'],
     ],
   },
   {

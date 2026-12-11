@@ -157,7 +157,8 @@ function wideRules(lines: string[]): number[] {
 }
 
 const FOLD = /^↑ \d+ more lines?$/u;
-const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/u;
+// "[Pasted text #1 +40 lines]"; agy 1.5.29 also folds a long single line: "[Pasted text #1 2640 chars]".
+const PASTED = /\[Pasted text #\d+(?: \+\d+ lines?| \d+ chars?)?\]/u;
 
 /** The grey hint agy shows in an empty box for the permission mode (none in the default mode). */
 const MODE_HINT = /^(Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/u;
@@ -354,7 +355,8 @@ export function agyPreview(screen: AgyScreen, lastTurn: AgyTurnOnScreen | undefi
   return anchored ? { text: lastTurn!.text, anchored, status, reason: 'prompt-anchor' } : { text: '', anchored: false, status, reason: 'missing-anchor-and-overlap' };
 }
 
-export interface AgyMenu { title: string; rows: { label: string; focused: boolean; current: boolean }[] }
+/** `from`: a long rewind list shows a window of it ("[8-15 of 15 items]"), from that item; 1 when it all shows. */
+export interface AgyMenu { title: string; rows: { label: string; focused: boolean; current: boolean }[]; from?: number }
 /** A list panel in place of the box ("Switch Model": Search, rows, "Keyboard: ↑/↓ Navigate …"). */
 export function parseAgyMenu(screen: string, title: string): AgyMenu | undefined {
   const lines = screenLines(screen);
@@ -380,19 +382,25 @@ export function parseAgyRewindMenu(screen: string): AgyMenu | undefined {
   const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
   if (footer < 0) return undefined;
   // A long list shows a window of it and "[8-15 of 15 items]" under it.
+  let from = 1;
   const rows = lines.slice(top + 1, footer).flatMap(line => {
-    if (/^\s*\[\d+-\d+ of \d+ items?\]$/u.test(line)) return [];
+    const window = /^\s*\[(\d+)-\d+ of \d+ items?\]$/u.exec(line);
+    if (window) { from = Number(window[1]); return []; }
     const match = /^(>| ) (\S.*)$/u.exec(line);
     return match ? [{ label: match[2].trim(), focused: match[1] === '>', current: match[2].trim() === '(current)' }] : [];
   });
-  return rows.length && rows.filter(row => row.focused).length === 1 ? { title: 'Rewind Conversation', rows } : undefined;
+  return rows.length && rows.filter(row => row.focused).length === 1 ? { title: 'Rewind Conversation', rows, from } : undefined;
 }
-/** Whether a rewind row is the prompt `text` (its first line; agy may cut a long one with "…"). A /compact row is
- * one of agy's that Lectern does not list (it reads as a command, transcript.ts); `/goal …` and other typed
- * commands are prompts in both lists. */
+/** Whether a rewind row is the prompt `text`. agy 1.5.29 shows a prompt on one row, its lines joined with spaces
+ * (a blank line leaves two), and cuts a long one with "..." (earlier: its first line, cut with "…"); compared without
+ * whitespace. A /compact row is one of agy's that Lectern does not list (it reads as a command, transcript.ts);
+ * `/goal …` and other typed commands are prompts in both lists. */
 export function rewindRowIs(label: string, text: string): boolean {
-  const first = text.split('\n')[0].trim();
-  return label === first || (label.endsWith('…') && first.startsWith(label.slice(0, -1).trimEnd()));
+  const flat = (value: string) => value.replace(/\s+/gu, '');
+  const cut = /(?:\.\.\.|…)$/u.exec(label.trimEnd());
+  const shown = flat(cut ? label.trimEnd().slice(0, -cut[0].length) : label);
+  const whole = flat(text), first = flat(text.split('\n')[0]);
+  return cut ? shown.length > 0 && whole.startsWith(shown) : shown === whole || shown === first;
 }
 export const rewindCommandRow = (label: string) => /^\/compact(?:\s|…|$)/u.test(label);
 
