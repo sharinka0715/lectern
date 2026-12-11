@@ -565,12 +565,12 @@ export class Controller extends EventEmitter {
       () => this.watch === watch && this.subagents.get(view)?.get(agentId) === current);
   }
   releaseSubagents(view: ChatView = 'primary') { this.subagents.delete(view); }
-  /** A pane's task column: the output of a background shell or monitor, named by its tool call. The
+  /** A pane's task column: the output of a background shell, monitor or schedule (its firings), named by its tool call. The
    * command, working directory and task ID come from this conversation's activity, not the caller. */
   readTaskOutput(workspaceId: string, sessionId: string, toolId: string, request: TaskOutputRequest = {}, view: ChatView = 'primary') {
     const watch = this.shownWatch(workspaceId, sessionId, view);
     if (!activityTaskId(toolId) || !request || typeof request !== 'object') throw new Error(t('main.taskOutputSwitched'));
-    const item = watch.snapshot.activity?.find(entry => entry.id === toolId && (entry.kind === 'shell' || entry.kind === 'monitor'));
+    const item = watch.snapshot.activity?.find(entry => entry.id === toolId && (entry.kind === 'shell' || entry.kind === 'monitor' || entry.kind === 'schedule'));
     if (!item) throw new Error(t('main.taskNotFound'));
     const readers = this.taskOutputs.get(view) ?? new Map<string, TaskOutputReader>();
     this.taskOutputs.set(view, readers);

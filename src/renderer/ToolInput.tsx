@@ -3,6 +3,7 @@ import type { ToolBlock } from "../shared/types";
 import { FileLink, LinkedToolText } from "./ArtifactLinks";
 import { ShellCode } from "./ShellCode";
 import { t, type MessageKey } from '../shared/i18n';
+import { scheduleRule } from '../shared/activity';
 
 import type { OpenPath } from './artifact-paths';
 type Input = Record<string, unknown>;
@@ -121,6 +122,14 @@ export function ToolInput({ tool, onOpen }: { tool: ToolBlock; onOpen: OpenPath 
         take("run_in_background") === true && t('chat.runInBackground'), text(take("isolation")) && t('chat.isolationChip', { isolation: String(input.isolation) })]} />);
       const prompt = text(take("prompt"));
       if (prompt) parts.push(<Field key="prompt" label={t('chat.fieldPrompt')}><div className="tool-prose">{prompt}</div></Field>);
+      break;
+    }
+    case "Schedule": {
+      // Antigravity CLI's timer or cron (agy/transcript.ts): when it fires, then the prompt it sends the agent.
+      parts.push(<Chips key="rule" items={[scheduleRule({ delaySeconds: count(take("delay_seconds")), cron: text(take("cron")), maxRuns: count(take("max_runs")),
+        daemon: take("daemon") === true }, false)]} />);
+      const prompt = text(take("prompt"));
+      if (prompt) parts.push(<Field key="prompt" label={t('activity.schedulePrompt')}><div className="tool-prose">{prompt}</div></Field>);
       break;
     }
     case "TodoWrite": {

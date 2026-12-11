@@ -1,16 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, Bot, Check, ChevronDown, ChevronsDownUp, CircleAlert, Copy, MessagesSquare, PanelRight, Radio, Square, Terminal, TextSelect, Unplug } from 'lucide-react';
+import { Activity, Bot, CalendarClock, Check, ChevronDown, ChevronsDownUp, CircleAlert, Copy, MessagesSquare, PanelRight, Radio, Square, Terminal, TextSelect, Unplug } from 'lucide-react';
 import { copyWithToast, showContextMenu } from './ContextMenu';
 import { selectionWithin } from './message-menus';
-import { activityTallyParts, runningMs, type SessionActivity } from '../shared/activity';
+import { activityTallyParts, runningMs, scheduleRule, type SessionActivity } from '../shared/activity';
 import { ShellCode } from './ShellCode';
 import './activity.css';
 import { localeTag, t } from '../shared/i18n';
 import { useAgentWords } from './agents';
 
-const labels = { agent: 'activity.panelAgent', shell: 'activity.panelShell', monitor: 'activity.panelMonitor' } as const;
+const labels = { agent: 'activity.panelAgent', shell: 'activity.panelShell', monitor: 'activity.panelMonitor', schedule: 'activity.panelSchedule' } as const;
 const states = { running: 'activity.stateRunning', completed: 'activity.stateCompleted', failed: 'activity.stateFailed', stopped: 'activity.stateStopped', interrupted: 'activity.stateInterrupted', unobserved: 'activity.stateUnobserved' } as const;
-const icons = { shell: Terminal, agent: Bot, monitor: Radio };
+const icons = { shell: Terminal, agent: Bot, monitor: Radio, schedule: CalendarClock };
 function time(value?: string) {
   return value ? new Date(value).toLocaleTimeString(localeTag(), { hour12: false }) : undefined;
 }
@@ -26,7 +26,8 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
   const Icon = icons[item.kind];
   const statusIcon = item.status === 'completed' ? <Check size={12} /> : item.status === 'failed' ? <CircleAlert size={12} />
     : item.status === 'stopped' ? <Square size={10} /> : item.status === 'interrupted' ? <Unplug size={11} /> : <i />;
-  const description = [item.background ? t('activity.background') : '', item.agentType, item.startedAt && time(item.startedAt),
+  // A schedule says when it fires (and how often it did) where a shell says it runs in the background.
+  const description = [item.schedule ? scheduleRule(item.schedule) : item.background ? t('activity.background') : '', item.agentType, item.startedAt && time(item.startedAt),
     item.resumes ? t('activity.resumedCount', { count: item.resumes }) : ''].filter(Boolean).join(' · ');
   // A background shell a subagent started: which one (its description, else its ID).
   const owner = item.subagent && (item.subagent.title ?? item.subagent.id);

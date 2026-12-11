@@ -37,6 +37,8 @@ const tools: Record<string, [Category, MessageKey]> = {
   Agent: ['agent', 'chat.verbAgent'], Task: ['agent', 'chat.verbAgent'], ListAgents: ['listAgents', 'chat.verbListAgents'],
   SendMessage: ['sent', 'chat.verbSend'], SubagentHandback: ['sent', 'chat.verbHandback'],
   mcp__ccd_session_mgmt__send_message: ['sent', 'chat.verbSessionMessage'],
+  // Antigravity CLI's schedule tool (agy/transcript.ts): a timer or cron that prompts the agent.
+  Schedule: ['other', 'chat.verbSchedule'],
 };
 
 // A requested replacement, a Write body, or stdout that resembles a diff is not
@@ -114,7 +116,7 @@ export function toolActivity(tool: ToolBlock): ToolActivity {
   const path = sed ? sed.files[0] : category === 'read' || category === 'write' || ['Grep', 'Glob', 'LS', 'LSP'].includes(tool.name)
     ? value('file_path', 'filePath', 'notebook_path', 'path') : undefined;
   const subject = sed ? (sed.files.length > 1 ? t('chat.sedFiles', { count: sed.files.length }) : 'sed') : category === 'command' ? value('command', 'description') : category === 'sent' ? value('to', 'recipient', 'session_id', 'summary') :
-    category === 'agent' ? value('description', 'name', 'subagent_type') : undefined;
+    category === 'agent' ? value('description', 'name', 'subagent_type') : tool.name === 'Schedule' ? value('prompt') : undefined;
   return { kind: 'tool', key: `tool:${tool.id}`, tool, category, verb, file: path && artifactPath(path), subject,
     changes: category === 'write' ? appliedChanges(tool) : undefined };
 }

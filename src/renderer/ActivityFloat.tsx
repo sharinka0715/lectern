@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Activity, Bot, ChevronDown, FileDiff, FileImage, GitBranch, Laptop, Loader2, Minus, PanelRight, Paperclip, Radio, RefreshCw, Server, Terminal } from "lucide-react";
+import { Activity, Bot, CalendarClock, ChevronDown, FileDiff, FileImage, GitBranch, Laptop, Loader2, Minus, PanelRight, Paperclip, Radio, RefreshCw, Server, Terminal } from "lucide-react";
 import { runOrder, type ActivityKind, type SessionActivity } from "../shared/activity";
 import type { GitChange, GitChangesResult, MessageAttachment } from "../shared/types";
 import { ActivityCard, Tally } from "./ActivityPanel";
@@ -42,8 +42,8 @@ function useGitChanges(workspaceId: string, refreshKey: string, open: boolean) {
 const statusMarks: Record<GitChange["status"], string> = { modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "U", conflict: "!" };
 const statusNames: Record<GitChange["status"], MessageKey> = { modified: 'activity.gitModified', added: 'activity.gitAdded', deleted: 'activity.gitDeleted',
   renamed: 'activity.gitRenamed', untracked: 'activity.gitUntracked', conflict: 'activity.gitConflict' };
-const kindLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor' } as const;
-const kindIcons = { agent: Bot, shell: Terminal, monitor: Radio } as const;
+const kindLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor', schedule: 'activity.kindSchedule' } as const;
+const kindIcons = { agent: Bot, shell: Terminal, monitor: Radio, schedule: CalendarClock } as const;
 /** The conversation's scrollbar (styles.css, Transcript). */
 const SCROLLBAR = 8;
 /** The least gap the folded pill keeps from the end of the conversation's lines. */
@@ -211,7 +211,7 @@ export function ActivityFloat(props: Props) {
   </div>;
 
   // Each kind in the task column's order: running ones first, then ended ones, newest first.
-  const kinds = (["agent", "shell", "monitor"] as const).map(kind => ({ kind, list: runOrder(items.filter(item => item.kind === kind)) })).filter(group => group.list.length);
+  const kinds = (["agent", "shell", "monitor", "schedule"] as const).map(kind => ({ kind, list: runOrder(items.filter(item => item.kind === kind)) })).filter(group => group.list.length);
   return <div ref={root} className="activity-float-anchor">
     <aside ref={card} className="activity-float" aria-label={t('activity.label')}>
       <header>

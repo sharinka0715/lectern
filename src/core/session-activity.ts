@@ -23,7 +23,8 @@ const blocks = (v: unknown) => Array.isArray(v) ? v.map(object) : [];
 const contentText = (v: unknown) => typeof v === 'string' ? v : blocks(v).filter(b => b.type === 'text').map(b => string(b.text)).filter(Boolean).join('\n');
 const timestamp = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : undefined;
 const kindFor = (name: unknown): ActivityKind | undefined =>
-  name === 'Bash' || name === 'PowerShell' ? 'shell' : name === 'Monitor' ? 'monitor' : name === 'Agent' || name === 'Task' ? 'agent' : undefined;
+  name === 'Bash' || name === 'PowerShell' ? 'shell' : name === 'Monitor' ? 'monitor' : name === 'Agent' || name === 'Task' ? 'agent'
+    : name === 'Schedule' ? 'schedule' : undefined;
 const statusFor = (v: unknown): ActivityState | undefined =>
   v === 'completed' || v === 'failed' || v === 'running' ? v : v === 'killed' || v === 'cancelled' || v === 'stopped' ? 'stopped' : undefined;
 const xmlValue = (xml: string, tag: string) => {
@@ -211,8 +212,11 @@ export class SessionActivityStore {
             ...(kind !== 'agent' && string(r.cwd) && { cwd: string(r.cwd) }),
             ...(timeout !== undefined && timeout > 0 && { foregroundTimeoutMs: timeout }),
             prompt: string(input.prompt), agentType: string(input.subagent_type, 160), model: string(input.model, 160),
-            title: string(input.description, 240) || string(input.name, 240) || command?.split('\n')[0].slice(0, 200) || (kind === 'agent' ? t('core.subagent') : String(b.name)),
-            background: kind === 'monitor' || input.run_in_background === true || undefined };
+            title: (kind === 'schedule' ? string(input.prompt, 240) : undefined) || string(input.description, 240) || string(input.name, 240) || command?.split('\n')[0].slice(0, 200)
+              || (kind === 'agent' ? t('core.subagent') : String(b.name)),
+            background: kind === 'monitor' || kind === 'schedule' || input.run_in_background === true || undefined,
+            ...(kind === 'schedule' && { schedule: Object.fromEntries(Object.entries({ delaySeconds: number(input.delay_seconds), cron: string(input.cron, 120),
+              maxRuns: number(input.max_runs), daemon: input.daemon === true || undefined, runs: 0 }).filter(([, value]) => value !== undefined)) }) };
           this.entries.set(b.id, { item });
         } else if ((b.name === 'TaskStop' || b.name === 'KillShell' || b.name === 'TaskOutput') && activityTaskId(input.task_id ?? input.shell_id)) {
           this.controls.set(b.id, { tool: b.name, task: String(input.task_id ?? input.shell_id) });
@@ -350,7 +354,7 @@ export class SessionActivityStore {
     const entry = this.entries.get(id);
     if (!entry) return;
     const item = entry.item;
-    const backgroundId = item.kind === 'shell' ? detail.backgroundTaskId : item.kind === 'monitor' ? detail.taskId : detail.agentId;
+    const backgroundId = item.kind === 'shell' || item.kind === 'schedule' ? detail.backgroundTaskId : item.kind === 'monitor' ? detail.taskId : detail.agentId;
     this.bind(entry, backgroundId);
     item.model = string(detail.resolvedModel, 160) ?? item.model;
     item.timeoutMs = number(detail.timeoutMs) ?? item.timeoutMs;
@@ -396,7 +400,11 @@ export class SessionActivityStore {
     const nativeStatus = xmlValue(raw, 'status');
     const expiry = nativeStatus === undefined && item.kind === 'monitor' && event && monitorExpiryNotice.test(event) ? event : undefined;
     // Two identical native events at different times are still two events.
-    if (event && !expiry && this.event(item, event, 'notice:' + at + ':' + event.slice(0, 1024), at) && item.kind === 'monitor') this.record(entry, event + '\n', true);
+    if (event && !expiry && this.event(item, event, 'notice:' + at + ':' + event.slice(0, 1024), at) && (item.kind === 'monitor' || item.kind === 'schedule')) {
+      this.record(entry, event + '\n', true);
+      // A schedule's events are its firings.
+      if (item.schedule) item.schedule = { ...item.schedule, runs: (item.schedule.runs ?? 0) + 1 };
+    }
     const status = expiry ? 'completed' : statusFor(nativeStatus);
     if (!status) return;
     const interim = item.kind === 'agent' && interimNotice(summary, xmlValue(raw, 'note'));

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, Copy, FileText, Loader2 } from 'lucide-react';
-import { runningMs, type ActivityState, type SessionActivity } from '../shared/activity';
+import { runningMs, scheduleRule, type ActivityState, type SessionActivity } from '../shared/activity';
 import type { ChatView, TaskOutput, Workspace } from '../shared/types';
 import type { ArtifactTarget } from './ArtifactDrawer';
 import { copyWithToast } from './ContextMenu';
@@ -69,7 +69,8 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
   const exitCode = ended ? item.exitCode ?? data?.exitCode : undefined;
   const ran = runningMs(item, now);
   const owner = item.subagent && (item.subagent.title ?? item.subagent.id);
-  const facts = [t(item.kind === 'monitor' ? 'activity.panelMonitor' : 'activity.panelShell'), item.startedAt && t('activity.startedAt', { time: time(item.startedAt)! }),
+  const facts = [t(item.kind === 'monitor' ? 'activity.panelMonitor' : item.kind === 'schedule' ? 'activity.panelSchedule' : 'activity.panelShell'),
+    item.schedule && scheduleRule(item.schedule), item.startedAt && t('activity.startedAt', { time: time(item.startedAt)! }),
     ran !== undefined && t('activity.elapsedFor', { time: elapsed(ran) }),
     item.timeoutMs !== undefined && (item.timeoutMs ? t('activity.timeoutFor', { time: elapsed(item.timeoutMs) }) : t('activity.keepsWatching'))].filter(Boolean).join(' · ');
   const source = data?.sources.find(entry => entry.key === data.source);
@@ -114,13 +115,17 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
           onClick={onOpenSubagent}><Bot size={12} aria-hidden="true" />{t('activity.startedBySubagent', { title: owner })}</button>
         : <small className="task-subagent" data-task-subagent={item.subagent!.id}><Bot size={12} aria-hidden="true" />{t('activity.startedBySubagent', { title: owner })}</small>)}
     </div>
-    <div className="task-detail-command">
+    {/* A schedule has no command: the prompt it sends the agent each time it fires; its output lists the firings. */}
+    {item.kind === 'schedule' ? <div className="task-detail-command">
+      <div className="task-detail-label"><span>{t('activity.schedulePrompt')}</span></div>
+      <p className="activity-prompt">{item.prompt}</p>
+    </div> : <div className="task-detail-command">
       <div className="task-detail-label"><span>{t('activity.command')}</span>
         {item.command && <button type="button" className="icon-button" aria-label={t('activity.copyCommand')} title={t('activity.copyCommand')}
           onClick={() => void copyWithToast(item.command!)}><Copy size={12} /></button>}</div>
       {item.command ? <ShellCode className="task-command" text={item.command} onOpen={(path, lines) => openArtifact({ path, lines })} /> : <p className="subagent-note">{t('activity.noCommand')}</p>}
       {item.cwd && <p className="task-cwd" title={item.cwd}>{t('activity.workingDirectory', { path: item.cwd })}</p>}
-    </div>
+    </div>}
     {data && data.sources.length > 1 && <div className="task-sources" role="group" aria-label={t('activity.outputSources')}>
       {data.sources.map(entry => <button type="button" key={entry.key} aria-pressed={entry.key === data.source} data-source-key={entry.key}
         title={entry.path ?? label(entry.key)} onClick={() => { anchor.current = { bottom: true, fromEnd: 0, prepend: false }; setChoice(entry.key); }}>

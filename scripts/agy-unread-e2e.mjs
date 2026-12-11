@@ -1,7 +1,8 @@
 // npm run build && node scripts/agy-unread-e2e.mjs [packaged-executable]
 // An Antigravity conversation the user is not looking at, whose reply ends with a command running in the background:
-// when the command ends agy wakes the model, which replies again. Its sidebar row must read as replying while it does
-// (it used to read unread from the first reply on), as background work in between, and unread only once it is done.
+// when the command ends agy wakes the model, which replies again. Its sidebar row reads as background work with the
+// first reply unread (as Claude Code's), then as replying while the woken reply runs (it used to read unread, the
+// unread dot over the working one), then unread.
 // The installed agy in an isolated HOME, a loopback fake gateway and a private tmux; no real model request.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -82,12 +83,12 @@ try {
     console.log('ROW STATES\n' + seen.map(({ state, woken }) => `  ${woken ? 'after wake ' : 'before wake'} ${state}`).join('\n'));
     const wakeAt = Date.parse(woken()[0]?.at ?? '');
     assert.ok(wakeAt, 'agy woke the model when the command ended');
-    // Waiting on the command: background work, not unread.
-    assert.ok(seen.some(({ state, woken }) => !woken && /^idle dot=state-background background \|/.test(state)), 'background work before the wake');
-    // Woken: replying, not unread (the woken reply takes about 6 s).
-    assert.ok(seen.some(({ state, woken }) => woken && /^working dot=state-working \|/.test(state)), 'replying after the wake');
-    const early = seen.filter(({ state, at }) => /unread/.test(state) && at < wakeAt + 5500);
-    assert.deepEqual(early.map(({ state }) => state), [], 'no unread marker before the woken reply is done');
+    // Waiting on the command: background work (the first reply may already be unread, as with Claude Code).
+    assert.ok(seen.some(({ state, woken }) => !woken && /^idle dot=state-background(\+state-unread)? (unread )?background \|/.test(state)), 'background work before the wake');
+    // Woken: replying, its dot never the unread one while the woken reply runs (about 6 s).
+    assert.ok(seen.some(({ state, woken }) => woken && /^working dot=state-working /.test(state)), 'replying after the wake');
+    const early = seen.filter(({ state, at }) => /^working dot=state-unread/.test(state) && at < wakeAt + 5500);
+    assert.deepEqual(early.map(({ state }) => state), [], 'replying shows as replying, not unread');
     // Done: unread.
     assert.match(seen.at(-1).state, /^idle dot=state-unread unread \| 未读$/);
   } catch (error) {

@@ -1,6 +1,7 @@
 import { t } from './i18n';
 
-export type ActivityKind = 'agent' | 'shell' | 'monitor';
+/** `schedule`: Antigravity CLI's schedule tool, a timer or cron that sends the agent its prompt each time it fires. */
+export type ActivityKind = 'agent' | 'shell' | 'monitor' | 'schedule';
 /** `interrupted`: a subagent whose meta file never said it finished, while the process that ran it
  * is gone (it exited or crashed mid-run; Claude Code 2.1.310+, core/subagent-status.ts). */
 export type ActivityState = 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted' | 'unobserved';
@@ -41,6 +42,9 @@ export interface SessionActivity {
   output?: string;
   /** A foreground command's line count so far, where the CLI's screen does not show it (Antigravity CLI). */
   outputLines?: number;
+  /** A schedule's rule: a one-shot timer's delay, or a cron's expression and how many times it may fire; `daemon`: it
+   * keeps firing after the task that set it is done. `runs`: how many times it fired so far. */
+  schedule?: { delaySeconds?: number; cron?: string; maxRuns?: number; daemon?: boolean; runs?: number };
   summary?: string;
   /** A running subagent: Claude Code's progress label ("正在编辑 hp.py"), read off the task rows
    * below the input box, where it updates about every 30 s (core/agent-progress.ts). */
@@ -90,6 +94,15 @@ export function runOrder<T extends Pick<SessionActivity, 'status' | 'startedAt' 
 }
 
 /** Time spent running across the launch and every resume, up to `now` while running. */
+/** A schedule's rule in words: "5 秒后触发一次", or "按 0 9 * * * 重复 · 最多 3 次 · 已触发 1 次". */
+export function scheduleRule(schedule: NonNullable<SessionActivity['schedule']>, runs = true): string {
+  const span = (seconds: number) => seconds % 3600 === 0 ? t('activity.scheduleHours', { count: seconds / 3600 })
+    : seconds % 60 === 0 ? t('activity.scheduleMinutes', { count: seconds / 60 }) : t('activity.scheduleSeconds', { count: seconds });
+  return [schedule.cron ? t('activity.scheduleCron', { cron: schedule.cron }) : schedule.delaySeconds !== undefined ? t('activity.scheduleOnce', { time: span(schedule.delaySeconds) }) : '',
+    schedule.maxRuns !== undefined && t('activity.scheduleMaxRuns', { count: schedule.maxRuns }), schedule.daemon && t('activity.scheduleDaemon'),
+    runs && schedule.cron && schedule.runs ? t('activity.scheduleRuns', { count: schedule.runs }) : ''].filter(Boolean).join(' · ');
+}
+
 export function runningMs(item: SessionActivity, now: number): number | undefined {
   const start = runStart(item);
   if (!start || (!item.endedAt && item.status !== 'running')) return;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, ListChecks, Radio, Terminal, X } from 'lucide-react';
+import { Bot, CalendarClock, ListChecks, Radio, Terminal, X } from 'lucide-react';
 import type { ActivityKind, SessionActivity } from '../shared/activity';
 import type { ChatView, Workspace } from '../shared/types';
 import type { ArtifactTarget } from './ArtifactDrawer';
@@ -13,8 +13,8 @@ import { agentWords, t } from '../shared/i18n';
 import { usePanelEntrance } from './panel-entrance';
 import './task-column.css';
 
-const groupLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor' } as const;
-const groupIcons = { agent: Bot, shell: Terminal, monitor: Radio } as const;
+const groupLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor', schedule: 'activity.kindSchedule' } as const;
+const groupIcons = { agent: Bot, shell: Terminal, monitor: Radio, schedule: CalendarClock } as const;
 
 interface Props {
   workspace: Workspace;

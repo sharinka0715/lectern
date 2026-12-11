@@ -200,11 +200,6 @@ export class AgyBackend {
         path: `agy:${row.id}`, ...(row.updatedAt && { updatedAt: row.updatedAt }), mapping: 'unbound', status: 'history' });
     }
     await this.replyProgress(workspace, sessions, rows, baselines);
-    // agy is not done while it replies or asks, nor while commands or subagents it started run on: it wakes the model
-    // when each ends, and the model goes on. A reply before that ("started it, waiting") is no unread marker yet; the
-    // last one is, once agy is idle with nothing running.
-    for (const session of sessions)
-      if (session.replyProgress && (session.status === 'working' || session.status === 'waiting' || session.background)) delete session.replyProgress.completedThrough;
     const paneInfos: PaneInfo[] = panes.map(pane => ({ id: pane.id, sessionName: pane.sessionName, cwd: pane.cwd, command: pane.command,
       title: '', ...(pane.sessionId && { sessionId: pane.sessionId }), managed: true, active: agyAlive(pane) }));
     diagnostic.event('agy.discovered', { workspaceId: workspace.id, panes: panes.length, sessions: sessions.length, indexed: index ? index.length : 'unavailable' });

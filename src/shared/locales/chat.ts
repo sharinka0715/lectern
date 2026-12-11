@@ -7,6 +7,7 @@ export const chat = {
   verbWrite: ['写入', 'Write'],
   verbEdit: ['编辑', 'Edit'],
   verbAgent: ['调用代理', 'Call agent'],
+  verbSchedule: ['定时', 'Schedule'],
   verbListAgents: ['查询代理', 'List agents'],
   verbSend: ['发送消息', 'Send message'],
   verbHandback: ['交回结果', 'Hand back'],

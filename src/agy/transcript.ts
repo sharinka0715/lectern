@@ -64,6 +64,8 @@ export class AgyTopology {
   /** A background command's name (its toolSummary, else the command) by its task id ("task-<step>"), from the call
    * read here; a notification names the task only. */
   readonly taskNames = new Map<string, string>();
+  /** The background tasks a schedule call started ("task-<step>"): a one-shot timer ends when it fires. */
+  readonly schedules = new Map<string, { once: boolean }>();
   private readonly latest = new Map<number, string>();
   /** The tool call each step answers (agy numbers a background task after that step: "task-<step>"). */
   private readonly calls = new Map<number, string>();
@@ -137,6 +139,15 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
     }
     case 'send_message':
       return { name: 'SendMessage', input: { to: text('Recipient') ?? '', message: text('Message') ?? '' } };
+    case 'schedule': {
+      // A one-shot timer (DurationSeconds) or a cron (CronExpression, MaxIterations): a background task that sends the
+      // agent its Prompt each time it fires (core/session-activity.ts: a "schedule" activity).
+      const seconds = typeof args.DurationSeconds === 'number' ? args.DurationSeconds : undefined;
+      const runs = typeof args.MaxIterations === 'number' ? args.MaxIterations : undefined;
+      return { name: 'Schedule', input: { prompt: text('Prompt') ?? '', ...(seconds !== undefined && { delay_seconds: seconds }),
+        ...(text('CronExpression') && { cron: text('CronExpression') }), ...(runs !== undefined && { max_runs: runs }),
+        ...(args.IsDaemon === true && { daemon: true }) } };
+    }
     case 'manage_task': {
       // Killing or checking one background command: Claude Code's TaskStop and TaskOutput (core/session-activity.ts).
       const task = agyTaskId(text('TaskId') ?? '');
@@ -237,12 +248,35 @@ function taskNotice(message: { sender: string; text: string }, topology?: AgyTop
   if (!task || !ended) return;
   const code = /^Command exited with code (-?\d+)\.?$/m.exec(message.text)?.[1];
   const status = ended[1] === 'was canceled' ? 'killed' : ended[1] === 'failed' || (code !== undefined && code !== '0') ? 'failed' : 'completed';
-  const name = topology?.taskNames.get(task), label = name ? `Background command "${name}"` : 'Background command';
+  const name = topology?.taskNames.get(task), kind = topology?.schedules.has(task) ? 'Scheduled prompt' : 'Background command';
+  const label = name ? `${kind} "${name}"` : kind;
   const summary = status === 'killed' ? `${label} was stopped` : status === 'failed'
     ? `${label} failed${code !== undefined ? ` with exit code ${code}` : ''}` : `${label} completed${code !== undefined ? ` (exit code ${code})` : ''}`;
   const call = topology?.callAt(Number(task.slice(5)));
   return `<task-notification>\n<task-id>${task}</task-id>\n${call ? `<tool-use-id>${call}</tool-use-id>\n` : ''}<status>${status}</status>\n`
     + `<summary>${xml(summary)}</summary>\n</task-notification>`;
+}
+
+/** The other messages a background task sends the agent, as Claude Code's task notifications: a long command's
+ * reminder ("Background command is still running after 300s: …", run_command's NotificationTimeoutSeconds; it runs on),
+ * a cron's end ("Cron schedule completed after reaching its maximum of 2 iterations."), and a schedule firing: its
+ * Prompt, a cron's with " (iteration N)" (agy sends nothing else from a task; a one-shot timer ends as it fires). */
+function taskMessageNotice(message: { sender: string; text: string }, topology?: AgyTopology): string | undefined {
+  const task = agyTaskId(message.sender);
+  if (!task) return;
+  const call = topology?.callAt(Number(task.slice(5))), text = message.text.trim();
+  const notice = (body: string) => `<task-notification>\n<task-id>${task}</task-id>\n${call ? `<tool-use-id>${call}</tool-use-id>\n` : ''}${body}</task-notification>`;
+  const still = /^Background command is still running after (\d+)s\b/.exec(text);
+  if (still) {
+    const name = topology?.taskNames.get(task);
+    return notice(`<event>${xml(`Still running after ${still[1]}s`)}</event>\n<summary>${xml(`Background command${name ? ` "${name}"` : ''} is still running after ${still[1]}s`)}</summary>\n`);
+  }
+  const done = /^Cron schedule completed after reaching its maximum of (\d+) iterations?\.?$/.exec(text);
+  if (done) return notice(`<status>completed</status>\n<summary>${xml(`Scheduled prompt finished after ${done[1]} runs`)}</summary>\n`);
+  const fired = /^([\s\S]*?) \(iteration (\d+)\)$/.exec(text), prompt = fired ? fired[1] : text;
+  const once = topology?.schedules.get(task)?.once === true;
+  return notice(`${once ? '<status>completed</status>\n' : ''}<event>${xml(fired ? `${prompt} (run ${fired[2]})` : prompt)}</event>\n`
+    + `<summary>${xml(fired ? `Scheduled prompt fired (run ${fired[2]}): ${prompt}` : `Scheduled prompt fired: ${prompt}`)}</summary>\n`);
 }
 
 /** A tool result that names a subagent: its launch (invoke_subagent) or a message that wakes it (send_message). */
@@ -340,7 +374,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       // A subagent's own conversation starts with the message that launched it; later ones from the same agent wake it.
       if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId && !agyTaskId(message.sender))
         return chain([{ ...base(), type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: message.text } }]);
-      const notice = subagentNotice(message) ?? taskNotice(message, topology);
+      const notice = subagentNotice(message) ?? taskNotice(message, topology) ?? taskMessageNotice(message, topology);
       return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }]) : meta();
     }
     case 'ERROR_MESSAGE':
@@ -401,12 +435,15 @@ function nextGoal(step: AgyStep, goal: string | undefined): string | undefined {
 /** The names of the background tasks a reply's commands may become ("task-<step that answers the call>"). */
 function nameTasks(step: AgyStep, topology: AgyTopology) {
   (step.tool_calls ?? []).forEach((call, index) => {
-    if (call.name !== 'run_command') return;
+    if (call.name !== 'run_command' && call.name !== 'schedule') return;
     const args = toolArgs(call.args), text = (key: string) => typeof args[key] === 'string' ? (args[key] as string).trim() : '';
-    const name = text('toolSummary') || text('CommandLine').split('\n')[0];
-    if (name) topology.taskNames.set(`task-${step.step_index + 1 + index}`, name.slice(0, 200));
+    const task = `task-${step.step_index + 1 + index}`;
+    if (call.name === 'schedule') topology.schedules.set(task, { once: !text('CronExpression') });
+    const name = call.name === 'schedule' ? text('Prompt').split('\n')[0] : text('toolSummary') || text('CommandLine').split('\n')[0];
+    if (name) topology.taskNames.set(task, name.slice(0, 200));
   });
   while (topology.taskNames.size > 256) topology.taskNames.delete(topology.taskNames.keys().next().value!);
+  while (topology.schedules.size > 256) topology.schedules.delete(topology.schedules.keys().next().value!);
 }
 
 /** A complete line and where it starts in the file. */

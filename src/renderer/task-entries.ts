@@ -1,4 +1,4 @@
-import { runOrder, type ActivityKind, type ActivityState, type SessionActivity } from '../shared/activity';
+import { runOrder, scheduleRule, type ActivityKind, type ActivityState, type SessionActivity } from '../shared/activity';
 import type { SubagentFile } from '../shared/types';
 import { defaultSubagent, subagentEntries, type SubagentEntry } from './subagent-entries';
 
@@ -18,7 +18,7 @@ export interface TaskEntry {
   agent?: SubagentEntry;
 }
 export type TaskGroups = Record<ActivityKind, TaskEntry[]>;
-export const TASK_KINDS = ['agent', 'shell', 'monitor'] as const;
+export const TASK_KINDS = ['agent', 'shell', 'monitor', 'schedule'] as const;
 
 /** The column's rows by kind: subagents as subagent-entries.ts merges and orders them, then
  * the card's background shells and monitors, running ones first, then ended ones, each newest
@@ -26,11 +26,12 @@ export const TASK_KINDS = ['agent', 'shell', 'monitor'] as const;
 export function taskEntries(items: readonly SessionActivity[], files: readonly SubagentFile[]): TaskGroups {
   const agents = subagentEntries(items, files).map((agent): TaskEntry => ({ key: agent.key, kind: 'agent', title: agent.title, note: agent.agentType,
     ...(agent.item?.progress && { progress: agent.item.progress }), status: agent.status, item: agent.item, agent }));
-  const tasks = (kind: 'shell' | 'monitor') => runOrder(items.filter(item => item.kind === kind && (kind === 'monitor' || item.background === true))).map((item): TaskEntry => {
+  const tasks = (kind: 'shell' | 'monitor' | 'schedule') => runOrder(items.filter(item => item.kind === kind && (kind !== 'shell' || item.background === true))).map((item): TaskEntry => {
     const head = item.command?.split('\n')[0].replace(/\s*\\$/, '').trim();
-    return { key: item.id, kind, title: item.title, note: head && head !== item.title ? head : undefined, status: item.status, item };
+    const note = item.schedule ? scheduleRule(item.schedule, false) : head && head !== item.title ? head : undefined;
+    return { key: item.id, kind, title: item.title, note, status: item.status, item };
   });
-  return { agent: agents, shell: tasks('shell'), monitor: tasks('monitor') };
+  return { agent: agents, shell: tasks('shell'), monitor: tasks('monitor'), schedule: tasks('schedule') };
 }
 
 /** Without a choice: a running entry of the kind asked for, else its first; the default

@@ -45,7 +45,7 @@ export function backgroundCounts(activity: readonly SessionActivity[], pending?:
  * runs, its end unknown. One started within a second or two of a restart may be missed; the count is agy's list. */
 export function endedWithEarlierProcess(activity: SessionActivity[], since: number | undefined): SessionActivity[] {
   if (since === undefined) return activity;
-  return activity.map(item => item.kind === 'shell' && item.background === true && !item.subagent && item.status === 'running'
+  return activity.map(item => (item.kind === 'shell' || item.kind === 'schedule') && item.background === true && !item.subagent && item.status === 'running'
     && Date.parse(runStart(item) ?? '') < since - 1000 ? { ...item, status: 'unobserved' } : item);
 }
 

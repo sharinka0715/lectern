@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.4.1',
     features: [
+      ['Antigravity 的定时任务（定时器和 cron）在活动卡片里单独列出，每次触发在对话里显示一条通知。',
+        'Antigravity schedules (timers and crons) have their own group in the activity card, and each firing shows in the chat.'],
+      ['Antigravity 后台命令「运行超过 N 秒」的提醒会显示在对话里，不再悄悄唤醒模型。',
+        'Antigravity\'s reminders that a background command is still running now show in the chat instead of waking the model unseen.'],
       ['Antigravity 对话按模型给出自动压缩阈值，设了 AGY_CLI_AUTO_COMPACT_OVERRIDE 时按它的值。',
         'Antigravity conversations know where they compact for each model, or by AGY_CLI_AUTO_COMPACT_OVERRIDE when set.'],
     ],
@@ -63,8 +67,6 @@ export const releaseNotes: ReleaseNote[] = [
         'An Antigravity conversation can rewind to a many-line or long prompt, and long one-line messages send again.'],
       ['Antigravity 对话回退到第一条提问后隔一会儿再发送，回复不再跑到另一段对话里。',
         'After an Antigravity rewind to the first prompt, a later message keeps its reply in the same conversation.'],
-      ['Antigravity 对话在后台命令或子代理还在跑时不再提前标为未读，要等它全部做完。',
-        'An Antigravity conversation is no longer marked unread while its background commands or subagents still run.'],
     ],
   },
   {
