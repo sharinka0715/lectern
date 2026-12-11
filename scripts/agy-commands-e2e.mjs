@@ -184,8 +184,20 @@ try {
     await page.locator('details.task-notice', { hasText: 'Background command "Bg counter" completed (exit code 0)' }).first().waitFor({ timeout: 15000 })
       .catch(async error => { console.error('CHAT', (await page.locator('article.message-assistant').last().innerText()).slice(0, 600)); throw error; });
     await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+
+    step('/compact: the receipt says what started it, how long it took and the tokens it used');
+    await send('/compact');
+    const receipt = page.locator('[data-compact-receipt]:not([data-leaving])');
+    await receipt.waitFor({ timeout: 60000 });
+    const closed = await receipt.locator('summary').innerText();
+    assert.match(closed, /上次压缩完成/);
+    assert.match(closed, /用时 \S+/);
+    assert.match(closed, /用量：输入 12k，输出 5/, 'the checkpoint line\'s own usage (the fake gateway reports 12,000 in and 5 out)');
+    assert.doesNotMatch(closed, /实际消耗|未上报|未记录/);
+    await receipt.locator('summary').click();
+    assert.match(await receipt.innerText(), /手动压缩/);
   } catch (error) { await dump(error); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'steps', 'foreground line count', 'background task'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['first reply', 'steps', 'foreground line count', 'background task', 'compact receipt'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

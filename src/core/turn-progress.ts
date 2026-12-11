@@ -113,11 +113,15 @@ export function compactReceipt(row: JsonRecord): CompactReceipt | undefined {
   // The CLI also uses a zero-duration, self-anchored retention boundary to
   // reconnect existing rows, without doing any summarization.
   if (meta.durationMs === 0 && object(meta.preservedMessages).anchorUuid === row.uuid) return;
+  // Lectern's own field on an Antigravity CLI checkpoint (agy/transcript.ts).
+  const used = object(meta.usage), input = count(used.inputTokens), output = count(used.outputTokens), cached = count(used.cacheReadTokens);
+  const usage = input !== undefined && output !== undefined ? { inputTokens: input, outputTokens: output, ...(cached !== undefined && { cacheReadTokens: cached }) } : undefined;
   return {
     id: row.uuid,
     timestamp: typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp)) ? row.timestamp : undefined,
     trigger: meta.trigger === 'auto' || meta.trigger === 'manual' ? meta.trigger : undefined,
     durationMs: count(meta.durationMs), preTokens: count(meta.preTokens), postTokens: count(meta.postTokens),
+    ...(meta.precomputed === true && { precomputed: true }), ...(usage && { usage }),
     ...(count(meta.messagesSummarized) !== undefined && { messagesSummarized: count(meta.messagesSummarized) }),
     ...(typeof meta.userContext === 'string' && meta.userContext.trim() && { userContext: meta.userContext.trim().slice(0, 2000) }),
   };

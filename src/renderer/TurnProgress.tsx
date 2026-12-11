@@ -15,15 +15,28 @@ function duration(ms: number) {
   return [seconds >= 3600 && `${Math.floor(seconds / 3600)}h`, seconds >= 60 && `${Math.floor(seconds / 60) % 60}m`, `${seconds % 60}s`].filter(Boolean).join(' ');
 }
 
+/** A token count in short: 1,234,567 → 1.2M, 387,230 → 387.2k, 980 → 980. */
+function shortTokens(tokens: number) {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/u, '')}M`;
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1).replace(/\.0$/u, '')}k`;
+  return String(tokens);
+}
+
+/** The last compaction, closed: what it was, how long it took, the context on each side and (where the CLI records
+ * it) its own usage; open: the exact figures and where they come from. Nothing is shown that the records lack. */
 function CompactSummary({ receipt }: { receipt: CompactReceipt }) {
-  const { preTokens, postTokens, durationMs, trigger, timestamp } = receipt;
+  const { preTokens, postTokens, durationMs, trigger, timestamp, usage } = receipt, words = useAgentWords();
+  const input = usage && usage.inputTokens + (usage.cacheReadTokens ?? 0);
   return <details className="turn-progress turn-progress-receipt" data-compact-receipt={receipt.id}>
     <summary>
       {/* A rewind's summary says what it summarized, as Claude Code's "Summarized N messages from this point". */}
       <span>{receipt.summarize ? t('telemetry.summarizeDone', { direction: receipt.summarize, count: receipt.messagesSummarized ?? -1 }) : t('telemetry.compactDone')}</span>
-      <span title={durationMs === undefined ? undefined : t('telemetry.nativeDuration', { ms: numbers.format(durationMs) })}>{durationMs === undefined ? t('telemetry.durationMissing') : duration(durationMs)}</span>
+      {receipt.precomputed ? <span {...tip(t('telemetry.compactPrecomputed'), t('telemetry.compactPrecomputedTip', words))}>{t('telemetry.compactPrecomputed')}</span>
+        : durationMs !== undefined && <span title={t('telemetry.nativeDuration', { ms: numbers.format(durationMs) })}>{t('telemetry.compactTook', { duration: duration(durationMs) })}</span>}
+      {preTokens !== undefined && <span data-compact-context>{postTokens !== undefined
+        ? t('telemetry.compactContext', { before: shortTokens(preTokens), after: shortTokens(postTokens) }) : t('telemetry.compactBefore', { before: shortTokens(preTokens) })}</span>}
+      {usage && input !== undefined && <span data-compact-usage>{t('telemetry.compactUsage', { input: shortTokens(input), output: shortTokens(usage.outputTokens) })}</span>}
       {receipt.lastObservedTokens && <span>{t('telemetry.lastEstimate', { tokens: tokenText(receipt.lastObservedTokens) })}</span>}
-      <span>{t('telemetry.usageNotReported')}</span>
     </summary>
     <div className="turn-progress-facts">
       {receipt.userContext && <p data-summary-context>{t('telemetry.summarizeContext', { context: receipt.userContext })}</p>}
@@ -31,7 +44,8 @@ function CompactSummary({ receipt }: { receipt: CompactReceipt }) {
       {(preTokens !== undefined || postTokens !== undefined) && <p>{t('telemetry.contextScale', {
         before: preTokens === undefined ? t('telemetry.beforeUnknown') : t('telemetry.beforeTokens', { tokens: numbers.format(preTokens) }),
         after: postTokens === undefined ? t('telemetry.afterUnknown') : t('telemetry.afterTokens', { tokens: numbers.format(postTokens) }) })}</p>}
-      <p>{t('telemetry.compactUsageNote')}</p>
+      <p>{usage && input !== undefined ? t('telemetry.compactUsageDetail', { input: numbers.format(input), cached: numbers.format(usage.cacheReadTokens ?? 0), output: numbers.format(usage.outputTokens) })
+        : t('telemetry.compactNoUsage', words)}</p>
     </div>
   </details>;
 }

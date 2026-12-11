@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MessageDisplay } from '../src/core/message-display';
 import { SessionActivityStore } from '../src/core/session-activity';
-import { AgyTopology, lineId, toolArgs, translateLines, userRequest, type TranscriptLine } from '../src/agy/transcript';
+import { AgyTopology, lineId, toolArgs, translateLines, untimed, userRequest, type TranscriptLine } from '../src/agy/transcript';
+import { compactReceipt } from '../src/core/turn-progress';
+import type { JsonRecord } from '../src/core/jsonl';
 
 const conversation = 'd3d92d3d-e127-4caa-9b9a-0f8ea6113061';
 /** A fixture's lines with their byte offsets, as the backend reads them. */
@@ -101,6 +103,33 @@ test('agy transcript: /compact is the native command and agy\'s checkpoint is th
   assert.ok(!messages.some(m => m.text.includes('Resuming from a compaction')));
   assert.equal(messages.filter(m => m.beforeCompact).length, 1);
   assert.equal(display.activity.compactRecords, 1);
+});
+
+test('agy transcript: a compaction\'s trigger, duration and own usage (Claude Code keeps no usage)', () => {
+  const compact = fileLines('compact.transcript.jsonl');
+  const id = '9927bf22-a3e5-481c-b584-c36e4c9a8020';
+  // agy's database has the checkpoint's end: how long it took (the line has its start, 15:42:36Z).
+  const timed = translateLines(compact, { conversation: id, endOf: step => step.type === 'CHECKPOINT' ? '2026-12-08T15:42:40.500Z' : undefined });
+  const boundary = timed.find(record => record.subtype === 'compact_boundary')!;
+  assert.equal(boundary.timestamp, '2026-12-08T15:42:40.500Z');
+  const receipt = compactReceipt(boundary)!;
+  assert.equal(receipt.trigger, 'manual', 'right after a typed /compact');
+  assert.equal(receipt.durationMs, 4500);
+  assert.deepEqual(receipt.usage, { inputTokens: 12000, outputTokens: 5, cacheReadTokens: 0 });
+  // Its end not in the database yet (a live read): asked for again, then the same record with its time and duration.
+  const unended: JsonRecord[] = [];
+  const early = translateLines(compact, { conversation: id, unended: record => unended.push(record) }).find(record => record.subtype === 'compact_boundary')!;
+  assert.equal(early.timestamp, '2026-12-08T15:42:36Z', 'its start meanwhile');
+  assert.equal(compactReceipt(early)!.durationMs, undefined);
+  assert.deepEqual(unended.filter(record => record.subtype === 'compact_boundary').map(record => record.uuid), [early.uuid]);
+  assert.equal(compactReceipt(untimed(early, '2026-12-08T15:42:41Z'))!.durationMs, 5000);
+  // The checkpoint read without the line before it: what started it is not known.
+  assert.equal(compactReceipt(translateLines(compact.slice(7), { conversation: id }).find(record => record.subtype === 'compact_boundary')!)!.trigger, undefined);
+  // In the middle of a turn, after a tool's result: automatic.
+  const turn = fileLines('steps-turn.transcript.jsonl');
+  const auto = translateLines(turn, { conversation: id }).filter(record => record.subtype === 'compact_boundary');
+  assert.ok(auto.length >= 1);
+  assert.ok(auto.every(record => compactReceipt(record)!.trigger === 'auto'));
 });
 
 /** A fixture's records as the activity store sees them (the conversation's own id is in the file name's transcript). */

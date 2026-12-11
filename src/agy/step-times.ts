@@ -100,7 +100,7 @@ export function agyDatabasePath(conversation: string): string {
 }
 
 /** Over transcript lines: the query for the rows of the replies that end a turn (DONE without a tool call) or were
- * interrupted (CANCELED), by step index, and the steps in EXTRA ("3,7": read before with no end yet); nothing without
+ * interrupted (CANCELED) and of the compactions (CHECKPOINT: how long they took), by step index, and the steps in EXTRA ("3,7": read before with no end yet); nothing without
  * one. Many of them (an old page of a long conversation): the range from the first to the last instead of a list.
  * Top-level keys come before the content (as AGY_INDEX_AWK). */
 export const STEP_ENDS_AWK = `
@@ -111,9 +111,12 @@ function add(s) {
   if (n == 1 || s > hi) hi = s
 }
 {
-  if (!match($0, /"type":"[A-Z_]+"/) || substr($0, RSTART + 8, RLENGTH - 9) != "PLANNER_RESPONSE") next
+  if (!match($0, /"type":"[A-Z_]+"/)) next
+  t = substr($0, RSTART + 8, RLENGTH - 9)
+  if (t != "PLANNER_RESPONSE" && t != "CHECKPOINT") next
   if (!match($0, /"step_index":[0-9]+/)) next
   s = substr($0, RSTART + 13, RLENGTH - 13) + 0
+  if (t == "CHECKPOINT") { add(s); next }
   st = match($0, /"status":"[A-Z_]+"/) ? substr($0, RSTART + 10, RLENGTH - 11) : ""
   if (st != "CANCELED" && (st != "DONE" || index($0, "\\"tool_calls\\":[{"))) next
   add(s)

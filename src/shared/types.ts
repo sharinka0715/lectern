@@ -388,6 +388,10 @@ export interface CompactReceipt {
   /** Native estimates of context size on each side, NOT compaction request usage. */
   preTokens?: number;
   postTokens?: number;
+  /** Claude Code wrote the summary ahead of time (compactMetadata.precomputed): its duration is only the swap. */
+  precomputed?: boolean;
+  /** The compaction request's own tokens, where the CLI records them (Antigravity CLI's checkpoint; Claude Code does not). */
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
   /** A rewind's summary ("Summarize from here" / "up to here"): which way, how many messages, the context typed. */
   summarize?: 'from' | 'up_to';
   messagesSummarized?: number;

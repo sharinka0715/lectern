@@ -36,11 +36,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.4.2',
+    changes: [
+      ['压缩结果行改为显示用时和压缩前后的上下文大小，不再写「实际消耗未上报」；Antigravity 还显示这次压缩的用量。',
+        'The compaction line shows how long it took and the context before and after, no longer "Actual usage not reported"; for Antigravity also the tokens the compaction used.'],
+    ],
     features: [
       ['Antigravity 对话支持「立即发送队列」：排队的消息在当前这一步结束后就送进去，不等这一轮结束。',
         'Antigravity conversations support "Send queue now": queued messages go in once the current step ends instead of after the whole turn (as Antigravity CLI\'s Alt+M does).'],
     ],
     fixes: [
+      ['Antigravity 的自动压缩不再被标成手动压缩，压缩结果也有了用时。', 'Antigravity\'s automatic compactions are no longer labelled manual, and their compaction line has a duration.'],
       ['Antigravity 对话排了两条以上消息时，不再显示为空闲、停止按钮不再消失，队列也不再只列出最后一条。',
         'With two or more messages queued, an Antigravity conversation no longer shows as idle or loses its stop button, and the queue lists all of them, not just the last.'],
       ['给 Antigravity 发出消息后，在它开始回复前的一瞬间对话不再显示为空闲、停止按钮也不再消失；这时点停止同样能停下回复。',

@@ -31,6 +31,9 @@ export interface AgyStep {
   media?: { mime_type?: string; uri?: string }[];
 }
 
+/** A token count agy wrote: a whole number, else nothing. */
+const count = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
 function uuidFrom(text: string): string {
   const hex = createHash('sha1').update(text).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${(8 | parseInt(hex[16], 16) & 3).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -66,6 +69,8 @@ export class AgyTopology {
   readonly taskNames = new Map<string, string>();
   /** The background tasks a schedule call started ("task-<step>"): a one-shot timer ends when it fires. */
   readonly schedules = new Map<string, { once: boolean }>();
+  /** The step translated last, and whether it was a typed /compact: a compaction right after one is the user's. */
+  lastStep?: { index: number; compact: boolean };
   private readonly latest = new Map<number, string>();
   /** The tool call each step answers (agy numbers a background task after that step: "task-<step>"). */
   private readonly calls = new Map<number, string>();
@@ -210,7 +215,11 @@ export interface TranslateContext { conversation: string; cwd?: string; sessionI
 
 /** A turn's end record read before its time was known (TranslateContext.unended), with the time: the same record (id,
  * parent), now with when the step ended, which replaces it in the projection. */
-export const untimed = (record: JsonRecord, at: string): JsonRecord => ({ ...record, timestamp: at });
+export const untimed = (record: JsonRecord, at: string): JsonRecord => {
+  const meta = record.subtype === 'compact_boundary' ? record.compactMetadata as JsonRecord | undefined : undefined;
+  const started = typeof meta?.startedAt === 'string' ? Date.parse(meta.startedAt) : NaN;
+  return { ...record, timestamp: at, ...(meta && Number.isFinite(started) && { compactMetadata: { ...meta, durationMs: Math.max(0, Date.parse(at) - started) } }) };
+};
 
 const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** What agy hands an agent between turns: "[Message] timestamp=… sender=<conversation or system> priority=… content=…". */
@@ -299,6 +308,10 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
   const chain = (records: JsonRecord[]): JsonRecord[] => records.map((record, index) =>
     ({ ...record, parentUuid: index === 0 ? link.parent : records[index - 1].uuid }));
   const meta = (): JsonRecord[] => chain([{ ...base(), type: 'system', subtype: 'agy_step', isMeta: true, agyType: step.type }]);
+  // Whether the step before was a typed /compact (unknown when it was not read with this one, or out of order).
+  const prior = topology?.lastStep;
+  if (topology) topology.lastStep = { index: step.step_index, compact: step.type === 'USER_INPUT' && step.source === 'USER_EXPLICIT'
+    && /^\/compact(?:\s|$)/.test(userRequest(step.content ?? '').trim()) };
   // The record `id` among these, if it ends the turn or marks a stopped reply and has no time yet: reported (unended).
   const unended = (records: JsonRecord[], id: string): JsonRecord[] => {
     const record = records.find(item => item.uuid === id);
@@ -320,8 +333,16 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
     }
     case 'CHECKPOINT': {
       // A compaction (/compact or automatic): its summary for the model. Claude Code's boundary and summary records.
-      const boundary = { ...base('boundary'), type: 'system', subtype: 'compact_boundary', parentUuid: null,
-        logicalParentUuid: link.parent, compactMetadata: { trigger: 'manual' } };
+      // As Claude Code's: when it ended (agy's database; its start until known, asked again meanwhile), how long it took and what
+      // started it; and what Claude Code does not keep, the compaction request's own usage (agy writes it on the line).
+      const trigger = !prior || prior.index >= step.step_index ? undefined : prior.compact ? 'manual' : 'auto';
+      const end = context.endOf?.(step), started = Date.parse(step.created_at ?? '');
+      const usage = count(step.input_tokens) !== undefined && count(step.output_tokens) !== undefined
+        ? { inputTokens: step.input_tokens, outputTokens: step.output_tokens, ...(count(step.cache_read_tokens) !== undefined && { cacheReadTokens: step.cache_read_tokens }) } : undefined;
+      const boundary: JsonRecord = { ...base('boundary'), timestamp: end ?? step.created_at, type: 'system', subtype: 'compact_boundary', parentUuid: null, logicalParentUuid: link.parent,
+        compactMetadata: { ...(trigger && { trigger }), ...(Number.isFinite(started) && { startedAt: step.created_at }),
+          ...(end && Number.isFinite(started) && { durationMs: Math.max(0, Date.parse(end) - started) }), ...(usage && { usage }) } };
+      if (!end && Number.isFinite(started)) context.unended?.(boundary, step);
       return [boundary, { ...base(), type: 'user', parentUuid: boundary.uuid, isCompactSummary: true, isVisibleInTranscriptOnly: true,
         message: { role: 'user', content: step.content ?? '' } }];
     }

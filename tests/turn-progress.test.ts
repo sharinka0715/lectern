@@ -161,7 +161,11 @@ test('controller projects native progress to the rendered row, completes it, and
     assert.deepEqual(done.lastCompact?.lastObservedTokens, { direction: 'down', display: '14' });
     const summary = render(done);
     assert.match(summary, /原屏末次估算 ↓ 14 tokens/); assert.match(summary, /压缩前 108 tokens/); assert.match(summary, /压缩后 279 tokens/);
-    assert.match(summary, /实际消耗未上报/); assert.doesNotMatch(summary, /turn-progress-dots|271 tokens|22 tokens/);
+    // Closed: what it was, how long, the context on each side; no usage Claude Code does not record, no "not reported".
+    const closed = /<summary>([\s\S]*?)<\/summary>/.exec(summary)![1];
+    assert.match(closed, /上次压缩完成/); assert.match(closed, /用时 3s/); assert.match(closed, /上下文 108 → 279/);
+    assert.doesNotMatch(closed, /实际消耗|未上报|未记录|用量/);
+    assert.match(summary, /Claude Code 没有记录这次压缩本身用了多少 token/); assert.doesNotMatch(summary, /turn-progress-dots|271 tokens|22 tokens/);
     viewport = compacting; assert.ok((await next()).turnProgress);
     fail = true; assert.equal((await next()).turnProgress, undefined); fail = false;
     viewport = undefined;
@@ -169,6 +173,15 @@ test('controller projects native progress to the rendered row, completes it, and
     active = false; rows = [compactRow]; viewport = compacting;
     const historical = await c.watchSession('w', 'sample'); assert.equal(historical.turnProgress, undefined); assert.equal(historical.lastCompact?.lastObservedTokens, undefined);
     assert.match(render(historical), /上次压缩完成/); assert.doesNotMatch(render(historical), /14 tokens/);
-    assert.match(render({ sessionId: 'sample', lastCompact: { id: 'no-timing' } }), /耗时未记录/);
+    // Nothing recorded: no duration, no context, nothing made up.
+    const bare = /<summary>([\s\S]*?)<\/summary>/.exec(render({ sessionId: 'sample', lastCompact: { id: 'no-timing' } }))![1];
+    assert.doesNotMatch(bare, /用时|上下文|用量|未记录|未上报/);
+    // Claude Code wrote the summary ahead (precomputed: a duration of a few ms is only the swap).
+    const ahead = /<summary>([\s\S]*?)<\/summary>/.exec(render({ sessionId: 'sample', lastCompact: { id: 'ahead', durationMs: 79, precomputed: true, preTokens: 966764, postTokens: 49868 } }))![1];
+    assert.match(ahead, /摘要已提前生成/); assert.doesNotMatch(ahead, /79ms/); assert.match(ahead, /上下文 966.8k → 49.9k/);
+    // Antigravity CLI records the compaction request's own usage.
+    const agy = render({ sessionId: 'sample', lastCompact: { id: 'agy', durationMs: 42000, trigger: 'auto', usage: { inputTokens: 28513, cacheReadTokens: 291752, outputTokens: 4435 } } });
+    assert.match(/<summary>([\s\S]*?)<\/summary>/.exec(agy)![1], /用时 42s[\s\S]*用量：输入 320.3k，输出 4.4k/);
+    assert.match(agy, /输入 320,265 tokens（其中缓存读取 291,752），输出 4,435 tokens/);
   } finally { await c.dispose(); }
 });
