@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.4.2',
+    features: [],
+    fixes: [
+      ['给 Antigravity 发出消息后，在它开始回复前的一瞬间对话不再显示为空闲、停止按钮也不再消失；这时点停止同样能停下回复。',
+        'Right after a message goes to Antigravity, before its reply starts, the conversation no longer shows as idle for a moment and the stop button stays; stopping then stops the reply.'],
+    ],
+  },
+  {
     version: '0.4.1',
     features: [
       ['Antigravity 的定时任务（定时器和 cron）在活动卡片里单独列出，每次触发在对话里显示一条通知。',

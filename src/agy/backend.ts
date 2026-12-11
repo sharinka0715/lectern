@@ -30,6 +30,7 @@ import { decodeActivityFiles } from '../backend/activity-files';
 import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
 import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
 import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
+import { SendStarts } from './send-start';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex } from './turn-index';
 import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -112,6 +113,8 @@ export class AgyBackend {
   /** Each pane's feedback survey while it shows: when 0 last went to it and how often (dismissSurvey). */
   private readonly surveys = new Map<string, { at: number; tries: number }>();
   private readonly surveyKeys = new Map<string, Promise<boolean>>();
+  /** Messages sent until their replies show (send-start.ts): at work meanwhile. */
+  private readonly starts = new SendStarts();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -489,7 +492,10 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // now and then) and reports initializing or authenticating while the box already takes input.
     // Idle with background commands agy lists under its box: Claude Code's "shell" (background-work.ts counts them from
     // that list; idle then means none, a command killed with an earlier agy included).
-    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy ? 'busy' : activity.status === 'waiting' ? 'waiting'
+    // A message just sent whose reply agy has not drawn yet is at work (send-start.ts).
+    const starting = live && this.starts.starting(pane!.id, !!screen.busy || !!screen.dialog,
+      records.some(record => record.type === 'system' && record.subtype === 'turn_duration'));
+    const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy || starting ? 'busy' : activity.status === 'waiting' ? 'waiting'
       : screen.tasks ? 'shell' : 'idle';
     const nativeStartedAt = live ? agyProcessStart(age) : undefined;
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
@@ -831,6 +837,8 @@ exit 0`, { tag: 'agy.dialog_key' });
     }
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
     await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
+    // A slash command may run at once with no reply at all (/clear, /rename): only a message waits for its reply.
+    if (!text.trimStart().startsWith('/')) this.starts.note(pane.id);
     diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length, images: images.length });
   }
   private paste(workspace: Workspace, paneId: string, text: string) {
@@ -880,8 +888,12 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+    // A message just sent whose reply agy has not drawn yet (send-start.ts) is stopped by Esc as well (1.5.29 takes it
+    // once the reply starts); an idle box ignores one Esc.
+    const starting = this.starts.pending(pane.id);
+    this.starts.forget(pane.id);
     // Esc stops a reply; with a dialog open it dismisses that instead (a refused tool also ends the turn).
-    if (screen.busy || screen.dialog) await this.keys(workspace, pane.id, 'Escape');
+    if (screen.busy || screen.dialog || starting) await this.keys(workspace, pane.id, 'Escape');
     return {};
   }
   /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it: returned as the

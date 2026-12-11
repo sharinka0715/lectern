@@ -62,7 +62,7 @@
 - **压缩**：`/compact` 写一条输入和一条 `CHECKPOINT`（给模型的摘要）。
 - **会话 id**：第一条消息发出后才有；传一个不存在的 `--conversation` id 会被忽略并新建。`/clear` 立刻换新 id。
 - **会话索引**：`conversation_summaries.db`（SQLite，WAL），有标题、预览、步数、工作目录、状态。
-- **状态栏 JSON**：`conversation_id`、`model`、`context_window`、`agent_state`（initializing、authenticating、idle、working、tool_use）、`tool_confirmation_pending`、`pending_input_count`；登录账号另有 `model.effort`、`quota`、`cycle_mode`、`plan_tier`、`email`（Lectern 不读邮箱）。`transcript_path` 少了 `-cli`，不可用。命令只是时不时运行，状态以屏幕为准。
+- **状态栏 JSON**：`conversation_id`、`model`、`context_window`、`agent_state`（initializing、authenticating、idle、working、tool_use）、`tool_confirmation_pending`、`pending_input_count`；登录账号另有 `model.effort`、`quota`、`cycle_mode`、`plan_tier`、`email`（Lectern 不读邮箱）。`transcript_path` 少了 `-cli`，不可用。命令只是时不时运行，状态以屏幕为准。Enter 发出消息后约 30–60 ms（机器忙时更久）agy 才画出转圈行，其间的屏幕是空闲的输入框：Lectern 自己发出的普通消息在转圈行或对话框出现、读到回合结束或 3 秒之前都算回复中（`agy/send-start.ts`），这时点停止也照样按 Esc（agy 在回复开始后处理它）。
 - **屏幕**：不用备用屏；提问行粗体蓝，回复不带样式；输入框上下各一条整宽横线，回合之间是半宽横线；忙碌行是盲文转圈字符加说明；排队行 `▸ 文本 (alt+m to send immediately)`；中断 `⎿  Interrupted · …`；登录账号的空框里有灰色的模式提示。
 - **对话框**：命令权限（4 个选项）、新建文件、修改文件（带差异）、提问（编号选项 + Write-in）、信任文件夹；页脚 `↑/↓ Navigate · …`。回退列表和 Switch Model 面板的页脚是 `Keyboard: ↑/↓ Navigate …`，长列表下方有 `[a-b of n items]`。
 - **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 60–250 毫秒，0 或 300 毫秒都不算）清空有字的框，框空且有历史时打开回退列表；回退列表（1.5.29）把多行提问合成一行、长的用 `...` 截断；回退到第一条后，新会话 id 要等下一条消息发出才出现；超长单行粘贴折叠成 `[Pasted text #1 N chars]`；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
