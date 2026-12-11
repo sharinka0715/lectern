@@ -1,5 +1,5 @@
 // Where a CLI compacts the conversation on its own, in context tokens: the context ring under the input box is full
-// there. Probes: scripts/cc-matrix/probe-compact-threshold.mjs (Claude Code), /root/work/scratch/agy-compact (agy).
+// there. Probe: scripts/cc-matrix/probe-compact-threshold.mjs (Claude Code); agy's values were measured offline per model.
 
 /** The threshold and how Lectern knows it: `override` (AGY_CLI_AUTO_COMPACT_OVERRIDE), `model` (Antigravity CLI's
  * built-in value for the model), `window` (Claude Code: the model's window, less what it keeps free), `estimate`
