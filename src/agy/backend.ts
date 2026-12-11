@@ -67,6 +67,8 @@ export function subagentFile(row: AgySubagent): SubagentFile {
 }
 
 /** A turn's end record read before its step's end was in agy's database (AgyBackend.settleEnds), since when (ms). */
+/** The largest older page read at once (its transfer limit is 17 MiB). */
+const MAX_OLDER_PAGE = 16 * 1024 * 1024;
 interface Unended { record: JsonRecord; step: Pick<AgyStep, 'step_index' | 'created_at'>; since: number }
 const UNENDED_MAX = 16, UNENDED_MS = 60_000;
 /** A running conversation's /rename: how long after agy's receipt its index may still lack the title (renameSession). */
@@ -708,7 +710,7 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
   private async olderPage(workspace: Workspace, conversation: string, context: Omit<TranslateContext, 'conversation' | 'cwd'>, cursor: HistoryCursor, sizeMiB: number): Promise<HistoryPage> {
     const location = await this.locate(workspace);
     if (cursor.before <= 0) return { jsonl: Buffer.alloc(0) };
-    const bytes = Math.max(128 * 1024, Math.min(16 * 1024 * 1024, Math.round(sizeMiB * 1024 * 1024)));
+    const bytes = Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024)));
     const start = Math.max(0, cursor.before - bytes);
     const inode = cursor.inode.replace(/[^0-9]/g, '');
     // The page and the index of every line before it (which places the page's lines), in one command.
@@ -725,10 +727,22 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
     const topology = new AgyTopology(conversation);
     for (const meta of window.index) topology.advance(meta);
     const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
+    // One line longer than the window: nothing in it starts there, and the cursor would not move. Read more.
+    if (start > 0 && start + skipped >= cursor.before && bytes < MAX_OLDER_PAGE) return this.olderPage(workspace, conversation, context, cursor, bytes * 4 / 1048576);
     const lines = await this.restoreTruncated(workspace, conversation, read);
-    const records = translateLines(lines, { conversation, cwd: location.cwd, ...context, endOf: this.endsOf(conversation, window.times) }, topology);
+    // Line by line (translateLines is one pass over the lines with the same topology): where each line's records
+    // start in the page, at what offset in the file, so that a repair read can cut it there (repairSlices).
+    const translate = { conversation, cwd: location.cwd, ...context, endOf: this.endsOf(conversation, window.times) };
+    const records: JsonRecord[] = [], lineStarts: { at: number; offset: number }[] = [];
+    let at = 0;
+    for (const line of lines) {
+      const own = translateLines([line], translate, topology);
+      if (!own.length) continue;
+      lineStarts.push({ at, offset: line.offset });
+      for (const record of own) { records.push(record); at += Buffer.byteLength(JSON.stringify(record)) + 1; }
+    }
     if (!context.agentId && context.sessionId) this.noteLaunched(this.key(workspace, context.sessionId), records);
-    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')),
+    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), lineStarts,
       ...(start + skipped > 0 && { olderCursor: { before: start + skipped, inode: cursor.inode, size: cursor.size } }) };
   }
   /** The session's running pane, checked again right before keys go to it. */

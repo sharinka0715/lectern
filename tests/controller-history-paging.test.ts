@@ -27,7 +27,7 @@ function result(bytes: Buffer, reset: boolean, active = false): ReadResult {
   return { session: { id: 'session', title: 'Paged', mapping: 'manual', ...(active && { paneId: '%1' }) },
     screen: '', active, reset, jsonl: bytes, hasMore: false, ...(reset && { olderCursor: cursor }) };
 }
-type OlderPage = { jsonl: Buffer; olderCursor?: HistoryCursor };
+type OlderPage = { jsonl: Buffer; olderCursor?: HistoryCursor; lineStarts?: { at: number; offset: number }[] };
 async function fixture(read: () => Promise<ReadResult>, older: (cursor: HistoryCursor, sizeMiB?: number) => Promise<OlderPage>, turnAction?: Backend['turnAction']) {
   const directory = await mkdtemp(path.join(tmpdir(), 'lectern-page-control-'));
   const store = new WorkspaceStore(directory);
@@ -291,5 +291,32 @@ test('file replacement invalidates an older range in flight even when session an
     const latest = await reading;
     assert.equal(latest.historyPage?.hasOlder, false);
     assert.deepEqual(latest.messages.map(m => m.text), ['Question 3','Answer 3']);
+  } finally { await cleanup(); }
+});
+
+// Antigravity's pages are records translated from its own transcript, about twice its bytes (more with cut fields
+// read back): the opening repair read cut such a page at its last prompt by `cursor.before` less the suffix's
+// length, at or before byte 0 here ("The history cursor did not move back", in a real conversation), or mid-line.
+test('a translated page (lineStarts) is cut where its prompt\'s source line starts in the file', async () => {
+  const q1 = historyRow('user', 'q1', null, 'Question 1'), a1 = historyRow('assistant', 'a1', 'q1', 'Answer 1');
+  const q2 = historyRow('user', 'q2', 'a1', 'Question 2 ' + 'x'.repeat(2_000));
+  const head = Buffer.concat([q1, a1]), whole = Buffer.concat([head, q2]);
+  assert.ok(q2.length > cursor.before, 'the suffix alone is longer than the file bytes before the cursor');
+  const reads: number[] = [];
+  const {controller, cleanup} = await fixture(async () => result(historyRow('assistant', 'a2', 'q2', 'latest'), true), async current => {
+    reads.push(current.before);
+    if (current.before === cursor.before) return { jsonl: whole, lineStarts: [{ at: 0, offset: 0 }, { at: q1.length, offset: 300 }, { at: head.length, offset: 600 }] };
+    assert.equal(current.before, 600, 'the next page ends where the prompt\'s line starts');
+    return { jsonl: head, lineStarts: [{ at: 0, offset: 0 }, { at: q1.length, offset: 300 }] };
+  });
+  try {
+    const tail = await controller.watchSession('project', 'session');
+    assert.equal(tail.error, undefined);
+    assert.deepEqual(tail.messages.map(m => m.text.slice(0, 10)), ['Question 2', 'latest']);
+    assert.equal(tail.historyPage?.hasOlder, true);
+    const all = await controller.loadEarlierMessages('project', 'session', tail.historyPage!.cursor);
+    assert.deepEqual(all.messages.map(m => m.text.slice(0, 10)), ['Question 1', 'Answer 1', 'Question 2', 'latest']);
+    assert.deepEqual(reads, [cursor.before, 600]);
+    assert.equal(all.historyPage?.hasOlder, false);
   } finally { await cleanup(); }
 });

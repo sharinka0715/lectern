@@ -35,6 +35,13 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.4.1',
+    features: [],
+    fixes: [
+      ['打开或往上翻较长的 Antigravity 对话时，可能报「历史游标未向前移动」读不出来，或者翻页时丢掉、重复一些记录。', 'Opening or scrolling up a long Antigravity conversation could fail with "The history cursor did not move back", or lose or repeat some records.'],
+    ],
+  },
+  {
     version: '0.4.0',
     features: [
       ['支持 Antigravity CLI：左侧活动栏切换它和 Claude Code，两边的机器、文件夹和「发现会话」各自管理，分屏可一边一种。',

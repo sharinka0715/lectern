@@ -11,7 +11,11 @@ import { quoteShell as q, type Transport } from './transport';
 import { isRecordUuid, parseTurnIndex, TURN_HEAD_BYTES, TURN_INDEX_AWK, TURN_SNIPPET_BYTES } from './turn-index';
 
 export interface HistoryCursor { before: number; inode: string; size: number; guard?: string; layout?: string; frozenStamp?: string }
-export interface HistoryPage { jsonl: Buffer; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; sourceSessionId?: string }
+/** `lineStarts`: a page whose records are not the file's bytes (Antigravity's, translated from its own transcript)
+ * names where its records may be cut: the byte index in `jsonl` of the first record each source line gave, and that
+ * line's offset in the file (repairSlices). Without it the records are the file's bytes. */
+export interface HistoryPage { jsonl: Buffer; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; sourceSessionId?: string;
+  lineStarts?: { at: number; offset: number }[] }
 export interface LiveCursor { offset: number; inode: string; stamp?: string; guard?: string; skipPartial?: boolean }
 interface FileWindow { inode: string; size: number; offset: number; end: number; data: Buffer; reset: boolean; stamp?: string; guard?: string }
 
@@ -134,15 +138,23 @@ export function historyRevisionGuard(file: string, cursor: HistoryCursor) {
 // the caller can consume the rest without downloading the same bytes again.
 export function* repairSlices(page: HistoryPage, cursor: HistoryCursor, sessionId: string): Generator<HistoryPage> {
   const data = page.jsonl;
+  // A translated page can be cut only where a source line starts, at that line's offset in the file: its records
+  // are longer than the file's bytes (Antigravity's, twice as long; more with cut fields read back), so the file
+  // offset of a cut is not `cursor.before` less the suffix's length (that put the cursor mid-line, or at or before 0:
+  // "The history cursor did not move back").
+  const lineStart = page.lineStarts && new Map(page.lineStarts.map(line => [line.at, line.offset]));
   for (let end = data.length - 1; end > 0;) {
     const start = data.lastIndexOf(10, end - 1) + 1;
     if (!start) break;
+    const before = lineStart ? lineStart.get(start) : cursor.before - (data.length - start);
     let prompt = false;
-    try { prompt = isTranscriptTurnStart(JSON.parse(data.toString('utf8', start, end)), page.sourceSessionId ?? sessionId); }
-    catch { /* Report invalid records once, in the normal decoder. */ }
+    if (before !== undefined && before > 0 && before < cursor.before) {
+      try { prompt = isTranscriptTurnStart(JSON.parse(data.toString('utf8', start, end)), page.sourceSessionId ?? sessionId); }
+      catch { /* Report invalid records once, in the normal decoder. */ }
+    }
     if (prompt) {
       const suffix = data.subarray(start);
-      yield { jsonl: suffix, sourceSessionId: page.sourceSessionId, olderCursor: { ...cursor, before: cursor.before - suffix.length } };
+      yield { jsonl: suffix, sourceSessionId: page.sourceSessionId, olderCursor: { ...cursor, before: before! } };
       // An oversized skipped record, if any, precedes the returned bytes.
       yield { ...page, jsonl: data.subarray(0, start) };
       return;
