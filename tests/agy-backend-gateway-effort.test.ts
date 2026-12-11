@@ -11,7 +11,7 @@ import { agyGatewayLaunch } from '../src/agy/models';
 import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 const until = async <T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 20000): Promise<T> => {
@@ -97,7 +97,10 @@ test('agy through an enterprise model gateway: efforts at launch, a restart for 
     assert.match(sent('third on neon')!.url, /gemini-4-neon:/);
   } finally {
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   }

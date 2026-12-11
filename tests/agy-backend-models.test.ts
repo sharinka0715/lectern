@@ -4,14 +4,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy, vertexCertificates } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, stopAgyServer, vertexCertificates } from '../scripts/agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 const openssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -26,7 +27,7 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
 };
 
 test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy is not installed') || (!openssl && 'openssl is missing'), timeout: 240000 }, async () => {
-  const certificates = vertexCertificates();
+  const certificateDir = mkdtempSync(join(tmpdir(), 'lectern-agy-ca-')), certificates = vertexCertificates(certificateDir);
   const gateway = await startGateway({ tls: certificates });
   const sandbox = agySandbox({ gatewayPort: gateway.port, adc: { ca: certificates.ca } });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
@@ -89,7 +90,11 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
     assert.equal((await status(id))?.modelFamily, 'Gemini 4 Neon');
   } finally {
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
+    rmSync(certificateDir, { recursive: true, force: true });
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   }

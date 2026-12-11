@@ -16,7 +16,7 @@ import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
 
 test('agy commands: its built-ins go out, panels stay in the terminal, any other name must be a skill', () => {
   for (const text of ['/compact', '/clear', '/new', '/rename x', '/plan do it', '/grill-me', '/learn', '/schedule every day', '/browser open it',
@@ -208,7 +208,10 @@ test('agy composer with a real agy: its skills, images attached by path, @-menti
     assert.deepEqual((await answered('after the missing image')).media, []);
   } finally {
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }

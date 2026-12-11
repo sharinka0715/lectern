@@ -280,12 +280,12 @@ test('the window keeps one status per machine; a failed check is never shown as 
 
 test('Antigravity CLI other than the tested release: older to update, newer to update Lectern; never when missing', () => {
   const agy = (version: string) => tools({ extra: ['agy.path=/home/dev/.local/bin/agy', `agy.version=${version}`] });
-  assert.equal(TESTED_AGY, '1.5.28');
+  assert.equal(TESTED_AGY, '1.5.29');
   assert.deepEqual(agyVersionNotice(agy('1.5.20')), { version: '1.5.20', newer: false });
   assert.deepEqual(agyVersionNotice(agy('1.6.0')), { version: '1.6.0', newer: true });
   assert.equal(agyVersionNotice(agy(TESTED_AGY)), undefined, 'the tested release');
   assert.equal(agyVersionNotice(agy('unknown')), undefined, 'no version number: nothing to compare');
   assert.equal(agyVersionNotice(tools()), undefined, 'not installed: the missing-tools notice says so instead');
-  assert.match(t('hostTools.agyOlder', { ...machineParams('lab'), version: '1.5.20', tested: TESTED_AGY }), /lab 上的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.5\.28/);
-  assert.match(t('hostTools.agyNewer', { ...machineParams(), version: '1.6.0', tested: TESTED_AGY }), /^本机的 Antigravity CLI 1\.6\.0 比 Lectern 测试过的 1\.5\.28 新/);
+  assert.match(t('hostTools.agyOlder', { ...machineParams('lab'), version: '1.5.20', tested: TESTED_AGY }), /lab 上的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.5\.29/);
+  assert.match(t('hostTools.agyNewer', { ...machineParams(), version: '1.6.0', tested: TESTED_AGY }), /^本机的 Antigravity CLI 1\.6\.0 比 Lectern 测试过的 1\.5\.29 新/);
 });

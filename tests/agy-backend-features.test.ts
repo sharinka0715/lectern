@@ -12,7 +12,7 @@ import { agyPermissionScreen } from '../src/agy/screen';
 import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 const subagent = (role: string, prompt: string) => ({ name: 'invoke_subagent', args: { TypeName: 'self', Role: role, Prompt: prompt } });
@@ -144,7 +144,10 @@ test('agy backend: settings file, subagents, goal, write-in, unread, rename and 
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.title, 'Renamed saved');
   } finally {
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }

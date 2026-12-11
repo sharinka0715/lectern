@@ -12,7 +12,7 @@ import { MessageDisplay } from '../src/core/message-display';
 import { backgroundCounts, endedWithEarlierProcess } from '../src/core/background-work';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 const command = (line: string, summary: string) => ({ name: 'run_command', args: { CommandLine: line, toolSummary: summary, WaitMsBeforeAsync: 500 } });
@@ -127,7 +127,10 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     // Only the test's own command, should it have outlived agy.
     for (const pid of longPids) if (alive(pid)) try { process.kill(pid); } catch { /* gone */ }
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }

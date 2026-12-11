@@ -46,6 +46,8 @@ export const releaseNotes: ReleaseNote[] = [
         'An Antigravity conversation whose background commands run on after the reply no longer shows as idle in the sidebar; it shows its background tasks and their number.'],
       ['Antigravity CLI 退出时结束的后台命令，续接后不再一直显示为运行中。',
         'Background commands that ended when Antigravity CLI exited no longer show as running after the conversation resumes.'],
+      ['适配 Antigravity CLI 1.5.29，用这个版本时不再提示它比 Lectern 测试过的版本新。',
+        'Support for Antigravity CLI 1.5.29: with it, Lectern no longer says it is newer than the version it was tested with.'],
       ['网关模式下换推理强度需要重启 Antigravity CLI，有后台命令在跑时不再允许，以免把它们一起结束。',
         'Changing the reasoning effort in gateway mode, which restarts Antigravity CLI, is no longer allowed while background commands run, so they are not ended with it.'],
     ],

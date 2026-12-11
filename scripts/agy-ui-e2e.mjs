@@ -10,7 +10,7 @@ import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { agySandbox, askBeforeTools, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
@@ -114,6 +114,9 @@ try {
     await waitReply('slow two');
 
     step('permission card');
+    // agy 1.5.29's auto mode runs commands without asking: its default mode asks.
+    await ready();
+    await askBeforeTools(privateServer.tmux, pane());
     await send('TOOL_RUN now');
     const card = page.locator('section.permission-card:not([data-leaving])');
     await card.waitFor({ timeout: 30000 });

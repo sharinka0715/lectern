@@ -8,7 +8,7 @@ import { AgyBackend } from '../src/agy/backend';
 import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy } from '../scripts/agy-matrix/sandbox.mjs';
+import { agySandbox, askBeforeTools, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
 
 const agy = findAgy();
 const plans = {
@@ -65,7 +65,8 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     const listed = (await backend.discover(workspace)).sessions.find(session => session.id === id);
     assert.equal(listed?.path, `agy:${conversation}`);
     assert.equal(display.getMessages().filter(message => message.role === 'user').at(-1)?.text, 'hello agy');
-    // A tool's permission dialog: the card's first choice runs it.
+    // A tool's permission dialog: the card's first choice runs it. agy 1.5.29's auto mode no longer asks: its default mode does.
+    await askBeforeTools((...args) => tmux.tmux(...args), created.paneId!);
     await backend.sendMessage(workspace, id, 'TOOL_RUN now');
     const dialog = await until(async () => (await read(id)).agy?.screen.dialog, 'the permission dialog');
     assert.equal(dialog.kind, 'command');
@@ -136,7 +137,10 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     await until(async () => (await read(id), replies().includes('REPLY to: after resume') || undefined), 'a reply after resuming');
   } finally {
     await transport.dispose();
+    // agy writes its caches as it quits: the sandbox goes once it has.
+    await stopAgyServer(tmux);
     tmux.cleanup();
+    sandbox.remove();
     await gateway.close();
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }

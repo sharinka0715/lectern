@@ -13,7 +13,7 @@ import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
-import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
+import { agySandbox, askBeforeTools, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
@@ -134,6 +134,8 @@ try {
     assert.equal(await listPlace(), 'after: its reply', 'the finished turn keeps its steps at its end');
 
     step('a foreground command: its live card counts the lines it printed');
+    // agy 1.5.29's auto mode runs commands without asking: its default mode asks (the permission cards).
+    await askBeforeTools((...args) => privateServer.tmux(...args), pane());
     await send('FGRUN now');
     await page.locator('article.message-user', { hasText: 'FGRUN now' }).waitFor({ timeout: 15000 });
     assert.equal(await listPlace(), 'after: its reply', 'the next turn leaves the steps with theirs');
@@ -156,6 +158,9 @@ try {
     await send('BGRUN now');
     await allow(background);
     await waitReply('It runs in the background.', 30000);
+    // The reply done, the command runs on (agy lists it under its box): the sidebar shows background work, not idle.
+    const backgroundRow = page.locator('.session-row.active[data-background]');
+    await backgroundRow.locator('.session-background-label', { hasText: /^后台任务 1$/ }).waitFor({ timeout: 15000 });
     if (!await page.locator('.activity-float').isVisible()) await page.locator('.activity-float-pill').click();
     const shells = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '终端' }) });
     await shells.waitFor({ timeout: 30000 });
@@ -174,6 +179,7 @@ try {
     await waitReply('REPLY to: while it runs');
     // agy's notification when it ends: finished in the column, and in the chat in Claude Code's words.
     await column.locator('.task-column-list button[data-kind="shell"][data-state="completed"]').waitFor({ timeout: 30000 });
+    await backgroundRow.waitFor({ state: 'detached', timeout: 15000 });
     await detail.locator('.task-output', { hasText: 'bg 10' }).waitFor({ timeout: 15000 });
     await page.locator('details.task-notice', { hasText: 'Background command "Bg counter" completed (exit code 0)' }).first().waitFor({ timeout: 15000 })
       .catch(async error => { console.error('CHAT', (await page.locator('article.message-assistant').last().innerText()).slice(0, 600)); throw error; });

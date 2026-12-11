@@ -4,7 +4,7 @@
 // indicator's timer ticks (stop, a permission card, a model switch). Screenshots in Chinese and English
 // go to test-results/goal-status/. No installed Claude Code, no model request.
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -356,4 +356,5 @@ try {
   throw error;
 } finally {
   await app?.close().catch(() => {});
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

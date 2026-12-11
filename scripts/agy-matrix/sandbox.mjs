@@ -1,7 +1,7 @@
 // An isolated HOME for a real agy against the fake gateway: agy's onboarding is marked done
 // (cache/onboarding.json), every other host goes to a closed proxy port, auto-update is off.
 // Nothing here reads or writes the real ~/.gemini.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,7 +68,24 @@ export function agySandbox({ gatewayPort, root: given = mkdtempSync(join(tmpdir(
     HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy,
     NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
   };
-  return { root, home, state, env, folder, trust };
+  // Once agy has exited (stopAgyServer): it writes its caches as it quits, and would bring a removed home back.
+  const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  return { root, home, state, env, folder, trust, remove };
+}
+
+/** agy 1.5.29 starts in its auto mode, which runs commands without asking (in a sandbox of its own, which some
+ * containers cannot start). A test of the permission cards switches the pane `target` to agy's default mode, which
+ * asks before each tool: Shift+Tab goes auto → plan → default → accept-edits. agy has no flag or setting for it and
+ * does not keep it. The empty box names the mode ("Plan mode: … (shift+tab to cycle)", none in the default mode) only
+ * after a switch (agy drops it once a message has gone): round to plan mode, then once more. `tmux`: the server's
+ * command runner (private-tmux.mjs). */
+export async function askBeforeTools(tmux, target) {
+  const hint = () => /^> (Auto|Plan|Accept-edits) mode: .*\(shift\+tab to cycle\)$/m.exec(tmux('capture-pane', '-p', '-t', target).trimEnd().split('\n').slice(-8).join('\n'))?.[1];
+  const press = async () => { tmux('send-keys', '-t', target, 'BTab'); await new Promise(resolve => setTimeout(resolve, 700)); };
+  for (let i = 0; i < 4 && hint() !== 'Plan'; i++) await press();
+  if (hint() !== 'Plan') throw new Error(`agy in ${target} did not show its plan mode`);
+  await press();
+  if (hint()) throw new Error(`agy in ${target} is in its ${hint()} mode, not the default one`);
 }
 
 /** Stop a private tmux server (scripts/fixtures/private-tmux.mjs) whose panes ran agy, and wait until those agy

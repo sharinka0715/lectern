@@ -15,7 +15,7 @@ export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : 
  * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
 export const OLDEST_TESTED_CLAUDE = '2.1.332';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
-export const TESTED_AGY = '1.5.28';
+export const TESTED_AGY = '1.5.29';
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
