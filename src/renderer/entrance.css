@@ -1,0 +1,5 @@
+/* A floating panel opening (entrance.ts marks it once): it fades in from a little smaller, on the
+   non-overshooting spring, from the corner it grows out of (each panel's own transform-origin). Opacity
+   and scale only; the global reduced-motion rule turns it off. */
+[data-enter] { animation: float-in var(--spring-snappy-dur) var(--spring-snappy); }
+@keyframes float-in { from { opacity: 0; scale: .96; } }

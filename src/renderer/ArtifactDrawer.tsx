@@ -10,6 +10,7 @@ import { parentPath, pathBasename, type LineRange, type OpenPath } from './artif
 import { ArtifactReferenceScope } from './ArtifactReferenceScope';
 import { t } from '../shared/i18n';
 import { LARGE_TEXT_BYTES, TEXT_OPEN_BYTES } from '../shared/preview-limits';
+import { usePanelEntrance } from './panel-entrance';
 
 export type ArtifactTarget = { path: string; lines?: LineRange } | { attachment: MessageAttachment };
 
@@ -136,6 +137,8 @@ export function ArtifactDrawer({ workspace, sessionId, target, canGoBack, onBack
   const request = useRef<{ attempt: number; value: Promise<ArtifactPreview> }>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
+  // Opening, its content enters from the right; the next file or a step back is the same panel (a new key).
+  usePanelEntrance(panel, 'artifact-drawer');
   const panelId = useId();
   const [width, setWidth] = useState(savedWidth);
   const drag = useRef<{ id: number; startX: number; startWidth: number } | null>(null);

@@ -7,6 +7,7 @@ import { applyCompletion, completionAction, completionAt } from './completion-in
 import { imeOwnsKey } from './enter-key';
 import { builtinCommandNotes, matchingCommands } from '../shared/completion-commands';
 import { agyCommandNotes, agyMatchingCommands } from '../shared/agy-commands';
+import { useEntrance } from './entrance';
 import './composer-completion.css';
 
 interface Options {
@@ -114,7 +115,11 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, a
     onCompositionStart() { setComposing(true); setResult(undefined); },
     onCompositionEnd(event: SyntheticEvent<HTMLTextAreaElement>) { setComposing(false); updateRange(event); },
   };
-  const popup = items.length ? <div className="composer-completion">
+  // The list, or the note that it is being found: one box, whose entrance plays as it appears (entrance.ts).
+  const box = useRef<HTMLDivElement>(null);
+  const loading = !items.length && open && loadingKey === key && result?.key !== key;
+  useEntrance(box, !!items.length || loading);
+  const popup = items.length ? <div ref={box} className="composer-completion">
     <div id={id} role="listbox" aria-label={t(kind === 'slash' ? 'composer.slashCommands' : 'composer.folderFiles')} className="composer-completion-options">
       {items.map((item,i) => { const Icon = item.kind === 'command' ? Slash : item.kind === 'directory' ? Folder : File;
         return <div role="option" id={`${id}-option-${i}`} aria-selected={index === i} key={item.kind + item.value}
@@ -125,6 +130,6 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, a
         </div>;
       })}
     </div><div className="composer-completion-hint">{t('composer.completionHint')}</div>
-  </div> : open && loadingKey === key && result?.key !== key ? <div className="composer-completion composer-completion-loading" role="status">{t(kind === 'slash' ? 'composer.findingCommands' : 'composer.findingFiles')}</div> : null;
+  </div> : loading ? <div ref={box} className="composer-completion composer-completion-loading" role="status">{t(kind === 'slash' ? 'composer.findingCommands' : 'composer.findingFiles')}</div> : null;
   return { inputProps, onKeyDown, popup, composing };
 }

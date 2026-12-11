@@ -19,7 +19,7 @@
   font-family: inherit;
 }
 .tool-block.activity-group > summary:hover, .tool-block.activity-row > summary:hover { color: var(--text); }
-.activity-group > summary:focus-visible, .activity-row > summary:focus-visible { outline-offset: -2px; border-radius: 4px; }
+.activity-group > summary:focus-visible, .activity-row > summary:focus-visible { outline-offset: -2px; border-radius: var(--r-xs); }
 .tool-block.activity-group > summary > .tool-state, .tool-block.activity-row > summary > .tool-state { margin-left: 0; }
 .activity-changes { display: inline-flex; flex: 0 0 auto; gap: .4em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity-added { color: var(--success); }
@@ -27,7 +27,7 @@
 .activity-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .tool-block summary .activity-subject .artifact-link { display: inline; max-width: 100%; padding: 0; font: inherit; vertical-align: baseline; }
 .activity-row > summary .activity-subject .artifact-link { color: var(--text); }
-.activity-rows { margin: .4em 0 .5em; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+.activity-rows { margin: .4em 0 .5em; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .activity-rows > .activity-row + .activity-row { border-top: 1px solid var(--line); }
 .activity-rows > .activity-row > summary { padding: .55em .85em; }
 .activity-row[open] > .tool-detail { background: var(--surface-muted); }
@@ -38,7 +38,7 @@
 
 .tool-live {
   margin: calc(6 * var(--ui-px)) 0 calc(4 * var(--ui-px));
-  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface-raised);
+  border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface-raised);
   font-size: var(--text-meta); line-height: calc(22 * var(--ui-px));
 }
 .tool-live-head { padding: calc(8 * var(--ui-px)) 13px; }
@@ -49,7 +49,7 @@
 .tool-live-time small { color: var(--muted); font-size: inherit; }
 .tool-live-head > .tool-live-command { margin-top: calc(3 * var(--ui-px)); }
 .tool-live-command {
-  position: relative; display: block; box-sizing: border-box; width: 100%; padding: 0; border-radius: 3px;
+  position: relative; display: block; box-sizing: border-box; width: 100%; padding: 0; border-radius: var(--r-xs);
   background: transparent; color: var(--muted); font: inherit; font-family: var(--font-mono); text-align: start;
 }
 button.tool-live-command:hover { color: var(--secondary-text); }
@@ -72,7 +72,7 @@ button.tool-live-command:hover { color: var(--secondary-text); }
 }
 .tool-live-footer > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .tool-live-footer svg { flex: none; }
-.tool-live-footer .tool-live-state { flex: none; gap: 7px; color: var(--secondary-text); font-weight: 500; }
+.tool-live-footer .tool-live-state { flex: none; gap: 7px; color: var(--secondary-text); font-weight: var(--fw-medium); }
 .tool-live[data-live-state="waiting"] .tool-live-state { color: var(--warning); }
 .tool-live-path { display: flex; min-width: 0; white-space: nowrap; }
 .tool-live-path > span { overflow: hidden; text-overflow: ellipsis; }
@@ -100,7 +100,7 @@ button.tool-live-command:hover { color: var(--secondary-text); }
 }
 .process-fold > summary::-webkit-details-marker { display: none; }
 .process-fold > summary:hover { color: var(--text); }
-.process-fold > summary:focus-visible { outline-offset: -2px; border-radius: 4px; }
+.process-fold > summary:focus-visible { outline-offset: -2px; border-radius: var(--r-xs); }
 .process-fold-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .process-fold-label { color: var(--secondary-text); }
 .process-fold > summary:hover .process-fold-label { color: inherit; }

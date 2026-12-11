@@ -110,8 +110,13 @@ function Menu({ pending, onClose }: { pending: Pending; onClose(): void }) {
   useLayoutEffect(() => {
     const el = element.current!;
     el.showPopover();
-    el.style.left = `${Math.max(4, Math.min(pending.x, innerWidth - el.offsetWidth - 4))}px`;
-    el.style.top = `${Math.max(4, Math.min(pending.y, innerHeight - el.offsetHeight - 4))}px`;
+    const left = Math.max(4, Math.min(pending.x, innerWidth - el.offsetWidth - 4));
+    const top = Math.max(4, Math.min(pending.y, innerHeight - el.offsetHeight - 4));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    // It opens out of the pointer (context-menu.css), also where the window's edge moved it up or left.
+    const inside = (value: number, size: number) => `${Math.max(0, Math.min(value, size))}px`;
+    el.style.transformOrigin = `${inside(pending.x - left, el.offsetWidth)} ${inside(pending.y - top, el.offsetHeight)}`;
     if (!el.contains(document.activeElement)) el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [pending]);
   const move = (direction: number | "first" | "last") => {

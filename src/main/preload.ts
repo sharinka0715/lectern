@@ -29,6 +29,11 @@ const api: DesktopAPI = {
     return () => { menuListeners.delete(callback); };
   },
   info: () => ipcRenderer.invoke('lectern:info'),
+  onGpuCompositing: callback => {
+    const listener = (_: Electron.IpcRendererEvent, enabled: boolean) => callback(enabled === true);
+    ipcRenderer.on('lectern:gpu-compositing', listener);
+    return () => { ipcRenderer.removeListener('lectern:gpu-compositing', listener); };
+  },
   onOpenSession: callback => {
     const listener = (_: Electron.IpcRendererEvent, target: PetTarget) => callback(target);
     ipcRenderer.on('lectern:open-session', listener);

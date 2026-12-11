@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { t } from '../shared/i18n';
 import { commandKey, conversationText, findMatches, foldsAround, nextFrom, paintMatches, type ConversationText } from './conversation-search';
 import { tip } from './Tooltip';
+import { useEntrance } from './entrance';
 import './conversation-search.css';
 
 interface Props {
@@ -46,7 +47,11 @@ function inView(ranges: readonly Range[], top: number, bottom: number) {
   return Math.max(0, boxes.findIndex(box => box && box.top >= bottom));
 }
 
-export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loadingEarlier, loadEarlier, visible, reveal, onClose }: Props) {
+/** The conversations whose search bar has played its entrance. The bar is mounted again when its tab shows again
+ * (the transcript renders it only with its scrolling box, whose ref is let go while hidden): not a new opening. */
+const enteredBars = new WeakSet<HTMLElement>();
+
+export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loadingEarlier, loadEarlier, visible, reveal, onClose: close }: Props) {
   // What the box shows, and what is searched: not the letters of an input method still composing.
   const [query, setQuery] = useState(seed ?? '');
   const [term, setTerm] = useState(seed ?? '');
@@ -54,6 +59,10 @@ export function ConversationSearch({ viewport, focusRequest, seed, hasOlder, loa
   const [bodyOnly, setBodyOnly] = useState(lastBodyOnly);
   const current = useRef<Found>(NONE);
   const bar = useRef<HTMLDivElement>(null);
+  // Rendered only while open: its entrance plays when it opens, not when its tab shows again.
+  useEntrance(bar, true, !enteredBars.has(viewport));
+  useEffect(() => { enteredBars.add(viewport); }, [viewport]);
+  const onClose = () => { enteredBars.delete(viewport); close(); };
   const input = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   // The conversation's text, read again after it changes.

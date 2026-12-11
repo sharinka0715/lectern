@@ -60,9 +60,10 @@
   border-radius: 6px;
   background: transparent;
   color: var(--rail-muted);
-  transition: background-color .12s ease, color .12s ease;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
 }
 .titlebar-button:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-text); }
+.titlebar-button:active:not(:disabled) { scale: .92; transition: scale var(--dur-1) var(--ease-out); }
 .titlebar-button:disabled { opacity: .35; }
 .titlebar-button[data-on] { color: var(--rail-text); }
 .titlebar-center > .titlebar-button:nth-child(2) { margin-right: 6px; }

@@ -384,7 +384,10 @@ try {
     // during those 180 ms: on a busy macOS runner (--jobs 2) frames once stopped right after the fade
     // began and came back with the card gone (dock 497 … 497, 145: run 45348497143), the transition
     // created and started all the same; stopping the GPU process for 400 ms there does the same here.
-    const pinned = seen.leaving.find(entry => entry.mode === "pin"), sink = pinned?.animations.find(item => item.name === "lectern-sink");
+    // Its own fade-out: while a reply runs without a progress row (the mock draws none before the dialog) the
+    // input area shows the 正在回复 pill, which leaves as the card arrives (TurnProgress).
+    const own = { pill: "div.turn-progress", card: "section.question-card.permission-card" }[name];
+    const pinned = seen.leaving.find(entry => entry.mode === "pin" && entry.el.startsWith(own)), sink = pinned?.animations.find(item => item.name === "lectern-sink");
     const gone = seen.gone.find(entry => entry.id === pinned?.id), at = ease.styles.findIndex(style => style.transitions.length);
     const [eased] = ease.styles[at]?.transitions ?? [], held = at >= 0 && ease.styles[at + 1] ? ease.styles[at + 1].t - ease.styles[at].t : undefined;
     const start = ease.styles[at]?.t ?? 0, ghost = frames.flatMap(frame => frame.ghosts.filter(item => item.mode === "pin"));

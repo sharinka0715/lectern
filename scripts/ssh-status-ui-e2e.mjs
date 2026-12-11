@@ -100,6 +100,13 @@ try {
   assert.equal(await page.locator('.error-banner, .machine-prompt').count(), 0, 'startup problems stay in the sidebar');
   assert.deepEqual((await fixture()).checks.sort(), ['alpha-host', 'beta-host'], 'each machine is checked once at startup');
   await machine('beta-host').locator('.tree-note-error').getByRole('button', { name: '登录 beta-host', exact: true }).waitFor();
+  // The breadcrumbs' status tag names the machine's trouble right after the title, shown without hovering.
+  const tag = page.locator('.editor-breadcrumbs .connection-status[data-state="login"]');
+  await tag.waitFor();
+  assert.equal(await tag.innerText(), '未登录');
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.editor-breadcrumbs .connection-status')).opacity === '1');
+  await page.locator('.editor-breadcrumbs').screenshot({ path: path.join(results, 'ssh-status-tag.png') });
 
   // Settings and the folder dialog list both machines, though none is a saved connection.
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();

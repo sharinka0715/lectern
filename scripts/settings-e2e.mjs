@@ -196,6 +196,50 @@ try {
   assert.equal(await composer.isEnabled(), true, 'Reading the model list does not lock the composer');
   await chooser('model').getByRole('option').first().waitFor();
   await close();
+  // The breadcrumbs' status tag: replying is shown all the time, quietly (no background, the title's secondary ink,
+  // the tabs' pulsing green dot), hovered or not, with its menu open or closed; waiting for the user is tinted.
+  const tagOpacity = opacity => page.waitForFunction(opacity =>
+    getComputedStyle(document.querySelector('.editor-breadcrumbs .connection-status')).opacity === opacity, opacity);
+  const away = async () => {
+    const box = await page.locator('.conversation-scroll').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 40);
+  };
+  async function checkStatusTag(state) {
+    const tag = page.locator(`.editor-breadcrumbs .connection-status[data-state="${state}"]`);
+    await tag.waitFor({ state: 'attached' });
+    await away();
+    if (state === 'working') {
+      await tagOpacity('1');
+      assert.equal(await tag.textContent(), '正在回复');
+      await page.waitForFunction(() => {
+        const tag = document.querySelector('.editor-breadcrumbs .connection-status'), style = getComputedStyle(tag);
+        return style.backgroundColor === 'rgba(0, 0, 0, 0)'
+          && style.color === getComputedStyle(document.querySelector('.editor-breadcrumbs .topbar-title')).color;
+      });
+      assert.equal(await tag.locator('.connection-dot').evaluate(dot => getComputedStyle(dot).animationName), 'status-tag-pulse');
+      await page.locator('.editor-breadcrumbs .topbar-title').hover();
+      await tagOpacity('1');
+      await away();
+      await tagOpacity('1');
+      // Its open menu marks it expanded; the menu closing clears the mark, and it stays shown throughout.
+      await page.locator('.editor-breadcrumbs .topbar-title').hover();
+      await tag.click();
+      const menu = page.locator('.context-menu:popover-open');
+      await menu.waitFor();
+      assert.equal(await tag.getAttribute('aria-expanded'), 'true');
+      await away();
+      await page.waitForTimeout(400);
+      assert.equal(await tag.evaluate(el => getComputedStyle(el).opacity), '1', 'shown while its menu is open');
+      await page.mouse.down();
+      await page.mouse.up();
+      await menu.waitFor({ state: 'detached' });
+      await page.waitForFunction(() => !document.querySelector('.editor-breadcrumbs .connection-status').hasAttribute('aria-expanded'));
+      await tagOpacity('1');
+    } else {
+      await tagOpacity('1');
+      assert.equal(await tag.textContent(), '等待你的操作');
+    }
+  }
   for (const state of ['working', 'waiting', 'manual']) {
     await app.evaluate((_electron, state) => {
       const f = globalThis.__settingsFixture, s = f.ensure(f.selected).snapshot;
@@ -205,6 +249,7 @@ try {
       } else { s.status = s.navigationStatus = state; }
       f.publish();
     }, state);
+    if (state !== 'manual') await checkStatusTag(state);
     await model.click();
     assert.equal(await chooser('model').getByRole('option').count(), 2);
     assert.equal(await chooser('model').locator('[role="option"]:enabled').count(), 0, 'A busy pane can browse but cannot apply');
@@ -334,7 +379,7 @@ try {
   assert.equal(await nativeEffort.count(), 0);
   assert.match(await effort.innerText(), /medium/);
   await page.screenshot({ path: path.join(resultDirectory, 'native-status-line.png') });
-  const report = { success: true, scope: 'main demo initialization plus synthetic renderer snapshots', initialSettingsAutomatic: true, cacheSurvivesSwitching: true, restoredSelectionsReadOnlyUntilOpen: true, catalogUnaffectedByTicketExpiry: true, missingCapacityHasNoPercentage: true, nativeErrorAllowsRecoverySettings: true, nativeReadyErrorAllowsMessageInput: true, recoveryRetainsInputLocks: true, manualControlExclusive: true, lateSessionResultsIgnored: true, settingsCreateNoChatMessages: true, nativeStatusLineDisplayAndExplicitMenus: true, catalogBrowseWhileBusy: true, catalogDoesNotLockComposer: true, calls: await calls() };
+  const report = { success: true, scope: 'main demo initialization plus synthetic renderer snapshots', initialSettingsAutomatic: true, cacheSurvivesSwitching: true, restoredSelectionsReadOnlyUntilOpen: true, catalogUnaffectedByTicketExpiry: true, missingCapacityHasNoPercentage: true, nativeErrorAllowsRecoverySettings: true, nativeReadyErrorAllowsMessageInput: true, recoveryRetainsInputLocks: true, manualControlExclusive: true, lateSessionResultsIgnored: true, settingsCreateNoChatMessages: true, nativeStatusLineDisplayAndExplicitMenus: true, catalogBrowseWhileBusy: true, catalogDoesNotLockComposer: true, statusTagShownQuietlyWhileReplying: true, calls: await calls() };
   await writeFile(path.join(resultDirectory, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ ...report, resultDirectory }));
 } catch (error) {

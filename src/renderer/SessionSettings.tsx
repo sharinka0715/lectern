@@ -20,6 +20,7 @@ import {
 } from "./session-settings-state";
 import { agentWords, cliName, localeTag, t } from '../shared/i18n';
 import { useAgent } from './agents';
+import { useEntrance } from './entrance';
 import { orchestratorSaved } from '../shared/agy-orchestrator';
 
 /** "Model" / "Effort", in the current language. */
@@ -72,6 +73,9 @@ export function SessionSettings({
   const busyCallback = useRef(onBusyChange);
   busyCallback.current = onBusyChange;
   const [openKind, setOpenKind] = useState<SessionSettingKind>();
+  // The model or effort menu: its entrance plays as it opens (entrance.ts).
+  const menuBox = useRef<HTMLElement>(null);
+  useEntrance(menuBox, !!openKind);
   // Main publishes each verified menu before completing the action. Use that
   // same source for invalidations and pane replacements, even while open.
   const menus = settings?.menus ?? {};
@@ -337,6 +341,7 @@ export function SessionSettings({
       </span>
       {openKind && (
         <section
+          ref={menuBox}
           className="session-setting-menu"
           role="dialog"
           aria-label={t('settings.choose', { kind: openKind })}

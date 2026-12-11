@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { X } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
@@ -74,6 +74,38 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
     if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
     else if (tab.offsetLeft + tab.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = tab.offsetLeft + tab.offsetWidth - box.clientWidth;
   }, [shownAt, tabs.length]);
+  // The selected tint is one block sliding from tab to tab (chat-tabs.css). It slides when another tab is shown (and
+  // follows that tab's own changes for as long as the slide lasts); otherwise, as tabs resize or get new titles, it
+  // jumps with them so it never trails behind.
+  const indicator = useRef<HTMLSpanElement>(null);
+  const placed = useRef<{ key?: string; geometry: string; slideUntil: number }>({ geometry: "", slideUntil: 0 });
+  const tabKey = (tab: ChatTarget) => tab.workspaceId + "\n" + tab.sessionId;
+  const shownKey = shownAt >= 0 ? tabKey(tabs[shownAt]) : undefined, tabKeys = tabs.map(tabKey).join("\t");
+  useLayoutEffect(() => {
+    const box = strip.current, mark = indicator.current;
+    if (!box || !mark) return;
+    const place = () => {
+      const tab = shownAt < 0 ? undefined : box.querySelectorAll<HTMLElement>(".chat-tab")[shownAt];
+      const geometry = tab?.offsetWidth ? [tab.offsetLeft, tab.offsetTop, tab.offsetWidth, tab.offsetHeight].join(" ") : "";
+      const last = placed.current, now = performance.now();
+      if (geometry === last.geometry && shownKey === last.key) return;
+      const moved = shownKey !== last.key;
+      const slide = !!geometry && !!last.geometry && (moved || now < last.slideUntil);
+      placed.current = { key: shownKey, geometry, slideUntil: moved ? now + 450 : last.slideUntil };
+      mark.toggleAttribute("data-slide", slide);
+      mark.hidden = !geometry;
+      if (!geometry) return;
+      const [x, y, width, height] = geometry.split(" ");
+      for (const [name, value] of [["--indicator-x", x], ["--indicator-y", y], ["--indicator-w", width], ["--indicator-h", height]])
+        mark.style.setProperty(name, value + "px");
+    };
+    place();
+    // A tab's size changes with its title, the strip's with the pane; either moves the shown tab.
+    const observer = new ResizeObserver(place);
+    observer.observe(box);
+    for (const tab of box.querySelectorAll(".chat-tab")) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [shownAt, shownKey, tabKeys]);
   const show = (tab: ChatTarget) => { markNavigated(); openChat(view, tab); focusChat(view); };
   // Keyboard: the focused pane steps through its tabs.
   const step = useRef<(by: 1 | -1) => void>(undefined);
@@ -135,13 +167,14 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
       onDragOver={dragOver} onDrop={drop}
       onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropAt(undefined); }}
       onWheel={event => { if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY; }}>
+      <span ref={indicator} className="chat-tabs-indicator" aria-hidden="true" />
       {tabs.map((tab, at) => {
         const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
         const label = tabLabel(tab, workspace, session), state = status(tab, session), selected = at === shownAt;
         const agent = mixed ? agentOf(tab) : undefined;
         const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
         return (
-          <div key={tab.workspaceId + "\n" + tab.sessionId} className="chat-tab" data-shown={selected || undefined}
+          <div key={tabKey(tab)} className="chat-tab" data-shown={selected || undefined}
             data-drop={dropAt === at || undefined} draggable
             onDragStart={event => beginChatDrag(event.dataTransfer, { ...tab, title: label })}
             onDragEnd={() => { endChatDrag(); setDropAt(undefined); }}

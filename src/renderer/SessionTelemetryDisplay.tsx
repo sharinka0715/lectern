@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BellOff, CircleHelp, Clock, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
 import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
 import { fullResetTime, quotaCountdown, zoneOffset, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime } from "./quota-time";
@@ -295,6 +295,28 @@ function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number,
   </span>;
 }
 
+/** Marks each group that starts a line of the wrapped row (`data-line-start`): its separator dot, drawn before it, is
+ * hidden there (styles.css). Set on the elements directly after layout, not through state: no extra render. */
+function useLineStarts(row: React.RefObject<HTMLDivElement | null>) {
+  const mark = () => {
+    let top: number | undefined;
+    for (const group of row.current?.querySelectorAll<HTMLElement>(':scope > .telemetry-group') ?? []) {
+      const at = group.offsetTop, start = top !== undefined && at > top + 1;
+      if (start !== group.hasAttribute('data-line-start')) group.toggleAttribute('data-line-start', start);
+      top = at;
+    }
+  };
+  useLayoutEffect(mark);
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    const observer = new ResizeObserver(mark);
+    observer.observe(element);
+    for (const group of element.querySelectorAll(':scope > .telemetry-group')) observer.observe(group);
+    return () => observer.disconnect();
+  }, []);
+}
+
 export function SessionTelemetryDisplay({
   executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, ...usage
 }: Props) {
@@ -315,6 +337,8 @@ export function SessionTelemetryDisplay({
   const windows = [line?.fiveHour, line?.sevenDay, ...Object.values(agy?.quota?.groups ?? {}).flatMap(group => [group?.fiveHour, group?.sevenDay])];
   const nextReset = showLimits && windows.some(window => window?.resetsAt !== undefined && window.resetsAt > now);
   const [, tick] = useState(0);
+  const row = useRef<HTMLDivElement>(null);
+  useLineStarts(row);
   useEffect(() => {
     if (!activeCache && !nextReset) return;
     const id = setInterval(() => tick(n => n + 1), activeCache ? 1000 : 15000);
@@ -343,7 +367,7 @@ export function SessionTelemetryDisplay({
   ] }] };
   return (
     // Three groups that wrap as units on narrow chats: mode, context and cache, subscription.
-    <div className="session-telemetry">
+    <div className="session-telemetry" ref={row}>
       <span className="telemetry-group">
       <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
         {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'),

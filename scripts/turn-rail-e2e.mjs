@@ -184,6 +184,9 @@ try {
   await settle();
   report.loadedTop = await promptTop(`问题 ${loadedIndex}：`);
   assert.ok(report.loadedTop !== null && report.loadedTop >= 0 && report.loadedTop <= 60, `prompt brought to the top: ${report.loadedTop}`);
+  // Whole, below the band where the conversation fades out under the breadcrumbs.
+  report.fadeBand = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.desk-pane[data-view="primary"] .transcript-area'), '::before').height));
+  assert.ok(report.fadeBand > 0 && report.loadedTop >= report.fadeBand, `the prompt is below the top fade (${report.fadeBand}px): ${report.loadedTop}`);
   await page.locator(".scroll-latest").waitFor();
   await page.waitForFunction(index => document.querySelectorAll('.desk-pane[data-view="primary"] .turn-dot')[index]?.classList.contains("current"), loadedIndex);
 
@@ -193,7 +196,7 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll('.desk-pane[data-view="primary"] article.message-user')].some(element => element.textContent.includes("问题 0：")));
   await settle();
   report.firstTop = await promptTop("问题 0：");
-  assert.ok(report.firstTop !== null && report.firstTop >= 0 && report.firstTop <= 60, `the first prompt in view: ${report.firstTop}`);
+  assert.ok(report.firstTop !== null && report.firstTop >= report.fadeBand && report.firstTop <= 60, `the first prompt in view, below the top fade: ${report.firstTop}`);
   assert.equal(await rail().getAttribute("data-turns"), String(TURNS), "the same 60 turns, all loaded now");
   assert.equal(await rail().locator(".turn-dot.unloaded").count(), 0);
   assert.equal(await page.locator(".conversation-scroll").getByText("被放弃的分支").count(), 0);

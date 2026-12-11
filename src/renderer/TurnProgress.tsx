@@ -35,19 +35,27 @@ function CompactSummary({ receipt }: { receipt: CompactReceipt }) {
   </details>;
 }
 
-export function TurnProgress({ snapshot }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact'> | null }) {
-  const live = snapshot?.turnProgress;
+const dots = <svg viewBox="0 0 16 16" width="16" height="16" focusable="false" aria-hidden="true" className="turn-progress-dots">
+  <circle cx="8" cy="2.5" r="1.6" /><circle cx="4" cy="4.3" r="1.35" opacity=".7" /><circle cx="2.6" cy="8.3" r="1" opacity=".48" />
+</svg>;
+
+/** The pill above the input box: the native progress row while a reply runs (verb, time, tokens), or, while one
+ * runs with no such row read (Antigravity's screen, a catch-up read, a settings menu in the way), the same pill
+ * saying 正在回复: the breadcrumbs keep that state quiet, so it is always written near the input box. */
+export function TurnProgress({ snapshot, working }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact'> | null; working?: boolean }) {
+  const live = snapshot?.turnProgress, words = useAgentWords();
+  if (!live && working) return <div className="turn-progress turn-progress-live" data-turn-progress="working">
+    {dots}<span role="status" className="turn-progress-label">{t('app.statusWorking')}</span>
+  </div>;
   if (!live) return snapshot?.lastCompact ? <CompactSummary key={`${snapshot.sessionId}:${snapshot.lastCompact.id}`} receipt={snapshot.lastCompact} /> : null;
-  const { activity, compactPhase, elapsed, tokens, detail } = live, words = useAgentWords();
+  const { activity, compactPhase, elapsed, tokens, detail } = live;
   const label = compactPhase === 'compacting' ? 'Compacting session' : activity;
   const title = [t('telemetry.screenActivity', { activity }), elapsed ? t('telemetry.screenElapsed', { elapsed }) : t('telemetry.noScreenElapsed'),
     t(tokens ? 'telemetry.tokensEstimated' : 'telemetry.noScreenTokens')].join('\n');
   return <div className="turn-progress turn-progress-live" data-turn-progress={compactPhase ?? 'running'}
     {...tip(t(compactPhase === 'compacting' ? 'telemetry.compacting' : 'telemetry.turnProgress'),
       `${t(compactPhase === 'compacting' ? 'telemetry.compactingHelp' : 'telemetry.progressHelp', words)}\n${title}`)}>
-    <svg viewBox="0 0 16 16" width="16" height="16" focusable="false" aria-hidden="true" className="turn-progress-dots">
-      <circle cx="8" cy="2.5" r="1.6" /><circle cx="4" cy="4.3" r="1.35" opacity=".7" /><circle cx="2.6" cy="8.3" r="1" opacity=".48" />
-    </svg>
+    {dots}
     <span role="status" className="turn-progress-label">{label}</span>
     {elapsed && <span className="turn-progress-count" aria-label={t('telemetry.screenElapsed', { elapsed })}>{elapsed}</span>}
     {tokens && <span className="turn-progress-count" aria-label={t('telemetry.screenEstimate', { tokens: tokenText(tokens) })}>{tokenText(tokens)}</span>}

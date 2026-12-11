@@ -238,6 +238,15 @@ export function PreferencesDialog({
                   <option value="dark">{t('prefs.themeDark')}</option>
                 </select>
               </label>
+              <label>
+                {t('prefs.glass')}
+                <select aria-label={t('prefs.glass')} value={settings.glass}
+                  onChange={e => setDesktop({ glass: e.target.value === "off" ? "off" : "auto" })}>
+                  <option value="auto">{t('prefs.glassAuto')}</option>
+                  <option value="off">{t('prefs.glassOff')}</option>
+                </select>
+              </label>
+              <p>{t('prefs.glassHint')}</p>
               <ThemeSection />
               <ThemeFontSettings />
               <label>

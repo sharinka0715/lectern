@@ -3,11 +3,13 @@
 .conversation-search {
   position: absolute; top: 12px; right: 14px; z-index: 7; display: flex; flex-direction: column; gap: calc(4 * var(--ui-px));
   width: min(380px, calc(100% - 28px)); padding: calc(5 * var(--ui-px)) 5px calc(5 * var(--ui-px)) 11px;
-  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-raised); color: var(--text);
-  box-shadow: var(--shadow-pop); font-size: var(--text-meta);
+  border: 0; border-radius: var(--r-xl); background: var(--glass-bg); backdrop-filter: var(--glass-filter); color: var(--text);
+  box-shadow: var(--shadow-float), var(--glass-ring); font-size: var(--text-meta); transform-origin: top right;
 }
 /* The box shows the focus on the whole bar, as the input box does. */
-.conversation-search:focus-within { border-color: var(--accent); box-shadow: var(--shadow-pop), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.conversation-search:focus-within {
+  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .conversation-search input[type="text"]:focus-visible { outline: none; }
 .conversation-search-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .conversation-search-row > svg { flex: none; color: var(--muted); }
@@ -30,10 +32,10 @@
 }
 .conversation-search-option input { width: 13px; height: 13px; margin: 0; accent-color: var(--action); cursor: pointer; }
 .conversation-search-option:hover { color: var(--text); }
-.conversation-search-option:has(input:focus-visible) { border-radius: 6px; outline: 2px solid var(--accent); outline-offset: 1px; }
+.conversation-search-option:has(input:focus-visible) { border-radius: var(--r-xs); outline: 2px solid var(--accent); outline-offset: 1px; }
 .conversation-search-older { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .conversation-search-older button {
-  padding: calc(1 * var(--ui-px)) 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent;
+  padding: calc(1 * var(--ui-px)) 8px; border: 1px solid var(--line); border-radius: var(--r-full); background: transparent;
   color: var(--secondary-text); font-size: var(--text-caption);
 }
 .conversation-search-older button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }

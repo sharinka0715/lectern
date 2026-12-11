@@ -31,7 +31,30 @@ try {
   const reply = await clipboard();
   assert.ok(reply.trim().length > 0, 'the reply was copied');
   await page.locator('.context-toast').getByText('已复制').waitFor();
-  await page.locator('.message-assistant .message-content').first().click({ button: 'right' });
+  const target = page.locator('.message-assistant .message-content').first();
+  const pointer = await target.boundingBox();
+  await target.click({ button: 'right', position: { x: 40, y: 12 } });
+  // The menu opens on a spring (opacity and scale, out of the pointer). Once it has settled its box is the laid-out one
+  // and stays put, and the focus is on its first item.
+  const settled = await menu.evaluate(async node => {
+    const opening = { animation: getComputedStyle(node).animationName, origin: getComputedStyle(node).transformOrigin,
+      left: node.offsetLeft, top: node.offsetTop };
+    await Promise.all(node.getAnimations().map(animation => animation.finished.catch(() => {})));
+    const frame = () => new Promise(requestAnimationFrame);
+    const box = () => { const rect = node.getBoundingClientRect(); return [rect.left, rect.top, rect.width, rect.height]; };
+    const first = box();
+    await frame(); await frame();
+    return { ...opening, first, later: box(), laidOut: [node.offsetLeft, node.offsetTop, node.offsetWidth, node.offsetHeight],
+      scale: getComputedStyle(node).scale, running: node.getAnimations().length,
+      focused: document.activeElement === node.querySelector('[role="menuitem"]:not(:disabled)') };
+  });
+  assert.equal(settled.animation, 'context-menu-in', JSON.stringify(settled));
+  assert.deepEqual([settled.running, settled.scale, settled.first, settled.focused], [0, 'none', settled.later, true], JSON.stringify(settled));
+  assert.ok(settled.first.every((value, index) => Math.abs(value - settled.laidOut[index]) <= 1),
+    `the settled menu is its laid-out box: ${JSON.stringify(settled)}`);
+  const [originX, originY] = settled.origin.split(' ').map(parseFloat);
+  assert.ok(Math.abs(settled.left + originX - (pointer.x + 40)) <= 1 && Math.abs(settled.top + originY - (pointer.y + 12)) <= 1,
+    `it grows out of the pointer: ${JSON.stringify({ settled, pointer })}`);
   await page.keyboard.press('ArrowDown');
   assert.equal(await menu.evaluate(node => node.contains(document.activeElement) && document.activeElement.textContent), '复制纯文本', 'arrow keys move through the menu');
   await page.keyboard.press('Escape');

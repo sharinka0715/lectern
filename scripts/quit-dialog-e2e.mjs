@@ -24,6 +24,10 @@ import { promisify } from 'node:util';
 import { _electron } from './fixtures/electron.mjs';
 import { refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
 import { createPrivateTmux, privateTmux } from './fixtures/private-tmux.mjs';
+import { tsImport } from 'tsx/esm/api';
+
+// Key hints as the app reads them: the key's name in any case, what it does as written.
+const { mentionsHint } = await tsImport('../src/core/key-hints.ts', import.meta.url);
 
 const results = path.resolve('test-results');
 await mkdir(results, { recursive: true });
@@ -190,7 +194,7 @@ try {
     await addBackgroundWork(run);
     await tmux(run.socket, 'send-keys', '-t', fix.paneId, '-l', '把登录页的按钮改成圆角并补上暗色样式。' + '请逐项说明改动。'.repeat(60));
     await tmux(run.socket, 'send-keys', '-t', fix.paneId, 'Enter');
-    for (let n = 0; n < 60 && !(await tmux(run.socket, 'capture-pane', '-p', '-t', fix.paneId)).stdout.includes('esc to interrupt'); n++) await pause(50);
+    for (let n = 0; n < 60 && !mentionsHint((await tmux(run.socket, 'capture-pane', '-p', '-t', fix.paneId)).stdout, 'esc to interrupt'); n++) await pause(50);
     await run.page.locator('.session-row.active .state-background').waitFor();
     const before = await lecternPanes(run.socket);
     assert.equal(before.length, 3);
@@ -446,7 +450,7 @@ try {
     await addBackgroundWork(run);
     await tmux(run.socket, 'send-keys', '-t', busy.paneId, '-l', '请把这份长文档逐段改写。' + '请逐项说明改动。'.repeat(60));
     await tmux(run.socket, 'send-keys', '-t', busy.paneId, 'Enter');
-    for (let n = 0; n < 60 && !(await tmux(run.socket, 'capture-pane', '-p', '-t', busy.paneId)).stdout.includes('esc to interrupt'); n++) await pause(50);
+    for (let n = 0; n < 60 && !mentionsHint((await tmux(run.socket, 'capture-pane', '-p', '-t', busy.paneId)).stdout, 'esc to interrupt'); n++) await pause(50);
     await run.page.locator('.session-row .state-background').first().waitFor();
     const before = await lecternPanes(run.socket);
     await quitFromMain(run);

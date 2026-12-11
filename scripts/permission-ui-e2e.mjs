@@ -14,6 +14,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from './fixtures/electron.mjs';
 import { DIALOG_HOOKS, hookStatus, setDialogHooks } from './fixtures/dialog-hooks.mjs';
+import { tsImport } from 'tsx/esm/api';
+
+// Key hints as the app reads them: the key's name in any case (2.1.341 writes "enter"), what it does as written.
+const { mentionsHint } = await tsImport('../src/core/key-hints.ts', import.meta.url);
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-perm-ui-')));
 const privateServer = createPrivateTmux(root);
@@ -207,7 +211,8 @@ try {
     await page.keyboard.press('1');
     await page.waitForTimeout(1500);
     assert.equal(await unavailable.count(), 1);
-    assert.match(tmux('capture-pane', '-p', '-t', ownPane), /Enter to stay in auto mode/);
+    const nativeDialog = tmux('capture-pane', '-p', '-t', ownPane);
+    assert.ok(mentionsHint(nativeDialog, 'Enter to stay in auto mode'), nativeDialog);
     await unavailable.locator('[data-permission-option="1"]').click();
     await unavailable.waitFor({ state: 'detached' });
     // Staying: this action now asks like any tool, "No" focused first; approve it.

@@ -22,66 +22,92 @@
   letter-spacing: .06em;
   text-transform: uppercase;
 }
-.sidebar-heading-actions { flex: none; display: flex; align-items: center; gap: 1px; }
+.sidebar-heading-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 .sidebar-heading-actions .icon-button {
   position: relative;
   width: calc(26 * var(--ui-px));
   height: calc(26 * var(--ui-px));
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--rail-muted);
 }
 .sidebar-heading-actions .icon-button:hover:not(:disabled) { color: var(--rail-text); background: var(--rail-hover); }
 
-/* Each pane's tab bar: the tabs (ChatTabs.tsx), then the editor actions at the right end. */
-.editor-tabbar { flex: none; display: flex; min-width: 0; }
-.editor-tabbar > .chat-tabs { flex: 1 1 auto; min-width: 0; }
-.editor-actions {
+/* Each pane's tab bar: the tabs (ChatTabs.tsx), then the editor actions at the right end. With the breadcrumbs
+   below it is one sheet, no line between: both take the tab bar's material tokens (styles.css :root). 36 high at
+   18 px: 6 above a 30 band of 28 high tabs. */
+.editor-tabbar {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 1px;
-  padding: 0 6px 0 4px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-muted);
+  gap: 4px;
+  min-width: 0;
+  padding: calc(6 * var(--ui-px)) 8px 0;
+  background: var(--tabbar-bg);
+  backdrop-filter: var(--tabbar-filter);
 }
+.editor-tabbar > .chat-tabs { flex: 1 1 auto; min-width: 0; }
+.editor-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 .editor-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: calc(28 * var(--ui-px));
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--secondary-text);
   font-size: var(--text-label);
   white-space: nowrap;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
 }
-.editor-action > svg { flex: none; color: var(--muted); }
+.editor-action:active:not(:disabled) { scale: .96; transition: scale var(--dur-1) var(--ease-out); }
+.editor-action > svg { flex: none; color: var(--muted); transition: color var(--dur-1) ease; }
 .editor-action:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .editor-action:hover:not(:disabled) > svg { color: var(--text); }
+/* 关闭对话 ends Claude Code's process: set apart by a short rule, red when hovered. */
+.editor-action-danger { position: relative; margin-left: 7px; }
+.editor-action-danger::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 1px;
+  height: calc(16 * var(--ui-px));
+  translate: 0 -50%;
+  background: var(--line);
+}
+.editor-action-danger:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger); }
+.editor-action-danger:hover:not(:disabled) > svg { color: var(--danger); }
 .editor-action:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--selected); color: var(--text); }
 .editor-action:is([aria-expanded="true"], [aria-pressed="true"]) > svg { color: var(--accent); }
-/* A narrow pane keeps the icons (each still named and with its tooltip). */
-@container chatpane (max-width: 760px) {
+/* A narrow pane keeps the icons (each still named and with its tooltip). Measured on the conversation's own area
+   (`.main-area`), not the whole pane: an open file preview or task column narrows the tab bar, not the pane. */
+@container conversation (max-width: 760px) {
   .editor-action { padding: 0 6px; }
   .editor-action > span { display: none; }
 }
 
-/* The breadcrumbs under the tabs: machine › folder › conversation, the conversation's state at the right. */
+/* The breadcrumbs under the tabs: machine › folder › conversation, and right after the title its status tag. */
 .editor-breadcrumbs {
+  /* The one switch for the tag's quiet states (replying, connected, connecting): 0 shows them all the time, in their
+     quiet style (the user's choice, 2026-12-11); 1 would collapse them until the row is hovered, the tag has keyboard
+     focus or its menu is open. */
+  --status-tag-collapse: 0;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  height: calc(28 * var(--ui-px));
-  padding: 0 10px 0 10px;
-  background: var(--surface);
+  height: calc(30 * var(--ui-px));
+  padding: 0 12px 0 10px;
+  background: var(--tabbar-bg);
+  backdrop-filter: var(--tabbar-filter);
   color: var(--muted);
   font-size: var(--text-meta);
 }
-.editor-breadcrumbs ol { flex: 1; display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }
+/* As wide as its crumbs, so the tag follows the title; a long title still truncates first. */
+.editor-breadcrumbs ol { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }
 .editor-breadcrumbs li { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
 .editor-breadcrumbs li:last-child { flex: 0 10 auto; }
 .editor-breadcrumbs li + li::before { content: "›"; flex: none; padding: 0 2px; color: var(--muted); font-size: var(--text-label); }
@@ -93,31 +119,86 @@
   max-width: 240px;
   height: calc(22 * var(--ui-px));
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--muted);
   font-size: var(--text-meta);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .breadcrumb > svg { flex: none; }
 .breadcrumb:hover { background: var(--hover); color: var(--text); }
 .breadcrumb > span, .editor-breadcrumbs .topbar-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .editor-breadcrumbs .topbar-title { padding: 0 5px; color: var(--secondary-text); }
-.editor-breadcrumbs .demo-badge { flex: none; }
-/* The pane's connection state at the right end of the breadcrumbs; a click opens the machine's connection actions. */
-.editor-breadcrumbs .connection-status { flex: none; height: calc(20 * var(--ui-px)); margin-left: 0; padding: 0 8px; gap: 6px; font-size: var(--text-caption); }
+/* The demo's badge keeps to the right end. */
+.editor-breadcrumbs .demo-badge { flex: none; margin-left: auto; }
+
+/* The status tag (App.tsx, connection-status.ts): a dot and a caption following the title like its suffix, with no
+   background unless the state needs the user. It ends the row, so its width changes without moving anything. A click
+   opens the machine's connection actions. (Selectors start at .editor-breadcrumbs: the Responsive section of
+   styles.css, loaded later, still has two plain .connection-status rules.) */
+.editor-breadcrumbs .connection-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(20 * var(--ui-px));
+  padding: 0 8px 0 7px;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  transition: opacity var(--dur-2) var(--ease-out), translate var(--dur-2) var(--ease-out),
+    background-color var(--dur-1) ease, color var(--dur-1) ease;
+}
+.connection-status > .connection-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 button.connection-status { cursor: pointer; }
-button.connection-status:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
-/* Buttons centre their text: the label keeps to the left of the width it reserves. */
-.connection-status .connection-label { text-align: start; justify-items: start; }
-/* A remote machine's own trouble: signed out, offline or unsupported; disconnected by the user. */
-.connection-status.status-problem { background: var(--danger-bg); color: var(--danger); }
-.connection-status.status-problem > .connection-dot { background: var(--danger-dot); }
-.connection-status.status-disconnected { color: var(--muted); }
-@container chatpane (max-width: 560px) {
+.editor-breadcrumbs button.connection-status:where(:hover) { background: var(--hover); color: var(--text); }
+/* The dots are the tabs' and the sidebar's: green while connected, pulsing green (no longer blue) while replying;
+   a hollow green ring breathing slowly when the reply is done and background work runs; hollow grey when there is no
+   live connection to show (history, unconfirmed, offline, disconnected, connecting). */
+.connection-status:is([data-state="working"], [data-state="idle"]) > .connection-dot { background: var(--live); }
+.connection-status[data-state="working"] > .connection-dot { animation: status-tag-pulse 1.4s ease-in-out infinite; }
+.connection-status[data-state="background"] > .connection-dot {
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--live); animation: status-tag-pulse 2.4s ease-in-out infinite;
+}
+.connection-status:is([data-state="history"], [data-state="unknown"], [data-state="offline"], [data-state="disconnected"],
+  [data-state="connecting"]) > .connection-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+@keyframes status-tag-pulse { 50% { opacity: .3; } }
+/* States that need the user: a tinted capsule, and one small spring as they arrive. */
+.editor-breadcrumbs .connection-status[data-state="waiting"] { background: var(--warning-bg); color: var(--warning); }
+.connection-status[data-state="waiting"] > .connection-dot { background: var(--signal); }
+.editor-breadcrumbs .connection-status:is([data-state="error"], [data-state="login"], [data-state="unreachable"], [data-state="unsupported"]) {
+  background: var(--danger-bg); color: var(--danger);
+}
+.connection-status:is([data-state="error"], [data-state="login"], [data-state="unreachable"], [data-state="unsupported"]) > .connection-dot {
+  background: var(--danger-dot);
+}
+.editor-breadcrumbs .connection-status:is([data-state="waiting"], [data-state="error"], [data-state="login"], [data-state="unreachable"],
+  [data-state="unsupported"]) { animation: status-tag-attention var(--spring-bouncy-dur) var(--spring-bouncy); }
+.editor-breadcrumbs button.connection-status:is([data-state="waiting"], [data-state="error"], [data-state="login"], [data-state="unreachable"],
+  [data-state="unsupported"]):hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent); }
+@keyframes status-tag-attention { from { scale: .9; } }
+/* Quiet states, with no background, in the secondary ink: replying, connected (to a conversation, or a folder's local
+   or SSH connection), connecting, and a reply done with background work. :where() keeps the hover's ink above it. */
+.editor-breadcrumbs .connection-status:where([data-state="working"], [data-state="idle"], [data-state="local"], [data-state="ssh"],
+  [data-state="connecting"], [data-state="background"]) { color: var(--secondary-text); }
+/* The ones the tab's dot and the progress pill above the input box already say can be collapsed by
+   --status-tag-collapse, not removed (text, title and click stay); hovering the row, keyboard focus or the open menu
+   shows them then. */
+.editor-breadcrumbs .connection-status:where([data-state="working"], [data-state="idle"], [data-state="local"], [data-state="ssh"],
+  [data-state="connecting"]) {
+  opacity: calc(1 - var(--status-tag-collapse));
+  translate: calc(var(--status-tag-collapse) * -4px) 0;
+}
+.editor-breadcrumbs:hover .connection-status,
+.editor-breadcrumbs .connection-status:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; translate: none; }
+@container conversation (max-width: 560px) {
   .editor-breadcrumbs li:first-child { display: none; }
   .editor-breadcrumbs li:nth-child(2)::before { display: none; }
 }
 
-/* Two panes: the one without the focus is quieter (its shown tab has no accent, as in VS Code's inactive group). */
+/* Two panes: the one without the focus is quieter (its shown tab takes the hover tint, as in VS Code's inactive group). */
 .split-workspace.divided > .desk-pane[data-active="false"] .chat-tab[data-shown] { color: var(--secondary-text); }
+.split-workspace.divided > .desk-pane[data-active="false"] .chat-tabs-indicator { background: var(--tab-bg-hover); }
 .split-workspace.divided > .desk-pane[data-active="false"] :is(.editor-actions, .editor-breadcrumbs) { opacity: .72; }

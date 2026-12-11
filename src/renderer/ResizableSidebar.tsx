@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from '../shared/i18n';
+import { markPanelEntrance } from "./panel-entrance";
 
 const storageKey = "lectern.sidebar.width";
 const defaultWidth = 304;
@@ -32,6 +33,21 @@ export function ResizableSidebar({ children }: { children: ReactNode }) {
     const observer = new ResizeObserver(measure);
     observer.observe(group);
     return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    // Shown again after being collapsed (.sidebar-collapsed on the shell hides it): its content enters, from the
+    // left. Not on the first display at startup. The observer's microtask runs before the frame is drawn.
+    const node = sidebar.current!, shell = node.closest(".app-shell");
+    if (!shell) return;
+    const isOpen = () => !shell.classList.contains("sidebar-collapsed");
+    let open = isOpen(), stop: (() => void) | undefined;
+    const observer = new MutationObserver(() => {
+      if (isOpen() && !open) { stop?.(); stop = markPanelEntrance(node); }
+      open = isOpen();
+    });
+    observer.observe(shell, { attributes: true, attributeFilter: ["class"] });
+    return () => { observer.disconnect(); stop?.(); };
   }, []);
 
   const limit = Math.max(minWidth, Math.min(maxWidth, available - minChatWidth));

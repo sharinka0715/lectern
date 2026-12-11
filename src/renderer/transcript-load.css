@@ -20,7 +20,7 @@
   border-radius: 50%;
   animation: rotate .8s linear infinite;
 }
-.transcript-load h2 { margin: 0; color: var(--text); font-size: var(--text-body); font-weight: 620; }
+.transcript-load h2 { margin: 0; color: var(--text); font-size: var(--text-body); font-weight: var(--fw-semibold); }
 .transcript-load-icon { color: var(--danger); }
 .transcript-load .transcript-load-message { color: var(--secondary-text); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .transcript-load-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: calc(6 * var(--ui-px)); }

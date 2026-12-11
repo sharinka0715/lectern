@@ -5,7 +5,7 @@
   margin-left: 6px;
   padding: calc(3 * var(--ui-px)) 13px calc(3 * var(--ui-px)) 9px;
   border: 1px solid color-mix(in srgb, var(--action) 22%, var(--line));
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--action) 6%, var(--surface-raised));
   color: var(--secondary-text);
   flex-wrap: nowrap;
@@ -13,7 +13,7 @@
 }
 .goal-status > summary::before { flex: none; }
 .goal-status-icon { flex: none; color: var(--action); }
-.goal-status-label { flex: none; font-weight: 600; }
+.goal-status-label { flex: none; font-weight: var(--fw-semibold); }
 .goal-status-phase, .goal-status-excerpt { display: inline-flex; align-items: center; gap: .55rem; min-width: 0; }
 .goal-status-phase { flex: none; }
 .goal-status-phase::before, .goal-status-excerpt::before {
@@ -39,7 +39,7 @@
 .goal-status-tasks { margin: calc(2 * var(--ui-px)) 0; padding-left: 1.2rem; }
 .goal-status-tasks code { font-family: var(--font-mono); font-size: .95em; overflow-wrap: anywhere; }
 .goal-status-clear {
-  padding: calc(3 * var(--ui-px)) 10px; border: 1px solid var(--danger-line); border-radius: 7px;
+  padding: calc(3 * var(--ui-px)) 10px; border: 1px solid var(--danger-line); border-radius: var(--r-sm);
   background: var(--surface-raised); color: var(--danger); font: inherit; cursor: pointer;
 }
 .goal-status-clear:hover:not(:disabled) { background: var(--danger-bg); }

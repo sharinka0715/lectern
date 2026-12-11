@@ -19,11 +19,12 @@
 .turn-progress-live {
   width: fit-content;
   max-width: 100%;
-  margin-left: 6px;
+  /* Starts where the input box's corner curve ends. */
+  margin-left: 10px;
   padding: calc(3 * var(--ui-px)) 13px calc(3 * var(--ui-px)) 9px;
   /* Warm sand with a terracotta pulse: the app's own colours, not a blue tint. */
   border: 1px solid color-mix(in srgb, var(--action) 16%, var(--line));
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: color-mix(in srgb, var(--bubble) 55%, var(--surface-raised));
   box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 5%);
 }
@@ -36,7 +37,7 @@
 }
 .turn-progress-label, .turn-progress-detail { overflow-wrap: anywhere; }
 .turn-progress-label {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   color: var(--secondary-text);
   background: linear-gradient(90deg, var(--secondary-text) 35%, var(--action) 50%, var(--secondary-text) 65%) 0 0 / 250% 100%;
   -webkit-background-clip: text;

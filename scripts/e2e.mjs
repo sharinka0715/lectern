@@ -75,10 +75,26 @@ try {
     `默认最多长到 10 行再滚动（${tall.height}px，行高 ${tall.line}px）`);
   await input.fill('');
   assert.equal((await sizing()).height, empty.height, '清空后回到单行');
-  // The conversation's figures are under the input box, at its right end.
+  // The conversation's figures are under the input box, at its right end: ending where its buttons end.
   const form = await page.locator('form.composer').boundingBox(), footer = await page.locator('.composer-context').boundingBox();
-  assert.ok(footer.y >= form.y + form.height && Math.abs(footer.x + footer.width - form.x - form.width) < 6, JSON.stringify({ form, footer }));
+  const controls = await page.locator('form.composer .composer-controls').boundingBox();
+  assert.ok(footer.y >= form.y + form.height && Math.abs(footer.x + footer.width - controls.x - controls.width) < 2, JSON.stringify({ form, controls, footer }));
   await page.locator('.composer-area').screenshot({ path: path.join(results, 'composer-018.png') });
+  // A wrapped status row draws no separator dot before the group that starts a line (the dot stays where it separates).
+  const dots = () => page.evaluate(() => [...document.querySelectorAll('.composer-context .session-telemetry > .telemetry-group')].map((group, i, all) => ({
+    start: i > 0 && group.offsetTop > all[i - 1].offsetTop + 1, marked: group.hasAttribute('data-line-start'),
+    dot: i > 0 && getComputedStyle(group, '::before').visibility === 'visible' })));
+  const row = page.locator('.composer-context .session-telemetry');
+  await row.evaluate(el => { el.style.maxWidth = '40px'; });
+  await page.waitForFunction(() => [...document.querySelectorAll('.composer-context .session-telemetry > .telemetry-group')].slice(1).every(group => group.hasAttribute('data-line-start')));
+  const narrow = await dots();
+  assert.ok(narrow.length >= 2 && narrow.slice(1).every(group => group.start && group.marked && !group.dot), JSON.stringify(narrow));
+  // Back to its own width (it may still wrap there): every mark follows where the lines really break.
+  await row.evaluate(el => { el.style.maxWidth = ''; });
+  await page.waitForFunction(() => [...document.querySelectorAll('.composer-context .session-telemetry > .telemetry-group')]
+    .every((group, i, all) => group.hasAttribute('data-line-start') === (i > 0 && group.offsetTop > all[i - 1].offsetTop + 1)));
+  const wide = await dots();
+  assert.ok(wide.some(group => !group.start) && wide.slice(1).every(group => group.marked === group.start && group.dot === !group.start), JSON.stringify(wide));
   // Buttons and figures around the input box explain themselves on hover; the input box itself does not.
   assert.equal(await input.getAttribute('title'), null);
   await input.fill('悬停');

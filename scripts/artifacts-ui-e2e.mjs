@@ -76,6 +76,14 @@ async function verifyReplyCwd(page, row, appendRows, cwd) {
     await link(reply, text).click();
     await drawer.getByText(body, { exact: true }).waitFor();
     assert.equal(await drawer.getAttribute('data-artifact-path'), file);
+    // The tab bar's actions keep only their icons when the conversation's own area (not the whole pane, which
+    // includes the preview) is 760 px or narrower: the tab's title keeps the room.
+    const actions = await page.evaluate(() => {
+      const area = document.querySelector('.desk-pane[data-view="primary"] .main-area');
+      const label = area?.querySelector('.editor-action > span');
+      return { width: area?.getBoundingClientRect().width, shown: label && getComputedStyle(label).display !== 'none' };
+    });
+    assert.equal(actions.shown, actions.width > 760, JSON.stringify(actions));
     await drawer.getByRole('button', { name: '关闭文件预览' }).click();
     await drawer.waitFor({ state: 'detached' });
   }
@@ -640,8 +648,20 @@ try {
   await drawer.getByText('extensionless fixture').waitFor();
   await close();
   if (!await tool.evaluate(node => node.open)) await tool.locator('summary').click();
+  // Opening the preview, its content enters from the right (panel-entrance.ts); the next file and the way back mount the
+  // panel again under a new key and do not play it again.
+  await page.evaluate(() => {
+    window.panelEntrances = [];
+    document.addEventListener('animationstart', event => {
+      if (event.animationName === 'panel-enter') window.panelEntrances.push(event.target.parentElement?.classList[0]);
+    }, true);
+  });
+  const entered = () => page.evaluate(() => window.panelEntrances);
   await tool.locator('[data-file-path="preview files/guide.md"]').click();
   await drawer.getByRole('heading', { name: 'Lectern 手册' }).waitFor();
+  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('.artifact-drawer').hasAttribute('data-panel-enter'));
+  const opened = await entered();
+  assert.ok(opened.every(parent => parent === 'artifact-drawer'), JSON.stringify(opened));
   await pick('源码');
   await drawer.locator('.code-preview[data-language="markdown"]').getByText('# Lectern 手册', { exact: true }).waitFor();
   await pick('渲染');
@@ -649,6 +669,8 @@ try {
   await drawer.getByText('export const answer = 42;', { exact: true }).waitFor();
   await pick('返回上一项');
   await drawer.getByRole('heading', { name: 'Lectern 手册' }).waitFor();
+  await drawer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await entered(), opened, 'moving within the preview plays no entrance');
   await close();
   await page.getByRole('button', { name: '文件夹', exact: true }).click();
   await pick('pixel.gif');

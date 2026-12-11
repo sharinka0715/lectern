@@ -381,6 +381,19 @@ try {
   assert.equal(new Set(tabSizes.map(size => `${size.width}x${size.height}`)).size, 1, JSON.stringify(tabSizes));
   assert.ok(tabSizes.every(size => size.scrolls), "the section scrolls within the dialog");
   assert.ok(tabSizes[0].width >= 900 && tabSizes[0].height >= Math.min(700, tabSizes[0].viewport - 60), JSON.stringify(tabSizes[0]));
+  // Pressing an icon key scales it down (the scale property), releasing springs it back; leaving before release
+  // is no click, so the dialog stays.
+  const closeKey = settings.getByRole("button", { name: "关闭设置", exact: true });
+  const scaleOf = () => closeKey.evaluate(el => getComputedStyle(el).scale);
+  const keyBox = await closeKey.boundingBox();
+  await page.mouse.move(keyBox.x + keyBox.width / 2, keyBox.y + keyBox.height / 2);
+  await page.mouse.down();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.desktop-preferences .pref-header .icon-button')).scale === "0.92");
+  await page.mouse.move(keyBox.x - 200, keyBox.y + 200);
+  await page.mouse.up();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.desktop-preferences .pref-header .icon-button')).scale === "none");
+  assert.equal(await scaleOf(), "none");
+  await settings.waitFor();
   await settings.getByLabel("界面主题").selectOption("dark");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   await settings.getByLabel("界面字号").focus();

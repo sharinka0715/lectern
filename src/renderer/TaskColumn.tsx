@@ -10,6 +10,7 @@ import { states, SubagentDetail, useSubagentFiles } from './SubagentDetail';
 import { shownTask, TASK_KINDS, taskEntries } from './task-entries';
 import { TaskOutputDetail } from './TaskOutputDetail';
 import { agentWords, t } from '../shared/i18n';
+import { usePanelEntrance } from './panel-entrance';
 import './task-column.css';
 
 const groupLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor' } as const;
@@ -68,6 +69,9 @@ export function TaskColumn(props: Props) {
     void window.desktop.releaseTaskOutputs(workspace.id, sessionId, view).catch(error => reportActionError(error, '释放后台任务输出失败'));
   }, [workspace.id, sessionId, view]);
   const list = useRef<HTMLDivElement>(null);
+  // Opening, its content enters from the right; another conversation in the pane is the same column (a new key).
+  const column = useRef<HTMLElement>(null);
+  usePanelEntrance(column, 'task-column');
   useEffect(() => {
     if (!props.focusToken) return;
     const row = list.current?.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? list.current?.querySelector('button');
@@ -79,7 +83,7 @@ export function TaskColumn(props: Props) {
   // A shell a subagent started: that subagent's row, when the column lists it.
   const owner = entry?.item?.subagent && groups.agent.find(row => row.agent?.agentId === entry.item!.subagent!.id);
   const ownerName = (item?: SessionActivity) => item?.subagent && (item.subagent.title ?? item.subagent.id);
-  return <aside className="task-column" aria-label={t('activity.taskColumn')} data-task-column>
+  return <aside ref={column} className="task-column" aria-label={t('activity.taskColumn')} data-task-column>
     <header className="task-column-bar">
       <ListChecks size={15} aria-hidden="true" /><span className="task-column-title">{t('activity.taskColumn')}</span>
       {!!items.length && <Tally items={items} align="start" />}

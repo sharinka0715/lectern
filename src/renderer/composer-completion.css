@@ -4,17 +4,19 @@
   inset-inline: 0;
   bottom: calc(100% + 6px);
   max-width: 42rem;
-  padding: calc(5 * var(--ui-px)) 5px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-raised);
+  padding: calc(6 * var(--ui-px)) 6px;
+  border: 0;
+  border-radius: var(--r-xl);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-filter);
   color: var(--text);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-float), var(--glass-ring);
+  transform-origin: bottom left;
 }
 .composer-completion-options { max-height: min(14rem, 29vh); overflow-y: auto; overscroll-behavior: contain; }
 .composer-completion [role=option] {
   display: flex; align-items: center; gap: 9px; padding: calc(6 * var(--ui-px)) 9px;
-  cursor: pointer; border-radius: 7px; font-size: var(--text-label);
+  cursor: pointer; border-radius: var(--r-md); font-size: var(--text-label);
 }
 .composer-completion [role=option] > svg { flex: none; color: var(--muted); }
 .composer-completion [role=option] > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--font-mono); font-size: .95em; }

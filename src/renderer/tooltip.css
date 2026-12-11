@@ -6,7 +6,7 @@
   --from: color-mix(in oklch, var(--accent) 55%, var(--surface-raised)); --to: var(--accent);
   position: fixed; z-index: 1000; max-width: min(calc(320 * var(--ui-font-px)), calc(100vw - 16px)); max-height: calc(100vh - 16px);
   overflow: hidden; padding: calc(9 * var(--ui-px)) 12px calc(10 * var(--ui-px));
-  border: 1px solid color-mix(in oklab, var(--line-strong) 80%, transparent); border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--line-strong) 80%, transparent); border-radius: var(--r-lg);
   background: linear-gradient(180deg, color-mix(in oklab, var(--surface-raised) 93%, var(--accent)), var(--surface-raised) calc(56 * var(--ui-px)));
   color: var(--secondary-text);
   box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 8%), 0 6px 14px rgb(var(--shadow-rgb) / 8%), 0 18px 42px rgb(var(--shadow-rgb) / 16%);
@@ -22,7 +22,7 @@
 /* A structured card: the title row with its figure, then sections divided by hairlines, then notes in small print. */
 .hover-tip[data-card] {
   width: min(calc(320 * var(--ui-font-px)), calc(100vw - 16px)); max-width: none;
-  padding: calc(12 * var(--ui-px)) 14px calc(13 * var(--ui-px)); border-radius: 14px;
+  padding: calc(12 * var(--ui-px)) 14px calc(13 * var(--ui-px)); border-radius: var(--r-xl);
 }
 .tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .tip-head strong { min-width: 0; }
@@ -35,7 +35,7 @@
   border-top: 1px solid var(--line);
 }
 .tip-badge {
-  flex: none; padding: 0 6px; border-radius: 999px; background: color-mix(in oklab, var(--accent) 13%, transparent);
+  flex: none; padding: 0 6px; border-radius: var(--r-full); background: color-mix(in oklab, var(--accent) 13%, transparent);
   color: var(--accent); font-size: var(--text-caption); font-weight: 560; line-height: 1.65;
 }
 .tip-icon { flex: none; color: var(--muted); }
@@ -48,7 +48,7 @@
 .tip-meter-detail { color: var(--muted); font-size: var(--text-caption); font-weight: 400; }
 .tip-meter-value { flex: none; color: var(--text); font-weight: 620; font-variant-numeric: tabular-nums; }
 .tip-meter-track {
-  position: relative; height: calc(7 * var(--ui-font-px)); overflow: hidden; border-radius: 999px;
+  position: relative; height: calc(7 * var(--ui-font-px)); overflow: hidden; border-radius: var(--r-full);
   background: color-mix(in oklab, var(--line) 85%, transparent); box-shadow: inset 0 1px 1px rgb(var(--shadow-rgb) / 7%);
 }
 .tip-meter-fill {

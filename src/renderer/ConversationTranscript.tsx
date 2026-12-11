@@ -693,7 +693,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const viewport = this.viewport.current, element = viewport?.querySelector(`.message[data-message-id="${CSS.escape(id)}"]`);
     if (!viewport || !element) return;
     this.noteIntent();
-    viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24;
+    viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 32;
     this.onScroll();
   }
 

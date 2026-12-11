@@ -16,12 +16,13 @@
   align-items: center;
   gap: calc(4 * var(--ui-px));
   padding: calc(6 * var(--ui-px)) 5px calc(8 * var(--ui-px));
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   border: 1px solid var(--line);
   background: var(--surface-raised);
   color: var(--text);
   font-size: var(--text-label);
   cursor: pointer;
+  transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease;
 }
 .pet-settings-choice[aria-checked="true"] { border-color: var(--accent); }
 .pet-settings-choice:hover { background: var(--surface-muted); }
@@ -50,6 +51,7 @@
 .pet-settings-size {
   display: flex;
   align-items: center;
+  min-height: calc(48 * var(--ui-px));
   justify-content: space-between;
   gap: calc(4 * var(--ui-px)) 12px;
   font-size: var(--text-label);

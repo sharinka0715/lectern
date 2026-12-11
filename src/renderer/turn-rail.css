@@ -5,14 +5,14 @@
   pointer-events: none;
 }
 .turn-rail-track {
-  position: absolute; left: 0; width: 22px; border-radius: 11px; outline: none;
+  position: absolute; left: 0; width: 22px; border-radius: var(--r-full); outline: none;
   pointer-events: auto; cursor: pointer;
 }
 .turn-rail-track:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .turn-dot {
   position: absolute; left: 50%; width: 8px; height: 8px; border-radius: 50%;
   background: var(--line-strong); transform: translate(-50%, -50%);
-  transition: transform 120ms ease, background-color 120ms ease;
+  transition: transform var(--dur-1) ease, background-color var(--dur-1) ease;
 }
 .turn-dot.unloaded { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .turn-dot.current { background: var(--muted); box-shadow: none; }
@@ -24,17 +24,17 @@
 .turn-dot.loading { animation: turn-dot-pulse 900ms ease-in-out infinite; }
 /* A compaction: a short line across the rail, in a gap of its own between the turns. */
 .turn-compact {
-  position: absolute; left: 50%; width: 22px; height: 0; border-top: 2px solid var(--signal); border-radius: 1px;
+  position: absolute; left: 50%; width: 22px; height: 0; border-top: 2px solid var(--signal); border-radius: var(--r-xs);
   transform: translate(-50%, -50%); opacity: .85; pointer-events: none;
 }
 .turn-compact.hovered { width: 26px; border-top-width: 3px; opacity: 1; }
 /* Too many turns for dots: short ticks, as close as the height allows; loaded ones darker. */
-.turn-rail-track.ticks .turn-dot { width: 10px; height: 2px; border-radius: 1px; background: var(--muted); }
+.turn-rail-track.ticks .turn-dot { width: 10px; height: 2px; border-radius: var(--r-xs); background: var(--muted); }
 .turn-rail-track.ticks .turn-dot.unloaded { background: var(--line-strong); box-shadow: none; }
 .turn-rail-track.ticks .turn-dot.current { background: var(--text); }
 /* Hundreds of turns, under 2.5 px apart: hairlines, so they do not run into one block. */
 .turn-rail-track.dense .turn-dot { height: 1px; border-radius: 0; }
-.turn-rail-track.ticks .turn-hover { width: 10px; height: 2px; border-radius: 1px; transform: translate(-50%, -50%) scale(1.6, 1.5); }
+.turn-rail-track.ticks .turn-hover { width: 10px; height: 2px; border-radius: var(--r-xs); transform: translate(-50%, -50%) scale(1.6, 1.5); }
 @keyframes turn-dot-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
   .turn-dot { transition: none; }
@@ -44,13 +44,13 @@
 .turn-card {
   position: absolute; left: 30px; width: min(340px, calc(100cqi - 60px));
   padding: calc(10 * var(--ui-px)) 14px calc(9 * var(--ui-px));
-  border: 1px solid var(--line); border-radius: 14px; background: var(--surface-raised); box-shadow: var(--shadow-pop);
+  border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-raised); box-shadow: var(--shadow-pop);
   color: var(--text); pointer-events: none;
 }
 .turn-card-prompt, .turn-card-reply {
   display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
 }
-.turn-card-prompt { -webkit-line-clamp: 2; font-size: var(--text-body); font-weight: 600; line-height: 1.4; }
+.turn-card-prompt { -webkit-line-clamp: 2; font-size: var(--text-body); font-weight: var(--fw-semibold); line-height: 1.4; }
 .turn-card-reply {
   -webkit-line-clamp: 3; margin-top: calc(5 * var(--ui-px));
   color: var(--secondary-text); font-size: var(--text-ui); line-height: 1.45;

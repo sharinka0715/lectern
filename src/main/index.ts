@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { Backend, validateWorkspace, WorkspaceChangedError } from '../backend';
 import { HistoryIndexDiskStore } from '../backend/history-index-disk-store';
 import { installSilentWindows, silentWindowsRequested } from './silent-windows';
+import { watchGpuCompositing } from './gpu-compositing';
+import { glassOverride } from '../shared/glass';
 import { installApplicationMenu } from './application-menu';
 import { closeAction, type ShutdownState } from './close-to-tray';
 import { PetLibrary } from './pet-library';
@@ -440,6 +442,8 @@ async function boot() {
   controller.backend.completions.onFilesUpdated(workspaceId => window?.webContents.send('lectern:file-index', workspaceId));
   // A new chat's model and effort pickers ask again when a machine's list is read anew (a switch saved new defaults).
   controller.onModelCatalogUpdated(() => window?.webContents.send('lectern:model-catalog'));
+  // The glass material follows GPU compositing: the renderer hears when the GPU process confirms it or goes away.
+  const gpuCompositing = watchGpuCompositing(enabled => window?.webContents.send('lectern:gpu-compositing', enabled));
   artifactAccess = new ArtifactAccess(id => controller.store.get(id), controller.backend.artifacts, {
     // Files outside the folder open like its own, without an extra prompt; credentials,
     // Claude configuration and system paths stay refused by the backend.
@@ -533,7 +537,8 @@ async function boot() {
   };
   const methods: Record<string, (...args: any[]) => unknown> = {
     ...petMethods,
-    info: () => ({ platform: process.platform, version: app.getVersion(), demo }),
+    info: () => ({ platform: process.platform, version: app.getVersion(), demo, gpuCompositing: gpuCompositing(),
+      glass: glassOverride(process.env, silentWindows) }),
     localeState: () => localeState(),
     setLocalePreference: preference => setLocalePreference(preference),
     windowReadable: () => windowReadable(window),

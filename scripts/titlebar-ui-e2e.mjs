@@ -248,7 +248,10 @@ try {
   await commandCenter().click();
   assert.deepEqual(await quickPick().locator('[role="option"][data-kind="folder"] .quick-pick-label').allTextContents(),
     projects.map(project => project.name));
+  // Its box takes the focus on the next frame: Escape goes there.
+  await page.waitForFunction(() => document.activeElement?.matches('.quick-pick-input'));
   await page.keyboard.press('Escape');
+  await quickPick().waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '在 本地 添加项目文件夹', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加项目文件夹' });
   await dialog.getByLabel('名称', { exact: true }).fill(toAdd.name);

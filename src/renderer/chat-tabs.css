@@ -1,15 +1,16 @@
-/* The tabs above each pane: one per open conversation, the shown one joined to the bar below. */
+/* The tabs above each pane: one capsule per open conversation, on the pane's top sheet (--tabbar-bg, set on
+   .editor-tabbar). The shown one has the selected tint; the focused pane's in --tab-bg-selected, the other's quieter. */
 .chat-tabs {
   position: relative;
   flex-shrink: 0;
   display: flex;
-  align-items: stretch;
-  height: calc(36 * var(--ui-px));
+  align-items: center;
+  gap: 2px;
+  height: calc(30 * var(--ui-px));
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  background: var(--surface-muted);
-  border-bottom: 1px solid var(--line);
+  background: transparent;
 }
 .chat-tabs::-webkit-scrollbar { display: none; }
 .chat-tab {
@@ -19,24 +20,33 @@
   align-items: center;
   min-width: 96px;
   max-width: 220px;
-  border-right: 1px solid var(--line);
+  height: calc(28 * var(--ui-px));
+  border-radius: var(--r-sm);
   color: var(--secondary-text);
   background: transparent;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
   -webkit-app-region: no-drag;
 }
-.chat-tab:hover { background: var(--hover); color: var(--text); }
-.chat-tab[data-shown] {
-  margin-bottom: -1px;
-  background: var(--surface);
-  color: var(--text);
-}
-/* The focused pane's shown tab carries the accent, like the bar under it. */
-.chat-tabs[data-focused] .chat-tab[data-shown]::before {
-  content: "";
+.chat-tab:not([data-shown]):hover { background: var(--tab-bg-hover); color: var(--text); }
+.chat-tab[data-shown] { color: var(--text); }
+/* The shown tab's tint is one block behind the tabs, placed on it by ChatTabs.tsx (--indicator-*, from the tab's
+   offsets: it scrolls with the strip). Another tab shown, it slides there on the snappy spring; when tabs only
+   resize it jumps with them. Unset (no shown tab) it is 0 wide. */
+.chat-tabs-indicator {
   position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: var(--accent);
+  top: 0;
+  left: 0;
+  width: var(--indicator-w, 0px);
+  height: var(--indicator-h, 0px);
+  translate: var(--indicator-x, 0px) var(--indicator-y, 0px);
+  border-radius: var(--r-sm);
+  background: var(--tab-bg-selected);
+  pointer-events: none;
+  transition: background-color var(--dur-1) ease;
+}
+.chat-tabs-indicator[data-slide] {
+  transition: background-color var(--dur-1) ease, translate var(--spring-snappy-dur) var(--spring-snappy),
+    width var(--spring-snappy-dur) var(--spring-snappy);
 }
 .chat-tab-main {
   flex: 1 1 auto;
@@ -45,7 +55,7 @@
   gap: 7px;
   min-width: 0;
   height: 100%;
-  padding: 0 4px 0 12px;
+  padding: 0 4px 0 10px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -53,7 +63,7 @@
   text-align: left;
   cursor: default;
 }
-.chat-tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px; }
+.chat-tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: var(--r-sm); }
 .chat-tab-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-tab-title.draft { font-style: italic; }
 /* The tab's CLI (Claude Code or Antigravity CLI), while the window has tabs of both: its own mark, in its colors. */
@@ -67,19 +77,21 @@
   margin-right: 6px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--muted);
   opacity: 0;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .chat-tab:hover .chat-tab-close, .chat-tab[data-shown] .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
-.chat-tab-close:hover { background: var(--hover); color: var(--text); }
+/* A shade of the ink, so it shows on the selected tint as on the bare sheet. */
+.chat-tab-close:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
 /* Where a dragged conversation would go. */
 .chat-tab[data-drop]::after, .chat-tab-end-drop {
   content: "";
   position: absolute;
   inset-block: 4px;
-  left: -1px;
+  left: -2px;
   width: 2px;
   background: var(--accent);
 }

@@ -63,6 +63,14 @@ async function expectTabs(view, want, shown, why) {
     if (JSON.stringify(got = await read()) === JSON.stringify(expected)) break;
   assert.deepEqual(got, expected, why);
   if (shown) await shows(view, shown);
+  // The selected tint, one block sliding between the tabs, comes to rest on the shown tab.
+  if (shown) await page.waitForFunction(view => {
+    const strip = document.querySelector(`.desk-pane[data-view="${view}"] .chat-tabs`);
+    const mark = strip?.querySelector('.chat-tabs-indicator'), tab = strip?.querySelector('.chat-tab[data-shown]');
+    if (!mark || !tab || mark.hidden || mark.getAnimations().length) return false;
+    const a = mark.getBoundingClientRect(), b = tab.getBoundingClientRect();
+    return ['left', 'top', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) <= 1);
+  }, view).catch(error => { throw new Error(`${why ?? 'tabs'}: the tint is not on the shown tab (${error.message})`); });
 }
 /** Drags `from` over `to` and drops it there, `at` of the way across. */
 async function drag(from, to, at = 0.25) {
@@ -95,6 +103,7 @@ try {
   await expectTabs('primary', ['05', '01', '02'], '02');
   await tab('primary', '01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'a tab shows its conversation');
+  assert.equal(await strip('primary').locator('.chat-tabs-indicator').getAttribute('data-slide'), '', 'it slid there');
   assert.equal(await row('01').getAttribute('aria-current'), 'page', 'the sidebar marks the shown tab');
   await row('01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'its tab, not a second one');

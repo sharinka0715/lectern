@@ -13,6 +13,8 @@
 .activity-bar-views, .activity-bar-bottom { display: flex; flex-direction: column; }
 .activity-bar-item {
   position: relative;
+  /* The selected tint (::before) is drawn behind the icon, inside the button. */
+  isolation: isolate;
   display: grid;
   place-items: center;
   width: 48px;
@@ -22,27 +24,38 @@
   border-radius: 0;
   background: transparent;
   color: var(--rail-muted);
-  transition: color .12s ease;
+  transition: color var(--dur-1) ease;
 }
 .activity-bar-item:hover:not(:disabled) { color: var(--rail-text); }
-.activity-bar-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: 8px; }
+/* The ring 6 px inside follows the selected tint's corners: 16 − 6 = 10, --r-md. */
+.activity-bar-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; border-radius: var(--r-xl); }
+.activity-bar-item > :is(img, svg) {
+  transition: opacity var(--dur-1) ease, filter var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+/* Pressed, the icon gives a little and springs back when released (the scale property, as .icon-button). */
+.activity-bar-item:active:not(:disabled) > :is(img, svg) { scale: .92; transition: scale var(--dur-1) var(--ease-out); }
 .activity-bar-item > img {
   width: 24px;
   height: 24px;
   filter: grayscale(1);
   opacity: .5;
-  transition: opacity .12s ease, filter .12s ease;
 }
 .activity-bar-item:hover > img { opacity: .8; }
 .activity-bar-item[aria-selected="true"] > img { filter: none; opacity: 1; }
-/* The shown view, while the side bar is open: a bar on the left edge, as in VS Code. */
-.activity-bar-item[data-open]::before {
+/* The shown view, while the side bar is open: a rounded tint behind its icon, growing in on the snappy spring (a
+   transition, so it moves from one view to the other and does not play at startup). */
+.agent-tab::before {
   content: "";
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--accent);
+  inset: calc(5 * var(--ui-font-px)) 6px;
+  z-index: -1;
+  border-radius: var(--r-md);
+  background: var(--rail-selected);
+  opacity: 0;
+  scale: .8;
+  transition: opacity var(--spring-snappy-dur) var(--spring-snappy), scale var(--spring-snappy-dur) var(--spring-snappy);
 }
+.agent-tab[data-open]::before { opacity: 1; scale: 1; }
 .activity-bar-label {
   position: absolute;
   width: 1px;

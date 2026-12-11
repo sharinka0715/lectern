@@ -8,30 +8,30 @@
   --card-size: 56px;
   position: relative; display: inline-flex; flex: none; align-items: center; box-sizing: border-box;
   height: var(--card-size); min-width: 0; max-width: 100%; padding: 0; vertical-align: top;
-  border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised);
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface-raised);
   color: var(--text); font: inherit; font-size: var(--text-label); line-height: 1.3; text-align: left;
 }
 .attachment-card-image { width: var(--card-size); background: var(--surface-muted); }
 /* Out of flow, so a tall image cannot stretch the square: cover crops the long side. */
-.attachment-card-image img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 9px; object-fit: cover; object-position: center; }
+.attachment-card-image img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: var(--r-sm); object-fit: cover; object-position: center; }
 .attachment-card-image[data-thumbnail="image"] { border-color: var(--line); }
 .attachment-card-open {
-  position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border-radius: 9px;
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border-radius: var(--r-sm);
   background: transparent; color: var(--muted); cursor: zoom-in;
 }
 /* Over a file card in the input box: the whole card opens the file in the preview. */
 .attachment-card-open[data-opens="file"] { cursor: pointer; }
 .attachment-card-open[data-opens="file"]:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
-.attachment-card-placeholder { display: grid; justify-items: center; gap: 3px; font-size: var(--text-caption); font-weight: 600; letter-spacing: .03em; }
+.attachment-card-placeholder { display: grid; justify-items: center; gap: 3px; font-size: var(--text-caption); font-weight: var(--fw-semibold); letter-spacing: .03em; }
 .attachment-card-file { gap: 10px; width: max-content; max-width: min(100%, 240px); padding: 0 12px 0 9px; }
 button.attachment-card { cursor: pointer; }
-button.attachment-card, .attachment-card-open { transition: background-color .12s ease, box-shadow .12s ease; }
+button.attachment-card, .attachment-card-open { transition: background-color var(--dur-1) ease, box-shadow var(--dur-1) ease; }
 button.attachment-card:hover { background: var(--hover); }
 .attachment-card-open:hover, button.attachment-card:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
 .attachment-card-open:focus-visible, button.attachment-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .attachment-card-tile {
   --kind: var(--secondary-text);
-  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 8px;
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--kind) 13%, transparent); color: var(--kind);
 }
 .attachment-card-tile:is([data-kind="code"], [data-kind="image"]) { --kind: var(--accent); }
@@ -42,7 +42,7 @@ button.attachment-card:hover { background: var(--hover); }
 .attachment-card-tile[data-kind="folder"] { --kind: var(--action); }
 .attachment-card-text { display: grid; min-width: 0; }
 .attachment-card-name, .attachment-card-kind { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.attachment-card-name { font-weight: 500; }
+.attachment-card-name { font-weight: var(--fw-medium); }
 .attachment-card-kind { color: var(--muted); font-size: var(--text-caption); }
 
 /* In the input box: a little smaller, each with a remove badge on its corner. */
@@ -51,14 +51,14 @@ button.attachment-card:hover { background: var(--hover); }
 .attachment-card-remove {
   position: absolute; top: -7px; right: -7px; z-index: 1; display: grid; place-items: center;
   width: 20px; height: 20px; padding: 0; border: 2px solid var(--surface-raised); border-radius: 50%;
-  background: var(--secondary-text); color: var(--surface-raised); opacity: 0; transition: opacity .12s ease, background-color .12s ease;
+  background: var(--secondary-text); color: var(--surface-raised); opacity: 0; transition: opacity var(--dur-1) ease, background-color var(--dur-1) ease;
 }
 .attachment-card:hover .attachment-card-remove, .attachment-card:focus-within .attachment-card-remove { opacity: 1; }
 .attachment-card-remove:hover { background: var(--text); }
 @media (hover: none) { .attachment-card-remove { opacity: 1; } }
 .attachment-card[data-state="uploading"] .attachment-card-tile { --kind: var(--muted); }
 .attachment-card-busy {
-  position: absolute; inset: 0; display: grid; place-items: center; border-radius: 9px;
+  position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--surface-raised) 55%, transparent); color: var(--text);
 }
 
@@ -69,15 +69,15 @@ button.attachment-card:hover { background: var(--hover); }
 .attachment-chip-frame { display: inline; }
 .attachment-chip {
   display: inline-block; box-sizing: border-box; max-width: min(100%, 18em); height: 1.5em; margin: 0 1px; padding: 0 .5em 0 .25em;
-  overflow: hidden; vertical-align: -.36em; border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 6px;
+  overflow: hidden; vertical-align: -.36em; border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--accent) 9%, var(--surface-raised)); color: var(--accent);
-  font: inherit; font-size: .9em; font-weight: 500; line-height: calc(1.5em - 2px); white-space: nowrap; text-align: left; cursor: pointer;
+  font: inherit; font-size: .9em; font-weight: var(--fw-medium); line-height: calc(1.5em - 2px); white-space: nowrap; text-align: left; cursor: pointer;
 }
 .attachment-chip:hover { background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised)); }
 .attachment-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .attachment-chip-icon {
   position: relative; display: inline-grid; place-items: center; width: 1.15em; height: 1.15em; margin-right: .3em;
-  overflow: hidden; border-radius: 3px; vertical-align: -.22em; line-height: 1;
+  overflow: hidden; border-radius: var(--r-xs); vertical-align: -.22em; line-height: 1;
 }
 .attachment-chip-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .attachment-chip-name { display: inline-block; max-width: 15em; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
@@ -99,16 +99,16 @@ button.attachment-card:hover { background: var(--hover); }
 .composer-chip-face {
   position: absolute; top: 50%; left: 1px; right: 1px; height: 1.42em; box-sizing: border-box; transform: translateY(-50%);
   display: flex; align-items: center; gap: .3em; padding: 0 .5em 0 .3em; overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--accent) 9%, var(--surface-raised)); color: var(--accent);
-  font-size: .86em; font-weight: 500; line-height: 1; white-space: nowrap; cursor: default; pointer-events: auto; user-select: none;
+  font-size: .86em; font-weight: var(--fw-medium); line-height: 1; white-space: nowrap; cursor: default; pointer-events: auto; user-select: none;
 }
 .composer-chip-face:hover { background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised)); }
 .composer-chip[data-selected] .composer-chip-face {
   border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, var(--surface-raised));
 }
 .composer-chip-icon {
-  position: relative; display: grid; place-items: center; flex: none; width: 1.15em; height: 1.15em; overflow: hidden; border-radius: 3px;
+  position: relative; display: grid; place-items: center; flex: none; width: 1.15em; height: 1.15em; overflow: hidden; border-radius: var(--r-xs);
 }
 .composer-chip-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .composer-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

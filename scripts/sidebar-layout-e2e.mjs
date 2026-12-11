@@ -492,10 +492,42 @@ try {
   await expectSidebarWidth(preferred + 16);
   await separator().press('ArrowLeft');
   await expectSidebarWidth(preferred);
+  // The shown view's tint is behind its icon in the activity bar; the filter is a 32 px capsule. The side bar's
+  // content did not enter at startup.
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.agent-tab[data-open]'), '::before').opacity === '1');
+  const filter = await page.locator('.project-filter').evaluate(el => ({ height: el.getBoundingClientRect().height, radius: getComputedStyle(el).borderRadius }));
+  assert.deepEqual(filter, { height: 32, radius: '999px' }, JSON.stringify(filter));
+  assert.equal(await sidebar().getAttribute('data-panel-enter'), null, 'no entrance at startup');
+  // A row's rename key fades in with the row's hover and keeps the icon keys' press: it gives under the pointer and
+  // springs back when released elsewhere (no click, so no rename).
+  const renameKey = page.locator('.session-row-wrap .session-rename').first();
+  await page.locator('.session-row-wrap').first().hover();
+  const renameBox = await renameKey.boundingBox();
+  await page.mouse.move(renameBox.x + renameBox.width / 2, renameBox.y + renameBox.height / 2);
+  await page.mouse.down();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.session-row-wrap .session-rename')).scale === '0.92');
+  await page.mouse.move(renameBox.x + 600, renameBox.y + 200);
+  await page.mouse.up();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.session-row-wrap .session-rename')).scale === 'none');
+  assert.equal(await page.getByRole('dialog').count(), 0, 'releasing elsewhere renames nothing');
+  await sidebar().evaluate(node => {
+    window.sidebarEntrances = [];
+    node.addEventListener('animationstart', event => {
+      if (event.target.parentElement === node) window.sidebarEntrances.push([event.target.classList[0], event.animationName]);
+    });
+  });
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
   await sidebar().waitFor({ state: 'hidden' });
   assert.equal(await separator().isVisible(), false);
+  await page.waitForFunction(() => !document.querySelector('.agent-tab[data-open]')
+    && getComputedStyle(document.querySelector('.agent-tab[aria-selected="true"]'), '::before').opacity === '0');
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
+  // Shown again: its content (not the resize handle) fades in from the left, once, and the mark goes.
+  await page.waitForFunction(() => window.sidebarEntrances.length >= 3);
+  assert.deepEqual(await page.evaluate(() => window.sidebarEntrances), [
+    ['sidebar-header', 'panel-enter'], ['project-filter', 'panel-enter'], ['sidebar-tree', 'panel-enter']]);
+  await page.waitForFunction(() => !document.querySelector('.sidebar').hasAttribute('data-panel-enter'));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.agent-tab[data-open]'), '::before').opacity === '1');
   await expectSidebarWidth(preferred);
   await app.close();
   app = undefined;

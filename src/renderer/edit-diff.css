@@ -1,4 +1,4 @@
-.edit-diff { min-width:0; margin:calc(6 * var(--ui-px)) 0 calc(10 * var(--ui-px)); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:var(--text-ui); background:var(--surface-raised); }
+.edit-diff { min-width:0; margin:calc(6 * var(--ui-px)) 0 calc(10 * var(--ui-px)); border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; font-size:var(--text-ui); background:var(--surface-raised); }
 .edit-diff header { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:calc(8 * var(--ui-px)) 10px; }
 .edit-diff header button { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; background:transparent; color:var(--accent); cursor:pointer; text-align:left; font:inherit; }
 .edit-diff header button:hover { text-decoration:underline; }

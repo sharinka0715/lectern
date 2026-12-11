@@ -5,7 +5,8 @@ import { compileThemeCss, isPaperTheme, presetDefinition, resolveTheme, type Res
 import { parseThemeFile, validateThemeFile, type NamedTheme, type ThemeIssue } from '../../shared/theme/theme-file';
 import { DEFAULT_FONT_MONO, DEFAULT_FONT_SANS, fontStacks } from '../../shared/theme/fonts';
 import type { Mode } from '../../shared/theme/tokens';
-import type { WindowColors } from '../../shared/types';
+import type { AppInfo, WindowColors } from '../../shared/types';
+import { glassEnabled } from '../../shared/glass';
 import { desktopPreferencesKey, desktopState, reloadDesktopThemePreferences, setDesktop, subscribeDesktop } from '../desktop-state';
 import { reportActionError, reportDiagnostic } from '../diagnostics';
 
@@ -183,6 +184,18 @@ function applyFonts() {
   if (root.dataset.fonts !== fontSource) root.dataset.fonts = fontSource;
 }
 
+/** What the main process said about glass (AppInfo); undefined until it answers, so the first frame is solid. */
+let glassEnvironment: Pick<AppInfo, 'gpuCompositing' | 'glass'> | undefined;
+
+/** Settings › Appearance › Transparency on the root: styles.css turns the floating materials translucent under
+ * `:root[data-glass="on"]` (unless the system reduces transparency, which the stylesheet's media query handles). */
+function applyGlass() {
+  const root = document.documentElement;
+  if (glassEnabled(desktopState().glass, glassEnvironment)) {
+    if (root.dataset.glass !== 'on') root.dataset.glass = 'on';
+  } else if (root.dataset.glass !== undefined) delete root.dataset.glass;
+}
+
 /** Resolves once Lectern's fonts are ready to draw (the Chinese one is three files of about 8 MB), or after `limit` ms;
  * at once when neither stack starts with them (the system's fonts, or two custom families). The main window renders after
  * it: text appears once, in its font, instead of invisible (font-display: block) and then drawn. */
@@ -203,7 +216,18 @@ export function installThemeRuntime(): () => void {
   const offDesktop = subscribeDesktop(() => {
     if (desktopState().colorTheme !== handledThemeId) applyActiveTheme();
     applyFonts();
+    applyGlass();
   });
+  // Messages arrive in the order the main process sent them: the answer to info() is as new as any change before it.
+  const offGpu = window.desktop?.onGpuCompositing?.(gpuCompositing => {
+    if (!glassEnvironment) return;
+    glassEnvironment = { ...glassEnvironment, gpuCompositing };
+    applyGlass();
+  });
+  void window.desktop?.info?.().then(({ gpuCompositing, glass }) => {
+    glassEnvironment = { gpuCompositing, glass };
+    applyGlass();
+  }, () => {});
   const offStore = subscribeStore(applyActiveTheme);
   window.addEventListener('storage', onStorage);
   document.documentElement.dataset.theme = desktopState().theme;
@@ -213,6 +237,7 @@ export function installThemeRuntime(): () => void {
     window.removeEventListener('storage', onStorage);
     offDesktop();
     offStore();
+    offGpu?.();
     clearTimeout(windowTimer);
   };
 }

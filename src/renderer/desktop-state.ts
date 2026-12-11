@@ -5,6 +5,7 @@ import { markNavigated } from "./ssh-machines";
 import { validTimeZone } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
 import { fontChoiceOf, type FontSource } from "../shared/theme/fonts";
+import { glassPreferenceOf, type GlassPreference } from "../shared/glass";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
 import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
@@ -126,6 +127,8 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   fontSource: FontSource;
   customUiFont: string;
   customMonoFont: string;
+  /** Settings › Appearance › Transparency: translucent floating panels where the GPU composites, or always solid. */
+  glass: GlassPreference;
   pet: PetPreferences;
   fontSize: number;
   /** Percent of the usual height and vertical padding of interface rows (--ui-spacing). */
@@ -177,6 +180,7 @@ export const defaultAppearance = {
   fontSource: "lectern",
   customUiFont: "",
   customMonoFont: "",
+  glass: "auto",
   fontSize: defaultFontSize,
   rowSpacing: 100,
   composerMaxLines: 10,
@@ -290,6 +294,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       theme: p.theme === "dark" || p.theme === "light" ? p.theme : "system",
       colorTheme: isPreset(colorTheme) || isCustomThemeId(colorTheme) ? colorTheme : defaultAppearance.colorTheme,
       ...fontChoiceOf(p),
+      glass: glassPreferenceOf(p.glass),
       pet: petPreferencesOf(p.pet),
       fontSize: bounded(p.fontSize, 14, 20, defaultFontSize),
       rowSpacing: stepped(p.rowSpacing, rowSpacingRange, defaultAppearance.rowSpacing),
@@ -361,10 +366,10 @@ export const useDesktopState = () =>
 
 /** Synchronize appearance across windows without replacing their chat layout. */
 export function reloadDesktopThemePreferences() {
-  const { theme, colorTheme, fontSource, customUiFont, customMonoFont } = loadDesktopState();
+  const { theme, colorTheme, fontSource, customUiFont, customMonoFont, glass } = loadDesktopState();
   if (theme === state.theme && colorTheme === state.colorTheme && fontSource === state.fontSource && customUiFont === state.customUiFont
-    && customMonoFont === state.customMonoFont) return;
-  state = { ...state, theme, colorTheme, fontSource, customUiFont, customMonoFont };
+    && customMonoFont === state.customMonoFont && glass === state.glass) return;
+  state = { ...state, theme, colorTheme, fontSource, customUiFont, customMonoFont, glass };
   listeners.forEach(fn => fn());
 }
 

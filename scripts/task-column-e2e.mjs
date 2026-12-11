@@ -144,7 +144,9 @@ try {
   // Without a choice the card opens by itself only where it fits beside the conversation
   // column (its width and inset come from the CSS): with the sidebar hidden, a window 40 px
   // wider than the column plus two cards and insets has room for it, 40 px narrower does not.
-  const fit = () => page.evaluate(() => {
+  // The card's box once its entrance (a slight scale) is over.
+  const fit = () => page.evaluate(async () => {
+    await Promise.all(document.querySelector('.activity-float')?.getAnimations().map(animation => animation.finished.catch(() => {})) ?? []);
     const anchor = document.querySelector('.activity-float-anchor'), area = anchor.parentElement, style = getComputedStyle(anchor);
     const column = area.querySelector('.conversation').getBoundingClientRect(), shown = document.querySelector('.activity-float')?.getBoundingClientRect();
     const width = parseFloat(style.getPropertyValue('--activity-float-width'));
@@ -235,6 +237,8 @@ try {
   // Opening a section changes only the content height. A taller dock can fold the same card.
   await openTerminal(340);
   await activityIs(true);
+  // The terminal is centered in the pane: the conversation does not make room for the card over it.
+  assert.notEqual(await page.evaluate(() => document.querySelector('.conversation-stage').dataset.activity), 'docked');
   const compact = await activityLayout();
   assert.equal(compact.content, compact.viewport, 'the compact activity card fits above the open terminal');
   await shellToggle.click();
@@ -288,9 +292,18 @@ try {
 
   const buildCard = page.locator('article.activity-card[data-activity-id="toolu_build"]');
   assert.equal(await buildCard.locator('.activity-title small').innerText(), '终端');
+  await page.evaluate(() => {
+    window.panelEntrances = [];
+    document.addEventListener('animationstart', event => {
+      if (event.animationName === 'panel-enter') window.panelEntrances.push(event.target.parentElement?.classList[0]);
+    }, true);
+  });
   await buildCard.locator('.activity-open-conversation').click();
   const column = page.locator('[data-task-column]');
   await column.waitFor();
+  // Opening, the column's content enters from the right (panel-entrance.ts), and only the column's.
+  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('[data-task-column]').hasAttribute('data-panel-enter'));
+  assert.ok((await page.evaluate(() => window.panelEntrances)).every(parent => parent === 'task-column'), 'only the column enters');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-task-key')), 'toolu_build', 'the column takes the focus on its entry');
   assert.deepEqual(await column.locator('.task-group').evaluateAll(groups => groups.map(group => [group.dataset.kind, group.querySelector('h3')?.firstChild?.nextSibling?.textContent])),
     [['agent', '子代理'], ['shell', '终端'], ['monitor', '监控']]);

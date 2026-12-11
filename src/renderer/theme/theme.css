@@ -1,6 +1,6 @@
+/* Apart from the cards of rows by room alone (spec C11), no dividing line. */
 .theme-section {
-  padding-block: calc(14 * var(--ui-px));
-  border-bottom: 1px solid var(--line);
+  margin-top: calc(20 * var(--ui-px));
 }
 .theme-cards {
   display: grid;
@@ -15,9 +15,10 @@
   width: 100%;
   padding: calc(5 * var(--ui-px)) 4px calc(7 * var(--ui-px));
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   background: var(--surface-raised);
   font-size: var(--text-label);
+  transition: background-color var(--dur-1) ease;
 }
 .theme-card-choice:hover { background: var(--hover); }
 .theme-card-choice[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -29,13 +30,13 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
 }
 .theme-card-half { position: relative; }
 .theme-card-half > span { position: absolute; }
 .theme-card-rail { inset: 0 auto 0 0; width: 20%; }
-.theme-card-bubble { inset: 18% 13% 64% 36%; border-radius: 3px; }
-.theme-card-accent { inset: 48% 29% 46% 28%; border-radius: 2px; }
+.theme-card-bubble { inset: 18% 13% 64% 36%; border-radius: var(--r-xs); }
+.theme-card-accent { inset: 48% 29% 46% 28%; border-radius: var(--r-xs); }
 .theme-card-action { top: 67%; left: 29%; width: 8px; aspect-ratio: 1; border-radius: 50%; }
 .theme-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .theme-card-menu {
@@ -52,20 +53,22 @@
 .pref-section .theme-color-row input[aria-invalid="true"],
 .pref-section .theme-editor > label input[aria-invalid="true"] { border-color: var(--danger); }
 .theme-editor-modes { width: fit-content; margin: calc(12 * var(--ui-px)) 0; }
-.theme-color-groups { border: 1px solid var(--line); border-radius: 8px; }
+/* A card like the settings' rows (workbench.css). */
+.theme-color-groups { overflow: hidden; border-radius: var(--r-lg); background: var(--surface); }
 .theme-color-groups details + details { border-top: 1px solid var(--line); }
 .theme-color-groups summary {
   cursor: pointer;
   padding: calc(8 * var(--ui-px)) 10px;
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
+  transition: background-color var(--dur-1) ease;
 }
 .theme-color-groups summary:hover { background: var(--hover); }
 .theme-color-groups summary > span {
   float: inline-end;
   color: var(--muted);
   font-size: var(--text-meta);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .theme-color-row {
   display: grid;
@@ -86,7 +89,7 @@
   width: 100%;
   height: calc(26 * var(--ui-px));
   padding: 0 2px;
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   cursor: pointer;
 }
 .theme-color-reset { grid-column: 4; }
@@ -102,14 +105,14 @@
   gap: calc(6 * var(--ui-px));
   padding: calc(10 * var(--ui-px)) 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text);
 }
 .theme-sample-bubble {
   justify-self: end;
   padding: calc(5 * var(--ui-px)) 10px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--bubble);
 }
 .theme-sample-controls { display: flex; align-items: center; flex-wrap: wrap; gap: calc(5 * var(--ui-px)) 8px; }
@@ -117,7 +120,7 @@
 .theme-sample-muted { color: var(--muted); }
 .theme-sample-link { color: var(--accent); text-decoration: underline; }
 .theme-sample-primary, .theme-sample-accent, .theme-sample-raised {
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   padding: calc(3 * var(--ui-px)) 8px;
 }
 .theme-sample-primary { color: var(--on-action); background: var(--action); }
@@ -127,7 +130,7 @@
   margin: 0;
   padding: calc(5 * var(--ui-px)) 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   overflow-wrap: anywhere;
 }
 .theme-sample-warning { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-line); }
@@ -153,18 +156,19 @@
 .font-card {
   display: grid; gap: calc(3 * var(--ui-px)); min-width: 0;
   padding: calc(10 * var(--ui-px)) 14px calc(9 * var(--ui-px));
-  border: 1px solid var(--line-strong); border-radius: 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg);
   background: var(--surface-raised); color: var(--text); text-align: start;
+  transition: background-color var(--dur-1) ease;
 }
 .font-card:hover { background: var(--hover); }
 .font-card[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .font-card[aria-checked="true"]:focus-visible { outline-offset: 2px; }
 .font-card-sample {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  font-size: 1.375rem; font-weight: 500; line-height: 1.35; letter-spacing: -.01em;
+  font-size: 1.375rem; font-weight: var(--fw-medium); line-height: 1.35; letter-spacing: -.01em;
 }
 .font-card-name { color: var(--secondary-text); font-size: var(--text-label); }
-.theme-custom-fonts { margin-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--line); }
+.theme-custom-fonts { margin-top: calc(8 * var(--ui-px)); }
 .theme-font-setting {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   min-height: calc(48 * var(--ui-px)); border-bottom: 1px solid var(--line); font-size: var(--text-label);
@@ -172,8 +176,9 @@
 .theme-font-setting:last-child { border-bottom: 0; }
 .font-picker-trigger {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: min(100%, 280px);
-  padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
   background: var(--surface); color: var(--text); font-size: var(--text-label); text-align: start;
+  transition: border-color var(--dur-1) ease;
 }
 .font-picker-trigger:hover, .font-picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
 .font-picker-trigger > svg { flex: none; color: var(--muted); }
@@ -181,7 +186,7 @@
 /* A popover above the Settings dialog, placed by FontPicker; hidden until React has drawn it open. */
 .font-picker {
   inset: auto; margin: 0; flex-direction: column; padding: 6px;
-  border: 1px solid var(--line-strong); border-radius: 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
   background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-pop);
 }
 .font-picker:popover-open { display: flex; }
@@ -190,11 +195,11 @@
 .font-picker-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .font-picker-group {
   padding: calc(8 * var(--ui-px)) 8px calc(3 * var(--ui-px));
-  color: var(--muted); font-size: var(--text-caption); font-weight: 600;
+  color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold);
 }
 .font-picker-option {
   display: flex; align-items: center; gap: 8px; min-height: calc(30 * var(--ui-px)); padding: calc(3 * var(--ui-px)) 8px;
-  border-radius: 6px; font-size: var(--text-ui); cursor: default;
+  border-radius: var(--r-xs); font-size: var(--text-ui); cursor: default;
   /* Rows out of view are not drawn, so only the fonts in view are loaded. */
   content-visibility: auto; contain-intrinsic-size: auto calc(30 * var(--ui-px));
 }

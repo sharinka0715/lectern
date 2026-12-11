@@ -126,7 +126,7 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
             <input autoFocus value={writing.text} maxLength={WRITE_IN_LIMIT} disabled={blocked} aria-label={t('cards.writeInLabel')}
               placeholder={t('cards.writeInLabel')} onChange={event => setWriting({ number: row.number, text: event.currentTarget.value.replace(/[\r\n\t]+/g, ' ') })}
               onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(undefined); } }} />
-            <button type="submit" disabled={blocked || !writing.text.trim()}>{t('cards.writeInSubmit')}</button>
+            <button type="submit" className="secondary-button" disabled={blocked || !writing.text.trim()}>{t('cards.writeInSubmit')}</button>
           </form>}
         </li>;
       })}
@@ -146,7 +146,7 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
     {unconfirmed && <p className="question-error" role="alert">{t('cards.resultUnconfirmed')}</p>}
     {!unconfirmed && result?.token === p.token && result.error && <p className="question-error" role="alert">{result.error}</p>}
     <div className="question-actions">
-      {!billing && !generic && <button type="button" disabled={blocked} onClick={() => void act({ kind: 'cancel' })}><X size={13} aria-hidden="true" />{keyed ? t('cards.autoModeStopEsc') : t('cards.cancelEsc')}</button>}
+      {!billing && !generic && <button type="button" className="question-link" disabled={blocked} onClick={() => void act({ kind: 'cancel' })}><X size={13} aria-hidden="true" />{keyed ? t('cards.autoModeStopEsc') : t('cards.cancelEsc')}</button>}
       {pending && !unconfirmed && <span role="status">{t('cards.confirmingScreen')}</span>}
     </div>
   </section>;

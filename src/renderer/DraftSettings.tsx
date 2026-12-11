@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
 import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
 import { tip } from "./Tooltip";
+import { useEntrance } from "./entrance";
 import { settingCard } from "./TipCard";
 import { reportActionError } from "./diagnostics";
 import { agentWords, t } from '../shared/i18n';
@@ -25,7 +26,10 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
   const [state, setState] = useState<ModelCatalogState>({ status: "loading" });
   const [openKind, setOpenKind] = useState<Kind | "file">();
   const container = useRef<HTMLDivElement>(null);
-  const fileMenu = useRef<HTMLElement>(null);
+  const fileMenu = useRef<HTMLElement>(null), choiceMenu = useRef<HTMLElement>(null);
+  // Each menu's entrance plays as it opens (entrance.ts).
+  useEntrance(fileMenu, openKind === "file");
+  useEntrance(choiceMenu, !!openKind && openKind !== "file");
   const load = (retry = false) => {
     let live = true;
     setState({ status: "loading" });
@@ -135,7 +139,7 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
         onFile(next);
       }} />
     </section>}
-    {openKind && openKind !== "file" && <section className="session-setting-menu" role="dialog" aria-label={t('settings.choose', { kind: openKind })} data-setting-menu={openKind}>
+    {openKind && openKind !== "file" && <section ref={choiceMenu} className="session-setting-menu" role="dialog" aria-label={t('settings.choose', { kind: openKind })} data-setting-menu={openKind}>
       <div className="setting-menu-heading"><strong>{names(openKind)}</strong>
         <button className="icon-button" type="button" aria-label={t('settings.closeMenu')} onClick={() => setOpenKind(undefined)}><X size={14} /></button></div>
       {state.status === "loading" && <div className="setting-menu-loading" role="status"><Loader2 size={15} className="rotating" /><span>{t('settings.readingModels')}</span></div>}

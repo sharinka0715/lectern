@@ -3,21 +3,21 @@
 .artifact-link svg { vertical-align: -2px; margin-right: 4px; }
 .tool-block summary .artifact-link { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: calc(7 * var(--ui-px)) 0; }
-.artifact-attachments .artifact-link { display: inline-flex; align-items: center; gap: 5px; padding: calc(4 * var(--ui-px)) 10px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 8px; font-size: var(--text-label); text-decoration: none; }
+.artifact-attachments .artifact-link { display: inline-flex; align-items: center; gap: 5px; padding: calc(4 * var(--ui-px)) 10px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--text-label); text-decoration: none; }
 .chat-image { display: inline-block; vertical-align: top; max-width: 100%; margin: calc(2 * var(--ui-px)) 6px calc(2 * var(--ui-px)) 0; font-size: var(--text-body); line-height: var(--chat-line-height, 1.45); }
 /* A fixed height (about two lines) and the image's own width: no letterboxing, and
    several images in a row line up. A square placeholder until the thumbnail arrives. */
-.chat-image-open { display: flex; align-items: center; justify-content: center; height: 2lh; width: 2lh; max-width: 100%; overflow: hidden; padding: 0; font: inherit; background: var(--surface-muted); border: 1px solid var(--line); border-radius: 7px; color: var(--muted); cursor: zoom-in; }
+.chat-image-open { display: flex; align-items: center; justify-content: center; height: 2lh; width: 2lh; max-width: 100%; overflow: hidden; padding: 0; font: inherit; background: var(--surface-muted); border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--muted); cursor: zoom-in; }
 .chat-image-open:has(> img) { width: auto; background: transparent; }
 .chat-image-status { margin: auto; padding: calc(12 * var(--ui-px)) 12px; color: var(--secondary-text); }
 /* An original that could not be shown: a broken-image mark over the reason and "View file". */
 .chat-image-failed { display: grid; justify-items: center; gap: 10px; max-width: 560px; text-align: center; }
 .chat-image-failed > svg { color: var(--muted); }
 .chat-image-open img { display: block; width: auto; height: 100%; max-width: 100%; min-height: 0; object-fit: contain; }
-.chat-image-menu { position: fixed; inset: auto; margin: 0; padding: calc(5 * var(--ui-px)) 5px; border: 1px solid var(--line); background: var(--surface-raised); color: var(--text); border-radius: 10px; box-shadow: var(--shadow-pop); }
-.chat-image-menu button { display: flex; align-items: center; gap: 9px; padding: calc(7 * var(--ui-px)) 12px; width: 100%; background: transparent; color: inherit; border-radius: 4px; font: inherit; font-size: var(--text-ui); }
+.chat-image-menu { position: fixed; inset: auto; margin: 0; padding: calc(5 * var(--ui-px)) 5px; border: 1px solid var(--line); background: var(--surface-raised); color: var(--text); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+.chat-image-menu button { display: flex; align-items: center; gap: 9px; padding: calc(7 * var(--ui-px)) 12px; width: 100%; background: transparent; color: inherit; border-radius: var(--r-xs); font: inherit; font-size: var(--text-ui); }
 .chat-image-menu button:hover, .chat-image-menu button:focus-visible { background: var(--hover); }
-.chat-image-dialog[open] { display: flex; flex-direction: column; width: min(1100px, 94vw); height: 88vh; max-width: 96vw; max-height: 94vh; padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-modal); overflow: hidden; }
+.chat-image-dialog[open] { display: flex; flex-direction: column; width: min(1100px, 94vw); height: 88vh; max-width: 96vw; max-height: 94vh; padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-modal); overflow: hidden; }
 .chat-image-dialog::backdrop { background: rgb(30 24 16 / 55%); }
 .chat-image-dialog-bar { flex: none; display: flex; align-items: center; padding: calc(8 * var(--ui-px)) 12px; gap: 6px; border-bottom: 1px solid var(--line); }
 .chat-image-dialog-bar > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -31,28 +31,30 @@
 .chat-image-error { display: block; padding: calc(4 * var(--ui-px)) 4px; color: var(--danger); font-size: var(--text-label); }
 .artifact-drawer { position: relative; width: clamp(340px, 40cqw, 590px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); color: var(--text); min-width: 0; overflow: hidden; }
 .artifact-separator { position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 6; cursor: col-resize; touch-action: none; user-select: none; -webkit-app-region: no-drag; outline: none; }
-.artifact-separator::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity .15s ease; }
+.artifact-separator::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity var(--dur-1) ease; }
 .artifact-separator:hover::after, .artifact-separator:focus-visible::after, .artifact-separator[data-dragging]::after { opacity: .7; }
 /* Embedded viewers would swallow the pointer while the edge is dragged. */
 .artifact-drawer:has(.artifact-separator[data-dragging]) { user-select: none; }
 .artifact-drawer:has(.artifact-separator[data-dragging]) :is(iframe, video, audio) { pointer-events: none; }
-.artifact-bar { display: flex; align-items: center; gap: 8px; height: calc(48 * var(--ui-px)); padding: 0 12px 0 18px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: 600; }
+.artifact-bar { display: flex; align-items: center; gap: 8px; height: calc(48 * var(--ui-px)); padding: 0 12px 0 18px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: var(--fw-semibold); }
 .artifact-bar button { -webkit-app-region: no-drag; }
 .artifact-bar button:last-child { margin-left: auto; }
 .artifact-drawer button:disabled { opacity: .45; }
 .artifact-heading { padding: calc(18 * var(--ui-px)) 20px calc(13 * var(--ui-px)); }
 .artifact-location { display: flex; align-items: baseline; gap: 9px; font-size: var(--text-meta); color: var(--secondary-text); overflow-wrap: anywhere; }
 .artifact-location button { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: inherit; font: inherit; padding: 0; }
-.artifact-heading h2 { margin: calc(7 * var(--ui-px)) 0 calc(4 * var(--ui-px)); font-size: 1.125rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.artifact-heading h2 { margin: calc(7 * var(--ui-px)) 0 calc(4 * var(--ui-px)); font-size: var(--text-title); font-weight: var(--fw-bold); line-height: 1.35; overflow-wrap: anywhere; }
 .artifact-path { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .artifact-path code { font: var(--text-meta)/1.5 var(--font-mono); overflow-wrap: anywhere; color: var(--secondary-text); max-height: 48px; overflow: auto; }
 .artifact-path button { flex-shrink: 0; }
 .artifact-meta { display: flex; align-items: center; min-height: calc(36 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 20px; gap: 7px; color: var(--secondary-text); font-size: var(--text-label); border-block: 1px solid var(--line); }
-.artifact-save { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: calc(28 * var(--ui-px)); color: var(--text); background: var(--surface-raised); border: 1px solid var(--line-strong); padding: 0 10px; font-size: var(--text-meta); font-weight: 560; border-radius: 7px; }
+.artifact-save { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: calc(28 * var(--ui-px)); color: var(--text); background: var(--surface-raised); border: 1px solid var(--line-strong); padding: 0 10px; font-size: var(--text-meta); font-weight: var(--fw-semibold); border-radius: var(--r-sm);
+  transition: background-color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy); }
 .artifact-save:hover:not(:disabled) { background: var(--hover); }
+.artifact-save:active:not(:disabled) { scale: .96; transition: scale var(--dur-1) var(--ease-out); }
 .artifact-content { overflow: auto; min-height: 0; flex: 1; }
 .artifact-directory { padding: calc(7 * var(--ui-px)) 10px; }
-.artifact-entry { width: 100%; min-height: calc(36 * var(--ui-px)); display: flex; align-items: center; gap: 10px; padding: calc(7 * var(--ui-px)) 10px; color: var(--text); text-align: left; background: transparent; border-radius: 7px; }
+.artifact-entry { width: 100%; min-height: calc(36 * var(--ui-px)); display: flex; align-items: center; gap: 10px; padding: calc(7 * var(--ui-px)) 10px; color: var(--text); text-align: left; background: transparent; border-radius: var(--r-sm); transition: background-color var(--dur-1) ease; }
 .artifact-entry:hover { background: var(--hover); }
 .artifact-entry span { flex: 1; font-size: var(--text-ui); overflow-wrap: anywhere; }
 .artifact-entry svg { flex-shrink: 0; color: var(--secondary-text); }
@@ -72,11 +74,11 @@
 .artifact-image { padding: 14px; display: grid; place-items: center; }
 .artifact-image img { max-width: 100%; height: auto; }
 .artifact-video { padding: 14px; display: grid; place-items: center; }
-.artifact-video video { display: block; max-width: 100%; max-height: calc(100vh - 250px); border-radius: 8px; background: #000; }
+.artifact-video video { display: block; max-width: 100%; max-height: calc(100vh - 250px); border-radius: var(--r-sm); background: #000; }
 .artifact-audio { padding: 26px 20px; }
 .artifact-audio audio { display: block; width: 100%; }
-.artifact-view-switch { display: inline-flex; margin-left: auto; padding: calc(2 * var(--ui-px)) 2px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-muted); }
-.artifact-view-switch button { height: calc(22 * var(--ui-px)); padding: 0 9px; border-radius: 6px; background: transparent; color: var(--secondary-text); font-size: var(--text-meta); }
+.artifact-view-switch { display: inline-flex; margin-left: auto; padding: calc(2 * var(--ui-px)) 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-muted); }
+.artifact-view-switch button { height: calc(22 * var(--ui-px)); padding: 0 9px; border-radius: var(--r-xs); background: transparent; color: var(--secondary-text); font-size: var(--text-meta); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .artifact-view-switch button:hover { color: var(--text); }
 .artifact-view-switch button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
 .artifact-view-switch + .artifact-save { margin-left: 6px; }
@@ -114,7 +116,7 @@
 .code-preview .hljs-addition { color: var(--code-string); background: var(--success-bg); }
 .code-preview .hljs-deletion { color: var(--code-keyword); background: var(--danger-bg); }
 .code-preview .hljs-emphasis { font-style: italic; }
-.code-preview .hljs-strong { font-weight: 650; }
+.code-preview .hljs-strong { font-weight: var(--fw-bold); }
 .artifact-content-pdf { display: flex; flex-direction: column; }
 .artifact-pdf { border: 0; width: 100%; min-height: 200px; flex: 1; }
 .artifact-loading, .artifact-unavailable { padding: calc(30 * var(--ui-px)) 20px; display: flex; gap: 8px; align-items: center; color: var(--secondary-text); font-size: var(--text-ui); }
@@ -128,5 +130,5 @@
 /* Each split pane has its own preview. It docks beside the chat when the pane
    leaves the chat 500px, otherwise it shows over the chat. */
 @container chatpane (max-width: 839px) {
-  .artifact-drawer { position: absolute; inset: 0 0 0 auto; width: min(470px, 86cqw); z-index: 45; box-shadow: var(--shadow-pop); }
+  .artifact-drawer { position: absolute; inset: 0 0 0 auto; width: min(470px, 86cqw); z-index: 45; box-shadow: var(--shadow-float); }
 }

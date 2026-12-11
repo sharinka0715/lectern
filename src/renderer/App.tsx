@@ -136,6 +136,7 @@ import {
 import { agentWords, t } from '../shared/i18n';
 import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
+import { connectionStatus } from './connection-status';
 import { reuseMessages, sameValue } from './stable-messages';
 
 // Message keys, translated when shown.
@@ -143,20 +144,6 @@ import { reuseMessages, sameValue } from './stable-messages';
 const bindTmuxEvent = "lectern-bind-tmux";
 /** The sidebar's 「重新加载对话」: the pane named in its detail reads that conversation afresh (openSession's `reload`). */
 const reloadChatEvent = "lectern-reload-chat";
-const statusLabels = {
-  connecting: 'app.statusConnecting',
-  idle: 'app.statusIdle',
-  working: 'app.statusWorking',
-  waiting: 'app.statusWaiting',
-  offline: 'app.statusOffline',
-  error: 'app.statusError',
-} as const;
-/** Every state the title bar's status shows for a chat, to reserve the widest. */
-/** A remote machine's own trouble, which the status bar's remote block shows before the conversation's state. */
-const machineStateLabels = { login: 'sidebar.stateLogin', unreachable: 'sidebar.stateOffline', unsupported: 'sidebar.stateUnsupported',
-  disconnected: 'prefs.sshDisconnected' } as const;
-const sessionStateKeys = [...Object.values(statusLabels), 'app.history', 'app.statusUnconfirmed', 'app.sessionError', 'app.replyComplete',
-  ...Object.values(machineStateLabels)] as const;
 function errorText(e: unknown) {
   reportActionError(e);
   return e instanceof Error
@@ -264,6 +251,7 @@ function ChatPane({ view, resumes, setResume }: {
     platform: "",
     version: "",
     demo: false,
+    gpuCompositing: false,
   });
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   useLayoutEffect(() => {
@@ -1706,7 +1694,7 @@ function ChatPane({ view, resumes, setResume }: {
     const agent = workspaceAgent(target);
     const machine = workspaceMachines(info.platform, agentConnections(prefs.connections, agent), agentWorkspaces(workspaces, agent))
       .find(item => item.key === machineKey(target));
-    if (!machine) return;
+    if (!machine) return false;
     const actions = { ...menuActions, agent }, remote = machine.endpoint.kind === "ssh";
     const state = remote && machineDisconnected(target) ? "disconnected" as const : undefined;
     const updated = remote && !info.demo && !state
@@ -1718,6 +1706,7 @@ function ChatPane({ view, resumes, setResume }: {
       ? [{ label: t('app.retry'), icon: <RefreshCw size={14} />, onSelect: () => recheckMachine({ host: machine.endpoint.host!, port: machine.endpoint.port }) }, "separator"]
       : [];
     showContextMenu(event, [...retry, ...machineMenu(machine, actions, state)], machine.name, updated?.then(items => [...retry, ...items]));
+    return true;
   }
   /** Splitting to a conversation on a disconnected machine connects it first. */
   const connectBeforeSplit = (target: ChatTarget) => {
@@ -1976,26 +1965,16 @@ function ChatPane({ view, resumes, setResume }: {
   const statusKind = machineState === "disconnected" ? "disconnected" : machineState ? "problem"
     : navigationState?.kind === "history" || navigationState?.kind === "unknown" ? "offline" : (navigationState?.kind ?? activeStatus);
   const statusTitle = !machineState && navigationState?.background ? navigationState.detail : undefined;
-  const connectionStatus = (
-    <ConnectionState className={`connection-status status-${statusKind}`} title={statusTitle}
+  // data-state decides whether the tag shows and how (connection-status.ts, workbench-layout.css); it ends the row, so
+  // its width can change without moving anything.
+  const shownStatus = connectionStatus({ machine: machineState, navigation: navigationState, status: activeStatus, chat: !!sessionId,
+    workspace: workspace?.kind });
+  const statusTag = (
+    <ConnectionState className={`connection-status status-${statusKind}`} state={shownStatus.state} title={statusTitle}
       tip={workspace && !statusTitle ? tip(t('workbench.remoteTip', { name: machineName(workspace, info.platform, prefs.connections) }), machineMessage) : undefined}
-      onClick={workspace ? event => showMachineMenu(event, workspace) : undefined}>
+      onClick={workspace ? event => { if (showMachineMenu(event, workspace)) expandedWhileMenuOpen(event.currentTarget); } : undefined}>
       <span className="connection-dot" />
-      {/* As wide as its longest state, so state changes never shift the breadcrumbs. */}
-      <span className="connection-label">
-        <span>{machineState ? t(machineStateLabels[machineState])
-          : sessionId
-            ? navigationState?.kind === "history"
-              ? t('app.history')
-              : navigationState?.kind === "unknown"
-                ? t('app.statusUnconfirmed')
-                : navigationState?.kind === "error"
-                  ? t('app.sessionError')
-                  : navigationState?.background ? navigationState.label : t(statusLabels[activeStatus])
-            : !workspace ? t('app.statusOffline')
-              : workspace.kind === "ssh" ? t('app.sshConnection') : t('app.localConnection')}</span>
-        {sessionId && sessionStateKeys.map(key => <i key={key} aria-hidden="true" data-text={t(key)} />)}
-      </span>
+      <span className="connection-label">{t(shownStatus.label)}</span>
     </ConnectionState>
   );
   const content = (
@@ -2094,7 +2073,7 @@ function ChatPane({ view, resumes, setResume }: {
                   <Terminal size={16} /><span>{t('app.terminal')}</span>
                 </button>
                 {paneId && (
-                  <button type="button" className="editor-action"
+                  <button type="button" className="editor-action editor-action-danger"
                     disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
                     onClick={() => void closeConversation()}
                     title={t('app.closeChatTitle', words)}
@@ -2130,9 +2109,9 @@ function ChatPane({ view, resumes, setResume }: {
               </span>
             </li>
           </ol>
-          {info.demo && <span className="demo-badge">{t('app.demoBadge')}</span>}
           {/* This pane's connection: the conversation's state, or its machine's trouble; a click offers what to do. */}
-          {connectionStatus}
+          {statusTag}
+          {info.demo && <span className="demo-badge">{t('app.demoBadge')}</span>}
         </nav>
         {info.demo && (
           <div className="notice-banner demo-notice" role="status">
@@ -2345,7 +2324,7 @@ function ChatPane({ view, resumes, setResume }: {
           {snapshot?.goal && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId && <GoalStatus key={`goal:${activityScope}`} goal={snapshot.goal} open={goalOpen}
             onOpenChange={setGoalOpen} canClear={canSend && !sending && !!paneId && !snapshot.goal.history} onClear={() => void clearGoal()}
             clearNote={workspace?.agent === "agy" ? t('agy.goalHowToEnd') : undefined} />}
-          <TurnProgress snapshot={snapshot} />
+          <TurnProgress snapshot={snapshot} working={activeStatus === "working"} />
           <form
             className={`composer${composerFocus.lock.disabled ? " composer-inactive" : ""}${attachments.dragging ? " composer-drop" : ""}`}
             data-drop-hint={workspace?.kind === "ssh" ? t('app.dropUpload') : t('app.dropReference')}
@@ -2583,11 +2562,28 @@ function ChatPane({ view, resumes, setResume }: {
   );
 }
 
+/** aria-expanded on the status tag while the machine menu it opened is shown (the tag stays visible meanwhile,
+ * workbench-layout.css). The menu is a popover: its own opening, then its closing, clear the mark; a menu closing that
+ * was already open before (dismissed by this click) is not it. */
+function expandedWhileMenuOpen(trigger: HTMLElement) {
+  trigger.setAttribute("aria-expanded", "true");
+  let opened = false;
+  const toggled = (event: Event) => {
+    if (!(event.target instanceof Element) || !event.target.matches(".context-menu")) return;
+    const state = (event as ToggleEvent).newState;
+    if (state === "open") { opened = true; return; }
+    if (!opened) return;
+    document.removeEventListener("toggle", toggled, true);
+    trigger.removeAttribute("aria-expanded");
+  };
+  document.addEventListener("toggle", toggled, true);
+}
+
 /** The pane's connection state: a button opening the machine's connection actions, or (no folder) just the state. */
-function ConnectionState({ className, title, tip: hover, onClick, children }: { className: string; title?: string;
+function ConnectionState({ className, state, title, tip: hover, onClick, children }: { className: string; state: string; title?: string;
   tip?: ReturnType<typeof tip>; onClick?(event: React.MouseEvent<HTMLElement>): void; children: React.ReactNode }) {
-  if (!onClick) return <span className={className} title={title}>{children}</span>;
-  return <button type="button" className={className} title={title} aria-haspopup="menu" {...hover} onClick={onClick}>{children}</button>;
+  if (!onClick) return <span className={className} data-state={state} title={title}>{children}</span>;
+  return <button type="button" className={className} data-state={state} title={title} aria-haspopup="menu" {...hover} onClick={onClick}>{children}</button>;
 }
 
 function BindingDialog({

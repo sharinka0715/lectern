@@ -4,6 +4,7 @@ import type { UpdateState } from './update-check';
 import type { HostCheck } from './host-tools';
 import type { LaunchPreferences } from './prompt-cache';
 import type { PetInfo, PetPreferences, PetSummary, PetTarget } from './pet';
+import type { GlassOverride } from './glass';
 export type HostKind = 'local' | 'ssh';
 export interface Workspace {
   id: string;
@@ -657,7 +658,14 @@ export interface SessionSettingSnapshot {
    * (agy can't change it mid-conversation; agy/backend.ts relaunch). */
   relaunch?: boolean;
 }
-export interface AppInfo { platform: string; version: string; demo: boolean }
+export interface AppInfo {
+  platform: string; version: string; demo: boolean;
+  /** Chromium composites on the GPU, as confirmed by its GPU process (false until then); later changes come through
+   * DesktopAPI.onGpuCompositing (a crashed GPU process can leave software compositing). */
+  gpuCompositing: boolean;
+  /** Glass on or off whatever the GPU (shared/glass.ts): LECTERN_GLASS=1, or an automated run. */
+  glass?: GlassOverride;
+}
 /** The app language: what is shown, what the user picked and what the OS asks for. */
 export interface LocaleState { locale: Locale; preference: LocalePreference; system: Locale }
 export interface DiagnosticsInfo {
@@ -697,6 +705,8 @@ export interface DesktopAPI {
   /** Includes the current native window state after subscribing. */
   onWindowReadable(callback: (readable: boolean) => void): () => void;
   info(): Promise<AppInfo>;
+  /** GPU compositing became available or went away (AppInfo.gpuCompositing). */
+  onGpuCompositing(callback: (enabled: boolean) => void): () => void;
   localeState(): Promise<LocaleState>;
   /** Saves the choice and switches every window and the application menu to it. */
   setLocalePreference(preference: LocalePreference): Promise<LocaleState>;

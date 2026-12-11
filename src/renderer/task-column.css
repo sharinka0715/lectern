@@ -1,27 +1,29 @@
 /* The task column: on the right of its pane, beside the chat (and left of the
    file preview). A narrow pane shows it over the chat, like the preview. It lists
-   subagents, background shells and monitors; below, the selected one in detail. */
+   subagents, background shells and monitors; below, the selected one in detail.
+   Opening, its width is there at once and its content enters from the right
+   (panel-entrance.ts, TaskColumn.tsx). */
 .task-column { position: relative; width: clamp(340px, 34cqw, 520px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex;
   flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--line); color: var(--text); }
 @container chatpane (max-width: 899px) {
-  .task-column { position: absolute; inset: 0 0 0 auto; width: min(440px, 86cqw); z-index: 44; box-shadow: var(--shadow-pop); }
+  .task-column { position: absolute; inset: 0 0 0 auto; width: min(440px, 86cqw); z-index: 44; box-shadow: var(--shadow-float); }
 }
 /* Icon, name, tally, close button: the tally's widest part always fits, the name gets
    its full width next, and the tally takes the rest, its parts wrapping whole (Tally). */
 .task-column-bar { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr) auto; align-items: center; gap: 7px;
-  height: calc(48 * var(--ui-px)); flex-shrink: 0; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: 600; }
+  height: calc(48 * var(--ui-px)); flex-shrink: 0; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: var(--fw-semibold); }
 .task-column-bar > svg { color: var(--secondary-text); }
 .task-column-title, .task-group-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.task-column-bar .activity-tally { grid-column: 3; color: var(--muted); font-size: var(--text-meta); font-weight: 500; line-height: 1.4; }
+.task-column-bar .activity-tally { grid-column: 3; color: var(--muted); font-size: var(--text-meta); font-weight: var(--fw-medium); line-height: 1.4; }
 .task-column-bar button { grid-column: 4; -webkit-app-region: no-drag; }
 
 .task-column-list { margin: 0; padding: calc(4 * var(--ui-px)) 6px calc(6 * var(--ui-px)); max-height: min(34%, 280px); overflow-y: auto; flex-shrink: 0; border-bottom: 1px solid var(--line); }
 .task-group ul { list-style: none; margin: 0; padding: 0; }
 .task-group h3 { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr); align-items: center; gap: 6px;
-  margin: calc(6 * var(--ui-px)) 9px calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
-.task-group h3 .activity-tally { font-weight: 500; line-height: 1.4; }
-.task-column-list button { width: 100%; display: flex; align-items: center; gap: 9px; min-height: calc(34 * var(--ui-px)); padding: calc(5 * var(--ui-px)) 9px; border-radius: 7px;
-  background: transparent; color: var(--text); text-align: left; font-size: var(--text-label); }
+  margin: calc(6 * var(--ui-px)) 9px calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
+.task-group h3 .activity-tally { font-weight: var(--fw-medium); line-height: 1.4; }
+.task-column-list button { width: 100%; display: flex; align-items: center; gap: 9px; min-height: calc(34 * var(--ui-px)); padding: calc(5 * var(--ui-px)) 9px; border-radius: var(--r-sm);
+  background: transparent; color: var(--text); text-align: left; font-size: var(--text-label); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .task-column-list button:hover { background: var(--hover); }
 .task-column-list button[aria-current="true"] { background: var(--selected, var(--hover)); box-shadow: inset 2px 0 var(--accent); }
 .task-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
@@ -40,7 +42,7 @@
 
 .subagent-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .subagent-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(4 * var(--ui-px)) 9px; padding: calc(10 * var(--ui-px)) 16px calc(9 * var(--ui-px)); border-bottom: 1px solid var(--line); }
-.subagent-detail-head strong { flex: 1 1 60%; min-width: 0; font-size: var(--text-ui); font-weight: 620; overflow-wrap: anywhere; }
+.subagent-detail-head strong { flex: 1 1 60%; min-width: 0; font-size: var(--text-ui); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .subagent-detail-head small { flex-basis: 100%; color: var(--muted); font-size: var(--text-meta); }
 .subagent-progress { flex-basis: 100%; min-width: 0; margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); }
 .subagent-progress span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -68,16 +70,16 @@ button.task-subagent { justify-content: flex-start; color: var(--accent); cursor
 button.task-subagent:hover { text-decoration: underline; }
 .task-subagent svg { flex: none; }
 .task-detail-command { flex-shrink: 0; padding: calc(10 * var(--ui-px)) 16px calc(8 * var(--ui-px)); border-bottom: 1px solid var(--line); }
-.task-detail-label { display: flex; align-items: center; gap: 8px; min-height: calc(22 * var(--ui-px)); margin-bottom: calc(4 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: 600; }
-.task-detail-label small { font-weight: 500; }
+.task-detail-label { display: flex; align-items: center; gap: 8px; min-height: calc(22 * var(--ui-px)); margin-bottom: calc(4 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
+.task-detail-label small { font-weight: var(--fw-medium); }
 .task-detail-label > span:first-child { flex: 1; }
 .task-detail-label .icon-button { width: calc(22 * var(--ui-px)); height: calc(22 * var(--ui-px)); }
-.task-command { margin: 0; max-height: min(30vh, 220px); overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: 8px;
+.task-command { margin: 0; max-height: min(30vh, 220px); overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface-sunken); font: var(--text-meta)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-cwd { margin: calc(6 * var(--ui-px)) 0 0; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-sources { display: flex; flex-wrap: wrap; gap: 6px; padding: calc(8 * var(--ui-px)) 16px 0; flex-shrink: 0; }
-.task-sources button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: calc(24 * var(--ui-px)); padding: 0 9px; border-radius: 999px; border: 1px solid var(--line);
-  background: transparent; color: var(--secondary-text); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-sources button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: calc(24 * var(--ui-px)); padding: 0 9px; border-radius: var(--r-full); border: 1px solid var(--line);
+  background: transparent; color: var(--secondary-text); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .task-sources button:hover { background: var(--hover); color: var(--text); }
 .task-sources button[aria-pressed="true"] { border-color: var(--accent); background: var(--selected, var(--hover)); color: var(--text); }
 .task-source-note { display: flex; flex-wrap: wrap; align-items: center; gap: calc(4 * var(--ui-px)) 6px; margin: calc(8 * var(--ui-px)) 16px 0; color: var(--secondary-text); font-size: var(--text-meta); flex-shrink: 0; }
@@ -85,7 +87,7 @@ button.task-subagent:hover { text-decoration: underline; }
 .task-path { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: var(--font-mono); font-size: .95em; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .task-path:hover { text-decoration: underline; }
 .task-output-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: calc(10 * var(--ui-px)) 16px calc(14 * var(--ui-px)); }
-.task-output { flex: 1; min-height: 80px; margin: 0; overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunken);
+.task-output { flex: 1; min-height: 80px; margin: 0; overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-sunken);
   color: var(--text); font: var(--text-meta)/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; }
 .task-output[data-empty] { color: var(--muted); }
 .task-output:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 1px; }

@@ -292,6 +292,33 @@ async function verifyFontStart(ui) {
   await closeSettings();
 }
 
+// Glass: automated runs stay solid on any machine; LECTERN_GLASS=1 turns it on without a GPU, and the system's "reduce
+// transparency" or Settings › Appearance › Transparency off make it solid again.
+async function verifyGlass() {
+  const state = () => page.evaluate(() => ({ glass: document.documentElement.dataset.glass ?? null,
+    filter: getComputedStyle(document.documentElement).getPropertyValue('--glass-filter').trim() }));
+  assert.deepEqual(await state(), { glass: null, filter: 'none' }, 'an automated run has no glass');
+  env.LECTERN_GLASS = '1';
+  try { await restart(); } finally { delete env.LECTERN_GLASS; }
+  await page.waitForFunction(() => document.documentElement.dataset.glass === 'on');
+  assert.equal((await state()).filter, 'blur(24px) saturate(1.7)');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  assert.deepEqual(await state(), { glass: 'on', filter: 'none' }, 'the system reduces transparency');
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+  assert.equal((await state()).filter, 'blur(24px) saturate(1.7)');
+  await openSettings();
+  const transparency = settings().getByRole('combobox', { name: '透明效果', exact: true });
+  assert.equal(await transparency.inputValue(), 'auto', 'automatic by default');
+  await transparency.selectOption('off');
+  await page.waitForFunction(() => document.documentElement.dataset.glass === undefined);
+  assert.equal((await state()).filter, 'none');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1')).glass), 'off');
+  await transparency.selectOption('auto');
+  await page.waitForFunction(() => document.documentElement.dataset.glass === 'on');
+  await closeSettings();
+}
+
 try {
   await launch();
   await openSettings();
@@ -428,8 +455,9 @@ try {
   await closeSettings();
   assert.equal(await terminal.getAttribute('data-theme-fixture'), 'same-terminal');
   await verifyFontStart(fonts.ui);
+  await verifyGlass();
   assert.deepEqual(pageErrors, []);
-  console.log('PASS: theme schemes, persistence, live editing, import/export, deletion, font choices, installed-font pickers, migration and terminal colors.');
+  console.log('PASS: theme schemes, persistence, live editing, import/export, deletion, font choices, installed-font pickers, migration, terminal colors and glass.');
 } finally {
   try { await app?.close(); }
   finally {
