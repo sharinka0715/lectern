@@ -1,0 +1,2 @@
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:34:01.010Z", "content": "Lost race queued ccm:rql", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "dequeue", "timestamp": "2026-12-11T18:34:01.532Z", "sessionId": "00000000-0000-4000-8000-00000000000a"}

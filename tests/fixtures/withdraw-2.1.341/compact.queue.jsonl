@@ -1,0 +1,2 @@
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:26:48.396Z", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:26:48.829Z", "sessionId": "00000000-0000-4000-8000-00000000000a"}

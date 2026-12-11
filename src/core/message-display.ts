@@ -14,6 +14,7 @@ import { diagnostic, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
 import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
+import { queuedNotice, queuedText } from './queued-input';
 
 interface Part { text: string; tools: ToolBlock[]; cwd?: string;
   /** Antigravity CLI: the step's role (TranscriptRow.agyStep), when it started, and how many notices came before it. */
@@ -139,7 +140,8 @@ export class MessageDisplay {
   private current?: Turn;
   private pendingCount = 0;
   private seenPeerMessages = new Set<string>();
-  private queuedInputs: string[] = [];
+  /** Claude Code's pending queue as its records say, oldest first, contents as written (null: written without one). */
+  private queuedInputs: (string | null)[] = [];
   private terminalStatus?: SessionStatus;
   private nextTurnIndex = 0;
   private usedTurnIndices = new Set<number>();
@@ -423,12 +425,15 @@ export class MessageDisplay {
         if (Number.isFinite(at) && at > (this.lastReply ?? 0)) this.lastReply = at;
       }
       if (record.type !== 'queue-operation' || record.isSidechain || record.sessionId !== this.sessionId) continue;
-      if (record.operation === 'enqueue' && typeof record.content === 'string') {
-        this.queuedInputs.push(record.content);
+      // While /compact runs Claude Code writes enqueue and popAll without content (2.1.332–2.1.345): a slot keeps the
+      // queue in step. `remove` is a message absorbed mid-turn; `popAll` one per message the native Up took back into
+      // its box. Matched by content, so a page starting after its enqueue leaves the queue as a whole read does.
+      if (record.operation === 'enqueue') {
+        this.queuedInputs.push(typeof record.content === 'string' ? record.content : null);
         if (this.queuedInputs.length > 256) this.queuedInputs.shift();
       } else if (record.operation === 'dequeue') this.queuedInputs.shift();
-      else if (record.operation === 'remove' && typeof record.content === 'string') {
-        const index = this.queuedInputs.indexOf(record.content);
+      else if (record.operation === 'remove' || record.operation === 'popAll') {
+        const index = this.queuedInputs.indexOf(typeof record.content === 'string' ? record.content : null);
         if (index >= 0) this.queuedInputs.splice(index,1);
       }
     }
@@ -543,14 +548,23 @@ export class MessageDisplay {
     if (!visible.length) return [];
     // The native TUI labels only the final queued row. Earlier ordinary user
     // prompts may be adjacent. Match only entries observed in its enqueue log.
-    // The screen wraps long lines: compare visible characters, and show the text as queued.
+    // The screen wraps long lines: compare visible characters, and show the text as queued (a folded
+    // paste unwrapped). A tall message shows its first rows and "… +N lines": those rows start it.
     const plain = (text: string) => text.replace(/\s+/gu, '');
-    const known = [...this.queuedInputs];
+    const known = this.queuedInputs.filter((input): input is string => input !== null).map(queuedText);
     const confirmed = visible.flatMap(text => {
-      const i = known.findIndex(input => plain(input) === plain(text));
+      const rows = text.split('\n'), cut = /^… \+\d+ lines?$/u.test(rows.at(-1)?.trim() ?? '');
+      const shown = plain(cut ? rows.slice(0, -1).join('\n') : text);
+      const i = known.findIndex(input => cut ? !!shown && plain(input).startsWith(shown) : plain(input) === shown);
       return i < 0 ? [] : known.splice(i,1);
     });
     return confirmed.length ? confirmed : visible.slice(-1);
+  }
+
+  /** The messages Claude Code holds queued by its records, oldest first, as written (task notifications left out):
+   * what its Up takes back into the box (withdrawQueue checks the box against them). */
+  queuedOriginals() {
+    return this.queuedInputs.filter((input): input is string => input !== null && !queuedNotice(input));
   }
 
   /**

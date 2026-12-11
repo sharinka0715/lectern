@@ -52,6 +52,9 @@ function lastMatch(lines: string[], test: (line: string, index: number) => boole
   for (let i = lines.length - 1; i >= 0; i--) if (test(lines[i], i)) return i;
   return -1;
 }
+/** The upper border while Up/Down browse the prompt history: "─── History 24/24 ───" (2.1.332–2.1.345). The box
+ * then shows an earlier prompt, not a draft: `recall` in turnComposer. */
+const historyBorder = /[─━] History \d+\/\d+ [─━]/u;
 const queueHint = /^Press up to (?:edit queued messages|select a queued message(?: to edit|, then Enter to edit it))(?:, (?:or )?Enter to send them now)?$/i;
 const withoutCursorStyle = /\x1b\[(?:0|7|27|39|49)(?:;(?:0|7|27|39|49))*m/g;
 
@@ -88,7 +91,9 @@ function composerPlaceholder(text: string, rows: string[], painted: string[], vi
 /** The current boxed editor only. Ignore identical text printed above it by tools or assistants.
  * In bash mode (a draft typed after `!`, or a command Claude Code put back after a stop) the box's first
  * row starts with `!` instead of ❯: `shell`, its text with the `!` in front as the chat would send it,
- * never empty (Ctrl+C and Ctrl+U keep bash mode; Esc or Backspace in the empty box leave it, 2.1.300–2.1.340). */
+ * never empty (Ctrl+C and Ctrl+U keep bash mode; Esc or Backspace in the empty box leave it, 2.1.300–2.1.340;
+ * so does Ctrl+U there, 2.1.332–2.1.345). `queuedShell`: a `!` command waits in the queue while the reply runs;
+ * `recall`: the box shows a prompt from the history (Up/Down), not a draft. */
 export function turnComposer(view: string, paintedView = view) {
   const lines = composerLines(view);
   let end = lines.length - 1;
@@ -120,6 +125,8 @@ export function turnComposer(view: string, paintedView = view) {
   const spinner = lines[rowAboveEditor(lines, top)] ?? '';
   const running = /(?:^|[·\s])esc to interrupt(?:[·\s]|$)/i.test(footer) || liveSpinner.test(spinner) || retryingSpinner.test(spinner);
   const queued: string[] = [];
+  // A `!` command queued among them (its row starts with `!`, no ❯): the native Up leaves it queued (2.1.332–2.1.345).
+  let queuedShell = false;
   if (running) {
     // 2.1.316 marks the last queued prompt with the bare "ctrl+x ctrl+s to send now".
     const marker = lastMatch(lines.slice(0,top), line => /^\s*(?:⎿\s*Queued(?:\s*·\s*.+)?|ctrl\+x ctrl\+s to send now)\s*$/iu.test(line));
@@ -132,7 +139,7 @@ export function turnComposer(view: string, paintedView = view) {
         let start = i;
         while (start >= 0 && !/^❯ /u.test(lines[start]) && (!lines[start] || lines[start].startsWith('  ') && !/^\s*[⎿❯●⏺]/u.test(lines[start]))) start--;
         const prompt = /^❯ (.+)/u.exec(lines[start] ?? '');
-        if (!prompt) break;
+        if (!prompt) { queuedShell = /^! \S/u.test(lines[start] ?? ''); break; }
         queued.unshift([prompt[1], ...lines.slice(start + 1,i + 1).map(line => line.trimStart())].join('\n'));
         i = start - 1;
       }
@@ -142,7 +149,14 @@ export function turnComposer(view: string, paintedView = view) {
   // it to the end of the capture, task rows included, for the input guard's `tail -n`; the
   // guard then compares only the rows down to the footer (composer-frame-guard.ts, taskRowsGuard).
   return { text, empty: !mismatch && (!text || !!placeholder), placeholder, suggestion: !running && placeholder === 'suggestion' ? text : undefined,
-    running, queued, top, tailLines: linesOf(view).length - top, ...(partial && { partial: true as const }), ...(shell && { shell: true as const }) };
+    running, queued, top, tailLines: linesOf(view).length - top, ...(partial && { partial: true as const }), ...(shell && { shell: true as const }),
+    ...(queuedShell && { queuedShell: true as const }), ...(historyBorder.test(lines[top] ?? '') && { recall: true as const }) };
+}
+
+/** Claude Code's box is empty but for its hint "Press up to edit queued messages" (U+00A0 after ❯ on screen):
+ * Up then takes every editable queued message back into the box, oldest first, one per line (2.1.332–2.1.345). */
+export function queueHintShown(editor: ReturnType<typeof turnComposer>) {
+  return !!editor?.empty && editor.text === 'Press up to edit queued messages';
 }
 
 /** The description of the focused slash completion right beside the boxed draft `command`:

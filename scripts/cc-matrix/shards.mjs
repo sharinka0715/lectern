@@ -26,7 +26,7 @@ export const scenarioPlan = {
   // Shard 2: the other phases, each with its own app and configuration, and main from btw on.
   'composer-placeholder': [2, 12], onboarding: [2, 7], 'custom-settings': [2, 18], 'server-check': [2, 14],
   'file-links': [2, 28], bypass: [2, 30], 'subagent-shells': [2, 18],
-  btw: [2, 73], compact: [2, 13], 'rewind-compact': [2, 21], session: [2, 37], background: [2, 25], 'preview-rows': [2, 21],
+  btw: [2, 73], compact: [2, 13], 'withdraw-queue': [2, 45], 'rewind-compact': [2, 21], session: [2, 37], background: [2, 25], 'preview-rows': [2, 21],
   history: [2, 27], attachment: [2, 8], subagents: [2, 99], 'subagent-stop': [2, 70], 'task-column': [2, 12],
   'subagent-progress': [2, 54], goal: [2, 53], 'dialog-hooks': [2, 46],
 };

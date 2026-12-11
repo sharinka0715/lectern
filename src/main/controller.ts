@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { TurnAction } from '../shared/turn-controls';
-import { checkpointPosition, RewindRecordChanged, type RewindTarget } from '../backend/native-turn-controls';
+import { checkpointPosition, RewindRecordChanged, type NativeTurnAction, type RewindTarget } from '../backend/native-turn-controls';
 import { boxHolds, canInterruptTurn, readRewind, turnComposer } from '../core/turn-controls';
 import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage, type ReadResult } from '../backend';
 import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
@@ -1505,6 +1505,8 @@ export class Controller extends EventEmitter {
     this.settingRevision++;
     // The prompt a stop is about, as Lectern knows it before the key.
     const stopping = action.kind === 'stop' ? watch.display.stoppedPrompt() : undefined;
+    // Taking the queue back: Claude Code's box is read against its queue as the records say, and that text handed back.
+    const native: NativeTurnAction = action.kind === 'withdrawQueue' ? { kind: 'withdrawQueue', expected: watch.display.queuedOriginals() } : action;
     try {
       let selectedUuid: string | undefined, target: RewindTarget | undefined, result: Awaited<ReturnType<Backend['turnAction']>>;
       for (let attempt = 1; ; attempt++) {
@@ -1543,7 +1545,7 @@ export class Controller extends EventEmitter {
         if (action.kind === 'openRewind' || action.kind === 'rewindTo') { memory.pickerOpen = true; memory.checkpointUuid = undefined; this.turnMemory.set(turnKey,memory); }
         try {
           if (action.kind === 'stop') await this.closeBtwForInput(watch, pane, pid);
-          result = await this.backend.turnAction(watch.workspace,sessionId,pane,pid,action,target,assertCurrent,watch.snapshot.transcriptPosition, target ? instance : undefined);
+          result = await this.backend.turnAction(watch.workspace,sessionId,pane,pid,native,target,assertCurrent,watch.snapshot.transcriptPosition, target ? instance : undefined);
           break;
         } catch (error) {
           // Claude Code wrote to the transcript after the message was chosen (a rename's records

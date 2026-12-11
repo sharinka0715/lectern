@@ -16,6 +16,7 @@ import { hookStatus, launchedHooks, setDialogHooks } from '../fixtures/dialog-ho
 import { previewQuestions } from './question-preview-input.mjs';
 import { interruptScenario } from './interrupt-scenario.mjs';
 import { multilineInputScenario, rewindAfterStopScenario, rewindScenario, rewindShellPasteScenario } from './rewind-scenario.mjs';
+import { withdrawQueueScenario } from './withdraw-queue-scenario.mjs';
 import { btwScenario } from './btw-scenario.mjs';
 import { bangScenario } from './bang-scenario.mjs';
 import { fileLinksScenario } from './file-links-scenario.mjs';
@@ -71,6 +72,8 @@ export const FEATURES = [
   { id: 'steer', title: 'Steer (send now) during a reply' },
   { id: 'interrupt', title: 'Interrupt a reply (stop button)' },
   { id: 'compact', title: '/compact with a message queued during compaction' },
+  { id: 'withdraw-queue', title: 'Queue panel "Back to the box": two queued messages (one of two lines) taken back into Lectern\'s box during a held reply; Claude Code\'s box empty again, the reply finishes, nothing sent' },
+  { id: 'withdraw-queue-empty', title: 'Taking the queue back with nothing queued is refused and no Up reaches Claude Code (no prompt recalled)' },
   { id: 'rename', title: 'Rename a running session (/rename)' },
   { id: 'rewind-renamed', title: 'Rewind past one-step /model and /effort switches, right after renaming the session to a name too wide for the input box border, with a wrapped skill description among the /rewind completions' },
   { id: 'rewind-compact', title: 'Rewind to a prompt before /compact in the same Claude Code process' },
@@ -1376,6 +1379,7 @@ export const SCENARIOS = [
       });
     },
   },
+  withdrawQueueScenario({ startChat, delay }),
   {
     id: 'rewind-compact',
     features: ['rewind-compact'],

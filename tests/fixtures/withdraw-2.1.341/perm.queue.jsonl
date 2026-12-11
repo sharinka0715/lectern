@@ -1,0 +1,2 @@
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:25:03.741Z", "content": "Queued before dialog ccm:qp", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "remove", "timestamp": "2026-12-11T18:25:06.275Z", "content": "Queued before dialog ccm:qp", "reason": "absorbed_mid_turn", "sessionId": "00000000-0000-4000-8000-00000000000a"}

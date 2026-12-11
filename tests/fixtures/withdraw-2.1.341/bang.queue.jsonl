@@ -1,0 +1,4 @@
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:26:27.433Z", "content": "echo queued-bang", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:26:29.376Z", "content": "Queued after bang ccm:q11", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:26:29.911Z", "content": "Queued after bang ccm:q11", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:26:34.441Z", "content": "echo queued-bang", "sessionId": "00000000-0000-4000-8000-00000000000a"}

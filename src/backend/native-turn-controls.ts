@@ -1,5 +1,6 @@
-import { classifySessionScreen } from '../core/screen';
-import { boxHolds, canInterruptTurn, turnComposer, readRewind, focusedTurnCommandDescription } from '../core/turn-controls';
+import { boxHolds, canInterruptTurn, turnComposer, readRewind, focusedTurnCommandDescription, queueHintShown } from '../core/turn-controls';
+import { queuedText, screenText, takenBack } from '../core/queued-input';
+import { classifySessionScreen, stripTerminalEscapes, terminalCells } from '../core/screen';
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { parseTurnProgress } from '../core/turn-progress';
 import { rewindChoices, rowChoice, type RewindChoice, type RewindMenu, type TurnAction } from '../shared/turn-controls';
@@ -10,11 +11,14 @@ import { keysNotSent, TranscriptChangedNoKeys } from './native-settings';
 interface TurnFrame { paneId: string; panePid: number; viewport: string; nativeStatus?: string }
 interface RewindObservation extends TurnFrame { earlierViewport: string }
 export const MAX_REWIND_BATCH = 50;
+/** Ctrl+U per guarded command at most: one a row and one a line break of the draft (more rounds for a taller one). */
+export const MAX_ERASE_BATCH = 400;
 export interface TurnDriver {
   frame(): Promise<TurnFrame>;
   /** `close` is Esc in the rewind menu like `cancel`, but not bound to the transcript revision
    * a rewind was chosen from: Lectern closes the menu it opened after the rewind failed. */
-  keyForTurn(key: 'queue' | 'steer' | 'stop' | 'up' | 'down' | 'accept' | 'cancel' | 'close' | 'submit' | 'clear' | 'erase' | 'switchSession', footerOnly?: boolean, observeAfter?: boolean | number): Promise<void | TurnFrame>;
+  /** `pull` is Up in the input box (Claude Code's own history or queue, not a menu); `count` repeats `erase` (Ctrl+U) in the one command. */
+  keyForTurn(key: 'queue' | 'steer' | 'stop' | 'up' | 'down' | 'accept' | 'cancel' | 'close' | 'submit' | 'clear' | 'erase' | 'switchSession' | 'pull', footerOnly?: boolean, observeAfter?: boolean | number, count?: number): Promise<void | TurnFrame>;
   pasteForTurn(text: string, footerOnly: boolean, observeAfter?: boolean): Promise<void | TurnFrame>;
   /** Type `text` key by key into the field of the menu shown (a rewind summary's context); the frame after. */
   typeForTurn?(text: string): Promise<TurnFrame>;
@@ -145,7 +149,15 @@ export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
   }
 }
 
-export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice; withdrawn?: string; alreadySent?: boolean } | undefined> {
+/** A turn action as the controller hands it to the backend: withdrawQueue with `expected`, Claude Code's queue by its
+ * records (MessageDisplay.queuedOriginals), to read the box against and to hand back as written. */
+export type NativeTurnAction = TurnAction | { kind: 'withdrawQueue'; expected: readonly string[] };
+/** The rows a box scrolled past the start of its draft hides: "─── ↑ 16 more ───" as its upper border (`top`). */
+const hiddenRows = (view: string, top: number) => Number(/[↑] (\d+) more/u.exec(stripTerminalEscapes(view).split('\n')[top] ?? '')?.[1] ?? 0);
+/** The pane's columns: the input box's upper border spans them. */
+const paneColumns = (view: string, top: number) => terminalCells((stripTerminalEscapes(view).split('\n')[top] ?? '').replace(/\u00a0/gu, ' ').trimEnd());
+
+export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: NativeTurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice; withdrawn?: string; alreadySent?: boolean } | undefined> {
   const verify = (frame: TurnFrame) => {
     if (frame.paneId !== pane || frame.panePid !== pid) throw new Error(t('native.terminalChanged'));
     return frame;
@@ -164,8 +176,8 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   // under: a streaming reply redraws constantly, and under load the guard can catch a
   // half-drawn frame more than once. In the rewind menu the guard covers only the menu,
   // so its keys repeat only while the parsed menu (rows, focus, stage) is unchanged.
-  const press = (key: Parameters<TurnDriver['keyForTurn']>[0], footerOnly: boolean | undefined, still: (frame: TurnFrame) => boolean, observeAfter?: boolean | number) =>
-    sendGuarded(() => driver.keyForTurn(key, footerOnly, observeAfter), () => waitFor(still));
+  const press = (key: Parameters<TurnDriver['keyForTurn']>[0], footerOnly: boolean | undefined, still: (frame: TurnFrame) => boolean, observeAfter?: boolean | number, count?: number) =>
+    sendGuarded(() => driver.keyForTurn(key, footerOnly, observeAfter, ...count === undefined ? [] : [count]), () => waitFor(still));
   const paste = (text: string, footerOnly: boolean, still: (frame: TurnFrame) => boolean, observeAfter?: boolean) =>
     sendGuarded(() => driver.pasteForTurn(text, footerOnly, observeAfter), () => waitFor(still));
   const onMenu = (menu: RewindMenu) => (frame: TurnFrame) => readRewind(frame.viewport)?.signature === menu.signature;
@@ -391,6 +403,83 @@ export async function performTurnAction(driver: TurnDriver, pane: string, pid: n
   // summary is written. Only a plain queue is honest while it compacts.
   if ((action.kind === 'flushQueue' || action.kind === 'steer') && parseTurnProgress(initial.viewport, editor, initial.nativeStatus === 'busy')?.compactPhase) {
     throw new Error(t('native.compactingQueueOnly'));
+  }
+  if (action.kind === 'withdrawQueue') {
+    // Claude Code's Up in its empty box takes every editable queued message back into it, oldest first, one per line;
+    // the reply goes on (2.1.332–2.1.345). A dialog takes Up for its own list, a `!` command stays queued, and while
+    // /compact runs the records keep no text: none of them.
+    if (parseTurnProgress(initial.viewport, editor, initial.nativeStatus === 'busy')?.compactPhase) throw new Error(t('native.withdrawCompacting'));
+    if (editor?.queuedShell) throw new Error(t('native.withdrawShellQueued'));
+    const dialogFree = (frame: TurnFrame) => frame.nativeStatus !== 'waiting' && classifySessionScreen(frame.viewport).status !== 'waiting' && !readRewind(frame.viewport);
+    const pullable = (frame: TurnFrame) => { const current = turnComposer(frame.viewport);
+      return running(frame) && dialogFree(frame) && queueHintShown(current) && !current!.queuedShell && !current!.recall; };
+    // The queue went out meanwhile (the reply ended, or a tool call took it in): the box empty, its hint gone.
+    const sent = (frame: TurnFrame) => { const current = turnComposer(frame.viewport); return !!current?.empty && !current.recall && !queueHintShown(current) && dialogFree(frame); };
+    const queued = 'expected' in action ? action.expected : [];
+    if (!pullable(initial)) {
+      // Chosen from a frame that still showed the queue (the records still have it): it went out since.
+      if (queued.length && sent(initial)) return { alreadySent: true };
+      throw changed();
+    }
+    /** Empty the box with Ctrl+U (never Ctrl+C or Esc: either stops the reply) from its end, where Up leaves the cursor:
+     * one a row, one a line break (the rows of a box scrolled past its start from "↑ N more"), two to spare (more do
+     * nothing), in rounds until it reads empty. False when it does not. */
+    const eraseBox = async (from: TurnFrame) => {
+      let frame = from;
+      for (let round = 0; round < 4; round++) {
+        const current = turnComposer(frame.viewport);
+        if (!current || current.empty && !current.recall) return !!current;
+        const rows = current.text.split('\n');
+        const count = Math.min(MAX_ERASE_BATCH, rows.filter(row => row.trim()).length + rows.length - 1 + 2 * hiddenRows(frame.viewport, current.top) + 2);
+        const holds = (f: TurnFrame) => { const next = turnComposer(f.viewport);
+          return !!next && !next.empty && next.text === current.text && !!next.recall === !!current.recall && dialogFree(f); };
+        try {
+          const observed = await press('erase', true, holds, 60, count);
+          frame = await waitFor(f => { const next = turnComposer(f.viewport); return !next || next.empty || next.text !== current.text; }, observed);
+        } catch { return false; }
+      }
+      const left = turnComposer(frame.viewport);
+      return !!left?.empty && !left.recall;
+    };
+    let observed: TurnFrame | void, gone = false;
+    // One target command: the box as read (the hint in it), Up, a moment, the frame. Refused unsent, Up is tried again
+    // on a fresh read that still allows it; one showing the queue gone answers at once.
+    try {
+      observed = await sendGuarded(() => driver.keyForTurn('pull', true, 150), async () => {
+        const frame = await waitFor(f => pullable(f) || sent(f));
+        if (!pullable(frame)) { gone = true; throw changed(); }
+      });
+    } catch (error) {
+      if (keysNotSent(error) && (gone || sent(await inspect()))) return { alreadySent: true };
+      throw error;
+    }
+    // Claude Code repaints a moment after it took the queue: the hint still shown let Up through after the reply
+    // ended and the queue went out (2.1.332, 10–20 ms). Up then recalls the last prompt sent, "History N/N" in the border.
+    let frame: TurnFrame;
+    try { frame = await waitFor(f => { const current = turnComposer(f.viewport); return !!current && (!!current.recall || !current.empty); }, observed); }
+    catch (error) {
+      if (error instanceof NotYetConfirmed && sent(await inspect())) return { alreadySent: true };
+      throw error;
+    }
+    // A capture can catch a repaint half done: the box is read once more and must say the same.
+    let box = turnComposer(frame.viewport)!;
+    for (let read = 0; ; read++) {
+      await delay(80);
+      frame = await inspect();
+      const again = turnComposer(frame.viewport);
+      if (again && again.text === box.text && !!again.recall === !!box.recall && !again.empty) break;
+      if (read === 4 || !again || again.empty && !again.recall) throw new NotYetConfirmed();
+      box = again;
+    }
+    if (box.recall) { await eraseBox(frame); return { alreadySent: true }; }
+    const texts = takenBack(box, queued);
+    const read = texts ? undefined : screenText(box, paneColumns(frame.viewport, box.top));
+    // Neither the records nor the screen give the text: it stays in Claude Code's box rather than be lost.
+    if (!texts && read === undefined) throw new Error(t('native.withdrawUnverified'));
+    // Should Ctrl+U not empty it (a dialog came up meanwhile), what is left stays a draft there: Claude Code never sends
+    // one by itself, and the chat shows its box occupied.
+    await eraseBox(frame);
+    return { withdrawn: texts ? texts.map(queuedText).join('\n') : read };
   }
   if (action.kind === 'flushQueue') {
     const flushable = (frame: TurnFrame) => { const current = turnComposer(frame.viewport); return running(frame) && !!current?.empty && current.queued.length > 0; };

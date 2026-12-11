@@ -1,0 +1,6 @@
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:27:49.715Z", "content": "Queued first ccm:q3a", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:27:50.635Z", "content": "Queued second ccm:q3b", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-11T18:27:51.450Z", "content": "Queued third ccm:q3c", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:27:51.988Z", "content": "Queued first ccm:q3a", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:27:51.988Z", "content": "Queued second ccm:q3b", "sessionId": "00000000-0000-4000-8000-00000000000a"}
+{"type": "queue-operation", "operation": "popAll", "timestamp": "2026-12-11T18:27:51.988Z", "content": "Queued third ccm:q3c", "sessionId": "00000000-0000-4000-8000-00000000000a"}

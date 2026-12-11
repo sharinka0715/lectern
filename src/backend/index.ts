@@ -52,7 +52,7 @@ import type { LaunchChoices, ModelCatalog } from '../shared/model-catalog';
 import { composerFrameGuard, animatedLabelText, goalRowText, guardWindow, turnContentsGuard } from './composer-frame-guard';
 import { performBtwStep, type BtwStep } from './native-btw';
 import { btwGuardLines } from '../core/btw-screen';
-import { MAX_REWIND_BATCH, notRunError, performTurnAction, RewindRecordChanged, sendGuarded, withdrawCommand, type TurnDriver, type RewindTarget } from './native-turn-controls';
+import { MAX_ERASE_BATCH, MAX_REWIND_BATCH, notRunError, performTurnAction, RewindRecordChanged, sendGuarded, withdrawCommand, type NativeTurnAction, type TurnDriver, type RewindTarget } from './native-turn-controls';
 import { performQuestionAction, type QuestionDriver } from './native-question-actions';
 import { performPermissionAction } from './native-permission-actions';
 import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
@@ -1927,7 +1927,7 @@ ${after}`;
     if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
     return this.agyCli.rewindTo(workspace, sessionId, paneId, panePid, prompts);
   }
-  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void, position?: TranscriptPosition, instanceId?: string) {
+  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: NativeTurnAction, target?: RewindTarget, assertCurrent?: () => void, position?: TranscriptPosition, instanceId?: string) {
     if (workspace.agent === 'agy') return this.agyCli.turnAction(workspace, sessionId, paneId, panePid, action);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
@@ -2209,19 +2209,21 @@ END {
         return turnFrame(await input(paneId, 'Enter', ['Question', 'Select', 'Confirmation', 'TextInput'], afterDialogInput(paneId, paste, true),
           false, undefined, false, false, true, false, true));
       },
-      keyForTurn: async (action, footerOnly, observeAfter) => {
+      keyForTurn: async (action, footerOnly, observeAfter, count = 1) => {
         if (!last) throw new Error(t('backend.nativeScreenUnchecked'));
         const { pane, viewport } = last;
         const keys: Record<typeof action, [string, string[]]> = {
           queue: ['ctrl+x enter', ['C-x','Enter']], steer: ['ctrl+x ctrl+s', ['C-x','C-s']],
           stop: ['Escape',['Escape']], up: ['Up',['Up']], down: ['Down',['Down']],
           accept: ['Enter',['Enter']], cancel: ['Escape',['Escape']], close: ['Escape',['Escape']], submit: ['Enter',['Enter']], clear: ['ctrl+c',['C-c']],
-          erase: ['ctrl+u', ['C-u']], switchSession: ['Enter', ['Enter']],
+          erase: ['ctrl+u', ['C-u']], switchSession: ['Enter', ['Enter']], pull: ['Up', ['Up']],
         };
+        // Only Ctrl+U repeats (clearing a draft of many rows in one guarded command); anything else is one key.
+        if (!Number.isSafeInteger(count) || count < 1 || count > 1 && (action !== 'erase' || count > MAX_ERASE_BATCH)) throw new Error(t('backend.nativeScreenUnchecked'));
         const [binding, tmuxKeys] = keys[action];
         const contexts: Parameters<NativeKeybindings['guard']>[2] = ['up','down','accept','cancel','close'].includes(action) ? ['Select','Confirmation'] : ['Chat'];
         const tail = footerOnly && turnComposer(viewport)?.tailLines;
-        const frame = await input(pane.id, binding, contexts, afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...tmuxKeys), observeAfter), false,
+        const frame = await input(pane.id, binding, contexts, afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...Array.from({ length: count }, () => tmuxKeys).flat()), observeAfter), false,
           tail ? tail - 1 : rewindGuardLines(viewport), false, action === 'switchSession', action !== 'erase' && action !== 'close');
         if (observeAfter) return turnFrame(frame);
       },
