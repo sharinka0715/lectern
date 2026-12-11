@@ -145,7 +145,7 @@ export function checkpointPosition(menu: RewindMenu, target: RewindTarget) {
   }
 }
 
-export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice } | undefined> {
+export async function performTurnAction(driver: TurnDriver, pane: string, pid: number, action: TurnAction, target?: RewindTarget, assertCurrent?: () => void): Promise<{ restoredDraft?: string; partial?: boolean; message?: string; choice?: RewindChoice; withdrawn?: string; alreadySent?: boolean } | undefined> {
   const verify = (frame: TurnFrame) => {
     if (frame.paneId !== pane || frame.panePid !== pid) throw new Error(t('native.terminalChanged'));
     return frame;

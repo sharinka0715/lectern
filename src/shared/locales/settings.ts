@@ -95,5 +95,7 @@ export const settings = {
   waitingToSend: ['等待发送', 'Waiting to send'],
   sendAfterCompact: ['压缩完成后发送', 'Sent after compacting'],
   flushQueue: ['立即发送队列', 'Send queue now'],
+  withdrawQueue: ['撤回到输入框', 'Back to the box'],
+  withdrawQueueTip: ['把排队的消息撤回到输入框，可以修改后再发；当前回复继续。', 'Take the queued messages back into the box to edit them; the reply goes on.'],
   queueSending: ['正在发送，当前这一步结束后送达', 'Sending: they go in when the current step ends'],
 } as const satisfies Namespace;

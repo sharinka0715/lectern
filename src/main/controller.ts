@@ -1573,6 +1573,10 @@ export class Controller extends EventEmitter {
         this.publishStop(watch, back ? stopping!.text : undefined);
         return { takenBack: back };
       }
+      if (action.kind === 'withdrawQueue') {
+        diagnostic.event('controller.queue.withdrawn', { watchId: watch.id, sessionId, length: result?.withdrawn?.length, alreadySent: result?.alreadySent === true });
+        return { ...(result?.withdrawn !== undefined && { withdrawn: result.withdrawn }), ...(result?.alreadySent && { alreadySent: true }) };
+      }
       if (action.kind === 'restore') {
         const choice = action.choice ?? 'Restore conversation', prompt = target?.prompts[target.index];
         if (choice === 'Restore code and conversation' || choice === 'Restore conversation') {

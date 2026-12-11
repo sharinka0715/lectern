@@ -33,6 +33,8 @@ export interface TurnControls {
 
 export type TurnAction =
   | { kind: 'openRewind' | 'flushQueue' }
+  /** Take the queued messages back (the native Up in an empty box) while the reply runs on: their text goes to Lectern's box. */
+  | { kind: 'withdrawQueue' }
   /** `keepPrompt`: Lectern's own box holds a draft. Claude Code keeps the prompt (marked
    * interrupted) only with text in its box, so the stop types a placeholder there first. */
   | { kind: 'stop'; keepPrompt?: boolean }
@@ -53,7 +55,9 @@ export type TurnAction =
 
 /** What a turn action reports back. A stop: whether Claude Code put the prompt back into its box
  * (nothing answered yet) rather than keep it in the conversation, marked interrupted. */
-export interface TurnActionResult { takenBack?: boolean }
+/** `withdrawn`: the queued messages taken back (withdrawQueue), in queue order, one per line; `alreadySent`: the reply
+ * ended as they were being taken back and the CLI had sent them already (nothing taken back, nothing left in its box). */
+export interface TurnActionResult { takenBack?: boolean; withdrawn?: string; alreadySent?: boolean }
 
 /** The rewind confirmation's choices in Claude Code's order (2.1.300–2.1.332). The code ones show only
  * when Write/Edit changed files since the prompt; a summary takes optional context. */

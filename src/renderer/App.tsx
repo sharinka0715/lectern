@@ -1498,7 +1498,15 @@ function ChatPane({ view, resumes, setResume }: {
     setSending(true);
     setError("");
     try {
-      await window.desktop.turnAction(workspace.id,sessionId,paneId,snapshot.panePid,action);
+      const result = await window.desktop.turnAction(workspace.id,sessionId,paneId,snapshot.panePid,action);
+      const here = selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId;
+      // The queue taken back: into this box ahead of what is typed there (as the CLI puts it ahead of its draft).
+      const withdrawn = result?.withdrawn;
+      if (action.kind === 'withdrawQueue' && withdrawn) {
+        setDraft(current => current.trim() ? `${withdrawn}\n${current}` : withdrawn);
+        if (here) composerFocus.request();
+      }
+      if (action.kind === 'withdrawQueue' && result?.alreadySent && here) setError(t('controller.queueAlreadySent'));
     } catch (e) {
       if (selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId) setError(errorText(e));
     } finally { setSending(false); }

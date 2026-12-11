@@ -30,6 +30,7 @@ export const controller = {
   btwEmpty: ['用法：/btw <问题>', 'Usage: /btw <your question>'],
   btwNoAnswer: ['只有最新一条已回答的旁问可以这样处理。', 'Only the newest answered side question can do that.'],
   rewindMenuUpdated: ['回退菜单已更新，请重新选择', 'The rewind menu has changed. Choose again.'],
+  queueAlreadySent: ['这一轮刚好结束，排队的消息已经发出，没能撤回。', 'The turn ended just then and the queued messages went out: nothing was taken back.'],
   nativeDraftChanged: ['原生草稿已变化', 'The native draft has changed.'],
   rewindSwitched: ['当前对话已切换，未继续回退', 'The conversation has switched; the rewind did not continue.'],
   rewindTargetUnverified: ['无法确认目标属于完整的当前对话分支，请重新选择', 'Cannot confirm the target is on the complete current branch. Choose again.'],
