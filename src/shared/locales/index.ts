@@ -6,6 +6,7 @@ import { artifacts } from './artifacts';
 import { backend } from './backend';
 import { cards } from './cards';
 import { chat } from './chat';
+import { codexTranscript } from './codex-transcript';
 import { composer } from './composer';
 import { conversationSettings } from './conversation-settings';
 import { controller } from './controller';
@@ -37,6 +38,7 @@ export const dictionaries = {
   backend,
   cards,
   chat,
+  codexTranscript,
   composer,
   conversationSettings,
   controller,
