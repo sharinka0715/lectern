@@ -5,6 +5,7 @@
 // copied: the model list, levels, quota and a level switch as before. Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -104,12 +105,20 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
       const { DatabaseSync } = await import('node:sqlite');
       const file = path.join(world.sandbox.codexHome, 'logs_2.sqlite');
       const db = new DatabaseSync(file, { readOnly: true });
-      const rows = db.prepare(`select level, target, substr(coalesce(feedback_log_body, ''), 1, 300) as body from logs
+      const rows = db.prepare(`select level, target, substr(coalesce(feedback_log_body, ''), -360) as body from logs
         where level in ('ERROR', 'WARN') or target like '%model%' or feedback_log_body like '%model%list%' or feedback_log_body like '%catalog%'
         order by id desc limit 40`).all() as { level: string; target: string; body: string }[];
       db.close();
       console.error(`[codex log] ${rows.length} rows, newest first:\n${rows.map(row => `${row.level} ${row.target}: ${row.body}`).join('\n')}`);
     } catch (logError) { console.error('[codex log] unreadable:', String(logError)); }
+    const slugs = (file: string) => { try { return (JSON.parse(readFileSync(file, 'utf8')).models ?? []).map((model: { slug?: string }) => model.slug).join(','); } catch (readError) { return `unreadable (${String(readError).slice(0, 80)})`; } };
+    const dir = path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`);
+    console.error(`[catalog] copies: ${copies(world.sandbox.tmp).map(name => `${name}: ${slugs(path.join(dir, name))}`).join(' | ') || 'none'}; cache: ${slugs(path.join(world.sandbox.codexHome, 'models_cache.json'))}`);
+    const login = spawnSync(world.sandbox.binary, ['login', 'status'], { env: process.env, encoding: 'utf8', timeout: 20_000 });
+    console.error(`[catalog] codex login status: ${(login.stdout + login.stderr).trim().split('\n')[0]}`);
+    // The machine's own Codex layers (managed config, requirements), which apply to every CODEX_HOME.
+    const system = existsSync('/etc/codex') ? readdirSync('/etc/codex') : [];
+    console.error(`[catalog] /etc/codex: ${system.join(', ') || 'none'}${system.map(name => { try { return `\n--- ${name}\n${readFileSync(path.join('/etc/codex', name), 'utf8').slice(0, 1500)}`; } catch { return ''; } }).join('')}`);
     throw error;
   } finally {
     await transport.dispose();
