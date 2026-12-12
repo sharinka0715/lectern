@@ -1267,21 +1267,37 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     }) : undefined;
     return listed ?? { id: sessionId, title: t('backend.newConversation'), path: `codex:${thread}`, mapping: 'unbound', status: 'history' };
   }
-  /** `/quit` in the idle, empty box (pasted, seen there with its completion row, then Enter), and the pane gone. */
+  /** `/quit` in the idle, empty box (pasted, seen there with its completion row, then Enter), and the pane gone. Background
+   * terminals still running are stopped first (`/stop`): where Codex's Linux sandbox runs without bubblewrap (Ubuntu
+   * 24.04's AppArmor, as on CI) their commands outlive Codex otherwise, under init; /stop ends their process group. */
   private async quit(workspace: Workspace, pane: CodexPane): Promise<boolean> {
-    const frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
+    let frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
     if (codexBoxRefusal(screen) || screen.busy || screen.pending) return false;
-    const box = screen.composer!;
-    let after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [], '/quit');
-    for (let attempt = 0; attempt < 15 && parseCodexScreen(after).composer?.text.trim() !== '/quit'; attempt++) { await delay(100); after = await this.capture(workspace, pane.id, true); }
-    const typed = parseCodexScreen(after).composer;
-    if (typed?.text.trim() !== '/quit') { await this.eraseBox(workspace, pane, after, '/quit'); return false; }
-    await this.keyCommand(workspace, pane, after, { top: typed.span.top, footer: typed.span.bottom }, ['Enter']).catch(error => { if (!(error instanceof PermissionInputUnconfirmed)) throw error; });
+    if (screen.backgroundTerminals) {
+      if (!await this.enterCommand(workspace, pane, frame, screen, '/stop')) return false;
+      for (const end = Date.now() + QUIT_MS; Date.now() < end; await delay(100)) {
+        frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame);
+        if (!screen.backgroundTerminals && screen.composer?.empty) break;
+      }
+      if (codexBoxRefusal(screen) || screen.busy || screen.pending || screen.backgroundTerminals) return false;
+    }
+    if (!await this.enterCommand(workspace, pane, frame, screen, '/quit')) return false;
     for (const end = Date.now() + QUIT_MS; Date.now() < end; await delay(100)) {
       const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', pane.id, '#{pane_dead}')} 2>/dev/null || echo gone`, { tag: 'codex.quit' });
       if (stdout.toString('ascii').trim() !== '0') return true;
     }
     return false;
+  }
+  /** `command` typed into the idle, empty box of `frame` (pasted, seen there whole), then Enter; false (the box emptied
+   * again) when it did not show there. */
+  private async enterCommand(workspace: Workspace, pane: CodexPane, frame: string, screen: ReturnType<typeof parseCodexScreen>, command: string): Promise<boolean> {
+    const box = screen.composer!;
+    let after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [], command);
+    for (let attempt = 0; attempt < 15 && parseCodexScreen(after).composer?.text.trim() !== command; attempt++) { await delay(100); after = await this.capture(workspace, pane.id, true); }
+    const typed = parseCodexScreen(after).composer;
+    if (typed?.text.trim() !== command) { await this.eraseBox(workspace, pane, after, command); return false; }
+    await this.keyCommand(workspace, pane, after, { top: typed.span.top, footer: typed.span.bottom }, ['Enter']).catch(error => { if (!(error instanceof PermissionInputUnconfirmed)) throw error; });
+    return true;
   }
   /** Running conversations of a folder with their pane PIDs (quitting). */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {

@@ -152,7 +152,7 @@ try {
     assert.deepEqual(all.lines, [100, 199], JSON.stringify(all));
 
     step('the search finds text in the loaded turns and goes to it');
-    await page.keyboard.press('Control+f');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+F');
     const search = page.locator('.conversation-search input[type="search"], .conversation-search input').first();
     await search.fill('回复 250');
     await page.waitForFunction(() => /\d/.test(document.querySelector('.conversation-search-count')?.textContent ?? ''), null, { timeout: 15000 });

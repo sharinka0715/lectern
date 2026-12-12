@@ -66,10 +66,13 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     const { id } = await backend.createSession(workspace);
     const idle = () => until(async () => { const result = await backend.readSession(workspace, id); const screen = codexRead(result)?.screen;
       return screen?.composer?.empty && !screen.busy && !screen.dialog && screen.statusLine?.weekly ? result : undefined; }, 'an idle box with the quota', 30_000);
-    let ready = await idle();
+    await idle();
+    // Codex can draw its status line before it has read its model list: the slug first, then the name the catalog copy
+    // gives (a slow CI machine read 'gpt-fake' at the first idle frame). It must come.
+    let ready = await until(async () => { const result = await backend.readSession(workspace, id), line = codexRead(result)?.screen.statusLine;
+      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the catalog copy names it', 30_000);
     const line = codexRead(ready)!.screen.statusLine!;
     assert.ok(line.fiveHour && line.weekly, 'both quota windows on the status line');
-    assert.equal(line.model, 'Fake Model');
     // The catalog came once, through codex debug models (Codex itself reads the copy).
     assert.equal(world.fake.others.filter(record => /\/models$/u.test(record.path ?? '')).length, 1);
     assert.equal(copies(world.sandbox.tmp).length, 1);

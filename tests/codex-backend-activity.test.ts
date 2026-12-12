@@ -5,7 +5,7 @@
 // front (a live card), `!` commands, clock.sleep, and closing: --no-daemon ends the background terminals. With every
 // target command 250 ms late (as over SSH) the /ps read and a `!` command still go once. Skipped without codex.
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { CodexBackend } from '../src/codex/backend';
@@ -56,6 +56,14 @@ async function setup(label: string, delay = 0) {
   const start = async () => { const { id } = await backend.createSession(workspace); display = new MessageDisplay(id); await idle(id); return id; };
   return { world, backend, workspace, read, idle, start, display: () => display };
 }
+
+/** Linux: whether the background command `sleep 120; echo never` still runs, under any parent: every process's command
+ * line (readable for all; Codex's sandbox helper hides its environment, so CODEX_HOME can't find it, and where it runs
+ * without bubblewrap the command outlives Codex under init). Only this file runs it. */
+const sleeping = () => readdirSync('/proc').some(name => {
+  if (!/^\d+$/.test(name)) return false;
+  try { return /sleep 120/.test(readFileSync(`/proc/${name}/cmdline`, 'utf8').replace(/\0/g, ' ')); } catch { return false; }
+});
 
 test('codex backend activity: subagents listed with their states, a subagent read, background terminals and their output', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
   const { world, backend, workspace, read, idle, start, display } = await setup('cxactivity');
@@ -125,7 +133,7 @@ test('codex backend activity: subagents listed with their states, a subagent rea
     await idle(id);
     await backend.sendMessage(workspace, id, 'long cx:long');
     const last = await until(async () => { const result = await read(id); return result.nativeStatus === 'shell' ? result : undefined; }, 'the long background terminal');
-    const sleeper = () => world.sandbox.processes().some(pid => { try { return /sleep 120/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ')); } catch { return false; } });
+    const sleeper = sleeping;
     if (process.platform === 'linux') assert.ok(sleeper(), 'the background command runs');
     await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
     if (process.platform === 'linux') await until(async () => !sleeper() || undefined, 'the background command ended with Codex');
@@ -156,5 +164,10 @@ test('codex backend activity over a slow link: /ps for a running terminal and a 
     await backend.sendMessage(workspace, id, '!echo over-a-slow-link');
     await until(async () => { await read(id); return display().getMessages().some(message => message.shell?.stdout === 'over-a-slow-link\n') || undefined; }, 'the shell turn', 60_000);
     assert.equal(display().getMessages().filter(message => message.shell?.command === 'echo over-a-slow-link' && message.role === 'assistant').length, 1);
+    // Closed as from the app, over the slow link too: its background command ends with it (/stop, then /quit).
+    await idle(id);
+    const last = await read(id);
+    await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
+    if (process.platform === 'linux') await until(async () => !sleeping() || undefined, 'the background command ended with Codex', 20_000);
   } finally { assert.deepEqual(await world.cleanup(), []); }
 });
