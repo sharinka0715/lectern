@@ -95,6 +95,15 @@ try {
     }
     assert.equal(states.at(-1), 'working unread', states.join(' → '));
     await page.locator(`.session-row[data-session-id="${id}"]`).click();
+    // Back on it as a reader is: the window focused. Read receipts need it (main's windowReadable); automated runs keep
+    // the window unfocused, which macOS honours (the row stayed unread there through the steer's answer).
+    const nativeWindow = await app.browserWindow(page);
+    for (const end = Date.now() + 5000; ; await page.waitForTimeout(250)) {
+      await app.evaluate(({ app }) => app.focus({ steal: true }));
+      await nativeWindow.evaluate(w => { w.show(); w.focus(); });
+      if (await nativeWindow.evaluate(w => w.isVisible() && !w.isMinimized() && w.isFocused())) break;
+      assert.ok(Date.now() < end, 'the window takes the focus');
+    }
     await waitReply('Heads up: still watching.', 15000);
     const reply = page.locator('article.message-assistant:not([data-leaving])', { hasText: 'Heads up: still watching.' }).first();
     assert.ok(await reply.locator('.process-fold').count() >= 1, 'the work before the answers folds');
