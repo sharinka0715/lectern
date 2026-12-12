@@ -13,6 +13,7 @@ import { codexRead } from '../src/codex/adapter';
 import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
 import { ASYNC_MODELS, DIALOG_PLANS } from '../scripts/codex-matrix/dialog-plans.mjs';
+import { codexIdle } from '../scripts/codex-matrix/sandbox.mjs';
 import { codexWorld, skipWithoutCodex, until } from './helpers/codex-sandbox';
 import { dialogWorld } from './helpers/codex-dialogs';
 
@@ -63,20 +64,26 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
   const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', 'cxblocksub', ...args].map(q).join(' '), world.sandbox.binary);
   const workspace: Workspace = { id: 'codex-cxblocksub', name: 'work', kind: 'local', cwd: world.sandbox.work, agent: 'codex' };
   try {
+    // Signed in and used before, as a user is: Codex has cached the account's catalog (models_cache.json), which the
+    // copy is made from (Codex 0.177.4's debug models gives only the built-in catalog for a ChatGPT sign-in).
+    const warm = world.sandbox.start({ name: 'warm' });
+    await world.sandbox.waitScreen(codexIdle, { target: warm, what: 'a first Codex run' });
+    await until(() => existsSync(path.join(world.sandbox.codexHome, 'models_cache.json')) || undefined, 'the cached catalog');
+    world.sandbox.tmux('kill-session', '-t', 'warm');
     const { id } = await backend.createSession(workspace);
     const idle = () => until(async () => { const result = await backend.readSession(workspace, id); const screen = codexRead(result)?.screen;
       return screen?.composer?.empty && !screen.busy && !screen.dialog && screen.statusLine?.weekly ? result : undefined; }, 'an idle box with the quota', 30_000);
-    // The status line names the model by Codex's own account-scoped model list, a ChatGPT sign-in's: until that list
-    // comes the TUI shows the slug (tui/src/model_catalog.rs display_name falls back to it; CI's runner never had it
-    // in 30 s). The copy (what Lectern stages) holds the account's models with their names either way.
-    let ready = await idle();
+    // The model named as the copy names it: a copy without the account's models showed the slug for good (Codex knew no
+    // such model); a busy machine's first idle frame can show it too, before Codex has read its catalog.
+    await idle();
+    let ready = await until(async () => { const result = await backend.readSession(workspace, id), line = codexRead(result)?.screen.statusLine;
+      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the copy names it', 30_000);
     const line = codexRead(ready)!.screen.statusLine!;
     assert.ok(line.fiveHour && line.weekly, 'both quota windows on the status line');
-    assert.ok(['Fake Model', 'gpt-fake'].includes(line.model ?? ''), line.model);
     const staged = copies(world.sandbox.tmp).map(file => JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')));
     assert.deepEqual(staged.flatMap(copy => copy.models.map((model: { slug: string; display_name: string }) => [model.slug, model.display_name])),
       [['gpt-fake', 'Fake Model'], ['gpt-fake-mini', 'Fake Mini'], ['gpt-fake-code', 'Fake Code']]);
-    // The catalog came once, through codex debug models (Codex itself reads the copy).
+    // The catalog came once, to the first run (the copy is its cache; Codex itself reads the copy).
     assert.equal(world.fake.others.filter(record => /\/models$/u.test(record.path ?? '')).length, 1);
     assert.equal(copies(world.sandbox.tmp).length, 1);
     const catalog = await backend.modelCatalog(workspace);

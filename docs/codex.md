@@ -108,6 +108,12 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 
 带两张图片的发送是 2.0 秒（`codex-composer-backend` 的慢链路一项：每张图一条受守卫的粘贴，下一步沿用它带回的画面）。
 
+## Codex 0.177.4（2026-12-13 起为 npm latest，`TESTED_CODEX`）
+
+- ChatGPT 登录下 `codex debug models` 只给内置目录，不再带账号从服务端取到的模型（0.177.3 会带）。「只用阻塞式提问」的目录副本因此改为优先取 Codex 自己缓存的账号目录 `$CODEX_HOME/models_cache.json`（Codex 能直接把它当 `model_catalog_json` 读），没有缓存（全新安装后第一次）才用 `debug models`；否则副本里没有账号的模型，状态栏只显示 slug，`/model` 报「Model '…' is unavailable」（`blocking-questions.ts`）。
+- npm 发新版时平台包（`@openai/codex-linux-x64` 等）会晚于主包出现：CI 的安装步骤装到能运行为止（ci.yml `codex_install`）。
+- 其余行为与 0.177.3 相同（本机单测、e2e 全部通过）。
+
 ## Codex 行为（0.177.3 实测）
 
 依据：沙箱里的真实 codex 0.177.3 加回环假服务（脚本在 `scripts/codex-matrix/`）、Codex 源码（tag rust-v0.177.3），以及真实会话的结构统计（只有类型、字段名、计数、长度，不读正文）。

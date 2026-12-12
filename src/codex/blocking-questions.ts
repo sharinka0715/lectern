@@ -95,7 +95,19 @@ if [ -d "$pdir" ] && [ -O "$pdir" ] && [ ! -L "$pdir" ] && chmod 700 "$pdir" 2>/
   t=$(cd -P "$pdir" && umask 077 && mktemp .catalog.XXXXXX) && t=$pdir/$t || t=
   if [ -n "$t" ]; then
     ${profile}
-    if [ -n "$f" ]; then cat "$f"; elif [ -n "$p" ]; then lectern_bounded ${codex} -c "model_provider=$p" debug models; else lectern_bounded ${codex} debug models; fi </dev/null 2>/dev/null | ${filter} > "$t" 2>/dev/null
+    # The catalog Codex would use: the profile's file; a provider's (debug models); a ChatGPT sign-in's, as Codex cached
+    # it from the account (models_cache.json: Codex 0.177.4's debug models gives the built-in catalog there, without the
+    # account's models, and /model then refused them); else debug models.
+    lectern_catalog() {
+      if [ -n "$f" ]; then cat "$f"; return; fi
+      if [ -n "$p" ]; then lectern_bounded ${codex} -c "model_provider=$p" debug models; return; fi
+      h=\${CODEX_HOME:-$HOME/.codex}
+      case $(lectern_bounded ${codex} login status 2>&1 | head -n 1) in
+        ('Logged in using ChatGPT'*) if grep -q '"models"' "$h/models_cache.json" 2>/dev/null; then cat "$h/models_cache.json"; return; fi ;;
+      esac
+      lectern_bounded ${codex} debug models
+    }
+    lectern_catalog </dev/null 2>/dev/null | ${filter} > "$t" 2>/dev/null
     grep -q '"models"' "$t" 2>/dev/null || lectern_bounded ${codex} debug models --bundled </dev/null 2>/dev/null | ${filter} > "$t" 2>/dev/null
     if grep -q '"models"' "$t" 2>/dev/null && chmod 600 "$t" && mv -f "$t" "$pdir/codex-catalog-$$.json"; then c=$pdir/codex-catalog-$$.json; else rm -f "$t"; fi
   fi

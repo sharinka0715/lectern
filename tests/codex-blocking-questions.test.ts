@@ -67,6 +67,7 @@ function stage(root: string, env: Record<string, string>, profileFile?: string) 
     writeFileSync(bin, `#!/bin/sh
 printf '%s\\n' "$*" >> "$LOG"
 case "$*" in
+  ('login status') printf '%s\n' "\${LOGIN:-Not logged in}" ;;
   (*'debug models --bundled'*) [ -n "$BUNDLED" ] || exit 1; cat "$BUNDLED" ;;
   (*'debug models'*) [ -n "$DEBUG" ] || exit 1; cat "$DEBUG" ;;
 esac
@@ -105,19 +106,32 @@ test('the pane stages the catalog codex debug models gives, renamed, and its wat
     const file = staged.value.replace(/^model_catalog_json=/u, '');
     assert.match(file, new RegExp(`^${dir}/codex-catalog-\\d+\\.json$`, 'u'));
     assert.deepEqual(JSON.parse(staged.copy), expected());
-    assert.deepEqual(staged.calls, [`debug models`]);
+    assert.deepEqual(staged.calls, ['login status', 'debug models']);
     assert.equal((await import('node:fs')).statSync(dir).mode & 0o777, 0o700);
     assert.ok(!existsSync(path.join(dir, `codex-catalog-${dead}.json`)), 'swept');
     assert.ok(existsSync(path.join(dir, `codex-catalog-${process.pid}.json`)), 'kept');
     assert.ok(await gone(file), 'the watcher removed the copy once the shell (Codex) was gone');
     // It fails: the built-in catalog.
     staged = stage(root, { BUNDLED: bundled });
-    assert.deepEqual(staged.calls, ['debug models', 'debug models --bundled']);
+    assert.deepEqual(staged.calls, ['login status', 'debug models', 'debug models --bundled']);
     assert.deepEqual(JSON.parse(staged.copy).models[0].experimental_supported_tools, [`${CODEX_TOOL_OFF}request_user_input_async`]);
     // Nothing: Codex as it is, and no temporary file left.
     staged = stage(root, {});
     assert.deepEqual([staged.flag, staged.value], ['', '']);
     assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('.catalog')), []);
+    // A ChatGPT sign-in: the account's catalog as Codex cached it (Codex 0.177.4's debug models gives the built-in one
+    // there); without a cache, debug models.
+    mkdirSync(path.join(root, '.codex'), { recursive: true });
+    writeFileSync(path.join(root, '.codex', 'models_cache.json'), JSON.stringify({ fetched_at: 'x', etag: 'y', ...CATALOG }, null, 2));
+    staged = stage(root, { DEBUG: bundled, LOGIN: 'Logged in using ChatGPT' });
+    assert.deepEqual(staged.calls, ['login status']);
+    assert.deepEqual(JSON.parse(staged.copy).models, expected().models);
+    staged = stage(root, { DEBUG: catalog, LOGIN: 'API key configured - sk-…' });
+    assert.deepEqual(staged.calls, ['login status', 'debug models'], 'an API key: the catalog it may use, not the account cache');
+    rmSync(path.join(root, '.codex'), { recursive: true });
+    staged = stage(root, { DEBUG: catalog, LOGIN: 'Logged in using ChatGPT' });
+    assert.deepEqual(staged.calls, ['login status', 'debug models']);
+    assert.deepEqual(JSON.parse(staged.copy), expected());
     // A profile naming a catalog file: that file, Codex not asked.
     const profile = path.join(root, 'profile.toml');
     writeFileSync(profile, `model_catalog_json = "${catalog}"\nmodel = "a"\n`);

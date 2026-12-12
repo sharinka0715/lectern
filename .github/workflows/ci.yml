@@ -110,7 +110,16 @@ jobs:
           bg agy sh -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
           # Codex CLI for the codex tests (npm, its own prefix; only the latest is tested). The tests run it in
           # sandboxes of their own (scripts/codex-matrix/sandbox.mjs: update check, daemon, analytics off).
-          bg codex npm install -g --prefix "$RUNNER_TEMP/codex" @openai/codex@latest
+          # npm can name a new release latest before its platform package is out (a run once got the launcher
+          # alone: "Missing optional dependency @openai/codex-linux-x64"): installed until it runs, a minute apart.
+          codex_install() {
+            for attempt in 1 2 3 4 5; do
+              npm install -g --prefer-online --prefix "$RUNNER_TEMP/codex" @openai/codex@latest && "$RUNNER_TEMP/codex/bin/codex" --version && return 0
+              echo "Codex CLI does not run yet (attempt $attempt)"; sleep 60
+            done
+            return 1
+          }
+          bg codex codex_install
           echo "$PREFIX/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

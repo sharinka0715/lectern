@@ -174,5 +174,7 @@ test('codex sandbox: CI compares the installed Codex with TESTED_CODEX', async (
   assert.match(TESTED_CODEX, /^\d+\.\d+\.\d+$/);
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.ok(ci.includes(String.raw`sed -n "s/^export const TESTED_CODEX = '\(.*\)';$/\1/p" src/shared/host-tools.ts`));
-  assert.ok(ci.includes('npm install -g --prefix "$RUNNER_TEMP/codex" @openai/codex@latest'));
+  assert.ok(ci.includes('npm install -g --prefer-online --prefix "$RUNNER_TEMP/codex" @openai/codex@latest'));
+  // Installed until it runs: a new release can be latest before its platform package is out.
+  assert.ok(ci.includes('"$RUNNER_TEMP/codex/bin/codex" --version && return 0'));
 });
