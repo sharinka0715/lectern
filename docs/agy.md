@@ -98,3 +98,11 @@
 
 - **流式回复看不出是否会调用工具**（`scripts/agy-matrix/probe-answer-start.mjs`）：步骤的说明和最终回答在屏上一样（缩进两格的纯文字，样式相同）；忙碌行显示思考的标题或「Generating…」「Working…」，两者一样；工具行在整个回复到齐、这一步写进会话记录的同时才出现，回答那一行也在最后一块显示的同时写入。Gemini 把函数调用放在文字之后，文字还在流时谁也不知道后面有没有调用。
 - **出错的步骤不写会话记录**：模型请求最终失败时屏上显示错误和 Error ID，这一步的编号被占用但会话记录里没有这一行，下一条输入接着用后面的编号；父记录因此取此前最近存在的那一步（`AgyTopology`、轮次导航的 awk）。
+
+## agy 行为（1.5.30 补充）
+
+- **ADC 登录的模型列表**：先向 Gemini for Google Cloud 要模型目录（`businessaicode.googleapis.com` 的 `GET /v1beta:fetchDefaultConfig?vertexLocation=projects/<项目>/locations/global`）并等它回来；连接被拒或 404 时重试几次后 `agy models` 报 `timed out waiting for available models`，新对话的模型选择器一直不就绪。回 403 `SERVICE_DISABLED`（项目没有开这个 API）时改用默认的 ADC 模型目录（日志 `falling back to default ADC model catalog`），列出的模型与 1.5.29 相同。沙箱的假网关就这样回答，证书也签了这个主机名（`scripts/agy-matrix/`）。agy 还会对 Vertex AI 上的第三方模型发 `rawPredict` 探测是否可用。
+- **权限模式**：网关模式和 ADC 登录的新会话都从默认模式开始，没有自动模式，Shift+Tab 依次是 默认 → accept-edits → plan → 默认（1.5.29 从 auto 开始：auto → plan → 默认 → accept-edits）；默认模式下状态栏没有 `cycle_mode`、空框没有灰字，Lectern 显示「手动」。`sandbox.mjs` 的 `askBeforeTools` 照样把 pane 切到默认模式。
+- **上下文百分比**：状态栏的 `context_window.used_percentage` 改为相对自动压缩阈值（Gemini 4 Carbon 12,950 tokens 报 2.529296875，即 ÷ 512,000；网关的未知模型 12,943 报 5.0559，即 ÷ 256,000），1.5.29 相对模型窗口；`context_window_size` 仍是模型窗口。两个阈值与 Lectern 的阈值表（`shared/compact-threshold.ts`）一致。圆环本来就按 `total_input_tokens` ÷ 阈值算，悬停里的模型窗口占比改为 `total_input_tokens` ÷ `context_window_size`（`session-telemetry-display.test.ts`）。
+- **没变的**：`agy models`、`-p /model`、`-p /skills`（技能名相同）、`--help` 的输出和网关请求（含 `thinkingConfig`）与 1.5.29 相同（沙箱逐项对比）；真实 agy 的单测和桌面测试在 1.5.30 下全部重跑通过，屏幕和会话记录样本沿用 1.5.29 的。
+- **自动更新**：本机 `~/.local/bin/agy` 2026-12-12 18:11 自行更新到 1.5.30（旧文件留作 `agy.<数字>.old`）。测试沙箱都带 `AGY_CLI_DISABLE_AUTO_UPDATE=true`，触发更新的是别的 agy 进程；对比旧版时把旧文件复制成名为 `agy` 的文件再用 `AGY_BIN` 指过去（Lectern 认 pane 里的命令名）。

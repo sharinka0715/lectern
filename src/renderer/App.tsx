@@ -1749,6 +1749,8 @@ function ChatPane({ view, resumes, setResume }: {
   /** The command center's actions (CommandCenter.tsx): what the sidebar header, its footer and the menus offer. */
   function paletteActions(): PickAction[] {
     const key = info.platform === "darwin" ? "⌘" : "Ctrl+", current = t('workbench.current');
+    const focused = prefs.panes[prefs.active], focusedFolder = focused?.sessionId ? workspaces.find(item => item.id === focused.workspaceId) : undefined;
+    const bindable = !!focusedFolder && workspaceAgent(focusedFolder) === "claude";
     const action = (id: string, label: string, icon: PickAction["icon"], run: () => void, hint?: string): PickAction =>
       ({ kind: "action", key: id, label, icon, run, hint });
     return [
@@ -1761,8 +1763,9 @@ function ChatPane({ view, resumes, setResume }: {
       action("split", prefs.split ? t('workbench.closePane') : t('workbench.openSideBySide'), Columns2, toggleSplit),
       ...prefs.split ? [action("direction", t('workbench.toggleDirection'), prefs.direction === "rows" ? Columns2 : Rows2,
         () => setDesktop({ direction: prefs.direction === "rows" ? "columns" : "rows" }))] : [],
-      // Bind a tmux pane to the focused pane's conversation (BindingDialog).
-      ...prefs.panes[prefs.active]?.sessionId ? [action("bind-tmux", t('app.bindTmux'), Link2,
+      // Bind a tmux pane to the focused pane's conversation (BindingDialog): Claude Code's only (another CLI's backend
+      // refuses it: no session identity to check a pane by), so not offered for another's.
+      ...bindable ? [action("bind-tmux", t('app.bindTmux'), Link2,
         () => window.dispatchEvent(new CustomEvent(bindTmuxEvent, { detail: prefs.active })))] : [],
       ...info.demo ? [] : [
         action("discover", t('app.discoverLocal'), History, () => setHistoryImport({})),

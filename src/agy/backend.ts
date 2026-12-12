@@ -22,7 +22,7 @@ import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrid
 import { renameReceipts, renameSavedConversation } from './rename';
 import { agyLastTurn, agyScreenStatus, composerSpan, composerWhole, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, type AgyComposer, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { matchQueued, withdrawnInBox } from './withdraw';
-import { AGY_INDEX_AWK, completeLines, decodeWindow, transcriptWindowScript, type AgyCursor } from './read';
+import { completeLines, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
 import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
@@ -30,7 +30,7 @@ import { tmuxLiteral } from '../backend/typed-input';
 import type { ActivityReadTarget } from '../core/session-activity';
 import { decodeActivityFiles } from '../backend/activity-files';
 import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
-import { AgyTopology, lineOffset, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
+import { AgyTopology, lineOffset, primeTopology, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
 import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
 import { SendStarts } from './send-start';
 import { stepEnd, stepEndsScript, type StepTime } from './step-times';
@@ -130,7 +130,7 @@ export class AgyBackend implements CliBackend {
   }
 
   private key(workspace: Workspace, sessionId: string) { return `${workspace.id}:${sessionId}`; }
-  /** The conversation a session id names from now on (undefined: its own, as after /clear in its pane), kept for
+  /** The conversation a session id names from now on (undefined: its own), kept for
    * the next start: without it a closed new chat's tab would name no conversation then (its title 「新对话」, its
    * transcript empty) while the sidebar listed the conversation under agy's id. */
   private alias(sessionId: string, conversation: string | undefined) {
@@ -172,13 +172,8 @@ export class AgyBackend implements CliBackend {
   /** `baselines`: where the sidebar last saw each conversation (sidebar-receipts.ts), for its unread markers. */
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
     const location = await this.locate(workspace);
-    const separator = `__LECTERN_AGY_${randomUUID()}__`;
-    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${agyConversationsScript()}`,
-      { tag: 'agy.discover', maxBytes: 16 * 1024 * 1024 });
-    const text = stdout.toString('utf8'), at = text.indexOf(separator);
-    if (at < 0) throw new Error('Incomplete agy discovery');
-    const panes = parseAgyPanes(text.slice(0, at)).filter(pane => this.belongs(pane, location));
-    const index = parseAgyConversations(text.slice(at + separator.length));
+    const { panes: all, index } = await this.panesAndIndex(workspace, 'agy.discover');
+    const panes = all.filter(pane => this.belongs(pane, location));
     const rows = new Map((index ?? []).map(row => [row.id, row]));
     const states = await this.paneStates(workspace, panes.filter(agyAlive));
     const sessions: SessionInfo[] = [], listed = new Set<string>();
@@ -212,6 +207,15 @@ export class AgyBackend implements CliBackend {
       title: '', ...(pane.sessionId && { sessionId: pane.sessionId }), managed: true, active: agyAlive(pane) }));
     diagnostic.event('agy.discovered', { workspaceId: workspace.id, panes: panes.length, sessions: sessions.length, indexed: index ? index.length : 'unavailable' });
     return { workspace, sessions, panes: paneInfos, ...(!index && { diagnostic: t('agy.indexUnavailable') }) };
+  }
+  /** The tmux panes and agy's conversation index (undefined: unreadable), in one command. */
+  private async panesAndIndex(workspace: Workspace, tag: string): Promise<{ panes: AgyPane[]; index: ReturnType<typeof parseAgyConversations> }> {
+    const separator = `__LECTERN_AGY_${randomUUID()}__`;
+    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${agyConversationsScript()}`,
+      { tag, maxBytes: 16 * 1024 * 1024 });
+    const text = stdout.toString('utf8'), at = text.indexOf(separator);
+    if (at < 0) throw new Error('Incomplete agy discovery');
+    return { panes: parseAgyPanes(text.slice(0, at)), index: parseAgyConversations(text.slice(at + separator.length)) };
   }
   /**
    * Each listed conversation's `replyProgress`, as Claude Code's discovery gives it: the transcript's inode and size
@@ -455,9 +459,10 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
-      // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history.
+      // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history, still the
+      // conversation it was (a new chat's id names agy's: dropping that left its tab empty, titled 「新对话」).
       await this.rebind(workspace, pane.id, reported, reported);
-      this.alias(sessionId, undefined);
+      this.alias(sessionId, pane.conversationId);
       return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
     const named = pane?.conversationId ?? (reported || undefined);
@@ -471,7 +476,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // Every line before this chunk places the lines in it (a rewind reuses step indices): the live state,
     // or on a first read the index of the lines before the window.
     let topology = reset ? undefined : state!.topology;
-    if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); }
+    if (!topology) { topology = new AgyTopology(conversation ?? sessionId); for (const meta of window.index) topology.advance(meta); primeTopology(topology, window.state); }
     const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
     const lines = conversation ? await this.restoreTruncated(workspace, conversation, read) : read;
     const endOf = this.endsOf(conversation ?? sessionId, window.times), fresh: Unended[] = [];
@@ -621,7 +626,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
     const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
     let topology = reset ? undefined : state!.topology;
-    if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); }
+    if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); primeTopology(topology, window.state); }
     const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
     const lines = await this.restoreTruncated(workspace, id, read);
     const endOf = this.endsOf(id, window.times), fresh: Unended[] = [];
@@ -742,7 +747,7 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     const { stdout } = await this.transport.run(workspace, `f=${agyTranscriptPath(conversation)}
 [ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
 printf 'ok %s\\n' ${cursor.before - start}; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}
-${start > 0 ? `head -c ${start} "$f" | LC_ALL=C awk ${q(AGY_INDEX_AWK)}` : ':'}
+${start > 0 ? linesBefore(String(start)) : ':'}
 printf '\\n@ends\\n'
 ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`)}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
     const newline = stdout.indexOf(10);
@@ -751,6 +756,7 @@ ${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.be
     const window = decodeWindow(Buffer.concat([Buffer.from(`${inode} ${cursor.size} ${start} ${header[1]}\n`), stdout.subarray(newline + 1)]));
     const topology = new AgyTopology(conversation);
     for (const meta of window.index) topology.advance(meta);
+    primeTopology(topology, window.state);
     const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
     // One line longer than the window: nothing in it starts there, and the cursor would not move. Read more.
     if (start > 0 && start + skipped >= cursor.before && bytes < MAX_OLDER_PAGE) return this.olderPage(workspace, conversation, context, cursor, bytes * 4 / 1048576);
@@ -1117,12 +1123,19 @@ exit 0`, { tag: 'agy.dialog_key' });
     return parseAgyScreen(await this.capture(workspace, pane.id));
   }
   /** Running conversations of a folder with their pane PIDs (quitting). */
+  /** The conversations running now (the quit dialog's list), as discovery lists them: agy's title for each, and its
+   * state with the background work agy lists under its box (`background`: quitting closes only the idle ones). */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
     const location = await this.locate(workspace);
-    const panes = (await this.panes(workspace)).filter(pane => agyAlive(pane) && this.belongs(pane, location) && pane.sessionId);
+    const { panes: all, index } = await this.panesAndIndex(workspace, 'agy.running');
+    const panes = all.filter(pane => agyAlive(pane) && this.belongs(pane, location) && pane.sessionId);
+    const rows = new Map((index ?? []).map(row => [row.id, row]));
     const states = await this.paneStates(workspace, panes);
-    return panes.map(pane => ({ id: pane.sessionId!, title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const,
-      status: states.get(pane.id)?.status ?? 'unknown' }));
+    return panes.map(pane => {
+      const conversation = this.conversationOf(pane.sessionId!, pane), title = conversation ? rows.get(conversation)?.title : undefined;
+      return { id: pane.sessionId!, title: title || t('backend.newConversation'), ...(title && { titleSource: 'ai' as const }), paneId: pane.id, panePid: pane.pid,
+        mapping: 'exact' as const, status: 'unknown' as const, ...states.get(pane.id) };
+    });
   }
   /** The pane keys may go to (terminal takeover): agy running there, the PID the caller verified. */
   async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {

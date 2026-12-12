@@ -14,6 +14,7 @@ import type { CompletionItem, Workspace } from '../src/shared/types';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
+import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
@@ -165,14 +166,15 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
 };
 const skill = (dir: string, name: string) => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: A test skill\n---\nDo ${name}.\n`); };
 
-test('agy composer with a real agy: its skills, images attached by path, @-mentions and skills as text', { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
+for (const latency of [0, ROUND_TRIP_MS]) test(`agy composer with a real agy: its skills, images attached by path, @-mentions and skills as text${latency ? `, ${latency} ms before each command as over SSH` : ''}`, { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
   const gateway = await startGateway();
   const sandbox = agySandbox({ gatewayPort: gateway.port });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
-  const tmux = isolateTmux('agycomposer');
+  const socket = latency ? 'agycomposerlag' : 'agycomposer';
+  const tmux = isolateTmux(socket);
   const transport = new Transport(undefined, {});
-  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agycomposer', ...args].map(q).join(' '), 'agycomposer', agy!);
+  const backend = new AgyBackend(slowLink(transport, latency), (...args) => ['tmux', '-L', socket, ...args].map(q).join(' '), socket, agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
   skill(join(folder.path, '.agents', 'skills'), 'proj-skill');

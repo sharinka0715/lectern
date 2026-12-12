@@ -15,15 +15,15 @@ export function findAgy(env = process.env) {
   return existsSync(local) ? local : undefined;
 }
 
-/** A certificate authority and a certificate for aiplatform.googleapis.com signed by it (openssl), so the fake
- * gateway can stand in for Vertex AI behind agy's HTTPS proxy: `{ key, cert }` for startGateway's `tls`, `ca` for
- * the sandbox (AGY_CA_CERT). */
+/** A certificate authority and a certificate for aiplatform.googleapis.com (and businessaicode.googleapis.com, which
+ * agy 1.5.30 asks for its model catalog first) signed by it (openssl), so the fake gateway can stand in for Vertex AI
+ * behind agy's HTTPS proxy: `{ key, cert }` for startGateway's `tls`, `ca` for the sandbox (AGY_CA_CERT). */
 export function vertexCertificates(dir = mkdtempSync(join(tmpdir(), 'lectern-agy-ca-'))) {
   mkdirSync(dir, { recursive: true });
   const file = name => join(dir, name);
   const openssl = (...args) => execFileSync('openssl', args, { stdio: ['ignore', 'ignore', 'pipe'] });
   writeFileSync(file('ca.ext'), 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n');
-  writeFileSync(file('server.ext'), 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:aiplatform.googleapis.com\nextendedKeyUsage=serverAuth\n');
+  writeFileSync(file('server.ext'), 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:aiplatform.googleapis.com,DNS:businessaicode.googleapis.com\nextendedKeyUsage=serverAuth\n');
   openssl('genrsa', '-out', file('ca.key'), '2048');
   openssl('req', '-new', '-key', file('ca.key'), '-subj', '/CN=Lectern test CA', '-out', file('ca.csr'));
   openssl('x509', '-req', '-in', file('ca.csr'), '-signkey', file('ca.key'), '-days', '2', '-extfile', file('ca.ext'), '-out', file('ca.pem'));
@@ -75,7 +75,8 @@ export function agySandbox({ gatewayPort, root: given = mkdtempSync(join(tmpdir(
 
 /** agy 1.5.29 starts in its auto mode, which runs commands without asking (in a sandbox of its own, which some
  * containers cannot start). A test of the permission cards switches the pane `target` to agy's default mode, which
- * asks before each tool: Shift+Tab goes auto → plan → default → accept-edits. agy has no flag or setting for it and
+ * asks before each tool: Shift+Tab goes auto → plan → default → accept-edits (1.5.30, through a gateway or signed in
+ * with ADC: it starts in the default mode, then accept-edits → plan → default). agy has no flag or setting for it and
  * does not keep it. The empty box names the mode ("Plan mode: … (shift+tab to cycle)", none in the default mode) only
  * after a switch (agy drops it once a message has gone): round to plan mode, then once more. `tmux`: the server's
  * command runner (private-tmux.mjs). */

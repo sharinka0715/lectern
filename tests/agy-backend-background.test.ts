@@ -1,6 +1,6 @@
 // A real agy (sandbox HOME, loopback fake gateway, private tmux) driven by AgyBackend: a background command after the
 // reply is agy's "shell" state (the conversation idle, the command listed under its box), the sidebar's discovery
-// says so too, and one that agy ended when it exited counts no more once it runs again. Skipped where agy is not installed.
+// and the quit dialog's list say so too, and one that agy ended when it exited counts no more once it runs again. Skipped where agy is not installed.
 import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
@@ -99,6 +99,14 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     assert.deepEqual([running.nativeStatus, running.session.status, counts(running).shells], ['shell', 'idle', 1]);
     const listed = (await backend.discover(workspace)).sessions.find(session => session.id === id);
     assert.deepEqual([listed?.status, listed?.background], ['idle', '1 个终端仍在运行']);
+    // Quitting lists it as the sidebar does (runningSessions): its title and the command running, so "close the idle
+    // ones" leaves it; closing it as idle is refused.
+    const quitting = (await backend.runningSessions(workspace)).find(session => session.id === id);
+    assert.deepEqual([quitting?.title, quitting?.status, quitting?.background, quitting?.paneId, quitting?.panePid],
+      [listed?.title, 'idle', '1 个终端仍在运行', running.session.paneId, running.panePid]);
+    assert.notEqual(listed?.title, '新对话');
+    await assert.rejects(backend.closeSession(workspace, id, running.session.paneId!, running.panePid!, true));
+    assert.equal((await read(id)).active, true);
     // It ends: agy reports it, then nothing runs.
     const ended = await until(async () => { const r = await read(id); return !agyRead(r)?.screen.busy && !agyRead(r)?.screen.tasks && shells('completed').length ? r : undefined; }, 'the command\'s end');
     assert.deepEqual([ended.nativeStatus, counts(ended).shells], ['idle', 0]);

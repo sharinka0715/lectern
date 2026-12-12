@@ -111,7 +111,8 @@ export function decodeAgyStatus(frame: string): AgyStatus | undefined {
     set('modelId', label(data.model?.id)); set('modelName', label(data.model?.display_name));
     set('version', typeof data.version === 'string' && /^\d+\.\d+\.\d+[\w.+-]{0,24}$/.test(data.version) ? data.version : undefined);
     set('contextWindowSize', count(context.context_window_size) || undefined); set('usedPercentage', percentage(context.used_percentage));
-    // agy's own count of the context (used_percentage is it over the window; agy 1.5.27 adds each turn to it), not
+    // agy's own count of the context (used_percentage is it over the window up to 1.5.29, over where agy compacts from
+    // 1.5.30; agy 1.5.27 adds each turn to it), not
     // the last request's usage as the model's API reported it, which can differ by thousands of tokens.
     const counted = count(context.total_input_tokens);
     set('inputTokens', counted || (input !== undefined ? input + (read ?? 0) + (write ?? 0) : undefined));

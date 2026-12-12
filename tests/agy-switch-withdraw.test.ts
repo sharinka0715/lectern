@@ -5,6 +5,7 @@ import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
+import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import type { Workspace } from '../src/shared/types';
@@ -22,15 +23,16 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
   }
 };
 
-test('agy: a switch command that can\'t be confirmed leaves the box empty', { skip: !agy && 'agy is not installed', timeout: 120000 }, async () => {
+for (const latency of [0, ROUND_TRIP_MS]) test(`agy: a switch command that can\'t be confirmed leaves the box empty${latency ? `, ${latency} ms before each command as over SSH` : ''}`, { skip: !agy && 'agy is not installed', timeout: 120000 }, async () => {
   const long = `gemini-wrap-${'w'.repeat(115)}`;
   const gateway = await startGateway({ modelIds: [long] });
   const sandbox = agySandbox({ gatewayPort: gateway.port });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
-  const tmux = isolateTmux('agywithdraw');
+  const socket = latency ? 'agywithdrawlag' : 'agywithdraw';
+  const tmux = isolateTmux(socket);
   const transport = new Transport(undefined, {});
-  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agywithdraw', ...args].map(q).join(' '), 'agywithdraw', agy!);
+  const backend = new AgyBackend(slowLink(transport, latency), (...args) => ['tmux', '-L', socket, ...args].map(q).join(' '), socket, agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
   const workspace: Workspace = { id: 'agy-withdraw', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };

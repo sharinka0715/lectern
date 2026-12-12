@@ -248,15 +248,27 @@ test('Antigravity CLI shares show whole on the status bar and exact on hover; Cl
   const level = renderAgy({ statusLineManaged: true, statusLine: { ...line, sevenDay: { usedPercentage: 69.6 }, inputTokens: 202752 } });
   assert.match(level, /data-quota-window="7d".*?data-level="warn".*?>70%</s);
   assert.match(level, /session-context-usage.*?data-level="mid".*?>40%</s);
-  // A model agy has no value of its own for: 256,000, also without one in the snapshot. Its window share is agy's own,
-  // never taken for Claude Code's auto-compact window.
+  // A model agy has no value of its own for: 256,000, also without one in the snapshot. Its window share is of agy's
+  // count, never taking agy's used_percentage for Claude Code's auto-compact window.
   const apart = renderAgy({ statusLineManaged: true, statusLine: { ...statusLine, usedPercentage: 30.4, inputTokens: 200000 } });
-  assert.match(attribute(apart, context, 'data-tip-detail'), /自动压缩阈值 256,000 tokens，已用 78.13%\n模型窗口 1,000,000 tokens，已用 30.4%$/);
+  assert.match(attribute(apart, context, 'data-tip-detail'), /自动压缩阈值 256,000 tokens，已用 78.13%\n模型窗口 1,000,000 tokens，已用 20%$/);
   assert.doesNotMatch(apart, /约/);
   // Claude Code: 304,000 of the 967,000 where it compacts.
   const claude = native({ usedPercentage: 30.4, inputTokens: 304000, fiveHour: { usedPercentage: 71.3 } });
   assert.match(claude, /session-context-usage.*?>31%</s);
   assert.match(claude, /data-quota-window="5h".*?>71.3%</s);
+});
+
+test('Antigravity CLI 1.5.30: its used_percentage is of where it compacts; the window\'s share comes from its count', () => {
+  // agy 1.5.30 signed in with Application Default Credentials (the sandbox), after one reply: 12,950 tokens on Gemini 4
+  // Carbon, used_percentage 2.529296875 (of the 512,000 it compacts at; 1.5.29 gave 1.34…, of its 1,048,576 window).
+  const sample = Buffer.from(JSON.stringify({ conversation_id: '79b8729e-f219-4232-a8e5-a19147b248c5', agent_state: 'idle', version: '1.5.30',
+    model: { id: 'gemini-4-carbon-medium', display_name: 'Gemini 4 Carbon (Medium)', effort: 'medium' },
+    context_window: { total_input_tokens: 12950, context_window_size: 1048576, used_percentage: 2.529296875 } })).toString('base64');
+  const line = agyStatusObservation(decodeAgyStatus(`${'0'.repeat(32)},4242,${sample}`)!)!;
+  const html = renderAgy({ statusLineManaged: true, statusLine: line });
+  const context = /<span[^>]*session-context-usage[^>]*>/;
+  assert.match(attribute(html, context, 'data-tip-detail'), /\n自动压缩阈值 512,000 tokens，已用 2.53%\n模型窗口 1,048,576 tokens，已用 1.24%$/);
 });
 
 test('an Antigravity subscription shows the current model\'s quota group, and both groups on hover', () => {

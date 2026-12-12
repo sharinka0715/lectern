@@ -39,6 +39,8 @@ test('the takeover link types at once, keeps every repeated key, pastes, and sto
   const frames: TerminalFrame[] = [];
   let closed = '';
   const link = await backend.openTerminalLink(workspace, pane, pid, { onFrame: frame => frames.push(frame), onClosed: reason => { closed = reason; } });
+  // Whatever fails below: the link's shell (a loop reading its stdin) must not outlive the test, or the run never ends.
+  t.after(() => link.close());
   const screen = () => frames.at(-1)?.ansi.replace(/\x1b\[[\d;]*m/g, '') ?? '';
   const until = async (test: () => boolean, label: string) => {
     for (let i = 0; i < 100 && !test(); i++) await new Promise(resolve => setTimeout(resolve, 30));

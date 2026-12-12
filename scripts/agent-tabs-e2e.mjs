@@ -1,7 +1,8 @@
 // npm run build && node scripts/agent-tabs-e2e.mjs [packaged-executable]
 // The sidebar's Claude Code and Antigravity tabs: each lists its own folders (one directory added on both stays two
 // folders), a folder added on a tab belongs to it, "new chat" and discovery work on the tab's CLI, and a split shows
-// a Claude Code conversation beside an Antigravity one, the tab following the pane in front. Antigravity CLI runs
+// a Claude Code conversation beside an Antigravity one, the tab following the pane in front, each pane with its own CLI's
+// words, tab marks and commands (binding a tmux session only for Claude Code's). Antigravity CLI runs
 // for real in an isolated HOME against the loopback fake gateway; Claude Code's side is saved history only.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -100,6 +101,38 @@ try {
     await pane('secondary').locator('article.message-assistant').first().click();
     await page.waitForFunction(() => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === 'Claude Code');
 
+    step('the split keeps each CLI\'s words, marks and commands to its own pane');
+    // Outside the tab strip (whose tabs may be either CLI's), the Antigravity pane names no Claude and the Claude Code
+    // pane no Antigravity: text, titles, labels and tooltips.
+    const mentions = (view, word) => pane(view).evaluate((root, word) => {
+      const hits = [], outside = node => !(node instanceof Element ? node : node.parentElement)?.closest('.chat-tabs');
+      for (const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walker.nextNode();)
+        if (outside(walker.currentNode) && walker.currentNode.textContent.includes(word)) hits.push(`text: ${walker.currentNode.textContent.trim().slice(0, 80)}`);
+      for (const element of [root, ...root.querySelectorAll('*')]) for (const name of ['title', 'aria-label', 'placeholder', 'data-tip', 'data-tip-detail', 'alt'])
+        if (outside(element) && element.getAttribute(name)?.includes(word)) hits.push(`${name}: ${element.getAttribute(name).slice(0, 80)}`);
+      return hits;
+    }, word);
+    assert.deepEqual(await mentions('primary', 'Claude'), []);
+    assert.deepEqual(await mentions('secondary', 'Antigravity'), []);
+    // Each tab's mark (shown once the tabs are of both CLIs) is its own conversation's CLI.
+    const marks = view => pane(view).locator('.chat-tab[data-shown] .chat-tab-agent').evaluateAll(images => images.map(image => image.dataset.agent));
+    assert.ok(['[]', '["agy"]'].includes(JSON.stringify(await marks('primary'))), JSON.stringify(await marks('primary')));
+    assert.ok(['[]', '["claude"]'].includes(JSON.stringify(await marks('secondary'))), JSON.stringify(await marks('secondary')));
+    // The command center offers to bind a tmux session to the Claude Code conversation only (Antigravity CLI's backend
+    // refuses it: it used to fail only once chosen).
+    const quickPick = page.getByRole('dialog', { name: '命令中心', exact: true });
+    const offersBinding = async view => {
+      await pane(view).locator('article.message-assistant').first().click();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
+      await quickPick.waitFor();
+      const labels = await quickPick.locator('[role="option"] .quick-pick-label').allTextContents();
+      await page.keyboard.press('Escape');
+      await quickPick.waitFor({ state: 'hidden' });
+      return labels.includes('绑定 tmux 会话');
+    };
+    assert.equal(await offersBinding('primary'), false);
+    assert.equal(await offersBinding('secondary'), true);
+
     step('discover conversations on the Antigravity tab: Antigravity CLI\'s history');
     await tab('Antigravity').click();
     await page.getByRole('button', { name: '发现会话' }).click();
@@ -117,7 +150,7 @@ try {
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;
   }
-  console.log(JSON.stringify({ ok: true, steps: ['own folders', 'add on a tab', 'new chat', 'split and following', 'discover'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['own folders', 'add on a tab', 'new chat', 'split and following', 'split words and commands', 'discover'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

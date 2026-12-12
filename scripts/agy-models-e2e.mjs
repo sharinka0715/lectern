@@ -15,6 +15,8 @@ import { agySandbox, findAgy, vertexCertificates, stopAgyServer } from './agy-ma
 import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
+/** Whether agy at `version` (x.y.z) has an auto mode signed in with Application Default Credentials (before 1.5.30). */
+const autoModeAt = version => !!version && version.split('.').map(Number).reduce((older, part, index) => older ?? (part === [1, 5, 30][index] ? undefined : part < [1, 5, 30][index]), undefined) === true;
 if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { console.log('SKIP agy-models-e2e: openssl is missing'); process.exit(0); }
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-models-')));
@@ -87,9 +89,14 @@ try {
     assert.doesNotMatch(await detail('model'), /\(High\)/);
 
     step('the status bar names agy\'s permission mode as Claude Code\'s and has no prompt cache item');
-    // A signed-in agy starts in its auto mode (cycle_mode "auto"); it reports no prompt cache.
-    await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'auto', null, { timeout: 30000 });
-    assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), '自动');
+    // A signed-in agy started in its auto mode (cycle_mode "auto"); from 1.5.30 one signed in with Application Default
+    // Credentials starts in its default mode and has no auto mode (shift+tab: default → accept-edits → plan, as through
+    // a gateway): no cycle_mode, no hint in the box. It reports no prompt cache.
+    // (agy's version read in the sandbox: nothing touches the real ~/.gemini.)
+    const agyVersion = /\d+\.\d+\.\d+/.exec(execFileSync(agy, ['--version'], { env: { ...process.env, ...sandbox.env }, cwd: sandbox.home }).toString())?.[0];
+    const [mode, label] = autoModeAt(agyVersion) ? ['auto', '自动'] : ['default', '手动'];
+    await page.waitForFunction(mode => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === mode, mode, { timeout: 30000 });
+    assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), label);
     assert.equal(await page.locator('.telemetry-cache').count(), 0);
     // agy's context: the bar shows a whole share of where agy compacts (512,000 for this sign-in's default Gemini 4 model,
     // compact-threshold.ts), the

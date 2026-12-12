@@ -51,7 +51,8 @@ function contextDisplay({
       const exact = capacity !== undefined && capacity > 0 && inputTokens !== undefined ? Math.min(100, inputTokens / capacity * 100) : undefined;
       // From 2.1.336, with auto-compact on, Claude Code's share is of its auto-compact window while the capacity stays
       // the model's window: a share that the exact counters cannot round to is of that smaller window.
-      // Antigravity CLI's share is of its whole window (its total input; the counters are of the latest request).
+      // Antigravity CLI's share was of its whole window up to 1.5.29 and is of where it compacts from 1.5.30 (its
+      // used_percentage, both measured): the window's share comes from its own count (total_input_tokens) instead.
       const autoWindow = claude && usedPercentage !== undefined && usedPercentage > 0 && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
       const estimate = autoWindow ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       // Where the CLI compacts on its own (compact-threshold.ts): the ring is full there.
@@ -73,8 +74,8 @@ function contextDisplay({
       const percentageLabel = percent === undefined ? undefined : fine(percent);
       const unknown = t(inputTokens === undefined ? 'telemetry.usageUnknown' : 'telemetry.capacityUnknown');
       const label = percent === undefined ? unknown : percent > 0 && percent < 1 ? '<1%' : wholeShare(percent);
-      // The whole window's share: Antigravity CLI's own figure (its total input), else the exact counters'.
-      const windowShare = agy ? usedPercentage ?? exact : exact;
+      // The whole window's share: the exact counters' (Antigravity CLI's own count for its conversations).
+      const windowShare = exact;
       const shown = percent === undefined ? undefined : Math.round(percent);
       const compactTokens = threshold && number.format(threshold.tokens);
       const compactLine = !threshold ? null : t(threshold.source === 'estimate' ? 'telemetry.compactAtAboutUsed' : threshold.source === 'override' ? 'telemetry.compactAtCustomUsed' : 'telemetry.compactAtUsed',

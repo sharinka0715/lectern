@@ -467,6 +467,20 @@ function nameTasks(step: AgyStep, topology: AgyTopology) {
   while (topology.schedules.size > 256) topology.schedules.delete(topology.schedules.keys().next().value!);
 }
 
+/** What the lines before a window leave its lines (read.ts AGY_STATE_AWK's rows, oldest first): the goal being worked
+ * toward, and the names of the background tasks started there (a notice names its task by number only). Without them a
+ * window that starts after them (a first read from the end, an older page) translated what agy did differently: a
+ * background command's end without its name, a schedule's firing that did not end it, a goal's replies ending turns. */
+export function primeTopology(topology: AgyTopology, rows: readonly { kind: 'goal' | 'tasks'; json: string }[]) {
+  for (const row of rows) {
+    let step: AgyStep;
+    try { step = JSON.parse(row.json) as AgyStep; } catch { continue; }
+    if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index)) continue;
+    if (row.kind === 'goal') topology.goal = nextGoal(step, topology.goal);
+    else nameTasks(step, topology);
+  }
+}
+
 /** A complete line and where it starts in the file. */
 export interface TranscriptLine { text: string; offset: number }
 /** Parsed steps as the topology sees them (also for lines read only to place later ones). */

@@ -2,10 +2,12 @@
 // gateway. Two messages queued while a reply is held (one of two lines, the second wider than the pane, so agy's box
 // wraps it), taken back: the text is the one sent, agy's box is empty, the reply goes on and ends, nothing reaches the
 // model. Nothing queued: refused, no key. Also once alt+m sent the queue ("Sending to agent..."): Up still takes it.
+// Each runs twice: on this machine and with a round trip before every command, as over SSH.
 import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
+import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import { MessageDisplay } from '../src/core/message-display';
@@ -28,14 +30,16 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
 const first = `mike first line\nthe second line ${'is wider than the pane '.repeat(8).trim()} end`;
 const second = 'november second';
 
-test('agy back to the box: two queued taken back, the reply goes on, nothing sent', { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
+for (const latency of [0, ROUND_TRIP_MS]) test(`agy back to the box: two queued taken back, the reply goes on, nothing sent${latency ? `, ${latency} ms before each command as over SSH` : ''}`,
+  { skip: !agy && 'agy is not installed', timeout: 240000 }, async () => {
   const gateway = await startGateway({ plans });
   const sandbox = agySandbox({ gatewayPort: gateway.port });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
-  const tmux = isolateTmux('agywithdraw');
+  const socket = latency ? 'agywithdrawlag' : 'agywithdraw';
+  const tmux = isolateTmux(socket);
   const transport = new Transport(undefined, {});
-  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agywithdraw', ...args].map(q).join(' '), 'agywithdraw', agy!);
+  const backend = new AgyBackend(slowLink(transport, latency), (...args) => ['tmux', '-L', socket, ...args].map(q).join(' '), socket, agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
   const workspace: Workspace = { id: 'agy-folder', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };

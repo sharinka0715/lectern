@@ -1,12 +1,14 @@
 // A real agy (sandbox HOME, loopback fake gateway, private tmux) driven by AgyBackend, for what agy has beyond
 // chatting: a conversation settings file, subagents, /goal, a written-in answer, unread positions, /rename
-// (running and saved) and /fork. Skipped where agy is not installed.
+// (running and saved) and /fork; twice, the second time with a round trip before every command as over SSH. Skipped
+// where agy is not installed.
 import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
+import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import { agyPermissionScreen } from '../src/agy/screen';
@@ -35,14 +37,16 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
   }
 };
 
-test('agy backend: settings file, subagents, goal, write-in, unread, rename and fork with a real agy', { skip: !agy && 'agy is not installed', timeout: 300000 }, async () => {
+for (const latency of [0, ROUND_TRIP_MS]) test(`agy backend: settings file, subagents, goal, write-in, unread, rename and fork with a real agy${latency ? `, ${latency} ms before each command as over SSH` : ''}`,
+  { skip: !agy && 'agy is not installed', timeout: 300000 }, async () => {
   const gateway = await startGateway({ plans });
   const sandbox = agySandbox({ gatewayPort: gateway.port });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
-  const tmux = isolateTmux('agyfeatures');
+  const socket = latency ? 'agyfeatureslag' : 'agyfeatures';
+  const tmux = isolateTmux(socket);
   const transport = new Transport(undefined, {});
-  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agyfeatures', ...args].map(q).join(' '), 'agyfeatures', agy!);
+  const backend = new AgyBackend(slowLink(transport, latency), (...args) => ['tmux', '-L', socket, ...args].map(q).join(' '), socket, agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
   const workspace: Workspace = { id: 'agy-features', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };

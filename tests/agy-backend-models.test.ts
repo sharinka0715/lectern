@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
+import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
 import type { Workspace } from '../src/shared/types';
@@ -27,15 +28,16 @@ const until = async <T>(read: () => Promise<T | undefined>, what: string, timeou
   }
 };
 
-test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy is not installed') || (!openssl && 'openssl is missing'), timeout: 240000 }, async () => {
+for (const latency of [0, ROUND_TRIP_MS]) test(`agy models and efforts: a signed-in account (ADC)${latency ? `, ${latency} ms before each command as over SSH` : ''}`, { skip: (!agy && 'agy is not installed') || (!openssl && 'openssl is missing'), timeout: 240000 }, async () => {
   const certificateDir = mkdtempSync(join(tmpdir(), 'lectern-agy-ca-')), certificates = vertexCertificates(certificateDir);
   const gateway = await startGateway({ tls: certificates });
   const sandbox = agySandbox({ gatewayPort: gateway.port, adc: { ca: certificates.ca } });
   const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
   Object.assign(process.env, sandbox.env);
-  const tmux = isolateTmux('agymodels');
+  const socket = latency ? 'agymodelslag' : 'agymodels';
+  const tmux = isolateTmux(socket);
   const transport = new Transport(undefined, {});
-  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agymodels', ...args].map(q).join(' '), 'agymodels', agy!);
+  const backend = new AgyBackend(slowLink(transport, latency), (...args) => ['tmux', '-L', socket, ...args].map(q).join(' '), socket, agy!);
   const folder = sandbox.folder('project');
   sandbox.trust([folder.path]);
   // The Orchestrator's roles as agy saves them from its /model panel (which this sign-in doesn't show).

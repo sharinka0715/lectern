@@ -7,7 +7,10 @@
 // launched or woke it; "$SUBAGENT" in a call's arguments is the subagent launched last. No real model is ever called.
 // `tls` (a sign-in with Application Default Credentials, see sandbox.mjs): the server is also the HTTPS proxy agy
 // uses, answers the service account's token request, and serves Vertex AI (aiplatform.googleapis.com) with the
-// same scripted replies; every other host is refused.
+// same scripted replies; every other host is refused. agy 1.5.30 first asks Gemini for Google Cloud
+// (businessaicode.googleapis.com, fetchDefaultConfig) for its model catalog, and waits for it (`agy models` timed out
+// against a refusal): it answers as for a project without that API, 403 SERVICE_DISABLED, on which agy takes its
+// default ADC catalog (as 1.5.29 always did).
 import { createServer } from 'node:http';
 import { TLSSocket } from 'node:tls';
 
@@ -20,6 +23,10 @@ export const OTHER_MODEL = model('gemini-other', 'Other Model');
 const usage = { promptTokenCount: 12000, candidatesTokenCount: 5, totalTokenCount: 12005 };
 const chunk = (parts, finishReason) => ({ candidates: [{ content: { role: 'model', parts }, index: 0, ...(finishReason && { finishReason }) }], usageMetadata: usage, modelVersion: 'gemini-fake' });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Gemini for Google Cloud, as for a project that has not enabled it (a Google API's own error for that). */
+const BAIC = 'businessaicode.googleapis.com';
+const BAIC_DISABLED = { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Gemini for Google Cloud API has not been used in project fake-project before or it is disabled.',
+  details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com', metadata: { service: BAIC, consumer: 'projects/fake-project' } }] } };
 
 /** The request a step answers: the newest typed one, or (a subagent's conversation) the newest message agy
  * handed it ("[Message] … content=<text>"); the step counts the model's turns since. */
@@ -48,7 +55,9 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
   const models = [...modelIds.map(id => model(id, id)), MODEL, OTHER_MODEL, ...Array.from({ length: extraModels }, (_, index) => model(`gemini-m${index + 1}`, `Model Number ${index + 1}`))];
   const requests = [];
   const server = createServer(async (req, res) => {
-    const body = await new Promise(resolve => { let data = ''; req.on('data', part => data += part); req.on('end', () => resolve(data)); });
+    // Decoded as a whole: a character split between two chunks would read as two replacement characters.
+    const body = await new Promise(resolve => { const parts = []; req.on('data', part => parts.push(part)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
+    if (req.headers.host?.split(':')[0] === BAIC) { res.writeHead(403, { 'content-type': 'application/json' }); res.end(JSON.stringify(BAIC_DISABLED)); return; }
     if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models })); return; }
     if (req.method === 'POST' && req.url === '/token') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ access_token: 'fake-access-token', token_type: 'Bearer', expires_in: 3600 })); return; }
     if (!/:(?:stream)?[gG]enerateContent\b/.test(req.url)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { code: 404, message: 'not faked', status: 'NOT_FOUND' } })); return; }
@@ -76,7 +85,7 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
   });
   // CONNECT: only Vertex AI, ended here with the sandbox's certificate; nothing leaves the machine.
   server.on('connect', (req, socket) => {
-    if (!tls || req.url !== 'aiplatform.googleapis.com:443') { log(`proxy refused ${req.url}`); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    if (!tls || !['aiplatform.googleapis.com:443', `${BAIC}:443`].includes(req.url)) { log(`proxy refused ${req.url}`); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n', () => server.emit('connection', new TLSSocket(socket, { isServer: true, key: tls.key, cert: tls.cert })));
   });
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, close: () => new Promise(done => server.close(done)) })));
