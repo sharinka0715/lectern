@@ -90,6 +90,20 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     await until(() => world.fake.requests.some(request => request.kind === 'main' && request.plan === 'ask1') || undefined, 'the request', 30_000);
     const request = world.fake.requests.find(item => item.kind === 'main' && item.plan === 'ask1')!;
     assert.deepEqual(questionTools(request.tools), ['message_user.request_user_input']);
+  } catch (error) {
+    // For a CI log: what Codex's own log (CODEX_HOME/logs_2.sqlite) says of its model list (Linux CI: the TUI never had
+    // the account's models; a sandbox's log holds only the fake's traffic).
+    try {
+      const { DatabaseSync } = await import('node:sqlite');
+      const file = path.join(world.sandbox.codexHome, 'logs_2.sqlite');
+      const db = new DatabaseSync(file, { readOnly: true });
+      const rows = db.prepare(`select level, target, substr(coalesce(feedback_log_body, ''), 1, 300) as body from logs
+        where level in ('ERROR', 'WARN') or target like '%model%' or feedback_log_body like '%model%list%' or feedback_log_body like '%catalog%'
+        order by id desc limit 40`).all() as { level: string; target: string; body: string }[];
+      db.close();
+      console.error(`[codex log] ${rows.length} rows, newest first:\n${rows.map(row => `${row.level} ${row.target}: ${row.body}`).join('\n')}`);
+    } catch (logError) { console.error('[codex log] unreadable:', String(logError)); }
+    throw error;
   } finally {
     await transport.dispose();
     assert.deepEqual(await world.cleanup(), []);
