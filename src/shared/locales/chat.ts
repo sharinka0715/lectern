@@ -171,6 +171,7 @@ export const chat = {
   turnEndedAt: ['结束于 {time}', 'Ended {time}'],
   turnStoppedAt: ['中断于 {time}', 'Interrupted {time}'],
   turnWorkNote: ['用时取自 {cli} 的记录，不含等你确认权限或回答问题的时间', 'Time as {cli} recorded it, not counting time spent waiting for you to approve or answer'],
+  turnWorkNoteWithWaits: ['用时取自 {cli} 的记录，从这一轮开始到结束，含等你确认权限或回答问题的时间', 'Time as {cli} recorded it, from the turn\'s start to its end, counting time spent waiting for you to approve or answer'],
   turnWallNote: ['从提问到结束共 {time}', '{time} from the prompt to the end'],
   turnStoppedNote: ['从提问到中断共 {time}，含等你操作的时间', '{time} from the prompt to the interruption, including time spent waiting for you'],
   openFile: ['打开 {name}', 'Open {name}'],

@@ -9,6 +9,7 @@ import { reportActionError } from "./diagnostics";
 import { agentWords, t } from '../shared/i18n';
 import type { CliKind } from '../shared/cli-kinds';
 import { orchestratorRoles, orchestratorSaved } from '../shared/agy-orchestrator';
+import { CLI_DISPLAY } from './agents';
 
 type Kind = "model" | "effort";
 const names = (kind: Kind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
@@ -122,12 +123,12 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}
     </button>)}
-    <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
+    {CLI_DISPLAY[agent ?? "claude"].settingsFile && <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
       data-setting-kind="file" aria-label={settingsText('conversationSettings.title', agent)} aria-haspopup="dialog" aria-expanded={openKind === "file"}
       disabled={disabled} {...tip(file ?? t('conversationSettings.default'), settingsText('conversationSettings.help', agent))}
       onClick={() => setOpenKind(openKind === "file" ? undefined : "file")}>
       <span>{file ? file.split("/").at(-1) : t('conversationSettings.default')}</span><ChevronDown size={11} />
-    </button>
+    </button>}
     {openKind === "file" && <section ref={fileMenu} className="session-setting-menu settings-file-menu" role="dialog" aria-label={settingsText('conversationSettings.title', agent)} data-setting-menu="file">
       <div className="setting-menu-heading"><strong>{settingsText('conversationSettings.title', agent)}</strong>
         <button className="icon-button" type="button" aria-label={t('settings.closeMenu')} onClick={() => setOpenKind(undefined)}><X size={14} /></button>

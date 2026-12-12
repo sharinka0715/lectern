@@ -37,6 +37,12 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0',
     features: [
+      ['支持 Codex CLI：活动栏多了 Codex，机器和文件夹单独管理，对话可以新建、续接、实时查看、停止和排队，分屏时可与另外两种 CLI 并排。',
+        'Codex CLI support: Codex has its own place in the activity bar, machines and folders; its conversations start, resume, show live, stop and queue, beside Claude Code or Antigravity in a split.'],
+      ['Codex 对话里 @ 引用的图片作为图片发给 Codex，气泡里只显示一次；其他文件以路径发出。',
+        'In a Codex conversation, @-mentioned images go to Codex as images and show once in the bubble; other files go as paths.'],
+      ['Codex 回复按 Markdown 显示，轮次导航能列到更早的压缩之前，回复末尾显示结束时间和用时。',
+        'Codex replies show as Markdown, the turn rail reaches back past earlier compactions, and each reply ends with its time and duration.'],
       ['Codex CLI 的命令、改文件、联网、权限和 MCP 工具审批都在卡片里作答，拒绝时可以写下接下来怎么做并作为下一条消息发出。',
         'Codex CLI approvals for commands, edits, network access, permissions and MCP tools are answered on cards, and a refusal can carry what to do instead as the next message.'],
       ['Codex CLI 的问答用问答卡作答：多题、备注、跳过和提交前核对都支持，答完在对话里显示已答问答卡。',
@@ -70,6 +76,8 @@ export const releaseNotes: ReleaseNote[] = [
     ],
     changes: [
       ['Codex CLI 启动时的更新提示由 Lectern 按「跳过」关闭，不会替你安装更新。', "Codex CLI's update offer at startup is closed with its own Skip by Lectern, which never installs the update for you."],
+      ['使用说明加了 Codex CLI 一节；Codex 对话不提供自定义配置文件，回复用时含等你确认的时间（Codex 就这样记）。',
+        'The guide has a Codex CLI section; Codex conversations offer no custom settings file, and their reply times count the waits for you, as Codex records them.'],
     ],
     fixes: [
       ['终端命令一轮的说明写的是当前对话的 CLI，不再总写 Claude Code。', "A shell command's turn names the conversation's CLI, not always Claude Code."],

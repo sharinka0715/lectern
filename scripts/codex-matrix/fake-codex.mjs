@@ -392,13 +392,17 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
   });
   // Responses over WebSocket (the built-in openai provider tries it first): 426 makes Codex use HTTP at once and for
   // the rest of the session (core/src/client.rs:1997; core/tests/common/responses.rs:1276).
+  // A socket handed over by 'upgrade' or 'connect' is no longer the HTTP server's: a client that resets it (another
+  // program behind the same proxy variables, agent-tabs-e2e's Antigravity CLI) must not take this process down.
   server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     others.push(record({ path: req.url.replace(/[?#].*$/, ''), host: req.headers.host, websocket: true }));
     socket.end('HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
   });
   // CONNECT: an HTTPS request to another host through the proxy. A host of `tls.hosts` (the 'chatgpt' sign-in) is ended
   // here with the sandbox's certificate and served like a direct request; any other is refused, nothing leaves.
   server.on('connect', (req, socket) => {
+    socket.on('error', () => {});
     const [host, port = '443'] = String(req.url).split(':');
     if (!certs || port !== '443' || !certs.hosts.includes(host)) { external.push(record({ proxy: 'connect', target: req.url })); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     others.push(record({ proxy: 'mitm', target: req.url }));

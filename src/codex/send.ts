@@ -1,4 +1,5 @@
 import type { CodexComposer, CodexScreen } from './screen';
+import { imagesAttached, withoutImages } from './attachments';
 
 /**
  * What Lectern pastes into Codex CLI's box for a message, and how it knows the paste landed (research/tui.md §3, §5;
@@ -27,20 +28,23 @@ export function codexPasteLanded(composer: CodexComposer | undefined, pasted: st
   if (!composer || composer.empty) return false;
   // A shell command: the box in shell mode, its `!` the prompt.
   if (pasted.startsWith('!')) return composer.shell && codexPasteLanded({ ...composer, shell: false }, pasted.slice(1));
+  // Images Lectern attached first show as "[Image #N] " before the text (attachments.ts).
+  const text = withoutImages(composer.text);
   const chars = [...pasted].length;
-  if (chars > LARGE_PASTE) return /^\[Pasted Content (\d+) chars\](?: #\d+)?$/u.exec(composer.text.trim())?.[1] === String(chars);
-  if (!composer.folded) return flat(composer.text) === flat(pasted);
-  const shown = flat(composer.text);
-  return composer.text.includes('\n') && shown.length > 0 && flat(pasted).endsWith(shown);
+  if (chars > LARGE_PASTE) return /^\[Pasted Content (\d+) chars\](?: #\d+)?$/u.exec(text.trim())?.[1] === String(chars);
+  if (!composer.folded) return flat(text) === flat(pasted);
+  const shown = flat(text);
+  return text.includes('\n') && shown.length > 0 && flat(pasted).endsWith(shown);
 }
 /** What keeps Lectern from pasting a message into the box now: no box (a dialog, a panel, Codex starting or gone), a
- * draft there, a completion list open, the box in shell mode. */
-export function codexBoxRefusal(screen: CodexScreen): 'no-box' | 'draft' | 'popup' | 'shell' | undefined {
+ * draft there, a completion list open, the box in shell mode. `images`: the box holds the images Lectern just attached
+ * for this message (attachments.ts) and nothing else, which is no draft. */
+export function codexBoxRefusal(screen: CodexScreen, images = 0): 'no-box' | 'draft' | 'popup' | 'shell' | undefined {
   const box = screen.composer;
   if (!box || screen.dialog || screen.panel || screen.view) return 'no-box';
   if (box.shell) return 'shell';
   if (box.popup) return 'popup';
-  if (!box.empty) return 'draft';
+  if (!box.empty && !(images > 0 && imagesAttached(box, images) && (box.images ?? 0) === images)) return 'draft';
   return undefined;
 }
 /** A turn runs on screen: its busy row, or the hint row's "esc to interrupt" while text streams. */

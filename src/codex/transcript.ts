@@ -1,3 +1,4 @@
+import { mentionsShowImages, promptText } from './attachments';
 import type { JsonRecord } from '../core/jsonl';
 import { t } from '../shared/i18n';
 import { abortedCell, cellCommands, commandCardId, DEFAULT_YIELD_MS, sessionIdsOf, wallTimeMs, yieldedCell } from './activity';
@@ -215,13 +216,15 @@ function promptContent(item: JsonRecord, images: string[]): string | JsonRecord[
   let image = 0;
   for (const raw of list(item.content)) {
     const part = object(raw);
-    if (part.type === 'text' && typeof part.text === 'string') parts.push({ type: 'text', text: part.text });
+    if (part.type === 'text' && typeof part.text === 'string') parts.push({ type: 'text', text: promptText(part.text, part.text_elements) });
     else if (part.type === 'image') { const block = imageBlock(part.image_url); if (block) parts.push(block); }
     else if (part.type === 'local_image' && typeof part.path === 'string') parts.push(imageBlock(images[image++]) ?? imageFile(part.path));
     // skill and mention items name what the text already says ($name, @path).
   }
   const texts = parts.filter(part => part.type === 'text').map(part => part.text as string);
-  return parts.every(part => part.type === 'text') ? texts.join('\n') : parts;
+  // Images Lectern attached for the text's @-mentions (codex/attachments.ts) show through those mentions.
+  const pictures = parts.length - texts.length;
+  return parts.every(part => part.type === 'text') || mentionsShowImages(texts.join('\n'), pictures) ? texts.join('\n') : parts;
 }
 
 /** A command as typed: the script of `bash -lc <script>` (how Codex runs every command), else its words. */

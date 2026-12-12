@@ -190,6 +190,6 @@ export const telemetry = {
   goalClearedByError: ['{cli} 遇到无法恢复的错误，清除了目标。', '{cli} cleared the goal after an unrecoverable error.'],
   goalClear: ['清除目标', 'Clear goal'],
   goalClearTitle: ['清除这个目标？', 'Clear this goal?'],
-  goalClearMessage: ['Lectern 会发送 /goal clear，Claude Code 不再检查这个条件：\n{condition}', 'Lectern sends /goal clear, and Claude Code stops checking this condition:\n{condition}'],
-  goalClearMessageUnknown: ['Lectern 会发送 /goal clear，Claude Code 不再检查当前目标。', 'Lectern sends /goal clear, and Claude Code stops checking the current goal.'],
+  goalClearMessage: ['Lectern 会发送 /goal clear，{cli} 不再检查这个条件：\n{condition}', 'Lectern sends /goal clear, and {cli} stops checking this condition:\n{condition}'],
+  goalClearMessageUnknown: ['Lectern 会发送 /goal clear，{cli} 不再检查当前目标。', 'Lectern sends /goal clear, and {cli} stops checking the current goal.'],
 } as const satisfies Namespace;

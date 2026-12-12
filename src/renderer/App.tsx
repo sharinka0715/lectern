@@ -1146,7 +1146,8 @@ function ChatPane({ view, resumes, setResume }: {
     try {
       const record = await window.desktop.getConversationSettings?.(workspace.id, sessionId);
       let file = record?.settingsFile ?? null;
-      if (!record) {
+      // A CLI that takes no settings file (Codex) is not asked for one.
+      if (!record && CLI_DISPLAY[cliOf(workspace)].settingsFile) {
         const chosen = await firstResumeSettings(workspace, sessionId);
         if (chosen === undefined) { setResume(activityScope); return; }
         file = chosen;
@@ -1424,8 +1425,8 @@ function ChatPane({ view, resumes, setResume }: {
     const goal = snapshot?.sessionId === sessionId ? snapshot?.goal : undefined;
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || !goal || sending || !canSend) return;
     const ok = await confirmAction({ title: t('telemetry.goalClearTitle'), danger: true, confirmLabel: t('telemetry.goalClear'),
-      message: goal.condition ? t('telemetry.goalClearMessage', { condition: goal.condition.length > 200 ? goal.condition.slice(0, 200) + '…' : goal.condition })
-        : t('telemetry.goalClearMessageUnknown') });
+      message: goal.condition ? t('telemetry.goalClearMessage', { ...agentWords(workspace.agent), condition: goal.condition.length > 200 ? goal.condition.slice(0, 200) + '…' : goal.condition })
+        : t('telemetry.goalClearMessageUnknown', agentWords(workspace.agent)) });
     if (!ok || selected.current.workspaceId !== workspace.id || selected.current.sessionId !== sessionId) return;
     setSending(true);
     setError("");
@@ -2721,6 +2722,8 @@ function HelpDialog({ onClose }: { onClose(): void }) {
         <p>{t('app.helpReplies')}</p>
         <h3>{t('app.helpAgyTitle')}</h3>
         <p>{t('app.helpAgy')}</p>
+        <h3>{t('app.helpCodexTitle')}</h3>
+        <p>{t('app.helpCodex')}</p>
         <h3>{t('app.helpQuitTitle')}</h3>
         <p>{t('app.helpQuit')}</p>
       </div>

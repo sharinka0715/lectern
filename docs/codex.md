@@ -1,0 +1,151 @@
+# Codex CLI 支持
+
+Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI（代码里简称 codex，界面上一律写 Codex CLI 或 Codex）。只跟 npm 的最新版（`@openai/codex@latest`，测过 0.177.3），不做版本矩阵。按本地规范「接入新的 CLI」的步骤做，实测依据见本文末尾的「Codex 行为」。
+
+## 设计
+
+- **页签与归属**：最左侧活动栏多一项 Codex，它的机器、文件夹和「发现会话」单独管理。文件夹 `Workspace.agent` 为 `'codex'` 时属于 Codex，SSH 机器（`ConnectionProfile.agent`）同理；同一目录、同一台机器可以在三个 CLI 下各加一次。分屏两边可以是不同 CLI 的对话，侧栏页签跟随当前分屏。
+- **后端分流**：`Backend` 按 `cliBackends` 表把 Codex 文件夹交给 `src/codex/backend.ts` 的 `CodexBackend`（实现 `CliBackend`）；读屏结果放在 `ReadResult.cli = { kind: 'codex', read }`，控制器经 `src/codex/adapter.ts` 的适配器取状态、预览、卡片和回合控制。
+- **启动**：`codex [resume <线程>] --no-daemon -c tui.status_line=[…] [-m 模型] [-c model_reasoning_effort="档"] [--dangerously-bypass-approvals-and-sandbox]`，pane 120×40，`COLORTERM=truecolor`。不用 Codex 默认的共享后台服务（daemon）：它继承第一个拉起它的终端的环境、在 TUI 退出后继续运行，Lectern 无法按 pane 管理（用户决定）。状态栏固定为 `model, reasoning, run-state, context-used, five-hour-limit, weekly-limit, approval-mode, permissions, fast-mode, thread-id`，只对 Lectern 启动的进程生效。
+- **会话 id**：Codex 不接受预先指定的 id，但启动约 0.8 秒后状态栏就显示线程 id（发第一条消息之前）；Lectern 先用自己的 id，读到线程 id 后写进 pane 选项和 `conversation-settings.json` 的 `codexConversations`，重启后页签、侧栏、记录仍对得上。pane 里 `/clear`、`/new` 换了线程时 pane 跟过去，原会话变成历史。
+- **会话记录转换**：0.177.3 的 rollout 是 paginated 格式，界面以 `event_msg/item_completed`（UserMessage、AgentMessage、Reasoning、CommandExecution、FileChange、McpToolCall……）和 `task_started`/`task_complete`/`turn_aborted` 为准，`response_item` 只补图片字节、无界面项的工具调用等（`src/codex/transcript.ts`）。读取时转成 Claude Code 形状的记录，记录 id 是 `<rollout id>:<ordinal>`，父记录按 ordinal 推。0.162 及更早的 legacy 记录降级转换并在开头说明（`legacy.ts`）。
+- **跨文件的历史**：回退新建 `…-<线程>_<rollout>.jsonl`，分叉新建线程文件，两者首行的 `session_meta.history_base` 指向前一段的字节前缀；Lectern 沿这条链逐段读（`lineage.ts`），游标是整段历史里的逻辑偏移。7 天没动的段是 `.jsonl.zst`：目标机有 zstd 就在那边解压（只解压到所需位置），没有就把压缩文件传回本机解压，翻页时缓存最近两个，不重复传输。
+- **读取**：首读从末尾 2 MiB 里第一个轮次起点开始（转换要从一轮的开头读，找不到就扩到 16 MiB），实时每次最多 1 MiB；往上翻页同样对齐轮次起点，`lineStarts` 在源文件的行首切。轮次导航未加载的部分由目标机 awk 扫描（`turn-index.ts`），从当前段往前逐段扫到最近的压缩，`.zst` 段经 zstd 扫描。
+- **状态**：以屏幕为准（`screen.ts`：忙碌行或流式时的 `esc to interrupt` = 回复中，会询问的对话框 = 等待）；Lectern 发出消息后到忙碌行出现前（实测 27 毫秒）按 `SendStarts` 算回复中。
+- **发送**：一律括号粘贴（逐字键入后 120 毫秒内的 Enter 会被 Codex 当成粘贴里的换行），读屏核对框里正是这段文字再按键：空闲按 Enter；回复中默认按 Tab 排到这一轮之后，「立即发送队列」是插话（Enter，进当前这一轮）（用户决定）。`!` 开头的是 shell 命令，原样粘贴（框进 shell 模式，Enter 在目标机直接执行、自成一轮）；`/` 开头而不是 Lectern 要发的命令的文字前补一个空格（否则被当成未知命令），结尾是 `@词`、`$词` 时补一个空格（否则 Enter 会选中补全项）；超过 1000 字的粘贴在框里折成 `[Pasted Content N chars]`，整段发出。
+- **图片**：Codex 不读 `@` 引用，但会把单独粘贴的图片路径附成图片（框里变成 `[Image #N]`）。Lectern 先把文字里 `@` 引用的每张图片（png、jpg、gif、webp、bmp）的路径单独粘贴、核对附上了，再粘贴文字（`attachments.ts`）；Codex 把路径留成文字（文件不在、不是图片、模型不收图片）就撤回并说明，不发送。读回时去掉 Codex 写进提问的 `[Image #N]` 占位（按 `text_elements` 的字节范围），图片和引用一一对应时只由引用显示，不重复。
+- **@ 文件**：Codex 自己的 `@` 列表也只插入路径文字，模型需要时自己读文件；Lectern 的 `@` 补全照常列出目录里的文件，发出的是 `@路径` 文字。
+- **停止**：只在忙碌行或 `esc to interrupt` 提示在屏时，在同一条目标命令里按一次 Esc；绝不发 Ctrl+C（空闲空框时 Codex 立即退出）。流式中途停止时 Codex 只写完整的消息，已流出的半段留作终端预览。
+- **关闭**：空闲空框时粘贴 `/quit` 再回车，忙或有对话框时关 pane；关闭后对话回到历史列表，标题取 `state_5.sqlite` 的 `threads.name`。
+- **模型、强度、额度**：模型列表读目标机 `models_cache.json`（不联网），运行中用 `/model <slug> --reasoning=<档>` 只改本会话（不写 config.toml）；上下文取 `token_count` 的 `last_token_usage.total_tokens`，圆环以自动压缩阈值（min(配置, 窗口 × 90%)）为 100%；额度只在 ChatGPT 登录时有，取该进程状态栏和记录里的读数（`models.ts`、`observation.ts`）。
+- **回复显示**：commentary 和工具调用算执行过程、final_answer 算回答，所以执行过程折叠对 Codex 打开（`CLI_DISPLAY.codex.processFolds`）。HTML 白名单不开（`replyHtml: false`）：Codex 的基础指令要求写给终端排版的 Markdown，它自己的终端把 HTML 原样显示；统计四千多条真实的 Codex 回复（只计数，不看正文），没有一条在代码之外带 HTML 标签。回复用时取 `task_complete.duration_ms`：Codex 从这一轮开始计到结束，含等用户确认和回答的时间，悬停说明照此写（`CLI_DISPLAY.codex.timeWithWaits`）。
+- **不提供的**：Lectern 的自定义配置文件（Codex 的设置在目标机 `config.toml`，`-c`/`--profile` 会让 Codex 改用内嵌服务，未接入）在草稿、续接和侧栏菜单里都不出现；手动把终端绑定到某段对话、Ultracode、提示缓存时长、hooks 录制都是 Claude Code 专有。
+
+## 测试
+
+- **沙箱**（`scripts/codex-matrix/sandbox.mjs`）：独立 HOME、CODEX_HOME、TMPDIR（CODEX_HOME 不能在系统临时目录下，否则 Codex 不建沙箱辅助程序）、关更新与分析、假 API key 或伪造的 ChatGPT 登录、私有 tmux；`--no-daemon` 启动。不碰真实 `~/.codex`，不复制任何凭据。
+- **假服务**（`scripts/codex-matrix/fake-codex.mjs`）：回环 Responses SSE，按提问里的 `cx:<计划>` 回文字、思考、工具调用、子代理、压缩、出错；兼 HTTP(S) 代理，外连一律拒绝并记录；ChatGPT 模式用沙箱自签 CA 扮演 chatgpt.com 的模型目录、额度和账号检查。
+- **长会话**（`scripts/codex-matrix/big-history.mjs`）：从真实 0.177.3 的一轮克隆出几百轮，带压缩、数 MB 的图片、回退文件、分叉和 `.zst` 段，给显示测试和性能采样用。
+- **样本单测**：`tests/codex-transcript.test.ts`（一次读完、实时分块、末页起读往上翻结果相同）、`codex-turn-index`、`codex-read`、`codex-big-history`、`codex-screen`（`tests/fixtures/codex/screens/`）、`codex-status-line`、`codex-models`、`codex-observation`、`codex-dialogs`、`codex-composer`（附图、读回提问）、`codex-wording`（全部词条对 Codex 不写别的 CLI 的名字）。
+- **真实 Codex 的后端测试**（没装 codex 时跳过）：`codex-backend`、`codex-backend-dialogs`、`codex-commands-backend`、`codex-backend-activity`、`codex-composer-backend`（图片、拒收的图片、`@`），以及每条目标命令加 250 毫秒的 `codex-latency`（发送、排队、停止、权限卡、`/quit`）和 `codex-composer-backend` 的慢链路一项。
+- **桌面测试**：`codex-ui-e2e`（新建、回复、侧栏状态、停止、排队、关闭、重启、续接）、`codex-dialogs-e2e`、`codex-commands-e2e`、`codex-activity-e2e`（命令卡、`!`、后台终端、等待、后台子代理）、`codex-composer-e2e`（新对话的模型和强度、`@`、磁盘和剪贴板的图片、拒收的图片、查看终端原屏与接管终端）、`codex-display-e2e`（长会话的轮次导航与压缩分隔线、未加载的轮次、Markdown 与 HTML、长回复、搜索、用时）、`agent-tabs-e2e`（三个 CLI 的页签、各自的文件夹、Antigravity 与 Codex 分屏并排、标志与文字不串、各自的发现会话）。每一步都用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude、Antigravity 字样。
+- **性能采样**（不在测试套件里）：`scripts/probe-cli-load.ts`（三个 CLI 同等规模的会话：首读、往上翻、轮次扫描、空闲轮询，加 250 毫秒延迟的首读）、`scripts/probe-cli-send-latency.ts`（每条目标命令加 250 毫秒时的发送与停止）。结果见下节。
+- **CI**：`ci.yml` 用 npm 装 `@openai/codex@latest`、写关更新的配置、打印版本，与 `host-tools.ts` 的 `TESTED_CODEX` 不同时打 warning；Windows 不装，相关测试跳过。
+
+## 功能对照（与 Claude Code、Antigravity 比）
+
+「—」表示 Codex 本身没有这个能力。
+
+| 功能 | Codex | 依据 / 测试 |
+|---|---|---|
+| 发现会话、运行中 pane 合并、未读 | 有 | `state_5.sqlite`（sqlite3 → Python → 扫 rollout 首行），未读按最后一个带消息的 `task_complete`；`codex-read`、`codex-backend` |
+| 新建、续接、完全放行续接、关闭 | 有 | 完全放行不弹确认；`codex-backend`、`codex-backend-dialogs`、`codex-ui-e2e` |
+| 重启和断线后标题、页签、id 对应 | 有 | `codexConversations`；`codex-ui-e2e` 的重启 |
+| 读取、流式预览、往上翻页、长记录分块 | 有 | 对齐轮次起点、跨文件、`.zst`；`codex-read`、`codex-big-history` |
+| 长字段截断补读 | — | 命令输出 64 KiB 截断，别处没有完整内容，显示说明 |
+| 跨文件的历史接续 | 有 | `history_base` 链（回退、分叉）；`codex-read` |
+| 对话搜索、轮次导航（含未加载部分）、压缩分隔线 | 有 | awk 逐段扫到最近的压缩，`.zst` 经 zstd；`codex-display-e2e`、`codex-turn-index` |
+| 回复结束时间和用时 | 有（含等待时间） | `task_complete.duration_ms`；`codex-display-e2e` |
+| 执行过程折叠 | 有 | commentary 与工具 = 过程，final_answer = 回答 |
+| 回复里的 HTML | 不开启 | 基础指令要求 Markdown，终端原样显示；`codex-display-e2e` |
+| 发送（多行、长内容、斜杠、`@`、图片） | 有（非图片 `@` 只是文字） | 括号粘贴，图片按路径单独粘贴；`codex-composer-backend`、`codex-composer-e2e` |
+| 停止、排队、立即发送队列、撤回排队 | 有 | 回复中发送默认 Tab 排队，立即发送队列 = 插话（用户决定），撤回用 Alt+↑ 逐条取回；`codex-queue`、`codex-commands-e2e` |
+| 发送后到忙碌行出现前算回复中 | 有 | 实测 27 毫秒；`SendStarts` |
+| 权限卡、问答卡（含自填）、目录信任、已答问答卡 | 有 | codex/dialogs 分支；`codex-dialogs-e2e` |
+| SSH 下对话框每键一趟往返 | 有 | `dialog-keys.ts`；`codex-latency` |
+| 「/」补全：内置命令和技能 | 有 | 技能来自 `codex debug prompt-input`，按 `$名字` 插入，`$` 也能补全；不认识的命令不发；`codex-commands` |
+| 压缩、回退、分叉、改名、`/clear`、旁问 `/side`、`/goal`、`/review` | 有 | 压缩结果行含前后上下文与用量；回退经两下 Esc 浏览；`codex-commands-backend`、`codex-commands-latency`、`codex-commands-e2e` |
+| 子代理列表、状态、对话 | 有（V1、V2） | 列表来自 `state_5.sqlite` 的 `thread_spawn_edges`（读不到时扫 rollout 首行），状态看子 rollout 最后的轮次事件；`codex-subagents`、`codex-backend-activity` |
+| 子代理进度标签 | — | Codex 不给子代理写进度标签 |
+| 后台命令、前台命令卡 | 有（前台卡无输出行数） | 超过 `yield_time_ms` 转后台，运行中的最后几行读 `/ps`，结束后读结束通知里的完整输出；`codex-activity`、`codex-activity-e2e` |
+| `!` 命令 | 有 | 原样粘贴进 shell 模式，自成一轮、不发模型请求 |
+| 等待（clock.sleep） | 有 | 等待行，等待中算回复中 |
+| 任务清单 | 有（跟随所在那一轮） | `update_plan` 默认关，用户配置开了才有 |
+| 后台代理计数、横幅 | 有 | 卡片、侧栏、任务栏、横幅同一来源；`codex-background-controller` |
+| 定时任务 | — | Codex 没有定时工具（sleep 只在回合内） |
+| 模型列表、新对话默认值、运行中切换模型与强度 | 有 | `models_cache.json`、`/model <slug> --reasoning=`；`codex-models`、`codex-composer-e2e` |
+| 切换后重读 CLI 的默认值 | 不需要 | `/model … --reasoning` 只改本会话，不写 config.toml |
+| 上下文圆环按自动压缩阈值、悬停两条进度条 | 有 | 阈值 min(配置, 窗口 × 90%)；`codex-observation` |
+| 订阅额度 | 有（只有 ChatGPT 登录） | 5 小时、每周两个窗口；API key、自定义提供方下 — |
+| 权限模式徽标 | 有 | 状态栏 `approval-mode`、`permissions`，计划模式 |
+| 自定义配置文件 | 不提供 | 设置在 config.toml；界面不出现（`codex-composer-e2e`） |
+| 查看终端原屏、接管终端 | 有 | `codex-composer-e2e` |
+| 手动把终端绑定到某段对话、Ultracode、提示缓存时长、hooks 录制 | — | Claude Code 专有 |
+| CLI 版本检测与提示 | 有 | `TESTED_CODEX`；`host-tools.test.ts` |
+| 侧栏页签、各自的机器和文件夹、分屏混排 | 有 | `agent-tabs-e2e`（三个 CLI） |
+
+## 性能（与 Claude Code、Antigravity 比，本机 Linux，2026-12-12）
+
+**读取**（`scripts/probe-cli-load.ts`：300 轮、每 100 轮一次压缩、每 25 条提问一张约 2 MiB 的图片，同样的提问和回复；Antigravity CLI 的记录只存图片路径，所以小得多；没有 pane，目标命令在本机跑；时间是墙钟，「目标 CPU」是目标命令的 CPU，「本机 CPU」是 Lectern 解码、转换的 CPU）：
+
+| | Claude Code | Antigravity CLI | Codex CLI（一个文件） | Codex CLI（回退 + 分叉 + `.zst`） |
+|---|---|---|---|---|
+| 记录大小 | 27.1 MiB | 0.3 MiB | 30.3 MiB | 21.4 MiB（三个文件） |
+| 首读（中位数） | 15 ms，1 条命令，128 KiB，24 轮 | 28 ms，1 条，299 KiB，全部 | 29 ms，1 条，296 KiB，24 轮 | 18 ms，1 条，45 KiB（分叉自己的一个文件） |
+| 首读，每条命令 +250 ms | 265 ms，1 条 | 279 ms，1 条 | 281 ms，1 条 | 269 ms，1 条 |
+| 轮次导航扫描未加载部分 | 72 ms，1 条，81 KiB（75 轮） | — | 72 ms，1 条，85 KiB（75 轮） | 114 ms，2 条，112 KiB（99 轮，跨进 `.zst`） |
+| 往上翻到开头（3 MiB 一页） | 138 ms，5 条，27.1 MiB | — | 583 ms，11 条，30.0 MiB | 841 ms，12 条，30.3 MiB |
+| 空闲轮询（中位数） | 11 ms，1 条，0 KiB | 14 ms，1 条，0 KiB | 15 ms，1 条，0 KiB | 15 ms，1 条，0 KiB |
+
+- 首读、轮询、扫描和 SSH 下的往返次数与另两个 CLI 相同。往上翻页每页约 55 ms，比 Claude Code（约 28 ms）慢：Codex 的记录要逐行转换成 Claude Code 的形状（解析、重组、写回），Claude Code 的原样传过来；SSH 下传输量相同（30 MiB 对 27 MiB），传输时间占大头。
+- 本分支修掉的：翻页时每条记录只序列化一次（原来两次，图片行有几 MB）；目标端从页起点读（原来每页都从文件头读到页尾，整段翻完是平方级），目标 CPU 从 490 ms 降到 200 ms、翻页总时间 801 → 583 ms；`.zst` 只解压到所需位置（1341 → 841 ms）；目标机没有 zstd 时压缩文件只传一次（原来每页整份重传）；轮次导航扫描经 zstd 扫 `.zst` 段（原来停在那里，压缩前的轮看不到）。
+- 回退或分叉后的新文件很短时，首屏只有这个文件里的几轮，更早的要往上翻或点「加载更早的消息」（Claude Code 的首屏会补到 24 轮）。
+
+**发送与停止**（`scripts/probe-cli-send-latency.ts`：运行中的对话，每条目标命令加 250 毫秒模拟 SSH，3 轮中位数；Claude Code 一侧是演示用的模拟程序，驱动代码与真实的相同）：
+
+| | 发送返回 | 发送的目标命令 | 读到提问 | 停止返回 | 停止的目标命令 | 读到已停 |
+|---|---|---|---|---|---|---|
+| Claude Code（模拟） | 1956 ms | 7 | 2511 ms | 969 ms | 4 | 1519 ms |
+| Antigravity CLI | 1550 ms | 6 | 1860 ms | 775 ms | 3 | 1079 ms |
+| Codex CLI | 1386 ms | 5 | 1661 ms | 787 ms | 3 | 1057 ms |
+
+带两张图片的发送是 2.0 秒（`codex-composer-backend` 的慢链路一项：每张图一条受守卫的粘贴，下一步沿用它带回的画面）。
+
+## Codex 行为（0.177.3 实测）
+
+依据：沙箱里的真实 codex 0.177.3 加回环假服务（脚本在 `scripts/codex-matrix/`）、Codex 源码（tag rust-v0.177.3），以及真实会话的结构统计（只有类型、字段名、计数、长度，不读正文）。
+
+### 安装、版本与后台服务
+
+- 安装：`npm i -g @openai/codex`（npm 的 `codex.js` 用 `process.execve` 换成原生二进制，pane 的前台命令是 `codex`，旧 Node 下是 `node`）；版本 `codex --version`；关启动时的更新检查要在 `config.toml` 写 `check_for_update_on_startup = false`，没有对应的环境变量。
+- 默认共享后台服务：第一个 TUI 拉起 `codex app-server --listen unix:// --managed-daemon`，控制 socket 在 `$CODEX_HOME/app-server-control/`（指向全机共享的 `/tmp/codex-daemon-<uid>/`），TUI 退出后它继续运行，后台终端结束时还会往记录追加。`--no-daemon`、`-c`、`--profile` 让这次启动改用内嵌服务；Lectern 一律加 `--no-daemon`。
+- 退出：空框空闲时单按一次 Ctrl+C 立即退出（双击确认被关掉）；`/quit` 退出并打印 `Session ID: <uuid>`。
+
+### 登录与额度
+
+- 方式：ChatGPT 账号（`codex login`）、API key、自定义模型提供方（`config.toml` 的 `model_providers`）。凭据在 `$CODEX_HOME/auth.json`；刷新会轮换 refresh token，复制到别的 CODEX_HOME 会让原文件里的旧 token 作废，所以 Lectern 和测试都不复制它。
+- 额度只在 ChatGPT 登录时有：每次模型响应的 `x-codex-*` 响应头写进记录的 `token_count.rate_limits`，TUI 另每 60 秒查一次；分 5 小时和每周两个窗口（有的账号只有每周）。状态栏 `five-hour-limit`、`weekly-limit` 写剩余的百分比（`5h 75% left`、`weekly 60% left`）。API key 和自定义提供方下没有额度，`/status` 写 `not available for this account`。
+
+### 会话记录与索引
+
+- 位置：`$CODEX_HOME/sessions/<年>/<月>/<日>/rollout-<本地时间>-<线程 id>[_<rollout id>].jsonl[.zst]`，归档的在 `archived_sessions/`；文件在第一条消息时才写出，名字里的时间是线程创建时刻。线程 id 是 UUIDv7。
+- 每行 `{timestamp, ordinal, type, payload}`；首行 `session_meta`（cwd、来源、`history_base`、`forked_from_id`、子代理的 `parent_thread_id` 等）。同一条消息有 `response_item`（给模型的）和 `item_completed`（给界面的）两份。
+- 截断：命令输出落盘上限 64 KiB（中间换成 `... command output truncated for persistence ...`），MCP 参数超 256 KiB 置空；完整内容别处没有，Lectern 显示说明文字。图片以 base64 data URL 内嵌，一行可达数 MB。
+- 回退：不改原文件，新建 `_<rollout>` 文件，首行 `history_base{thread_id: 被引用文件的 rollout id, end_ordinal_exclusive, end_byte_offset}`；被回退的分支在旧文件里没有任何标记，只是不再被引用。回退到第一条之前是空的新段。
+- 分叉：新线程、新文件，`forked_from_id` 加 `history_base` 指向源线程当前文件的前缀，不复制历史。续接写回当前文件，`.zst` 先解压回 `.jsonl`。`/clear`、`/new` 是全新的线程。
+- 压缩：手动 `/compact` 单独成一轮（无提问），自动压缩在触发它的那一轮里；`compacted` 行加 `item_completed ContextCompaction`。OpenAI 账号是远程压缩，摘要是密文，只有自定义提供方的本地压缩有摘要文字。
+- 标题：`state_5.sqlite` 的 `threads.name`（显式改名或第一条消息后模型生成的标题）和追加式的 `session_index.jsonl`（同 id 取最后一条）；rollout 里没有标题。`codex resume` 的列表读 `threads`（未归档、非附属线程、预览非空）。
+- 7 天没改动的 rollout 会被压成 `.jsonl.zst`，数据库里的路径仍写 `.jsonl`。
+
+### 屏幕与按键
+
+- 默认在备用屏里自己绘制整段对话，`capture-pane` 只看得到当前一屏，往上的内容只在 Codex 进程里；所以显示一律读记录，屏幕只用来判状态、做预览和对话框。
+- 布局自上而下：对话（提问 `› `、回复 `• `、`Worked for Ns • 时间` 分隔）、忙碌行 `• <标题> (<计时> • esc to interrupt)`（流式输出文字时隐藏，只剩提示行里的 `esc to interrupt`）、排队区、整宽横线、输入框（`›`，占位灰字 `Ask Codex to do anything`）、横线、状态栏、提示行（`? for shortcuts` 等）。
+- 输入框：Ctrl+J 换行；括号粘贴保留换行和空行；30 行的草稿只显示末尾，没有「还有 N 行」提示；超过 1000 字的粘贴折成 `[Pasted Content N chars]`；单独粘贴的图片路径附成 `[Image #N]`（会话就绪前的临时输入框里不附，按文字放着）。`@` 打开文件与插件的提及列表，`$` 打开技能列表，Enter 选中列表项而不提交。
+- 回复中：Enter = 插话（输出文字时立即取消这次请求、带着插话重发，工具执行中则等这次工具调用结束）；Tab = 排到这一轮之后；Alt+↑ 取回最后一条排队（覆盖草稿）。Esc 中断这一轮，排队和草稿合并放回输入框。
+- 空闲：Esc 第一下只提示 `esc again to edit previous message`，第二下进入回退浏览；Ctrl+C 框里有字时清空，框空时立即退出。开头键入或粘贴 `!` 进 shell 模式（Enter 在本机直接执行，不经模型）；未知的 `/名字` 被拒绝并留在输入框，不会换成相近的命令；`/tmp/x …` 这种带第二个 `/` 的当普通提问。
+- 对话框（审批、问答、信任、hooks 审核）替换输入框、状态栏和提示行；审批的 Esc 是「No, and tell Codex what to do differently」，会结束这一轮。
+
+### 模型、推理强度与上下文
+
+- 模型列表：编进程序的目录（`codex debug models --bundled`）加远程目录，远程结果缓存在 `$CODEX_HOME/models_cache.json`（5 分钟有效，与版本和凭据身份绑定）；Lectern 只读这个文件，不联网。自定义提供方可用 `model_catalog_json` 给目录。
+- 强度：`none, minimal, low, medium, high, xhigh, max, ultra, persistent`，各模型支持的不同；`persistent` 只有少数模型有（长时间运行的任务，发给 API 时是 `disabled` 加持久模式指令和回合时间预算）。
+- 切换：`/model` 面板里 Enter 改本会话并写回 `config.toml`（新会话默认跟着变），`s` 只改本会话；`/model <slug> --reasoning=<档>` 只改本会话，历史区回显 `• Model changed to … for this session only`，不支持的档位回 `■ Reasoning level '…' is unavailable for …`。Lectern 用后者，所以不需要重读机器的模型列表。
+- 上下文：报告的窗口 = 目录窗口 × 95%；当前用量 = 最近一次 `last_token_usage.total_tokens`（不是累计）；自动压缩阈值 = min(`model_auto_compact_token_limit` 或目录值, 窗口 × 90%)。
+- 权限：`approval-mode`（Ask for approval、Approve for me……）和 `permissions`（Read Only、Workspace、Full Access）在状态栏；Shift+Tab 进出计划模式；完全放行（`--dangerously-bypass-approvals-and-sandbox`）启动不弹确认，状态栏显示 `Full Access`。
+
+### 回复与技能
+
+- 回复：`AgentMessage.phase` 区分 commentary（过程）和 final_answer（回答）；基础指令要求写给终端排版的纯文本 Markdown（粗体小标题、`-` 列表、反引号包路径，文件引用写成 `src/app.ts:42`），不写 HTML；它的终端把 HTML 当文字显示。
+- 用时：`task_complete.duration_ms` 从这一轮开始计到结束，含等待用户确认、回答的时间；被中断的轮写 `turn_aborted`。
+- 技能：用 `$名字` 提及（不是 `/名字`），Codex 从提问文字里认出并把 `SKILL.md` 作为注入的用户消息交给模型；`codex debug prompt-input` 不发请求就能打印模型能看到的技能表。图片生成、联网搜索在 ChatGPT 账号下由服务端执行。

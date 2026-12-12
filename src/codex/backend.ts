@@ -34,6 +34,7 @@ import { codexEndpointBilling, codexObservation } from './observation';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
 import { codexSwitchCommand, codexSwitchOutcome } from './settings';
 import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
+import { codexImageMentions, codexPastedPath, imageOutcome, imagesAttached } from './attachments';
 import { CodexKeyNotSent, answerCodexDialog, sendGuidance } from './dialog-keys';
 import { answerCodexQuestion } from './question-keys';
 import { rememberAnswer, rememberQuestions, type CodexQuestionMemo } from './questions';
@@ -117,6 +118,8 @@ export class CodexBackend implements CliBackend {
   /** The model lists read on each machine (models.ts), and the last one, which the status row reads (codexObservation). */
   private readonly catalogs = new CodexCatalogs();
   private readonly machineCatalogs = new Map<string, ModelCatalog>();
+  /** The last .zst files (at most two) older pages decompressed here, the target having no zstd (readOlderHistory). */
+  private readonly zstPages = new Map<string, { inode: string; bytes: Buffer }>();
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
   private readonly questionMemos = new Map<string, CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
@@ -536,24 +539,31 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const segment = at && lineage.segments.find(item => item.rollout === at.rollout), file = at && files.get(at.rollout);
     if (!at || !segment || !file) return { jsonl: Buffer.alloc(0) };
     const bytes = Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024)));
-    const { stdout } = await this.transport.run(workspace, codexOlderScript(file.file, file.inode, at.before, bytes), { tag: 'codex.older', maxBytes: 80 * 1024 * 1024 });
-    const page = decodeCodexOlder(stdout, at.before, bytes);
+    // A .zst sent whole (no zstd on the target) is kept for the next pages of it: it never changes.
+    const zst = this.zstPages.get(`${workspace.id}:${file.file}`), known = zst?.inode === file.inode ? zst.bytes : undefined;
+    const { stdout } = await this.transport.run(workspace, codexOlderScript(file.file, file.inode, at.before, bytes, !!known), { tag: 'codex.older', maxBytes: 80 * 1024 * 1024 });
+    const page = decodeCodexOlder(stdout, at.before, bytes, known, whole => {
+      this.zstPages.delete(`${workspace.id}:${file.file}`);
+      if (this.zstPages.size >= 2) this.zstPages.delete(this.zstPages.keys().next().value!);
+      this.zstPages.set(`${workspace.id}:${file.file}`, { inode: file.inode, bytes: whole });
+    });
     if (page.changed) throw new Error(t('backend.transcriptChanged'));
     const location = await this.locate(workspace);
     const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
     const context = segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), topology = new CodexTopology();
     // Line by line, as one pass: where each line's records start in the page, at what position in the history, so that a
     // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes).
-    const records: JsonRecord[] = [], lineStarts: { at: number; offset: number }[] = [];
+    // Each record written once, straight to bytes (a prompt's image is megabytes of base64: probe-cli-load.ts).
+    const parts: Buffer[] = [], lineStarts: { at: number; offset: number }[] = [];
     let offset = 0;
     for (const line of lines) {
       const own = legacy && segment === lineage.segments.at(-1) ? translateLegacyLines([line], context, topology) : translateLines([line], context, topology);
       if (!own.length) continue;
       lineStarts.push({ at: offset, offset: segment.logicalStart + line.offset });
-      for (const record of own) { records.push(record); offset += Buffer.byteLength(JSON.stringify(record)) + 1; }
+      for (const record of own) { const bytes = Buffer.from(JSON.stringify(record) + '\n'); parts.push(bytes); offset += bytes.length; }
     }
     const before = segment.logicalStart + page.start + skipped;
-    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), lineStarts,
+    return { jsonl: Buffer.concat(parts, offset), lineStarts,
       ...(before > 0 && { olderCursor: { before, inode: cursor.inode, size: cursor.size } }) };
   }
   /** The turns before `cursor` for the rail, walked back from `tip` (the record the oldest loaded one hangs off) to the
@@ -568,13 +578,15 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const entries: TurnScan['entries'] = [];
     for (let first = true; index >= 0; index--, first = false) {
       const segment = lineage.segments[index], file = files.get(segment.rollout);
-      // A compressed file is left out (its turns show once its pages are read).
-      if (!file || file.file.endsWith('.zst')) break;
+      if (!file) break;
       const before = first && segment.rollout === position.rollout ? position.offset : segment.end ?? 0;
       if (before <= 0) continue;
-      const { stdout } = await this.transport.run(workspace, codexTurnIndexScript(q(file.file), { before, inode: file.inode }, { tip: first ? named.ordinal : -1 }),
+      // A compressed file goes through zstd on the target; without it, it is left out (its turns show once its pages are read).
+      const zst = file.file.endsWith('.zst');
+      const { stdout } = await this.transport.run(workspace, codexTurnIndexScript(q(file.file), { before, inode: file.inode }, { tip: first ? named.ordinal : -1, zst }),
         { tag: 'codex.turn_index', maxBytes: 64 * 1024 * 1024, timeoutMs: 20_000 + Math.ceil(before / 5_000) });
       const output = stdout.toString('utf8');
+      if (zst && output.startsWith('nozstd\n')) break;
       if (!output.startsWith('ok\n')) throw new Error(t('backend.transcriptChanged'));
       const scan = parseCodexTurnIndex(output.slice(3), segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), segment.logicalStart);
       entries.unshift(...scan.entries);
@@ -837,6 +849,10 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // A command over LARGE_PASTE characters (a long /goal) goes in two pastes, its name first: pasted whole, Codex would
     // fold it into "[Pasted Content N chars]" and send that as a prompt (sandbox-probed, 0.177.3).
     const parts = longCommandParts(pasted, command);
+    // Images the text @-mentions go in first, each its path pasted alone (attachments.ts); the mentions stay in the text.
+    // (Not for a command, nor a `!` shell command: its `!` must be the box's first character to switch to shell mode.)
+    const images = command || text.replace(/\r\n?/g, '\n').startsWith('!') ? [] : codexImageMentions(text, (await this.locate(workspace)).cwd);
+    let given = images.length ? await this.attachImages(workspace, pane, images) : undefined;
     let before: CodexScreen | undefined, frame = '', landed: CodexScreen | undefined;
     for (const [index, part] of parts.entries()) {
       const last = index === parts.length - 1;
@@ -845,12 +861,15 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       // The paste is bound to the box as read; refused (Codex redrew it: nothing sent), read again, at most three times.
       let sent: string | undefined;
       for (let attempt = 0; sent === undefined; attempt++) {
-        const frame0 = await this.capture(workspace, pane.id, true), screen0 = parseCodexScreen(frame0);
+        // The screen the last image's paste brought back is the box as it is now (one round trip less over SSH).
+        const frame0 = given ?? await this.capture(workspace, pane.id, true), screen0 = parseCodexScreen(frame0);
+        given = undefined;
         if (!index) {
           before = screen0;
-          const refusal = codexBoxRefusal(screen0);
+          const refusal = codexBoxRefusal(screen0, images.length);
           if (refusal === 'no-box') throw new Error(t('controller.nativeInputBusyWait'));
           if (refusal) throw new Error(t('codex.draftInBox'));
+          if (images.length && !imagesAttached(screen0.composer, images.length)) throw new Error(t('codex.notSent'));
         } else if (!screen0.composer) throw new Error(t('codex.notLanded'));
         const box = screen0.composer!;
         try { sent = await this.keyCommand(workspace, pane, frame0, { top: box.span.top, footer: box.span.bottom }, [], part); }
@@ -899,6 +918,40 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // /fork and /new in a repository ask where the conversation runs: in this folder (the one Lectern follows).
     if (command && key === 'Enter' && /^\/(?:fork|new)(?:\s|$)/u.test(text.trim())) await this.chooseCurrentWorktree(workspace, pane);
     diagnostic.event('codex.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, key, mode, length: text.length });
+  }
+  /**
+   * Each image's path pasted alone into the box (attachments.ts), bound to the box as read (empty, or holding the images
+   * before it). One Codex keeps as text (no such image, a model without image input) is taken back with the images
+   * before it and the message is not sent; kept as text while Codex is still starting (no conversation id on its
+   * status line yet), it is tried once more a second later.
+   */
+  private async attachImages(workspace: Workspace, pane: CodexPane, paths: string[]): Promise<string> {
+    let last: string | undefined;
+    for (const [index, path] of paths.entries()) {
+      for (let attempt = 0; ; attempt++) {
+        // The screen the previous paste brought back, else read now.
+        const frame = last ?? await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame), box = screen.composer;
+        last = undefined;
+        const refusal = codexBoxRefusal(screen, index);
+        if (refusal === 'no-box' || !box) throw new Error(t('controller.nativeInputBusyWait'));
+        if (refusal) throw new Error(t('codex.draftInBox'));
+        let after: string;
+        try { after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [], codexPastedPath(path)); }
+        catch (error) {
+          if (!(error instanceof CodexKeyNotSent)) throw error;
+          if (attempt >= 2) throw new Error(t('controller.nativeInputBusyWait'));
+          await delay(150); continue;
+        }
+        let outcome = imageOutcome(after, index + 1);
+        for (let read = 0; outcome === 'pending' && read < 20; read++) { await delay(100); after = await this.capture(workspace, pane.id, true); outcome = imageOutcome(after, index + 1); }
+        if (outcome === 'attached') { last = after; break; }
+        await this.eraseBox(workspace, pane, after, path).catch(() => false);
+        if (outcome === 'refused' && attempt === 0 && !parseCodexScreen(after).statusLine?.threadId) { await delay(1000); continue; }
+        diagnostic.event('codex.image_refused', { workspaceId: workspace.id, paneId: pane.id, index, outcome });
+        throw new Error(t('codexComposer.imageNotAttached', { name: path.split('/').at(-1) ?? path }));
+      }
+    }
+    return last!;
   }
   /**
    * The running conversation's model or level, for this session only (settings.ts: `/model [<slug>] --reasoning=<level>`,

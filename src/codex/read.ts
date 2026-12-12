@@ -115,41 +115,50 @@ export function decodeCodexWindow(output: Buffer): CodexWindow {
 
 /** The page of `file` (a rollout of the thread's history) before its offset `before`: from the first turn start in the
  * last `bytes` before it (growing 4x to MAX_WINDOW; none: from that window's first line). Prints "changed\n" (not the
- * file the cursor read); "zst <inode> <bytes>\n" and the compressed file (no zstd on the target); or
- * "ok <inode> <start> <count> <aligned>\n" and the bytes [start, before). */
-export function codexOlderScript(file: string, inode: string, before: number, bytes: number): string {
+ * file the cursor read); "zst <inode> <bytes>\n" and the compressed file (no zstd on the target; with `known`, the
+ * reader has it already from an earlier page, so only the line: a .zst never changes); or
+ * "ok <inode> <start> <count> <aligned>\n" and the bytes [start, before). zstd decompresses only up to `before`; a page
+ * is read from its start (tail seeks there), not through everything before it (each page read the file from its start). */
+export function codexOlderScript(file: string, inode: string, before: number, bytes: number, known = false): string {
   const end = Math.max(0, Math.floor(before));
   return `f=${q(file)}; before=${end}
 ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
 [ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
 src=$f; tmp=
 case "$f" in (*.zst)
-  if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && zstd -dcq "$f" > "$tmp"; then src=$tmp
-  else [ -n "$tmp" ] && rm -f "$tmp"; printf 'zst %s %s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')"; cat "$f"; exit 0; fi ;;
+  if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && { zstd -dcq "$f" 2>/dev/null | head -c "$before" > "$tmp"; } && [ -s "$tmp" ]; then src=$tmp
+  else [ -n "$tmp" ] && rm -f "$tmp"; printf 'zst %s %s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')"; ${known ? '' : 'cat "$f"; '}exit 0; fi ;;
 esac
 start=0; aligned=1; t=${Math.max(64 * 1024, Math.min(MAX_WINDOW, Math.floor(bytes)))}
 while [ "$before" -gt "$t" ]; do
   s=$((before - t))
-  a=$(head -c "$before" "$src" | tail -c +$((s + 1)) | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
+  a=$(tail -c +$((s + 1)) "$src" | head -c $((before - s)) | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
   if [ -n "$a" ]; then start=$((s + a)); break; fi
   if [ "$t" -ge ${MAX_WINDOW} ]; then start=$s; aligned=0; break; fi
   t=$((t * 4))
 done
 printf 'ok %s %s %s %s\\n' "$ino" "$start" "$((before - start))" "$aligned"
-head -c "$before" "$src" | tail -c +$((start + 1))
+tail -c +$((start + 1)) "$src" | head -c $((before - start))
 [ -n "$tmp" ] && rm -f "$tmp"
 exit 0`;
 }
 /** An older page as read: its bytes start at `start` of the file (a line start unless `aligned` is false). */
 export interface CodexPageRead { changed: boolean; inode: string; start: number; data: Buffer; aligned: boolean }
-export function decodeCodexOlder(output: Buffer, before: number, bytes: number): CodexPageRead {
+/** `known`: the file's decompressed bytes from an earlier page (codexOlderScript's `known`); `keep` is given what a
+ * compressed file sent whole decompresses to, for the next page. */
+export function decodeCodexOlder(output: Buffer, before: number, bytes: number, known?: Buffer, keep?: (whole: Buffer) => void): CodexPageRead {
   const newline = output.indexOf(10);
   const header = output.subarray(0, newline < 0 ? output.length : newline).toString('ascii').trim().split(' ');
   if (header[0] === 'changed' || newline < 0) return { changed: true, inode: '', start: 0, data: Buffer.alloc(0), aligned: true };
   const body = output.subarray(newline + 1);
   if (header[0] === 'zst') {
-    if (body.length !== Number(header[2])) throw new Error('Incomplete Codex CLI rollout');
-    const whole = zstdDecompressSync(body).subarray(0, before), { start, aligned } = windowOf(whole, Math.max(64 * 1024, Math.min(MAX_WINDOW, bytes)));
+    let decompressed = known;
+    if (!decompressed || body.length) {
+      if (body.length !== Number(header[2])) throw new Error('Incomplete Codex CLI rollout');
+      decompressed = zstdDecompressSync(body);
+      keep?.(decompressed);
+    }
+    const whole = decompressed.subarray(0, before), { start, aligned } = windowOf(whole, Math.max(64 * 1024, Math.min(MAX_WINDOW, bytes)));
     return { changed: false, inode: header[1], start, data: whole.subarray(start), aligned };
   }
   const [, inode, start, count, aligned] = header;

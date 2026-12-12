@@ -3,7 +3,7 @@ import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
 import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, type AgentKind, type ConnectionProfile } from "./desktop-state";
-import { agentField, profileAgent } from "./agents";
+import { CLI_DISPLAY, agentField, profileAgent } from "./agents";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
 import { agentWords, t } from '../shared/i18n';
@@ -136,7 +136,7 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
       } },
     "separator",
     { label: t('sidebar.rename'), icon: icon(Pencil), hint: "F2", onSelect: actions.rename },
-    { label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) },
+    ...CLI_DISPLAY[cliOf(workspace)].settingsFile ? [{ label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) }] : [],
     { label: t('sidebar.copyTitle'), icon: icon(Copy), onSelect: () => copyWithToast(title) },
     { label: t('sidebar.copySessionId'), icon: icon(Hash), onSelect: () => copyWithToast(conversation) },
     ...resume ? [{ label: t('sidebar.copyResume'), icon: icon(SquareTerminal), onSelect: () => copyWithToast(`cd ${shellQuote(workspace.cwd)} && ${resume}`, t('sidebar.copiedResume')) }] : [],

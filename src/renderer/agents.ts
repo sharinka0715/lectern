@@ -23,13 +23,21 @@ export interface CliDisplay {
   processFolds: boolean;
   /** The step list belongs to the turn that made it (turn-tasks.ts); otherwise the task list stays at the bottom. */
   turnTasks: boolean;
+  /** Takes Lectern's custom settings file (ConversationSettingsDialog); without it the draft, the resume and the
+   * sidebar's menu offer none (Codex CLI: its own config.toml). */
+  settingsFile: boolean;
+  /** The time a turn took as the CLI records it counts the waits for the user's approvals and answers (Codex CLI's
+   * task_complete duration_ms runs from the turn's start: core/src/turn_timing.rs), not as Claude Code's does. */
+  timeWithWaits: boolean;
 }
 export const CLI_DISPLAY: Record<AgentKind, CliDisplay> = {
-  claude: { replyHtml: false, processFolds: false, turnTasks: false },
-  agy: { replyHtml: true, processFolds: true, turnTasks: true },
+  claude: { replyHtml: false, processFolds: false, turnTasks: false, settingsFile: true, timeWithWaits: false },
+  agy: { replyHtml: true, processFolds: true, turnTasks: true, settingsFile: true, timeWithWaits: false },
   // Its records mark commentary and tools as the process and the final answer as the answer (codex/transcript.ts agyStep);
-  // no HTML in replies; update_plan's list (when the user turned it on) is each call's whole list, the turn's.
-  codex: { replyHtml: false, processFolds: true, turnTasks: true },
+  // no HTML in replies (Codex's instructions ask for Markdown styled by its terminal, which shows HTML as written; none
+  // of the replies sampled had any, docs/codex.md); update_plan's list (when the user turned it on) is each call's
+  // whole list, the turn's. Codex takes no settings file (codex.settingsFileUnsupported).
+  codex: { replyHtml: false, processFolds: true, turnTasks: true, settingsFile: false, timeWithWaits: true },
 };
 /** The CLI of the conversation a chat pane shows (its folder's, else the sidebar tab's): components in it name that
  * CLI in their messages (`t(key, useAgentWords())`, shared/i18n.ts `{cli}` and `{assistant}`). */

@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ansiPlain, ansiRuns, type AnsiRun } from '../shared/ansi-runs';
 import { t } from '../shared/i18n';
+import { useAgentWords } from './agents';
 import type { ShellRun } from '../shared/types';
 import type { OpenPath } from './artifact-paths';
 import { ShellCode } from './ShellCode';
-import { useAgentWords } from './agents';
 import './shell-run.css';
 
 /** What Claude Code writes for a command that printed nothing. */

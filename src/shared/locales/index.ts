@@ -8,6 +8,7 @@ import { cards } from './cards';
 import { chat } from './chat';
 import { codex } from './codex';
 import { codexCommands } from './codex-commands';
+import { codexComposer } from './codex-composer';
 import { codexDialogs } from './codex-dialogs';
 import { codexModels } from './codex-models';
 import { codexTranscript } from './codex-transcript';
@@ -45,6 +46,7 @@ export const dictionaries = {
   chat,
   codex,
   codexCommands,
+  codexComposer,
   codexDialogs,
   codexModels,
   codexTranscript,
