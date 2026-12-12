@@ -85,7 +85,7 @@ jobs:
       # image lacks and Claude Code (3-6 s) install while npm ci and the Electron download run;
       # the step before the tests waits for them. This hides them better than caches did
       # (restoring Claude Code took 6-7 s on macOS, more than installing it).
-      - name: Install tmux (Homebrew, apt), Claude Code and Antigravity CLI in the background
+      - name: Install tmux (Homebrew, apt), Claude Code, Antigravity CLI and Codex CLI in the background
         if: runner.os != 'Windows'
         env:
           PREFIX: ${{ runner.temp }}/claude-code
@@ -106,7 +106,11 @@ jobs:
           # Antigravity CLI for the agy tests (official installer, into ~/.local/bin); its own
           # auto-update stays off (AGY_CLI_DISABLE_AUTO_UPDATE below). Only the latest is tested.
           bg agy sh -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+          # Codex CLI for the codex tests (npm, its own prefix; only the latest is tested). The tests run it in
+          # sandboxes of their own (scripts/codex-matrix/sandbox.mjs: update check, daemon, analytics off).
+          bg codex npm install -g --prefix "$RUNNER_TEMP/codex" @openai/codex@latest
           echo "$PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/codex/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Let Electron use its sandbox (Ubuntu 24.04 restricts user namespaces)
         if: runner.os == 'Linux'
@@ -123,10 +127,10 @@ jobs:
       - name: Audit dependencies (reported, never blocks a release)
         if: matrix.id == 'linux-1'
         run: npm audit --audit-level=high || echo "::warning::npm audit reports high-severity advisories"
-      - name: Wait for tmux, Claude Code and agy (no model requests; e2e point them at loopback fakes)
+      - name: Wait for tmux, Claude Code, agy and Codex (no model requests; e2e point them at loopback fakes)
         if: runner.os != 'Windows'
         run: |
-          for name in tools claude agy; do
+          for name in tools claude agy codex; do
             until [ -f "$RUNNER_TEMP/$name.exit" ]; do sleep 1; done
             [ ! -f "$RUNNER_TEMP/$name.log" ] || { echo "::group::$name"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"; }
             [ "$(cat "$RUNNER_TEMP/$name.exit")" = 0 ] || exit 1
@@ -137,6 +141,15 @@ jobs:
           installed=$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version | head -1)
           tested=$(sed -n "s/^export const TESTED_AGY = '\(.*\)';$/\1/p" src/shared/host-tools.ts)
           [ "$installed" = "$tested" ] || echo "::warning::Antigravity CLI $installed is installed, TESTED_AGY in src/shared/host-tools.ts says $tested"
+          # Codex outside a sandbox never updates itself here: no version check at start, no background daemon
+          # (its updater fetches an installer). Codex has no environment variable for either, only config.toml.
+          mkdir -p "$HOME/.codex"
+          printf '%s\n' 'check_for_update_on_startup = false' '' '[features]' 'daemon_auto_start = false' 'daemon_updates = false' > "$HOME/.codex/config.toml"
+          codex --version
+          # The version Lectern tells users it is tested with (TESTED_CODEX): this run tests the latest instead.
+          installed=$(codex --version | sed -n 's/^codex-cli //p' | head -1)
+          tested=$(sed -n "s/^export const TESTED_CODEX = '\(.*\)';$/\1/p" src/shared/host-tools.ts)
+          [ "$installed" = "$tested" ] || echo "::warning::Codex CLI $installed is installed, TESTED_CODEX in src/shared/host-tools.ts says $tested"
       - name: Tests (npm run test:all, shard ${{ matrix.shard }})
         env:
           AGY_CLI_DISABLE_AUTO_UPDATE: 'true'

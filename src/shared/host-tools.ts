@@ -20,7 +20,9 @@ export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy'];
 export const OLDEST_TESTED_CLAUDE = '2.1.332';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
 export const TESTED_AGY = '1.5.29';
-// TODO(codex): TESTED_CODEX and its notice, like TESTED_AGY and agyVersionNotice, once the host check probes codex.
+/** The Codex CLI release Lectern's tests ran with (only npm's latest is tested; CI warns when it installs another). */
+export const TESTED_CODEX = '0.177.3';
+// TODO(codex): TESTED_CODEX's notice, like agyVersionNotice, once the host check probes codex.
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
