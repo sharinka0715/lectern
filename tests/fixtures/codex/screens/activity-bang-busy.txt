@@ -1,0 +1,40 @@
+› long cx:bglong
+
+
+▸ Worked for <1s • 10:58
+
+• Long left.
+
+• Stopping all background terminals.
+
+• You ran echo bang-ok
+  └ bang-ok
+
+  Worked for <1s • 10:58
+
+• You ran for i in 1 2 3; do echo slowbang-$i; sleep 1; done
+  └ slowbang-1
+    slowbang-2
+    slowbang-3
+
+  Worked for 3s • 10:58
+
+• You ran echo line-a
+  │ echo line-b
+  └ line-a
+    line-b
+
+  Worked for <1s • 10:58
+
+
+› hold cx:held
+
+
+◦ Working (1s • esc to interrupt)
+
+
+! echo during-turn
+
+  Fake Code · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a26950-0000-7000-8000-000000000001
+  tab to queue message                                                                                       Shell mode

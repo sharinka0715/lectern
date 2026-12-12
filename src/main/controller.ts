@@ -156,9 +156,9 @@ const SKILL_REFUSALS: Record<CliKind, { unverified: MessageKey; missing: Message
 const CLI_TRAITS: Record<CliKind, CliTraits> = {
   claude: { shellsEndWithProcess: false, listsSubagents, pollsSubagents: version => versionAtLeast(version, [2, 1, 310]) !== false },
   agy: { shellsEndWithProcess: true, listsSubagents: () => true, pollsSubagents: () => true },
-  // Its subagents and background terminals come with their own branch (their rollouts, what its exit does to them):
-  // until then the transcript alone says what ran.
-  codex: { shellsEndWithProcess: false, listsSubagents: () => false, pollsSubagents: () => false },
+  // Lectern runs it with --no-daemon: quitting ends its background terminals and its subagents' turns; every subagent
+  // of the session is listed with its state (codex/subagents.ts).
+  codex: { shellsEndWithProcess: true, listsSubagents: () => true, pollsSubagents: () => true },
 };
 
 /** The conversation's activity for its snapshot. Claude Code 2.1.310+ (`listed`): every

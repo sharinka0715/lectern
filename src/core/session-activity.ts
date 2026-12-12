@@ -218,6 +218,9 @@ export class SessionActivityStore {
             ...(kind === 'schedule' && { schedule: Object.fromEntries(Object.entries({ delaySeconds: number(input.delay_seconds), cron: string(input.cron, 120),
               maxRuns: number(input.max_runs), daemon: input.daemon === true || undefined, runs: 0 }).filter(([, value]) => value !== undefined)) }) };
           this.entries.set(b.id, { item });
+        } else if (kind === 'agent' && this.entries.get(b.id)?.item.title === t('core.subagent') && string(input.description, 240)) {
+          // The same call again, now with what names it (Codex CLI's function-tools subagent: its nickname comes with its start).
+          this.entries.get(b.id)!.item.title = string(input.description, 240)!;
         } else if ((b.name === 'TaskStop' || b.name === 'KillShell' || b.name === 'TaskOutput') && activityTaskId(input.task_id ?? input.shell_id)) {
           this.controls.set(b.id, { tool: b.name, task: String(input.task_id ?? input.shell_id) });
         } else if (b.name === 'SendMessage') {

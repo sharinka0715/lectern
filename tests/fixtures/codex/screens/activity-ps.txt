@@ -1,0 +1,40 @@
+
+› two cx:two
+
+
+▸ Worked for 2s • 10:57
+
+• Two done.
+
+
+› back cx:bg
+
+
+▸ Worked for <1s • 10:57
+
+• Left running.
+
+/ps
+
+Background terminals
+
+  • for i in 1 2 3 4 5 6 7 8; do echo tick-$i; sleep 1; done
+    ↳ tick-2
+
+/ps
+
+Background terminals
+
+  • for i in 1 2 3 4 5 6 7 8; do echo tick-$i; sleep 1; done
+    ↳ tick-3
+      tick-4
+      tick-5
+
+  1 background terminal running · /ps to view · /stop to close
+
+
+› Ask Codex to do anything
+
+  Fake Code · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace · Standard
+  · 01a26950-0000-7000-8000-000000000001
+  ← for agents · ? for shortcuts

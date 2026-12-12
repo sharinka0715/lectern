@@ -28,8 +28,8 @@ export const CLI_DISPLAY: Record<AgentKind, CliDisplay> = {
   claude: { replyHtml: false, processFolds: false, turnTasks: false },
   agy: { replyHtml: true, processFolds: true, turnTasks: true },
   // Its records mark commentary and tools as the process and the final answer as the answer (codex/transcript.ts agyStep);
-  // no HTML in replies; update_plan's list and its place are the activity branch's.
-  codex: { replyHtml: false, processFolds: true, turnTasks: false },
+  // no HTML in replies; update_plan's list (when the user turned it on) is each call's whole list, the turn's.
+  codex: { replyHtml: false, processFolds: true, turnTasks: true },
 };
 /** The CLI of the conversation a chat pane shows (its folder's, else the sidebar tab's): components in it name that
  * CLI in their messages (`t(key, useAgentWords())`, shared/i18n.ts `{cli}` and `{assistant}`). */

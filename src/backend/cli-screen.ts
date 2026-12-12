@@ -44,8 +44,9 @@ export interface CliScreenAdapter<R> {
   settingsReady(read: R): boolean;
   /** The messages queued behind the running turn, as the screen lists them. */
   queued(read: R): string[];
-  /** Background commands (and timers) the screen lists under the box: after a reply, the CLI is "shell" with them. */
-  tasks(read: R): number;
+  /** Background commands (and timers) the screen lists under the box: after a reply, the CLI is "shell" with them.
+   * Undefined: the screen's count is not that now (Codex's counts the command running in front as one too). */
+  tasks(read: R): number | undefined;
   /** The pane as the terminal view shows it, in place of the screen the controller reads for Claude Code. */
   display(read: R): string | undefined;
   /** `basics` completed: the prompt a rewind put back into the box (`memory.restoredDraft`) while the box still holds

@@ -19,9 +19,13 @@ const screen = (name: string) => readFileSync(path.join(SCREENS, `${name}.ansi`)
 const box = (text: string, extra: Partial<CodexComposer> = {}): CodexComposer =>
   ({ text, empty: false, folded: false, prompt: '›', shell: false, span: { top: 0, bottom: 2 }, ruled: true, ...extra });
 
-test('codex send: a leading space for ! and / text, a trailing one after an @ or $ word; landing checks', () => {
+test('codex send: a leading space for / text, a trailing one after an @ or $ word; `!` a shell command; landing checks', () => {
   assert.equal(codexPasteText('hello'), 'hello');
-  assert.equal(codexPasteText('!rm -rf'), ' !rm -rf');
+  // `!` is a shell command, as in Claude Code: pasted as it is, Codex's box goes to shell mode.
+  assert.equal(codexPasteText('!ls -la'), '!ls -la');
+  assert.ok(codexPasteLanded(box('ls -la', { shell: true, prompt: '!' }), '!ls -la'));
+  assert.ok(!codexPasteLanded(box('!ls -la'), '!ls -la'), 'not in shell mode: the box holds a prompt');
+  assert.ok(codexPasteLanded(box('echo a\necho b', { shell: true, prompt: '!' }), '!echo a\necho b'));
   assert.equal(codexPasteText('/tmp/x is here'), ' /tmp/x is here');
   assert.equal(codexPasteText('/compact', true), '/compact');
   assert.equal(codexPasteText('look at @README'), 'look at @README ');

@@ -4,6 +4,7 @@ import { t } from '../shared/i18n';
 import type { ShellRun } from '../shared/types';
 import type { OpenPath } from './artifact-paths';
 import { ShellCode } from './ShellCode';
+import { useAgentWords } from './agents';
 import './shell-run.css';
 
 /** What Claude Code writes for a command that printed nothing. */
@@ -11,7 +12,8 @@ const NO_OUTPUT = '(Bash completed with no output)';
 
 /** A `!` command as the prompt of its turn: the bash-mode mark, then the command, coloured as a shell command. */
 export function ShellPrompt({ command, onOpen }: { command: string; onOpen: OpenPath }) {
-  return <div className="user-text shell-prompt" title={t('chat.shellCommandLabel')}>
+  // The CLI of the conversation runs it (Claude Code's bash mode, Codex CLI's shell mode).
+  return <div className="user-text shell-prompt" title={t('chat.shellCommandLabel', useAgentWords())}>
     <span className="shell-prompt-mark" aria-hidden="true">!</span>
     <ShellCode className="shell-prompt-code" text={command} onOpen={onOpen} />
   </div>;

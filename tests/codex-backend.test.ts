@@ -77,9 +77,12 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     assert.equal(switched.statusLine?.modelName, 'Fake Mini');
     assert.ok(!messages().some(message => message.role === 'user' && message.text.startsWith('/model')), 'the switches are no prompts');
     await until(async () => idleBox(await read(id)), 'idle after switching');
-    // Text Codex would read as a shell command, an unknown command or a mention list goes as a prompt.
-    await backend.sendMessage(workspace, id, '!echo not a shell command');
-    await until(async () => (await read(id), replies().includes('REPLY to: !echo not a shell command') || undefined), 'the bang prompt');
+    // `!` runs a shell command in Codex's shell mode, as in Claude Code (a turn of its own, no model request); text Codex
+    // would read as an unknown command or a mention list goes as a prompt.
+    const asked = world.fake.requests.length;
+    await backend.sendMessage(workspace, id, '!echo shell-from-lectern');
+    await until(async () => (await read(id), messages().some(message => message.shell?.command === 'echo shell-from-lectern' && message.shell.stdout === 'shell-from-lectern\n') || undefined), 'the shell command');
+    assert.equal(world.fake.requests.filter(request => request.kind === 'main').length, world.fake.requests.slice(0, asked).filter(request => request.kind === 'main').length, 'no model request');
     await until(async () => idleBox(await read(id)), 'idle again');
     await backend.sendMessage(workspace, id, '/tmp/notes is where I keep @README');
     await until(async () => (await read(id), replies().includes('REPLY to: /tmp/notes is where I keep @README') || undefined), 'the slash prompt');

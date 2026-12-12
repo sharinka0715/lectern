@@ -3,6 +3,7 @@ import { t, type MessageKey } from '../shared/i18n';
 import { diffLines } from 'diff';
 import type { ChatMessage, MessageAttachment, PeerMessage, ReplyNotice, ReplyPosition, ReplyProcess, ToolBlock } from '../shared/types';
 import { artifactPath } from './artifact-paths';
+import { liveShellDuration } from '../shared/activity';
 
 export type LineChanges = { added: number; removed: number };
 type Category = 'thought' | 'command' | 'read' | 'write' | 'agent' | 'listAgents' | 'sent' | 'received' | 'other';
@@ -41,6 +42,8 @@ const tools: Record<string, [Category, MessageKey]> = {
   mcp__ccd_session_mgmt__send_message: ['sent', 'chat.verbSessionMessage'],
   // Antigravity CLI's schedule tool (agy/transcript.ts): a timer or cron that prompts the agent.
   Schedule: ['other', 'chat.verbSchedule'],
+  // Codex CLI's clock.sleep (codex/transcript.ts): the reply waits, how long its subject says.
+  Sleep: ['other', 'chat.verbWait'],
 };
 
 // A requested replacement, a Write body, or stdout that resembles a diff is not
@@ -118,7 +121,8 @@ export function toolActivity(tool: ToolBlock): ToolActivity {
   const path = sed ? sed.files[0] : category === 'read' || category === 'write' || ['Grep', 'Glob', 'LS', 'LSP'].includes(tool.name)
     ? value('file_path', 'filePath', 'notebook_path', 'path') : undefined;
   const subject = sed ? (sed.files.length > 1 ? t('chat.sedFiles', { count: sed.files.length }) : 'sed') : category === 'command' ? value('command', 'description') : category === 'sent' ? value('to', 'recipient', 'session_id', 'summary') :
-    category === 'agent' ? value('description', 'name', 'subagent_type') : tool.name === 'Schedule' ? value('prompt') : undefined;
+    category === 'agent' ? value('description', 'name', 'subagent_type') : tool.name === 'Schedule' ? value('prompt')
+    : tool.name === 'Sleep' && typeof input.duration_ms === 'number' && input.duration_ms > 0 ? liveShellDuration(input.duration_ms) || undefined : undefined;
   return { kind: 'tool', key: `tool:${tool.id}`, tool, category, verb, file: path && artifactPath(path), subject,
     changes: category === 'write' ? appliedChanges(tool) : undefined };
 }

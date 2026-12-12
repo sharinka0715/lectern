@@ -36,7 +36,9 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   settingsReady: read => !!read.screen.composer?.empty && !read.screen.composer.popup && !read.screen.composer.shell && !read.screen.busy
     && !read.screen.dialog && !read.screen.panel && !read.screen.view,
   queued: read => pendingTexts(read.screen),
-  tasks: read => read.screen.backgroundTerminals ?? 0,
+  // While a turn runs, its busy row counts the command running in front too ("1 background terminal running"): the
+  // transcript's background terminals count then.
+  tasks: read => read.screen.busy ? undefined : read.screen.backgroundTerminals ?? 0,
   display: read => read.display,
   goal: read => codexGoalIndicator(read.screen),
   // A prompt a rewind put back while Codex's box still holds it; other text there keeps Lectern from sending over it.

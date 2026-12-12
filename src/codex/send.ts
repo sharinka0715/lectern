@@ -3,9 +3,11 @@ import type { CodexComposer, CodexScreen } from './screen';
 /**
  * What Lectern pastes into Codex CLI's box for a message, and how it knows the paste landed (research/tui.md §3, §5;
  * probed 2026-12-12 with 0.177.3). Only bracketed pastes: Codex reads characters typed fast as a paste burst and takes
- * an Enter within 120 ms of them as a newline. A paste that starts with `!` switches the box to shell mode (Enter runs
- * it here, not through the model) and one starting with an unknown `/name` is refused as an unknown command: a leading
- * space keeps either a prompt (Codex trims it when it submits). A text ending in `@word` or `$word` leaves the mention or
+ * an Enter within 120 ms of them as a newline. A message that starts with `!` is a shell command, as in Claude Code
+ * (shared/shell-command.ts): pasted as it is, it switches the box to shell mode ("! cmd", Enter runs it here as a turn of
+ * its own, not through the model; Codex records it as a `user_shell` CommandExecution). One starting with an unknown
+ * `/name` is refused as an unknown command: a leading space keeps it a prompt (Codex trims it when it submits). A text
+ * ending in `@word` or `$word` leaves the mention or
  * skill list open, where Enter picks an entry: a trailing space closes it. Over LARGE_PASTE characters Codex folds the
  * paste into "[Pasted Content N chars]" (N counts the paste's characters, the space included) and sends it whole.
  */
@@ -14,7 +16,7 @@ export const LARGE_PASTE = 1000;
 /** The text pasted for a message (`command`: a slash command Lectern means Codex to run, sent as it is). */
 export function codexPasteText(text: string, command = false): string {
   const body = text.replace(/\r\n?/g, '\n');
-  const lead = !command && /^[!/]/u.test(body) ? ' ' : '';
+  const lead = !command && body.startsWith('/') ? ' ' : '';
   const trail = /(?:^|\s)[@$]\S*$/u.test(body) ? ' ' : '';
   return lead + body + trail;
 }
@@ -23,6 +25,8 @@ const flat = (value: string) => value.replace(/\s+/gu, '');
  * scrolled in the box, its rows a tail of it (more than one row shown). */
 export function codexPasteLanded(composer: CodexComposer | undefined, pasted: string): boolean {
   if (!composer || composer.empty) return false;
+  // A shell command: the box in shell mode, its `!` the prompt.
+  if (pasted.startsWith('!')) return composer.shell && codexPasteLanded({ ...composer, shell: false }, pasted.slice(1));
   const chars = [...pasted].length;
   if (chars > LARGE_PASTE) return /^\[Pasted Content (\d+) chars\](?: #\d+)?$/u.exec(composer.text.trim())?.[1] === String(chars);
   if (!composer.folded) return flat(composer.text) === flat(pasted);

@@ -1,5 +1,6 @@
 import type { JsonRecord } from '../core/jsonl';
 import { t } from '../shared/i18n';
+import { abortedCell, cellCommands, commandCardId, DEFAULT_YIELD_MS, sessionIdsOf, wallTimeMs, yieldedCell } from './activity';
 import { asyncQuestions, asyncReplyText } from './async-questions';
 
 /**
@@ -88,6 +89,22 @@ interface TurnState {
   /** The context Codex counts after the compaction (its token_count after the compacted line: no input, the new history). */
   postCompact?: number;
   goalMet?: boolean;
+  /** Lines whose cards later lines complete (a command's call, a subagent's end), by call id or agent path: their drafts
+   * as emitted, to emit again changed (same ids: TranscriptStore replaces them). */
+  lines: Map<string, ShownLine>;
+  /** Commands shown from their call on (activity.ts), oldest first: running until their item comes, or in the background. */
+  commands: RunningCommand[];
+  /** clock.sleep calls shown as waits until their item comes. */
+  sleeps: Set<string>;
+  /** How often each command text was called in this turn (activity.ts commandCardId's `nth`). */
+  ran: Map<string, number>;
+}
+/** A line whose drafts a later line changes. */
+interface ShownLine { ordinal: number; timestamp?: string; drafts: Draft[] }
+interface RunningCommand {
+  id: string; command: string; yieldMs: number; state: 'running' | 'background';
+  /** The call that runs it: the cell (code mode) or exec_command; its line has the card (`index` among its drafts). */
+  call: string; index: number;
 }
 
 /** What the lines read so far say about the next ones: the current turn, nothing older (a read from a turn's start is exact). */
@@ -97,11 +114,23 @@ export class CodexTopology {
   last?: string;
   /** The rollout is a legacy one (legacy.ts). */
   legacy = false;
+  /** Earlier lines to emit again, changed, before the line being read (its card's command ran to the background, …). */
+  revisions: ShownLine[] = [];
+  /** The line being read (remember). */
+  at?: { ordinal: number; timestamp?: string };
   /** A /review under way (its EnteredReviewMode read, not its ExitedReviewMode): its card's id. The reviewer runs in a
    * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
   review?: string;
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
-    this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, images: [], calls: new Map(), items: new Map() };
+    this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, images: [], calls: new Map(), items: new Map(),
+      lines: new Map(), commands: [], sleeps: new Set(), ran: new Map() };
+  }
+  /** `key`'s line again, its drafts changed by `change` (in place: a later change sees this one). */
+  revise(key: string, change: (drafts: Draft[]) => void) {
+    const shown = this.turn?.lines.get(key);
+    if (!shown) return;
+    change(shown.drafts);
+    this.revisions = [...this.revisions.filter(line => line !== shown), shown];
   }
 }
 
@@ -273,14 +302,18 @@ function webSearchDrafts(item: JsonRecord): Draft[] {
 
 export const notice = (body: string): Draft => ({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: `<task-notification>\n${body}</task-notification>` } });
 const firstLine = (value: string) => { const line = value.split('\n').find(part => part.trim()) ?? ''; return line.length > 120 ? `${line.slice(0, 119)}…` : line; };
-/** A command that ended after its turn (it went on in the background, or the turn was stopped): Claude Code's task notification. */
-function lateCommand(item: JsonRecord, command: string): Draft {
-  const id = text(item.id) ?? '', code = typeof item.exit_code === 'number' ? item.exit_code : undefined;
-  const failed = item.status === 'failed' || item.status === 'declined' || code !== undefined && code !== 0;
+/** A command that ended in the background (after its yield, or after its turn was stopped): Claude Code's task
+ * notification, for the card `card` (its own id: a function call's; a cell's command's from its turn and text). */
+function lateCommand(item: JsonRecord, command: string, card = text(item.id) ?? ''): Draft {
+  const id = card, code = typeof item.exit_code === 'number' ? item.exit_code : undefined;
+  // Ended by a signal (TERM, KILL: /stop ends them so): stopped, as Claude Code's killed shell.
+  const killed = code === 143 || code === 137;
+  const failed = !killed && (item.status === 'failed' || item.status === 'declined' || code !== undefined && code !== 0);
   const label = `Background command "${firstLine(command)}"`;
-  const summary = failed ? `${label} failed${code !== undefined ? ` with exit code ${code}` : ''}` : `${label} completed${code !== undefined ? ` (exit code ${code})` : ''}`;
+  const summary = killed ? `${label} was stopped (exit code ${code})` : failed ? `${label} failed${code !== undefined ? ` with exit code ${code}` : ''}`
+    : `${label} completed${code !== undefined ? ` (exit code ${code})` : ''}`;
   const output = withTruncationNote(text(item.aggregated_output) ?? '').trim();
-  return notice(`<task-id>${xml(text(item.process_id) ?? id)}</task-id>\n<tool-use-id>${xml(id)}</tool-use-id>\n<status>${failed ? 'failed' : 'completed'}</status>\n`
+  return notice(`<task-id>${xml(text(item.process_id) ?? id)}</task-id>\n<tool-use-id>${xml(id)}</tool-use-id>\n<status>${killed ? 'killed' : failed ? 'failed' : 'completed'}</status>\n`
     + `<summary>${xml(summary)}</summary>\n${output ? `<result>${xml(output)}</result>\n` : ''}`);
 }
 
@@ -292,22 +325,78 @@ function commandDrafts(item: JsonRecord, turnId: string | undefined, topology: C
     return [{ type: 'user', message: { role: 'user', content: `<bash-input>${command}</bash-input>` } },
       { type: 'user', message: { role: 'user', content: isError ? `<bash-stdout></bash-stdout><bash-stderr>${output || content}</bash-stderr>` : `<bash-stdout>${output}</bash-stdout><bash-stderr></bash-stderr>` } }];
   }
-  const turn = topology.turn;
-  // Between turns (none open: a read starts after a turn's end) or another turn's: it ended after its own turn.
-  if (!turn || turn.ended || turnId !== turn.id) return [lateCommand(item, command)];
+  const turn = topology.turn, nested = id.startsWith('exec-');
+  // Between turns (none open: a read starts after a turn's end) or another turn's: it ended after its own turn, in the
+  // background. A cell's command's card has its id from that turn and its text.
+  if (!turn || turn.ended || turnId !== turn.id) return [lateCommand(item, command, nested && turnId ? commandCardId(turnId, command) : id)];
   const { content, isError } = commandOutput(item), description = commandDescription(item.parsed_cmd);
   turn.replied = true;
+  // Its card since its call: a function call's has the item's id; a cell's, the same command (running ones first).
+  const shown = turn.commands.filter(entry => nested ? entry.command === command : entry.id === id);
+  const card = shown.find(entry => entry.state === 'running') ?? shown[0];
+  if (card) {
+    turn.commands.splice(turn.commands.indexOf(card), 1);
+    if (card.state === 'background') return [lateCommand(item, command, card.id)];
+    // The card again with what ran (Codex's own description of it), its result after it.
+    topology.revise(card.call, drafts => { drafts[card.index] = toolUse(card.id, 'Bash', { command, ...(description && { description }) }); });
+    return [toolResult(card.id, content, isError, undefined, cwd ? { cwd } : {})];
+  }
   return [toolUse(id, 'Bash', { command, ...(description && { description }) }, cwd ? { cwd } : {}), toolResult(id, content, isError, undefined, cwd ? { cwd } : {})];
 }
 
+/** A card shown from its call on (a command, a wait) and the line it is on: kept for later lines to change. */
+function remember(topology: CodexTopology, key: string, drafts: Draft[]) {
+  const turn = topology.turn;
+  if (!turn || !topology.at) return;
+  turn.lines.set(key, { ordinal: topology.at.ordinal, ...(topology.at.timestamp && { timestamp: topology.at.timestamp }), drafts });
+  while (turn.lines.size > 256) turn.lines.delete(turn.lines.keys().next().value!);
+}
+/** A cell's commands (literal ones: activity.ts cellCommands), or exec_command's (`cell` false: the card is the call's
+ * id, as its item's), as running Bash cards from the call on. A cell's card id is its turn's and its text's (the same
+ * text again in the turn: numbered), which an item read in a later turn names too (commandDrafts). */
+function commandCards(topology: CodexTopology, call: string, commands: { command?: string; yieldMs: number }[], cell: boolean): Draft[] {
+  const turn = topology.turn;
+  if (!turn) return [];
+  const drafts: Draft[] = [];
+  for (const { command, yieldMs } of commands) {
+    if (!command) continue;
+    const nth = (turn.ran.get(command) ?? 0) + 1;
+    turn.ran.set(command, nth);
+    const id = cell ? commandCardId(turn.id, command, nth) : call;
+    turn.commands.push({ id, command, yieldMs, state: 'running', call, index: drafts.length });
+    drafts.push(toolUse(id, 'Bash', { command }));
+  }
+  if (drafts.length) { turn.replied = true; remember(topology, call, drafts); }
+  return drafts;
+}
+
 /** A subagent's start (the result of its spawn_agent call) or end (a task notification, as Claude Code's agents). */
-export function subagentDrafts(item: JsonRecord): Draft[] {
+export function subagentDrafts(item: JsonRecord, topology?: CodexTopology): Draft[] {
   const id = text(item.id) ?? '', agent = text(item.agent_thread_id) ?? '', path = text(item.agent_path) ?? '';
   if (item.kind === 'started') return [toolResult(id, `Started ${path}`, false, { agentId: agent, status: 'async_launched', isAsync: true, agentPath: path })];
   if (item.kind !== 'completed' && item.kind !== 'interrupted') return [hidden('subagent-activity')];
-  const done = item.kind === 'completed';
-  return [notice(`<task-id>${xml(agent)}</task-id>\n<status>${done ? 'completed' : 'killed'}</status>\n<summary>${xml(`Agent "${path}" ${done ? 'completed' : 'was stopped'}`)}</summary>\n`)];
+  const done = item.kind === 'completed', drafts = [agentEnd(agent, done ? 'completed' : 'killed', `Agent "${path}" ${done ? 'completed' : 'was stopped'}`)];
+  // Its answer (FINAL_ANSWER) comes after it: in this turn when the parent waited for it (agentMessageDrafts adds it here).
+  if (done && path && topology) remember(topology, `agent:${path}`, drafts);
+  return drafts;
 }
+/** A subagent's end as function tools' multi-agent (v1) tells its parent: `<subagent_notification>` with the agent
+ * (its thread id) and its status ({"completed": answer}, {"errored": text}, "interrupted", "shutdown";
+ * core/src/context/subagent_notification.rs). Undefined for other text. */
+export function subagentNotification(value: string): Draft | undefined {
+  const body = /^\s*<subagent_notification>([\s\S]*)<\/subagent_notification>\s*$/.exec(value)?.[1];
+  if (body === undefined) return;
+  const report = object(json(body.trim())), agent = text(report.agent_path) ?? '', status = report.status;
+  const said = object(status), answer = typeof said.completed === 'string' ? said.completed : undefined, error = text(said.errored);
+  const state = 'completed' in said ? 'completed' : 'errored' in said ? 'failed' : status === 'interrupted' || status === 'shutdown' ? 'killed' : undefined;
+  if (!state) return hidden('subagent-notification');
+  const name = agent || 'subagent';
+  return agentEnd(/^[0-9a-f-]{36}$/i.test(agent) ? agent.toLowerCase() : '', state,
+    state === 'completed' ? `Agent "${name}" completed` : state === 'failed' ? `Agent "${name}" failed` : `Agent "${name}" was stopped`, answer ?? error);
+}
+/** A subagent's end as Claude Code's task notification: its thread, how it ended, and what it answered (`result`). */
+const agentEnd = (agent: string, status: string, summary: string, result?: string): Draft =>
+  notice(`${agent ? `<task-id>${xml(agent)}</task-id>\n` : ''}<status>${status}</status>\n<summary>${xml(summary)}</summary>\n${result ? `<result>${xml(result)}</result>\n` : ''}`);
 
 /** A ContextCompaction item: Claude Code's boundary (what started it, how long it took, the context before, the compaction
  * request's own usage: Lectern's field, as Antigravity's) and the summary the model goes on from (the compacted line before it). */
@@ -410,13 +499,13 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
       return work([toolUse(id, name, item.arguments ?? {}), toolResult(id, text(item.error) ?? body, item.success === false || !!text(item.error))]);
     }
     case 'WebSearch': return work(webSearchDrafts(item));
-    case 'Extension': return work(extensionDrafts(item, payload));
+    case 'Extension': return work(extensionDrafts(item, payload, topology));
     case 'ImageGeneration': return work(imageGenerationDrafts(id, text(item.revised_prompt), item.result, text(item.saved_path)));
     case 'ImageView': {
       const path = uriPath(item.path) ?? '';
       return work([toolUse(id, 'Read', { file_path: path }), toolResult(id, t('codexTranscript.viewedImage', { path }), false)]);
     }
-    case 'SubAgentActivity': return subagentDrafts(item);
+    case 'SubAgentActivity': return subagentDrafts(item, topology);
     case 'ContextCompaction': return compactionDrafts(payload, topology);
     case 'EnteredReviewMode': return reviewStarted(item, topology);
     case 'ExitedReviewMode': return reviewEnded(item, topology);
@@ -432,14 +521,17 @@ function imageGenerationDrafts(id: string, prompt: string | undefined, result: u
   return [toolUse(id || 'image-generation', 'ImageGeneration', { prompt: prompt ?? '' }), toolResult(id || 'image-generation', content.length ? content : '', !block && !saved)];
 }
 /** An Extension item (ext/items): a wait (clock.sleep), a web search or a generated image. */
-function extensionDrafts(item: JsonRecord, payload: JsonRecord): Draft[] {
+function extensionDrafts(item: JsonRecord, payload: JsonRecord, topology?: CodexTopology): Draft[] {
   const id = text(item.id) ?? '';
   if (item.kind === 'web.search') return webSearchDrafts(item);
   if (item.kind === 'image_gen.generation') return imageGenerationDrafts(id, text(item.revisedPrompt) ?? text(item.revised_prompt), item.result, text(item.savedPath) ?? text(item.saved_path));
   if (item.kind === 'clock.sleep') {
     const asked = count(item.durationMs), started = count(payload.started_at_ms), ended = count(payload.completed_at_ms);
     const slept = started !== undefined && ended !== undefined ? ended - started : asked;
-    return [toolUse(id, 'Sleep', { duration_ms: asked ?? 0 }), toolResult(id, slept === undefined ? '' : `Slept ${(slept / 1000).toFixed(1)} s`, false)];
+    const result = toolResult(id, slept === undefined ? '' : `Slept ${(slept / 1000).toFixed(1)} s`, false);
+    // Its call showed it as a wait since it started (responseDrafts): the result only.
+    if (topology?.turn?.sleeps.delete(id)) return [result];
+    return [toolUse(id, 'Sleep', { duration_ms: asked ?? 0 }), result];
   }
   return [toolUse(id || 'extension', String(item.kind ?? 'Extension'), item), toolResult(id || 'extension', '', false)];
 }
@@ -523,6 +615,11 @@ function outputDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const pictures = (): Draft[] => images.length ? [{ type: 'assistant', agyStep: 'process', message: { content: images, stop_reason: null } }] : [hidden('output')];
   if (!shape) return pictures();
   if (shape.name === 'update_goal' || shape.name === 'create_goal') { const goal = object(object(json(body)).goal); return goal.objective ? goalDrafts(goal, topology, shape.name === 'create_goal') : [hidden('goal')]; }
+  // A wait whose item did not come (extensionDrafts takes it when it does): the output says how it ended.
+  if (turn?.sleeps.delete(id)) return [toolResult(id, body, false)];
+  // Commands its call showed that have no item yet: still running in the background, or never run (settleCommands).
+  const settled = settleCommands(topology, id, rawText(output));
+  if (settled) return settled.length ? [...settled, ...images.length ? pictures() : []] : pictures();
   // A command still running when exec_command returned (function tools; Codex's item comes when it ends): Claude Code's
   // background Bash, its end the task notification for the same id (lateCommand).
   const running = shape.name === 'exec_command' && /^Process running with session ID (\d+)$/m.exec(body)?.[1];
@@ -531,11 +628,51 @@ function outputDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   if (shape.name === 'spawn_agent') {
     const reply = object(json(body));
     if (typeof reply.task_name === 'string') return [hidden('spawned')]; // its result is the SubAgentActivity item before it
-    if (typeof reply.agent_id === 'string') return [toolResult(id, body, false, { agentId: reply.agent_id, status: 'async_launched', isAsync: true })];
+    if (typeof reply.agent_id === 'string') {
+      const nickname = text(reply.nickname);
+      if (nickname) topology.revise(id, drafts => { drafts[0] = toolUse(id, 'Agent', { ...object(object(list(object(drafts[0].message).content)[0]).input), description: nickname }); });
+      return [toolResult(id, body, false, { agentId: reply.agent_id, status: 'async_launched', isAsync: true, ...(nickname && { agentNickname: nickname }) })];
+    }
     return [toolResult(id, body, true)];
   }
   if (shape.name === 'request_user_input') return [answeredQuestions(id, shape, body)];
   return [toolResult(id, images.length ? [...(body ? [{ type: 'text', text: body }] : []), ...images] : body, false)];
+}
+
+/** A tool output's whole text, its head included (outputText leaves code mode's "Script completed / Wall time" out). */
+const rawText = (output: unknown) => typeof output === 'string' ? output
+  : list(output).flatMap(item => object(item).type === 'input_text' && typeof object(item).text === 'string' ? [object(item).text as string] : []).join('');
+/** The call `call` returned (`output`: its text) with commands it showed still running (no item yet): each goes on in
+ * the background when the output names its session (in order), or the call was stopped (Esc does not end its
+ * commands), or ran past the command's yield; one in a cell that yielded runs on in it; otherwise it never ran
+ * (a branch the script did not take). `ending`: its turn ended first (they run on). Undefined: the call showed no
+ * command waiting for this. */
+function settleCommands(topology: CodexTopology, call: string, output: string, ending = false): Draft[] | undefined {
+  const turn = topology.turn, waiting = turn?.commands.filter(entry => entry.call === call && entry.state === 'running');
+  if (!turn || !waiting?.length) return;
+  if (yieldedCell(output) && !ending) return [];
+  const sessions = sessionIdsOf(output), stopped = ending || abortedCell(output), wall = wallTimeMs(output);
+  const drafts: Draft[] = [];
+  for (const entry of waiting) {
+    const session = sessions.shift();
+    if (session || stopped || wall !== undefined && wall >= entry.yieldMs - 100) {
+      entry.state = 'background';
+      topology.revise(entry.call, lines => { lines[entry.index] = toolUse(entry.id, 'Bash', { command: entry.command, run_in_background: true }); });
+      drafts.push(toolResult(entry.id, session ? `Process running with session ID ${session}` : t('codexTranscript.runningInBackground'), false,
+        session ? { backgroundTaskId: session } : { isAsync: true }));
+    } else {
+      turn.commands.splice(turn.commands.indexOf(entry), 1);
+      drafts.push(toolResult(entry.id, t('codexTranscript.commandNotRun'), false));
+    }
+  }
+  return drafts;
+}
+
+/** The turn ends with commands its calls showed still running (no output came for their call): they run on in the
+ * background (a stopped turn's commands go on; settleCommands). */
+function endCommands(topology: CodexTopology): Draft[] {
+  const calls = new Set(topology.turn?.commands.filter(entry => entry.state === 'running').map(entry => entry.call));
+  return [...calls].flatMap(call => settleCommands(topology, call, '', true) ?? []);
 }
 
 /** request_user_input's answers ({"answers":{<id>:{"answers":["Blue","user_note: …"]}}}) as Claude Code's answered
@@ -570,7 +707,7 @@ export function tokenSample(payload: JsonRecord, at: string | undefined, record:
 /** A message from another agent (response_item agent_message: "Message Type: …\nTask name: …\nSender: …\nPayload:\n<body>").
  * In a subagent's own conversation one to it is its task (Claude Code's coordinator message); in the parent's, a subagent's
  * answer or message is a peer message from it. A body only in encrypted_content (a real model's) shows the task's name. */
-function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext): Draft[] {
+function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext, topology: CodexTopology): Draft[] {
   const author = text(payload.author) ?? '', recipient = text(payload.recipient), parts = list(payload.content).map(object);
   const head = parts.filter(part => part.type === 'input_text').map(part => text(part.text) ?? '').join('');
   const task = /^Task name: (.*)$/m.exec(head)?.[1]?.trim(), kind = /^Message Type: (\S+)/m.exec(head)?.[1];
@@ -579,6 +716,18 @@ function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext)
   const body = said || (sealed && !looksEncrypted(sealed.trim()) ? sealed.trim() : '');
   const own = context.agentPath ?? '/root';
   if (author === own) return [hidden('own-agent-message')];
+  // A subagent's answer (its final message, given to the agent that launched it): the task notification of its end, in
+  // place of the end read in this turn (the parent waited for it), else a notice of its own after it.
+  if (kind === 'FINAL_ANSWER' && author) {
+    const ended = topology.turn?.lines.get(`agent:${author}`);
+    if (ended) {
+      const thread = /<task-id>([^<]*)<\/task-id>/.exec(JSON.stringify(ended.drafts[0]))?.[1] ?? '';
+      topology.revise(`agent:${author}`, drafts => { drafts[0] = agentEnd(thread, 'completed', `Agent "${author}" completed`, body || undefined); });
+      topology.turn!.lines.delete(`agent:${author}`);
+      return [hidden('agent-answer')];
+    }
+    return [agentEnd('', 'completed', `Agent "${author}" finished`, body || t('codexTranscript.encryptedMessage'))];
+  }
   if (context.agentId && (!recipient || recipient === own)) {
     const shown = body || t(kind === 'NEW_TASK' ? 'codexTranscript.encryptedTask' : 'codexTranscript.encryptedMessage', { name: task || own });
     return [{ type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: shown } }];
@@ -596,17 +745,20 @@ function eventDrafts(payload: JsonRecord, context: CodexTranslateContext, topolo
       return [hidden('task_started')];
     }
     case 'task_complete': case 'turn_complete': {
+      const left = mine ? endCommands(topology) : [];
       if (mine) turn!.ended = true;
       const error = object(payload.error), message = text(error.message);
       const failed: Draft[] = message ? [{ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: `API Error: ${message}` }] } }] : [];
       // The turn's end and how long it took (Claude Code's turn_duration): a turn that showed something; not a /compact or `!` of its own.
       const ends = !context.agentId && (!mine || turn!.replied || turn!.prompted || !!message);
       const duration = count(payload.duration_ms);
-      return [...failed, ...(ends ? [{ type: 'system', subtype: 'turn_duration', ...(duration !== undefined && { durationMs: duration }) }] : []), ...(failed.length || ends ? [] : [hidden('task_complete')])];
+      return [...left, ...failed, ...(ends ? [{ type: 'system', subtype: 'turn_duration', ...(duration !== undefined && { durationMs: duration }) }] : []),
+        ...(left.length || failed.length || ends ? [] : [hidden('task_complete')])];
     }
     case 'turn_aborted': {
+      const left = mine ? endCommands(topology) : [];
       if (mine) turn!.ended = true;
-      return [{ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
+      return [...left, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }];
     }
     case 'item_completed': return itemDrafts(payload, topology);
     case 'token_count': {
@@ -631,6 +783,8 @@ function responseDrafts(payload: JsonRecord, metadata: JsonRecord | undefined, c
     case 'message': {
       // A prompt's images are bytes only here (the item after it names their files).
       if (payload.role === 'user' && turn) { const images = list(payload.content).map(object).filter(part => part.type === 'input_image').map(part => text(part.image_url) ?? ''); if (images.length) turn.images = images; }
+      // A subagent's end as Codex tells its parent with function tools (multi_agent_v1): its notification.
+      if (payload.role === 'user') { const ended = subagentNotification(list(payload.content).map(object).map(part => text(part.text) ?? '').join('')); if (ended) return [ended]; }
       // The compaction request's answer: the context before it is the last count read.
       if (payload.role === 'assistant' && metadata?.compaction_output === true && turn) turn.preCompact = turn.context;
       // /goal clear writes only Codex's note to the model ("User cleared the goal."): Claude Code's cleared record.
@@ -641,12 +795,30 @@ function responseDrafts(payload: JsonRecord, metadata: JsonRecord | undefined, c
     case 'function_call': case 'custom_tool_call': {
       const shape = callShape(payload), id = text(payload.call_id);
       if (turn && id) { turn.calls.set(id, shape); while (turn.calls.size > 256) turn.calls.delete(turn.calls.keys().next().value!); }
+      // Commands and waits show from their call on, running until their item comes (activity.ts).
+      if (turn && id && payload.type === 'custom_tool_call' && shape.name === 'exec' && !shape.shown) {
+        const cards = commandCards(topology, id, cellCommands(text(payload.input) ?? ''), true);
+        if (cards.length) return cards;
+      }
+      if (turn && id && shape.name === 'exec_command' && typeof shape.args?.cmd === 'string' && shape.args.cmd) {
+        const asked = count(shape.args.yield_time_ms);
+        const cards = commandCards(topology, id, [{ command: shape.args.cmd, yieldMs: asked || DEFAULT_YIELD_MS }], false);
+        if (cards.length) return cards;
+      }
+      if (turn && id && shape.name === 'sleep' && (shape.namespace === 'clock' || !shape.namespace)) {
+        turn.sleeps.add(id);
+        turn.replied = true;
+        return [toolUse(id, 'Sleep', { duration_ms: count(shape.args?.duration_ms) ?? 0 })];
+      }
       if (!shape.shown) return [hidden(`call:${shape.name}`)];
       if (turn) turn.replied = true;
-      return callDrafts(payload, shape);
+      const drafts = callDrafts(payload, shape);
+      // Function tools' subagent is named in the call's output (its nickname): its card then says it.
+      if (id && shape.name === 'spawn_agent' && !shape.args?.task_name) remember(topology, id, drafts);
+      return drafts;
     }
     case 'function_call_output': case 'custom_tool_call_output': return outputDrafts(payload, topology);
-    case 'agent_message': return agentMessageDrafts(payload, context);
+    case 'agent_message': return agentMessageDrafts(payload, context, topology);
     default: return [hidden(String(payload.type ?? 'response_item'))];
   }
 }
@@ -678,6 +850,7 @@ export function parseLine(line: CodexLine, rollout: string): Line | undefined {
 export function translateLine(line: Line, context: CodexTranslateContext, topology: CodexTopology): JsonRecord[] {
   if (context.historyStart !== undefined && line.ordinal < context.historyStart) return [];
   const { payload } = line, record = recordId(line.rollout, line.ordinal), turn = topology.turn;
+  topology.at = { ordinal: line.ordinal, ...(line.timestamp && { timestamp: line.timestamp }) };
   if (line.type === 'event_msg' && payload.type === 'item_completed') {
     // A later snapshot of an item (same turn and id) replaces the records of the first, where it was.
     const key = `${text(payload.turn_id) ?? ''}\u0000${text(object(payload.item).id) ?? ''}`, first = turn?.items.get(key);
@@ -695,7 +868,11 @@ export function translateLine(line: Line, context: CodexTranslateContext, topolo
     if (line.type === 'compacted') compactedState(payload, topology);
     drafts = [hidden(line.type)];
   }
-  return emit(drafts, line, context, topology);
+  // Earlier lines this one changed (a command's card now with its outcome, a subagent's end with its answer) go first,
+  // under their own ids, so that whatever read had them gets them replaced.
+  const revised = topology.revisions.flatMap(shown => emit(shown.drafts, { ...line, ordinal: shown.ordinal, timestamp: shown.timestamp }, context, topology));
+  topology.revisions = [];
+  return [...revised, ...emit(drafts, line, context, topology)];
 }
 
 /** Lines in file order (each complete, with its offset) as Claude-shaped records; `topology` carries the turn from the

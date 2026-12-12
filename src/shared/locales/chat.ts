@@ -8,6 +8,8 @@ export const chat = {
   verbEdit: ['编辑', 'Edit'],
   verbAgent: ['调用代理', 'Call agent'],
   verbSchedule: ['定时', 'Schedule'],
+  // Codex CLI's clock.sleep (codex/transcript.ts Sleep): the reply waits this long, then goes on.
+  verbWait: ['等待', 'Wait'],
   verbListAgents: ['查询代理', 'List agents'],
   verbSend: ['发送消息', 'Send message'],
   verbHandback: ['交回结果', 'Hand back'],
@@ -151,7 +153,7 @@ export const chat = {
   incompleteCount: ['{count} 次未完成', '{count} not finished'],
   waitingClaude: ['正在等待 {assistant}…', 'Waiting for {assistant}…'],
   shellHeading: ['命令输出', 'Command output'],
-  shellCommandLabel: ['终端命令（! 开头，由 Claude Code 直接执行）', 'Shell command (starts with !, run by Claude Code itself)'],
+  shellCommandLabel: ['终端命令（! 开头，由 {cli} 直接执行）', 'Shell command (starts with !, run by {cli} itself)'],
   shellRunning: ['命令运行中…', 'Command running…'],
   shellNoOutput: ['命令没有输出', 'The command printed nothing'],
   shellStderr: ['错误输出', 'stderr'],

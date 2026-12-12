@@ -85,7 +85,13 @@ test('codex transcript: a steer is a prompt of its own; commands that end after 
   assert.equal(stopped.interrupted, true);
   assert.deepEqual(stopped.taskNotifications?.map(entry => entry.text.split('\n')[0]),
     ['Background command "sleep 4; echo slow-done" completed (exit code 0)', 'Background command "sleep 6; echo late-done" completed (exit code 0)']);
-  assert.ok(!tools.some(item => item.name === 'Bash' && /sleep [46]/.test(item.input)), 'no Bash card in a turn the command did not belong to');
+  // Both show from their cell on, then in the background (the steered cell yielded, the stopped one was cut), and their
+  // ends' notices name their cards.
+  const cards = tools.filter(item => item.name === 'Bash' && /sleep [46]/.test(item.input));
+  assert.deepEqual(cards.map(item => JSON.parse(item.input)), [{ command: 'sleep 4; echo slow-done', run_in_background: true }, { command: 'sleep 6; echo late-done', run_in_background: true }]);
+  const notices = rootRecords.map(record => (record.message as { content?: unknown } | undefined)?.content).filter((content): content is string => typeof content === 'string');
+  const ends = notices.filter(content => /^<task-notification>[\s\S]*Background command "sleep [46]/.test(content));
+  assert.deepEqual(ends.map(content => /<tool-use-id>([^<]+)</.exec(content)?.[1]), cards.map(item => item.id));
 });
 
 test('codex transcript: output Codex cut for its rollout ends in a note, not its marker', () => {
@@ -95,14 +101,15 @@ test('codex transcript: output Codex cut for its rollout ends in a note, not its
   assert.ok((big.result ?? '').startsWith('line-1\nline-2\n') && /line-40000\n$/.test(big.result ?? ''));
 });
 
-test('codex transcript: a subagent: its card (task name, thread id), its end, its answer as a message from it', () => {
+test('codex transcript: a subagent: its card (task name, thread id), its end with its answer (the parent waited for it)', () => {
   const agent = tool('Agent');
   assert.deepEqual(JSON.parse(agent.input), { description: 'child_one', subagent_type: 'default', prompt: 'Do the child task. cx:agent', run_in_background: true });
   const spawned = rootRecords.find(record => (record.toolUseResult as { agentId?: string } | undefined)?.agentId)!;
   assert.equal((spawned.toolUseResult as { agentId: string }).agentId, main.find(file => file.meta.threadSource === 'subagent')!.meta.id);
   const reply = replies.find(message => message.tools.some(item => item.name === 'Agent'))!;
-  assert.match(reply.taskNotifications?.[0]?.text ?? '', /^Agent "\/root\/child_one" completed/);
-  assert.deepEqual(reply.peerMessages?.map(peer => [peer.sender, peer.text]), [['/root/child_one', 'Child task done again.']]);
+  // Its FINAL_ANSWER, read in the turn that waited for it, is the result of its end's notice (one notice, as Claude Code's).
+  assert.deepEqual(reply.taskNotifications?.map(entry => entry.text), ['Agent "/root/child_one" completed\n\nChild task done again.']);
+  assert.equal(reply.peerMessages, undefined);
   assert.ok(tools.some(item => item.name === 'collaboration.wait_agent'), 'wait_agent is a card of its own (no item shows it)');
 });
 
@@ -132,7 +139,14 @@ test('codex transcript: records are named <rollout>:<ordinal> and each hangs off
     assert.ok(ids.has(parent), `parent of ${record.uuid}`);
   }
   assert.equal(rootRecords.at(-1)!.uuid, `${root.rollout}:${JSON.parse(lines.at(-1)!.text).ordinal}`);
-  assert.equal(new Set(rootRecords.map(record => record.uuid)).size, rootRecords.length);
+  // A line read again (a command's card with its outcome, a subagent's end with its answer) is the same record ids under
+  // the same parents: TranscriptStore replaces them in place.
+  const first = new Map<string, unknown>();
+  for (const record of rootRecords) {
+    const parent = record.subtype === 'compact_boundary' ? record.logicalParentUuid : record.parentUuid;
+    if (first.has(record.uuid as string)) assert.equal(parent, first.get(record.uuid as string), `revision of ${record.uuid}`);
+    else first.set(record.uuid as string, parent);
+  }
   assert.ok(rootRecords.every(record => /^[0-9a-f-]{36}:\d+(?::\d+)?$/.test(record.uuid as string)));
 });
 
@@ -211,7 +225,9 @@ const shownOf = (display: MessageDisplay) => display.getMessages().map(({ id: _,
 
 test('codex transcript: one read, live reads in chunks, and the newest page first with older ones after it all show the same', () => {
   for (const [name, pick] of [['main', (files: ReturnType<typeof fixtures>) => files.find(file => file.meta.forkedFrom && file.meta.threadSource !== 'subagent')!],
-    ['classic', (files: ReturnType<typeof fixtures>) => files[0]], ['auto', (files: ReturnType<typeof fixtures>) => files[0]], ['modes', (files: ReturnType<typeof fixtures>) => files[0]]] as const) {
+    ['classic', (files: ReturnType<typeof fixtures>) => files[0]], ['auto', (files: ReturnType<typeof fixtures>) => files[0]], ['modes', (files: ReturnType<typeof fixtures>) => files[0]],
+    // Commands and waits shown from their calls on, changed when they end (codex-activity.test.ts).
+    ['activity', (files: ReturnType<typeof fixtures>) => files[0]], ['activity-classic', (files: ReturnType<typeof fixtures>) => files[0]]] as const) {
     const files = fixtures(name), current = pick(files), { parts } = lineageOf(files, current), sessionId = current.meta.id;
     const whole = new MessageDisplay(sessionId);
     whole.ingestJsonl(encode(readAll(files, current)), true, false);

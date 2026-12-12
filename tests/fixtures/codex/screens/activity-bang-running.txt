@@ -1,0 +1,40 @@
+› back cx:bg
+    ↳ tick-3
+      tick-4
+      tick-5
+
+
+› quiet cx:bgquiet
+
+
+▸ Worked for <1s • 10:58
+
+• Quiet left.
+
+
+› long cx:bglong
+
+
+▸ Worked for <1s • 10:58
+
+• Long left.
+
+• Stopping all background terminals.
+
+• You ran echo bang-ok
+  └ bang-ok
+
+  Worked for <1s • 10:58
+
+◦ Running for i in 1 2 3; do echo slowbang-$i; sleep 1; done
+  └ slowbang-1
+    slowbang-2
+
+• Working (1s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  Fake Code · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a26950-0000-7000-8000-000000000001
+  ← for agents · ? for shortcuts

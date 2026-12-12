@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› front cx:fg
+
+
+• Running in front.
+
+    ▸ Running for i in 1 2 3; do echo fg-$i; sleep 1; done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (1s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+
+
+› Ask Codex to do anything
+
+  Fake Code · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a26950-0000-7000-8000-000000000001
+  ← for agents · ? for shortcuts
