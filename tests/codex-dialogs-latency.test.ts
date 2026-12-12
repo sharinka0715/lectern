@@ -17,7 +17,10 @@ test('codex dialogs over a slow link: one round trip a key, each answer once', {
   const say = async (id: string, text: string) => { await w.idle(id); await w.backend.sendMessage(w.workspace, id, text); };
   const answered = async <T>(run: () => Promise<T>) => { const from = w.runs.length; const value = await run(); return { value, runs: w.runs.slice(from) }; };
   try {
-    const { id } = await w.backend.createSession(w.workspace);
+    const started = await answered(() => w.backend.createSession(w.workspace));
+    const { id } = started.value;
+    // The catalog copy for blocking questions is made by the pane's own shell: no command of its own.
+    assert.deepEqual(started.runs.filter(tag => /launch|catalog|stage/u.test(tag)), ['codex.launch']);
     w.display = new MessageDisplay(id);
     // "No, and tell Codex what to do differently" two rows down: Down, Down, Enter, then the guidance sent once.
     await say(id, 'touch it cx:escalate');
@@ -50,6 +53,12 @@ test('codex dialogs over a slow link: one round trip a key, each answer once', {
     ready = await w.idle(id);
     await w.backend.turnAction(w.workspace, id, ready.session.paneId!, ready.panePid!, { kind: 'planMode', on: false });
     await until(async () => cliScreen((await w.read(id)).cli)?.executionMode()?.mode !== 'plan' || undefined, 'Default mode', w.timeout);
+    // A question in Default mode too (blocking questions only): Down to Blue, Enter.
+    await say(id, 'ask me in default mode cx:ask1');
+    page = await w.question(id, card => !card.input && card.options.some(option => option.label === 'Blue'), 'the Default-mode question');
+    const pick = await answered(() => w.backend.answerQuestion(w.workspace, id, page.result.session.paneId!, page.result.panePid!, page.card, { kind: 'activate', number: page.card.options.find(option => option.label === 'Blue')!.number }));
+    assert.deepEqual([pick.value, keysOf(pick.runs)], [true, ['codex.keys', 'codex.keys']]);
+    await until(async () => { await w.read(id); return w.display.getMessages().some(message => message.role === 'assistant' && message.text.includes('"answers":["Blue"]')) || undefined; }, 'the Default-mode answer', w.timeout);
     // An MCP tool's approval: Enter on the focused Allow, once.
     await say(id, 'echo it cx:echo');
     const mcp = await w.permission(id, 'Allow the fake MCP server to run tool "echo"?');

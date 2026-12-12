@@ -239,6 +239,8 @@ export class Backend {
   /** The backend of each CLI other than Claude Code, which this class runs itself (cli-backend.ts): its folders'
    * operations go there (cli). A CLI without one is refused. */
   private readonly cliBackends: { readonly [K in CliAgent]?: CliBackend };
+  /** For Settings → Session's Codex CLI option (setLaunchPreferences). */
+  private readonly codexBackend: CodexBackend;
   constructor(private readonly options: BackendOptions = {}) {
     this.transport = new Transport(options.sshConfigPath, { rehearsal: options.rehearsal, reuseUserMasters: options.reuseSshConnections,
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
@@ -260,6 +262,7 @@ export class Backend {
           settingsFile: (workspace, session) => memory.get(workspace, session)?.settingsFile,
           saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
     this.cliBackends = { agy, codex };
+    this.codexBackend = codex;
   }
   /** The backend of the folder's CLI; none for Claude Code, which this class runs. A CLI Lectern has no backend for
    * is refused here, before anything runs on its machine. */
@@ -284,7 +287,10 @@ export class Backend {
   private tmux(...args: string[]): string { return ['tmux', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
   private launchPreferences = launchPreferences(undefined);
   /** Applies to processes Lectern starts from now on; running ones keep theirs. */
-  setLaunchPreferences(preferences: Partial<LaunchPreferences>): void { this.launchPreferences = launchPreferences(preferences); }
+  setLaunchPreferences(preferences: Partial<LaunchPreferences>): void {
+    this.launchPreferences = launchPreferences(preferences);
+    this.codexBackend.setAsyncQuestions(this.launchPreferences.codexAsyncQuestions);
+  }
   /** Whether processes started from now on get the recording hooks (dialog-hooks.ts). */
   dialogHooksEnabled(): boolean { return this.launchPreferences.dialogHooks; }
   private key(workspace: Workspace, sessionId: string): string { return `${workspace.id}:${sessionId}`; }

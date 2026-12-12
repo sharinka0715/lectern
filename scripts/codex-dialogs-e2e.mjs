@@ -3,8 +3,9 @@
 // (its own HOME and CODEX_HOME, a loopback fake service, its fake MCP server, a private tmux; scripts/codex-matrix/).
 // No real model request; nothing reads the real ~/.codex. A command's approval declined with guidance (sent as the
 // next message), Plan mode switched from the mode badge, three questions on the question card (notes, a skipped one,
-// the review), the answered question card, the plan's implement offer, an MCP tool's approval, an async question's
-// read-only card; no other CLI named anywhere in the conversation.
+// the review), the answered question card, the plan's implement offer, an MCP tool's approval, a question in Default
+// mode (blocking questions only, no async tool offered), Settings → Session allowing non-blocking questions and an async
+// question's read-only card in a new chat; no other CLI named anywhere in the conversation.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -162,9 +163,39 @@ try {
     await permission().waitFor({ state: 'detached', timeout: 30000 });
     await waitReply('echo: hi', 30000);
 
+    step('a question in Default mode (Lectern\'s sessions ask with blocking questions only): the card; Blue');
+    assert.notEqual(await mode(), 'plan');
+    await send('ask me cx:ask1');
+    await question().waitFor({ timeout: 30000 });
+    await rowStatus('waiting');
+    assert.match(await question().innerText(), /Which color do you prefer\?/u);
+    await ownWords('the Default-mode question');
+    await shot('default-question');
+    await question().locator('button.question-option', { hasText: 'Blue' }).first().click();
+    await question().waitFor({ state: 'detached', timeout: 30000 });
+    await waitReply('"answers":["Blue"]', 30000);
+    await page.locator('section.answered-question[data-question-state="completed"]', { hasText: 'Blue' }).last().waitFor({ timeout: 30000 });
+    assert.ok(!fake.requests.some(request => request.kind === 'main' && request.tools.includes('request_user_input_async')), 'no async tool offered');
+    await rowStatus('idle');
+
+    step('Settings → Session: allow non-blocking questions (help says it applies to later chats), a new chat');
+    const settings = page.getByRole('dialog', { name: '设置' });
+    await page.getByRole('button', { name: '界面与连接设置' }).click();
+    await settings.waitFor();
+    await settings.locator('nav').getByRole('button', { name: '会话', exact: true }).click();
+    const allow = settings.getByRole('checkbox', { name: 'Codex：允许非阻塞提问' });
+    assert.equal(await allow.isChecked(), false, 'off by default');
+    assert.match(await settings.locator('#codex-async-questions-help').innerText(), /只对之后新建或续接的对话生效/u);
+    await allow.check();
+    await shot('settings');
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').codexAsyncQuestions), true);
+    await page.locator('.new-chat-button').click();
+
     step('an async question: a read-only card, Codex goes on');
     await send('ask async cx:asyncq');
-    await waitReply('Asked: {"accepted":true}', 30000);
+    await waitReply('Asked: {"accepted":true}', 40000);
     const asked = page.locator('section.answered-question[data-question-state="async"]').last();
     await asked.waitFor({ timeout: 15000 });
     assert.match(await asked.innerText(), /Pick a color\?/u);
@@ -172,7 +203,7 @@ try {
     await ownWords('the async question');
     await shot('async');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'async question'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'default-mode question', 'async setting', 'async question'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);

@@ -471,6 +471,10 @@ export function PreferencesDialog({
               </label>
               <p id="dialog-hooks-help">{t('prefs.dialogHooksHelp')}</p>
               {hookStatus && <p className="pref-hook-status" data-hook-state={hookStatus.state} role="status">{t(hookStatusText(hookStatus))}</p>}
+              <label>{t('prefs.codexAsyncQuestions')}
+                <input type="checkbox" aria-describedby="codex-async-questions-help" checked={settings.codexAsyncQuestions} onChange={e => setDesktop({ codexAsyncQuestions: e.currentTarget.checked })} />
+              </label>
+              <p id="codex-async-questions-help">{t('prefs.codexAsyncQuestionsHelp')}</p>
               <QuitPreferenceSetting resetKey={quitReset} />
               <button className="pref-action" onClick={() => {
                 setDesktop(defaultSessionOptions);

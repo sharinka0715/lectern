@@ -56,13 +56,15 @@ import { CodexQueueMemory, CodexQueueStopped, holdsStoppedQueue, queuedOriginal,
 import { spanDigest } from '../agy/backend';
 import type { CodexRead } from './adapter';
 import { CodexActivity } from './activity-backend';
+import { CODEX_DEFAULT_MODE_QUESTIONS, codexCatalogPrelude } from './blocking-questions';
 
 /** The status line Lectern starts Codex with (`-c tui.status_line=…`): what it reads of the running session, the
  * thread id last (36 characters: on a narrow pane it would push the others off). PLAN.md, research/tui.md §8. */
 export const CODEX_STATUS_ITEMS = ['model', 'reasoning', 'run-state', 'context-used', 'five-hour-limit', 'weekly-limit', 'approval-mode', 'permissions', 'fast-mode', 'thread-id'];
 export const CODEX_STATUS_LINE = `tui.status_line=${JSON.stringify(CODEX_STATUS_ITEMS)}`;
-/** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads. */
-export const codexLaunchArgs = () => ['--no-daemon', '-c', CODEX_STATUS_LINE];
+/** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads; `blocking`:
+ * blocking questions in Default mode too (blocking-questions.ts; the catalog copy comes from the pane's shell). */
+export const codexLaunchArgs = (blocking = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, ...(blocking ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
 // eslint-disable-next-line no-control-regex
 const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -139,6 +141,9 @@ export class CodexBackend implements CliBackend {
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
   private readonly questionMemos = new Map<string, CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
+  /** Settings → Session's "Codex CLI: allow non-blocking questions" (off: blocking-questions.ts); for launches from now on. */
+  private asyncQuestions = false;
+  setAsyncQuestions(allowed: boolean): void { this.asyncQuestions = allowed; }
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly command = 'codex',
     /** Refuses with what to install when the machine lacks tmux or Codex CLI (Backend.requireTools). */
@@ -392,10 +397,14 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       }
       try {
         const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
-        const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(), ...(profile ? ['--profile', profile.name] : []), ...(model ? ['-m', model] : []),
+        const blocking = !this.asyncQuestions;
+        const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(blocking), ...(profile ? ['--profile', profile.name] : []), ...(model ? ['-m', model] : []),
           ...(choices.effort ? ['-c', `model_reasoning_effort="${choices.effort}"`] : []), ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : [])];
         const watch = profile ? codexProfileWatch(profile, t('codexSettings.notStarted')) : '';
-        const shell = `${watch}COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')}`;
+        // Blocking questions only: the catalog copy's `-c model_catalog_json=…` comes in "$@" (blocking-questions.ts).
+        const catalog = blocking ? codexCatalogPrelude({ command: this.command, ...(profile && { profileFile: profile.copy ? q(profile.copy)
+          : `"\${CODEX_HOME:-$HOME/.codex}"/${q(`${profile.name}.config.toml`)}` }) }) : 'set --\n';
+        const shell = `${watch}${catalog}COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')} "$@"`;
         const name = `${CODEX_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
         const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(thread ? [[PANE_THREAD, thread]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
           .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);
@@ -408,7 +417,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         if (thread && thread !== sessionId) this.alias(sessionId, thread);
         const named = await this.waitForStartup(workspace, paneId, !thread);
         if (!thread && named) { await this.rebind(workspace, paneId, sessionId, named); this.alias(sessionId, named); }
-        diagnostic.event('codex.launch.bound', { workspaceId: workspace.id, sessionId, paneId, thread: thread ?? named, settingsFile: !!custom, ownProfile: !!profile && !profile.link });
+        diagnostic.event('codex.launch.bound', { workspaceId: workspace.id, sessionId, paneId, thread: thread ?? named, settingsFile: !!custom, ownProfile: !!profile && !profile.link,
+          blockingQuestions: blocking ? 1 : 0 });
         const known = thread ?? named;
         failed = false;
         return { id: sessionId, title: title ?? t('backend.newConversation'), ...(known && { path: `codex:${known}` }), paneId, mapping: 'exact', status: 'idle' };

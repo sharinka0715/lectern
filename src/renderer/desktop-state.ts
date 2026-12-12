@@ -148,6 +148,8 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   /** Recording-only Claude Code hooks for question and permission dialogs in the processes Lectern
    * starts (backend/dialog-hooks.ts); off by default. */
   dialogHooks: boolean;
+  /** Codex CLI's non-blocking questions in the sessions Lectern starts (codex/blocking-questions.ts); off by default. */
+  codexAsyncQuestions: boolean;
   warnSettingsOverrides: boolean;
   historyPageMiB: number;
   showCacheTtl: boolean;
@@ -191,7 +193,7 @@ export const defaultAppearance = {
   showSubscriptionQuota: true,
   quotaTimeZone: "",
 } as const;
-export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, warnSettingsOverrides: true } as const;
+export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: false, warnSettingsOverrides: true } as const;
 const defaults: DesktopState = {
   ...defaultAppearance,
   ...defaultSessionOptions,
@@ -308,6 +310,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       promptCacheTtlPreset: "promptCacheTtlPreset" in p ? promptCacheTtlPreset(p.promptCacheTtlPreset)
         : promptCacheTtlPresetOf(p.promptCacheTtl, p.subagentPromptCacheTtl),
       dialogHooks: p.dialogHooks === true,
+      codexAsyncQuestions: p.codexAsyncQuestions === true,
       warnSettingsOverrides: p.warnSettingsOverrides !== false,
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,

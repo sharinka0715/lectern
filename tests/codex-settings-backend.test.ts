@@ -17,9 +17,12 @@ import { codexWorld, skipWithoutCodex, until } from './helpers/codex-sandbox';
 
 setLocale('zh-CN');
 const idleBox = (result: ReadResult) => result.active && codexRead(result)?.screen.composer?.empty && !codexRead(result)?.screen.busy ? result : undefined;
-/** Lectern's links in CODEX_HOME and copies in the private folder. */
+/** Lectern's files in its private folder named `prefix…`. */
+const privateFiles = (tmp: string, prefix: string) => existsSync(tmp) ? readdirSync(tmp).filter(name => name.startsWith('lectern-settings-'))
+  .flatMap(dir => readdirSync(path.join(tmp, dir)).filter(name => name.startsWith(prefix))) : [];
+/** Lectern's links in CODEX_HOME and copies in the private folder (the catalog copies for blocking questions aside). */
 const staged = (home: string, tmp: string) => [...readdirSync(home).filter(name => name.startsWith('lectern-')),
-  ...(existsSync(tmp) ? readdirSync(tmp).filter(name => name.startsWith('lectern-settings-')).flatMap(dir => readdirSync(path.join(tmp, dir)).filter(name => name.startsWith('codex-'))) : [])];
+  ...privateFiles(tmp, 'codex-').filter(name => !name.startsWith('codex-catalog-'))];
 
 test('codex settings file: checked by Codex, the model list with it, new chats and resumes as a profile', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
   const world = await codexWorld({ tmux: 'cxsettings', fake: { plans: DEMO_PLANS }, extra: '[tui]\nstatus_line = ["model", "current-dir"]' });
@@ -64,6 +67,7 @@ test('codex settings file: checked by Codex, the model list with it, new chats a
     assert.deepEqual([idle.statusLine?.modelId, codexRead(idle)?.screen.statusLine?.reasoning], ['gpt-fake-mini', 'low']);
     assert.ok(codexRead(idle)?.threadId, 'Lectern\'s status line items, not the file\'s');
     assert.equal(staged(sandbox.codexHome, sandbox.tmp).length, 3, 'the link, the copy and its pid while Codex runs');
+    assert.equal(privateFiles(sandbox.tmp, 'codex-catalog-').length, 1, 'the catalog copy for blocking questions, with the profile');
     await backend.sendMessage(workspace, id, 'hello with a file');
     await until(() => fake.requests.find(request => request.kind === 'main' && JSON.stringify(request.body).includes('hello with a file')), 'the request');
     assert.equal(fake.requests.filter(request => request.kind === 'main').at(-1)?.model, 'gpt-fake-mini');
@@ -74,6 +78,7 @@ test('codex settings file: checked by Codex, the model list with it, new chats a
     // Closed: the watcher takes link and copy away.
     await backend.closeSession(workspace, id, done.session.paneId!, done.panePid!);
     await until(() => staged(sandbox.codexHome, sandbox.tmp).length === 0 || undefined, 'the profile gone after Codex exited', 15_000);
+    await until(() => privateFiles(sandbox.tmp, 'codex-catalog-').length === 0 || undefined, 'the catalog copy gone too', 15_000);
 
     // Resumed with it again (the conversation keeps its file); then a profile CODEX_HOME has, used by its name.
     const resumed = await backend.resumeSession(workspace, id, false, '~/chat.toml');

@@ -41,6 +41,9 @@ export interface LaunchPreferences {
   /** Read question and permission dialogs from Claude Code hooks as well as the screen
    * (backend/dialog-hooks.ts); off unless turned on. */
   dialogHooks?: boolean;
+  /** Codex CLI: leave its non-blocking questions (request_user_input_async) on, as Codex has them; off unless turned on:
+   * the sessions Lectern starts ask with blocking questions only (codex/blocking-questions.ts). */
+  codexAsyncQuestions?: boolean;
 }
 
 /** Received preferences with every unknown value at its default. */
@@ -49,5 +52,6 @@ export function launchPreferences(value: Partial<LaunchPreferences> | undefined)
     enableWorkflows: value?.enableWorkflows !== false,
     promptCacheTtlPreset: promptCacheTtlPreset(value?.promptCacheTtlPreset),
     dialogHooks: value?.dialogHooks === true,
+    codexAsyncQuestions: value?.codexAsyncQuestions === true,
   };
 }

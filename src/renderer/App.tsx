@@ -239,9 +239,9 @@ function ChatPane({ view, resumes, setResume }: {
   }, [primary, prefs.theme]);
   useEffect(() => {
     if (primary) void window.desktop?.setLaunchPreferences?.({ enableWorkflows: prefs.enableWorkflows,
-      promptCacheTtlPreset: prefs.promptCacheTtlPreset, dialogHooks: prefs.dialogHooks })
+      promptCacheTtlPreset: prefs.promptCacheTtlPreset, dialogHooks: prefs.dialogHooks, codexAsyncQuestions: prefs.codexAsyncQuestions })
       .catch(error => reportActionError(error, "同步会话启动选项失败"));
-  }, [primary, prefs.enableWorkflows, prefs.promptCacheTtlPreset, prefs.dialogHooks]);
+  }, [primary, prefs.enableWorkflows, prefs.promptCacheTtlPreset, prefs.dialogHooks, prefs.codexAsyncQuestions]);
   useLayoutEffect(() => {
     if (!primary) return;
     return window.desktop?.onPetFallback?.(key => {
