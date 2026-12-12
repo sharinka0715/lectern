@@ -5,7 +5,7 @@
 // copied: the model list, levels, quota and a level switch as before. Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { CodexBackend } from '../src/codex/backend';
@@ -69,8 +69,15 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     await idle();
     // Codex can draw its status line before it has read its model list: the slug first, then the name the catalog copy
     // gives (a slow CI machine read 'gpt-fake' at the first idle frame). It must come.
+    let shown: string | undefined;
     let ready = await until(async () => { const result = await backend.readSession(workspace, id), line = codexRead(result)?.screen.statusLine;
-      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the catalog copy names it', 30_000);
+      shown = line?.model;
+      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the catalog copy names it', 30_000)
+      .catch(error => {
+        // For a CI log: what Codex shows, what the copy holds and what the fake was asked.
+        const staged = copies(world.sandbox.tmp).map(file => { try { return (JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')).models ?? []).map((model: { slug?: string }) => model.slug).join(','); } catch { return 'unreadable'; } });
+        throw new Error(`${error.message}: the status line shows ${shown}; the copies hold [${staged.join(' | ')}]; the fake's other requests: ${world.fake.others.map(record => record.path).join(' ')}`);
+      });
     const line = codexRead(ready)!.screen.statusLine!;
     assert.ok(line.fiveHour && line.weekly, 'both quota windows on the status line');
     // The catalog came once, through codex debug models (Codex itself reads the copy).
