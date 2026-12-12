@@ -78,7 +78,7 @@ export class ComposerCompletions {
   async query(ws: Workspace, view: ChatView, request: string, query: CompletionQuery, isolated = false): Promise<CompletionItem[]> {
     validateWorkspace(ws);
     if (!(view === 'primary' || view === 'secondary') || typeof request !== 'string' || !/^[\w-]{1,80}$/.test(request) ||
-      !query || (query.kind !== 'slash' && query.kind !== 'mention') || typeof query.prefix !== 'string' || query.prefix.length > 1024 || /[\x00-\x1f\x7f]/.test(query.prefix)) throw new Error(t('backend.invalidCompletion'));
+      !query || (query.kind !== 'slash' && query.kind !== 'mention' && query.kind !== 'skill') || typeof query.prefix !== 'string' || query.prefix.length > 1024 || /[\x00-\x1f\x7f]/.test(query.prefix)) throw new Error(t('backend.invalidCompletion'));
     const old = this.active.get(view);
     if (old) this.cancel(view, old.request);
     const controller = new AbortController(), { signal } = controller;
@@ -88,10 +88,14 @@ export class ComposerCompletions {
         const results = await this.files.complete(ws, query.prefix, signal);
         return signal.aborted ? [] : results;
       }
+      const commands = CLI_COMMANDS[cliOf(ws)];
+      // A skill sigil (Codex CLI's `$`) only where the CLI has one.
+      if (query.kind === 'skill' && !commands.skills) return [];
       if (cliOf(ws) !== 'claude') {
         // The read goes on for the next request when this one is cancelled (a keystroke later).
         const skills = await Promise.race([this.cliCatalog(ws), new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))]);
-        return signal.aborted ? [] : CLI_COMMANDS[cliOf(ws)].matching(query.prefix, skills);
+        if (signal.aborted) return [];
+        return query.kind === 'skill' ? commands.skills!.matching(query.prefix, skills) : commands.matching(query.prefix, skills);
       }
       const key = JSON.stringify([ws, isolated]);
       let cached = this.catalogs.get(ws.id);

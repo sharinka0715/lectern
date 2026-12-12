@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› hello context cx:ctx
+
+
+• Context reply one.
+
+  Worked for <1s • 11:12
+
+• Context compacted · 2s
+
+  Worked for 2s • 11:12
+
+
+› after compaction cx:after
+
+
+• Reply after the compaction.
+
+  Worked for <1s • 11:12
+
+
+› hold this cx:held
+
+
+
+
+
+• Working (1s • esc to interrupt)
+
+› /compact  summarize conversation to prevent hitting the context limit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› /compact
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269f4-80b0-74b3-8e88-367b34924a45
+

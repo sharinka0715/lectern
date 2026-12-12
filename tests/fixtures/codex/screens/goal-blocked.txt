@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› prep cx:g
+
+
+• Prep reply.
+
+  Worked for <1s • 11:06
+
+
+› hold typed one
+
+
+• Goal active Objective: alpha objective
+
+• Held typed reply one.
+
+  Worked for 2s • 11:06
+
+• Marked blocked.
+  └ Tip: In the main chat, type Esc Esc from an empty, idle composer to browse and edit your past turns.
+
+  Worked for <1s • 11:06
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269ee-9be3-7383-9dd3-678b99dccc93
+  ← for agents · ? for shortcuts                                                            Goal stalled (/goal resume)

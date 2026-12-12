@@ -1,0 +1,40 @@
+› hold again cx:hold2
+  └ bang
+
+  Worked for <1s • 10:59
+
+
+› stream slowly cx:slow
+
+
+• line 1
+  line 2
+  line 3
+
+
+› steer text here
+
+
+• line 1
+  line 2
+  line 3
+  line 4
+  line 5
+  line 6
+  line 7
+  line 8
+  line 9
+  line 10
+  line 11
+  line 12
+
+  Worked for 7s • 10:59
+
+■ Failed to edit the selected prompt: the selected prompt is a steer and cannot be edited independently
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› steer text here
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269e7-bc40-70e1-bf5d-98775ac69aa5
+

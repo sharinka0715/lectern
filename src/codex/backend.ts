@@ -42,6 +42,14 @@ import { setCodexPlanMode } from './plan-mode';
 import { codexDialogCard, isMcpApproval } from './dialogs';
 import type { NativeQuestionScreen } from '../shared/native-question';
 import type { QuestionAction } from '../shared/question-action';
+import { codexSkillItems, codexSkillsScript } from './skills';
+import { codexStartsTurn } from '../shared/codex-commands';
+import { codexSendsCommand, commandReady, longCommandLanded, longCommandParts, threadLocked } from './commands';
+import { codexTitleScript, namedAs, parseCodexTitle, renameSavedThread } from './rename';
+import { normalizeSessionTitle } from '../shared/session-title';
+import { SIDE_MARK, codexSideView, otherThreadView, parseSideAnswer, sideAnswerScript } from './side';
+import { codexRewindable, promptRestored, selectedPrompt, selectionIs, steerRefused } from './rewind';
+import { CodexQueueMemory, CodexQueueStopped, holdsStoppedQueue, queuedOriginal, withdrawCodexQueue, type CodexQueueKeys } from './queue';
 import { spanDigest } from '../agy/backend';
 import type { CodexRead } from './adapter';
 
@@ -103,6 +111,8 @@ export class CodexBackend implements CliBackend {
   private readonly progress = new Map<string, { updatedAt?: string; value: { inode: string; size: number; completedThrough?: number } }>();
   /** Messages sent until their replies show (agy/send-start.ts): at work meanwhile. */
   private readonly starts = new SendStarts();
+  /** What Lectern queued in each pane (queue.ts): the screen shows the first rows of each only. */
+  private readonly queued = new CodexQueueMemory();
   /** The model lists read on each machine (models.ts), and the last one, which the status row reads (codexObservation). */
   private readonly catalogs = new CodexCatalogs();
   private readonly machineCatalogs = new Map<string, ModelCatalog>();
@@ -170,9 +180,11 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
     return { panes: parseCodexPanes(paneRows), screens, threads: parseCodexThreads(text.slice(at + separator.length)) };
   }
   /** The thread a live pane's status line names (thread-id), when it shows; a new chat's pane learns it here. */
-  private async follow(workspace: Workspace, pane: CodexPane, screen: CodexScreen | undefined): Promise<string | undefined> {
+  private async follow(workspace: Workspace, pane: CodexPane, screen: CodexScreen | undefined, capture = ''): Promise<string | undefined> {
     const reported = screen?.statusLine?.threadId?.toLowerCase();
     if (!pane.sessionId || !codexAlive(pane) || !reported || !UUID.test(reported)) return pane.threadId;
+    // A side conversation or a subagent shown in the pane names its own thread there: the pane's stays.
+    if (otherThreadView(capture, screen!)) return pane.threadId;
     if (!pane.threadId) {
       await this.rebind(workspace, pane.id, pane.sessionId, reported);
       this.alias(pane.sessionId, reported);
@@ -209,7 +221,7 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
     const sessions: SessionInfo[] = [], listed = new Set<string>();
     for (const pane of panes) {
       const capture = found.screens.get(pane.id);
-      const thread = await this.follow(workspace, pane, capture ? parseCodexScreen(capture) : undefined) ?? this.threadOf(pane.sessionId ?? '', pane);
+      const thread = await this.follow(workspace, pane, capture ? parseCodexScreen(capture) : undefined, capture) ?? this.threadOf(pane.sessionId ?? '', pane);
       const sessionId = pane.sessionId ?? thread;
       if (!sessionId || listed.has(sessionId)) continue;
       const row = thread ? rows.get(thread) : undefined;
@@ -334,6 +346,11 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
       const [state, capture = ''] = stdout.toString('utf8').split('\0');
       if (state.trim() === 'gone' || state.startsWith('1|')) throw new Error(t('codex.startFailed', { reason: capture.trim().split('\n').slice(-3).join(' ') || 'exited' }));
       const screen = parseCodexScreen(capture);
+      // The thread is still open in another Codex process (its writer lock: after a /fork, /clear or /new there).
+      if (threadLocked(capture)) {
+        await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.startup.locked' });
+        throw new Error(t('codexCommands.threadLocked'));
+      }
       if (screen.dialog?.asks) return undefined;
       if (screen.composer) {
         const id = screen.statusLine?.threadId?.toLowerCase();
@@ -419,7 +436,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const live = !!pane && codexAlive(pane);
       const screen = live ? parseCodexScreen(capture) : undefined;
       if (pane && live) {
-        const named = await this.follow(workspace, pane, screen);
+        const named = await this.follow(workspace, pane, screen, capture);
         // /clear in the pane: it is another session's now; this one reads as history.
         if (pane.sessionId !== sessionId.toLowerCase()) return again ? this.readSession(workspace, sessionId, false) : this.unread(sessionId);
         // A new chat's thread, named in this read (or known to its pane only): its rollout is read right away.
@@ -540,11 +557,164 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   async listSubagents(): Promise<SubagentFile[]> { return []; }
   async readSubagent(): Promise<SubagentRead> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
   async readSubagentOlder(): Promise<HistoryPage> { return { jsonl: Buffer.alloc(0) }; }
-  async forkSession(): Promise<{ original: SessionInfo; fork: SessionInfo }> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
-  async renameSession(): Promise<SessionInfo> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
-  async rewindTo(): Promise<{ restoredDraft: string }> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
-  async askBtw(): Promise<string[]> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
-  async skillCatalog(): Promise<CompletionItem[]> { return []; }
+  /**
+   * Codex's /fork: typed into the idle box, its worktree choice in a repository answered with the current one (the only
+   * folder Lectern follows), the pane then on a new thread its status line names ("• Fork created. You can continue
+   * here."), listed on its own. The original stays as history: Codex keeps its writer lock until this process exits, so
+   * it cannot be resumed in another pane meanwhile (sandbox-probed, 0.177.3).
+   */
+  async forkSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const original = pane.threadId ?? this.threadOf(sessionId);
+    if (!original) throw new Error(t('codexCommands.forkBeforeFirstMessage'));
+    const title = (await this.discover(workspace)).sessions.find(item => item.id === sessionId)?.title ?? t('backend.newConversation');
+    await this.sendMessage(workspace, sessionId, '/fork', 'send', true);
+    let fork: string | undefined;
+    for (const end = Date.now() + 15_000; !fork && Date.now() < end; await delay(200)) {
+      const screen = parseCodexScreen(await this.capture(workspace, pane.id, true)), id = screen.statusLine?.threadId?.toLowerCase();
+      if (id && UUID.test(id) && id !== original) fork = id;
+    }
+    if (!fork) throw new Error(t('codexCommands.forkUnconfirmed'));
+    await this.rebind(workspace, pane.id, fork, fork);
+    if (original !== sessionId) this.alias(sessionId, original);
+    this.reads.delete(this.key(workspace, sessionId));
+    diagnostic.event('codex.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id });
+    return { original: { id: sessionId, title, path: `codex:${original}`, mapping: 'unbound', status: 'history' },
+      fork: { id: fork, title, path: `codex:${fork}`, paneId: pane.id, mapping: 'exact', status: 'idle' } };
+  }
+  /** A worktree choice after /fork or /new in a repository ("Where should the … conversation run?"): its first choice,
+   * the current worktree, with its number (bound to the dialog's rows). True when it was there and answered. */
+  private async chooseCurrentWorktree(workspace: Workspace, pane: CodexPane): Promise<boolean> {
+    for (const end = Date.now() + 3000; Date.now() < end; await delay(100)) {
+      const frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame), dialog = screen.dialog;
+      if (screen.composer) return false;
+      if (!dialog || !/^Where should the (?:forked|new) conversation run\?$/u.test(dialog.title) || !/^Use current Git worktree\b/u.test(dialog.options[0]?.label ?? '')) continue;
+      await this.keyCommand(workspace, pane, frame, dialog.span, ['1']).catch(error => { if (!(error instanceof CodexKeyNotSent)) throw error; });
+      diagnostic.event('codex.worktree_choice', { workspaceId: workspace.id, paneId: pane.id, title: dialog.title });
+      return true;
+    }
+    return false;
+  }
+  /** The thread's name as Codex keeps it (rename.ts: its database, else session_index.jsonl). */
+  private async threadTitle(workspace: Workspace, thread: string) {
+    const { stdout } = await this.transport.run(workspace, codexTitleScript(thread), { tag: 'codex.title' });
+    return parseCodexTitle(stdout.toString('utf8'));
+  }
+  /**
+   * Codex's /rename: typed into the running pane (Codex takes it mid-turn too), done once its database (or index) has
+   * the title, which the sidebar, the tab and the title bar read. A saved thread is renamed without a session
+   * (rename.ts renameSavedThread).
+   */
+  async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
+    const title = normalizeSessionTitle(value), thread = this.threadOf(sessionId);
+    if (!thread) throw new Error(t('codexCommands.renameBeforeFirstMessage'));
+    const session = (await this.discover(workspace)).sessions.find(item => item.id === sessionId);
+    if (!session) throw new Error(t('backend.sessionNotFound'));
+    const renamed: SessionInfo = { ...session, title, titleSource: 'custom' };
+    if (namedAs(await this.threadTitle(workspace, thread), title)) return renamed;
+    if (session.paneId && session.status !== 'history') {
+      await this.sendMessage(workspace, sessionId, `/rename ${title}`, 'command');
+      for (const end = Date.now() + 10_000; Date.now() < end; await delay(150))
+        if (namedAs(await this.threadTitle(workspace, thread), title)) return renamed;
+      throw new Error(t('backend.renameUnconfirmed', agentWords('codex')));
+    }
+    await this.requireTools(workspace, ['codex']);
+    await renameSavedThread(this.transport, workspace, { command: this.command, thread, title });
+    if (!namedAs(await this.threadTitle(workspace, thread), title)) throw new Error(t('backend.renameUnverified', agentWords('codex')));
+    return renamed;
+  }
+  /**
+   * Codex's rewind (rewind.ts): Esc, Esc (each bound to the empty box as read), ← once for each later prompt it lists
+   * (one command), the selection checked to be the prompt, Enter; the prompt is back in Codex's box (and from there in
+   * Lectern's). Selection not as expected: Esc leaves the browser, nothing rewound. Codex keeps the thread and writes a
+   * new rollout file: the next read finds it (read.ts) and the history before it by its history_base.
+   */
+  async rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const listed = codexRewindable(prompts), target = listed[0];
+    if (!target || target !== prompts[0]) throw new Error(t('controller.rewindTargetUnverified'));
+    let frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
+    if (codexBoxRefusal(screen) || screen.busy || screen.pending || screen.hints?.backtrack) throw new Error(t('controller.confirmIdleEmpty'));
+    const span = { top: screen.composer!.span.top, footer: screen.composer!.span.bottom };
+    const key = async (keys: string[]) => {
+      try { frame = await this.keyCommand(workspace, pane, frame, span, keys); }
+      catch (error) { if (error instanceof CodexKeyNotSent) throw new Error(t('controller.confirmIdleEmpty')); throw error; }
+      screen = parseCodexScreen(frame);
+    };
+    const settle = async (test: () => boolean) => { for (let read = 0; read < 25 && !test(); read++) { await delay(80); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); } return test(); };
+    const leave = async () => { if (screen.hints?.backtrack) await this.keyCommand(workspace, pane, frame, span, ['Escape']).catch(() => undefined); };
+    await key(['Escape']);
+    if (!await settle(() => screen.hints?.backtrack === 'primed')) throw new Error(t('codexCommands.rewindNotOpened'));
+    await key(['Escape']);
+    if (!await settle(() => screen.hints?.backtrack === 'browsing' && !!selectedPrompt(frame, screen))) { await leave(); throw new Error(t('codexCommands.rewindNotOpened')); }
+    if (listed.length > 1) {
+      await key(Array.from({ length: listed.length - 1 }, () => 'Left'));
+      // Until two reads in a row select the same rows (Codex scrolls the transcript to the selection).
+      let last = '';
+      await settle(() => { const now = JSON.stringify(selectedPrompt(frame, screen)); const same = now === last; last = now; return same; });
+    }
+    if (!selectionIs(selectedPrompt(frame, screen), target)) { await leave(); throw new Error(t('controller.rewindTargetUnverified')); }
+    await key(['Enter']);
+    if (await settle(() => promptRestored(screen, target) || steerRefused(frame)) && !steerRefused(frame)) {
+      diagnostic.event('codex.rewound', { workspaceId: workspace.id, sessionId, paneId: pane.id, back: listed.length });
+      return { restoredDraft: target };
+    }
+    if (steerRefused(frame) && screen.composer && !screen.composer.empty) await this.eraseBox(workspace, pane, frame, target).catch(() => false);
+    throw new Error(t(steerRefused(frame) ? 'codexCommands.rewindSteer' : 'controller.restoreDraftUnchecked'));
+  }
+  /**
+   * Codex's side conversation (side.ts): `/side <question>` typed into the box (also mid-turn), the answer read from the
+   * side's own rollout once its turn ends, then the side closed (Ctrl+C in its empty box, "Archive" chosen in Codex's
+   * question: Lectern's panel keeps the answer). The main turn goes on meanwhile.
+   */
+  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const main = pane.threadId ?? this.threadOf(sessionId);
+    if (!main) throw new Error(t('codexCommands.sideBeforeFirstMessage'));
+    const mark = (await this.transport.run(workspace, SIDE_MARK, { tag: 'codex.side.mark' })).stdout.toString('utf8').trim();
+    if (!mark.startsWith('/')) throw new Error(t('controller.btwNoAnswer'));
+    try {
+      await this.sendMessage(workspace, sessionId, `/side ${question.replace(/\s+/gu, ' ').trim()}`, 'command', true);
+      let answer: string | null | undefined, opened = false;
+      for (const started = Date.now(); answer === undefined; await delay(250)) {
+        const found = parseSideAnswer((await this.transport.run(workspace, sideAnswerScript(main, mark), { tag: 'codex.side.answer' })).stdout.toString('utf8'));
+        if (found.answer !== undefined) { answer = found.answer; break; }
+        if (!opened) {
+          const frame = await this.capture(workspace, pane.id, true);
+          opened = !!found.file || codexSideView(frame).open;
+          // Codex refused it ("■ '/side' is unavailable until the current conversation has started…"): said as it says it.
+          const refusal = !opened && Date.now() - started > 3000 ? /^■ ('\/side' .*)$/mu.exec(frame.replace(SGR, ''))?.[1] : undefined;
+          if (refusal || (!opened && Date.now() - started > 10_000)) throw new Error(refusal ?? t('codexCommands.sideNotOpened'));
+        }
+        if (Date.now() - started > 600_000) throw new Error(t('controller.btwNoAnswer'));
+      }
+      await this.closeSide(workspace, pane);
+      if (!answer) throw new Error(t('controller.btwNoAnswer'));
+      diagnostic.event('codex.side.answered', { workspaceId: workspace.id, sessionId, paneId: pane.id, lines: answer.split('\n').length });
+      return answer.split('\n');
+    } finally {
+      await this.transport.run(workspace, `rm -f ${q(mark)}`, { tag: 'codex.side.unmark' }).catch(() => undefined);
+    }
+  }
+  /** Close Codex's side conversation (side.ts codexSideView): Ctrl+C only in its empty, focused box (bound to its rows),
+   * then "Archive" in Codex's question (→, checked focused, Enter). A side Lectern cannot close so stays for the user. */
+  private async closeSide(workspace: Workspace, pane: CodexPane): Promise<void> {
+    for (let step = 0; step < 6; step++) {
+      const frame = await this.capture(workspace, pane.id, true), view = codexSideView(frame);
+      if (!view.open) return;
+      const span = view.archive ? { top: view.archive.top, footer: view.archive.bottom } : view.box !== undefined ? { top: Math.max(0, view.box - 1), footer: view.box + 1 } : undefined;
+      if (!span) break;
+      const keys = view.archive ? [view.archive.focused ? 'Enter' : 'Right'] : ['C-c'];
+      await this.keyCommand(workspace, pane, frame, span, keys).catch(error => { if (!(error instanceof CodexKeyNotSent)) throw error; });
+      await delay(150);
+    }
+    diagnostic.event('codex.side.left_open', { workspaceId: workspace.id, paneId: pane.id }, 'warn');
+  }
+  /** The folder's skills as Codex lists them to its model (skills.ts: `codex debug prompt-input`, no request). */
+  async skillCatalog(workspace: Workspace): Promise<CompletionItem[]> {
+    const { stdout } = await this.transport.run(workspace, codexSkillsScript(this.command, workspace.cwd), { tag: 'codex.skills', timeoutMs: 30_000, maxBytes: 8 * 1024 * 1024 });
+    return codexSkillItems(stdout.toString('utf8'));
+  }
   /** The machine's model list as Codex's /model offers it (models.ts: its catalog, its configuration, the sign-in; no
    * request, no quota), read in the folder (a trusted project's .codex/config.toml counts). Kept for the status row. */
   async modelCatalog(workspace: Workspace): Promise<ModelCatalog> {
@@ -614,46 +784,63 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
    * mid-turn: Codex takes it into the running turn). Both keys are bound to the box as checked. Never Ctrl+C or Ctrl+D
    * (an empty idle box quits Codex at once). Done once the box is empty again; a text still there is said, not resent.
    */
-  async sendMessage(workspace: Workspace, sessionId: string, text: string, mode: 'send' | 'queue' | 'steer' = 'send'): Promise<void> {
+  async sendMessage(workspace: Workspace, sessionId: string, text: string, mode: 'send' | 'queue' | 'steer' | 'command' = 'send', asCommand = false): Promise<void> {
     if (!text.trim()) throw new Error(t('controller.invalidMessage'));
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n?/g, '\n'))) throw new Error(t('controller.invalidMessage'));
     const pane = await this.livePane(workspace, sessionId);
-    const pasted = codexPasteText(text);
-    // The paste is bound to the box as read; refused (Codex redrew it: nothing sent), read again, at most three times.
-    let before: CodexScreen, frame: string | undefined;
-    for (let attempt = 0; frame === undefined; attempt++) {
-      const frame0 = await this.capture(workspace, pane.id, true);
-      before = parseCodexScreen(frame0);
-      const refusal = codexBoxRefusal(before);
-      if (refusal === 'no-box') throw new Error(t('controller.nativeInputBusyWait'));
-      if (refusal) throw new Error(t('codex.draftInBox'));
-      const box = before.composer!;
-      try { frame = await this.keyCommand(workspace, pane, frame0, { top: box.span.top, footer: box.span.bottom }, [], pasted); }
-      catch (error) {
-        if (!(error instanceof CodexKeyNotSent)) throw error;
-        if (attempt >= 2) throw new Error(t('controller.nativeInputBusyWait'));
-        await delay(150);
+    // A built-in Lectern sends goes as typed (commands.ts); any other text that starts with `/` or `!` after a space.
+    const command = asCommand || codexSendsCommand(text), pasted = codexPasteText(text, command);
+    const holds = (capture: string, screen: CodexScreen) => command ? commandReady(capture, screen, pasted) || longCommandLanded(screen, longCommandParts(pasted, true))
+      : codexPasteLanded(screen.composer, pasted) && !screen.composer!.popup;
+    // A command over LARGE_PASTE characters (a long /goal) goes in two pastes, its name first: pasted whole, Codex would
+    // fold it into "[Pasted Content N chars]" and send that as a prompt (sandbox-probed, 0.177.3).
+    const parts = longCommandParts(pasted, command);
+    let before: CodexScreen | undefined, frame = '', landed: CodexScreen | undefined;
+    for (const [index, part] of parts.entries()) {
+      const last = index === parts.length - 1;
+      const done = (capture: string, screen: CodexScreen) => last ? holds(capture, screen) || parts.length > 1 && longCommandLanded(screen, parts)
+        : !!screen.composer && !screen.composer.popup && screen.composer.text.trim() === part.trim();
+      // The paste is bound to the box as read; refused (Codex redrew it: nothing sent), read again, at most three times.
+      let sent: string | undefined;
+      for (let attempt = 0; sent === undefined; attempt++) {
+        const frame0 = await this.capture(workspace, pane.id, true), screen0 = parseCodexScreen(frame0);
+        if (!index) {
+          before = screen0;
+          const refusal = codexBoxRefusal(screen0);
+          if (refusal === 'no-box') throw new Error(t('controller.nativeInputBusyWait'));
+          if (refusal) throw new Error(t('codex.draftInBox'));
+        } else if (!screen0.composer) throw new Error(t('codex.notLanded'));
+        const box = screen0.composer!;
+        try { sent = await this.keyCommand(workspace, pane, frame0, { top: box.span.top, footer: box.span.bottom }, [], part); }
+        catch (error) {
+          if (!(error instanceof CodexKeyNotSent)) throw error;
+          if (attempt >= 2) throw new Error(t('controller.nativeInputBusyWait'));
+          await delay(150);
+        }
+      }
+      frame = sent;
+      landed = undefined;
+      for (let attempt = 0; attempt < 20 && !landed; attempt++) {
+        const screen = parseCodexScreen(frame);
+        if (done(frame, screen)) landed = screen;
+        else { await delay(100); frame = await this.capture(workspace, pane.id, true); }
+      }
+      if (!landed) {
+        await this.eraseBox(workspace, pane, frame, pasted).catch(() => {});
+        throw new Error(t('codex.notLanded'));
       }
     }
-    let landed: CodexScreen | undefined;
-    for (let attempt = 0; attempt < 20 && !landed; attempt++) {
-      const screen = parseCodexScreen(frame);
-      if (codexPasteLanded(screen.composer, pasted) && !screen.composer!.popup) landed = screen;
-      else { await delay(100); frame = await this.capture(workspace, pane.id, true); }
-    }
-    if (!landed) {
-      await this.eraseBox(workspace, pane, frame, pasted).catch(() => {});
-      throw new Error(t('codex.notLanded'));
-    }
+    if (!landed) throw new Error(t('codex.notLanded'));
     const busy = !!before!.busy || !!landed.busy || this.starts.pending(pane.id);
-    const key = busy && mode !== 'steer' ? 'Tab' : 'Enter';
+    // A command (`command`: /goal, /rename while a reply runs) goes in at once with Enter (Codex runs those mid-turn).
+    const key = busy && mode !== 'steer' && mode !== 'command' ? 'Tab' : 'Enter';
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
     // The key bound to the box holding the paste; refused, again while the box still holds it (three times at most).
     let after: string | undefined;
     for (let attempt = 0; after === undefined; attempt++) {
-      const box = parseCodexScreen(frame).composer;
-      if (!box || !codexPasteLanded(box, pasted)) throw new Error(t('codex.notSent'));
+      const screen = parseCodexScreen(frame), box = screen.composer;
+      if (!box || !holds(frame, screen)) throw new Error(t('codex.notSent'));
       try { after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [key]); }
       catch (error) {
         if (!(error instanceof CodexKeyNotSent) || attempt >= 2) throw error instanceof CodexKeyNotSent ? new Error(t('codex.notSent')) : error;
@@ -666,7 +853,10 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       if (attempt === 29) throw new Error(t('codex.sendUnconfirmed'));
       await delay(100); after = await this.capture(workspace, pane.id, true);
     }
-    if (key === 'Enter' && !busy) this.starts.note(pane.id);
+    if (key === 'Enter' && !busy && codexStartsTurn(text)) this.starts.note(pane.id);
+    if (key === 'Tab') this.queued.note(pane.id, pane.pid, text);
+    // /fork and /new in a repository ask where the conversation runs: in this folder (the one Lectern follows).
+    if (command && key === 'Enter' && /^\/(?:fork|new)(?:\s|$)/u.test(text.trim())) await this.chooseCurrentWorktree(workspace, pane);
     diagnostic.event('codex.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, key, mode, length: text.length });
   }
   /**
@@ -719,11 +909,15 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     return false;
   }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
-    if (action.kind === 'queue' || action.kind === 'steer') {
+    // `command`: a /goal typed during a reply, which Codex runs at once (Enter, not the queue's Tab).
+    if (action.kind === 'queue' || action.kind === 'steer' || action.kind === 'command') {
       await this.livePane(workspace, sessionId, { paneId, pid: panePid });
       await this.sendMessage(workspace, sessionId, action.text, action.kind);
       return {};
     }
+    if (action.kind === 'withdrawQueue') return this.withdrawQueue(workspace, sessionId, { paneId, pid: panePid });
+    if (action.kind === 'flushQueue') { await this.flushQueue(workspace, sessionId, { paneId, pid: panePid }); return {}; }
+    if (action.kind === 'sendRestored') { await this.sendRestored(workspace, sessionId, { paneId, pid: panePid }, action.text, action.original); return {}; }
     if (action.kind === 'planMode') {
       const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
       await setCodexPlanMode({ capture: () => this.capture(workspace, pane.id, true), key: (frame, span, keys) => this.keyCommand(workspace, pane, frame, span, keys) }, action.on === true);
@@ -734,9 +928,67 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // A message just sent whose turn Codex has not drawn yet: its busy row is waited for (a second at most) before Esc.
     const starting = this.starts.pending(pane.id);
     this.starts.forget(pane.id);
+    const before = parseCodexScreen(await this.capture(workspace, pane.id, true));
     const { stdout } = await this.transport.run(workspace, stopScript(this.tmux, pane.id, starting ? 50 : 1), { tag: 'codex.stop' });
-    diagnostic.event('codex.stop', { workspaceId: workspace.id, sessionId, paneId: pane.id, starting, sent: stdout.toString('ascii').trim() === 'sent' });
+    const sent = stdout.toString('ascii').trim() === 'sent';
+    diagnostic.event('codex.stop', { workspaceId: workspace.id, sessionId, paneId: pane.id, starting, sent, queued: before.pending?.queued.length ?? 0 });
+    // Codex puts the queue back into its box on a stop (one per line): it goes back to Lectern's box instead.
+    return sent && before.pending?.queued.length ? this.takeStoppedQueue(workspace, pane, before) : {};
+  }
+  /** After a stop with messages queued: once Codex's box shows them all (Lectern's own text for each), the box emptied
+   * and the text returned (`withdrawn`). Anything else in the box stays there (the turn controls say so). */
+  private async takeStoppedQueue(workspace: Workspace, pane: CodexPane, before: CodexScreen): Promise<TurnActionResult> {
+    const recorded = this.queued.texts(pane.id, pane.pid), used = new Set<number>();
+    const texts = before.pending!.queued.map(item => { const at = queuedOriginal(item, recorded, used); if (at !== undefined) used.add(at); return at === undefined ? undefined : recorded[at]; });
+    for (let read = 0; read < 30; read++) {
+      await delay(100);
+      const frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
+      if (screen.busy) continue;
+      const known = texts.every((text): text is string => text !== undefined) ? texts : undefined;
+      const shown = known && holdsStoppedQueue(screen.composer, known) ? known.join('\n') : !known && screen.composer && !screen.composer.empty && !screen.composer.folded ? screen.composer.text : undefined;
+      if (shown === undefined) { if (screen.composer && !screen.composer.empty) break; continue; }
+      if (!await this.eraseBox(workspace, pane, frame, shown).catch(() => false)) break;
+      if (known) this.queued.forget(pane.id, pane.pid, known);
+      diagnostic.event('codex.stop.queue_withdrawn', { workspaceId: workspace.id, paneId: pane.id, queued: texts.length, recorded: !!known });
+      return { withdrawn: shown };
+    }
+    diagnostic.event('codex.stop.queue_left', { workspaceId: workspace.id, paneId: pane.id, queued: texts.length }, 'warn');
     return {};
+  }
+  /** The queue's keys for this pane (queue.ts): guarded Alt+↑, the box emptied of a text. */
+  private queueKeys(workspace: Workspace, pane: CodexPane): CodexQueueKeys {
+    return { capture: () => this.capture(workspace, pane.id, true), key: (frame, span, keys) => this.keyCommand(workspace, pane, frame, span, keys),
+      erase: (frame, text) => this.eraseBox(workspace, pane, frame, text) };
+  }
+  /** "Back to the box": every queued message taken back (queue.ts withdrawCodexQueue) while the reply goes on, their
+   * text for Lectern's box. Those the reply's end sent meanwhile are said (`alreadySent`). */
+  private async withdrawQueue(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<TurnActionResult> {
+    const pane = await this.livePane(workspace, sessionId, expected);
+    const result = await withdrawCodexQueue(this.queueKeys(workspace, pane), this.queued.texts(pane.id, pane.pid), parseCodexScreen).catch(error => { throw queueError(error); });
+    this.queued.forget(pane.id, pane.pid, result.texts);
+    diagnostic.event('codex.queue_withdrawn', { workspaceId: workspace.id, sessionId, paneId: pane.id, taken: result.texts.length, sent: result.sent, stopped: result.stopped });
+    return { ...(result.texts.length && { withdrawn: result.texts.join('\n') }), ...((result.sent || (result.stopped && !result.texts.length)) && { alreadySent: true }) };
+  }
+  /** "Send the queue now" (user's choice, 2026-12-12: a steer): the queue taken back, then its text sent with Enter, which
+   * Codex takes into the running turn (or, the turn having ended, as the next prompt). */
+  private async flushQueue(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId, expected);
+    const result = await withdrawCodexQueue(this.queueKeys(workspace, pane), this.queued.texts(pane.id, pane.pid), parseCodexScreen).catch(error => { throw queueError(error); });
+    this.queued.forget(pane.id, pane.pid, result.texts);
+    diagnostic.event('codex.queue_flushed', { workspaceId: workspace.id, sessionId, paneId: pane.id, taken: result.texts.length, sent: result.sent, stopped: result.stopped });
+    if (result.texts.length) await this.sendMessage(workspace, sessionId, result.texts.join('\n'), 'steer');
+    if (result.stopped) throw queueError(new CodexQueueStopped(result.stopped));
+  }
+  /** Send what Lectern's box holds in place of the prompt a rewind put back into Codex's box (`original`): Codex's box
+   * emptied of it (checked to hold it), then the text sent as usual. */
+  private async sendRestored(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }, text: string, original: string): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId, expected);
+    const frame = await this.capture(workspace, pane.id, true), box = parseCodexScreen(frame).composer;
+    if (box && !box.empty) {
+      if (!box.folded && box.text.replace(/\s+/gu, '') !== original.replace(/\s+/gu, '')) throw new Error(t('controller.nativeDraftChanged'));
+      if (!await this.eraseBox(workspace, pane, frame, original)) throw new Error(t('codex.draftInBox'));
+    }
+    await this.sendMessage(workspace, sessionId, text);
   }
   /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key. True
    * when the dialog closed (the card can go now). */
@@ -839,6 +1091,11 @@ function keptSample(previous: CodexTokenSample | undefined, sample: CodexTokenSa
   const id = sample.rateLimits?.limit_id;
   if (id === undefined || id === null || id === 'codex' || !previous?.rateLimits) return sample;
   return { ...sample, rateLimits: previous.rateLimits };
+}
+/** A queue operation's stop as said to the user (queue.ts CodexQueueStopped); other errors as they are. */
+function queueError(error: unknown): Error {
+  if (!(error instanceof CodexQueueStopped)) return error instanceof Error ? error : new Error(String(error));
+  return new Error(t(error.reason === 'screen' ? 'codexCommands.queueScreen' : error.reason === 'unread' ? 'codexCommands.queueUnread' : 'codexCommands.queueUnconfirmed'));
 }
 /** A machine as the model lists are kept by (models.ts CodexCatalogs). */
 const machineKey = (workspace: Pick<Workspace, 'kind' | 'host' | 'port'>) => `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}`;

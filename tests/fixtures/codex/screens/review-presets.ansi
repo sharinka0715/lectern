@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [1mSelect a review preset[0m[39m[49m
+
+
+[1;7m› 1. Review against a base branch  [0;7m[39m[49m(PR Style)[1m
+[0m[39m[49m  2. Review uncommitted changes
+  3. Review a commit
+  4. Custom review instructions
+
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

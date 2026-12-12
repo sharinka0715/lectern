@@ -2,12 +2,16 @@ import type { CompletionItem, CompletionQuery } from '../shared/types';
 import { isEnterKey } from './enter-key';
 
 export interface CompletionToken extends CompletionQuery { start: number; end: number }
-/** selectionStart/End and JS slice both use UTF-16 offsets (including emoji before the trigger). */
-export function completionAt(value: string, caret: number, selectionEnd = caret): CompletionToken | undefined {
+/** selectionStart/End and JS slice both use UTF-16 offsets (including emoji before the trigger). `skills`: the CLI
+ * names a skill in a prompt with this sigil (Codex CLI's `$name`), anywhere a word starts. */
+export function completionAt(value: string, caret: number, selectionEnd = caret, skills?: '$'): CompletionToken | undefined {
   if (caret !== selectionEnd || caret < 0 || caret > value.length) return;
   const left = value.slice(0, caret), right = value.slice(caret);
   const slash = /^[ \t]*\/([\p{L}\p{N}\p{M}_:./-]*)$/u.exec(left);
   if (slash && slash[1].length <= 1024) return { kind: 'slash', prefix: slash[1], start: left.indexOf('/'), end: caret + (/^[\p{L}\p{N}\p{M}_:./-]*/u.exec(right)?.[0].length ?? 0) };
+  // Codex reads `$name` with ASCII letters, digits, `_`, `-` (and `:` for a plugin's skill) after a space or the start.
+  const skill = skills && /(?:^|[\s。、？！（(])\$([A-Za-z0-9_:-]{0,200})$/u.exec(left);
+  if (skill) return { kind: 'skill', prefix: skill[1], start: caret - skill[1].length - 1, end: caret + (/^[A-Za-z0-9_:-]*/u.exec(right)?.[0].length ?? 0) };
   // Search only the current line. A mention must have a word boundary (not an email).
   // Support spaces via quotes and backslash escaping, without treating following prose as a path.
   const line = left.slice(Math.max(left.lastIndexOf('\n') + 1, caret - 2050));
@@ -24,7 +28,7 @@ export function applyCompletion(value: string, token: CompletionToken, item: Com
   const directory = item.kind === 'directory';
   const path = item.value + (directory ? '/' : '');
   const quote = !/^[\p{L}\p{N}\p{M}_./-]+$/u.test(path);
-  const inserted = item.kind === 'command' ? '/' + item.value : quote ? '@"' + path + '"' : '@' + path;
+  const inserted = item.kind === 'command' ? '/' + item.value : item.kind === 'skill' ? '$' + item.value : quote ? '@"' + path + '"' : '@' + path;
   const suffix = value.slice(token.end);
   // A directory keeps the caret inside any quotes so the user can continue walking the tree.
   const spacer = directory || /^\s/u.test(suffix) ? '' : ' ';

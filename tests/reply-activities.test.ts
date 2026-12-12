@@ -7,7 +7,7 @@ const call = (id: string, name: string, textOffset: number | null | undefined, i
   ({ id, name, input: JSON.stringify(input), textOffset, ...extra });
 const delivered = (id: string, textOffset: number, toolsBefore: number) => ({ id, source: 'agent' as const, text: '核对完毕', textOffset, toolsBefore });
 const shape = (part: ReplyPart): unknown => part.kind === 'text' ? part.text : part.kind === 'image' ? part.attachment.name : part.kind === 'notice' ? part.notice.id
-  : part.kind === 'question' ? `question:${part.tool.id}` : part.kind === 'process' ? { process: part.index, parts: part.parts.map(shape) }
+  : part.kind === 'question' ? `question:${part.tool.id}` : part.kind === 'review' ? `review:${part.tool.id}` : part.kind === 'process' ? { process: part.index, parts: part.parts.map(shape) }
   : part.rows.map(row => row.kind === 'peer' ? row.peer.id : row.tool.id);
 const layout = (message: Parameters<typeof replyParts>[0], compact = true, showThinkingAsText = false) => replyParts(message, compact, showThinkingAsText).map(shape);
 

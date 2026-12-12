@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› hold please cx:qhold
+
+
+• streaming part one
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Queued follow-up inputs
+  ↳ q one
+    shift+← edit last queued message
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› q two line a
+  q two line b
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269f0-db9b-7a03-8046-48fac3599324
+  tab to queue message · esc to interrupt

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import { joinList, t, type MessageKey } from '../shared/i18n';
 import { useAgentWords } from './agents';
-import { File, Folder, Slash } from 'lucide-react';
+import { DollarSign, File, Folder, Slash } from 'lucide-react';
 import type { ChatView, CompletionItem } from '../shared/types';
 import { applyCompletion, completionAction, completionAt } from './completion-input';
 import { imeOwnsKey } from './enter-key';
@@ -26,13 +26,13 @@ function CommandNote({ note }: { note: MessageKey }) {
 }
 
 export function useComposerCompletion({ workspaceId, sessionId, view, enabled, agent, value, onValue, inputRef, onFile }: Options) {
-  const { matching: commands, notes } = CLI_COMMANDS[cliOf({ agent })];
+  const { matching: commands, notes, skills } = CLI_COMMANDS[cliOf({ agent })];
   const id = useId(), [focused, setFocused] = useState(false), [composing, setComposing] = useState(false);
   const [range, setRange] = useState([0, 0]), [dismissed, setDismissed] = useState('');
   const [loadingKey, setLoadingKey] = useState('');
   const [result, setResult] = useState<{ key: string; items: CompletionItem[]; index: number }>();
   const restore = useRef<{ text: string; caret: number; workspaceId: string; sessionId: string } | null>(null);
-  const token = enabled && focused && !composing && workspaceId && sessionId ? completionAt(value, range[0], range[1]) : undefined;
+  const token = enabled && focused && !composing && workspaceId && sessionId ? completionAt(value, range[0], range[1], skills?.sigil) : undefined;
   // Include the selection and view identity even when two sessions have identical drafts.
   const key = token ? JSON.stringify([workspaceId, sessionId, view, token.kind, token.start, token.end, token.prefix]) : '';
   const open = !!key && key !== dismissed;
@@ -120,16 +120,16 @@ export function useComposerCompletion({ workspaceId, sessionId, view, enabled, a
   const loading = !items.length && open && loadingKey === key && result?.key !== key;
   useEntrance(box, !!items.length || loading);
   const popup = items.length ? <div ref={box} className="composer-completion">
-    <div id={id} role="listbox" aria-label={t(kind === 'slash' ? 'composer.slashCommands' : 'composer.folderFiles')} className="composer-completion-options">
-      {items.map((item,i) => { const Icon = item.kind === 'command' ? Slash : item.kind === 'directory' ? Folder : File;
+    <div id={id} role="listbox" aria-label={t(kind === 'slash' ? 'composer.slashCommands' : kind === 'skill' ? 'composer.skillList' : 'composer.folderFiles')} className="composer-completion-options">
+      {items.map((item,i) => { const Icon = item.kind === 'command' ? Slash : item.kind === 'skill' ? DollarSign : item.kind === 'directory' ? Folder : File;
         return <div role="option" id={`${id}-option-${i}`} aria-selected={index === i} key={item.kind + item.value}
           onMouseDown={e => e.preventDefault()} onClick={() => accept(item)}>
-          <Icon size={14} aria-hidden="true"/><span title={item.value}>{item.kind === 'command' ? '/' : ''}{item.value}{item.kind === 'directory' ? '/' : ''}</span>
+          <Icon size={14} aria-hidden="true"/><span title={item.value}>{item.kind === 'command' ? '/' : item.kind === 'skill' ? '$' : ''}{item.value}{item.kind === 'directory' ? '/' : ''}</span>
           {item.source === 'builtin' && notes[item.value] && <CommandNote note={notes[item.value]!} />}
           <small>{t(item.kind === 'directory' ? 'composer.directory' : item.kind === 'file' ? 'composer.file' : sources[item.source])}</small>
         </div>;
       })}
     </div><div className="composer-completion-hint">{t('composer.completionHint')}</div>
-  </div> : loading ? <div ref={box} className="composer-completion composer-completion-loading" role="status">{t(kind === 'slash' ? 'composer.findingCommands' : 'composer.findingFiles')}</div> : null;
+  </div> : loading ? <div ref={box} className="composer-completion composer-completion-loading" role="status">{t(kind === 'slash' ? 'composer.findingCommands' : kind === 'skill' ? 'composer.findingSkills' : 'composer.findingFiles')}</div> : null;
   return { inputProps, onKeyDown, popup, composing };
 }

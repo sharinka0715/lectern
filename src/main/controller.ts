@@ -27,7 +27,7 @@ import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
 import { cliScreen } from '../backend/cli-screen';
 import { agentField, cliOf, type CliKind } from '../shared/cli-kinds';
-import { sendableCommand } from '../shared/cli-commands';
+import { CLI_COMMANDS, sendableCommand } from '../shared/cli-commands';
 import { agyGatewayLaunch } from '../agy/models';
 import type { AgyLaunch } from '../agy/discovery';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
@@ -1196,13 +1196,15 @@ export class Controller extends EventEmitter {
       const turnProgress = progressFrame ? parseTurnProgress(progressFrame, editor, result.nativeStatus === 'busy') : undefined;
       // Claude Code's native /goal: the records read, the record before them, the live indicator (goal-observation.ts).
       const goalLive = result.active && !result.hasMore && !result.directoryTrust;
-      const indicator = goalLive && result.viewport ? parseGoalIndicator(result.viewport) : undefined;
+      // Another CLI that shows its goal (Codex CLI's hint row: CliScreenAdapter.goal) reads it from its own screen.
+      const cliGoal = goalLive ? cli?.goal?.() : undefined;
+      const indicator = cliGoal ? cliGoal.indicator : goalLive && result.viewport ? parseGoalIndicator(result.viewport) : undefined;
       const goalPage = goalRecords(watch);
-      if (goalLive && result.viewport) {
+      if (goalLive && (result.viewport || cliGoal)) {
         // A goal just set may not show its indicator yet, even if the records already have it.
         const running = (goalPage.records ?? goalPage.previous)?.status === 'active';
         watch.goalPresent = indicator ? (watch.goalPresent ?? 0) + 1 : 0;
-        watch.goalAbsent = indicator || !running ? 0 : editor ? (watch.goalAbsent ?? 0) + 1 : watch.goalAbsent ?? 0;
+        watch.goalAbsent = indicator || !running ? 0 : (cliGoal ? cliGoal.shown : editor) ? (watch.goalAbsent ?? 0) + 1 : watch.goalAbsent ?? 0;
       }
       const goal = observeGoal({ ...goalPage,
         live: goalLive, indicator, present: watch.goalPresent ?? 0, absent: watch.goalAbsent ?? 0,
@@ -1485,7 +1487,8 @@ export class Controller extends EventEmitter {
   /** Another CLI's rewind (Antigravity CLI's) is one step in its own menu: the prompt (and the prompts after it, to
    * find its row) goes back into its box, and from there into Lectern's (turnControls.restoredDraft). */
   private async promptRewind(watch: Watch, sessionId: string, pane: string, pid: number, uuid: string, turnKey: string) {
-    const prompts = watch.display.getMessages().filter(message => message.role === 'user' && message.source === 'jsonl');
+    // Codex CLI does not list a `!` command among the prompts it rewinds to.
+    const prompts = watch.display.getMessages().filter(message => message.role === 'user' && message.source === 'jsonl' && !(message.shell && cliOf(watch.workspace) === 'codex'));
     const at = prompts.findIndex(message => message.rewindUuid === uuid);
     if (at < 0 || prompts.filter(message => message.rewindUuid === uuid).length !== 1) throw new Error(t('controller.rewindTargetUnverified'));
     const texts = prompts.slice(at).map(message => message.text);
@@ -1599,7 +1602,8 @@ export class Controller extends EventEmitter {
         }
         diagnostic.event('controller.interrupt', { watchId: watch.id, sessionId, reason: 'turn-stop', key: 'Escape', takenBack: back, keepPrompt: action.keepPrompt === true });
         this.publishStop(watch, back ? stopping!.text : undefined);
-        return { takenBack: back };
+        // Codex CLI puts the queue back into its box on a stop: Lectern took it from there for its own box.
+        return { takenBack: back, ...(result?.withdrawn !== undefined && { withdrawn: result.withdrawn }) };
       }
       if (action.kind === 'withdrawQueue') {
         diagnostic.event('controller.queue.withdrawn', { watchId: watch.id, sessionId, length: result?.withdrawn?.length, alreadySent: result?.alreadySent === true });
@@ -1791,7 +1795,9 @@ export class Controller extends EventEmitter {
       if (!terminalResponse && watch && this.watch === watch && watch.workspace.id === workspaceId && watch.sessionId === sessionId) {
         // /goal: a clear (or a setting Claude Code refuses) starts no turn, and a setting shows at
         // once as the goal pill; its "/goal <condition>" bubble comes with Claude's first answer.
-        const nativeCommand = /^\/(compact|rename|goal)(?:\s|$)/.exec(text.trimStart());
+        // Another CLI's own (Codex CLI's /clear, /stop…: CliCommands.promptless) neither.
+        const nativeCommand = /^\/(compact|rename|goal)(?:\s|$)/.exec(text.trimStart())
+          ?? (CLI_COMMANDS[cliOf(target)].promptless?.(text) ? [text, cliOf(target)] : null);
         if (nativeCommand) {
           // Local command feedback cannot acknowledge an optimistic chat turn.
           diagnostic.event('controller.optimistic_user.skipped', { reason: 'native-' + nativeCommand[1], inputCaptureId });

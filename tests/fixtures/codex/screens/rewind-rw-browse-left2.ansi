@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mfirst prompt
+[39m[49m
+[2m  Worked for <1s • 10:58
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0;7m[38;2;238;238;238m[48;2;68;68;68msecond line one[0m[38;2;238;238;238m[48;2;68;68;68m
+  [7msecond line two[0m[38;2;238;238;238m[48;2;68;68;68m
+  [7msecond line three[0m[38;2;238;238;238m[48;2;68;68;68m
+
+[39m[49m
+[2m• [0m[39m[49mREPLY to: second line one
+  second line two
+  second line three
+
+[2m  Worked for <1s • 10:58
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mthird long prompt: alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa
+  quebec romeo sierra tango uniform victor whiskey xray yankee zulu alpha bravo charlie delta echo foxtrot golf hotel
+  india juliet  END
+
+[39m[49m
+[2m• [0m[39m[49mREPLY to: third long prompt: alpha bravo charlie delta echo foxtrot golf hotel india julie
+
+[2m  Worked for <1s • 10:58
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mfourth prompt
+
+[39m[49m
+[2m• [0m[39m[49mREPLY to: fourth prompt
+
+[2m  Worked for <1s • 10:58
+[0m[39m[49m
+[2m[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0;2m[39m[49m Ask Codex to do anything
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[0m[39m[49m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 75% left[39m · [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m ·
+  [38;2;200;169;238mStandard[39m · [38;2;148;153;174m01a269e7-bc40-70e1-bf5d-98775ac69aa5[39m
+  [38;2;99;168;248mBrowsing transcript[2m[39m · [0;1m[39m[49m↑↓/jk[0;2m[39m[49m scroll · [0;1m[39m[49m←→/hl[0;2m[39m[49m prompts · [0;1m[39m[49m^t[0;2m[39m[49m details · [0;1m[39m[49m↵[0;2m[39m[49m rewind · [0;1m[39m[49mesc[0;2m[39m[49m back[0m[39m[49m

@@ -1,0 +1,40 @@
+[38;2;238;238;238m[48;2;68;68;68m
+[39m[49m
+[2m• [0m[39m[49mPrep reply.
+
+[2m  Worked for <1s • 11:04
+[0m[39m[49m
+[2m• [0m[39m[49mUsage: /goal [<objective>|clear|edit|pause|resume] [38;5;8mNo goal is currently set.[39m
+
+[2m• [0m[39m[49mGoal active [38;5;8mObjective: write a haiku about tests[39m
+
+[1mGoal[0m[39m[49m
+[2mStatus: [0m[39m[49mactive
+[2mObjective: [0m[39m[49mwrite a haiku about tests
+[2mTime used: [0m[39m[49m0s
+[2mTokens used: [0m[39m[49m0
+
+[2mCommands: /goal edit, /goal pause, /goal clear[0m[39m[49m
+
+[2m• [0m[39m[49mGoal paused [38;5;8mObjective: write a haiku about tests Time: 4s.[39m
+
+[2m• [0m[39m[49mHaiku draft one.
+
+[2m  Worked for 6s • 11:04
+[0m[39m[49m
+[2m• [0m[39m[49mGoal active [38;5;8mObjective: write a haiku about tests Time: 4s.[39m
+
+[2m• [0m[39m[49mHaiku draft two.
+
+[2m  Worked for 6s • 11:04
+[0m[39m[49m
+[2m• [0m[39m[49mGoal complete: the haiku is written.
+
+[2m  Worked for <1s • 11:04
+[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 75% left[39m · [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m ·
+  [38;2;200;169;238mStandard[39m · [38;2;148;153;174m01a269ed-144d-7cb2-b8d1-3e525891bf22[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts                                                                    [38;5;5mGoal achieved (11s)[39m

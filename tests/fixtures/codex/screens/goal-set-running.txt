@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› prep cx:g
+
+
+• Prep reply.
+
+  Worked for <1s • 11:04
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Goal active Objective: write a haiku about tests
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269ed-144d-7cb2-b8d1-3e525891bf22
+  ← for agents · ? for shortcuts                                                                     Pursuing goal (2s)

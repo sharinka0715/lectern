@@ -5,7 +5,7 @@ import { t, type MessageKey } from './i18n';
 import { builtinCommandNotes, matchingCommands } from './completion-commands';
 import { commandPolicy, type CommandPolicy } from './native-commands';
 import { agyCommandNotes, agyCommandPolicy, agyMatchingCommands } from './agy-commands';
-import { codexCommandPolicy } from './codex-commands';
+import { codexCommandNotes, codexCommandPolicy, codexMatchingCommands, codexMatchingSkills, codexPromptless } from './codex-commands';
 import type { CompletionItem } from './types';
 import type { CliKind } from './cli-kinds';
 
@@ -16,6 +16,11 @@ export interface CliCommands {
   matching(prefix: string, installed?: CompletionItem[]): CompletionItem[];
   /** What a built-in does, beside it in the list where its name alone says too little. */
   notes: Partial<Record<string, MessageKey>>;
+  /** A CLI that names its skills in a prompt with a sigil (Codex CLI's `$name`): the sigil, and its list for a prefix. */
+  skills?: { sigil: '$'; matching(prefix: string, installed?: CompletionItem[]): CompletionItem[] };
+  /** A sent command that writes no prompt of its own (no chat bubble waits for one), beyond Claude Code's /compact,
+   * /rename and /goal. */
+  promptless?(text: string): boolean;
 }
 
 /** The main process's check of what goes to the CLI as typed text (the chat box applies the same policy first): a
@@ -31,5 +36,6 @@ export function sendableCommand(kind: CliKind, text: string): string | undefined
 export const CLI_COMMANDS: Record<CliKind, CliCommands> = {
   claude: { policy: commandPolicy, matching: matchingCommands, notes: builtinCommandNotes },
   agy: { policy: agyCommandPolicy, matching: agyMatchingCommands, notes: agyCommandNotes },
-  codex: { policy: codexCommandPolicy, matching: () => [], notes: {} },
+  codex: { policy: codexCommandPolicy, matching: codexMatchingCommands, notes: codexCommandNotes,
+    skills: { sigil: '$', matching: codexMatchingSkills }, promptless: codexPromptless },
 };

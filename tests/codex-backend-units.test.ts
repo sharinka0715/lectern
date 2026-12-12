@@ -107,12 +107,12 @@ test('codex permission mode through the adapter: the status line Lectern starts 
   assert.deepEqual(['idle-empty', 'plan-mode', 'mode-full-access', 'mode-read-only', 'mode-approve-for-me'].map(mode), ['default', 'plan', 'bypassPermissions', 'readOnly', 'auto']);
 });
 
-test('codex commands: none sent from the box yet (said where to type it); a path is a prompt', () => {
+test('codex commands: a path is a prompt; a panel command is said where to type it (tests/codex-commands.test.ts has the rest)', () => {
   assert.deepEqual(codexCommandPolicy('hello'), { kind: 'text' });
   assert.deepEqual(codexCommandPolicy('/tmp/x is a path'), { kind: 'text' });
-  const blocked = codexCommandPolicy('/compact');
+  const blocked = codexCommandPolicy('/permissions');
   assert.equal(blocked.kind, 'block');
-  assert.match(blocked.kind === 'block' ? blocked.message : '', /\/compact.*Codex CLI|Codex CLI.*\/compact/);
+  assert.match(blocked.kind === 'block' ? blocked.message : '', /\/permissions.*Codex CLI|Codex CLI.*\/permissions/);
 });
 
 test('codex pages and heads of a .zst sent compressed (no zstd on the target)', () => {

@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› first prompt
+
+
+• REPLY to: first prompt
+
+  Worked for <1s • 10:58
+
+• Conversation reverted to this point. File changes are unchanged.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› second line one
+  second line two
+  second line three
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · 5h 75% left · weekly 60% left · Ask for approval · Workspace · Standard · 01a269e7-bc40-
+  70e1-bf5d-98775ac69aa5
+

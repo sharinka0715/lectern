@@ -1,0 +1,40 @@
+                                                                               │ Fake title ×                     +  ›
+  >_ OpenAI Codex (v0.177.3)                                                   │
+     /home/user/project                                            │› what is 2+2 cx:sideplan
+                                                                               │
+                                                                               │
+› hello cx:demo                                                                │• side answer line 1
+                                                                               │  side answer line 2
+                                                                               │  side answer line 3
+• Hello from the fake model.                                                   │  side answer line 4
+                                                                               │  side answer line 5
+  Worked for <1s • 10:57                                                       │  side answer line 6
+                                                                               │  side answer line 7
+                                                                               │  side answer line 8
+                                                                               │
+                                                                               │  Worked for <1s • 10:57
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+───────────────────────────────────────────────────────────────────────────────│
+› Ask Codex to do anything                                                     │›
+───────────────────────────────────────────────────────────────────────────────│
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left│  Fake Model · medium · Ready · Context
+  · Ask for approval · Workspace · Standard · 01a269e6-9bc2-7ef2-a9dd-         │  0% used · 5h 75% left · weekly 60%
+  9136872ac150 · Main [default]                                                │  left · Ask for approval · Workspace ·…
+  ← for agents · ? for shortcuts · ^/ for side                                 │

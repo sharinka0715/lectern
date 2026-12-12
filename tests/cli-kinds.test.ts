@@ -66,13 +66,14 @@ test('host tools: codex is a tool of its own (missing where the probe found none
   assert.equal(isMissingToolsError(missingToolsMessage('gpu', ['agy'])), true);
 });
 
-test('commands: each CLI its own; Codex CLI none sent from the box yet', () => {
+test('commands: each CLI its own (Codex CLI: shared/codex-commands.ts, tests/codex-commands.test.ts)', () => {
   assert.equal(CLI_COMMANDS.claude.policy('/compact').kind, 'send');
   assert.equal(CLI_COMMANDS.agy.policy('/codesearch x').kind, 'block');
   assert.deepEqual(CLI_COMMANDS.codex.policy('hello'), { kind: 'text' });
   assert.equal(CLI_COMMANDS.codex.policy('/status').kind, 'block');
   assert.throws(() => sendableCommand('codex', '/status'), /Codex CLI/);
-  assert.deepEqual(CLI_COMMANDS.codex.matching(''), []);
+  assert.equal(CLI_COMMANDS.codex.policy('/compact').kind, 'send');
+  assert.ok(CLI_COMMANDS.codex.matching('').some(item => item.value === 'side') && !CLI_COMMANDS.codex.matching('').some(item => item.value === 'context'));
   assert.equal(sendableCommand('agy', '/my-skill go'), 'my-skill');
   assert.equal(sendableCommand('claude', 'plain text'), undefined);
 });

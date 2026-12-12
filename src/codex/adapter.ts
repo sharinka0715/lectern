@@ -8,6 +8,7 @@ import { codexDialogCard, codexPermissionScreen } from './dialogs';
 import { codexQuestionScreen, type CodexQuestionMemo } from './questions';
 import { codexPreview, type CodexTurnOnScreen } from './preview';
 import { codexExecutionMode } from './observation';
+import { codexGoalIndicator } from './goal';
 
 /** What CodexBackend.readSession read of Codex's screen. `title`: the pane's title (Codex's activity there); `display`:
  * the pane's rows as plain text for the read-only terminal view; `bypass`: Lectern started it with full access. */
@@ -37,6 +38,7 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   queued: read => pendingTexts(read.screen),
   tasks: read => read.screen.backgroundTerminals ?? 0,
   display: read => read.display,
+  goal: read => codexGoalIndicator(read.screen),
   // A prompt a rewind put back while Codex's box still holds it; other text there keeps Lectern from sending over it.
   turnControls: (read, memory, controls) => {
     const box = read.screen.composer;

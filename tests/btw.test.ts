@@ -75,6 +75,8 @@ test('/btw is Lectern\'s own: a question of one line, a bare one shows the earli
   assert.deepEqual(commandPolicy('/btw what now?'), { kind: 'route', name: 'btw', target: 'btw' });
   assert.equal(btwQuestion('/btw  what\n  now? '), 'what now?');
   assert.equal(btwQuestion('/btw'), '');
+  // Codex CLI's /side is the same side question.
+  assert.equal(btwQuestion('/side  what\n now? '), 'what now?');
   assert.equal(btwQuestion('/btwx'), undefined);
 });
 

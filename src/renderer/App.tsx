@@ -1458,6 +1458,10 @@ function ChatPane({ view, resumes, setResume }: {
     setError("");
     try {
       const result = await window.desktop.turnAction(scope.workspaceId, scope.sessionId, paneId, snapshot.panePid, { kind: 'stop', ...(intent.keepPrompt && { keepPrompt: true }) });
+      // The queue the CLI put back into its box on the stop (Codex CLI), ahead of what is typed here.
+      const withdrawn = result?.withdrawn;
+      if (withdrawn && selected.current.workspaceId === scope.workspaceId && selected.current.sessionId === scope.sessionId)
+        setDraft(current => current.trim() ? `${withdrawn}\n${current}` : withdrawn);
       if (intent.takeBack && !result?.takenBack) undoStop(intent);
       else setStopIntent(current => (current === intent ? undefined : current));
     } catch (e) {

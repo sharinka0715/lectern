@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mprep cx:g
+
+[39m[49m
+[2m• [0m[39m[49mPrep reply.
+
+[2m  Worked for <1s • 11:06
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mhold typed one
+
+[39m[49m
+[2m• [0m[39m[49mGoal active [38;5;8mObjective: alpha objective[39m
+
+[2m• [0m[39m[49mHeld typed reply one.
+
+[2m  Worked for 2s • 11:06
+[0m[39m[49m
+[2m• [0m[39m[49mMarked blocked.
+[2m  └ [0;1m[38;2;243;139;168m[49mTip:[0m[39m[49m In the main chat, type [38;2;166;227;161mEsc Esc[39m from an empty, idle composer to browse and edit your past turns.
+
+[2m  Worked for <1s • 11:06
+[0m[39m[49m
+
+
+
+
+
+
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 75% left[39m · [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m ·
+  [38;2;200;169;238mStandard[39m · [38;2;148;153;174m01a269ee-9be3-7383-9dd3-678b99dccc93[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts                                                            [38;5;5mGoal stalled (/goal resume)[39m

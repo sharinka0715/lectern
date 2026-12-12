@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› fork base one
+
+
+• REPLY to: fork base one
+
+  Worked for <1s • 11:03
+
+
+› fork base two
+
+
+• REPLY to: fork base two
+
+  Worked for <1s • 11:03
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Where should the forked conversation run?
+
+
+› 1. Use current Git worktree  Keep using the current working directory
+  2. Create new Git worktree   Create a separate checkout of this repository in another directory
+
+  enter select · esc back

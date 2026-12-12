@@ -16,6 +16,8 @@ export type ReplyPart = { kind: 'text'; key: string; text: string; cwd?: string;
   { kind: 'image'; key: string; attachment: MessageAttachment } |
   { kind: 'notice'; key: string; notice: ReplyNotice } |
   { kind: 'question'; key: string; tool: ToolBlock } |
+  /** Codex CLI's /review (its CodexReview call): a card of its own, its findings the reply's text after it. */
+  { kind: 'review'; key: string; tool: ToolBlock } |
   { kind: 'activities'; key: string; offset: number | null; rows: Activity[] } |
   /** Antigravity CLI: the work before an answer (ChatMessage.processes), folded under one row. */
   { kind: 'process'; key: string; index: number; process: ReplyProcess; parts: ReplyPart[] };
@@ -157,6 +159,11 @@ export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMe
         textUntil(Math.min(message.text.length, tool.textOffset ?? position));
         const key = `tool:${tool.id}`;
         parts.push({ kind: 'text', key, text, cwd: tool.cwd, thought: true });
+        textKey = `after:${key}`;
+      } else if (tool.name === 'CodexReview') {
+        textUntil(Math.min(message.text.length, tool.textOffset ?? position));
+        const key = `tool:${tool.id}`;
+        parts.push({ kind: 'review', key, tool });
         textKey = `after:${key}`;
       } else if (answeredQuestion(tool)) {
         textUntil(Math.min(message.text.length, tool.textOffset ?? position));

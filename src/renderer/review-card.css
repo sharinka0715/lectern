@@ -1,0 +1,12 @@
+/* Codex CLI's /review in the reply (ReviewCard.tsx): a card like an answered question's, its findings the text below it. */
+.review-card {
+  margin: calc(10 * var(--ui-px)) 0; padding: calc(9 * var(--ui-px)) 14px calc(10 * var(--ui-px));
+  border: 1px solid var(--line); border-left: 3px solid var(--signal); border-radius: var(--r-lg);
+  background: var(--surface-raised); color: var(--text); font-size: var(--text-ui); line-height: var(--chat-line-height, 1.45); overflow-wrap: anywhere;
+}
+.review-card[data-review-state="stopped"] { border-left-color: var(--line-strong); }
+.review-card > header { display: flex; align-items: center; gap: 6px; color: var(--secondary-text); font-size: var(--text-meta); font-weight: var(--fw-semibold); }
+.review-card > header svg { flex: none; }
+.review-card-target { margin-top: calc(5 * var(--ui-px)); white-space: pre-wrap; }
+.review-card-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: calc(6 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-meta); }
+.review-card-priority { padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font-family: var(--mono); font-weight: var(--fw-semibold); }

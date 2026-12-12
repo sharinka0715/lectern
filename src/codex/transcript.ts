@@ -85,6 +85,8 @@ interface TurnState {
   items: Map<string, number>;
   /** The context before a compaction request (the last token_count before it), and the compaction's own line. */
   context?: number; preCompact?: number; compacted?: { message: string; usage?: JsonRecord };
+  /** The context Codex counts after the compaction (its token_count after the compacted line: no input, the new history). */
+  postCompact?: number;
   goalMet?: boolean;
 }
 
@@ -95,6 +97,9 @@ export class CodexTopology {
   last?: string;
   /** The rollout is a legacy one (legacy.ts). */
   legacy = false;
+  /** A /review under way (its EnteredReviewMode read, not its ExitedReviewMode): its card's id. The reviewer runs in a
+   * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
+  review?: string;
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
     this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, images: [], calls: new Map(), items: new Map() };
   }
@@ -312,12 +317,31 @@ function compactionDrafts(payload: JsonRecord, topology: CodexTopology): Draft[]
   const compacted = turn?.compacted, trigger = !turn ? undefined : turn.attributed ? 'auto' : 'manual';
   const meta: JsonRecord = { ...(trigger && { trigger }), ...(started !== undefined && { startedAt: new Date(started).toISOString() }),
     ...(started !== undefined && ended !== undefined && { durationMs: Math.max(0, ended - started) }),
-    ...(turn?.preCompact !== undefined && { preTokens: turn.preCompact }), ...(compacted?.usage && { usage: compacted.usage }) };
-  if (turn) { turn.compacted = undefined; turn.preCompact = undefined; }
+    ...(turn?.preCompact !== undefined && { preTokens: turn.preCompact }), ...(turn?.postCompact !== undefined && { postTokens: turn.postCompact }),
+    ...(compacted?.usage && { usage: compacted.usage }) };
+  if (turn) { turn.compacted = undefined; turn.preCompact = undefined; turn.postCompact = undefined; }
   return [{ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: meta },
     { type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: compacted?.message ?? '' } }];
 }
 
+/** A /review (EnteredReviewMode: what it reviews, `user_facing_hint` as Codex shows it) as Lectern's review card: a
+ * CodexReview call (renderer/ReviewCard.tsx), not part of the folded work. Its findings come as the reply after it
+ * (Codex writes them as an AgentMessage too), so its result is only their count and Codex's verdict. */
+function reviewStarted(item: JsonRecord, topology: CodexTopology): Draft[] {
+  const id = `review-${text(item.id) ?? topology.turn?.id ?? 'started'}`;
+  topology.review = id;
+  return [toolUse(id, 'CodexReview', { hint: text(item.user_facing_hint) ?? '', target: object(item.target) }, { agyStep: undefined })];
+}
+function reviewEnded(item: JsonRecord, topology: CodexTopology): Draft[] {
+  const id = topology.review ?? `review-${text(item.id) ?? 'ended'}`, output = item.review_output && typeof item.review_output === 'object' ? object(item.review_output) : undefined;
+  topology.review = undefined;
+  // No output: stopped before the reviewer answered (Codex: "Review was interrupted").
+  if (!output) return [toolResult(id, JSON.stringify({ interrupted: true }), true)];
+  const findings = list(output.findings).map(object);
+  return [toolResult(id, JSON.stringify({ findings: findings.length, priorities: findings.map(finding => count(finding.priority) ?? null),
+    ...(text(output.overall_correctness) && { correctness: output.overall_correctness }),
+    ...(typeof output.overall_confidence_score === 'number' && output.overall_confidence_score > 0 && { confidence: output.overall_confidence_score }) }), false)];
+}
 /** A review's findings (ExitedReviewMode.review_output) as the reply that reports them. */
 export function reviewText(output: JsonRecord): string {
   const findings = list(output.findings).map(object).map(finding => {
@@ -354,6 +378,8 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const work = (drafts: Draft[]) => { if (turn && turnId === turn.id) turn.replied = true; return drafts; };
   switch (item.type) {
     case 'UserMessage': {
+      // The reviewer's own prompt (its instructions, or Codex's text for a preset), copied from its thread.
+      if (topology.review) return [hidden('review-prompt')];
       const content = promptContent(item, turn?.images ?? []);
       const words = typeof content === 'string' ? content : content.filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (turn) turn.images = [];
@@ -392,11 +418,8 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
     }
     case 'SubAgentActivity': return subagentDrafts(item);
     case 'ContextCompaction': return compactionDrafts(payload, topology);
-    case 'EnteredReviewMode': return [notice(`<summary>${xml(`Code review started: ${text(item.user_facing_hint) ?? ''}`.trim())}</summary>\n`)];
-    case 'ExitedReviewMode': {
-      const body = reviewText(object(item.review_output));
-      return body ? work([{ type: 'assistant', agyStep: 'answer', message: { content: [{ type: 'text', text: body }], stop_reason: 'end_turn' } }]) : [hidden('review-ended')];
-    }
+    case 'EnteredReviewMode': return reviewStarted(item, topology);
+    case 'ExitedReviewMode': return reviewEnded(item, topology);
     case 'CollabAgentToolCall': case 'HookPrompt': case 'FunctionCallOutput': return [hidden(String(item.type))];
     default: return work([toolUse(id || `item-${String(item.type)}`, String(item.type ?? 'item'), item), toolResult(id || `item-${String(item.type)}`, '', false)]);
   }
@@ -466,6 +489,8 @@ export function callDrafts(payload: JsonRecord, shape: CallShape): Draft[] {
   }
 }
 
+/** Codex's note to the model of a user's /goal (`<codex_internal_context source="user_goal">`) saying it was cleared. */
+const goalCleared = (content: unknown[]) => content.map(object).some(part => /^<codex_internal_context source="user_goal">\s*User cleared the goal\./u.test(text(part.text) ?? ''));
 const goalStatus = (status: JsonRecord): Draft => ({ type: 'attachment', attachment: { type: 'goal_status', ...status } });
 /** A goal as Claude Code's goal records (core/goal-records.ts): set, met, paused, or stopped short (blocked, out of budget). */
 function goalDrafts(goal: JsonRecord, topology: CodexTopology, fresh: boolean, command = false): Draft[] {
@@ -587,6 +612,7 @@ function eventDrafts(payload: JsonRecord, context: CodexTranslateContext, topolo
     case 'token_count': {
       const sample = tokenSample(payload, at, record);
       if (turn && sample.contextTokens) turn.context = sample.contextTokens;
+      if (turn?.compacted && sample.contextTokens && sample.lastUsage?.input === 0) turn.postCompact = sample.contextTokens;
       context.tokens?.(sample);
       return [hidden('token_count')];
     }
@@ -607,6 +633,8 @@ function responseDrafts(payload: JsonRecord, metadata: JsonRecord | undefined, c
       if (payload.role === 'user' && turn) { const images = list(payload.content).map(object).filter(part => part.type === 'input_image').map(part => text(part.image_url) ?? ''); if (images.length) turn.images = images; }
       // The compaction request's answer: the context before it is the last count read.
       if (payload.role === 'assistant' && metadata?.compaction_output === true && turn) turn.preCompact = turn.context;
+      // /goal clear writes only Codex's note to the model ("User cleared the goal."): Claude Code's cleared record.
+      if (payload.role === 'user' && goalCleared(list(payload.content))) return [goalStatus({ met: true, sentinel: true, condition: '' })];
       return [hidden(`message:${String(payload.role)}`)];
     }
     case 'compaction': case 'context_compaction': if (turn) turn.preCompact ??= turn.context; return [hidden(String(payload.type))];

@@ -1,0 +1,40 @@
+
+
+• Prep reply.
+
+  Worked for <1s • 11:04
+
+• Usage: /goal [<objective>|clear|edit|pause|resume] No goal is currently set.
+
+• Goal active Objective: write a haiku about tests
+
+Goal
+Status: active
+Objective: write a haiku about tests
+Time used: 0s
+Tokens used: 0
+
+Commands: /goal edit, /goal pause, /goal clear
+
+• Goal paused Objective: write a haiku about tests Time: 4s.
+
+• Haiku draft one.
+
+  Worked for 6s • 11:04
+
+• Goal active Objective: write a haiku about tests Time: 4s.
+
+• Haiku draft two.
+
+  Worked for 6s • 11:04
+
+• Goal complete: the haiku is written.
+
+  Worked for <1s • 11:04
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269ed-144d-7cb2-b8d1-3e525891bf22
+  ← for agents · ? for shortcuts                                                                    Goal achieved (11s)

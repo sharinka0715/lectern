@@ -48,10 +48,12 @@ export interface HistoryScan {
 export interface CompletionItem {
   /** Literal command name or cwd-relative path, without the trigger or quoting. */
   value: string;
-  kind: 'command' | 'directory' | 'file';
+  /** `skill`: one mentioned as `$name` (Codex CLI's skills, codex/skills.ts), not `/name`. */
+  kind: 'command' | 'directory' | 'file' | 'skill';
   source: 'builtin' | 'user' | 'project' | 'plugin' | 'workspace';
 }
-export interface CompletionQuery { kind: 'slash' | 'mention'; prefix: string }
+/** `skill`: after a `$` (a CLI whose skills are mentioned so: Codex CLI). */
+export interface CompletionQuery { kind: 'slash' | 'mention' | 'skill'; prefix: string }
 export interface ArtifactEntry {
   name: string;
   /** Workspace-relative for project files, absolute for explicitly allowed external paths. */

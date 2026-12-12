@@ -1,0 +1,40 @@
+› prep cx:g
+  Worked for <1s • 11:06
+
+
+› hold typed one
+
+
+• Goal active Objective: alpha objective
+
+• Held typed reply one.
+
+  Worked for 2s • 11:06
+
+• Marked blocked.
+
+  Worked for <1s • 11:06
+
+• Goal active Objective: alpha objective Time: 1s.
+
+• Marked paused.
+
+  Worked for <1s • 11:06
+
+• Goal active Objective: alpha objective Time: 1s.
+
+• Goal paused Objective: alpha objective Time: 2s.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Goal active Objective: beta objective
+
+■ You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/
+usage to purchase more credits or try again at 12:06 PM.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a269ee-9be3-7383-9dd3-678b99dccc93
+  ← for agents · ? for shortcuts                                                   Goal hit usage limits (/goal resume)

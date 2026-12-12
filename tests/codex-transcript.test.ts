@@ -112,6 +112,8 @@ test('codex transcript: a failed request, and /compact as a boundary with what C
   const meta = boundary.compactMetadata as Record<string, unknown>;
   assert.equal(meta.trigger, 'manual');
   assert.equal(meta.preTokens, 1220);
+  // After: Codex's count of the new history (the token_count after the compacted line, with no input of its own).
+  assert.equal(meta.postTokens, 11974);
   assert.ok(typeof meta.durationMs === 'number' && meta.durationMs >= 0);
   assert.deepEqual(meta.usage, { inputTokens: 1200, outputTokens: 20, cacheReadTokens: 0 });
   const summary = rootRecords[rootRecords.indexOf(boundary) + 1];
@@ -183,7 +185,7 @@ test('codex transcript: function tools (a model without code mode): exec_command
 test('codex transcript: automatic compactions, before a prompt and during a turn', () => {
   const { records, messages: shown } = scenario('auto');
   const boundaries = records.filter(record => record.subtype === 'compact_boundary').map(record => record.compactMetadata as Record<string, unknown>);
-  assert.deepEqual(boundaries.map(meta => [meta.trigger, meta.preTokens]), [['auto', 180500], ['auto', 30050]]);
+  assert.deepEqual(boundaries.map(meta => [meta.trigger, meta.preTokens, meta.postTokens]), [['auto', 180500, 11764], ['auto', 30050, 11772]]);
   assert.deepEqual(shown.filter(message => message.role === 'user').map(message => message.text), ['first cx:huge', 'second cx:think', 'third cx:midbig']);
   const order = records.filter(record => record.subtype === 'compact_boundary' || record.promptSource === 'typed').map(record => record.subtype ?? 'prompt');
   assert.deepEqual(order, ['prompt', 'compact_boundary', 'prompt', 'prompt', 'compact_boundary'], 'the first written before the prompt it made room for');
@@ -262,15 +264,13 @@ const turn = (body: string[]) => [envelope(0, 'session_meta', { id: R, history_m
   envelope(1, 'event_msg', { type: 'task_started', turn_id: T, turn_attribution: { turn_id: T, turn_trigger: 'user' } }), ...body,
   envelope(90, 'event_msg', { type: 'task_complete', turn_id: T, duration_ms: 1500, last_agent_message: null })];
 
-test('codex transcript: MCP, web search, review and an unknown item show as cards with what they did', () => {
+test('codex transcript: MCP, web search and an unknown item show as cards with what they did', () => {
   const { messages: shown } = synthetic(turn([
     item(2, { type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'use the tools', text_elements: [] }] }),
     item(3, { type: 'McpToolCall', id: 'mcp1', server: 'docs', tool: 'lookup', arguments: { q: 'x' }, status: 'completed', result: { content: [{ type: 'text', text: 'found x' }] } }),
     item(4, { type: 'McpToolCall', id: 'mcp2', server: 'docs', tool: 'big', arguments: null, status: 'failed', error: { message: 'head\n... MCP error truncated for persistence ...\ntail' } }),
     item(5, { type: 'Extension', kind: 'web.search', id: 'ws1', query: 'lectern codex', action: { type: 'search', query: 'lectern codex' }, results: [{ title: 'A page', url: 'https://example.com/a' }] }),
-    item(6, { type: 'EnteredReviewMode', id: 'r1', target: { type: 'uncommittedChanges' }, user_facing_hint: 'current changes' }),
-    item(7, { type: 'ExitedReviewMode', id: 'r2', review_output: { overall_explanation: 'One issue.', findings: [{ title: 'Off by one', body: 'The loop ends early.', code_location: { absolute_file_path: '/home/user/project/a.ts', line_range: { start: 3, end: 4 } } }] } }),
-    item(8, { type: 'SomethingNew', id: 'n1', detail: 1 }),
+    item(6, { type: 'SomethingNew', id: 'n1', detail: 1 }),
   ]));
   const cards = shown.flatMap(message => message.tools);
   assert.deepEqual(cards.map(card => card.name), ['mcp__docs__lookup', 'mcp__docs__big', 'WebSearch', 'SomethingNew']);
@@ -280,9 +280,31 @@ test('codex transcript: MCP, web search, review and an unknown item show as card
   assert.match(JSON.parse(cards[1].input).note, /参数太长/);
   assert.equal(cards[2].result, 'A page — https://example.com/a');
   assert.deepEqual(JSON.parse(cards[3].input), { type: 'SomethingNew', id: 'n1', detail: 1 });
+});
+
+test('codex transcript: a /review is a card (what it reviews, then its verdict), its findings the reply; the reviewer\'s prompt is none', () => {
+  // As Codex 0.177.3 writes it (sandbox): the reviewer's thread's items copied in, its rendered findings as an AgentMessage.
+  const review = (output: unknown, at: number) => [
+    item(at, { type: 'EnteredReviewMode', id: `r${at}`, target: { type: 'uncommittedChanges' }, user_facing_hint: 'current changes' }),
+    item(at + 1, { type: 'UserMessage', id: `u${at}`, content: [{ type: 'text', text: 'Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings.', text_elements: [] }] }),
+    item(at + 2, { type: 'ExitedReviewMode', id: `x${at}`, review_output: output }),
+  ];
+  const { messages: shown } = synthetic(turn([
+    ...review({ overall_correctness: 'patch is incorrect', overall_confidence_score: 0.8, overall_explanation: 'One issue.',
+      findings: [{ title: '[P1] Off by one', priority: 1, body: 'The loop ends early.', code_location: { absolute_file_path: '/home/user/project/a.ts', line_range: { start: 3, end: 4 } } }] }, 2),
+    item(5, { type: 'AgentMessage', id: 'm5', content: [{ type: 'Text', text: 'One issue.\n\nReview comment:\n\n- [P1] Off by one — /home/user/project/a.ts:3-4' }] }),
+    ...review(null, 6),
+    item(9, { type: 'AgentMessage', id: 'm9', content: [{ type: 'Text', text: 'Review was interrupted. Please re-run /review and wait for it to complete.' }] }),
+  ]));
+  assert.deepEqual(shown.filter(message => message.role === 'user').map(message => message.text), []);
+  const cards = shown.flatMap(message => message.tools).filter(card => card.name === 'CodexReview');
+  assert.deepEqual(cards.map(card => JSON.parse(card.input)), [{ hint: 'current changes', target: { type: 'uncommittedChanges' } }, { hint: 'current changes', target: { type: 'uncommittedChanges' } }]);
+  assert.deepEqual(JSON.parse(cards[0].result!), { findings: 1, priorities: [1], correctness: 'patch is incorrect', confidence: 0.8 });
+  assert.deepEqual([JSON.parse(cards[1].result!), cards[1].isError], [{ interrupted: true }, true]);
   const reply = shown.find(message => message.role === 'assistant')!;
-  assert.match(reply.text, /^One issue\.\n\n- Off by one — \/home\/user\/project\/a\.ts:3-4\n {2}The loop ends early\.$/);
-  assert.deepEqual(reply.taskNotifications?.map(entry => entry.text), ['Code review started: current changes']);
+  // Once: the reply's text, not the review's output again.
+  assert.equal(reply.text.match(/Off by one/g)?.length, 1);
+  assert.match(reply.text, /Review was interrupted/);
 });
 
 test('codex transcript: a later snapshot of an item replaces the first where it was; injected text is no prompt; a prompt keeps its image', () => {

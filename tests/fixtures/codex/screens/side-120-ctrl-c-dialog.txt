@@ -1,0 +1,40 @@
+                                                                               │
+  >_ OpenAI Codex (v0.177.3)                                                   │ This will remove it from Side chats.
+     /home/user/project                                            │ Archive “Fake title”?
+                                                                               │
+                                                                               │  Cancel    Archive
+› hello cx:demo                                                                │
+                                                                               │ ←/→ choose · Enter confirm …
+                                                                               │
+• Hello from the fake model.                                                   │
+                                                                               │
+  Worked for <1s • 10:57                                                       │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+                                                                               │
+›                                                                              │
+                                                                               │
+  Fake Model · medium · Ready · Context 0% used · 5h 75% left · weekly 60% left│
+  · Ask for approval · Workspace · Standard · 01a269e6-f453-7f20-a23d-         │
+  2011e4332d74                                                                 │
+                                                                               │

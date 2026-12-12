@@ -45,7 +45,8 @@ export interface BtwState {
 
 /** The question of `/btw <question>` (one line, as Claude Code's panel lists it); '' for a bare `/btw`. */
 export function btwQuestion(text: string): string | undefined {
-  const match = /^\/btw(?:\s+([\s\S]*))?$/iu.exec(text.trim());
+  // Codex CLI's /side is its /btw (shared/codex-commands.ts routes both here).
+  const match = /^\/(?:btw|side)(?:\s+([\s\S]*))?$/iu.exec(text.trim());
   return match ? (match[1] ?? '').replace(/\s+/gu, ' ').trim() : undefined;
 }
 

@@ -59,6 +59,7 @@ export const e2eScripts = [
   // The installed Codex CLI against a loopback fake service (no real request).
   'codex-ui-e2e',
   'codex-dialogs-e2e',
+  'codex-commands-e2e',
 ];
 const needsClaude = new Set(['foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',
   'question-early-hooks-e2e', 'permission-hooks-e2e']);

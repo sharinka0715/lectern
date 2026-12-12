@@ -8,6 +8,7 @@ import type { NativeQuestionScreen } from '../shared/native-question';
 import type { TurnControls } from '../shared/turn-controls';
 import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { ScreenPreview } from '../core/screen';
+import type { GoalIndicator } from '../core/goal-screen';
 import type { CliRead } from './cli-backend';
 import { agyScreenAdapter } from '../agy/adapter';
 import { codexScreenAdapter } from '../codex/adapter';
@@ -50,6 +51,9 @@ export interface CliScreenAdapter<R> {
   /** `basics` completed: the prompt a rewind put back into the box (`memory.restoredDraft`) while the box still holds
    * it, whether other text there keeps Lectern from sending, a queue going in now. */
   turnControls(read: R, memory: { restoredDraft?: string } | undefined, basics: CliTurnBasics): TurnControls;
+  /** A CLI that shows its goal on the screen (Codex CLI's hint row): the indicator (active or paused; none: no goal going
+   * on) and whether the screen is there to say so (`shown`: two such reads without one end an active goal). */
+  goal?(read: R): { indicator?: GoalIndicator; shown: boolean };
 }
 
 /** An adapter's methods with the read given: what the controller calls. */
