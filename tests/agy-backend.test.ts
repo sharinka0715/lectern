@@ -19,7 +19,9 @@ const agy = findAgy();
 const plans = {
   TOOL_RUN: [{ chunks: [{ text: 'Running it.' }], calls: [{ name: 'run_command', args: { CommandLine: 'echo from-tool', toolSummary: 'Say hi', WaitMsBeforeAsync: 10000 } }] }, { text: 'Command done.' }],
   HOLD: [{ chunks: [{ text: 'Starting a slow reply…\n' }, { text: 'still going\n', delay: 30000 }] }],
-  SLOW: [{ chunks: [{ text: 'slow one\n' }, { text: 'slow two', delay: 2500 }] }],
+  // Long enough that a message queued during it (several commands, 250 ms each in the slow-link run, on a slow macOS
+  // runner) still finds it running: at 2.5 s the reply had ended and the message went out at once, no queued row.
+  SLOW: [{ chunks: [{ text: 'slow one\n' }, { text: 'slow two', delay: 8000 }] }],
   PICK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Which color?', options: ['Blue', 'Green'] }] } }] }, { text: 'Got it.' }],
 };
 // Longer than agy keeps a field in its transcript (about 4 KB: the middle comes back from its database), with tabs, a

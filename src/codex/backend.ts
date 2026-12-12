@@ -30,6 +30,7 @@ import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTo
 import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
+import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
 import { codexBoxHolds, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexObservation } from './observation';
@@ -1254,9 +1255,12 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // A negative PID: closing a listed conversation when quitting, the pane's own PID not known.
     if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (pane && idleOnly && codexAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
+    // The sandbox groups of its commands, noted while they are still below the pane (sandbox-reap.ts).
+    const sandboxes = pane && codexAlive(pane) ? await this.sandboxGroups(workspace, pane.pid) : [];
     if (pane && codexAlive(pane) && !await this.quit(workspace, pane).catch(() => false))
       await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.close' });
     else if (pane && !codexAlive(pane)) await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.close' });
+    if (sandboxes.length) await this.reapSandboxes(workspace, sessionId, sandboxes);
     const thread = pane?.threadId ?? this.threadOf(sessionId);
     if (thread && thread !== sessionId) this.alias(sessionId, thread);
     this.starts.forget(paneId);
@@ -1287,6 +1291,18 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       if (stdout.toString('ascii').trim() !== '0') return true;
     }
     return false;
+  }
+  /** The codex-linux-sandbox process groups below the pane (none off Linux, or when ps can't say). */
+  private async sandboxGroups(workspace: Workspace, panePid: number): Promise<CodexSandboxGroup[]> {
+    if (!(panePid > 1)) return [];
+    const { stdout } = await this.transport.run(workspace, codexSandboxGroupsScript(panePid), { tag: 'codex.close.sandboxes' }).catch(() => ({ stdout: Buffer.alloc(0) }));
+    return parseCodexSandboxGroups(stdout.toString('utf8'));
+  }
+  /** After Codex is gone: its commands' sandbox groups still running end, as Codex meant them to. */
+  private async reapSandboxes(workspace: Workspace, sessionId: string, groups: CodexSandboxGroup[]) {
+    const { stdout } = await this.transport.run(workspace, codexReapScript(groups), { tag: 'codex.close.reap' }).catch(() => ({ stdout: Buffer.alloc(0) }));
+    const ended = stdout.toString('utf8').split('\n').filter(line => /^\d+$/.test(line)).length;
+    if (ended) diagnostic.event('codex.close.reaped', { workspaceId: workspace.id, sessionId, groups: ended }, 'warn');
   }
   /** `command` typed into the idle, empty box of `frame` (pasted, seen there whole), then Enter; false (the box emptied
    * again) when it did not show there. */

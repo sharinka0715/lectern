@@ -52,7 +52,8 @@ for (const { name, mode, quota, limits, noLimits } of cases) {
         assert.ok(fake.others.some(entry => entry.websocket), 'Codex tried the Responses WebSocket first');
         assert.ok(fake.others.some(entry => /\/wham\/accounts\/check$/.test(entry.path ?? '')), 'the workspace check');
       } else assert.equal(turn.encoding, undefined);
-      assert.ok(fake.requests.some(entry => entry.kind === 'title'), 'the thread title request');
+      // Codex asks for the title beside the turn: a slow machine can have the reply first (CI).
+      await until(() => fake.requests.some(entry => entry.kind === 'title') || undefined, 'the thread title request');
 
       // The rollout: session_meta, the reply, the turn's end.
       const [file] = await until(() => sandbox.rollouts().length ? sandbox.rollouts() : undefined, 'a rollout file');
