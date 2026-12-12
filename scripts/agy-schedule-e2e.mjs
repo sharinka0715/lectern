@@ -58,7 +58,7 @@ try {
     const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '定时任务' }) });
     await section.waitFor({ timeout: 15000 });
     const card = section.locator('article.activity-card', { hasText: prompt });
-    if (!await card.isVisible()) await section.locator('.activity-float-toggle').click();
+    if (await section.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await section.locator('.activity-float-toggle').click();
     await card.waitFor({ state: 'visible' });
     assert.equal(await card.getAttribute('data-activity-state'), 'running');
     assert.match(await card.innerText(), /6 秒后触发一次/);

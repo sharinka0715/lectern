@@ -13,6 +13,9 @@ import { CODEX_STATUS_LINE_AWK, codexCheckScript, codexInspectScript, codexInspe
 import { CODEX_STATUS_ITEMS, codexLaunchArgs } from '../src/codex/backend';
 import { setLocale } from '../src/shared/i18n';
 
+/** These run their command in /bin/sh with awk (the target's shell): Windows has neither as the target does. */
+const posix = process.platform === 'win32' && 'POSIX sh and awk';
+
 setLocale('zh-CN');
 const ID = '0b9c6d1e-2f3a-4b5c-8d6e-7f8091a2b3c4';
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'lectern-codex-settings-')));
@@ -31,7 +34,7 @@ function world() {
 }
 const awk = (text: string) => spawnSync('awk', [CODEX_STATUS_LINE_AWK], { input: text, encoding: 'utf8', env: { LC_ALL: 'C' } }).stdout;
 
-test('the status line is read out of the TOML as written: a [tui] table, a dotted key, arrays over lines', () => {
+test('the status line is read out of the TOML as written: a [tui] table, a dotted key, arrays over lines', { skip: posix }, () => {
   assert.equal(awk('model = "x"\n[tui]\nstatus_line = ["model", "git-branch"]\n'), '["model", "git-branch"]\n');
   assert.deepEqual(statusLineValue(awk('[ tui ] # mine\nstatus_line = [\n  "model", # first\n  \'run-state\',\n  "a]b#c",\n]\nother = 1\n')), ['model', 'run-state', 'a]b#c']);
   assert.deepEqual(statusLineValue(awk('tui.status_line = ["thread-id"]\n')), ['thread-id']);
@@ -43,7 +46,7 @@ test('the status line is read out of the TOML as written: a [tui] table, a dotte
   assert.equal(statusLineValue(awk('[tui]\nstatus_line = "model" # x\n')), '"model"');
 });
 
-test('the inspection: the file\'s state, then the status lines Lectern\'s replaces, in config.toml and in the file', () => {
+test('the inspection: the file\'s state, then the status lines Lectern\'s replaces, in config.toml and in the file', { skip: posix }, () => {
   const w = world();
   writeFileSync(path.join(w.codexHome, 'config.toml'), 'model = "gpt"\n[tui]\nstatus_line = ["model", "current-dir"]\n');
   const custom = w.file('chat.toml', '[tui]\nstatus_line = ["model"]\ntheme = "x"\n');
@@ -64,7 +67,7 @@ test('the inspection: the file\'s state, then the status lines Lectern\'s replac
   assert.equal(read(custom).error, '配置文件超过 1 MiB。');
 });
 
-test('staging: a private copy (0600, in a 0700 folder) linked into CODEX_HOME as lectern-<uuid>, never over a file there', () => {
+test('staging: a private copy (0600, in a 0700 folder) linked into CODEX_HOME as lectern-<uuid>, never over a file there', { skip: posix }, () => {
   const w = world();
   const file = w.file('my settings.toml', 'model = "gpt-fake-mini"\n');
   const profile = parseCodexStage(w.sh(codexStageScript('~/my settings.toml', ID)), ID);
@@ -92,7 +95,7 @@ test('staging: a private copy (0600, in a 0700 folder) linked into CODEX_HOME as
   assert.equal(codexUnstageScript({ name: 'work' }), ':');
 });
 
-test('staging: a profile CODEX_HOME already has is used by its name; a file that is not there is said so', () => {
+test('staging: a profile CODEX_HOME already has is used by its name; a file that is not there is said so', { skip: posix }, () => {
   const w = world();
   writeFileSync(path.join(w.codexHome, 'work-2.config.toml'), 'model = "x"\n');
   assert.deepEqual(parseCodexStage(w.sh(codexStageScript('~/.codex/work-2.config.toml', ID)), ID), { name: 'work-2' });
@@ -107,7 +110,7 @@ test('staging: a profile CODEX_HOME already has is used by its name; a file that
   assert.throws(() => parseCodexStage(`l:${codexProfileName(ID)}\nrelative/lectern-${ID}.config.toml\n/x/codex-${ID}.config.toml`, ID));
 });
 
-test('the sweep: links whose copy is gone, whose Codex is gone, or never started a day on; a live one stays', () => {
+test('the sweep: links whose copy is gone, whose Codex is gone, or never started a day on; a live one stays', { skip: posix }, () => {
   const w = world();
   const ids = ['1', '2', '3', '4'].map(n => `${n}${ID.slice(1)}`);
   const staged = ids.map(id => parseCodexStage(w.sh(codexStageScript(w.file(`${id}.toml`, 'model = "m"\n'), id)), id));
@@ -124,7 +127,7 @@ test('the sweep: links whose copy is gone, whose Codex is gone, or never started
   assert.equal(readlinkSync(path.join(w.codexHome, `lectern-${ids[0]}.config.toml`)), '/etc/hostname');
 });
 
-test('the pane\'s watcher: Codex\'s pid by the copy, both gone soon after it exits; another CODEX_HOME in the pane stops the start', async () => {
+test('the pane\'s watcher: Codex\'s pid by the copy, both gone soon after it exits; another CODEX_HOME in the pane stops the start', { skip: posix }, async () => {
   const w = world();
   const profile = parseCodexStage(w.sh(codexStageScript(w.file('p.toml', 'model = "m"\n'), ID)), ID);
   const started = Date.now();
@@ -163,7 +166,7 @@ test('Codex\'s check read back: loaded (its terminal check), or its complaint at
   assert.throws(() => parseCodexCheck('e:m\0', '~/c.toml', ID), /配置文件不存在/);
 });
 
-test('the check runs Codex once with the launch\'s arguments, stdin not a terminal, and takes the copy away', () => {
+test('the check runs Codex once with the launch\'s arguments, stdin not a terminal, and takes the copy away', { skip: posix }, () => {
   const w = world();
   const bin = path.join(w.home, 'fake-codex');
   // A stand-in that says what it was given and where its profile was, as Codex would stop: at its terminal check.

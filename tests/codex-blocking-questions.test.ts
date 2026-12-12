@@ -12,6 +12,9 @@ import { CODEX_STATUS_LINE, codexLaunchArgs } from '../src/codex/backend';
 import { quoteShell as q } from '../src/backend/transport';
 import { codexBinary } from './helpers/codex-sandbox';
 
+/** These run their command in /bin/sh with awk (the target's shell): Windows has neither as the target does. */
+const posix = process.platform === 'win32' && 'POSIX sh and awk';
+
 const filter = (text: string) => execFileSync('awk', ['-v', `tools=${CODEX_ASYNC_QUESTION_TOOLS.join(',')}`, '-v', `prefix=${CODEX_TOOL_OFF}`, CODEX_CATALOG_FILTER_AWK],
   { input: text, env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 64 << 20 }).toString();
 const model = (slug: string, tools: string[]) => ({ slug, display_name: slug.toUpperCase(), experimental_supported_tools: tools,
@@ -26,7 +29,7 @@ const expected = () => {
   return copy;
 };
 
-test('the catalog filter renames the non-blocking question tools in experimental_supported_tools only', () => {
+test('the catalog filter renames the non-blocking question tools in experimental_supported_tools only', { skip: posix }, () => {
   // Compact (codex debug models), pretty (models_cache.json is written by serde's pretty printer), CRLF.
   for (const text of [JSON.stringify(CATALOG), JSON.stringify(CATALOG, null, 2), JSON.stringify(CATALOG, null, 2).replaceAll('\n', '\r\n')]) {
     assert.deepEqual(JSON.parse(filter(text)), expected());
@@ -49,7 +52,7 @@ test('the built-in catalog keeps everything but the two entries', { skip: !codex
   assert.deepEqual(renamed(after.models), before.models);
 });
 
-test('blocking launches ask for Default-mode questions', () => {
+test('blocking launches ask for Default-mode questions', { skip: posix }, () => {
   assert.deepEqual(codexLaunchArgs(), ['--no-daemon', '-c', CODEX_STATUS_LINE]);
   assert.deepEqual(codexLaunchArgs(true), ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_DEFAULT_MODE_QUESTIONS]);
   assert.equal(CODEX_DEFAULT_MODE_QUESTIONS, 'features.default_mode_request_user_input=true');

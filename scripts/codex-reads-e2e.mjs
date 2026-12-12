@@ -76,7 +76,7 @@ try {
     const where = section(title);
     await where.waitFor({ timeout: 20000 });
     const found = page.locator(`article.activity-card${state ? `[data-activity-state="${state}"]` : ''}`, { hasText: text }).first();
-    if (!await found.isVisible()) await where.locator('.activity-float-toggle').click();
+    if (await where.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await where.locator('.activity-float-toggle').click();
     await found.waitFor({ timeout: 20000 });
     if (await found.locator('.activity-card-heading').getAttribute('aria-expanded') !== 'true') await found.locator('.activity-card-heading').click();
     return found;

@@ -40,6 +40,9 @@ import { countsSummary } from '../core/background-work';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
+/** How long a message waits for agy's input box to show (sendMessage). */
+const BOX_WAIT_MS = 5_000;
+
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
 /** agy's own settings (what a conversation's settings file adds to or replaces). */
 const AGY_SETTINGS = '~/.gemini/antigravity-cli/settings.json';
@@ -845,7 +848,13 @@ exit 0`, { tag: 'agy.dialog_key' });
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n/g, '\n'))) throw new Error(t('controller.invalidMessage'));
     const pane = await this.livePane(workspace, sessionId);
-    const before = await this.boxScreen(workspace, sessionId, pane);
+    let before = await this.boxScreen(workspace, sessionId, pane);
+    // No box and no dialog: agy is still drawing it (a new chat's first message, agy connecting to its sandbox in its
+    // auto mode on a slow machine) or redrawing. Nothing is typed until it shows; a dialog still refuses at once.
+    for (const end = Date.now() + BOX_WAIT_MS; !before.dialog && !before.composer && Date.now() < end;) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      before = await this.boxScreen(workspace, sessionId, pane);
+    }
     if (before.dialog) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer.empty) throw new Error(t('agy.draftInBox'));

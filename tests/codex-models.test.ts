@@ -1,6 +1,7 @@
 // Codex CLI's model list, efforts and new-session defaults (src/codex/models.ts): the target's filters (awk), the
 // configuration's layers, the sign-in, and the whole target command against a stub codex and a real one in a sandbox.
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,8 +15,11 @@ import type { CatalogEntry } from '../src/main/model-catalogs';
 import { setLocale } from '../src/shared/i18n';
 import { codexWorld, skipWithoutCodex } from './helpers/codex-sandbox';
 
+/** These run their command in /bin/sh with awk (the target's shell): Windows has neither as the target does. */
+const posix = process.platform === 'win32' && 'POSIX sh and awk';
+
 setLocale('en');
-const fixturePath = (name: string) => new URL(`./fixtures/codex/models/${name}`, import.meta.url).pathname;
+const fixturePath = (name: string) => fileURLToPath(new URL(`./fixtures/codex/models/${name}`, import.meta.url));
 const awk = (program: string, input: string, vars: Record<string, string>, env: Record<string, string> = {}) => {
   const result = spawnSync('awk', [...Object.entries(vars).flatMap(([key, value]) => ['-v', `${key}=${value}`]), program], {
     input, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', ...env } });
@@ -24,7 +28,7 @@ const awk = (program: string, input: string, vars: Record<string, string>, env: 
 };
 const modelLines = (input: string) => awk(CODEX_MODELS_AWK, input, { keep: CODEX_MODEL_FIELDS.join(',') }).split('\n').filter(Boolean);
 
-test('the models filter keeps each row and only its model fields (the real cache\'s rows, pretty-printed)', () => {
+test('the models filter keeps each row and only its model fields (the real cache\'s rows, pretty-printed)', { skip: posix }, () => {
   const lines = modelLines(readFileSync(fixturePath('models-cache.json'), 'utf8'));
   assert.equal(lines.length, 13);
   for (const line of lines) {
@@ -37,7 +41,7 @@ test('the models filter keeps each row and only its model fields (the real cache
     ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 });
 
-test('the models filter reads the built-in catalog (one line of JSON), a bare array, and escapes inside strings', () => {
+test('the models filter reads the built-in catalog (one line of JSON), a bare array, and escapes inside strings', { skip: posix }, () => {
   const bundled = modelLines(readFileSync(fixturePath('bundled.json'), 'utf8'));
   assert.equal(bundled.length, 15);
   assert.deepEqual(bundled.map(line => JSON.parse(line).slug).slice(-3), ['gpt-daybreak-red-latest', 'gpt-5.5', 'codex-auto-review']);
@@ -47,7 +51,7 @@ test('the models filter reads the built-in catalog (one line of JSON), a bare ar
   assert.deepEqual(modelLines('{"other":[{"slug":"x"}]}'), []);
 });
 
-test('a row as Lectern keeps it: levels and their words, visibility, the API filter, context fields', () => {
+test('a row as Lectern keeps it: levels and their words, visibility, the API filter, context fields', { skip: posix }, () => {
   const [astra] = modelLines(readFileSync(fixturePath('models-cache.json'), 'utf8'));
   const row = codexModelRow(astra)!;
   assert.equal(row.slug, 'gpt-6.3-astra');
@@ -66,7 +70,7 @@ const empty = { values: {}, trust: {} };
 const output = (over: Partial<CodexModelsOutput> = {}): CodexModelsOutput => ({ home: '/home/user/.codex', version: '0.177.3', login: 'chatgpt',
   user: empty, profile: empty, root: '', layers: [], catalogs: [{ source: 'cache', path: '/home/user/.codex/models_cache.json', signature: '1-2', rows: rowsOf('models-cache.json') }], ...over });
 
-test('a ChatGPT sign-in: the picker\'s models by priority, each with its own levels, defaults and words (real cache rows)', () => {
+test('a ChatGPT sign-in: the picker\'s models by priority, each with its own levels, defaults and words (real cache rows)', { skip: posix }, () => {
   const catalog = codexModelCatalog(output({ user: codexConfigLines('k\tmodel\t"gpt-6.3-astra"\nk\tmodel_reasoning_effort\t"xhigh"\nk\tservice_tier\t"default"') }));
   // Hidden rows (gpt-reserve, gpt-5.6-sol, gpt-5.6-terra, codex-auto-review) are not listed, as in /model (screens-real/model.txt).
   assert.deepEqual(catalog.models.map(row => row.label), ['GPT-6.3-Astra', 'GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra', 'GPT-6.1-Sol', 'GPT-6-Astra',
@@ -91,7 +95,7 @@ test('a ChatGPT sign-in: the picker\'s models by priority, each with its own lev
   assert.equal(defaultEffortFor(unset, 'gpt-6-sol'), 'medium');
 });
 
-test('the configured model hidden from the picker: not listed, its context still known', () => {
+test('the configured model hidden from the picker: not listed, its context still known', { skip: posix }, () => {
   const catalog = codexModelCatalog(output({ user: codexConfigLines('k\tmodel\t"gpt-5.6-sol"\nk\tmodel_context_window\t1_000_000\nk\tmodel_auto_compact_token_limit\t300000') }));
   assert.equal(catalog.models.some(row => row.value === 'gpt-5.6-sol'), false);
   assert.deepEqual(catalog.defaults, { model: 'gpt-5.6-sol' });
@@ -99,7 +103,7 @@ test('the configured model hidden from the picker: not listed, its context still
   assert.deepEqual(catalog.codex?.context['gpt-5.6-sol'], { window: 872_000, percent: 95, autoCompactLimit: 300_000, configured: true });
 });
 
-test('the sign-in and provider: a gateway lists the built-in (or its own) catalog, an API key only what the API takes', () => {
+test('the sign-in and provider: a gateway lists the built-in (or its own) catalog, an API key only what the API takes', { skip: posix }, () => {
   assert.equal(codexRoute('openai', 'chatgpt'), 'subscription');
   assert.equal(codexRoute('openai', 'apikey'), 'api');
   assert.equal(codexRoute('openai', 'none'), 'signed-out');
@@ -149,7 +153,7 @@ trust_level = "untrusted"
 status_line = ["model"]
 `;
 
-test('the configuration filter prints only the keys Lectern reads, and the trust of the folders asked about', () => {
+test('the configuration filter prints only the keys Lectern reads, and the trust of the folders asked about', { skip: posix }, () => {
   const text = awk(CODEX_CONFIG_AWK, SAMPLE_CONFIG, { keys: CODEX_CONFIG_KEYS.join(',') }, { LECTERN_CODEX_DIRS: '/home/user/project\n/home/user/untrusted' });
   assert.equal(text, 'k\tmodel\t"gpt-6.3-astra"\nk\tmodel_reasoning_effort\t\'xhigh\'\nk\tservice_tier\t"default"\nk\tmodel_context_window\t400_000\n'
     + 't\t/home/user/project\t"trusted"\nt\t/home/user/untrusted\t"untrusted"\n');
@@ -212,7 +216,7 @@ esac
   return { root, home, codexHome, run, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-test('the target command: CODEX_HOME, the sign-in in one word, the layers, the cache read once and then by signature', () => {
+test('the target command: CODEX_HOME, the sign-in in one word, the layers, the cache read once and then by signature', { skip: posix }, () => {
   const box = machine();
   try {
     const stdout = box.run({ profile: 'work' });
@@ -240,7 +244,7 @@ test('the target command: CODEX_HOME, the sign-in in one word, the layers, the c
   } finally { box.cleanup(); }
 });
 
-test('the target command: a gateway reads the built-in catalog, not the cache; no cache falls back to it; CODEX_HOME', () => {
+test('the target command: a gateway reads the built-in catalog, not the cache; no cache falls back to it; CODEX_HOME', { skip: posix }, () => {
   const box = machine('Not logged in');
   try {
     writeFileSync(path.join(box.codexHome, 'config.toml'), 'model_provider = "api-router"\n[model_providers.api-router]\nbase_url = "https://gw.example/v1"\n');
@@ -269,7 +273,7 @@ test('the target command: a gateway reads the built-in catalog, not the cache; n
   } finally { box.cleanup(); }
 });
 
-test('a model_catalog_json that is missing: the next source is read instead; a bad profile name is refused', () => {
+test('a model_catalog_json that is missing: the next source is read instead; a bad profile name is refused', { skip: posix }, () => {
   const box = machine('Logged in using ChatGPT');
   try {
     writeFileSync(path.join(box.codexHome, 'config.toml'), 'model_catalog_json = "~/missing.json"\n');
@@ -310,7 +314,7 @@ test('a real Codex CLI: its own catalog file with a custom provider; a fresh Cha
   }
 });
 
-test('the level menus: Codex\'s words for each level, Persistent marked long-running, Max and Ultra faster on quota', () => {
+test('the level menus: Codex\'s words for each level, Persistent marked long-running, Max and Ultra faster on quota', { skip: posix }, () => {
   const catalog = codexModelCatalog(output({ user: codexConfigLines('k\tmodel\t"gpt-6.3-astra"') }));
   const astra = catalog.models[0];
   assert.equal(effortDescription(astra, 'persistent'), 'Long-running: a turn can last for hours; Codex waits and checks again, and keeps following up after it answers. A message sent meanwhile waits until the turn ends: "Send queue now" steers it in at once, and Stop ends the turn · Keep working on long-running tasks');

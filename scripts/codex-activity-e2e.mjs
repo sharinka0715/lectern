@@ -114,7 +114,7 @@ try {
     const shells = section('终端');
     await shells.waitFor({ timeout: 20000 });
     const running = page.locator('article.activity-card[data-activity-state="running"]', { hasText: 'tick' });
-    if (!await running.isVisible()) await shells.locator('.activity-float-toggle').click();
+    if (await shells.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await shells.locator('.activity-float-toggle').click();
     await running.waitFor({ timeout: 15000 });
     await running.locator('.activity-open-conversation').click();
     const column = page.locator('[data-task-column]');
@@ -165,7 +165,7 @@ try {
     const agents = section('子代理');
     await agents.waitFor({ timeout: 20000 });
     const agentCard = page.locator('article.activity-card[data-activity-state="running"]', { hasText: 'helper' }).first();
-    if (!await agentCard.isVisible()) await agents.locator('.activity-float-toggle').click();
+    if (await agents.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await agents.locator('.activity-float-toggle').click();
     await agentCard.waitFor({ timeout: 15000 });
     await agentCard.locator('.activity-open-conversation').click();
     await column.locator('article.message-user', { hasText: 'Look around. cx:child' }).waitFor({ timeout: 30000 })

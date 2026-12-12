@@ -97,6 +97,10 @@ export const releaseNotes: ReleaseNote[] = [
         "Steers in a Codex rewind list can't be chosen, and say why (Codex can't rewind to one on its own)."],
     ],
     fixes: [
+      ['新建 Antigravity 对话时，机器较慢、输入框还没画出来，第一条消息不再被拒绝，而是等输入框出现再发出。',
+        'A new Antigravity chat\'s first message is no longer refused when, on a slow machine, the input box is not drawn yet: it goes out once the box shows.'],
+      ['Codex 子代理在下一轮才交回的结果，偶尔没有显示在它的卡片上；现在总会显示。',
+        'A Codex subagent\'s answer that comes with a later turn now always shows on its card (it sometimes did not).'],
       ['侧栏目录旁的未读蓝点按对话行实际显示的圆点汇总：对话正在回复时，目录也不再先亮蓝点。', 'A folder\'s unread dot in the sidebar follows the dots its conversations show: while a conversation is replying, its folder no longer lights up blue first.'],
       ['终端命令一轮的说明写的是当前对话的 CLI，不再总写 Claude Code。', "A shell command's turn names the conversation's CLI, not always Claude Code."],
       ['Codex 对话在长回合（等待、持续运行）结束后会照常标未读。', 'A Codex conversation is marked unread once a long turn (waits, persistent work) ends.'],

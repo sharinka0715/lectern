@@ -131,6 +131,9 @@ export class CodexTopology {
   revisions: ShownLine[] = [];
   /** The line being read (remember). */
   at?: { ordinal: number; timestamp?: string };
+  /** Each subagent path's thread as its spawn said (the latest read): a later turn's answer from it finds its card by this
+   * when the session's subagent listing has no answer yet (agentMessageDrafts). */
+  agents = new Map<string, string>();
   /** A /review under way (its EnteredReviewMode read, not its ExitedReviewMode): its card's id. The reviewer runs in a
    * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
   review?: string;
@@ -389,7 +392,10 @@ function commandCards(topology: CodexTopology, call: string, commands: { command
 /** A subagent's start (the result of its spawn_agent call) or end (a task notification, as Claude Code's agents). */
 export function subagentDrafts(item: JsonRecord, topology?: CodexTopology): Draft[] {
   const id = text(item.id) ?? '', agent = text(item.agent_thread_id) ?? '', path = text(item.agent_path) ?? '';
-  if (item.kind === 'started') return [toolResult(id, `Started ${path}`, false, { agentId: agent, status: 'async_launched', isAsync: true, agentPath: path })];
+  if (item.kind === 'started') {
+    if (path && agent) topology?.agents.set(path, agent.toLowerCase());
+    return [toolResult(id, `Started ${path}`, false, { agentId: agent, status: 'async_launched', isAsync: true, agentPath: path })];
+  }
   if (item.kind !== 'completed' && item.kind !== 'interrupted') return [hidden('subagent-activity')];
   const done = item.kind === 'completed', drafts = [agentEnd(agent, done ? 'completed' : 'killed', `Agent "${path}" ${done ? 'completed' : 'was stopped'}`)];
   // Its answer (FINAL_ANSWER) comes after it: in this turn when the parent waited for it (agentMessageDrafts adds it here).
@@ -774,8 +780,9 @@ function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext,
       topology.turn!.lines.delete(`agent:${author}`);
       return [hidden('agent-answer')];
     }
-    // In a later turn (it ended while the parent ran on, or after its turn): its thread from the listing, when it names it.
-    const thread = context.agentThread?.(author, topology.at?.timestamp) ?? '';
+    // In a later turn (it ended while the parent ran on, or after its turn): its thread from the listing, else from its
+    // spawn read before (the listing can come after this line: the answer then had no card, by chance of timing).
+    const thread = context.agentThread?.(author, topology.at?.timestamp) || topology.agents.get(author) || '';
     return [agentEnd(thread, 'completed', `Agent "${author}" finished`, body || t('codexTranscript.encryptedMessage'))];
   }
   if (context.agentId && (!recipient || recipient === own)) {

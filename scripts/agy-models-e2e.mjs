@@ -15,8 +15,6 @@ import { agySandbox, findAgy, vertexCertificates, stopAgyServer } from './agy-ma
 import { showAgentView } from './fixtures/agent-view.mjs';
 
 const agy = findAgy();
-/** Whether agy at `version` (x.y.z) has an auto mode signed in with Application Default Credentials (before 1.5.30). */
-const autoModeAt = version => !!version && version.split('.').map(Number).reduce((older, part, index) => older ?? (part === [1, 5, 30][index] ? undefined : part < [1, 5, 30][index]), undefined) === true;
 if (!agy) { console.log('SKIP agy-models-e2e: agy is not installed'); process.exit(0); }
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { console.log('SKIP agy-models-e2e: openssl is missing'); process.exit(0); }
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-models-')));
@@ -94,8 +92,33 @@ try {
     // a gateway): no cycle_mode, no hint in the box. It reports no prompt cache.
     // (agy's version read in the sandbox: nothing touches the real ~/.gemini.)
     const agyVersion = /\d+\.\d+\.\d+/.exec(execFileSync(agy, ['--version'], { env: { ...process.env, ...sandbox.env }, cwd: sandbox.home }).toString())?.[0];
-    const [mode, label] = autoModeAt(agyVersion) ? ['auto', '自动'] : ['default', '手动'];
-    await page.waitForFunction(mode => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === mode, mode, { timeout: 30000 });
+    // The mode agy itself says it is in: its status line's cycle_mode, else the grey hint in its empty box (none: the
+    // default mode). Which one it starts in is agy's: 1.5.30 starts in its auto mode where its own sandbox runs (CI)
+    // and in the default mode where it can't (this container: "connecting to sandbox server").
+    const agyMode = () => {
+      const pane = privateServer.tmux('list-panes', '-a', '-F', '#{pane_id}').trim().split('\n')[0];
+      const option = privateServer.tmux('show-options', '-p', '-t', pane).split('\n').find(line => line.startsWith('@lectern_agy_status_'));
+      let cycle;
+      try { cycle = option && JSON.parse(Buffer.from(option.split(' ').pop(), 'base64').toString()).cycle_mode; } catch { /* unreadable */ }
+      if (typeof cycle === 'string' && cycle) return cycle;
+      const hint = /^> (Auto|Plan|Accept-edits) mode: /m.exec(privateServer.tmux('capture-pane', '-p', '-t', pane))?.[1];
+      return hint === 'Auto' ? 'auto' : hint ? `unexpected ${hint}` : 'default';
+    };
+    const mode = agyMode(), label = { auto: '自动', default: '手动' }[mode];
+    assert.ok(label, `agy ${agyVersion} reports mode ${mode}`);
+    await page.waitForFunction(mode => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === mode, mode, { timeout: 30000 })
+      .catch(async error => {
+        // What Lectern shows, agy's last status-line sample (its cycle_mode) and the box's last rows, for a CI log.
+        const shown = await page.evaluate(() => { const node = document.querySelector('.session-execution-mode');
+          return node ? `${node.getAttribute('data-execution-mode')} "${node.textContent?.trim()}"` : 'no mode item'; });
+        const panes = privateServer.tmux('list-panes', '-a', '-F', '#{pane_id}').trim().split('\n').filter(Boolean);
+        const seen = panes.map(pane => {
+          const options = privateServer.tmux('show-options', '-p', '-t', pane).split('\n').filter(line => line.startsWith('@lectern_agy_status_'));
+          const sample = options.map(line => { try { return JSON.parse(Buffer.from(line.split(' ').pop(), 'base64').toString()).cycle_mode ?? 'no cycle_mode'; } catch { return 'unreadable'; } });
+          return `${pane} cycle_mode ${JSON.stringify(sample)}; screen:\n${privateServer.tmux('capture-pane', '-p', '-t', pane).trimEnd().split('\n').slice(-10).join('\n')}`;
+        });
+        throw new Error(`agy ${agyVersion}: wanted mode ${mode}, Lectern shows ${shown}\n${seen.join('\n')}`, { cause: error });
+      });
     assert.equal((await page.locator('.session-execution-mode').innerText()).trim(), label);
     assert.equal(await page.locator('.telemetry-cache').count(), 0);
     // agy's context: the bar shows a whole share of where agy compacts (512,000 for this sign-in's default Gemini 4 model,

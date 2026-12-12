@@ -154,7 +154,19 @@ test('codex activity: a subagent\'s answer in a later turn than its end names it
   assert.match(asked[0][1] ?? '', /^2026-12-12T11:10:28/);
   // Its card's result is the answer (without the thread it stayed "completed"), the same paged from that turn's start.
   assert.equal(activityOf(records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
-  assert.notEqual(activityOf(code.records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
+});
+
+test('codex activity: a later answer finds its card by the spawn read before when the listing has no answer yet', () => {
+  // A live read gets the answer's line before the subagent listing: the spawn's path and thread, read earlier, name it.
+  // (Before, the notice had no task-id and the card no result for good: by chance of timing, codex-reads-e2e.)
+  const helper = code.files.find(file => file.meta.agentPath === '/root/helper')!.meta.id, sessionId = code.root.meta.id;
+  const { parts } = lineageOf(code.files, code.root);
+  const context = { ...parts[0].context, agentThread: () => undefined };
+  const topology = new CodexTopology(), lines = linesOf(code.root.bytes), cut = Math.floor(lines.length / 2);
+  const records = [...translateLines(lines.slice(0, cut), context, topology), ...translateLines(lines.slice(cut), context, topology)];
+  assert.equal(topology.agents.get('/root/helper'), helper.toLowerCase());
+  assert.equal(activityOf(records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
+  assert.equal(activityOf(code.records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
 });
 
 test("codex activity: a subagent's own conversation: its task first (encrypted: its name and that it is), then its work", () => {
@@ -191,8 +203,11 @@ test('codex activity: function tools: exec_command in front and in the backgroun
 test('codex activity: the activity is the same however the rollout is read (one read, live chunks, pages from the end)', () => {
   for (const { files, root, records } of [code, classic]) {
     const { parts } = lineageOf(files, root), sessionId = root.meta.id;
-    const expected = activityOf(records, sessionId);
-    const part = parts[0];
+    // Every read has the session's subagent listing, as the backend's (live reads and older pages alike): a later turn's
+    // answer from a subagent then names its thread however the turn with its spawn was read.
+    const part = { ...parts[0], context: { ...parts[0].context, agentThread: (path: string) => files.find(file => file.meta.agentPath === path)?.meta.id } };
+    const expected = activityOf(translateLines(linesOf(part.file.bytes, 0, part.end), part.context, new CodexTopology()), sessionId);
+    assert.deepEqual(strip(activityOf(records, sessionId)), strip(expected), 'the scenario read whole as the other tests read it');
     for (const size of [997, 4096, 65536]) {
       const display = new MessageDisplay(sessionId), topology = new CodexTopology();
       display.ingestJsonl(Buffer.alloc(0), true, false);

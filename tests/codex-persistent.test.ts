@@ -15,6 +15,9 @@ import { codexScreenAdapter } from '../src/codex/adapter';
 import { REPLY_AWK, stopScript } from '../src/codex/backend';
 import { quoteShell as q } from '../src/backend/transport';
 
+/** These run their command in /bin/sh with awk (the target's shell): Windows has neither as the target does. */
+const posix = process.platform === 'win32' && 'POSIX sh and awk';
+
 const scenario = fixtures('persistent'), file = scenario[0];
 const messages = project(readAll(scenario, file), file.meta.id);
 const screen = (name: string) => readFileSync(new URL(`./fixtures/codex/screens/persistent-${name}.txt`, import.meta.url), 'utf8');
@@ -51,7 +54,7 @@ test('persistent: no busy row after an answer while the turn sleeps; the status 
   assert.equal(parseCodexScreen(screen('working')).busy?.source !== undefined, true);
 });
 
-test('persistent: the stop finds the turn by the run state too, and still never presses Esc on an idle box', () => {
+test('persistent: the stop finds the turn by the run state too, and still never presses Esc on an idle box', { skip: posix }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'lectern-codex-stop-'));
   try {
     const run = (name: string) => {
@@ -74,7 +77,7 @@ test('steers in the main scenario: marked, listed in order with the prompts, non
   assert.ok(users.find(message => message.text === 'also check the docs')?.rewindUuid, 'still a row of the list, where Codex has it');
 });
 
-test('persistent: unread from an answer the turn goes on after, or an async message, not only at the turn\'s end', () => {
+test('persistent: unread from an answer the turn goes on after, or an async message, not only at the turn\'s end', { skip: posix }, () => {
   const ends = (bytes: Buffer, after = 0) => spawnSync('/bin/sh', ['-c', `tail -c +${after + 1} | LC_ALL=C awk -v o=${after} -v skip=0 ${q(REPLY_AWK)}`], { input: bytes, encoding: 'utf8' }).stdout.trim();
   const lines = file.bytes.toString('utf8').split('\n'), end = (match: string) => { const at = lines.findIndex(line => line.includes(match)); return Buffer.byteLength(lines.slice(0, at + 1).join('\n')) + 1; };
   // Stopped (turn_aborted, no task_complete): its last answer, after the steer.

@@ -165,7 +165,7 @@ try {
     const shells = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '终端' }) });
     await shells.waitFor({ timeout: 30000 });
     const running = page.locator('article.activity-card[data-activity-state="running"]', { hasText: 'Bg counter' });
-    if (!await running.isVisible()) await shells.locator('.activity-float-toggle').click();
+    if (await shells.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await shells.locator('.activity-float-toggle').click();
     await running.waitFor({ timeout: 15000 });
     await running.locator('.activity-open-conversation').click();
     const column = page.locator('[data-task-column]');

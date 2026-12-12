@@ -95,7 +95,13 @@ export function configToml({ mode = 'provider', fakeUrl, model = 'gpt-fake', eff
     // daemon_updates: the daemon's self-update fetches https://chatgpt.com/codex/install.sh (update_loop.rs:75).
     // system_proxy_fallback: bootstrap requests retry with the system (PAC) proxy after a failure (client.rs:467).
     '[features]', `daemon_auto_start = ${!!daemon}`, 'daemon_updates = false', 'system_proxy_fallback = false',
-    ...Object.entries(features).map(([key, value]) => `${key} = ${typeof value === 'string' ? tomlString(value) : value}`), '');
+    ...Object.entries(features).map(([key, value]) => `${key} = ${typeof value === 'string' ? tomlString(value) : value}`), '',
+    // /tmp out of the writable roots (TMPDIR, the sandbox's own, stays): the Linux sandbox (bubblewrap) makes an empty
+    // mount target for the protected .git of each writable root and removes it when the command ends, but Codex stops
+    // commands with SIGKILL (a background terminal at /quit, /stop, an interrupt), and an empty /tmp/.git is left
+    // behind: then every folder under /tmp is in a "repository" and Claude Code asks to trust it (foreground-shell-e2e
+    // after the Codex tests in CI). linux-sandbox/src/bwrap.rs, utils/pty/src/process_group.rs.
+    '[sandbox_workspace_write]', 'exclude_slash_tmp = true', '');
   if (mode !== 'chatgpt') {
     lines.push('[model_providers.fake]', 'name = "Fake"', `base_url = ${tomlString(`${fakeUrl}/v1`)}`, 'wire_api = "responses"',
       `env_key = ${tomlString(API_KEY_ENV)}`, 'request_max_retries = 1', 'stream_max_retries = 1', 'stream_idle_timeout_ms = 60000', '');
@@ -305,6 +311,12 @@ async function reap(list, timeout) {
   let left = list();
   while (left.length && Date.now() < end) { await sleep(100); left = left.filter(alive); }
   const signalled = [...left];
+  // Say what outlived the wait (a test asserts none did; its pids alone say nothing in a CI log).
+  for (const pid of signalled) {
+    let what = '?';
+    try { what = execFileSync('ps', ['-o', 'ppid=,pgid=,etime=,args=', '-p', String(pid)]).toString().trim().slice(0, 300); } catch { /* gone */ }
+    console.error(`[codex sandbox] still running after ${timeout} ms, signalled: ${pid} ${what}`);
+  }
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     left = left.filter(alive);
     for (const pid of left) { try { process.kill(pid, signal); } catch { /* exited */ } }

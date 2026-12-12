@@ -9,7 +9,7 @@
 // request; nothing reads the real ~/.codex. No step's conversation names another CLI.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
@@ -50,7 +50,10 @@ try {
     error => error ? reject(error) : resolve()).stdin.end());
   const seeded = sandbox.rollouts().at(-1), thread = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(seeded)?.[1];
   assert.ok(thread, seeded);
-  writeBigHistory({ codexHome: sandbox.codexHome, thread, cwd: sandbox.work, turns: 300, compactEvery: 100, imageEvery: 25, imageBytes: 200_000, start: Date.now() + 120_000 });
+  // The first read is the last 2 MiB from a turn's start: these sizes leave it about 150–220 KB (several turns) before
+  // the compaction at 200 whatever the folder's path (each turn names it; at 200_000-byte images a macOS /private/tmp
+  // path left it ~20 KB before, a longer one after it, and the rail then rightly ends at 200: 99 turns).
+  writeBigHistory({ codexHome: sandbox.codexHome, thread, cwd: sandbox.work, turns: 300, compactEvery: 100, imageEvery: 25, imageBytes: 150_000, start: Date.now() + 120_000 });
   const host = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:OPENAI_|CODEX_|AZURE_OPENAI_|TMUX$|TMUX_PANE$|SSL_CERT_)/.test(key)));
   const env = { ...host, ...privateServer.env, ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0',
     LECTERN_LOG_DIR: path.join(root, 'diagnostics') };
@@ -91,6 +94,11 @@ try {
     const id = tmux('list-panes', '-a', '-F', '#{pane_id} #{session_name}').split('\n').find(line => / lectern-codex-/.test(line))?.split(' ')[0];
     console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-20).join('\n'));
     console.error('RAIL', JSON.stringify(await railShape().catch(() => null)));
+    // The app's own record of the turn scan and of what failed (no content: LECTERN_DIAGNOSTIC_CONTENT=0), for a CI log.
+    const logs = path.join(root, 'diagnostics');
+    const lines = (await Promise.all((await readdir(logs).catch(() => [])).map(name => readFile(path.join(logs, name), 'utf8').catch(() => ''))))
+      .join('\n').split('\n').filter(line => /turn_index|"level":"(error|warn)"/.test(line));
+    console.error('DIAGNOSTICS\n' + lines.slice(-30).map(line => line.slice(0, 600)).join('\n'));
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
   };
   try {
