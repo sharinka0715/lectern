@@ -70,18 +70,27 @@ test('codex read: saved threads listed without a database, read from the end and
     assert.ok(rows.has(FORK));
     const scan = await backend.scanHistory({ kind: 'local' });
     assert.deepEqual(scan.projects.map(project => [project.cwd, project.exists]), [[work, true]]);
-    for (const [thread, minimum] of [[ORIGINAL, 2], [FORK, 3]] as const) {
-      // The first read: the current file (the rewind's, or the fork's) whole, then pages back through the files before it.
+    // Claude Code's first screen (24 turns or 256 rows) holds all of these short histories: the first read goes back
+    // through the files before the current one to the start (first-screen.ts).
+    for (const thread of [ORIGINAL, FORK]) {
+      const whole = new MessageDisplay(thread), first = await backend.readSession(workspace, thread);
+      whole.ingestJsonl(first.jsonl, true, !!first.olderCursor);
+      assert.deepEqual([shown(whole), first.olderCursor], [shown(wholeHistory(day, thread, thread)), undefined]);
+    }
+    // A first screen of one turn (the current file's), or of two (from a turn's start in a file before it): the rest in pages.
+    for (const [thread, turns, minimum] of [[ORIGINAL, 1, 2], [FORK, 1, 3], [ORIGINAL, 2, 1], [FORK, 2, 2]] as const) {
+      const paging = new CodexBackend(transport, (...args) => ['tmux', '-L', `lcx-none-${process.pid}`, ...args].map(q).join(' '), 'codex', undefined, undefined, { turns, rows: 256 });
       const display = new MessageDisplay(thread);
-      const first = await backend.readSession(workspace, thread);
+      const first = await paging.readSession(workspace, thread);
       assert.equal(first.active, false);
       assert.ok(first.olderCursor && first.olderCursor.before > 0);
       display.ingestJsonl(first.jsonl, true, true);
+      assert.ok(display.getMessages().filter(message => message.role === 'user').length >= turns, `${turns} turns first`);
       // As the controller drains them (loadRewindHistory): every page, then one rebuild.
       let cursor: HistoryCursor | undefined = first.olderCursor;
       const pages: HistoryPage[] = [];
       while (cursor) {
-        const page = await backend.readOlderHistory(workspace, thread, cursor, 0.1);
+        const page = await paging.readOlderHistory(workspace, thread, cursor, 0.1);
         assert.ok(!page.olderCursor || page.olderCursor.before < cursor.before, 'the cursor moves back');
         pages.push(page);
         cursor = page.olderCursor;
@@ -92,11 +101,11 @@ test('codex read: saved threads listed without a database, read from the end and
       assert.deepEqual(shown(display), whole);
       // As the reader prepends them one by one (readHistory), each cut where a line's records start (lineStarts).
       const stepwise = new MessageDisplay(thread);
-      backend.resetRead(workspace.id, thread);
-      const again = await backend.readSession(workspace, thread);
+      paging.resetRead(workspace.id, thread);
+      const again = await paging.readSession(workspace, thread);
       stepwise.ingestJsonl(again.jsonl, true, true);
       for (let at = again.olderCursor; at;) {
-        const page = await backend.readOlderHistory(workspace, thread, at, 0.1);
+        const page = await paging.readOlderHistory(workspace, thread, at, 0.1);
         let next = page.olderCursor;
         for (const part of repairSlices(page, at, thread)) { stepwise.prependJsonl(part.jsonl, !!part.olderCursor, true, false); next = part.olderCursor ?? next; if (part.olderCursor) break; }
         at = next;
@@ -106,11 +115,13 @@ test('codex read: saved threads listed without a database, read from the end and
       const tip = new MessageDisplay(thread);
       tip.ingestJsonl(again.jsonl, true, true);
       const oldest = JSON.parse(again.jsonl.toString('utf8').split('\n')[0]) as { parentUuid?: string };
-      const scan = await backend.turnIndex(workspace, thread, again.olderCursor!, oldest.parentUuid!);
+      const scan = await paging.turnIndex(workspace, thread, again.olderCursor!, oldest.parentUuid!);
       const before = whole.slice(0, whole.length - shown(tip).length).filter(row => row.startsWith('user: ')).map(row => row.slice(6));
-      // The original file compacted before its last turn: the rail goes back to that compaction (and draws it).
-      assert.ok(scan.compaction && scan.entries.length >= 1);
-      assert.deepEqual(scan.entries.map(entry => entry.prompt), before.slice(-scan.entries.length).map(text => text.replace(/\s+/g, ' ').trim()));
+      // The original file compacted before its last turn: the rail goes back to that compaction (and draws it); without
+      // one before the first screen, to the history's start.
+      if (turns === 1) assert.ok(scan.compaction && scan.entries.length >= 1);
+      else assert.ok(scan.compaction || scan.entries.length === before.length);
+      assert.deepEqual(scan.entries.map(entry => entry.prompt), before.slice(before.length - scan.entries.length).map(text => text.replace(/\s+/g, ' ').trim()));
       assert.ok(scan.entries.every((entry, index) => index === 0 || entry.offset > scan.entries[index - 1].offset));
     }
   } finally {

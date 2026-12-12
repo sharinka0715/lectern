@@ -12,7 +12,7 @@ import { SessionActivityStore } from '../src/core/session-activity';
 import { liveShells, type SessionActivity } from '../src/shared/activity';
 import type { JsonRecord } from '../src/core/jsonl';
 import { CodexTopology, translateLines } from '../src/codex/transcript';
-import { cellCommands, commandCardId, sessionIdsOf, wallTimeMs } from '../src/codex/activity';
+import { cellCommands, commandCardId, commandSessions, sessionIdsOf, wallTimeMs } from '../src/codex/activity';
 import { encode, fixtures, lineageOf, linesOf, project, readAll } from './helpers/codex-fixtures';
 import { processSummary, replyParts, toolActivity } from '../src/renderer/reply-activities';
 import { taskPlacement } from '../src/renderer/turn-tasks';
@@ -85,6 +85,39 @@ test('codex activity: commands left running are background terminals until their
   assert.ok(!activity.some(item => item.status === 'running'));
 });
 
+test('codex activity: a background command its cell did not print the id of is named by Codex\'s command_sessions note while it runs', () => {
+  // Read up to the end of its turn (its item, the end, comes after): running in the background, with the session id the
+  // note after its cell named (the turn's first note named only an older one), so the task column reads it by that.
+  const lines = linesOf(code.root.bytes), end = lines.findIndex(line => line.text.includes('"last_agent_message":"Quiet left."'));
+  const { parts } = lineageOf(code.files, code.root);
+  const records = translateLines(lines.slice(0, end + 1), parts[0].context, new CodexTopology());
+  const quiet = activityOf(records, code.root.meta.id).find(item => item.command === 'sleep 3; echo quiet-done')!;
+  assert.deepEqual([quiet.background, quiet.taskId, quiet.status], [true, '57167', 'running']);
+  // The same from that turn's start (a page from it), and with the cell output cut off before the note: no id yet.
+  const start = lines.findIndex(line => line.text.includes('"type":"task_started"') && line.text.includes('01a269f2-2d72'));
+  const page = translateLines(lines.slice(start, end + 1), parts[0].context, new CodexTopology());
+  assert.equal(activityOf(page, code.root.meta.id).find(item => item.command === 'sleep 3; echo quiet-done')!.taskId, '57167');
+  const note = lines.findIndex(line => line.text.includes('<command_sessions>running 57167'));
+  const before = translateLines(lines.slice(start, note), parts[0].context, new CodexTopology());
+  assert.deepEqual(activityOf(before, code.root.meta.id).filter(item => item.command === 'sleep 3; echo quiet-done').map(item => [item.background, item.taskId]), [[true, undefined]]);
+});
+
+test('codex activity: a command_sessions note names a command only when it is the one new id for the one unnamed command', () => {
+  const sessions = (ordinal: number, body: string) => envelope(ordinal, 'response_item', { type: 'message', role: 'developer', content: [{ type: 'input_text', text: `<command_sessions>${body}</command_sessions>` }] });
+  const quiet = (ordinal: number, call: string, command: string) => [cell(ordinal, call, `await tools.exec_command({cmd: ${JSON.stringify(command)}, yield_time_ms: 300});`),
+    cellOutput(ordinal + 1, call, 'Script completed\nWall time 0.5 seconds\nOutput:\n')];
+  const ids = (activity: SessionActivity[]) => activity.filter(item => item.kind === 'shell').map(item => [item.command, item.taskId ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  // One after the other: each note names the newest (in use, exited and omitted ones parsed).
+  assert.deepEqual(ids(synthetic([sessions(9, 'running 11'), ...quiet(10, 'c1', 'sleep 9; echo a'), sessions(12, 'running 11 22 (in use) | 3 omitted'),
+    ...quiet(13, 'c2', 'sleep 9; echo b'), sessions(15, 'running 11 22 | exited; poll to collect 33')]).activity), [['sleep 9; echo a', '22'], ['sleep 9; echo b', '33']]);
+  // An older one still running that this turn never named, or two unnamed at once: no id from the note.
+  assert.deepEqual(ids(synthetic([...quiet(10, 'c1', 'sleep 9; echo a'), sessions(12, 'running 11 22')]).activity), [['sleep 9; echo a', null]]);
+  assert.deepEqual(ids(synthetic([...quiet(10, 'c1', 'sleep 9; echo a'), ...quiet(12, 'c2', 'sleep 9; echo b'), sessions(14, 'running 22 33')]).activity),
+    [['sleep 9; echo a', null], ['sleep 9; echo b', null]]);
+  assert.deepEqual(commandSessions('<command_sessions>none</command_sessions>'), { running: [], exited: [] });
+  assert.equal(commandSessions('no note'), undefined);
+});
+
 test('codex activity: `!` commands are shell turns with their output', () => {
   const shells = code.messages.filter(message => message.role === 'assistant' && message.shell);
   assert.deepEqual(shells.map(message => [message.shell?.command, message.shell?.stdout]), [['echo bang-ok', 'bang-ok\n'], ['echo line-a\necho line-b', 'line-a\nline-b\n']]);
@@ -104,6 +137,24 @@ test('codex activity: subagents: a background one ends while the parent is idle,
   assert.equal(byTitle('quick').summary, 'Quick result.');
   assert.deepEqual(reply('Interrupted it.').taskNotifications?.map(entry => entry.text), ['Agent "/root/victim" was stopped']);
   assert.ok(!code.messages.some(message => message.peerMessages?.length));
+});
+
+test('codex activity: a subagent\'s answer in a later turn than its end names its thread when the listing knows its path', () => {
+  // /root/helper ended while the parent was idle; its FINAL_ANSWER came with the next turn: a notice of its own.
+  const helper = code.files.find(file => file.meta.agentPath === '/root/helper')!.meta.id, sessionId = code.root.meta.id;
+  const { parts } = lineageOf(code.files, code.root);
+  const asked: [string, string | undefined][] = [];
+  const context = { ...parts[0].context, agentThread: (path: string, at?: string) => { asked.push([path, at]); return path === '/root/helper' ? helper : undefined; } };
+  const records = translateLines(linesOf(code.root.bytes), context, new CodexTopology());
+  const notice = project(records, sessionId).flatMap(message => message.taskNotifications ?? []).find(entry => entry.text.startsWith('Agent "/root/helper" finished'))!;
+  assert.equal(notice.text, 'Agent "/root/helper" finished\n\nChild result text.');
+  const content = (record: JsonRecord) => String((record.message as { content?: unknown } | undefined)?.content ?? '');
+  assert.ok(records.some(record => content(record).includes(`<task-id>${helper}</task-id>`) && content(record).includes('Agent "/root/helper" finished</summary>')));
+  assert.deepEqual(asked.map(([path]) => path), ['/root/helper']);
+  assert.match(asked[0][1] ?? '', /^2026-12-12T11:10:28/);
+  // Its card's result is the answer (without the thread it stayed "completed"), the same paged from that turn's start.
+  assert.equal(activityOf(records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
+  assert.notEqual(activityOf(code.records, sessionId).find(item => item.taskId === helper)!.summary, 'Child result text.');
 });
 
 test("codex activity: a subagent's own conversation: its task first (encrypted: its name and that it is), then its work", () => {

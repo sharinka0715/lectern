@@ -2541,5 +2541,9 @@ sleep 0.1`, false, undefined, true), async () => {
       return this.directoryTrust.respond(this.directoryTrustDriver(workspace, session, location, revision), { workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${revision}` }, token, decision);
     });
   }
-  async dispose(): Promise<void> { this.completions.reset(); await this.transport.dispose(); await this.options.historyIndexStore?.flush(); }
+  async dispose(): Promise<void> {
+    this.completions.reset();
+    await Promise.all(Object.values(this.cliBackends).map(cli => cli.dispose?.().catch(() => {})));
+    await this.transport.dispose(); await this.options.historyIndexStore?.flush();
+  }
 }

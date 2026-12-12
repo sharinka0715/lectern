@@ -8,6 +8,7 @@ import { turnOpening as opening } from '../shared/turn-opening';
 import type { TurnIndexEntry, TurnScan } from '../shared/types';
 import { asyncReplyText } from './async-questions';
 import { CodexTopology, isInjected, parseLine, recordId, translateLine, type CodexTranslateContext } from './transcript';
+import { ZST_COPY } from './read';
 
 /**
  * The turn rail's older turns of a Codex CLI conversation (backend/turn-index.ts does it for Claude Code, agy/turn-index.ts
@@ -79,11 +80,13 @@ END {
 /** The scan of `path` (a shell word) before `cursor.before`; "changed" when the file is no longer the one the cursor read. */
 export function codexTurnIndexScript(path: string, cursor: { before: number; inode: string }, options: { first?: number; tip?: number; agentPath?: string; zst?: boolean } = {}): string {
   const inode = cursor.inode.replace(/[^0-9]/g, '');
-  // A compressed (.jsonl.zst) file is scanned through zstd when the machine has it ("nozstd": left out, as before).
-  return `f=${path}
+  // A compressed (.jsonl.zst) file is scanned through zstd when the machine has it ("nozstd": left out, as before): its
+  // private copy (read.ts ZST_COPY), made here when there is none, which the older pages of it read next.
+  const before = Math.max(0, Math.floor(cursor.before));
+  return `${options.zst ? `${ZST_COPY}\n` : ''}f=${path}
 [ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
 ${options.zst ? `command -v zstd >/dev/null 2>&1 || { printf 'nozstd\\n'; exit 0; }\n` : ''}printf 'ok\\n'
-${options.zst ? 'zstd -dc -- "$f" 2>/dev/null | ' : ''}head -c ${Math.max(0, Math.floor(cursor.before))}${options.zst ? '' : ' "$f"'} | LC_ALL=C awk -v FIRST=${Math.max(0, Math.floor(options.first ?? 0))} -v TIP=${Math.floor(options.tip ?? -1)} -v AGENT=${q((options.agentPath ?? '').replace(/["\\]/g, ''))} -v HEAD=${TURN_HEAD_BYTES} -v SNIP=${TURN_SNIPPET_BYTES} ${q(CODEX_TURN_INDEX_AWK)}`;
+${options.zst ? `if lectern_zcopy "$f" '${inode}'; then head -c ${before} "$zcopy"; else zstd -dc -- "$f" 2>/dev/null | head -c ${before}; fi` : `head -c ${before} "$f"`} | LC_ALL=C awk -v FIRST=${Math.max(0, Math.floor(options.first ?? 0))} -v TIP=${Math.floor(options.tip ?? -1)} -v AGENT=${q((options.agentPath ?? '').replace(/["\\]/g, ''))} -v HEAD=${TURN_HEAD_BYTES} -v SNIP=${TURN_SNIPPET_BYTES} ${q(CODEX_TURN_INDEX_AWK)}`;
 }
 
 /** A candidate's prompt as the conversation shows it: a whole line translated as transcript.ts does (left out when it is no

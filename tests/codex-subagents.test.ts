@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { codexSubagentFile, codexSubagentsScript, parseCodexSubagents, type CodexSubagentRow } from '../src/codex/subagents';
+import { codexSubagentFile, codexSubagentsScript, parseCodexStops, parseCodexSubagents, type CodexSubagentRow } from '../src/codex/subagents';
 import { parsePsView, psCommand, psEntry, textOutput } from '../src/codex/terminals';
 import { metaState } from '../src/core/subagent-status';
 import { rolloutOf } from '../src/codex/lineage';
+import { CodexActivity, type CodexPaneAccess } from '../src/codex/activity-backend';
+import { Transport } from '../src/backend/transport';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/codex/transcripts/activity');
 const SCREENS = path.join(import.meta.dirname, 'fixtures/codex/screens');
@@ -82,6 +84,43 @@ test('codex subagents: their states (done, stopped while this process ran, inter
   // Function tools' subagents have no path: their nickname names them; a subagent's own is under it.
   const nested = codexSubagentFile(row(undefined, { path: undefined, nickname: 'Feynman', parent: '01a26950-0000-7000-8000-0000000000dd' }), { live: true });
   assert.deepEqual([nested.description, nested.parentAgentId], ['Feynman', '01a26950-0000-7000-8000-0000000000dd']);
+});
+
+test('codex subagents: interrupt_agent\'s stops, read from the conversation\'s rollout as it grows; stopped after the session closed too', { skip: process.platform === 'win32' && 'POSIX only' }, () => {
+  const { root, home } = codexHome(false);
+  try {
+    const file = path.join(home, 'sessions/2026/12/12', parent.name), victim = children.find(child => child.meta.agentPath === '/root/victim')!.meta.id;
+    const run = (scan: { file: string; inode?: string; from: number }) => execFileSync('sh', ['-c', codexSubagentsScript([parent.meta.id], parent.name, scan)], { env: { ...process.env, CODEX_HOME: home, CODEX_SQLITE_HOME: '' } }).toString();
+    // The whole file: the stop of /root/victim (interrupt_agent's SubAgentActivity "interrupted"), the listing as before.
+    const first = run({ file, from: 0 }), found = parseCodexStops(first)!;
+    assert.deepEqual([found.from, found.size, found.stops.map(stop => stop.agent)], [0, readFileSync(file).length, [victim]]);
+    assert.deepEqual(shape(parseCodexSubagents(first, [parent.meta.id])), expected);
+    // From where the last listing got to: nothing again; another file (a rewind's), or an inode it no longer is: from 0.
+    assert.deepEqual(parseCodexStops(run({ file, inode: found.inode, from: found.size })), { ...found, from: found.size, stops: [] });
+    assert.deepEqual(parseCodexStops(run({ file, inode: '1', from: found.size }))!.stops.length, 1);
+    // The stop with the victim's abort: stopped, though the session's process is gone (it was "interrupted" before).
+    const rows = parseCodexSubagents(first, [parent.meta.id]), row = rows.find(item => item.id === victim)!;
+    const closed = codexSubagentFile(row, { live: false, stops: found.stops.map(stop => stop.at) });
+    assert.deepEqual([metaState(closed, undefined, { live: 'gone' }), closed.interruptedAt], ['stopped', row.last!.at]);
+    assert.equal(metaState(codexSubagentFile(row, { live: false }), undefined, { live: 'gone' }), 'interrupted');
+    // A stop of an earlier run (before its last turn started) does not stop the later one.
+    assert.equal(codexSubagentFile({ ...row, started: '2027-01-01T00:00:00.000Z', last: { kind: 'aborted', at: '2027-01-01T00:00:01.000Z' } },
+      { live: false, stops: found.stops.map(stop => stop.at) }).interruptedAt, undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('codex subagents: a poll that did not ask for the listing leaves the last one (none listed, not an empty list)', { skip: process.platform === 'win32' && 'POSIX only' }, () => {
+  const { root, home } = codexHome(false);
+  try {
+    const listing = execFileSync('sh', ['-c', codexSubagentsScript([parent.meta.id], parent.name)], { env: { ...process.env, CODEX_HOME: home, CODEX_SQLITE_HOME: '' } }).toString();
+    const activity = new CodexActivity(new Transport(undefined, {}), {} as CodexPaneAccess), helper = children.find(child => child.meta.agentPath === '/root/helper')!.meta.id;
+    // The poll's part after the pane: the process's age, then the listing (asked for) or nothing.
+    const listed = activity.observe('k', `1797073800 01:00\0${listing}`, true, parent.meta.id);
+    assert.equal(listed.subagents?.files.length, 3);
+    const quiet = activity.observe('k', '1797073801 01:01\0', true, parent.meta.id);
+    assert.deepEqual([quiet.subagents, quiet.nativeStartedAt !== undefined], [undefined, true]);
+    assert.equal(activity.agentThread('k', '/root/helper'), helper);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('codex terminals: /ps on the screen: each command, its last lines; a task output read whole, unchanged when the same', () => {

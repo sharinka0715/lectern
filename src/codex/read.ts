@@ -117,16 +117,19 @@ export function decodeCodexWindow(output: Buffer): CodexWindow {
  * last `bytes` before it (growing 4x to MAX_WINDOW; none: from that window's first line). Prints "changed\n" (not the
  * file the cursor read); "zst <inode> <bytes>\n" and the compressed file (no zstd on the target; with `known`, the
  * reader has it already from an earlier page, so only the line: a .zst never changes); or
- * "ok <inode> <start> <count> <aligned>\n" and the bytes [start, before). zstd decompresses only up to `before`; a page
- * is read from its start (tail seeks there), not through everything before it (each page read the file from its start). */
+ * "ok <inode> <start> <count> <aligned>\n" and the bytes [start, before). With zstd the file is decompressed once into a
+ * private copy that its later pages read (ZST_COPY: each page decompressed it again up to `before` before); without a
+ * usable copy, only up to `before`. A page is read from its start (tail seeks there), not through everything before it. */
 export function codexOlderScript(file: string, inode: string, before: number, bytes: number, known = false): string {
   const end = Math.max(0, Math.floor(before));
-  return `f=${q(file)}; before=${end}
+  return `${ZST_COPY}
+f=${q(file)}; before=${end}
 ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
 [ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
-src=$f; tmp=
+src=$f; tmp=; zcopy=
 case "$f" in (*.zst)
-  if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && { zstd -dcq "$f" 2>/dev/null | head -c "$before" > "$tmp"; } && [ -s "$tmp" ]; then src=$tmp
+  if lectern_zcopy "$f" "$ino"; then src=$zcopy
+  elif command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && { zstd -dcq "$f" 2>/dev/null | head -c "$before" > "$tmp"; } && [ -s "$tmp" ]; then src=$tmp
   else [ -n "$tmp" ] && rm -f "$tmp"; printf 'zst %s %s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')"; ${known ? '' : 'cat "$f"; '}exit 0; fi ;;
 esac
 start=0; aligned=1; t=${Math.max(64 * 1024, Math.min(MAX_WINDOW, Math.floor(bytes)))}
@@ -140,7 +143,47 @@ done
 printf 'ok %s %s %s %s\\n' "$ino" "$start" "$((before - start))" "$aligned"
 tail -c +$((start + 1)) "$src" | head -c $((before - start))
 [ -n "$tmp" ] && rm -f "$tmp"
+# Read back to the file's start: its pages are done, so is the copy (and its directory, when no other is left).
+[ -n "$zcopy" ] && [ "$start" -eq 0 ] && { rm -f "$zcopy"; rmdir "\${zcopy%/*}" 2>/dev/null; }
 exit 0`;
+}
+/** Where the target keeps decompressed copies of `.zst` rollouts for their older pages: a directory of the user's own
+ * (0700, not a link) under $TMPDIR, nowhere the user looks. */
+export const ZST_COPIES = '"${TMPDIR:-/tmp}/lectern-codex-$(id -u)"';
+/** A copy not read for this many minutes goes (at the next read of any), and all but the newest two. */
+export const ZST_COPY_MINUTES = 10;
+const ZST_COPIES_KEPT = 2;
+/** `lectern_zcopy <file> <inode>`: `$zcopy`, the decompressed copy of the `.zst` file, made once and touched as read
+ * (named by its inode, mtime and size: a file Codex rewrote is another copy); status 1 when there is none and none can be
+ * made (no zstd, no private directory, no room). The copy goes when a page reaches its file's start (codexOlderScript). */
+export const ZST_COPY = `lectern_zcopy() {
+  zcopy=
+  command -v zstd >/dev/null 2>&1 || return 1
+  case "$2" in (*[!0-9]*|'') return 1 ;; esac
+  zd=${ZST_COPIES}
+  [ -d "$zd" ] || (umask 077; mkdir "$zd") 2>/dev/null
+  [ -d "$zd" ] && [ ! -L "$zd" ] && [ -O "$zd" ] || return 1
+  chmod 700 "$zd" 2>/dev/null
+  find "$zd" -type f -mmin +${ZST_COPY_MINUTES} -exec rm -f {} + 2>/dev/null
+  case "$(uname -s)" in (Darwin|*BSD) zm=$(stat -f '%m-%z' "$1" 2>/dev/null) ;; (*) zm=$(stat -c '%Y-%s' "$1" 2>/dev/null) ;; esac
+  case "$zm" in (*[!0-9-]*|'') return 1 ;; esac
+  zf="$zd/$2-$zm.jsonl"
+  if [ -f "$zf" ] && [ ! -L "$zf" ]; then touch "$zf"; zcopy=$zf; return 0; fi
+  zt="$zd/.$2-$zm.$$"
+  if (umask 077; zstd -dcq "$1" > "$zt") 2>/dev/null && mv -f "$zt" "$zf"; then
+    ls -t "$zd" | grep '[.]jsonl$' | tail -n +${ZST_COPIES_KEPT + 1} | while IFS= read -r old; do rm -f "$zd/$old"; done
+    zcopy=$zf; return 0
+  fi
+  rm -f "$zt"; return 1
+}`;
+/** Copies not read for ZST_COPY_MINUTES go, and the directory when it is empty: each poll of a conversation runs it
+ * (nothing but a test when there is no directory). `all`: every copy (Lectern quitting). */
+export function zstSweep(all = false): string {
+  return `lectern_zd=${ZST_COPIES}
+if [ -d "$lectern_zd" ] && [ ! -L "$lectern_zd" ] && [ -O "$lectern_zd" ]; then
+  find "$lectern_zd" -type f${all ? '' : ` -mmin +${ZST_COPY_MINUTES}`} -exec rm -f {} + 2>/dev/null; rmdir "$lectern_zd" 2>/dev/null
+fi
+:`;
 }
 /** An older page as read: its bytes start at `start` of the file (a line start unless `aligned` is false). */
 export interface CodexPageRead { changed: boolean; inode: string; start: number; data: Buffer; aligned: boolean }

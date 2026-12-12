@@ -23,7 +23,8 @@ import { foldersExistScript } from '../agy/discovery';
 import { SendStarts } from '../agy/send-start';
 import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
   codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
-import { codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow } from './read';
+import { ZST_COPY_MINUTES, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, turnStarts, zstSweep } from './read';
+import { FIRST_EXTRA_BYTES, FIRST_SCREEN, MAX_EXTRA_BYTES, firstScreenPart, historyPage, screenCount, screenFull, type PageLine, type TurnPage } from './first-screen';
 import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
 import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
@@ -120,6 +121,17 @@ export class CodexBackend implements CliBackend {
   private readonly machineCatalogs = new Map<string, ModelCatalog>();
   /** The last .zst files (at most two) older pages decompressed here, the target having no zstd (readOlderHistory). */
   private readonly zstPages = new Map<string, { inode: string; bytes: Buffer }>();
+  /** The machines whose `.zst` files older pages or the rail read through a private copy there (read.ts ZST_COPY), and
+   * when: their polls sweep old copies for a while after, quitting clears them. */
+  private readonly zstCopies = new Map<string, { workspace: Workspace; at: number }>();
+  private usedZstCopy(workspace: Workspace) { this.zstCopies.set(machineKey(workspace), { workspace, at: Date.now() }); }
+  private sweepsZst(workspace: Workspace) { const used = this.zstCopies.get(machineKey(workspace)); return !!used && Date.now() - used.at < 3 * ZST_COPY_MINUTES * 60_000; }
+  /** Quitting: every copy this app may have left (a page short of its file's start leaves one). */
+  async dispose(): Promise<void> {
+    const used = [...this.zstCopies.values()];
+    this.zstCopies.clear();
+    await Promise.all(used.map(({ workspace }) => this.transport.run(workspace, zstSweep(true), { tag: 'codex.zst_clear', maxBytes: 4096, timeoutMs: 3000 }).catch(() => {})));
+  }
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
   private readonly questionMemos = new Map<string, CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
@@ -127,7 +139,9 @@ export class CodexBackend implements CliBackend {
     private readonly command = 'codex',
     /** Refuses with what to install when the machine lacks tmux or Codex CLI (Backend.requireTools). */
     private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {},
-    private readonly memory?: CodexConversationMemory) {
+    private readonly memory?: CodexConversationMemory,
+    /** How much a first read shows (first-screen.ts: Claude Code's; tests read with less). */
+    private readonly firstScreen = FIRST_SCREEN) {
     for (const [session, thread] of memory?.codexConversations() ?? [])
       if (UUID.test(session) && UUID.test(thread)) this.aliases.set(session.toLowerCase(), thread.toLowerCase());
     this.activity = new CodexActivity(transport, { pane: (workspace, sessionId) => this.livePane(workspace, sessionId),
@@ -437,15 +451,42 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
     return { lineage, files, legacy: current.legacy };
   }
   /** One target command: the panes, the session's pane captured with styles, and its thread's rollout from the cursor. */
-  private pollScript(sessionId: string, thread: string | undefined, state: ReadState | undefined, separator: string, listSubagents = false): string {
-    return `lectern_panes=$(${codexPaneProbe(this.tmux)})
+  private pollScript(sessionId: string, thread: string | undefined, state: ReadState | undefined, separator: string, listSubagents = false, sweep = false, key?: string): string {
+    return `${sweep ? `${zstSweep()}\n` : ''}lectern_panes=$(${codexPaneProbe(this.tmux)})
 printf '%s\\0' "$lectern_panes"
 p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId.toLowerCase())} 'tolower($7) == s && $6 == "0" {print $1; exit}')
 if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-t')} "$p" 2>/dev/null; fi
-${this.activity.pollPart(thread, state?.file, listSubagents)}
+${this.activity.pollPart(thread, state?.file, listSubagents, key)}
 printf '%s' ${q(separator)}
 ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.inode, offset: state.offset }) : "printf 'missing\\n'"}`;
   }
+  /** A first read that reached its file's start (`records`, written as `jsonl`), with the history before it (`cursor`):
+   * older pages before it, each cut at a turn's start (first-screen.ts), until the screen holds Claude Code's first screen
+   * or the history starts. The pages read 1 MiB, then 4x, at most 16 MiB in all; a failed one leaves the screen as read. */
+  private async fillFirstScreen(workspace: Workspace, sessionId: string, key: string, records: JsonRecord[], jsonl: Buffer, cursor: HistoryCursor): Promise<{ jsonl: Buffer; olderCursor?: HistoryCursor }> {
+    let count = screenCount(records, sessionId), at: HistoryCursor | undefined = cursor, read = 0;
+    const before: PageLine[][] = [];
+    try {
+      for (let bytes = FIRST_EXTRA_BYTES; at && !screenFull(count, this.firstScreen) && read < MAX_EXTRA_BYTES; bytes *= 4) {
+        const page = await this.olderPage(workspace, sessionId, at, Math.min(bytes, MAX_EXTRA_BYTES - read));
+        if (!page) break;
+        read += at.before - page.start;
+        const part = firstScreenPart(page, count, sessionId, at, this.firstScreen);
+        before.unshift(part.lines);
+        ({ count } = part);
+        at = part.olderCursor;
+      }
+    } catch (error) {
+      diagnostic.event('codex.first_screen.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn');
+    }
+    if (!before.length) return { jsonl, olderCursor: cursor };
+    // Their commands and subagents, as the first read's own (activity-backend.ts: the task column reads them).
+    for (const lines of before) for (const line of lines) this.activity.noteRecords(key, line.records);
+    diagnostic.event('codex.first_screen', { workspaceId: workspace.id, sessionId, pages: before.length, read, turns: count.turns, rows: count.rows }, 'debug');
+    return { jsonl: Buffer.concat([...before.map(lines => historyPage(lines).jsonl), jsonl]), ...(at && { olderCursor: at }) };
+  }
+  /** A subagent's thread by its path, from the session's listing (transcript.ts CodexTranslateContext.agentThread). */
+  private agentThread(key: string) { return (path: string, at?: string) => this.activity.agentThread(key, path, at); }
   private unread(sessionId: string): ReadResult {
     return { session: { id: sessionId, title: t('backend.newConversation'), mapping: 'unbound', status: 'history' }, screen: '', viewport: '', jsonl: Buffer.alloc(0), reset: false, active: false, hasMore: false };
   }
@@ -458,7 +499,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       let state = this.reads.get(key);
       if (state && state.thread !== thread) state = undefined;
       const separator = `__LECTERN_CODEX_${randomUUID()}__`;
-      const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, thread, state, separator, listSubagents), { tag: 'codex.poll', maxBytes: 40 * 1024 * 1024 });
+      const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, thread, state, separator, listSubagents, this.sweepsZst(workspace), key), { tag: 'codex.poll', maxBytes: 40 * 1024 * 1024 });
       const at = stdout.indexOf(separator);
       if (at < 0) throw new Error('Incomplete Codex CLI poll response');
       const [paneText = '', capture = '', ...part] = stdout.subarray(0, at).toString('utf8').split('\0');
@@ -478,6 +519,9 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
           .catch(error => diagnostic.event('codex.notice.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
         else this.notices.forget(pane.id);
       }
+      // The process's start (its background terminals end with it) and, asked for, the subagents (activity-backend.ts):
+      // before the records, which name a subagent's thread by the listing's paths.
+      const { nativeStartedAt, subagents } = this.activity.observe(key, part.join('\0'), live, thread, state?.file);
       const window = decodeCodexWindow(stdout.subarray(at + separator.length));
       const reset = !window.same && (!state || window.missing || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
       let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0;
@@ -493,7 +537,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
         const read = completeLines(data, !reset || window.aligned, reset ? window.start : window.start - state.pending.length);
         skipped = read.skipped;
-        const context = { ...state.context, tokens: (sample: CodexTokenSample) => { tokens = keptSample(tokens, sample); } };
+        const context = { ...state.context, agentThread: this.agentThread(key), tokens: (sample: CodexTokenSample) => { tokens = keptSample(tokens, sample); } };
         records = state.legacy ? translateLegacyLines(read.lines, context, state.topology) : translateLines(read.lines, context, state.topology);
         this.activity.noteRecords(key, records);
         const end = window.start + window.data.length;
@@ -501,10 +545,12 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         state = this.reads.get(key);
       } else if (window.missing) { this.reads.delete(key); state = undefined; }
       const end = state ? state.offset : 0, size = state?.size ?? 0;
-      // The process's start (its background terminals end with it) and, asked for, the subagents (activity-backend.ts).
-      const { nativeStartedAt, subagents } = this.activity.observe(key, part.join('\0'), live, thread);
       const logical = reset && state ? logicalOffset(state.lineage, state.rollout, window.start + skipped) : undefined;
-      const olderCursor: HistoryCursor | undefined = logical ? { before: logical, inode: state!.inode, size } : undefined;
+      let olderCursor: HistoryCursor | undefined = logical ? { before: logical, inode: state!.inode, size } : undefined;
+      let jsonl: Buffer = Buffer.from(records.map(record => JSON.stringify(record) + '\n').join(''));
+      // The current file read from its start (a rewind's or a fork's, often short): the screen goes on into the files
+      // before it to Claude Code's first screen (first-screen.ts).
+      if (olderCursor && window.start + skipped === 0) ({ jsonl, olderCursor } = await this.fillFirstScreen(workspace, sessionId, key, records, jsonl, olderCursor));
       // The screen decides: a dialog that asks waits, the busy row works. A message just sent whose turn Codex has not
       // drawn yet is at work (agy/send-start.ts; Codex 0.177.3 drew it 27 ms after Enter here).
       const starting = live && this.starts.starting(pane!.id, !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
@@ -521,7 +567,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
           mapping: pane ? 'exact' : 'unbound', status },
-        screen: '', viewport: '', jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
+        screen: '', viewport: '', jsonl, reset, active: live,
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
         ...(observation && { statusLine: observation, statusLineManaged: true }), ...(catalog?.codex && { endpointBilling: codexEndpointBilling(catalog.codex.route) }),
@@ -532,15 +578,21 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   /** The page before `cursor` (a position in the whole history, lineage.ts logicalOffset): in the same file while bytes are
    * left before it, then the file before it at its part's end; from a turn's start (read.ts codexOlderScript). */
   async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
-    if (cursor.before <= 0) return { jsonl: Buffer.alloc(0) };
+    const page = await this.olderPage(workspace, sessionId, cursor, Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024))));
+    return page ? historyPage(page.lines, page.olderCursor) : { jsonl: Buffer.alloc(0) };
+  }
+  /** readOlderHistory's page (`bytes` before the cursor, from a turn's start) as each line's records, with where its turns
+   * start (first-screen.ts cuts it there); undefined at the history's start. */
+  private async olderPage(workspace: Workspace, sessionId: string, cursor: HistoryCursor, bytes: number): Promise<TurnPage | undefined> {
+    if (cursor.before <= 0) return;
     const { lineage, files, legacy } = await this.historyOf(workspace, sessionId, cursor.inode);
     const position = fileOffset(lineage, cursor.before);
     const at = position && olderRead(lineage, { rollout: position.rollout, before: position.offset });
     const segment = at && lineage.segments.find(item => item.rollout === at.rollout), file = at && files.get(at.rollout);
-    if (!at || !segment || !file) return { jsonl: Buffer.alloc(0) };
-    const bytes = Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024)));
+    if (!at || !segment || !file) return;
     // A .zst sent whole (no zstd on the target) is kept for the next pages of it: it never changes.
     const zst = this.zstPages.get(`${workspace.id}:${file.file}`), known = zst?.inode === file.inode ? zst.bytes : undefined;
+    if (file.file.endsWith('.zst')) this.usedZstCopy(workspace);
     const { stdout } = await this.transport.run(workspace, codexOlderScript(file.file, file.inode, at.before, bytes, !!known), { tag: 'codex.older', maxBytes: 80 * 1024 * 1024 });
     const page = decodeCodexOlder(stdout, at.before, bytes, known, whole => {
       this.zstPages.delete(`${workspace.id}:${file.file}`);
@@ -550,21 +602,17 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     if (page.changed) throw new Error(t('backend.transcriptChanged'));
     const location = await this.locate(workspace);
     const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
-    const context = segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), topology = new CodexTopology();
+    const context = { ...segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), agentThread: this.agentThread(this.key(workspace, sessionId)) };
+    const topology = new CodexTopology();
     // Line by line, as one pass: where each line's records start in the page, at what position in the history, so that a
-    // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes).
-    // Each record written once, straight to bytes (a prompt's image is megabytes of base64: probe-cli-load.ts).
-    const parts: Buffer[] = [], lineStarts: { at: number; offset: number }[] = [];
-    let offset = 0;
-    for (const line of lines) {
-      const own = legacy && segment === lineage.segments.at(-1) ? translateLegacyLines([line], context, topology) : translateLines([line], context, topology);
-      if (!own.length) continue;
-      lineStarts.push({ at: offset, offset: segment.logicalStart + line.offset });
-      for (const record of own) { const bytes = Buffer.from(JSON.stringify(record) + '\n'); parts.push(bytes); offset += bytes.length; }
-    }
+    // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes). Each record
+    // is written once, straight to bytes (first-screen.ts historyPage: a prompt's image is megabytes of base64).
+    const own = (line: (typeof lines)[number]) => legacy && segment === lineage.segments.at(-1) ? translateLegacyLines([line], context, topology) : translateLines([line], context, topology);
+    const translated = lines.map(line => ({ offset: segment.logicalStart + line.offset, records: own(line) }));
     const before = segment.logicalStart + page.start + skipped;
-    return { jsonl: Buffer.concat(parts, offset), lineStarts,
-      ...(before > 0 && { olderCursor: { before, inode: cursor.inode, size: cursor.size } }) };
+    // The page's turn starts (read.ts turnStarts: its start, and the line after each turn's end), in the whole history.
+    const turns = turnStarts(page.data).filter(start => start >= skipped && (start > 0 || page.aligned)).map(start => segment.logicalStart + page.start + start);
+    return { lines: translated, start: before, turnStarts: turns, ...(before > 0 && { olderCursor: { before, inode: cursor.inode, size: cursor.size } }) };
   }
   /** The turns before `cursor` for the rail, walked back from `tip` (the record the oldest loaded one hangs off) to the
    * nearest compaction or the history's start: one awk pass a file of the history (turn-index.ts), newest file first. */
@@ -583,6 +631,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       if (before <= 0) continue;
       // A compressed file goes through zstd on the target; without it, it is left out (its turns show once its pages are read).
       const zst = file.file.endsWith('.zst');
+      if (zst) this.usedZstCopy(workspace);
       const { stdout } = await this.transport.run(workspace, codexTurnIndexScript(q(file.file), { before, inode: file.inode }, { tip: first ? named.ordinal : -1, zst }),
         { tag: 'codex.turn_index', maxBytes: 64 * 1024 * 1024, timeoutMs: 20_000 + Math.ceil(before / 5_000) });
       const output = stdout.toString('utf8');

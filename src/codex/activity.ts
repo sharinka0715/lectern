@@ -105,3 +105,17 @@ export function wallTimeMs(output: string): number | undefined {
 export const abortedCell = (output: string) => /^aborted by user\b/.test(output);
 /** A cell that yielded (still running; `wait` gets the rest). */
 export const yieldedCell = (output: string) => /^Script running with cell ID \d+/.test(output);
+/**
+ * The background terminals Codex tells the model of before each request when they changed (world state
+ * `command_sessions`, core/src/context/world_state/command_sessions.rs, on by default: a developer message
+ * `<command_sessions>running 57167 3021 (in use) | exited; poll to collect 44278 | 2 omitted</command_sessions>`): their
+ * session ids, the ones still running and the ones that ended uncollected. Written right after the call that left one
+ * running (its next request), so it names a command a cell's script did not print the result of. Undefined: no such note.
+ */
+export function commandSessions(text: string): { running: string[]; exited: string[] } | undefined {
+  const body = /<command_sessions>([\s\S]*?)<\/command_sessions>/.exec(text)?.[1];
+  if (body === undefined) return;
+  const ids = (label: string) => body.split('|').map(part => part.trim()).filter(part => part.startsWith(label))
+    .flatMap(part => [...part.slice(label.length).matchAll(/\b(\d{1,12})\b(?:\s+\(in use\))?/g)].map(match => match[1]));
+  return { running: ids('running '), exited: ids('exited; poll to collect ') };
+}

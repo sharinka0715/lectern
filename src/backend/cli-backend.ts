@@ -55,6 +55,8 @@ export interface CliBackend {
   readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage>;
   /** Forget where the conversation's reads were: the next read starts over (a reload, a retry). */
   resetRead(workspaceId: string, sessionId: string): void;
+  /** What it leaves on the machines it read to tidy as the app quits (Codex's .zst copies). */
+  dispose?(): Promise<void>;
 
   // Input.
   sendMessage(workspace: Workspace, sessionId: string, text: string): Promise<void>;

@@ -9,8 +9,8 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 - **启动**：`codex [resume <线程>] --no-daemon -c tui.status_line=[…] [-m 模型] [-c model_reasoning_effort="档"] [--dangerously-bypass-approvals-and-sandbox]`，pane 120×40，`COLORTERM=truecolor`。不用 Codex 默认的共享后台服务（daemon）：它继承第一个拉起它的终端的环境、在 TUI 退出后继续运行，Lectern 无法按 pane 管理（用户决定）。状态栏固定为 `model, reasoning, run-state, context-used, five-hour-limit, weekly-limit, approval-mode, permissions, fast-mode, thread-id`，只对 Lectern 启动的进程生效。
 - **会话 id**：Codex 不接受预先指定的 id，但启动约 0.8 秒后状态栏就显示线程 id（发第一条消息之前）；Lectern 先用自己的 id，读到线程 id 后写进 pane 选项和 `conversation-settings.json` 的 `codexConversations`，重启后页签、侧栏、记录仍对得上。pane 里 `/clear`、`/new` 换了线程时 pane 跟过去，原会话变成历史。
 - **会话记录转换**：0.177.3 的 rollout 是 paginated 格式，界面以 `event_msg/item_completed`（UserMessage、AgentMessage、Reasoning、CommandExecution、FileChange、McpToolCall……）和 `task_started`/`task_complete`/`turn_aborted` 为准，`response_item` 只补图片字节、无界面项的工具调用等（`src/codex/transcript.ts`）。读取时转成 Claude Code 形状的记录，记录 id 是 `<rollout id>:<ordinal>`，父记录按 ordinal 推。0.162 及更早的 legacy 记录降级转换并在开头说明（`legacy.ts`）。
-- **跨文件的历史**：回退新建 `…-<线程>_<rollout>.jsonl`，分叉新建线程文件，两者首行的 `session_meta.history_base` 指向前一段的字节前缀；Lectern 沿这条链逐段读（`lineage.ts`），游标是整段历史里的逻辑偏移。7 天没动的段是 `.jsonl.zst`：目标机有 zstd 就在那边解压（只解压到所需位置），没有就把压缩文件传回本机解压，翻页时缓存最近两个，不重复传输。
-- **读取**：首读从末尾 2 MiB 里第一个轮次起点开始（转换要从一轮的开头读，找不到就扩到 16 MiB），实时每次最多 1 MiB；往上翻页同样对齐轮次起点，`lineStarts` 在源文件的行首切。轮次导航未加载的部分由目标机 awk 扫描（`turn-index.ts`），从当前段往前逐段扫到最近的压缩，`.zst` 段经 zstd 扫描。
+- **跨文件的历史**：回退新建 `…-<线程>_<rollout>.jsonl`，分叉新建线程文件，两者首行的 `session_meta.history_base` 指向前一段的字节前缀；Lectern 沿这条链逐段读（`lineage.ts`），游标是整段历史里的逻辑偏移。7 天没动的段是 `.jsonl.zst`：目标机有 zstd 就在那边解压一次，放进 `$TMPDIR/lectern-codex-<uid>/`（本人所有、0700、不是链接；按 inode、mtime、大小命名，最多两份），之后各页和轮次导航扫描都读它；翻到该文件开头即删，10 分钟没读的由之后的轮询删，退出 Lectern 时全部删掉；目录不可用时退回每页解压到所需位置。目标机没有 zstd 就把压缩文件传回本机解压，翻页时缓存最近两个，不重复传输。
+- **读取**：首读从末尾 2 MiB 里第一个轮次起点开始（转换要从一轮的开头读，找不到就扩到 16 MiB），实时每次最多 1 MiB；首读读到当前文件开头（回退、分叉后的短文件）时沿 `history_base` 往前段继续读旧页（先 1 MiB，再 ×4，合计最多 16 MiB），每页在轮次起点切，补到和 Claude Code 一样的首屏：24 轮或 256 行（`first-screen.ts`，行数不计 Codex 自用行）；往上翻页同样对齐轮次起点，`lineStarts` 在源文件的行首切。轮次导航未加载的部分由目标机 awk 扫描（`turn-index.ts`），从当前段往前逐段扫到最近的压缩，`.zst` 段经 zstd 扫描。
 - **状态**：以屏幕为准（`screen.ts`：忙碌行或流式时的 `esc to interrupt` = 回复中，会询问的对话框 = 等待）；Lectern 发出消息后到忙碌行出现前（实测 27 毫秒）按 `SendStarts` 算回复中。
 - **发送**：一律括号粘贴（逐字键入后 120 毫秒内的 Enter 会被 Codex 当成粘贴里的换行），读屏核对框里正是这段文字再按键：空闲按 Enter；回复中默认按 Tab 排到这一轮之后，「立即发送队列」是插话（Enter，进当前这一轮）（用户决定）。`!` 开头的是 shell 命令，原样粘贴（框进 shell 模式，Enter 在目标机直接执行、自成一轮）；`/` 开头而不是 Lectern 要发的命令的文字前补一个空格（否则被当成未知命令），结尾是 `@词`、`$词` 时补一个空格（否则 Enter 会选中补全项）；超过 1000 字的粘贴在框里折成 `[Pasted Content N chars]`，整段发出。
 - **图片**：Codex 不读 `@` 引用，但会把单独粘贴的图片路径附成图片（框里变成 `[Image #N]`）。Lectern 先把文字里 `@` 引用的每张图片（png、jpg、gif、webp、bmp）的路径单独粘贴、核对附上了，再粘贴文字（`attachments.ts`）；Codex 把路径留成文字（文件不在、不是图片、模型不收图片）就撤回并说明，不发送。读回时去掉 Codex 写进提问的 `[Image #N]` 占位（按 `text_elements` 的字节范围），图片和引用一一对应时只由引用显示，不重复。
@@ -28,7 +28,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 - **长会话**（`scripts/codex-matrix/big-history.mjs`）：从真实 0.177.3 的一轮克隆出几百轮，带压缩、数 MB 的图片、回退文件、分叉和 `.zst` 段，给显示测试和性能采样用。
 - **样本单测**：`tests/codex-transcript.test.ts`（一次读完、实时分块、末页起读往上翻结果相同）、`codex-turn-index`、`codex-read`、`codex-big-history`、`codex-screen`（`tests/fixtures/codex/screens/`）、`codex-status-line`、`codex-models`、`codex-observation`、`codex-dialogs`、`codex-composer`（附图、读回提问）、`codex-wording`（全部词条对 Codex 不写别的 CLI 的名字）。
 - **真实 Codex 的后端测试**（没装 codex 时跳过）：`codex-backend`、`codex-backend-dialogs`、`codex-commands-backend`、`codex-backend-activity`、`codex-composer-backend`（图片、拒收的图片、`@`），以及每条目标命令加 250 毫秒的 `codex-latency`（发送、排队、停止、权限卡、`/quit`）和 `codex-composer-backend` 的慢链路一项。
-- **桌面测试**：`codex-ui-e2e`（新建、回复、侧栏状态、停止、排队、关闭、重启、续接）、`codex-dialogs-e2e`、`codex-commands-e2e`、`codex-activity-e2e`（命令卡、`!`、后台终端、等待、后台子代理）、`codex-composer-e2e`（新对话的模型和强度、`@`、磁盘和剪贴板的图片、拒收的图片、查看终端原屏与接管终端）、`codex-display-e2e`（长会话的轮次导航与压缩分隔线、未加载的轮次、Markdown 与 HTML、长回复、搜索、用时）、`agent-tabs-e2e`（三个 CLI 的页签、各自的文件夹、Antigravity 与 Codex 分屏并排、标志与文字不串、各自的发现会话）。每一步都用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude、Antigravity 字样。
+- **桌面测试**：`codex-ui-e2e`（新建、回复、侧栏状态、停止、排队、关闭、重启、续接）、`codex-dialogs-e2e`、`codex-commands-e2e`、`codex-activity-e2e`（命令卡、`!`、后台终端、等待、后台子代理）、`codex-composer-e2e`（新对话的模型和强度、`@`、磁盘和剪贴板的图片、拒收的图片、查看终端原屏与接管终端）、`codex-display-e2e`（长会话的轮次导航与压缩分隔线、未加载的轮次、Markdown 与 HTML、长回复、搜索、用时）、`codex-reads-e2e`（回退后分叉的会话首屏跨三个文件 24 轮、翻到开头、不留解压副本；未打印会话 id 的后台命令运行中有 id 和最后几行；下一轮送达的子代理回答进卡片；interrupt_agent 停止的子代理关闭后仍是已停止）、`agent-tabs-e2e`（三个 CLI 的页签、各自的文件夹、Antigravity 与 Codex 分屏并排、标志与文字不串、各自的发现会话）。每一步都用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude、Antigravity 字样。
 - **性能采样**（不在测试套件里）：`scripts/probe-cli-load.ts`（三个 CLI 同等规模的会话：首读、往上翻、轮次扫描、空闲轮询，加 250 毫秒延迟的首读）、`scripts/probe-cli-send-latency.ts`（每条目标命令加 250 毫秒时的发送与停止）。结果见下节。
 - **CI**：`ci.yml` 用 npm 装 `@openai/codex@latest`、写关更新的配置、打印版本，与 `host-tools.ts` 的 `TESTED_CODEX` 不同时打 warning；Windows 不装，相关测试跳过。
 
@@ -55,9 +55,9 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 | SSH 下对话框每键一趟往返 | 有 | `dialog-keys.ts`；`codex-latency` |
 | 「/」补全：内置命令和技能 | 有 | 技能来自 `codex debug prompt-input`，按 `$名字` 插入，`$` 也能补全；不认识的命令不发；`codex-commands` |
 | 压缩、回退、分叉、改名、`/clear`、旁问 `/side`、`/goal`、`/review` | 有 | 压缩结果行含前后上下文与用量；回退经两下 Esc 浏览；`codex-commands-backend`、`codex-commands-latency`、`codex-commands-e2e` |
-| 子代理列表、状态、对话 | 有（V1、V2） | 列表来自 `state_5.sqlite` 的 `thread_spawn_edges`（读不到时扫 rollout 首行），状态看子 rollout 最后的轮次事件；`codex-subagents`、`codex-backend-activity` |
+| 子代理列表、状态、对话 | 有（V1、V2） | 列表来自 `state_5.sqlite` 的 `thread_spawn_edges`（读不到时扫 rollout 首行），状态看子 rollout 最后的轮次事件；子 rollout 对 interrupt_agent 和会话关闭都写 `turn_aborted` "interrupted"，所以列表同时按偏移增量扫本对话 rollout 里的 SubAgentActivity `interrupted`，会话关闭后仍判已停止；下一轮才送达的 FINAL_ANSWER 按列表里的路径带上线程 id；`codex-subagents`、`codex-backend-activity`、`codex-reads-backend` |
 | 子代理进度标签 | — | Codex 不给子代理写进度标签 |
-| 后台命令、前台命令卡 | 有（前台卡无输出行数） | 超过 `yield_time_ms` 转后台，运行中的最后几行读 `/ps`，结束后读结束通知里的完整输出；`codex-activity`、`codex-activity-e2e` |
+| 后台命令、前台命令卡 | 有（前台卡无输出行数） | 超过 `yield_time_ms` 转后台，运行中的最后几行读 `/ps`，结束后读结束通知里的完整输出；脚本没打印会话 id 的，取同一轮里 Codex 的 `<command_sessions>` 提示中唯一的新 id；`codex-activity`、`codex-activity-e2e`、`codex-reads-e2e` |
 | `!` 命令 | 有 | 原样粘贴进 shell 模式，自成一轮、不发模型请求 |
 | 等待（clock.sleep） | 有 | 等待行，等待中算回复中 |
 | 任务清单 | 有（跟随所在那一轮） | `update_plan` 默认关，用户配置开了才有 |
@@ -81,15 +81,16 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 | | Claude Code | Antigravity CLI | Codex CLI（一个文件） | Codex CLI（回退 + 分叉 + `.zst`） |
 |---|---|---|---|---|
 | 记录大小 | 27.1 MiB | 0.3 MiB | 30.3 MiB | 21.4 MiB（三个文件） |
-| 首读（中位数） | 15 ms，1 条命令，128 KiB，24 轮 | 28 ms，1 条，299 KiB，全部 | 29 ms，1 条，296 KiB，24 轮 | 18 ms，1 条，45 KiB（分叉自己的一个文件） |
-| 首读，每条命令 +250 ms | 265 ms，1 条 | 279 ms，1 条 | 281 ms，1 条 | 269 ms，1 条 |
-| 轮次导航扫描未加载部分 | 72 ms，1 条，81 KiB（75 轮） | — | 72 ms，1 条，85 KiB（75 轮） | 114 ms，2 条，112 KiB（99 轮，跨进 `.zst`） |
-| 往上翻到开头（3 MiB 一页） | 138 ms，5 条，27.1 MiB | — | 583 ms，11 条，30.0 MiB | 841 ms，12 条，30.3 MiB |
+| 首读（中位数） | 15 ms，1 条命令，128 KiB，24 轮 | 28 ms，1 条，299 KiB，全部 | 29 ms，1 条，296 KiB，24 轮 | 29 ms，2 条，340 KiB，24 轮（分叉 3 轮 + 回退文件 21 轮） |
+| 首读，每条命令 +250 ms | 265 ms，1 条 | 279 ms，1 条 | 281 ms，1 条 | 547 ms，2 条 |
+| 轮次导航扫描未加载部分 | 72 ms，1 条，81 KiB（75 轮） | — | 72 ms，1 条，85 KiB（75 轮） | 138 ms，2 条，87 KiB（77 轮，跨进 `.zst`，顺便建解压副本） |
+| 往上翻到开头（3 MiB 一页） | 138 ms，5 条，27.1 MiB | — | 588 ms，11 条，30.0 MiB | 643 ms，11 条，30.0 MiB（目标 CPU 220 ms） |
 | 空闲轮询（中位数） | 11 ms，1 条，0 KiB | 14 ms，1 条，0 KiB | 15 ms，1 条，0 KiB | 15 ms，1 条，0 KiB |
 
 - 首读、轮询、扫描和 SSH 下的往返次数与另两个 CLI 相同。往上翻页每页约 55 ms，比 Claude Code（约 28 ms）慢：Codex 的记录要逐行转换成 Claude Code 的形状（解析、重组、写回），Claude Code 的原样传过来；SSH 下传输量相同（30 MiB 对 27 MiB），传输时间占大头。
 - 本分支修掉的：翻页时每条记录只序列化一次（原来两次，图片行有几 MB）；目标端从页起点读（原来每页都从文件头读到页尾，整段翻完是平方级），目标 CPU 从 490 ms 降到 200 ms、翻页总时间 801 → 583 ms；`.zst` 只解压到所需位置（1341 → 841 ms）；目标机没有 zstd 时压缩文件只传一次（原来每页整份重传）；轮次导航扫描经 zstd 扫 `.zst` 段（原来停在那里，压缩前的轮看不到）。
-- 回退或分叉后的新文件很短时，首屏只有这个文件里的几轮，更早的要往上翻或点「加载更早的消息」（Claude Code 的首屏会补到 24 轮）。
+- 回退或分叉后的新文件很短时，首屏往前段补到 24 轮，多一条目标命令（SSH 下多一次往返：每条 +250 ms 时 547 对 269 ms）；没有前段的对话仍是 1 条。
+- `.zst` 段：以前每页都在目标机从头解压到页尾（扫描加翻页 114 + 827 ms，目标 CPU 60 + 430 ms），现在解压一次到私有副本（138 + 643 ms，目标 CPU 70 + 220 ms）；SSH 下只传页本身（`scripts/probe-cli-load.ts` 前后各采一次）。
 
 **发送与停止**（`scripts/probe-cli-send-latency.ts`：运行中的对话，每条目标命令加 250 毫秒模拟 SSH，3 轮中位数；Claude Code 一侧是演示用的模拟程序，驱动代码与真实的相同）：
 
@@ -149,3 +150,9 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 - 回复：`AgentMessage.phase` 区分 commentary（过程）和 final_answer（回答）；基础指令要求写给终端排版的纯文本 Markdown（粗体小标题、`-` 列表、反引号包路径，文件引用写成 `src/app.ts:42`），不写 HTML；它的终端把 HTML 当文字显示。
 - 用时：`task_complete.duration_ms` 从这一轮开始计到结束，含等待用户确认、回答的时间；被中断的轮写 `turn_aborted`。
 - 技能：用 `$名字` 提及（不是 `/名字`），Codex 从提问文字里认出并把 `SKILL.md` 作为注入的用户消息交给模型；`codex debug prompt-input` 不发请求就能打印模型能看到的技能表。图片生成、联网搜索在 ChatGPT 账号下由服务端执行。
+
+### 命令与子代理
+
+- 命令运行中不落盘（ExecCommandBegin、输出增量都不进 rollout），结束时写 CommandExecution；超过 `yield_time_ms` 的转后台终端，会话 id 只在 exec_command 的结果里，代码模式的脚本不打印就看不到。之后每次请求前 Codex 在状态变化时写一条开发者消息 `<command_sessions>running 57167 | exited; poll to collect 44278</command_sessions>`（world state `command_sessions`，默认开），所以同一轮里转后台后紧接着就有它；会话 id 是随机数，一轮里同时有两个未命名的就对不上。
+- 前台命令运行中，屏幕只有 `▸ Running <命令>`（代码模式和经典工具都一样，没有输出也没有行数），`/ps` 也列它但只有最后 3 行，rollout 里没有任何输出；只有展开终端自己的记录视图才看得到，那要往运行中的 TUI 发键，所以 Lectern 的前台命令卡不显示行数（沙箱实测，40 行输出、两种工具各采三屏）。
+- 子代理被 interrupt_agent 停止、会话关闭（`--no-daemon` 退出）时被中断，子 rollout 都写 `turn_aborted` reason `interrupted`，区别只在父 rollout：前者有 SubAgentActivity `interrupted`（id 是 interrupt_agent 的 call_id）。子代理在父代理空闲时结束，SubAgentActivity `completed` 写在两轮之间，FINAL_ANSWER 在下一轮开头注入，只带路径（`/root/<名字>`）不带线程 id。

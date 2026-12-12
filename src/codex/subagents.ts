@@ -45,9 +45,35 @@ const STATE_AWK = `index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\
 index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"task_complete\\"") || index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"turn_aborted\\"") { last = substr($0, 1, 160) }
 END { printf "%s\\037%s\\n", last, started }`;
 
+/** Where a listing goes on reading the conversation's rollout for the subagents interrupt_agent stopped (stopsScript). */
+export interface StopScan { file: string; inode?: string; from: number }
+/** The conversation's rollout `scan.file` from `scan.from` (all of it when it is not the file `scan.inode` names): "Z" and
+ * its inode and size, then an "I" line (the agent, the time) for each subagent Codex wrote it stopped (SubAgentActivity
+ * `interrupted`, interrupt_agent's: a subagent's own rollout says only `turn_aborted` "interrupted", as when the session's
+ * process ends). Only the bytes added since the last listing are read. */
+function stopsScript(scan: StopScan): string {
+  const inode = (scan.inode ?? '').replace(/[^0-9]/g, '');
+  return `lectern_pf=${q(scan.file)}
+if [ -f "$lectern_pf" ]; then
+  lectern_pi=$(ls -di "$lectern_pf" 2>/dev/null | awk '{print $1}'); lectern_ps=$(wc -c < "$lectern_pf" | tr -d ' '); lectern_from=${Math.max(0, Math.floor(scan.from))}
+  [ "$lectern_pi" = '${inode}' ] && [ "$lectern_ps" -ge "$lectern_from" ] || lectern_from=0
+  printf 'Z%s%s%s%s%s%s\\n' "$lectern_sep" "$lectern_pi" "$lectern_sep" "$lectern_ps" "$lectern_sep" "$lectern_from"
+  tail -c +$((lectern_from + 1)) "$lectern_pf" | head -c $((lectern_ps - lectern_from)) | LC_ALL=C grep -F '"type":"SubAgentActivity"' | LC_ALL=C grep -F '"kind":"interrupted"' |
+    LC_ALL=C sed -n 's/^{"timestamp":"\\([^"]*\\)".*"agent_thread_id":"\\([0-9a-f-]*\\)".*/I \\2 \\1/p'
+fi`;
+}
+/** What stopsScript read: the file's inode and size (the next listing reads on from there) and the stops, oldest first. */
+export function parseCodexStops(text: string): { inode: string; size: number; from: number; stops: { agent: string; at: string }[] } | undefined {
+  const head = /^Z\x1f(\d+)\x1f(\d+)\x1f(\d+)$/m.exec(text);
+  if (!head) return;
+  const stops = [...text.matchAll(/^I ([0-9a-f-]{36}) ([0-9T:.Z-]+)$/gm)].map(match => ({ agent: match[1].toLowerCase(), at: match[2] }));
+  return { inode: head[1], size: Number(head[2]), from: Number(head[3]), stops };
+}
+
 /** One command: the rows (the database's, or the rollouts' first lines without it), then each subagent's last turn
- * event ("E" lines). `rolloutOf` (`after`): the conversation's rollout name, the scan's start (children are named later). */
-export function codexSubagentsScript(roots: readonly string[], after?: string): string {
+ * event ("E" lines), then (`stops`) the subagents interrupt_agent stopped (stopsScript). `rolloutOf` (`after`): the
+ * conversation's rollout name, the scan's start (children are named later). */
+export function codexSubagentsScript(roots: readonly string[], after?: string, stops?: StopScan): string {
   const ids = roots.filter(root => UUID.test(root)).map(root => root.toLowerCase());
   if (!ids.length) return ':';
   const python = `import sqlite3, sys
@@ -77,7 +103,7 @@ printf '%s\\n' "$lectern_rows" | while IFS="$lectern_sep" read -r k a b c d e; d
     (*) s=$(tail -c ${TAIL} "$f" 2>/dev/null | LC_ALL=C awk ${q(STATE_AWK)}) ;;
   esac
   printf 'E%s%s%s%s\\n' "$lectern_sep" "$i" "$lectern_sep" "$s"
-done`;
+done${stops && !stops.file.endsWith('.zst') ? `\n${stopsScript(stops)}` : ''}`;
 }
 
 const ms = (value: string | undefined) => value && /^\d+$/.test(value) ? new Date(Number(value)).toISOString() : undefined;
@@ -126,13 +152,17 @@ export function parseCodexSubagents(text: string, roots: readonly string[]): Cod
 
 /** A subagent as Lectern's subagent listing has it (core/subagent-status.ts metaState decides its state): done when its
  * last turn completed; stopped when it was aborted while the session's current process ran (`processStart`, ms;
- * `live`); interrupted when the process it ran in is gone (an abort before the current process, or a turn that never
- * ended); running otherwise. A turn started well after it was spawned is a resumed run (`revivedAt`). */
-export function codexSubagentFile(row: CodexSubagentRow, context: { live: boolean; processStart?: number }): SubagentFile {
+ * `live`), or when the conversation's rollout says interrupt_agent stopped it then (`stops`: those times, stopsScript;
+ * after the session closed too); interrupted when the process it ran in is gone (an abort before the current process,
+ * or a turn that never ended); running otherwise. A turn started well after it was spawned is a resumed run (`revivedAt`). */
+export function codexSubagentFile(row: CodexSubagentRow, context: { live: boolean; processStart?: number; stops?: readonly string[] }): SubagentFile {
   const created = row.createdAt ? Date.parse(row.createdAt) : NaN, started = row.started ? Date.parse(row.started) : NaN;
   const revived = Number.isFinite(started) && Number.isFinite(created) && started > created + 3000 ? row.started : undefined;
   const aborted = row.last?.kind === 'aborted' ? Date.parse(row.last.at) : NaN;
-  const stopped = Number.isFinite(aborted) && context.live && context.processStart !== undefined && aborted >= context.processStart - 1000;
+  // Its last run's abort came with an interrupt_agent of it (within its run; the abort follows in milliseconds).
+  const since = Number.isFinite(started) ? started : created;
+  const asked = Number.isFinite(aborted) && (context.stops ?? []).some(at => { const time = Date.parse(at); return time >= (Number.isFinite(since) ? since : 0) - 1000 && time <= aborted + 10_000; });
+  const stopped = asked || Number.isFinite(aborted) && context.live && context.processStart !== undefined && aborted >= context.processStart - 1000;
   const name = row.path?.replace(/^.*\//, '') || row.nickname;
   return { agentId: row.id, ...(row.role && { agentType: row.role }), ...(name && { description: name }), isBuiltIn: false,
     finished: row.last?.kind === 'complete', ...(stopped && { interruptedAt: row.last!.at }), ...(revived && { revivedAt: revived }),

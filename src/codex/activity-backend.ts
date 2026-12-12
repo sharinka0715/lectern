@@ -13,7 +13,7 @@ import { UUID, type CodexPane } from './discovery';
 import { codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow } from './read';
 import { CodexTopology, rolloutIdOf, translateLines, type CodexTranslateContext } from './transcript';
 import { rolloutOf, segmentContext } from './lineage';
-import { codexSubagentFile, codexSubagentsScript, parseCodexSubagents, type CodexSubagentRow } from './subagents';
+import { codexSubagentFile, codexSubagentsScript, parseCodexStops, parseCodexSubagents, type CodexSubagentRow, type StopScan } from './subagents';
 import { parsePsView, psEntry, textOutput, type PsEntry } from './terminals';
 import { parseCodexScreen } from './screen';
 import { codexBoxRefusal } from './send';
@@ -55,26 +55,54 @@ export class CodexActivity {
   private readonly agentReads = new Map<string, AgentRead>();
   /** The last /ps listing read in each pane, and when /ps went to it. */
   private readonly ps = new Map<string, { at: number; entries?: PsEntry[] }>();
+  /** Each session's read of its rollout for the subagents interrupt_agent stopped (subagents.ts stopsScript): how far, and
+   * the times of each one's stops (kept across files: a rewind's file starts its own scan). */
+  private readonly stopScans = new Map<string, { file: string; inode: string; size: number; stops: Map<string, Set<string>> }>();
   constructor(private readonly transport: Transport, private readonly access: CodexPaneAccess) {}
 
   /** The poll's part after the pane's capture (`$p` the pane, `$lectern_panes` the listing): its process's age, then
    * the subagent listing when asked (`file`: the conversation's rollout, where a scan without the database starts). */
-  pollPart(thread: string | undefined, file: string | undefined, listing: boolean): string {
+  pollPart(thread: string | undefined, file: string | undefined, listing: boolean, key?: string): string {
     return `printf '\\0'
 ${AGY_PROCESS_AGE}
 printf '\\0'
-${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').replace(/\.zst$/, '')) : ':'}`;
+${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').replace(/\.zst$/, ''), key ? this.stopScan(key, file) : undefined) : ':'}`;
+  }
+  /** Where the listing reads on in the session's rollout `file` for interrupt_agent's stops. */
+  private stopScan(key: string, file: string | undefined): StopScan | undefined {
+    if (!file) return;
+    const scan = this.stopScans.get(key);
+    return scan?.file === file ? { file, inode: scan.inode, from: scan.size } : { file, from: 0 };
+  }
+  /** What a listing's scan of `file` found (subagents.ts parseCodexStops). */
+  private noteStops(key: string, file: string | undefined, text: string) {
+    const found = file ? parseCodexStops(text) : undefined;
+    if (!found || !file) return;
+    const stops = this.stopScans.get(key)?.stops ?? new Map<string, Set<string>>();
+    for (const { agent, at } of found.stops) stops.set(agent, (stops.get(agent) ?? new Set()).add(at));
+    this.stopScans.delete(key);
+    this.stopScans.set(key, { file, inode: found.inode, size: found.size, stops });
+    while (this.stopScans.size > 128) this.stopScans.delete(this.stopScans.keys().next().value!);
+  }
+  /** The subagent the session's listing names by its path (`/root/<task>`, multi-agent v2) as of `at`: the newest made by
+   * then (a task name used again names a later one). For its answer's notice in a later turn (transcript.ts). */
+  agentThread(key: string, path: string, at?: string): string | undefined {
+    const rows = this.listings.get(key)?.rows.filter(row => row.path === path) ?? [];
+    return (at ? rows.find(row => !row.createdAt || row.createdAt <= at) : undefined)?.id ?? rows[0]?.id;
   }
   /** What the poll's part said: the process's start; the subagents when they were listed. */
-  observe(key: string, part: string, live: boolean, thread: string | undefined): { nativeStartedAt?: number; subagents?: SubagentListing } {
+  observe(key: string, part: string, live: boolean, thread: string | undefined, file?: string): { nativeStartedAt?: number; subagents?: SubagentListing } {
     const [age = '', listing] = part.split('\0');
     const started = live ? agyProcessStart(age) : undefined;
     if (started !== undefined) this.starts.set(key, started); else if (!live) this.starts.delete(key);
-    if (listing === undefined || !thread) return { ...(started !== undefined && { nativeStartedAt: started }) };
+    // Not asked for: nothing there (a listing has a line at least), the last listing stands.
+    if (!listing || !thread) return { ...(started !== undefined && { nativeStartedAt: started }) };
+    this.noteStops(key, file, listing);
     return { ...(started !== undefined && { nativeStartedAt: started }), subagents: this.listing(key, parseCodexSubagents(listing, [thread]), live) };
   }
   private listing(key: string, rows: CodexSubagentRow[], live: boolean): SubagentListing {
-    const files = rows.map(row => codexSubagentFile(row, { live, processStart: this.starts.get(key) }));
+    const stops = this.stopScans.get(key)?.stops;
+    const files = rows.map(row => codexSubagentFile(row, { live, processStart: this.starts.get(key), stops: [...stops?.get(row.id) ?? []] }));
     const fingerprint = JSON.stringify(files), previous = this.listings.get(key);
     const revision = previous?.fingerprint === fingerprint ? previous.revision : (previous?.revision ?? 0) + 1;
     this.listings.set(key, { fingerprint, revision, rows });
@@ -126,7 +154,8 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
   /** The session's subagents (its thread's), newest first. */
   async listSubagents(workspace: Workspace, key: string, thread: string | undefined, file: string | undefined, live: boolean): Promise<SubagentFile[]> {
     if (!thread) return [];
-    const { stdout } = await this.transport.run(workspace, codexSubagentsScript([thread], file?.replace(/^.*\//, '')), { tag: 'codex.subagents', maxBytes: 4 * 1024 * 1024 });
+    const { stdout } = await this.transport.run(workspace, codexSubagentsScript([thread], file?.replace(/^.*\//, ''), this.stopScan(key, file)), { tag: 'codex.subagents', maxBytes: 4 * 1024 * 1024 });
+    this.noteStops(key, file, stdout.toString('utf8'));
     return this.listing(key, parseCodexSubagents(stdout.toString('utf8'), [thread]), live).files;
   }
   /** Subagents of several live conversations at once, for the sidebar: how many of each thread run now (their last turn

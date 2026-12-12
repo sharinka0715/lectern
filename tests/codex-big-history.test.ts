@@ -33,9 +33,9 @@ test('codex big history: 300 turns over three files (one .zst) read from the end
     const first = await backend.readSession(workspace, thread);
     display.ingestJsonl(first.jsonl, true, !!first.olderCursor);
     const firstShown = prompts(display);
-    // The first read is the current file (the fork's: its own turns) from a turn's start to the newest.
-    assert.deepEqual(firstShown, history.shown.slice(-firstShown.length));
-    assert.ok(firstShown.length >= 2);
+    // The first read: the current file (the fork's 3 turns) and, before it, the rewind's from a turn's start, to Claude
+    // Code's first screen of 24 turns (first-screen.ts).
+    assert.deepEqual(firstShown, history.shown.slice(-24));
     assert.ok(first.olderCursor && firstShown.length < history.shown.length, `${firstShown.length} turns read first`);
     // The rail's scan of the turns not read: back to the last compaction (turn 200, in the .zst file).
     const oldest = JSON.parse(first.jsonl.toString('utf8').split('\n')[0]) as { parentUuid?: string };

@@ -1,7 +1,7 @@
 import { mentionsShowImages, promptText } from './attachments';
 import type { JsonRecord } from '../core/jsonl';
 import { t } from '../shared/i18n';
-import { abortedCell, cellCommands, commandCardId, DEFAULT_YIELD_MS, sessionIdsOf, wallTimeMs, yieldedCell } from './activity';
+import { abortedCell, cellCommands, commandCardId, commandSessions, DEFAULT_YIELD_MS, sessionIdsOf, wallTimeMs, yieldedCell } from './activity';
 import { asyncQuestions, asyncReplyText } from './async-questions';
 
 /**
@@ -49,6 +49,9 @@ export interface CodexTranslateContext {
   agentPath?: string;
   /** token_count lines as they are read (the context ring and quota). */
   tokens?: (sample: CodexTokenSample) => void;
+  /** The subagent thread a path names as of a time (the session's subagent listing: activity-backend.ts agentThread),
+   * for an answer that comes in a later turn than the subagent's end. */
+  agentThread?: (path: string, at?: string) => string | undefined;
 }
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -99,6 +102,8 @@ interface TurnState {
   sleeps: Set<string>;
   /** How often each command text was called in this turn (activity.ts commandCardId's `nth`). */
   ran: Map<string, number>;
+  /** The background terminals' session ids this turn named so far (call outputs, Codex's command_sessions notes). */
+  sessions: Set<string>;
 }
 /** A line whose drafts a later line changes. */
 interface ShownLine { ordinal: number; timestamp?: string; drafts: Draft[] }
@@ -106,6 +111,8 @@ interface RunningCommand {
   id: string; command: string; yieldMs: number; state: 'running' | 'background';
   /** The call that runs it: the cell (code mode) or exec_command; its line has the card (`index` among its drafts). */
   call: string; index: number;
+  /** In the background with no session id yet: its result's place among its call output's drafts (`result:<call>`). */
+  unnamed?: number;
 }
 
 /** What the lines read so far say about the next ones: the current turn, nothing older (a read from a turn's start is exact). */
@@ -124,7 +131,7 @@ export class CodexTopology {
   review?: string;
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
     this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, images: [], calls: new Map(), items: new Map(),
-      lines: new Map(), commands: [], sleeps: new Set(), ran: new Map() };
+      lines: new Map(), commands: [], sleeps: new Set(), ran: new Map(), sessions: new Set() };
   }
   /** `key`'s line again, its drafts changed by `change` (in place: a later change sees this one). */
   revise(key: string, change: (drafts: Draft[]) => void) {
@@ -622,10 +629,15 @@ function outputDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   if (turn?.sleeps.delete(id)) return [toolResult(id, body, false)];
   // Commands its call showed that have no item yet: still running in the background, or never run (settleCommands).
   const settled = settleCommands(topology, id, rawText(output));
-  if (settled) return settled.length ? [...settled, ...images.length ? pictures() : []] : pictures();
+  if (settled) {
+    const drafts = settled.length ? [...settled, ...images.length ? pictures() : []] : pictures();
+    if (turn?.commands.some(entry => entry.call === id && entry.unnamed !== undefined)) remember(topology, `result:${id}`, drafts);
+    return drafts;
+  }
   // A command still running when exec_command returned (function tools; Codex's item comes when it ends): Claude Code's
   // background Bash, its end the task notification for the same id (lateCommand).
   const running = shape.name === 'exec_command' && /^Process running with session ID (\d+)$/m.exec(body)?.[1];
+  if (running) turn?.sessions.add(running);
   if (running && typeof shape.args?.cmd === 'string') return [toolUse(id, 'Bash', { command: shape.args.cmd, run_in_background: true }), toolResult(id, body, false, { backgroundTaskId: running })];
   if (!shape.shown) return pictures();
   if (shape.name === 'spawn_agent') {
@@ -655,11 +667,14 @@ function settleCommands(topology: CodexTopology, call: string, output: string, e
   if (!turn || !waiting?.length) return;
   if (yieldedCell(output) && !ending) return [];
   const sessions = sessionIdsOf(output), stopped = ending || abortedCell(output), wall = wallTimeMs(output);
+  for (const session of sessions) turn.sessions.add(session);
   const drafts: Draft[] = [];
   for (const entry of waiting) {
     const session = sessions.shift();
     if (session || stopped || wall !== undefined && wall >= entry.yieldMs - 100) {
       entry.state = 'background';
+      // Named later by Codex's command_sessions note in this turn (bindSession), if one comes.
+      if (!session && !ending) entry.unnamed = drafts.length;
       topology.revise(entry.call, lines => { lines[entry.index] = toolUse(entry.id, 'Bash', { command: entry.command, run_in_background: true }); });
       drafts.push(toolResult(entry.id, session ? `Process running with session ID ${session}` : t('codexTranscript.runningInBackground'), false,
         session ? { backgroundTaskId: session } : { isAsync: true }));
@@ -669,6 +684,23 @@ function settleCommands(topology: CodexTopology, call: string, output: string, e
     }
   }
   return drafts;
+}
+
+/** Codex's command_sessions note (activity.ts commandSessions) in the turn: the session ids it names that the turn did not
+ * know yet. When there is one, and one command of the turn went to the background without its id (its cell did not print
+ * exec_command's result), that is its id: its result again with it, as a printed one's (Claude Code's backgroundTaskId,
+ * which the task column reads it by while it runs). Session ids are random (unified_exec process_manager.rs): two of either
+ * and none is named. Only this turn's lines decide it, so a read from any turn's start decides it the same. */
+function bindSession(topology: CodexTopology, note: string) {
+  const turn = topology.turn, named = commandSessions(note);
+  if (!turn || !named) return;
+  const fresh = [...named.running, ...named.exited].filter(id => !turn.sessions.has(id));
+  for (const id of [...named.running, ...named.exited]) turn.sessions.add(id);
+  const unnamed = turn.commands.filter(entry => entry.state === 'background' && entry.unnamed !== undefined);
+  if (fresh.length !== 1 || unnamed.length !== 1) return;
+  const [entry] = unnamed, index = entry.unnamed!, session = fresh[0];
+  entry.unnamed = undefined;
+  topology.revise(`result:${entry.call}`, drafts => { drafts[index] = toolResult(entry.id, `Process running with session ID ${session}`, false, { backgroundTaskId: session }); });
 }
 
 /** The turn ends with commands its calls showed still running (no output came for their call): they run on in the
@@ -729,7 +761,9 @@ function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext,
       topology.turn!.lines.delete(`agent:${author}`);
       return [hidden('agent-answer')];
     }
-    return [agentEnd('', 'completed', `Agent "${author}" finished`, body || t('codexTranscript.encryptedMessage'))];
+    // In a later turn (it ended while the parent ran on, or after its turn): its thread from the listing, when it names it.
+    const thread = context.agentThread?.(author, topology.at?.timestamp) ?? '';
+    return [agentEnd(thread, 'completed', `Agent "${author}" finished`, body || t('codexTranscript.encryptedMessage'))];
   }
   if (context.agentId && (!recipient || recipient === own)) {
     const shown = body || t(kind === 'NEW_TASK' ? 'codexTranscript.encryptedTask' : 'codexTranscript.encryptedMessage', { name: task || own });
@@ -788,6 +822,8 @@ function responseDrafts(payload: JsonRecord, metadata: JsonRecord | undefined, c
       if (payload.role === 'user' && turn) { const images = list(payload.content).map(object).filter(part => part.type === 'input_image').map(part => text(part.image_url) ?? ''); if (images.length) turn.images = images; }
       // A subagent's end as Codex tells its parent with function tools (multi_agent_v1): its notification.
       if (payload.role === 'user') { const ended = subagentNotification(list(payload.content).map(object).map(part => text(part.text) ?? '').join('')); if (ended) return [ended]; }
+      // Codex's note of its background terminals: names the one command this turn left running unnamed (bindSession).
+      if (payload.role === 'developer' && turn) bindSession(topology, list(payload.content).map(object).map(part => text(part.text) ?? '').join(''));
       // The compaction request's answer: the context before it is the last count read.
       if (payload.role === 'assistant' && metadata?.compaction_output === true && turn) turn.preCompact = turn.context;
       // /goal clear writes only Codex's note to the model ("User cleared the goal."): Claude Code's cleared record.
