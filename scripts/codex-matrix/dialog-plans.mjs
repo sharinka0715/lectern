@@ -1,5 +1,5 @@
 // Plans for Codex CLI's dialogs (tests/codex-dialogs-backend.test.ts, scripts/codex-dialogs-e2e.mjs): send a message
-// with `cx:<name>`. Each was run against Codex 0.177.3 (research: /root/work/scratch/codex/impl/dialogs-probe).
+// with `cx:<name>`. Each was run against Codex 0.177.3 (research: docs/codex.md).
 import { fileURLToPath } from 'node:url';
 import { call, lastOutput, MODELS } from './fake-codex.mjs';
 

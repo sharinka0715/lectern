@@ -6,7 +6,7 @@ import type { CodexDialog } from './dialogs';
  * request_user_input dialog (Plan mode; Default mode with `default_mode_request_user_input`), its "Submit with
  * unanswered questions?" confirmation, and an MCP server's form ("Field N/M"). The card is a projection of the live
  * dialog; each click is keys in Codex (question-keys.ts), checked on the screen. Codex 0.177.3, sandbox runs
- * (research in /root/work/scratch/codex/impl/dialogs-probe, bottom_pane/request_user_input/mod.rs):
+ * (see codex-rs/tui/src/bottom_pane/request_user_input/mod.rs):
  * - One page per question ("Question 2/3 (2 unanswered)"); single choice only (no multi-select in Codex), the focused
  *   row is also the selection ("› 2. Blue"), a question starts focused on its first choice but unanswered. Every
  *   question with choices gets "None of the above"; request_user_input refuses questions without choices.
