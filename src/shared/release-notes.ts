@@ -35,7 +35,7 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.5.0',
+    version: '0.5.0-beta.1',
     features: [
       ['支持 Codex CLI：活动栏多了 Codex，机器和文件夹单独管理，对话可以新建、续接、实时查看、停止和排队，分屏时可与另外两种 CLI 并排。',
         'Codex CLI support: Codex has its own place in the activity bar, machines and folders; its conversations start, resume, show live, stop and queue, beside Claude Code or Antigravity in a split.'],
