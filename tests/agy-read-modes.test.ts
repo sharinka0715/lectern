@@ -1,9 +1,9 @@
 // An Antigravity CLI conversation reads the same however it is read (docs: "读取方式等价"): at once, in live chunks
-// as agy appends to its transcript (lines split anywhere), with reads whose answers are lost on the way (a dropped SSH
-// connection: the command ran, nothing came back), and from its end with older pages above, through AgyBackend's own
-// windows, line index and older pages. The same messages, activity (shells, schedules, subagents), goal and task list.
-// Every agy transcript among the fixtures (tests/fixtures/agy/, real agy against the fake gateway). Also a subagent's
-// conversation: its long fields come back from its database, live and in its older pages.
+// as agy appends to its transcript (lines split anywhere, one longer than a live read), with reads whose answers are
+// lost on the way (a dropped SSH connection: the command ran, nothing came back), and from its end with older pages
+// above, through AgyBackend's own windows, line index and older pages. The same messages, activity (shells, schedules,
+// subagents), goal and task list. Every agy transcript among the fixtures (tests/fixtures/agy/, real agy against the
+// fake gateway). Also a subagent's conversation: its long fields come back from its database, live and in its older pages.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -153,8 +153,10 @@ test('agy read modes: at once, in live chunks, with answers lost, and from the e
       const count = data.toString('utf8').split('\n').filter(Boolean).length;
       // A dozen places at most where the first read starts, the last line's included.
       for (const line of new Set(Array.from({ length: 12 }, (_, at) => Math.round(at * (count - 1) / 11)))) {
-        const { paged, whole: all } = await fromEnd(line % 2 ? lost : env, padded(data, line));
+        const long = padded(data, line), { paged, whole: all } = await fromEnd(line % 2 ? lost : env, long);
         assert.deepEqual(paged, all, `${name}: from the end, the first read starting in line ${line}`);
+        // A line longer than a live read (LIVE_BYTES): read in parts, as agy appends it.
+        if (line === Math.round(5 * (count - 1) / 11)) assert.deepEqual(await live(env, long, 1_500_001), all, `${name}: live, line ${line} longer than a read`);
       }
     } finally {
       for (const item of [env, lost]) await item.transport.dispose();
