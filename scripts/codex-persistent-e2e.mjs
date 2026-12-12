@@ -15,13 +15,13 @@ import { cliMentions } from './fixtures/agent-wording.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 import { MODELS, startFakeCodex } from './codex-matrix/fake-codex.mjs';
 import { DEMO_PLANS } from './codex-matrix/plans.mjs';
-import { PERSISTENT_MODEL, PERSISTENT_PLANS } from './codex-matrix/persistent.mjs';
+import { PERSISTENT_MODEL, persistentPlans } from './codex-matrix/persistent.mjs';
 import { codexSandbox, findCodex, stopCodexServer } from './codex-matrix/sandbox.mjs';
 
 const codex = findCodex();
 if (!codex || process.platform === 'win32') { console.log('SKIP codex-persistent-e2e: codex is not installed'); process.exit(0); }
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-codex-persistent-')));
-const fake = await startFakeCodex({ plans: { ...DEMO_PLANS, ...PERSISTENT_PLANS }, models: [PERSISTENT_MODEL, ...MODELS] });
+const fake = await startFakeCodex({ plans: { ...DEMO_PLANS, ...persistentPlans({ beforeHeadsUp: 10_000 }) }, models: [PERSISTENT_MODEL, ...MODELS] });
 await mkdir(path.join(root, 'sandbox'));
 const sandbox = codexSandbox({ fake, binary: codex, root: path.join(root, 'sandbox'), model: PERSISTENT_MODEL.slug, effort: 'low' });
 const privateServer = createPrivateTmux(path.join(root, 'tmux'));

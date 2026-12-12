@@ -18,13 +18,16 @@ const lastSays = (context, words) => {
   const last = (context.body?.input ?? []).at(-1);
   return last?.type === 'message' && last.role === 'assistant' && JSON.stringify(last.content).includes(words);
 };
-export const PERSISTENT_PLANS = {
+/** `beforeHeadsUp`: how long the turn sleeps after its first answer before its async message (the desktop test leaves the
+ * conversation meanwhile: on a slow macOS runner 3 s was gone before it had). */
+export const persistentPlans = ({ beforeHeadsUp = 3000 } = {}) => ({
   persist: [
     { text: 'Looking into it.', phase: 'commentary', calls: [call.shell('echo working')] },
-    context => lastSays(context, 'First result') ? { calls: [sleep(3000)] } : { text: 'First result: all good.', phase: 'final_answer', endTurn: false },
+    context => lastSays(context, 'First result') ? { calls: [sleep(beforeHeadsUp)] } : { text: 'First result: all good.', phase: 'final_answer', endTurn: false },
     { calls: [call.fn('send_message_to_user_async', { message: 'Heads up: still watching.' }), sleep(60_000)] },
     context => lastSays(context, 'Noted') ? { calls: [sleep(60_000)] }
       : { text: `Noted: ${JSON.stringify(context.body?.input ?? '').includes('steer note') ? 'steer seen' : 'no steer'}.`, phase: 'final_answer', endTurn: false },
     { text: 'unreachable', phase: 'final_answer' },
   ],
-};
+});
+export const PERSISTENT_PLANS = persistentPlans();

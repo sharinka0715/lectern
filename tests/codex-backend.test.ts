@@ -53,7 +53,8 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     reset(id);
     const idle = await until(async () => idleBox(await read(id)), 'an idle box');
     assert.equal(idle.nativeStatus, 'idle');
-    const thread = backend.threadOf(id);
+    // Codex draws its status line's thread id a moment after the box (a slow macOS runner read the box first).
+    const thread = await until(async () => (await read(id), backend.threadOf(id)), 'the thread on the status line');
     assert.ok(thread && thread !== id && /^[0-9a-f-]{36}$/.test(thread));
     assert.equal(memory.get(id), thread);
     assert.equal(codexRead(idle)?.threadId, thread);

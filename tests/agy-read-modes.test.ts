@@ -159,7 +159,8 @@ async function withHome(run: (root: string) => Promise<void>) {
   }
 }
 
-test('agy read modes: at once, in live chunks, with answers lost, and from the end with older pages, the same (AgyBackend)', { skip, timeout: 300000 }, () => withHome(async root => {
+// Many reads, each a few target commands: about 35 s on the Linux runner, near 300 on the macOS one.
+test('agy read modes: at once, in live chunks, with answers lost, and from the end with older pages, the same (AgyBackend)', { skip, timeout: 600000 }, () => withHome(async root => {
   for (const name of fixtures) {
     const data = fixture(name), env = setup(root), lost = setup(root, lossy);
     try {

@@ -32,12 +32,12 @@ export const defaultSeconds = 15;
 /** Seconds per step on a runner much slower than the Linux one, used instead of `stepSeconds`
  * there: the macOS runner (macos-latest, runs 45248906264 and 45251269568, two steps at a time as
  * CI runs them) takes 1.3-2.5x per e2e and 1.8x for the unit tests. A step missing here falls
- * back to `stepSeconds`. The unit tests take about 25 minutes there since the real Antigravity and Codex CLI tests
+ * back to `stepSeconds`. The unit tests take about 30 minutes there since the real Antigravity and Codex CLI tests
  * (run 48996692349, about 2x Linux per test, fewer at once) and the e2e about 1.7x these figures (40 minutes in all):
- * `unit` is weighted on the same scale as them (25/40 of their sum), so each shard gets about 32 minutes. */
+ * `unit` is weighted on the same scale as them (30 minutes / 1.7), so the shards come out about even. */
 export const platformSeconds = {
   darwin: {
-    build: 17, typecheck: 16, unit: 880, 'artifacts-ui-e2e': 34, 'attachment-thumbnail-e2e': 11,
+    build: 17, typecheck: 16, unit: 1050, 'artifacts-ui-e2e': 34, 'attachment-thumbnail-e2e': 11,
     'attachment-ui-e2e': 20, 'background-work-e2e': 29, 'cache-ttl-e2e': 43,
     'chat-image-thumbnail-e2e': 8, 'composer-chips-e2e': 46, 'composer-completion-ui': 5,
     'composer-focus-e2e': 49, 'content-fade-e2e': 50, 'context-menu-e2e': 7,
