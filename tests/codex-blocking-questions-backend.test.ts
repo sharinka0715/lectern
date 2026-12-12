@@ -66,20 +66,16 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     const { id } = await backend.createSession(workspace);
     const idle = () => until(async () => { const result = await backend.readSession(workspace, id); const screen = codexRead(result)?.screen;
       return screen?.composer?.empty && !screen.busy && !screen.dialog && screen.statusLine?.weekly ? result : undefined; }, 'an idle box with the quota', 30_000);
-    await idle();
-    // Codex can draw its status line before it has read its model list: the slug first, then the name the catalog copy
-    // gives (a slow CI machine read 'gpt-fake' at the first idle frame). It must come.
-    let shown: string | undefined;
-    let ready = await until(async () => { const result = await backend.readSession(workspace, id), line = codexRead(result)?.screen.statusLine;
-      shown = line?.model;
-      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the catalog copy names it', 30_000)
-      .catch(error => {
-        // For a CI log: what Codex shows, what the copy holds and what the fake was asked.
-        const staged = copies(world.sandbox.tmp).map(file => { try { return (JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')).models ?? []).map((model: { slug?: string }) => model.slug).join(','); } catch { return 'unreadable'; } });
-        throw new Error(`${error.message}: the status line shows ${shown}; the copies hold [${staged.join(' | ')}]; the fake's other requests: ${world.fake.others.map(record => record.path).join(' ')}`);
-      });
+    // The status line names the model by Codex's own account-scoped model list, a ChatGPT sign-in's: until that list
+    // comes the TUI shows the slug (tui/src/model_catalog.rs display_name falls back to it; CI's runner never had it
+    // in 30 s). The copy (what Lectern stages) holds the account's models with their names either way.
+    let ready = await idle();
     const line = codexRead(ready)!.screen.statusLine!;
     assert.ok(line.fiveHour && line.weekly, 'both quota windows on the status line');
+    assert.ok(['Fake Model', 'gpt-fake'].includes(line.model ?? ''), line.model);
+    const staged = copies(world.sandbox.tmp).map(file => JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')));
+    assert.deepEqual(staged.flatMap(copy => copy.models.map((model: { slug: string; display_name: string }) => [model.slug, model.display_name])),
+      [['gpt-fake', 'Fake Model'], ['gpt-fake-mini', 'Fake Mini'], ['gpt-fake-code', 'Fake Code']]);
     // The catalog came once, through codex debug models (Codex itself reads the copy).
     assert.equal(world.fake.others.filter(record => /\/models$/u.test(record.path ?? '')).length, 1);
     assert.equal(copies(world.sandbox.tmp).length, 1);

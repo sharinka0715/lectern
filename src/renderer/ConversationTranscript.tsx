@@ -138,6 +138,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private restore?: ReadingPosition;
   private restoreRead?: ReadingPosition;
   private restoreRounds = 0;
+  /** Reads that came back with the page cursor where it was though older pages remain (restoreReading). */
+  private restoreStalls = 0;
   /** The message at the top where the reader's own scrolling (or a restore) left it: what a tab keeps when it goes.
    * Later resizes keep the line at the bottom edge instead (keepPosition), which moves the top: the place stays.
    * `edge`: where the view's top edge was when last seen (client px). A notice above the view that comes, goes or
@@ -180,7 +182,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // A kept transcript (TranscriptSlots.tsx) mounts again when its tab shows: it looks the place up again then.
     this.resumeChecked = false;
     this.restore = this.restoreRead = undefined;
-    this.restoreRounds = 0;
+    this.restoreRounds = this.restoreStalls = 0;
     this.readPlace = undefined;
     // A turn of the rail still being read when the reader left is not brought into view later.
     this.revealUuid = undefined;
@@ -434,7 +436,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (!position) return;
     readingStep("resume", { messages: this.props.messages.length, turn: !!position.turn, after: position.after });
     this.restore = position;
-    this.restoreRounds = 0;
+    this.restoreRounds = this.restoreStalls = 0;
     if (this.followLatest) this.props.onFollowLatest(false);
     this.followLatest = false;
     this.setState({ readingEarlier: true });
@@ -483,6 +485,15 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       this.setState({ loading: false });
       if (!this.mounted || this.restore !== position) return;
       this.restoreRead = undefined;
+      // The cursor where it was though older pages remain: the page may still come, in a snapshot the main process
+      // pushes a moment later (App drops this request's own answer when another snapshot came meanwhile, as during
+      // the fresh read that dropped the pages: macOS CI gave up 27 ms after asking). Asked again, a few times.
+      if (this.props.historyPage?.cursor === cursor && this.restoreRounds > 1 && this.props.historyPage?.hasOlder && this.restoreStalls < 5) {
+        this.restoreStalls++;
+        readingStep("page not in yet", { stalls: this.restoreStalls, messages: this.props.messages?.length ?? 0 });
+        setTimeout(() => { if (this.mounted && this.restore === position) this.restoreReading(); }, 200 * this.restoreStalls);
+        return;
+      }
       // Nothing more came (or it failed), and not given up by the reader's own scrolling: the latest message.
       if (this.props.historyPage?.cursor === cursor && this.restoreRounds > 1) {
         readingStep("not found after reading", { messages: this.props.messages?.length ?? 0, older: !!this.props.historyPage?.hasOlder });

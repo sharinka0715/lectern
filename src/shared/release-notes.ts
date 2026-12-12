@@ -99,6 +99,10 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['新建 Antigravity 对话时，机器较慢、输入框还没画出来，第一条消息不再被拒绝，而是等输入框出现再发出。',
         'A new Antigravity chat\'s first message is no longer refused when, on a slow machine, the input box is not drawn yet: it goes out once the box shows.'],
+      ['切回后台页签时，如果它的旧内容已被丢弃，机器较慢时偶尔回不到原来的阅读位置、停在最新处；现在会等旧页读回再定位。',
+        'Back on a tab whose older pages were dropped meanwhile, a slow machine sometimes lost the reading place and showed the latest message; it now waits for the pages to come back.'],
+      ['在 Lectern 里关闭还有后台命令的 Codex 对话时，命令会随之结束；以前在部分 Linux 机器上会一直运行下去。',
+        'Closing a Codex conversation in Lectern ends its background commands; on some Linux machines they used to run on.'],
       ['Codex 子代理在下一轮才交回的结果，偶尔没有显示在它的卡片上；现在总会显示。',
         'A Codex subagent\'s answer that comes with a later turn now always shows on its card (it sometimes did not).'],
       ['侧栏目录旁的未读蓝点按对话行实际显示的圆点汇总：对话正在回复时，目录也不再先亮蓝点。', 'A folder\'s unread dot in the sidebar follows the dots its conversations show: while a conversation is replying, its folder no longer lights up blue first.'],

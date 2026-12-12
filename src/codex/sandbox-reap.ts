@@ -11,11 +11,12 @@ import { quoteShell as q } from '../backend/transport';
 
 export interface CodexSandboxGroup { pid: number; start: string }
 
-/** "<pid>\t<start time>" for each codex-linux-sandbox process below `panePid` that leads its process group. */
+/** "<pid>\t<start time>" for each codex-linux-sandbox process below `panePid` that leads its process group. By its first
+ * argument: the inner helper runs from a file descriptor (Codex pins it), so its process name is not codex-linux-sandbox. */
 export function codexSandboxGroupsScript(panePid: number): string {
   const root = Math.max(0, Math.floor(panePid));
-  return `ps -A -o pid= -o ppid= -o pgid= -o comm= 2>/dev/null | awk -v root=${root} '{ up[$1] = $2; group[$1] = $3; name[$1] = $4 }
-END { for (p in up) { if (group[p] != p || name[p] !~ /^codex-linux-san/) continue
+  return `ps -A -o pid= -o ppid= -o pgid= -o args= 2>/dev/null | awk -v root=${root} '{ up[$1] = $2; group[$1] = $3; name[$1] = $4 }
+END { for (p in up) { if (group[p] != p || name[p] !~ /(^|\\/)codex-linux-sandbox$/) continue
   q = p; for (n = 0; n < 64 && (q in up) && q != root; n++) q = up[q]
   if (q == root) print p } }' | while read -r p; do
   s=$(ps -o lstart= -p "$p" 2>/dev/null); [ -n "$s" ] && printf '%s\\t%s\\n' "$p" "$s"

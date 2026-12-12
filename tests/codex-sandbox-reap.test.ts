@@ -1,5 +1,5 @@
 // Lectern ends the sandbox groups of a Codex pane's commands that outlive it (src/codex/sandbox-reap.ts): stand-ins for
-// codex-linux-sandbox (a copy of sleep, so its process name is that) in a group of their own below a "pane" shell.
+// codex-linux-sandbox (a copy of sleep run by that name) in a group of their own below a "pane" process.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9,8 +9,8 @@ import path from 'node:path';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups } from '../src/codex/sandbox-reap';
 import { quoteShell as q } from '../src/backend/transport';
 
-const sleepBin = spawnSync('/bin/sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).stdout.trim();
-const skip = process.platform !== 'linux' || spawnSync('/bin/sh', ['-c', 'command -v setsid']).status !== 0 || !sleepBin ? 'Linux with setsid' : false;
+const sleepBin = process.platform === 'linux' ? (spawnSync('/bin/sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).stdout ?? '').trim() : '';
+const skip = process.platform !== 'linux' || !sleepBin ? 'Linux' : false;
 const sh = (script: string) => spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' }).stdout;
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until = async (done: () => boolean, what: string) => {
@@ -23,14 +23,17 @@ test('codex sandbox reap: a sandbox group its pane left behind ends; a server in
   for (const file of [helper, server]) { copyFileSync(sleepBin, file); chmodSync(file, 0o755); }
   let pids: number[] = [];
   try {
-    // The "pane": a shell with the helper leading a group of its own (as bubblewrap's --new-session makes it) and a
-    // server the command started with setsid under another name.
-    const pane = spawn('/bin/sh', ['-c', 'setsid "$1" 300 & echo $!; setsid "$2" 300 & echo $!; wait', 'pane', helper, server], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // The "pane": a process with the helper leading a session and group of its own (as bubblewrap's --new-session
+    // makes it) and a server the command started in a session of its own under another name (detached: setsid()).
+    const starter = `const { spawn } = require('node:child_process');
+for (const file of process.argv.slice(1)) console.log(spawn(file, ['300'], { detached: true, stdio: 'ignore' }).pid);
+setInterval(() => {}, 1 << 30);`;
+    const pane = spawn(process.execPath, ['-e', starter, helper, server], { stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     pane.stdout.on('data', chunk => { out += chunk; });
     await until(() => out.trim().split('\n').length >= 2, 'the pane\'s two processes');
     pids = out.trim().split('\n').map(Number);
-    await until(() => sh(`ps -o comm= -p ${pids[0]}`).trim().startsWith('codex-linux-san'), 'the helper running');
+    await until(() => sh(`ps -o args= -p ${pids[0]}`).trim().startsWith(helper), 'the helper running');
     const groups = parseCodexSandboxGroups(sh(codexSandboxGroupsScript(pane.pid!)));
     assert.deepEqual(groups.map(group => group.pid), [pids[0]], 'only the sandbox helper that leads its group');
     // Codex gone (its pane killed): the helper lives on, orphaned.
