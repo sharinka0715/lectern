@@ -58,6 +58,12 @@ try {
     const label = row.getAttribute('aria-label')?.split(/[，,]\s*/).slice(1).join(' / ') ?? '';
     return `${row.getAttribute('data-status')} dot=${dot || '-'}${row.hasAttribute('data-unread') ? ' unread' : ''}${row.hasAttribute('data-background') ? ' background' : ''} | ${label}`;
   }, id);
+  /** Its folder's row status (data-status: error, waiting, unread or none), which follows the rows' own dots. */
+  const folderState = id => page.evaluate(id => {
+    const workspace = document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-workspace-id');
+    const row = workspace && document.querySelector(`.workspace-row[data-workspace-id="${workspace}"]`);
+    return row ? row.getAttribute('data-status') ?? '-' : 'gone';
+  }, id);
   try {
     step('a reply that leaves a command running in the background');
     await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
@@ -76,11 +82,11 @@ try {
     const seen = [];
     const woken = () => gateway.requests.filter(request => request.plan === 'WAKE' && request.step === 2);
     for (const end = Date.now() + 60000; Date.now() < end; await page.waitForTimeout(250)) {
-      const state = await rowState(id);
-      if (seen.at(-1)?.state !== state) seen.push({ at: Date.now(), state, woken: woken().length });
+      const state = await rowState(id), folder = await folderState(id);
+      if (seen.at(-1)?.state !== state || seen.at(-1)?.folder !== folder) seen.push({ at: Date.now(), state, folder, woken: woken().length });
       if (woken().length && /dot=state-unread/.test(state) && Date.now() - Date.parse(woken()[0].at) > 8000) break;
     }
-    console.log('ROW STATES\n' + seen.map(({ state, woken }) => `  ${woken ? 'after wake ' : 'before wake'} ${state}`).join('\n'));
+    console.log('ROW STATES\n' + seen.map(({ state, folder, woken }) => `  ${woken ? 'after wake ' : 'before wake'} ${state} [folder ${folder}]`).join('\n'));
     const wakeAt = Date.parse(woken()[0]?.at ?? '');
     assert.ok(wakeAt, 'agy woke the model when the command ended');
     // Waiting on the command: background work (the first reply may already be unread, as with Claude Code).
@@ -89,8 +95,12 @@ try {
     assert.ok(seen.some(({ state, woken }) => woken && /^working dot=state-working /.test(state)), 'replying after the wake');
     const early = seen.filter(({ state, at }) => /^working dot=state-unread/.test(state) && at < wakeAt + 5500);
     assert.deepEqual(early.map(({ state }) => state), [], 'replying shows as replying, not unread');
-    // Done: unread.
+    // Its folder follows the row: no unread dot while the woken reply runs over the earlier unread one.
+    const folderEarly = seen.filter(({ state, folder }) => /^working /.test(state) && folder === 'unread');
+    assert.deepEqual(folderEarly.map(({ state }) => state), [], 'the folder shows no unread dot while its only chat replies');
+    // Done: unread, the folder too.
     assert.match(seen.at(-1).state, /^idle dot=state-unread unread \| 未读$/);
+    assert.equal(seen.at(-1).folder, 'unread', 'the folder is unread once the reply is done');
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     console.error('PANE\n' + (pane() ? privateServer.tmux('capture-pane', '-p', '-t', pane()) : '(none)').split('\n').filter(l => l.trim()).slice(-14).join('\n'));

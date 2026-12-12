@@ -80,6 +80,7 @@ export const releaseNotes: ReleaseNote[] = [
         'The guide has a Codex CLI section; Codex conversations offer no custom settings file, and their reply times count the waits for you, as Codex records them.'],
     ],
     fixes: [
+      ['侧栏目录旁的未读蓝点按对话行实际显示的圆点汇总：对话正在回复时，目录也不再先亮蓝点。', 'A folder\'s unread dot in the sidebar follows the dots its conversations show: while a conversation is replying, its folder no longer lights up blue first.'],
       ['终端命令一轮的说明写的是当前对话的 CLI，不再总写 Claude Code。', "A shell command's turn names the conversation's CLI, not always Claude Code."],
       ['Codex 对话在长回合（等待、持续运行）结束后会照常标未读。', 'A Codex conversation is marked unread once a long turn (waits, persistent work) ends.'],
       ['适配 Antigravity CLI 1.5.30：不再提示它比测试过的版本新，上下文悬停卡片里的模型窗口占比按它的新口径计算。',

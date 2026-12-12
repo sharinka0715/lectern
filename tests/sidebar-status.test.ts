@@ -145,6 +145,19 @@ test('session and folder dots have independent rules; unknown is not an error or
   assert.equal(sessionSidebarState({ ...session, status:'error' }, {unread:true}).dot, 'error');
 });
 
+test('a folder is marked unread only where one of its rows shows unread: a reply at work keeps both quiet', () => {
+  const replying = sessionSidebarState({ ...session, status: 'working', paneId: '%1' }, { unread: true });
+  assert.equal(replying.dot, 'working'); assert.equal(replying.unread, true);
+  assert.equal(aggregateSidebarState([replying]), undefined);
+  const idle = sessionSidebarState({ ...session, status: 'idle', paneId: '%2' });
+  assert.equal(aggregateSidebarState([replying, idle]), undefined);
+  const read = sessionSidebarState({ ...session, status: 'idle', paneId: '%3' }, { unread: true });
+  assert.equal(aggregateSidebarState([replying, read]), 'unread');
+  // Background work after an unread reply: the row's dot is ringed as unread, so is its folder.
+  const background = sessionSidebarState({ ...session, status: 'idle', paneId: '%4', background: '终端仍在运行' }, { unread: true });
+  assert.equal(background.dot, 'background'); assert.equal(aggregateSidebarState([background]), 'unread');
+});
+
 test('history baselines, out-of-order reads, disappearing files, first writes and restarts', () => {
   let ledger = new ReplyReceipts();
   const info = (offset:number, completedThrough?:number, inode='1') => ({...session,replyProgress:{inode,offset,completedThrough}});

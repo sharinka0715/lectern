@@ -164,9 +164,11 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
   };
 }
 
+/** A folder's dot, from the dots its rows show: unread only where a row itself shows unread (its blue dot, or
+ * the unread ring on a background dot), so a reply at work quiets its folder as it does its row. */
 export function aggregateSidebarState(states: SidebarSessionState[]) {
   for (const dot of ['error', 'waiting'] as const) if (states.some(state => state.dot === dot)) return dot;
-  return states.some(state => state.unread) ? 'unread' : undefined;
+  return states.some(state => state.dot === 'unread' || (state.dot === 'background' && state.unread)) ? 'unread' : undefined;
 }
 
 type SortSession = Pick<SessionInfo, 'updatedAt'>;
