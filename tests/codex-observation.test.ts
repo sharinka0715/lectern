@@ -125,8 +125,10 @@ const renderCodex = (fields: Partial<SessionSnapshot>) =>
 const tipOf = (html: string, selector: RegExp, name: string) => new RegExp(`${name}="([^"]*)"`).exec(selector.exec(html)![0])?.[1]
   ?.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
 
-test('the status row: the ring full at the auto-compact threshold, two bars on hover, each window by its length', () => {
-  const line = codexObservation({ sessionId: 's', line: lineOf('quota/daily.txt'), sample: sampleOf('daily'), catalog: catalog(), now: Date.now() / 1000 })!;
+test('the status row: the ring full at the auto-compact threshold, two bars on hover, each window by its length', t => {
+  // At the samples' time: the daily window's share is shown until its reset (by the clock, a day later it is 待更新).
+  t.mock.timers.enable({ apis: ['Date'], now: NOW * 1000 });
+  const line = codexObservation({ sessionId: 's', line: lineOf('quota/daily.txt'), sample: sampleOf('daily'), catalog: catalog(), now: NOW })!;
   const html = renderCodex({ statusLineManaged: true, statusLine: line, endpointBilling: 'subscription',
     executionMode: codexExecutionMode(lineOf('quota/daily.txt'), false) });
   const context = /<span[^>]*session-context-usage[^>]*>/;
