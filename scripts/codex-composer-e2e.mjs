@@ -79,11 +79,11 @@ try {
   const trigger = kind => page.locator(`.session-settings button[data-setting-kind="${kind}"]`);
   const option = label => page.locator('.setting-options button[role="option"]').filter({ has: page.locator('strong', { hasText: new RegExp(`^${label}$`) }) });
   try {
-    step('a new chat\'s model and effort; no settings file to choose');
+    step('a new chat\'s model and effort; its settings file in Codex\'s words');
     await showAgentView(page, 'Codex');
     await page.getByRole('button', { name: '在 cx 项目 新建对话' }).click();
     await page.locator('.draft-settings[data-draft-settings="ready"]').waitFor();
-    assert.equal(await page.locator('.draft-settings button[data-setting-kind="file"]').count(), 0, 'Codex takes no settings file');
+    assert.equal(await page.locator('.draft-settings button[data-setting-kind="file"]').getAttribute('aria-label'), '自定义 Codex CLI 配置文件路径（TOML 格式）');
     await ownWords('the draft');
     await trigger('model').click();
     const models = (await page.locator('.setting-options button[role="option"]').allInnerTexts()).map(text => text.split('\n')[0]);

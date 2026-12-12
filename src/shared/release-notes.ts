@@ -73,6 +73,10 @@ export const releaseNotes: ReleaseNote[] = [
       ['在 Lectern 输入框发 ! 开头的消息会在 Codex 的 shell 模式里执行，显示为一轮终端命令。', "A message starting with ! from Lectern's box runs in Codex's shell mode, shown as a shell command's turn."],
       ['Codex 的执行过程按用时和工具调用次数折叠，等待（clock.sleep）显示为「等待 N 秒」。', "Codex's work before an answer folds with its time and tool count; a wait (clock.sleep) reads \"Wait N s\"."],
       ['Codex 开启 update_plan 后，任务清单跟随产生它的那一轮。', 'With update_plan turned on, a Codex task list stays with the turn that made it.'],
+      ['Codex 对话可以用自定义配置文件（TOML）：先经 Codex 校验，再作为这段对话的 profile 叠加，原文件不会被写入。',
+        "Codex conversations can take a custom TOML config file: Codex checks it, then it layers on as the conversation's profile, and the file itself is never written to."],
+      ['Codex 的 Persistent 长回合在等待和答复后继续跟进时都算回复中，可以停止，中途的答复会标未读。',
+        "A Codex Persistent turn counts as replying while it waits or follows up after an answer, can be stopped, and its answers along the way mark it unread."],
       ['Codex 对话回退或分叉后再打开，首屏和 Claude Code 一样显示最近 24 轮，不再只有新记录文件里的几轮。',
         'A Codex conversation reopened after a rewind or a fork shows its last 24 turns first, as Claude Code does, not just the few in its new file.'],
       ['Codex 压缩存档（.zst）的旧记录往上翻时只解压一次，读完或退出 Lectern 时清理，不在机器上留下文件。',
@@ -84,8 +88,10 @@ export const releaseNotes: ReleaseNote[] = [
     ],
     changes: [
       ['Codex CLI 启动时的更新提示由 Lectern 按「跳过」关闭，不会替你安装更新。', "Codex CLI's update offer at startup is closed with its own Skip by Lectern, which never installs the update for you."],
-      ['使用说明加了 Codex CLI 一节；Codex 对话不提供自定义配置文件，回复用时含等你确认的时间（Codex 就这样记）。',
-        'The guide has a Codex CLI section; Codex conversations offer no custom settings file, and their reply times count the waits for you, as Codex records them.'],
+      ['使用说明加了 Codex CLI 一节；Codex 回复用时含等你确认的时间，插话之后的回复从插话起计时。',
+        "The guide has a Codex CLI section; a Codex reply's time counts the waits for you, and a reply after a steer is timed from the steer."],
+      ['Codex 回退列表里的插话不能选，并写明原因（Codex 不能单独回退到它）。',
+        "Steers in a Codex rewind list can't be chosen, and say why (Codex can't rewind to one on its own)."],
     ],
     fixes: [
       ['侧栏目录旁的未读蓝点按对话行实际显示的圆点汇总：对话正在回复时，目录也不再先亮蓝点。', 'A folder\'s unread dot in the sidebar follows the dots its conversations show: while a conversation is replying, its folder no longer lights up blue first.'],

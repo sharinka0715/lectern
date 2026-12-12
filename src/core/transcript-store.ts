@@ -49,6 +49,8 @@ export interface TranscriptRow {
   goalEcho?: boolean;
   /** A bash-mode command's record (kind command): the command ('' without bodies). */
   shell?: string;
+  /** Codex CLI: a prompt sent while its turn ran (a steer, codex/transcript.ts), which Codex does not rewind to. */
+  steer?: boolean;
   /** What that command printed (kind shellOutput, with bodies). */
   shellOutput?: { stdout: string; stderr: string };
 }
@@ -306,6 +308,7 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
       } else if ((text.trim() || row.attachments?.length) && !/^\s*(?:<local-command-(?:caveat|stdout|stderr)>|<command-(?:name|message)>|<system-reminder>|Caveat: The messages below)/.test(text)) {
         row.kind = 'user';
         row.text = bodies ? text : undefined;
+        if (record.steer === true) row.steer = true;
       }
     }
   }

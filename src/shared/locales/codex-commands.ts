@@ -32,6 +32,7 @@ export const codexCommands = {
     "Codex CLI didn't start browsing for a rewind (Esc twice), so nothing was rewound. Make sure its box is empty and the conversation has a prompt to go back to."],
   rewindSteer: ['这条是回复中途插入的消息，Codex CLI 不能单独回退到它。请选它之前的提问。',
     "This message went in during a reply (a steer); Codex CLI can't rewind to it on its own. Choose the prompt before it."],
+  rewindSteerReason: ['回复中途插入的消息（插话）：Codex CLI 把它算在这一轮里，不能单独回退到它', "Sent during a reply (a steer): Codex CLI counts it in that turn and can't rewind to it on its own"],
   threadLocked: ['这段对话还在另一个 Codex CLI 里打开着（分叉、/clear 或 /new 之后，原来的 Codex CLI 退出前一直占着它），现在不能续接。请先关闭那个对话。',
     "This conversation is still open in another Codex CLI (after a fork, /clear or /new the earlier Codex CLI keeps it until it exits), so it can't be resumed now. Close that conversation first."],
   renameBeforeFirstMessage: ['这段对话还没有发出第一条消息，Codex CLI 还没有给它建会话记录，暂时不能改名。', "This conversation has no message yet, so Codex CLI hasn't saved it; it can't be renamed yet."],

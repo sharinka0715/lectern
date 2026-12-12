@@ -15,11 +15,14 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 - **发送**：一律括号粘贴（逐字键入后 120 毫秒内的 Enter 会被 Codex 当成粘贴里的换行），读屏核对框里正是这段文字再按键：空闲按 Enter；回复中默认按 Tab 排到这一轮之后，「立即发送队列」是插话（Enter，进当前这一轮）（用户决定）。`!` 开头的是 shell 命令，原样粘贴（框进 shell 模式，Enter 在目标机直接执行、自成一轮）；`/` 开头而不是 Lectern 要发的命令的文字前补一个空格（否则被当成未知命令），结尾是 `@词`、`$词` 时补一个空格（否则 Enter 会选中补全项）；超过 1000 字的粘贴在框里折成 `[Pasted Content N chars]`，整段发出。
 - **图片**：Codex 不读 `@` 引用，但会把单独粘贴的图片路径附成图片（框里变成 `[Image #N]`）。Lectern 先把文字里 `@` 引用的每张图片（png、jpg、gif、webp、bmp）的路径单独粘贴、核对附上了，再粘贴文字（`attachments.ts`）；Codex 把路径留成文字（文件不在、不是图片、模型不收图片）就撤回并说明，不发送。读回时去掉 Codex 写进提问的 `[Image #N]` 占位（按 `text_elements` 的字节范围），图片和引用一一对应时只由引用显示，不重复。
 - **@ 文件**：Codex 自己的 `@` 列表也只插入路径文字，模型需要时自己读文件；Lectern 的 `@` 补全照常列出目录里的文件，发出的是 `@路径` 文字。
-- **停止**：只在忙碌行或 `esc to interrupt` 提示在屏时，在同一条目标命令里按一次 Esc；绝不发 Ctrl+C（空闲空框时 Codex 立即退出）。流式中途停止时 Codex 只写完整的消息，已流出的半段留作终端预览。
+- **停止**：只在忙碌行、`esc to interrupt` 提示在屏或状态栏 run-state 为 Working/Waiting/Thinking 时，在同一条目标命令里按一次 Esc；绝不发 Ctrl+C（空闲空框时 Codex 立即退出）。流式中途停止时 Codex 只写完整的消息，已流出的半段留作终端预览。
 - **关闭**：空闲空框时粘贴 `/quit` 再回车，忙或有对话框时关 pane；关闭后对话回到历史列表，标题取 `state_5.sqlite` 的 `threads.name`。
 - **模型、强度、额度**：模型列表读目标机 `models_cache.json`（不联网），运行中用 `/model <slug> --reasoning=<档>` 只改本会话（不写 config.toml）；上下文取 `token_count` 的 `last_token_usage.total_tokens`，圆环以自动压缩阈值（min(配置, 窗口 × 90%)）为 100%；额度只在 ChatGPT 登录时有，取该进程状态栏和记录里的读数（`models.ts`、`observation.ts`）。
 - **回复显示**：commentary 和工具调用算执行过程、final_answer 算回答，所以执行过程折叠对 Codex 打开（`CLI_DISPLAY.codex.processFolds`）。HTML 白名单不开（`replyHtml: false`）：Codex 的基础指令要求写给终端排版的 Markdown，它自己的终端把 HTML 原样显示；统计四千多条真实的 Codex 回复（只计数，不看正文），没有一条在代码之外带 HTML 标签。回复用时取 `task_complete.duration_ms`：Codex 从这一轮开始计到结束，含等用户确认和回答的时间，悬停说明照此写（`CLI_DISPLAY.codex.timeWithWaits`）。
-- **不提供的**：Lectern 的自定义配置文件（Codex 的设置在目标机 `config.toml`，`-c`/`--profile` 会让 Codex 改用内嵌服务，未接入）在草稿、续接和侧栏菜单里都不出现；手动把终端绑定到某段对话、Ultracode、提示缓存时长、hooks 录制都是 Claude Code 专有。
+- **自定义配置文件**（`settings-file.ts`）：TOML，写 config.toml 的键，作为 Codex 自己的 profile（`--profile <名>` 叠加 `$CODEX_HOME/<名>.config.toml`）。`-c` 只收冻结的旧键表、值会出现在命令行上、相对路径按目录解析，所以不逐键转成 `-c`。Lectern 把文件复制到私有目录（0700，与 Claude Code 的私有设置同一处），在 CODEX_HOME 里建 `lectern-<uuid>.config.toml` 链接指向副本（`ln -s`，不覆盖任何已有文件）；Codex 每开一个新线程（/new、/clear、/fork）都重读 profile，并把自己的保存（`/model` 回车的默认值、启动时的 `tui.screen_reader_detection_done`）写进 profile，所以链接保留到这个 Codex 退出：pane 的 shell 在 exec 前记下 Codex 的 pid 并起一个监视进程，进程结束就删链接和副本；每次建 profile 时再清理一遍 Codex 已退出或副本已不在的链接。选的文件本来就是 CODEX_HOME 里的 `<名>.config.toml` 时直接用这个名字。校验：`codex --strict-config --no-daemon --profile <名> -c tui.status_line=…`，stdin 不是终端——Codex 先加载全部配置层（未知键报 `文件:行:列`），然后停在「stdin is not a terminal」，不开回合、不联网，约 50 ms（ChatGPT 登录下也一样）。错误里的私有路径换回用户填的路径，Codex 引用的源码行不显示。Lectern 的 `-c tui.status_line=…` 是会话层，高于 profile：文件里 `tui` 的其他键照常生效，状态栏项被 Lectern 的取代，启动前的覆盖提示列出 config.toml 和文件里的 `tui.status_line`。文件按会话存，续接带上，pane 里换到新线程（/clear、/new、/fork）时新线程继承；模型列表按文件读出它的 model、强度和提供方。文件里的相对路径按 CODEX_HOME 解析（Codex 对 profile 就这样）。续接时 Codex 恢复这段对话自己记下的模型和强度（`thread/resume`），文件里的 `model`、`model_reasoning_effort` 只决定新对话，其余键照常生效。
+- **Persistent**（gpt-6.3-astra 的强度档）：一轮可能持续很久，模型答复后带 `end_turn: false` 再被采样、或 `clock.sleep` 等一段时间再查。答复之后 Codex 不再画忙碌行，只有状态栏的 run-state 还是 Working（Lectern 自己的状态栏项），所以 run-state 为 Working/Waiting/Thinking 也算回合在跑：发送照常排队（Tab），停止照常按 Esc，切换设置等回合结束。`send_message_to_user_async` 的消息是一条 `delivery: async` 的 final_answer，显示为回答、不出工具卡；它和回合中途的 final_answer 都算未读（Persistent 回合可能几小时不结束，也可能被停止）。插话（同一轮里的第二条 UserMessage）之后的回复从插话起计时。
+- **回退列表**：与 Codex 自己的回退浏览一致——提问和插话都在列表里，`!` 命令、斜杠命令和 Codex 自己的上下文不在；插话 Codex 不让单独回退（「the selected prompt is a steer」），Lectern 的列表里它不可选并写明原因，悬停的「回退到这里」和右键菜单同样停用。
+- **不提供的**：手动把终端绑定到某段对话、Ultracode、提示缓存时长、hooks 录制都是 Claude Code 专有。
 
 ## 测试
 
@@ -60,6 +63,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 | 后台命令、前台命令卡 | 有（前台卡无输出行数） | 超过 `yield_time_ms` 转后台，运行中的最后几行读 `/ps`，结束后读结束通知里的完整输出；脚本没打印会话 id 的，取同一轮里 Codex 的 `<command_sessions>` 提示中唯一的新 id；`codex-activity`、`codex-activity-e2e`、`codex-reads-e2e` |
 | `!` 命令 | 有 | 原样粘贴进 shell 模式，自成一轮、不发模型请求 |
 | 等待（clock.sleep） | 有 | 等待行，等待中算回复中 |
+| Persistent 长回合 | 有 | 答复后无忙碌行时按状态栏 run-state 算回复中，可停止、排队、插话；中途答复与异步消息算未读；`codex-persistent`、`codex-persistent-backend`、`codex-persistent-e2e` |
 | 任务清单 | 有（跟随所在那一轮） | `update_plan` 默认关，用户配置开了才有 |
 | 后台代理计数、横幅 | 有 | 卡片、侧栏、任务栏、横幅同一来源；`codex-background-controller` |
 | 定时任务 | — | Codex 没有定时工具（sleep 只在回合内） |
@@ -68,7 +72,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 | 上下文圆环按自动压缩阈值、悬停两条进度条 | 有 | 阈值 min(配置, 窗口 × 90%)；`codex-observation` |
 | 订阅额度 | 有（只有 ChatGPT 登录） | 5 小时、每周两个窗口；API key、自定义提供方下 — |
 | 权限模式徽标 | 有 | 状态栏 `approval-mode`、`permissions`，计划模式 |
-| 自定义配置文件 | 不提供 | 设置在 config.toml；界面不出现（`codex-composer-e2e`） |
+| 自定义配置文件 | 有（TOML，作为 profile） | `--strict-config` 校验，私有副本链接进 CODEX_HOME、Codex 退出后删除；`codex-settings-file`、`codex-settings-backend`、`codex-settings-e2e` |
 | 查看终端原屏、接管终端 | 有 | `codex-composer-e2e` |
 | 手动把终端绑定到某段对话、Ultracode、提示缓存时长、hooks 录制 | — | Claude Code 专有 |
 | CLI 版本检测与提示 | 有 | `TESTED_CODEX`；`host-tools.test.ts` |

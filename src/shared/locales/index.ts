@@ -11,6 +11,7 @@ import { codexCommands } from './codex-commands';
 import { codexComposer } from './codex-composer';
 import { codexDialogs } from './codex-dialogs';
 import { codexModels } from './codex-models';
+import { codexSettings } from './codex-settings';
 import { codexTranscript } from './codex-transcript';
 import { codexActivity } from './codex-activity';
 import { composer } from './composer';
@@ -49,6 +50,7 @@ export const dictionaries = {
   codexComposer,
   codexDialogs,
   codexModels,
+  codexSettings,
   codexTranscript,
   codexActivity,
   composer,

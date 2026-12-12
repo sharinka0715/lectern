@@ -22,6 +22,8 @@ interface Part { text: string; tools: ToolBlock[]; cwd?: string;
 interface Turn {
   index: number;
   user?: ChatMessage;
+  /** Codex CLI: its prompt was a steer (TranscriptRow.steer). */
+  steer?: boolean;
   userUuid?: string;
   archivedUser?: boolean;
   attachments?: MessageAttachment[];
@@ -759,6 +761,7 @@ export class MessageDisplay {
       if (turn.user) messages.push({ ...turn.user, tools: [],
         ...(turn.shell && { shell: { command: turn.shell.command } }),
         ...(this.rewindable(turn) && !turn.optimistic && { rewindUuid: turn.userUuid }),
+        ...(turn.steer && { steer: true }),
         ...(turn.userUuid && !turn.optimistic && { recordUuid: turn.userUuid }),
       });
       const canonical = this.canonicalText(turn);
@@ -1134,6 +1137,7 @@ export class MessageDisplay {
     turn.timestamp ??= row.timestamp;
     if (shell !== undefined) turn.shell = { command: shell };
     else delete turn.shell;
+    if (row.steer) turn.steer = true; else delete turn.steer;
     if (turn.user) {
       turn.user.source = 'jsonl'; turn.user.text = text; turn.user.timestamp = row.timestamp;
       // Claude Code reads the prompt's @-mentions from this directory.

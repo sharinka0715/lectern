@@ -24,8 +24,10 @@ export function RewindPicker({snapshot, busy, onClose, onLoadEarlier, onSelect}:
   return <dialog className="rewind-picker rewind-panel" ref={dialog} aria-label={t('composer.rewindPicker')} onCancel={e => {e.preventDefault(); onClose();}}>
     <header><History size={16}/><strong>{t('composer.rewindPicker')}</strong><button type="button" onClick={onClose} aria-label={t('composer.closeRewindPicker')}><X size={16}/></button></header>
     <p>{t('composer.rewindPickerHelp')}</p>
-    <div className="rewind-choices">{prompts.map(m => <button type="button" disabled={busy || loading} key={m.rewindUuid} data-rewind-uuid={m.rewindUuid}
-      onClick={() => void run(() => onSelect(m.rewindUuid!))}><span>{m.text}</span>
+    {/* A steer (Codex CLI) is listed where Codex lists it, but cannot be chosen: why, under its text. */}
+    <div className="rewind-choices">{prompts.map(m => <button type="button" disabled={busy || loading || m.steer} key={m.rewindUuid} data-rewind-uuid={m.rewindUuid}
+      {...(m.steer && { 'data-rewind-steer': '', title: t('codexCommands.rewindSteerReason') })}
+      onClick={() => void run(() => onSelect(m.rewindUuid!))}><span>{m.text}{m.steer && <em className="rewind-steer-note">{t('codexCommands.rewindSteerReason')}</em>}</span>
       <small title={m.rewindUuid}>{m.timestamp && new Date(m.timestamp).toLocaleTimeString()}<br/>{m.rewindUuid!.slice(0,8)}</small></button>)}</div>
     {!prompts.length && <p>{t('composer.noRewindTargets')}</p>}
     {snapshot.historyPage?.hasOlder && <button type="button" disabled={busy || loading} onClick={() => void run(onLoadEarlier)}>{t('composer.loadEarlier')}</button>}

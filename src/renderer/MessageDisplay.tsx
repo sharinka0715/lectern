@@ -318,7 +318,8 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
               onClick={() => onOpenAttachment(ref)}><Paperclip size={13} />{ref.name}</button>)}
         </div>}
       </div>
-      {isUser && onRewind && message.rewindUuid && <button type="button" className="message-rewind" title={t('chat.rewindHereTitle')}
+      {isUser && onRewind && message.rewindUuid && <button type="button" className="message-rewind" disabled={message.steer}
+        title={t(message.steer ? 'codexCommands.rewindSteerReason' : 'chat.rewindHereTitle')}
         onClick={() => onRewind(message.rewindUuid!)}><CornerDownLeft size={13}/>{t('chat.rewindHere')}</button>}
       {!isUser && (markdown || message.timing) && (
         <div className="message-footer">

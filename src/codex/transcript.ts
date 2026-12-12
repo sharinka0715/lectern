@@ -82,6 +82,11 @@ interface TurnState {
   /** task_started's turn_attribution.turn_trigger ("user", "exec", "goal", null for `!`); none: a /compact of its own. */
   trigger?: string | null; attributed: boolean;
   ended: boolean; prompted: boolean; replied: boolean; cwd?: string;
+  /** UserMessage items read in this turn, every one (Codex's rewind counts them so: a second one is a steer,
+   * tui/src/app_backtrack.rs), when the turn started and when its last steer came (task_started's line, the steer's). */
+  userMessages: number; startedAt?: string; steeredAt?: string;
+  /** Whether each UserMessage item (by id) was a steer: a later snapshot of one is the same. */
+  steers: Map<string, boolean>;
   /** Images in the model's view of the latest prompt (data URLs, in order), for the prompt item after it. */
   images: string[];
   /** Calls whose output has not come yet. */
@@ -130,7 +135,8 @@ export class CodexTopology {
    * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
   review?: string;
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
-    this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, images: [], calls: new Map(), items: new Map(),
+    this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, userMessages: 0, steers: new Map(), ...(this.at?.timestamp && { startedAt: this.at.timestamp }),
+      images: [], calls: new Map(), items: new Map(),
       lines: new Map(), commands: [], sleeps: new Set(), ran: new Map(), sessions: new Set() };
   }
   /** `key`'s line again, its drafts changed by `change` (in place: a later change sees this one). */
@@ -477,6 +483,13 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const work = (drafts: Draft[]) => { if (turn && turnId === turn.id) turn.replied = true; return drafts; };
   switch (item.type) {
     case 'UserMessage': {
+      // A message sent while the turn ran (Enter mid-turn: Codex's steer) is no prompt Codex rewinds to (TurnRecordFields.steer).
+      const known = turn && id ? turn.steers.get(id) : undefined, steer = known ?? (!!turn && turn.userMessages > 0);
+      if (turn && known === undefined) {
+        turn.userMessages++;
+        if (id) turn.steers.set(id, steer);
+        if (steer && topology.at?.timestamp) turn.steeredAt = topology.at.timestamp;
+      }
       // The reviewer's own prompt (its instructions, or Codex's text for a preset), copied from its thread.
       if (topology.review) return [hidden('review-prompt')];
       const content = promptContent(item, turn?.images ?? []);
@@ -484,10 +497,10 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
       if (turn) turn.images = [];
       // An answer to async questions from Codex's own editor: what it answered, as Codex shows it.
       const reply = asyncReplyText(words);
-      if (reply !== undefined) { if (turn) turn.prompted = true; return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: reply } }]; }
+      if (reply !== undefined) { if (turn) turn.prompted = true; return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, ...(steer && { steer: true }), message: { role: 'user', content: reply } }]; }
       if (isInjected(words) || !words.trim() && typeof content === 'string') return [hidden('injected-prompt')];
       if (turn) turn.prompted = true;
-      return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content } }];
+      return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, ...(steer && { steer: true }), message: { role: 'user', content } }];
     }
     case 'AgentMessage': return work(asyncQuestionDrafts(item) ?? agentMessage(item));
     case 'Reasoning': {
@@ -547,9 +560,9 @@ function extensionDrafts(item: JsonRecord, payload: JsonRecord, topology?: Codex
 }
 
 // Calls that show through the item they make (CommandExecution, FileChange, ImageView, Extension clock.sleep, an async
-// question's AgentMessage, McpToolCall), or are code mode's own plumbing (`wait` for a running cell, tool_search).
+// question's or message's AgentMessage, McpToolCall), or are code mode's own plumbing (`wait` for a running cell, tool_search).
 const THROUGH_ITEMS = new Set(['exec_command', 'write_stdin', 'apply_patch', 'view_image', 'shell', 'shell_command', 'local_shell', 'container.exec',
-  'sleep', 'request_user_input_async', 'wait', 'tool_search', 'get_goal', 'create_goal', 'update_goal']);
+  'sleep', 'request_user_input_async', 'send_message_to_user_async', 'wait', 'tool_search', 'get_goal', 'create_goal', 'update_goal']);
 /** How a function_call or custom_tool_call line shows (research/storage.md §2.7, features.md §0). */
 export function callShape(payload: JsonRecord): CallShape {
   const name = text(payload.name) ?? 'tool', namespace = text(payload.namespace);
@@ -788,7 +801,9 @@ function eventDrafts(payload: JsonRecord, context: CodexTranslateContext, topolo
       const failed: Draft[] = message ? [{ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: `API Error: ${message}` }] } }] : [];
       // The turn's end and how long it took (Claude Code's turn_duration): a turn that showed something; not a /compact or `!` of its own.
       const ends = !context.agentId && (!mine || turn!.replied || turn!.prompted || !!message);
-      const duration = count(payload.duration_ms);
+      // Codex times the whole turn; after a steer the reply shown under it is what came since (its own prompt's).
+      const whole = count(payload.duration_ms), since = mine && turn!.steeredAt && turn!.startedAt ? Date.parse(turn!.steeredAt) - Date.parse(turn!.startedAt) : NaN;
+      const duration = whole !== undefined && Number.isFinite(since) && since > 0 ? Math.max(0, whole - since) : whole;
       return [...left, ...failed, ...(ends ? [{ type: 'system', subtype: 'turn_duration', ...(duration !== undefined && { durationMs: duration }) }] : []),
         ...(left.length || failed.length || ends ? [] : [hidden('task_complete')])];
     }

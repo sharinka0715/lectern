@@ -9,6 +9,7 @@
 import { EFFORT_LEVELS, isEffortLevel, isModelValue, type CodexCatalogInfo, type CodexModelContext, type CodexRoute, type EffortLevel,
   type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { quoteShell as q } from '../backend/transport';
+import { settingsPathExpression } from '../backend/conversation-settings';
 import { agentWords, t } from '../shared/i18n';
 
 /** The fields of a catalog row Lectern reads (protocol/src/openai_models.rs ModelInfo); the rest of the row stays put. */
@@ -136,10 +137,12 @@ esac`;
  * and the built-in catalog when neither gave rows. The project root is the nearest folder up from `cwd` with a .git
  * (Codex's default project_root_markers), else `cwd` alone. `command`: how to run codex there (quoted by the caller).
  */
-/** A --profile name: its file is `$CODEX_HOME/<name>.config.toml`. */
-export const CODEX_PROFILE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
-export function codexModelsScript(options: { command: string; cwd?: string; profile?: string; known?: CodexKnownSources }): string {
-  const { command, cwd = '~', profile, known } = options;
+/** A --profile name: its file is `$CODEX_HOME/<name>.config.toml` (Codex's rule, protocol/src/config_types.rs). */
+export const CODEX_PROFILE = /^[A-Za-z0-9_-]{1,64}$/;
+/** `profileFile`: a conversation's settings file (settings-file.ts), read as the profile's layer (a path as the user typed
+ * it: absolute or `~/`). */
+export function codexModelsScript(options: { command: string; cwd?: string; profile?: string; profileFile?: string; known?: CodexKnownSources }): string {
+  const { command, cwd = '~', profile, profileFile, known } = options;
   if (profile !== undefined && !CODEX_PROFILE.test(profile)) throw new Error(`Not a Codex CLI profile name: ${JSON.stringify(profile)}`);
   const codex = q(command);
   const where = cwd === '~' ? '"$HOME"' : cwd.startsWith('~/') ? `"$HOME"/${q(cwd.slice(2))}` : q(cwd);
@@ -174,7 +177,8 @@ ${CODEX_LOGIN_CASE}
 printf '\\0'
 user=$([ -f "$home/config.toml" ] && ${config('"$home/config.toml"')})
 printf '%s\\0' "$user"
-own=${profile ? `$([ -f "$home"/${q(`${profile}.config.toml`)} ] && ${config(`"$home"/${q(`${profile}.config.toml`)}`)})` : ''}
+own=${profile ? `$([ -f "$home"/${q(`${profile}.config.toml`)} ] && ${config(`"$home"/${q(`${profile}.config.toml`)}`)})`
+  : profileFile ? `$(f=${settingsPathExpression(profileFile)}; [ -f "$f" ] && ${config('"$f"')})` : ''}
 printf '%s\\0' "$own"
 layers=$(printf '^%s\\n' "$root"; printf '%s\\n' "$dirs" | while IFS= read -r d; do
   [ -n "$d" ] && [ -f "$d/.codex/config.toml" ] || continue

@@ -28,6 +28,8 @@
 .rewind-context input{font:inherit;font-size:var(--text-label);color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:calc(5 * var(--ui-px)) 8px}
 .rewind-panel .rewind-warning{color:var(--warning);font-size:var(--text-meta)}
 .rewind-choices .rewind-detail{display:block;color:var(--muted);font-size:var(--text-meta);margin-top:calc(2 * var(--ui-px))}
+.rewind-choices .rewind-steer-note{display:block;color:var(--muted);font-size:var(--text-meta);font-style:normal;margin-top:calc(2 * var(--ui-px))}
+.rewind-picker .rewind-choices button[data-rewind-steer]{cursor:not-allowed}
 .turn-queue ol{margin:calc(6 * var(--ui-px)) 0 0;padding-inline-start:23px}
 .turn-queue li{padding:calc(2 * var(--ui-px)) 0;color:var(--muted)}
 .turn-text-action{white-space:nowrap;color:var(--text)}

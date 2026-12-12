@@ -2,8 +2,6 @@
 export const codex = {
   listUnavailable: ['读不到 Codex CLI 的会话列表（目标机上没有 sqlite3 或 Python 3 可读 state_5.sqlite，会话目录也读不出），只列出正在运行的对话。',
     "Can't read Codex CLI's conversation list (no sqlite3 or Python 3 on the machine to read state_5.sqlite, and its sessions folder could not be read); only running conversations are listed."],
-  settingsFileUnsupported: ['Codex CLI 对话暂不支持自定义设置文件（Codex CLI 的设置在它自己的 config.toml 里）。',
-    "Codex CLI conversations don't take a settings file yet (Codex CLI keeps its settings in its own config.toml)."],
   startFailed: ['Codex CLI 没能启动：{reason}', "Codex CLI didn't start: {reason}"],
   draftInBox: ['Codex CLI 的输入框里已有内容（或补全列表、shell 模式开着），Lectern 不会覆盖。请在终端里处理后再发送。',
     "Codex CLI's input box isn't empty (or a completion list or shell mode is open), and Lectern won't type over it. Deal with it in the terminal, then send again."],

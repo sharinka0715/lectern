@@ -252,7 +252,10 @@ export class Backend {
         ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation) } : undefined);
     const codex = new CodexBackend(this.transport, (...args) => this.tmux(...args), options.codexCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.codexConversations && memory.saveCodexConversation
-        ? { codexConversations: () => memory.codexConversations!(), saveCodexConversation: (session, thread) => memory.saveCodexConversation!(session, thread) } : undefined);
+        ? { codexConversations: () => memory.codexConversations!(), saveCodexConversation: (session, thread) => memory.saveCodexConversation!(session, thread),
+          // A conversation's settings file, kept as Claude Code's are (saved with a new chat; a thread the pane moves to inherits it).
+          settingsFile: (workspace, session) => memory.get(workspace, session)?.settingsFile,
+          saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
     this.cliBackends = { agy, codex };
   }
   /** The backend of the folder's CLI; none for Claude Code, which this class runs. A CLI Lectern has no backend for

@@ -292,6 +292,8 @@ export interface TurnScan {
 export interface ChatMessage {
   /** Active-branch, persisted human checkpoint; never a GUI turn index. */
   rewindUuid?: string;
+  /** Codex CLI: sent while its turn ran (a steer): listed among the prompts, but Codex rewinds to none of these. */
+  steer?: boolean;
   /** A persisted prompt: the uuid of its record (TurnIndexEntry.uuid). */
   recordUuid?: string;
   /** A compaction comes after this message on the selected branch (the last message of the turn before it),

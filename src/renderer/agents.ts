@@ -24,7 +24,7 @@ export interface CliDisplay {
   /** The step list belongs to the turn that made it (turn-tasks.ts); otherwise the task list stays at the bottom. */
   turnTasks: boolean;
   /** Takes Lectern's custom settings file (ConversationSettingsDialog); without it the draft, the resume and the
-   * sidebar's menu offer none (Codex CLI: its own config.toml). */
+   * sidebar's menu offer none. */
   settingsFile: boolean;
   /** The time a turn took as the CLI records it counts the waits for the user's approvals and answers (Codex CLI's
    * task_complete duration_ms runs from the turn's start: core/src/turn_timing.rs), not as Claude Code's does. */
@@ -36,8 +36,8 @@ export const CLI_DISPLAY: Record<AgentKind, CliDisplay> = {
   // Its records mark commentary and tools as the process and the final answer as the answer (codex/transcript.ts agyStep);
   // no HTML in replies (Codex's instructions ask for Markdown styled by its terminal, which shows HTML as written; none
   // of the replies sampled had any, docs/codex.md); update_plan's list (when the user turned it on) is each call's
-  // whole list, the turn's. Codex takes no settings file (codex.settingsFileUnsupported).
-  codex: { replyHtml: false, processFolds: true, turnTasks: true, settingsFile: false, timeWithWaits: true },
+  // whole list, the turn's. Its settings file is a TOML profile over config.toml (codex/settings-file.ts).
+  codex: { replyHtml: false, processFolds: true, turnTasks: true, settingsFile: true, timeWithWaits: true },
 };
 /** The CLI of the conversation a chat pane shows (its folder's, else the sidebar tab's): components in it name that
  * CLI in their messages (`t(key, useAgentWords())`, shared/i18n.ts `{cli}` and `{assistant}`). */

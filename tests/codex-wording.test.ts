@@ -66,8 +66,8 @@ test('the helpers that word a Codex conversation\'s texts take its CLI', () => {
   setLocale('zh-CN');
 });
 
-test('what a Codex conversation cannot take is not offered (no settings file), and how it shows (no HTML, the time with waits)', () => {
-  assert.deepEqual([CLI_DISPLAY.claude.settingsFile, CLI_DISPLAY.agy.settingsFile, CLI_DISPLAY.codex.settingsFile], [true, true, false]);
+test('what a Codex conversation takes (a settings file: its TOML profile), and how it shows (no HTML, the time with waits)', () => {
+  assert.deepEqual([CLI_DISPLAY.claude.settingsFile, CLI_DISPLAY.agy.settingsFile, CLI_DISPLAY.codex.settingsFile], [true, true, true]);
   assert.deepEqual([CLI_DISPLAY.claude.replyHtml, CLI_DISPLAY.agy.replyHtml, CLI_DISPLAY.codex.replyHtml], [false, true, false]);
   // A turn's time: Codex counts the waits for approvals and answers (task_complete duration_ms), Claude Code does not.
   assert.deepEqual([CLI_DISPLAY.claude.timeWithWaits, CLI_DISPLAY.agy.timeWithWaits, CLI_DISPLAY.codex.timeWithWaits], [false, false, true]);

@@ -1491,6 +1491,8 @@ export class Controller extends EventEmitter {
     const prompts = watch.display.getMessages().filter(message => message.role === 'user' && message.source === 'jsonl' && !(message.shell && cliOf(watch.workspace) === 'codex'));
     const at = prompts.findIndex(message => message.rewindUuid === uuid);
     if (at < 0 || prompts.filter(message => message.rewindUuid === uuid).length !== 1) throw new Error(t('controller.rewindTargetUnverified'));
+    // Codex CLI lists a steer but refuses to rewind to it: no keys for one (the chat offers none).
+    if (prompts[at].steer) throw new Error(t('codexCommands.rewindSteer'));
     const texts = prompts.slice(at).map(message => message.text);
     this.sending = this.turnBusy = true;
     this.settingRevision++;

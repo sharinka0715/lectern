@@ -43,7 +43,11 @@ export interface CodexBusy {
   elapsed?: number;
   /** The row Codex adds under it: "Connection failed: error sending request", "running hook". */
   detail?: string;
-  source: 'status' | 'hint';
+  /** 'status': the busy row; 'hint': the hint row's "esc to interrupt" while text streams; 'run-state': only Lectern's
+   * status line says a turn runs ("Working", "Waiting", "Thinking": the bottom pane's task is running, chatwidget/
+   * statusline_state.rs). Codex shows no busy row after a final answer while the turn goes on (a Persistent turn
+   * sampled again, or sleeping in clock.sleep: sandbox-probed, scratch/codex/impl/settings-probe/p4-persistent.mjs). */
+  source: 'status' | 'hint' | 'run-state';
   /** Row index of the busy row, when there is one. */
   row?: number;
 }
@@ -392,6 +396,8 @@ function popupAbove(screen: ScreenRows, top: number, draft: string): { kind: Cod
   return undefined;
 }
 
+/** The status line's run states of a running turn (Starting is Codex's MCP start, Ready idle). */
+const RUNNING = new Set(['Working', 'Waiting', 'Thinking']);
 export function parseCodexScreen(capture: string): CodexScreen {
   const screen = screenRows(capture);
   const { lines } = screen;
@@ -422,6 +428,7 @@ export function parseCodexScreen(capture: string): CodexScreen {
       if (above.backgroundTerminals !== undefined) result.backgroundTerminals = above.backgroundTerminals;
       if (above.approvalsElsewhere) result.approvalsElsewhere = above.approvalsElsewhere;
       if (!result.busy && (result.hints?.interrupt || result.hints?.queueHint)) result.busy = { source: 'hint' };
+      if (!result.busy && result.statusLine?.runState && RUNNING.has(result.statusLine.runState)) result.busy = { source: 'run-state' };
     }
   }
   if (!result.composer) {

@@ -17,11 +17,14 @@ const AGY_TEXT = {
   'conversationSettings.checkingCli': 'agy.settingsChecking',
 } as const;
 type SwappedKey = keyof typeof AGY_TEXT;
-/** Each CLI's own wording of the settings file, in place of Claude Code's (the common keys). */
-const CLI_TEXT: Record<CliKind, Partial<Record<SwappedKey, MessageKey>>> = {
-  claude: {}, agy: AGY_TEXT,
-  codex: {}, // TODO(codex): Codex CLI's own wording once it takes a settings file (its config.toml or -c).
+/** A Codex CLI conversation's: a TOML profile over config.toml, checked with --strict-config (codex/settings-file.ts). */
+const CODEX_TEXT: Record<SwappedKey, MessageKey> = {
+  'conversationSettings.title': 'codexSettings.title', 'conversationSettings.placeholder': 'codexSettings.placeholder',
+  'conversationSettings.help': 'codexSettings.help', 'conversationSettings.authorization': 'codexSettings.authorization',
+  'conversationSettings.checkingCli': 'codexSettings.checking',
 };
+/** Each CLI's own wording of the settings file, in place of Claude Code's (the common keys). */
+const CLI_TEXT: Record<CliKind, Partial<Record<SwappedKey, MessageKey>>> = { claude: {}, agy: AGY_TEXT, codex: CODEX_TEXT };
 export const settingsText = (key: SwappedKey, agent: CliKind = 'claude') => t(CLI_TEXT[agent][key] ?? key);
 
 interface EditorProps {
@@ -156,7 +159,7 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
 }
 
 const reason = (key: string) => {
-  if (key.startsWith('statusLine.')) return 'conversationSettings.statusLine';
+  if (key.startsWith('statusLine.') || key === 'tui.status_line') return 'conversationSettings.statusLine';
   if (key === 'enableWorkflows') return 'conversationSettings.workflows';
   if (key === 'permissions.defaultMode') return 'conversationSettings.defaultMode';
   if (key === 'env.CLAUDE_CODE_PROMPT_CACHE_TTL' || key === 'env.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL') return 'conversationSettings.cacheTtl';

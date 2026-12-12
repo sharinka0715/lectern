@@ -53,7 +53,8 @@ export function messageMenu(event: { currentTarget: Element; target: EventTarget
     // A `!` command's reply may be only what it printed (in `markdown`); a reply with its work folded (Antigravity CLI) quotes its answers.
     !!options.onQuote && !!(selected || answerText(message) || options.markdown) && { label: t('composer.quote'), icon: icon(Quote), onSelect: () => options.onQuote!(selected || answerText(message) || options.markdown) },
     "separator",
-    user && !!options.onRewind && !!message.rewindUuid && { label: t('composer.rewindHere'), icon: icon(CornerDownLeft), onSelect: () => options.onRewind!(message.rewindUuid!) },
+    user && !!options.onRewind && !!message.rewindUuid && { label: t('composer.rewindHere'), icon: icon(CornerDownLeft), onSelect: () => options.onRewind!(message.rewindUuid!),
+      ...(message.steer && { disabled: true, hint: t('codexCommands.rewindSteerReason') }) },
   ].filter(Boolean) as MenuEntry[];
 }
 
