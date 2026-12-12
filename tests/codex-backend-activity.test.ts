@@ -5,6 +5,7 @@
 // front (a live card), `!` commands, clock.sleep, and closing: --no-daemon ends the background terminals. With every
 // target command 250 ms late (as over SSH) the /ps read and a `!` command still go once. Skipped without codex.
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -57,6 +58,12 @@ async function setup(label: string, delay = 0) {
   return { world, backend, workspace, read, idle, start, display: () => display };
 }
 
+/** For a CI log: the processes of `sleep 120; echo never` with their parents and groups, and what `sleeping` sees. */
+const sleepers = (when: string) => {
+  let table = '';
+  try { table = execFileSync('ps', ['-eo', 'pid=,ppid=,pgid=,etime=,args=']).toString().split('\n').filter(line => /sleep 120/.test(line) && !/ps -eo/.test(line)).map(line => line.slice(0, 160)).join('\n'); } catch { /* no ps */ }
+  console.error(`[sleepers ${when}] sleeping()=${process.platform === 'linux' ? sleeping() : 'n/a'}\n${table}`);
+};
 /** Linux: whether the background command `sleep 120; echo never` still runs, under any parent: every process's command
  * line (readable for all; Codex's sandbox helper hides its environment, so CODEX_HOME can't find it, and where it runs
  * without bubblewrap the command outlives Codex under init). Only this file runs it. */
@@ -135,8 +142,11 @@ test('codex backend activity: subagents listed with their states, a subagent rea
     const last = await until(async () => { const result = await read(id); return result.nativeStatus === 'shell' ? result : undefined; }, 'the long background terminal');
     const sleeper = sleeping;
     if (process.platform === 'linux') assert.ok(sleeper(), 'the background command runs');
+    sleepers(`before the close (${codexRead(last)?.screen.backgroundTerminals ?? 0} background terminals on the screen)`);
     await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
+    sleepers('right after the close');
     if (process.platform === 'linux') await until(async () => !sleeper() || undefined, 'the background command ended with Codex');
+    sleepers('once it looked ended');
     const after = await read(id, true);
     assert.equal(after.active, false);
     const files = after.subagents?.files ?? await backend.listSubagents(workspace, id);
@@ -167,7 +177,9 @@ test('codex backend activity over a slow link: /ps for a running terminal and a 
     // Closed as from the app, over the slow link too: its background command ends with it (/stop, then /quit).
     await idle(id);
     const last = await read(id);
+    sleepers(`slow link, before the close (${codexRead(last)?.screen.backgroundTerminals ?? 0} background terminals on the screen)`);
     await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
+    sleepers('slow link, right after the close');
     if (process.platform === 'linux') await until(async () => !sleeping() || undefined, 'the background command ended with Codex', 20_000);
   } finally { assert.deepEqual(await world.cleanup(), []); }
 });

@@ -84,7 +84,7 @@ if (flag('--help') || flag('-h')) {
   --only a,b           run only these steps (typecheck, unit, build or e2e names)
   --from name          start the e2e list at this script
   --retries n          rerun a failing e2e up to n times (reported as flaky)
-  --timeout-min n      per-step timeout in minutes (default 10, unit tests 20)
+  --timeout-min n      per-step timeout in minutes (default 10, unit tests 20, 40 on macOS)
   --shard i/n          run only shard i of n: build in each, the other steps split by
                        their usual time (scripts/test-all-plan.mjs), the same every run
   --all-platforms      also run steps that do not apply on this platform (Windows runs
@@ -130,7 +130,8 @@ const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const steps = [
   { name: 'typecheck', command: [npx, 'tsc', '--noEmit'], skip: e2eOnly || flag('--skip-typecheck') },
-  { name: 'unit', command: [npm, 'test'], env: { LECTERN_NATIVE_BRANCH_TEST: '1' }, timeout: 20, skip: e2eOnly || flag('--skip-unit') },
+  // 40 minutes on macOS: its runner takes about 25 for them (the real Antigravity and Codex CLI tests), 9 on Linux.
+  { name: 'unit', command: [npm, 'test'], env: { LECTERN_NATIVE_BRANCH_TEST: '1' }, timeout: process.platform === 'darwin' ? 40 : 20, skip: e2eOnly || flag('--skip-unit') },
   // Only the bundle (`npm run build` without its tsc): the typecheck step checks the types once,
   // also when shards build on several runners.
   { name: 'build', command: [npm, 'run', 'bundle'], skip: e2eOnly || flag('--skip-build') },
