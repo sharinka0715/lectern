@@ -4,6 +4,7 @@
 // the controller's questions about it: the status, the streamed reply, a dialog, the turn controls, whether the box
 // takes a setting now. Antigravity CLI's adapter is src/agy/adapter.ts, Codex CLI's src/codex/adapter.ts.
 import type { NativePermissionScreen } from '../shared/native-permission';
+import type { NativeQuestionScreen } from '../shared/native-question';
 import type { TurnControls } from '../shared/turn-controls';
 import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { ScreenPreview } from '../core/screen';
@@ -35,6 +36,9 @@ export interface CliScreenAdapter<R> {
   composerEmpty(read: R): boolean;
   /** The dialog in place of the input box, as a permission card (a tool's, a question, a folder's trust…). */
   dialog(read: R): NativePermissionScreen | undefined;
+  /** A question dialog as the question card (the one Claude Code's questions use), answered with QuestionAction keys
+   * (CliBackend.answerQuestion); a CLI without one leaves its questions to `dialog` (Antigravity CLI). */
+  question?(read: R): NativeQuestionScreen | undefined;
   /** The box takes a typed /model or /effort now: shown and empty, no turn, no dialog (the pane's state is the controller's). */
   settingsReady(read: R): boolean;
   /** The messages queued behind the running turn, as the screen lists them. */
@@ -50,7 +54,7 @@ export interface CliScreenAdapter<R> {
 
 /** An adapter's methods with the read given: what the controller calls. */
 export type CliScreen = { readonly kind: CliRead['kind'] } & {
-  readonly [K in keyof CliScreenAdapter<unknown>]: CliScreenAdapter<unknown>[K] extends (read: unknown, ...rest: infer P) => infer T ? (...rest: P) => T : never;
+  readonly [K in keyof CliScreenAdapter<unknown>]: NonNullable<CliScreenAdapter<unknown>[K]> extends (read: unknown, ...rest: infer P) => infer T ? (...rest: P) => T : never;
 };
 
 function bind<R>(kind: CliRead['kind'], adapter: CliScreenAdapter<R>, read: R): CliScreen {

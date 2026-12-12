@@ -34,7 +34,14 @@ import { codexEndpointBilling, codexObservation } from './observation';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
 import { codexSwitchCommand, codexSwitchOutcome } from './settings';
 import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
-import { CodexKeyNotSent, answerCodexDialog } from './dialog-keys';
+import { CodexKeyNotSent, answerCodexDialog, sendGuidance } from './dialog-keys';
+import { answerCodexQuestion } from './question-keys';
+import { rememberAnswer, rememberQuestions, type CodexQuestionMemo } from './questions';
+import { CodexNotices } from './notices';
+import { setCodexPlanMode } from './plan-mode';
+import { codexDialogCard, isMcpApproval } from './dialogs';
+import type { NativeQuestionScreen } from '../shared/native-question';
+import type { QuestionAction } from '../shared/question-action';
 import { spanDigest } from '../agy/backend';
 import type { CodexRead } from './adapter';
 
@@ -76,9 +83,10 @@ function frame(pane: CodexPane, capture: string): TerminalFrame {
 }
 /** Why Codex waits, as Claude Code's records say it (the controller's cards go by it). */
 function waitingFor(screen: CodexScreen): string | undefined {
-  const kind = screen.dialog?.asks ? screen.dialog.kind : undefined;
-  if (!kind) return undefined;
-  return ['exec', 'patch', 'network', 'permissions'].includes(kind) ? 'permission prompt' : kind === 'question' || kind === 'unanswered' ? 'input needed' : 'dialog open';
+  const dialog = screen.dialog, card = dialog && codexDialogCard(dialog);
+  if (!card) return undefined;
+  if (card === 'question') return 'input needed';
+  return ['exec', 'patch', 'network', 'permissions'].includes(dialog.kind) || isMcpApproval(dialog) ? 'permission prompt' : 'dialog open';
 }
 
 /** Codex CLI's folders (Workspace.agent 'codex'): Backend hands them here (backend/cli-backend.ts). */
@@ -98,6 +106,9 @@ export class CodexBackend implements CliBackend {
   /** The model lists read on each machine (models.ts), and the last one, which the status row reads (codexObservation). */
   private readonly catalogs = new CodexCatalogs();
   private readonly machineCatalogs = new Map<string, ModelCatalog>();
+  /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
+  private readonly questionMemos = new Map<string, CodexQuestionMemo>();
+  private readonly notices = new CodexNotices();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly command = 'codex',
     /** Refuses with what to install when the machine lacks tmux or Codex CLI (Backend.requireTools). */
@@ -413,6 +424,12 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         if (pane.sessionId !== sessionId.toLowerCase()) return again ? this.readSession(workspace, sessionId, false) : this.unread(sessionId);
         // A new chat's thread, named in this read (or known to its pane only): its rollout is read right away.
         if (named && named !== thread) { this.alias(sessionId, named); if (again) return this.readSession(workspace, sessionId, false); }
+        // The question set on screen as Lectern knows it; the update offer skipped (no question of the conversation).
+        const memo = rememberQuestions(this.questionMemos.get(pane.id), screen!.dialog);
+        if (memo) this.questionMemos.set(pane.id, memo); else this.questionMemos.delete(pane.id);
+        if (screen!.dialog?.kind === 'update') await this.notices.skip(pane.id, this.dialogDriver(workspace, sessionId, pane.id, pane.pid))
+          .catch(error => diagnostic.event('codex.notice.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
+        else this.notices.forget(pane.id);
       }
       const window = decodeCodexWindow(stdout.subarray(at + separator.length));
       const reset = !window.same && (!state || window.missing || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
@@ -450,7 +467,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }),
-        ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }),
+        ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
           mapping: pane ? 'exact' : 'unbound', status },
@@ -707,6 +724,11 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       await this.sendMessage(workspace, sessionId, action.text, action.kind);
       return {};
     }
+    if (action.kind === 'planMode') {
+      const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+      await setCodexPlanMode({ capture: () => this.capture(workspace, pane.id, true), key: (frame, span, keys) => this.keyCommand(workspace, pane, frame, span, keys) }, action.on === true);
+      return {};
+    }
     if (action.kind !== 'stop') throw new Error(t('backend.notSupported', agentWords('codex')));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     // A message just sent whose turn Codex has not drawn yet: its busy row is waited for (a second at most) before Esc.
@@ -719,9 +741,27 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
   /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key. True
    * when the dialog closed (the card can go now). */
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean> {
-    let pane: CodexPane | undefined;
     const started = Date.now();
-    const answer = await answerCodexDialog({
+    const answer = await answerCodexDialog(this.dialogDriver(workspace, sessionId, paneId, panePid), card, action);
+    diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
+    // "No, and tell Codex what to do differently": Codex ended the turn; the words go in as the next message.
+    if (answer.guidance !== undefined) await sendGuidance(() => this.sendMessage(workspace, sessionId, answer.guidance!), () => this.capture(workspace, paneId, true), answer.guidance);
+    return answer.closed;
+  }
+  /** A click on the question card (question-keys.ts), the set's memo kept for the pane. */
+  async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativeQuestionScreen, action: QuestionAction): Promise<boolean> {
+    const started = Date.now();
+    const answer = await answerCodexQuestion({ ...this.dialogDriver(workspace, sessionId, paneId, panePid),
+      memo: () => this.questionMemos.get(paneId), remember: (index, value) => rememberAnswer(this.questionMemos, paneId, index, value) }, card, action);
+    diagnostic.event('codex.question.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
+    if (answer.closed) this.questionMemos.delete(paneId);
+    return answer.closed;
+  }
+  /** Keys to a dialog of the session's pane (dialog-keys.ts): one round trip reads the pane (checked) and its screen,
+   * then one a key or a paste, guarded on the dialog's rows. */
+  private dialogDriver(workspace: Workspace, sessionId: string, paneId: string, panePid: number) {
+    let pane: CodexPane | undefined;
+    return {
       observe: async () => {
         const separator = `__LECTERN_CODEX_${randomUUID()}__`;
         const { stdout } = await this.transport.run(workspace, `${codexPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-e', '-t', paneId)} 2>/dev/null`, { tag: 'codex.dialog_observe' });
@@ -731,10 +771,9 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
         return text.slice(at + separator.length);
       },
       capture: () => this.capture(workspace, paneId, true),
-      key: (frame, span, keys) => this.keyCommand(workspace, pane!, frame, span, keys),
-    }, card, action);
-    diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
-    return answer.closed;
+      key: (frame: string, span: { top: number; footer: number }, keys: string[]) => this.keyCommand(workspace, pane!, frame, span, keys),
+      paste: (frame: string, span: { top: number; footer: number }, text: string) => this.keyCommand(workspace, pane!, frame, span, [], text),
+    };
   }
   /** Quit Codex in this pane: `/quit` typed into its idle, empty box (Codex saves the thread and exits; the pane goes
    * with it), checked gone; a pane busy, asking or not gone in QUIT_MS is closed. The conversation stays as history,

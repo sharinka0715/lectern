@@ -2481,7 +2481,8 @@ function ChatPane({ view, resumes, setResume }: {
               <SessionTelemetryDisplay executionMode={snapshot?.executionMode} executionModeLastObserved={snapshot?.executionModeLastObserved}
                 contextUsage={snapshot?.contextUsage} statusLineManaged={statusLineManaged} statusLine={statusLine}
                 endpointBilling={snapshot?.endpointBilling} showCacheTtl={prefs.showCacheTtl} showSubscriptionQuota={prefs.showSubscriptionQuota}
-                timeZone={prefs.quotaTimeZone}/>
+                timeZone={prefs.quotaTimeZone} onTogglePlanMode={workspace?.agent === 'codex' && snapshot?.settingsInputReady && !sending && !question && !permission
+                  ? () => void actOnTurn({ kind: 'planMode', on: snapshot.executionMode?.mode !== 'plan' }) : undefined}/>
             </div>}
           </div>
           {!question && rewindOpen && snapshot && <RewindPicker snapshot={snapshot} busy={sending || busy || terminalLocked}

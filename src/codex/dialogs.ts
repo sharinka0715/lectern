@@ -1,6 +1,7 @@
 import type { ScreenRows } from './screen';
 import { dialogFooter, type CodexHint } from './hints';
 import type { NativePermissionScreen } from '../shared/native-permission';
+import { t } from '../shared/i18n';
 /**
  * Codex CLI's dialogs (0.177.3), drawn in place of the input box, its status line and hint row: tool approvals
  * (bottom_pane/approval_overlay.rs), request_user_input questions (bottom_pane/request_user_input/), MCP elicitations,
@@ -10,7 +11,7 @@ import type { NativePermissionScreen } from '../shared/native-permission';
  * Choices come from the server's decisions, so they are told by their words, never by their number.
  */
 export type CodexDialogKind = 'exec' | 'patch' | 'network' | 'permissions' | 'mcp' | 'question' | 'unanswered' | 'trust'
-  | 'hooks' | 'model-migration' | 'task-running' | 'plan' | 'worktree' | 'list' | 'other';
+  | 'hooks' | 'model-migration' | 'task-running' | 'plan' | 'worktree' | 'cwd' | 'update' | 'list' | 'other';
 export interface CodexDialogOption {
   number?: number;
   /** As shown, its key included ("Yes, proceed (y)"); a wrapped label joined with spaces. */
@@ -65,8 +66,12 @@ const TITLES: [CodexDialogKind, RegExp][] = [
   ['task-running', /^Task is still running$/u],
   ['plan', /^Implement this plan\?$/u],
   ['worktree', /^Where should the new conversation run\?$/u],
+  // Resuming or forking a thread recorded in another folder (cwd_prompt.rs): which folder it runs in.
+  ['cwd', /^Working directory · \S+$/u],
+  // The startup update offer (update_prompt.rs): not the conversation's, Lectern skips it itself (CodexBackend).
+  ['update', /^Update available\b/u],
 ];
-const ASKS = new Set<CodexDialogKind>(['exec', 'patch', 'network', 'permissions', 'mcp', 'question', 'unanswered', 'trust', 'hooks', 'model-migration', 'task-running', 'plan', 'other']);
+const ASKS = new Set<CodexDialogKind>(['exec', 'patch', 'network', 'permissions', 'mcp', 'question', 'unanswered', 'trust', 'hooks', 'model-migration', 'task-running', 'plan', 'cwd', 'other']);
 /** How far above the choices a dialog's title may be (an approval's command, the trust text). */
 const TITLE_ROWS = 24;
 const OPTION = /^( *)(?:(›) +| +)?(\d+)\. (\S.*)$/u;
@@ -144,7 +149,7 @@ function footerRow(lines: string[]): { at: number; hints: CodexHint[] } | undefi
 /** A text field between two short rules under the choices: "› my note here", or its grey placeholder ("› Add notes"). */
 function inputField(screen: ScreenRows, end: number): { top: number; text: string; placeholder: boolean } | undefined {
   const { lines, rows } = screen;
-  if (!INNER_RULE.test(lines[end] ?? '')) return undefined;
+  if (!INNER_RULE.test(lines[end] ?? '')) return unruledField(screen, end);
   let top = end - 1;
   while (top >= 0 && !INNER_RULE.test(lines[top]) && end - top < 12) top--;
   if (top < 0 || !INNER_RULE.test(lines[top])) return undefined;
@@ -153,8 +158,36 @@ function inputField(screen: ScreenRows, end: number): { top: number; text: strin
   const start = (first?.text ?? '').search(/›/u) + 2;
   // Grey: every character dim; with no styles one of Codex's two field placeholders.
   const grey = body.length === 1 && !!first && (screen.styled ? [...first.text].slice(start).every((char, i) => !char.trim() || first.cells[start + i]?.dim)
-    : ['Add notes', 'Type your answer (optional)'].includes(body[0]));
+    : ['Add notes', 'Select an option to add notes', ...FIELD_PLACEHOLDERS].includes(body[0]));
   return { top, text: grey ? '' : body.join('\n'), placeholder: grey };
+}
+/** The notes field when Codex draws no rules (16 colours, or the terminal's background known): "› text" between blank
+ * rows right under the choices, wrapped rows under its first. */
+function unruledField(screen: ScreenRows, end: number): { top: number; text: string; placeholder: boolean } | undefined {
+  const { lines } = screen;
+  let top = end;
+  while (top > 0 && top > end - 6 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
+  if (!/^ {2}›(?: |$)/u.test(lines[top] ?? '') || OPTION.test(lines[top]) || !isBlank(lines[top - 1])) return undefined;
+  let above = top - 1;
+  while (above > 0 && isBlank(lines[above])) above--;
+  if (!lines.slice(Math.max(0, above - 12), above + 1).some(line => OPTION.test(line))) return undefined;
+  const field = textField(screen, end);
+  return field && { ...field, placeholder: field.placeholder || ['Add notes', 'Select an option to add notes'].includes(field.text), text: ['Add notes', 'Select an option to add notes'].includes(field.text) ? '' : field.text };
+}
+/** An MCP form's text field (mcp_server_elicitation.rs): "› Type your answer" (its grey placeholder) or what is typed,
+ * right over the key hints, wrapped rows under its first. */
+const FIELD_PLACEHOLDERS = ['Type your answer', 'Type your answer (optional)', 'Enter a whole number', 'Enter a whole number (optional)', 'Enter a number', 'Enter a number (optional)'];
+function textField(screen: ScreenRows, end: number): { top: number; text: string; placeholder: boolean } | undefined {
+  const { lines, rows } = screen;
+  let top = end;
+  while (top > 0 && top > end - 6 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
+  const first = /^ {2}›(?: (.*))?$/u.exec(lines[top] ?? '');
+  if (!first) return undefined;
+  const body = [first[1] ?? '', ...lines.slice(top + 1, end + 1).map(line => line.trim())].join(' ').trim();
+  const start = 4, row = rows[top];
+  const grey = top === end && !!row && (screen.styled ? [...row.text].slice(start).every((char, i) => !char.trim() || row.cells[start + i]?.dim)
+    : FIELD_PLACEHOLDERS.includes(body));
+  return { top, text: grey ? '' : body, placeholder: grey };
 }
 function titleKind(title: string): CodexDialogKind | undefined {
   return TITLES.find(([, pattern]) => pattern.test(title))?.[0];
@@ -169,13 +202,18 @@ export function readCodexDialog(screen: ScreenRows): CodexDialog | undefined {
   while (end >= 0 && isBlank(lines[end])) end--;
   const input = inputField(screen, end);
   if (input) { end = input.top - 1; while (end >= 0 && isBlank(lines[end])) end--; }
-  const block = optionBlock(screen, end);
+  const choices = optionBlock(screen, end);
+  // No choices: an MCP form's text field (between rules like the notes, or bare without them).
+  const field = choices ? undefined : input ?? textField(screen, end);
+  const block = choices ?? (field && { top: field.top, bottom: field.top, options: [] });
   if (!block) return undefined;
   let titleAt = -1, kind: CodexDialogKind | undefined;
   for (let row = block.top - 1; row >= Math.max(0, block.top - TITLE_ROWS) && titleAt < 0; row--) {
     kind = titleKind(lines[row].trim());
     if (kind) titleAt = row;
   }
+  // A text field with no choices is only an MCP form's (its string or number field).
+  if (field && kind !== 'mcp') return undefined;
   if (titleAt < 0) {
     // A list (or a notice): its title is the nearest group of rows above the choices, the model migration notice's
     // ("Meet GPT-6 Sol") the one above its text.
@@ -195,6 +233,7 @@ export function readCodexDialog(screen: ScreenRows): CodexDialog | undefined {
     footer: lines[footer.at].trim(), hints: footer.hints, span: { top: titleAt, footer: footer.at } };
   if (block.more) dialog.more = block.more;
   if (input) dialog.input = { text: input.text, placeholder: input.placeholder };
+  else if (field) dialog.input = { text: field.text, placeholder: field.placeholder };
   const question = /^Question (\d+)\/(\d+)(?: \((\d+) unanswered\))?/u.exec(title);
   if (question) dialog.question = { index: Number(question[1]), total: Number(question[2]),
     ...(question[3] && { unanswered: Number(question[3]) }), text: content.join(' ') };
@@ -219,14 +258,37 @@ export function readCodexPanel(screen: ScreenRows): CodexPanel | undefined {
 }
 
 const TOOL_KINDS = new Set<CodexDialogKind>(['exec', 'patch', 'network', 'permissions']);
-/** A Codex dialog as Lectern's permission card shows it: tool approvals as permission dialogs, the rest by the common
- * layout ('native-dialog'). Choices keep Codex's numbers; a choice Codex lists without one gets its place in the list. */
+/** The choice that refuses and lets the user say what to do instead (exec, patch, network approvals): Codex cancels the
+ * call and ends the turn, its box then takes the guidance as the next message. */
+export const TELL_CODEX = 'No, and tell Codex what to do differently';
+/** An MCP server's tool approval (mcp_server_elicitation.rs: a one-field form "Allow the … MCP server to run tool …?",
+ * Allow / Allow for this session / Always allow / Cancel or Deny). */
+export const isMcpApproval = (dialog: CodexDialog) => dialog.kind === 'mcp' && /^Field 1\/1\b/u.test(dialog.title)
+  && dialog.options.some(option => option.label === 'Allow') && dialog.options.some(option => option.label === 'Cancel' || option.label === 'Deny');
+/** Which card answers a dialog: a permission card (approvals, an MCP tool's approval, the trust, hooks, plan and other
+ * notices that ask), the question card (request_user_input and its unanswered confirmation, MCP forms), or none (lists the
+ * user opened, the update offer Lectern skips itself). */
+export function codexDialogCard(dialog: CodexDialog): 'permission' | 'question' | undefined {
+  if (!dialog.asks) return undefined;
+  if (dialog.kind === 'question' || dialog.kind === 'unanswered') return 'question';
+  if (dialog.kind === 'mcp' && /^Field \d+\/\d+\b/u.test(dialog.title) && !isMcpApproval(dialog)) return 'question';
+  return 'permission';
+}
+/** A Codex dialog as Lectern's permission card shows it: tool approvals (an MCP tool's included) as permission dialogs,
+ * the rest by the common layout ('native-dialog'). Choices keep Codex's numbers; a choice Codex lists without one gets
+ * its place in the list. "No, and tell Codex what to do differently" takes the user's words (written, then sent as the
+ * next message once Codex has ended the turn). Esc there cancels the call and ends the turn, as that choice does. */
 export function codexPermissionScreen(dialog: CodexDialog): NativePermissionScreen {
-  const tool = TOOL_KINDS.has(dialog.kind);
-  return { ...(!tool && { kind: 'native-dialog' as const }), title: dialog.title, subtitle: [], content: dialog.content,
-    question: dialog.question?.text ?? dialog.title,
-    options: dialog.options.map((option, index) => ({ number: option.number ?? index + 1, label: option.label, focused: option.focused })),
-    footer: dialog.footer, ...(dialog.hints.some(hint => hint.key.split('/').includes('esc')) && { escape: dialog.hints.find(hint => hint.key.split('/').includes('esc'))!.action }) };
+  const mcp = isMcpApproval(dialog), tool = TOOL_KINDS.has(dialog.kind) || mcp;
+  // The approval's question is its field's first row; what the tool gets follows ("text: hi").
+  const title = mcp ? dialog.content[0] ?? dialog.title : dialog.title, content = mcp ? dialog.content.slice(1) : dialog.content;
+  const esc = dialog.hints.find(hint => hint.key.split('/').includes('esc'));
+  const interrupts = dialog.kind === 'exec' || dialog.kind === 'patch' || dialog.kind === 'network';
+  return { ...(!tool && { kind: 'native-dialog' as const }), title, subtitle: [], content,
+    question: dialog.question?.text ?? title,
+    options: dialog.options.map((option, index) => ({ number: option.number ?? index + 1, label: option.label, focused: option.focused,
+      ...(option.label.startsWith(TELL_CODEX) && { writeIn: true }) })),
+    footer: dialog.footer, ...(esc && { escape: esc.action }), ...(interrupts && { notice: [t('codexDialogs.escEndsTurn')] }) };
 }
 /** Whether a dialog on screen is still the one a card was made from: same kind, title and choices (by their words). */
 export function sameCodexDialog(dialog: CodexDialog, other: Pick<CodexDialog, 'kind' | 'title' | 'options'>): boolean {

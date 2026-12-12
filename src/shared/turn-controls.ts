@@ -51,7 +51,9 @@ export type TurnAction =
    * Claude Code's while it still answers drops that answer); fork the newest answer into a
    * background agent, or clear the earlier side questions, in Claude Code's own panel. */
   | { kind: 'btw'; question: string }
-  | { kind: 'btwOpen' | 'btwClose' | 'btwFork' | 'btwClear' };
+  | { kind: 'btwOpen' | 'btwClose' | 'btwFork' | 'btwClear' }
+  /** Codex CLI's Plan mode on or off (Shift+Tab in its idle box, codex/plan-mode.ts). */
+  | { kind: 'planMode'; on: boolean };
 
 /** What a turn action reports back. A stop: whether Claude Code put the prompt back into its box
  * (nothing answered yet) rather than keep it in the conversation, marked interrupted. */

@@ -4,13 +4,16 @@ import type { CliScreenAdapter } from '../backend/cli-screen';
 import type { ReadResult } from '../backend';
 import type { CodexScreen } from './screen';
 import { codexScreenStatus } from './screen';
-import { codexPermissionScreen } from './dialogs';
+import { codexDialogCard, codexPermissionScreen } from './dialogs';
+import { codexQuestionScreen, type CodexQuestionMemo } from './questions';
 import { codexPreview, type CodexTurnOnScreen } from './preview';
 import { codexExecutionMode } from './observation';
 
 /** What CodexBackend.readSession read of Codex's screen. `title`: the pane's title (Codex's activity there); `display`:
  * the pane's rows as plain text for the read-only terminal view; `bypass`: Lectern started it with full access. */
-export interface CodexRead { screen: CodexScreen; title?: string; lastTurn?: CodexTurnOnScreen; threadId?: string; display?: string; bypass?: boolean }
+export interface CodexRead { screen: CodexScreen; title?: string; lastTurn?: CodexTurnOnScreen; threadId?: string; display?: string; bypass?: boolean;
+  /** The question set on screen as Lectern knows it (questions.ts): what its own keys answered. */
+  questions?: CodexQuestionMemo }
 
 const flat = (text: string) => text.replace(/\s+/gu, '');
 /** Every message waiting to go in (Lectern sends with Tab while a reply runs; Enter is a steer): steers waiting for a
@@ -26,7 +29,9 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   composerEmpty: read => !!read.screen.composer?.empty,
   // Only a dialog that asks (an approval, a question, folder trust, hooks review, a notice to choose): a list panel the
   // user opened in the terminal (/model) is theirs.
-  dialog: read => read.screen.dialog?.asks ? codexPermissionScreen(read.screen.dialog) : undefined,
+  dialog: read => read.screen.dialog && codexDialogCard(read.screen.dialog) === 'permission' ? codexPermissionScreen(read.screen.dialog) : undefined,
+  // request_user_input, its unanswered confirmation and MCP forms: Claude Code's question card (questions.ts).
+  question: read => read.screen.dialog && codexDialogCard(read.screen.dialog) === 'question' ? codexQuestionScreen(read.screen.dialog, read.questions) : undefined,
   settingsReady: read => !!read.screen.composer?.empty && !read.screen.composer.popup && !read.screen.composer.shell && !read.screen.busy
     && !read.screen.dialog && !read.screen.panel && !read.screen.view,
   queued: read => pendingTexts(read.screen),

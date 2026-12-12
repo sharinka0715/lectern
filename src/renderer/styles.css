@@ -1374,6 +1374,9 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
 /* The group that starts a wrapped line: no dot before it. Hidden, not removed, so the line breaks stay where they are. */
 .telemetry-group + .telemetry-group[data-line-start]::before { visibility: hidden; }
 .session-execution-mode { color: var(--secondary-text); }
+/* Codex CLI: the badge switches Plan mode. */
+button.session-execution-mode { border: 0; background: none; font: inherit; cursor: pointer; }
+button.session-execution-mode:hover { background: var(--hover); }
 .session-execution-mode > svg { flex: none; color: var(--muted); }
 .session-execution-mode[data-execution-mode="auto"] > svg { color: var(--accent); }
 .session-execution-mode[data-execution-mode="plan"] > svg { color: var(--live); }

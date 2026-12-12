@@ -1,0 +1,40 @@
+
+  >_ [1mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+
+[1;2m› [0m[39m[49mask me three cx:ask3
+
+
+[2m•[0m[39m[49m [1mQuestions[0;2m[39m[49m 2/3 answered[0m[39m[49m
+  • Which color do you prefer?
+[2m    answer: [0m[39m[49mBlue
+[2m    note: [0m[39m[49mmy note
+  • What should the widget be called?
+[2m    answer: [0m[39m[49mGadget
+  • Which size should the widget be?[2m (unanswered)[0m[39m[49m
+
+[2m• [0m[39m[49mYou answered: {"answers":{"name":{"answers":["Gadget"]},"size":{"answers":[]},"color":{"answers":["Blue","user_note:
+  my note"]}}}
+
+[2m  Worked for 8s • 11:00
+[0m[39m[49m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+
+  [38;5;6mFake Model medium[39m · [38;5;2m/home/user/project[39m · [38;5;5mFake title[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts                                                         [38;5;5mPlan mode[39m ([1mshift+tab[0m[39m[49m to cycle)

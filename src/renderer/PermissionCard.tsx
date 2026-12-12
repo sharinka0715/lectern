@@ -117,16 +117,17 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
               {copy ? <span className="question-option-copy"><strong lang={copy.native ? 'en' : undefined}>{copy.label}</strong><small>{copy.hint}</small>
                 {!copy.native && <small lang="en" className="permission-native-label">{row.label}</small>}</span>
                 : <span className="question-option-copy"><strong>{row.label}</strong>
-                  {rejects(row.label) && <small>{t('cards.rejectHint', words)}</small>}
-                  {row.writeIn && <small>{t('cards.writeInHint')}</small>}</span>}
+                  {rejects(row.label) && !row.writeIn && <small>{t('cards.rejectHint', words)}</small>}
+                  {/* A refusal that takes guidance (Codex CLI's "No, and tell Codex what to do differently"), or a write-in answer. */}
+                  {row.writeIn && <small>{t(rejects(row.label) ? 'codexDialogs.guidanceHint' : 'cards.writeInHint', words)}</small>}</span>}
             </button>
           </div>
           {row.writeIn && writing?.number === row.number && <form className="question-write-in" data-permission-write-in={row.number}
             onSubmit={event => { event.preventDefault(); if (writing.text.trim()) void act({ kind: 'write', number: row.number, text: writing.text }); }}>
-            <input autoFocus value={writing.text} maxLength={WRITE_IN_LIMIT} disabled={blocked} aria-label={t('cards.writeInLabel')}
-              placeholder={t('cards.writeInLabel')} onChange={event => setWriting({ number: row.number, text: event.currentTarget.value.replace(/[\r\n\t]+/g, ' ') })}
+            <input autoFocus value={writing.text} maxLength={WRITE_IN_LIMIT} disabled={blocked} aria-label={t(rejects(row.label) ? 'codexDialogs.guidanceLabel' : 'cards.writeInLabel', words)}
+              placeholder={t(rejects(row.label) ? 'codexDialogs.guidanceLabel' : 'cards.writeInLabel', words)} onChange={event => setWriting({ number: row.number, text: event.currentTarget.value.replace(/[\r\n\t]+/g, ' ') })}
               onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setWriting(undefined); } }} />
-            <button type="submit" className="secondary-button" disabled={blocked || !writing.text.trim()}>{t('cards.writeInSubmit')}</button>
+            <button type="submit" className="secondary-button" disabled={blocked || !writing.text.trim()}>{t(rejects(row.label) ? 'codexDialogs.guidanceSubmit' : 'cards.writeInSubmit')}</button>
           </form>}
         </li>;
       })}

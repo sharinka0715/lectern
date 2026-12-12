@@ -1,0 +1,40 @@
+
+  >_ [1mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+
+[1;2m› [0m[39m[49mlist cx:tools
+
+
+[2m• [0m[39m[49mlisting
+
+[2m  Worked for <1s • 11:04
+[0m[39m[49m
+
+[1;2m› [0m[39m[49mecho it cx:echo
+
+
+[2m    ▸ Calling fake.echo
+[0m[39m[49m
+
+
+
+
+
+
+
+
+
+
+
+  [2mField 1/1[0m[39m[49m
+  Allow the fake MCP server to run tool "echo"?
+
+  text: hi
+
+  [1;7m› 1. Allow                   [0;7m[39m[49mRun the tool and continue[1m                                                              [0m[39m[49m
+    2. Allow for this session  [2mRun the tool and remember this choice for this session[0m[39m[49m
+    3. Always allow            [2mRun the tool and remember this choice for future tool calls[0m[39m[49m
+    4. Cancel                  [2mCancel this tool call[0m[39m[49m
+  [1menter[0m[39m[49m to submit[2m | [0;1m[39m[49mesc[0m[39m[49m to cancel
+

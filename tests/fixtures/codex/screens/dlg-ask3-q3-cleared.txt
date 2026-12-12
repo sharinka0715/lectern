@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› ask me three cx:ask3
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Question 3/3 (1 unanswered)
+  Which size should the widget be?
+
+    1. Small              Fits in a sidebar.
+    2. Large              Takes the full width.
+    3. None of the above  Optionally, add details in notes (tab)
+
+  enter to submit all | ←/→ to navigate questions | esc to interrupt
+

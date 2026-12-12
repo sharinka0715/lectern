@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› list cx:tools
+
+
+• listing
+
+  Worked for <1s • 11:04
+
+
+› echo it cx:echo
+
+
+▸ Worked for <1s • 11:04
+
+• MCP result: Wall time: 0.1082 seconds
+  Output:echo: hi
+
+
+› form it cx:form
+
+
+    ▸ Calling fake.form
+
+
+
+  Field 1/3 (1 required unanswered)
+  Server: fake
+
+  Please fill in the form.
+
+  Confirm
+  Go ahead?
+  › 1. True
+    2. False
+  enter to submit answer | ←/→ to navigate fields | f6 to decline | esc to cancel
+

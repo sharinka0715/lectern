@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› touch it cx:escalate
+
+
+    ▸ Running touch "$HOME/escalated-probe"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Touch a file outside the workspace?
+
+  $ touch "$HOME/escalated-probe"
+
+
+  1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch "$HOME/escalated-probe"` (p)
+› 3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

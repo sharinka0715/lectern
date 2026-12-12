@@ -1,0 +1,40 @@
+
+[2m▸ Worked for <1s • 10:57
+[0m[39m[49m
+[2m• [0m[39m[49mPatch result: Exit code: 0
+  Wall time: 0.1 seconds
+  Output:
+  Success. Updated the following files:
+  A /tmp/lectern-probe-outside.txt
+
+
+[1;2m› [0m[39m[49mneed perms cx:perms
+
+
+You did not grant additional permissions
+
+[2m• [0m[39m[49mPermissions result: {"permissions":{"network":null,"file_system":null},"scope":"turn"}
+
+[2m  Worked for 1s • 10:57
+[0m[39m[49m
+
+[1;2m› [0m[39m[49mlate one cx:late
+
+
+[2m    ▸ Running touch "$HOME/late-probe"
+[0m[39m[49m
+
+  [1mWould you like to run the following command?[0m[39m[49m
+
+  Environment: [1mlocal[0m[39m[49m
+
+  Reason: [3mLate approval[0m[39m[49m
+
+  $ [38;2;137;180;250mtouch[38;2;205;214;244m [38;2;166;227;161m"[38;2;243;139;168m$[38;2;205;214;244mHOME[38;2;166;227;161m/late-probe"[39m
+
+
+[1;7m› 1. Yes, proceed (y)
+[0m[39m[49m  2. Yes, and don't ask again for commands that start with `touch "$HOME/late-probe"` ([1mp[0m[39m[49m)
+  3. No, and tell Codex what to do differently ([1mesc[0m[39m[49m)
+
+  [2mPress [0;1m[39m[49menter[0;2m[39m[49m to confirm or [0;1m[39m[49mesc[0;2m[39m[49m to cancel

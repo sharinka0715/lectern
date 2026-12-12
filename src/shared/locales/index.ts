@@ -7,6 +7,7 @@ import { backend } from './backend';
 import { cards } from './cards';
 import { chat } from './chat';
 import { codex } from './codex';
+import { codexDialogs } from './codex-dialogs';
 import { codexModels } from './codex-models';
 import { codexTranscript } from './codex-transcript';
 import { composer } from './composer';
@@ -41,6 +42,7 @@ export const dictionaries = {
   cards,
   chat,
   codex,
+  codexDialogs,
   codexModels,
   codexTranscript,
   composer,

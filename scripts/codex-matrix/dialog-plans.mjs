@@ -1,0 +1,42 @@
+// Plans for Codex CLI's dialogs (tests/codex-dialogs-backend.test.ts, scripts/codex-dialogs-e2e.mjs): send a message
+// with `cx:<name>`. Each was run against Codex 0.177.3 (research: /root/work/scratch/codex/impl/dialogs-probe).
+import { fileURLToPath } from 'node:url';
+import { call, lastOutput, MODELS } from './fake-codex.mjs';
+
+/** config.toml for the fake MCP server (fake-mcp.mjs): pass as the sandbox's `extra`. */
+export const MCP_SERVER_TOML = `[mcp_servers.fake]\ncommand = "node"\nargs = [${JSON.stringify(fileURLToPath(new URL('./fake-mcp.mjs', import.meta.url)))}]\nstartup_timeout_sec = 20\n`;
+/** The fake's models with request_user_input_async offered to the first (its catalog lists the tool). */
+export const ASYNC_MODELS = [{ ...MODELS[0], experimental_supported_tools: ['request_user_input_async'] }, ...MODELS.slice(1)];
+const QUESTIONS = [
+  { id: 'color', header: 'Color', question: 'Which color do you prefer?', options: [{ label: 'Red (Recommended)', description: 'A warm color.' }, { label: 'Blue', description: 'A cool color.' }] },
+  { id: 'name', header: 'Name', question: 'What should the widget be called?', options: [{ label: 'Widget', description: 'Plain.' }, { label: 'Gadget', description: 'Fancy.' }] },
+  { id: 'size', header: 'Size', question: 'Which size should the widget be?', options: [{ label: 'Small', description: 'Fits in a sidebar.' }, { label: 'Large', description: 'Takes the full width.' }] },
+];
+export const DIALOG_PLANS = {
+  // A command that asks to leave the sandbox: "Would you like to run the following command?".
+  escalate: [
+    { calls: [call.shell('touch "$HOME/escalated-probe"', { sandbox_permissions: 'require_escalated', justification: 'Touch a file outside the workspace?' })] },
+    context => ({ text: `Escalated result: ${lastOutput(context.body).slice(-120).trim()}` }),
+  ],
+  // A patch outside the workspace (its parent folder): "Would you like to make the following edits?".
+  patch: [
+    { calls: [call.patch('*** Begin Patch\n*** Add File: ../outside-edit.txt\n+outside\n*** End Patch\n')] },
+    context => ({ text: `Patch result: ${lastOutput(context.body).slice(0, 160)}` }),
+  ],
+  // request_permissions (feature request_permissions_tool): "Would you like to grant these permissions?".
+  perms: [
+    { calls: [call.fn('request_permissions', { reason: 'Need the network', permissions: { network: { enabled: true } } }, 'permissions')] },
+    context => ({ text: `Permissions result: ${lastOutput(context.body).slice(0, 200)}` }),
+  ],
+  // An MCP tool without annotations (its approval), and one asking for a form.
+  echo: [{ calls: [call.fn('echo', { text: 'hi' }, 'mcp__fake')] }, context => ({ text: `MCP result: ${lastOutput(context.body).slice(0, 200)}` })],
+  form: [{ calls: [call.fn('form', {}, 'mcp__fake')] }, context => ({ text: `Form result: ${lastOutput(context.body).slice(0, 300)}` })],
+  // Three questions (Plan mode, or the default_mode_request_user_input feature).
+  ask3: [{ calls: [call.ask(QUESTIONS)] }, context => ({ text: `You answered: ${lastOutput(context.body).slice(0, 300)}` })],
+  ask1: [{ calls: [call.ask(QUESTIONS.slice(0, 1))] }, context => ({ text: `You answered: ${lastOutput(context.body).slice(0, 300)}` })],
+  // A proposed plan (Plan mode): "Implement this plan?".
+  plan: [{ text: 'Here is my plan.\n\n<proposed_plan>\n# Plan\n\n- Step one: read the code.\n- Step two: write the fix.\n</proposed_plan>\n' }],
+  // request_user_input_async (ASYNC_MODELS): answered {"accepted":true} at once.
+  asyncq: [{ calls: [call.fn('request_user_input_async', { questions: [{ title: 'Pick a color?', options: ['red', 'blue'] }, { title: 'Any notes?' }] })] },
+    context => ({ text: `Asked: ${lastOutput(context.body).slice(0, 120)}` })],
+};

@@ -6,6 +6,7 @@ import { decodeJsonPrefix, TURN_HEAD_BYTES, TURN_SNIPPET_BYTES } from '../backen
 import { quoteShell as q } from '../backend/transport';
 import { turnOpening as opening } from '../shared/turn-opening';
 import type { TurnIndexEntry, TurnScan } from '../shared/types';
+import { asyncReplyText } from './async-questions';
 import { CodexTopology, isInjected, parseLine, recordId, translateLine, type CodexTranslateContext } from './transcript';
 
 /**
@@ -105,7 +106,7 @@ function promptOf(head: string, whole: boolean, kind: string, context: CodexTran
     return at ? opening(`! ${decodeJsonPrefix(head.slice(at.index + at[0].length))}`) : undefined;
   }
   const text = said !== undefined ? decodeJsonPrefix(said) : undefined;
-  return text === undefined || isInjected(text) ? undefined : opening(text);
+  return text === undefined || isInjected(text) ? undefined : opening(asyncReplyText(text) ?? text);
 }
 
 /** The output of CODEX_TURN_INDEX_AWK over one rollout file (`context`: how its lines are read, segmentContext) as the

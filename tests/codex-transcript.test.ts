@@ -61,7 +61,12 @@ test('codex transcript: view_image, update_plan, clock.sleep and an async questi
   assert.deepEqual(input('TodoWrite').todos.map((todo: { content: string; status: string }) => [todo.content, todo.status]),
     [['Look around', 'completed'], ['Write notes', 'in_progress'], ['Review', 'pending']]);
   assert.deepEqual([input('Sleep'), tool('Sleep').result], [{ duration_ms: 1200 }, 'Slept 1.2 s']);
-  assert.ok(replies.some(message => message.text.startsWith('Pick a size?\n- small\n- large')), 'request_user_input_async shows as the reply that asks');
+  // request_user_input_async: a read-only question card (AskUserQuestion with `async`), not the list as reply text.
+  const asked = messages.flatMap(message => message.tools).find(item => item.name === 'AskUserQuestion' && JSON.parse(item.input).async === true)!;
+  assert.deepEqual(JSON.parse(asked.input).questions.map((question: { question: string; options: { label: string }[] }) => [question.question, question.options.map(option => option.label)]),
+    [['Pick a size?', ['small', 'large']]]);
+  assert.ok(asked.result !== undefined && !asked.isError);
+  assert.ok(!replies.some(message => message.text.startsWith('Pick a size?\n- small')), 'not shown again as reply text');
 });
 
 test("codex transcript: the user's `!` command is a shell turn of its own, not a prompt", () => {

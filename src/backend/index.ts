@@ -2010,6 +2010,9 @@ ${after}`;
   }
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativeQuestionScreen,
     action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<boolean | void> {
+    const cli = this.cli(workspace);
+    if (cli?.answerQuestion) return cli.answerQuestion(workspace, sessionId, paneId, panePid, screen, action);
+    if (cli) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {

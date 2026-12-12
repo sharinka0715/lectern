@@ -9,6 +9,8 @@ import type { TaskOutputRead, TaskOutputWindow } from './task-output-files';
 import type { ActivityReadTarget } from '../core/session-activity';
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
+import type { NativeQuestionScreen } from '../shared/native-question';
+import type { QuestionAction } from '../shared/question-action';
 import type { LaunchChoices, ModelCatalog } from '../shared/model-catalog';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import type { CompletionItem, HistoryScan, ReplyBaselines, ResumedSession, SessionInfo, SubagentFile, TurnScan, Workspace, WorkspaceDiscovery } from '../shared/types';
@@ -60,6 +62,8 @@ export interface CliBackend {
   turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }>;
   /** Answer the dialog the screen showed (`card`): a tool's permission, a question, a folder's trust. */
   answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean>;
+  /** A click on the question card (its adapter's `question`); true when the dialog closed. */
+  answerQuestion?(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativeQuestionScreen, action: QuestionAction): Promise<boolean>;
   /** Rewind to the first of `prompts` (the rest are the prompts after it); the prompt goes back into the CLI's box. */
   rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }>;
   /** A /btw side question and its answer's lines. */

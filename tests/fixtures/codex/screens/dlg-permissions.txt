@@ -1,0 +1,40 @@
+› Do it in the workspace instead
+
+
+• Escalated result: Wall time: 1.6 seconds
+  aborted by user
+
+  Worked for <1s • 10:57
+
+
+› patch outside cx:patchout
+
+
+▸ Worked for <1s • 10:57
+
+• Patch result: Exit code: 0
+  Wall time: 0.1 seconds
+  Output:
+  Success. Updated the following files:
+  A /tmp/lectern-probe-outside.txt
+
+
+› need perms cx:perms
+
+
+
+  Would you like to grant these permissions?
+
+  Environment: local
+
+  Reason: Need the network
+
+  Permission rule: network
+
+
+› 1. Yes, grant these permissions for this turn (y)
+  2. Yes, grant for this turn with strict auto review (r)
+  3. Yes, grant these permissions for this session (a)
+  4. No, continue without permissions (d)
+
+  Press enter to confirm or esc to cancel

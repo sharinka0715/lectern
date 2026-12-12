@@ -1,0 +1,40 @@
+[1;2m› [0m[39m[49mask me three cx:ask3
+[2m•[0m[39m[49m [1mQuestions[0;2m[39m[49m 2/3 answered[0m[39m[49m
+  • Which color do you prefer?
+[2m    answer: [0m[39m[49mBlue
+[2m    note: [0m[39m[49mmy note
+  • What should the widget be called?
+[2m    answer: [0m[39m[49mGadget
+  • Which size should the widget be?[2m (unanswered)[0m[39m[49m
+
+[2m• [0m[39m[49mYou answered: {"answers":{"name":{"answers":["Gadget"]},"size":{"answers":[]},"color":{"answers":["Blue","user_note:
+  my note"]}}}
+
+[2m  Worked for 8s • 11:00
+[0m[39m[49m
+
+[1;2m› [0m[39m[49mmake a plan cx:plan
+
+
+[2m• [0;1m[39m[49mProposed Plan[0m[39m[49m
+
+
+  [1;4m# Plan[0m[39m[49m
+
+  • Step one: read the code.
+  • Step two: write the fix.
+
+
+[2m• [0m[39m[49mHere is my plan.
+
+[2m  Worked for <1s • 11:00
+[0m[39m[49m
+
+  [1mImplement this plan?[0m[39m[49m
+
+
+[1;7m› 1. Yes, implement this plan          [0;7m[39m[49mSwitch to Default and start coding[1m
+[0m[39m[49m  2. Yes, clear context and implement  [2mFresh thread with this plan[0m[39m[49m
+  3. No, stay in Plan mode             [2mContinue planning with the model[0m[39m[49m
+
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

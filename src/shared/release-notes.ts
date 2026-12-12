@@ -35,6 +35,23 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.0',
+    features: [
+      ['Codex CLI 的命令、改文件、联网、权限和 MCP 工具审批都在卡片里作答，拒绝时可以写下接下来怎么做并作为下一条消息发出。',
+        'Codex CLI approvals for commands, edits, network access, permissions and MCP tools are answered on cards, and a refusal can carry what to do instead as the next message.'],
+      ['Codex CLI 的问答用问答卡作答：多题、备注、跳过和提交前核对都支持，答完在对话里显示已答问答卡。',
+        "Codex CLI's questions are answered on the question card with several questions, notes, skipping and a review before submitting, and show as answered question cards afterwards."],
+      ['MCP 服务器请 Codex CLI 填写的表单也在问答卡里逐项填写。', 'Forms an MCP server asks Codex CLI to fill in are filled in field by field on the question card.'],
+      ['点 Codex 对话状态行的模式标签可以进出计划模式，「Implement this plan?」、目录信任、hooks 审核等提示也会出卡片。',
+        'Clicking the mode badge of a Codex conversation switches Plan mode, and "Implement this plan?", folder trust, hooks review and similar prompts show as cards.'],
+      ['Codex 不等待回答的提问在对话里显示成只读卡片，在下一条消息里回答即可。', "Questions Codex asks without waiting show as read-only cards in the conversation, to be answered in the next message."],
+    ],
+    changes: [
+      ['Codex CLI 启动时的更新提示由 Lectern 按「跳过」关闭，不会替你安装更新。', "Codex CLI's update offer at startup is closed with its own Skip by Lectern, which never installs the update for you."],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.4.2',
     changes: [
       ['压缩结果行改为显示用时和压缩前后的上下文大小，不再写「实际消耗未上报」；Antigravity 还显示这次压缩的用量。',

@@ -144,6 +144,8 @@ type Props = Pick<SessionSnapshot, 'executionMode' | 'executionModeLastObserved'
   showCacheTtl?: boolean; showSubscriptionQuota?: boolean;
   /** The zone for the 7d refill time; empty or absent: this computer's. */
   timeZone?: string;
+  /** Codex CLI: the mode badge switches Plan mode (Shift+Tab in its idle box); absent while it cannot. */
+  onTogglePlanMode?: () => void;
 };
 
 function countdown(seconds: number) {
@@ -368,7 +370,7 @@ function useLineStarts(row: React.RefObject<HTMLDivElement | null>) {
 }
 
 export function SessionTelemetryDisplay({
-  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, ...usage
+  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, onTogglePlanMode, ...usage
 }: Props) {
   const agent = useAgent(), words = agentWords(agent);
   // Only Claude Code's prompt cache has a known lifetime (Antigravity CLI reports none).
@@ -411,9 +413,10 @@ export function SessionTelemetryDisplay({
     sections: [{ items: [
       ...modeHelpText ? [{ kind: "text", text: modeHelpText } as const] : [],
       ...modeSource ? [{ kind: "text", text: modeSource, icon: "info", tone: "muted" } as const] : [],
-      { kind: "text", text: t(CLI_MODE_SWITCH[agent]), icon: "key", tone: "muted" },
+      { kind: "text", text: t(onTogglePlanMode ? 'codexDialogs.planModeHint' : CLI_MODE_SWITCH[agent]), icon: "key", tone: "muted" },
     ] }],
   };
+  const ModeTag = onTogglePlanMode ? 'button' : 'span';
   const cacheTtl = line?.promptCache ? line.promptCache.ttl : cache.estimated ? usage.contextUsage?.cacheCreationTtl : undefined;
   const billingCard: TipCardData = { title: t('telemetry.cardBilling'), value: billingText, sections: [{ items: [
     { kind: "text", text: t('telemetry.billingHelp', words) }, { kind: "text", text: sourceTitle, icon: "info", tone: "muted" },
@@ -422,12 +425,13 @@ export function SessionTelemetryDisplay({
     // Three groups that wrap as units on narrow chats: mode, context and cache, subscription.
     <div className="session-telemetry" ref={row}>
       <span className="telemetry-group">
-      <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
+      <ModeTag className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
+        {...onTogglePlanMode && { type: 'button' as const, onClick: onTogglePlanMode, 'aria-label': t(executionMode?.mode === 'plan' ? 'codexDialogs.planModeOff' : 'codexDialogs.planModeOn') }}
         {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'),
-          [modeHelpText, modeSource, t(CLI_MODE_SWITCH[agent])].filter(Boolean).join("\n"), modeCard)}>
+          [modeHelpText, modeSource, t(onTogglePlanMode ? 'codexDialogs.planModeHint' : CLI_MODE_SWITCH[agent])].filter(Boolean).join("\n"), modeCard)}>
         <ModeIcon size={12} aria-hidden="true" />
         {executionMode?.label ?? t('telemetry.modeUnknown')}{executionMode && executionModeLastObserved ? t('telemetry.modeLast') : ""}
-      </span>
+      </ModeTag>
       </span>
       <span className="telemetry-group">
       <span className="telemetry-item session-context-usage" data-context-input-tokens={context.inputTokens ?? ""}

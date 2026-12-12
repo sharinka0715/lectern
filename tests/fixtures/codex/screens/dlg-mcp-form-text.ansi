@@ -1,0 +1,40 @@
+
+  >_ [1mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+
+[1;2m› [0m[39m[49mlist cx:tools
+
+
+[2m• [0m[39m[49mlisting
+
+[2m  Worked for <1s • 11:04
+[0m[39m[49m
+
+[1;2m› [0m[39m[49mecho it cx:echo
+
+
+[2m▸ Worked for <1s • 11:04
+[0m[39m[49m
+[2m• [0m[39m[49mMCP result: Wall time: 0.1082 seconds
+  Output:echo: hi
+
+
+[1;2m› [0m[39m[49mform it cx:form
+
+
+[2m    ▸ Calling fake.form
+[0m[39m[49m
+
+  [2mField 2/3 (1 required unanswered)[0m[39m[49m
+  Server: fake
+
+  Please fill in the form.
+
+  Name
+  What to call it.
+
+  [1m›[0m[39m[49m [2mType your answer[0m[39m[49m
+
+  [1menter[0m[39m[49m to submit answer[2m | [0;1m[39m[49m^p / ^n[0m[39m[49m change field[2m | [0;1m[39m[49mf6[0m[39m[49m to decline[2m | [0;1m[39m[49mesc[0m[39m[49m to cancel
+

@@ -990,8 +990,9 @@ export class Controller extends EventEmitter {
       // Several questions: the current tab is told by its highlight (the old tab strip, or 2.1.340's "Ask … Submit" row).
       const tabbed = !!result.viewport && (result.viewport.includes('✔ Submit  →') || /^ {2}Ask {2,}\S.* {2,}Submit *$/mu.test(result.viewport));
       const questionViewport = tabbed ? result.styledViewport ?? result.viewport : result.viewport;
-      const questionScreen = result.active && questionViewport && !result.directoryTrust && !result.hasMore
-        ? parseQuestionScreen(questionViewport) : undefined;
+      // Another CLI reads its own question dialogs (Codex CLI's adapter); Claude Code's is read here.
+      const questionScreen = cli ? result.active && !result.hasMore ? cli.question?.() : undefined
+        : result.active && questionViewport && !result.directoryTrust && !result.hasMore ? parseQuestionScreen(questionViewport) : undefined;
       const applyScreen = !questionScreen && !rewind && !btwPanel && !result.hasMore && !settingsOverlap && result.nativeStatus !== 'waiting';
       // The preview reads the coloured capture (reply-rows.ts); diagnostics keep it for replay.
       const previewScreen = result.styledScreen ?? result.screen;

@@ -1,0 +1,40 @@
+
+▸ Worked for <1s • 10:57
+
+• Patch result: Exit code: 0
+  Wall time: 0.1 seconds
+  Output:
+  Success. Updated the following files:
+  A /tmp/lectern-probe-outside.txt
+
+
+› need perms cx:perms
+
+
+You did not grant additional permissions
+
+• Permissions result: {"permissions":{"network":null,"file_system":null},"scope":"turn"}
+
+  Worked for 1s • 10:57
+
+
+› late one cx:late
+
+
+    ▸ Running touch "$HOME/late-probe"
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Late approval
+
+  $ touch "$HOME/late-probe"
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch "$HOME/late-probe"` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

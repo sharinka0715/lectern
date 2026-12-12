@@ -34,7 +34,8 @@ export function QuestionCard({ question: q, busy, unconfirmed, onAction, onViewT
   const choices = q.options.filter(row => row.kind === 'choice' || row.kind === 'other');
   const actions = q.options.filter(row => row.kind !== 'choice' && row.kind !== 'other');
   const active = q.options.find(row => row.focused);
-  const hasPreview = q.input?.kind === 'notes' || q.preview !== undefined || q.canAmend;
+  // Codex CLI notes any choice and has no previews (notesOnly): only the notes button.
+  const hasPreview = q.notesOnly ? q.preview !== undefined : q.input?.kind === 'notes' || q.preview !== undefined || q.canAmend;
   const hasReview = q.kind === 'review' || q.tabs.length > 1 || !!q.multiSelect;
   const incomplete = q.kind === 'review' && q.tabs.some(tab => !tab.answered);
   const submitLabel = t(incomplete ? q.review?.length ? 'cards.submitAnswered' : 'cards.submitEmpty' : 'cards.submit');
@@ -115,7 +116,7 @@ export function QuestionCard({ question: q, busy, unconfirmed, onAction, onViewT
       <button type="button" aria-label={t('cards.nextPage')} disabled={blocked || q.kind === 'review' || !!input} onClick={() => void act({kind:'next'})}><ChevronRight size={16}/></button>
     </nav>}
     <h3 ref={heading} tabIndex={-1}>{q.question || t(q.kind === 'review' ? 'cards.reviewBeforeSubmit' : 'cards.choose')}</h3>
-    {!hasReview && <p className="question-guidance">{t(notes ? 'cards.notesGuidance' : 'cards.chooseGuidance')}</p>}
+    {!hasReview && <p className="question-guidance">{t(notes ? 'cards.notesGuidance' : q.cancelEndsTurn ? 'codexDialogs.chooseGuidance' : 'cards.chooseGuidance')}</p>}
     {incomplete && <p className="question-guidance">{t('cards.unansweredLeft', { rest: t(q.review?.length ? 'cards.goBackOrSubmit' : 'cards.skipAll') })}</p>}
     {q.kind === 'review' && q.review && <dl className="question-review">{q.review.map((row,i) =>
       <div key={i}><dt>{row.question}</dt><dd>{row.answer}</dd></div>)}</dl>}
@@ -128,7 +129,7 @@ export function QuestionCard({ question: q, busy, unconfirmed, onAction, onViewT
         <span className="question-option-copy"><strong>{row.kind === 'other' ? t('cards.customAnswer') : row.label}</strong>{row.description && <small>{row.description}</small>}
           {row.kind === 'other' && !input && q.input?.value && <small>{q.input.value}</small>}</span>
       </button>
-      {row.kind === 'choice' && hasPreview && !notes && <div className="question-option-tools">
+      {row.kind === 'choice' && (hasPreview || q.canAmend) && !notes && <div className="question-option-tools">
         {hasPreview && <button type="button" disabled={blocked || notes || row.focused} aria-label={t('cards.previewOption', { label: row.label })} title={t('cards.previewOption', { label: row.label })}
           onClick={() => void act({kind:'focus', number:row.number})}><Eye size={15}/></button>}
         {q.canAmend && <button type="button" disabled={blocked || notes} aria-label={t('cards.noteOption', { label: row.label })} title={t('cards.noteOption', { label: row.label })}
@@ -148,7 +149,7 @@ export function QuestionCard({ question: q, busy, unconfirmed, onAction, onViewT
         {row.kind === 'chat' && <MessageSquare size={14} aria-hidden="true"/>}
         {row.kind === 'chat' ? t('cards.discuss') : row.kind === 'cancel' ? t('cards.cancelQuestion') : q.kind === 'review' ? submitLabel : row.kind === 'submit' ? t('cards.reviewAnswers') : t('cards.continue')}</button>)}
       {!actions.some(row => row.kind === 'cancel') && <button className="question-link" type="button" disabled={blocked}
-        onClick={() => void act({kind:'cancel'})}>{t(notes ? 'cards.endNotes' : 'cards.cancelQuestion')}</button>}
+        onClick={() => void act({kind:'cancel'})}>{t(notes ? 'cards.endNotes' : q.cancelEndsTurn ? 'codexDialogs.cancelEndsTurn' : 'cards.cancelQuestion')}</button>}
       {pending && !unconfirmed && <span role="status">{t('cards.confirmingScreen')}</span>}
     </footer>
   </section>;

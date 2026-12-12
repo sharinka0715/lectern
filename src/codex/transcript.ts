@@ -1,5 +1,6 @@
 import type { JsonRecord } from '../core/jsonl';
 import { t } from '../shared/i18n';
+import { asyncQuestions, asyncReplyText } from './async-questions';
 
 /**
  * Codex CLI (0.177.3) writes one rollout JSONL per thread segment: `sessions/YYYY/MM/DD/rollout-<time>-<thread>[_<rollout>].jsonl`.
@@ -170,7 +171,7 @@ export function outputText(output: unknown): string {
 }
 
 /** Text a human did not type that Codex may hand the model as a user's message (features.md §6, research/storage.md §2.3). */
-const INJECTED = /^\s*(?:<(?:user_shell_command|codex_internal_context|goal_context|skill|subagent_notification|send_user_message_question_reply|environment_context|turn_aborted|user_instructions|hook_prompt|side_conversation|INSTRUCTIONS)\b|# AGENTS\.md instructions for |Side conversation boundary\.)/;
+const INJECTED = /^\s*(?:<(?:user_shell_command|codex_internal_context|goal_context|skill|subagent_notification|environment_context|turn_aborted|user_instructions|hook_prompt|side_conversation|INSTRUCTIONS)\b|# AGENTS\.md instructions for |Side conversation boundary\.)/;
 /** Whether a user message's text is something Codex itself injected rather than a human's prompt. */
 export const isInjected = (value: string) => INJECTED.test(value);
 
@@ -337,6 +338,16 @@ export function agentMessage(item: JsonRecord): Draft[] {
     message: { content: [{ type: 'text', text: body }], stop_reason: step === 'process' ? 'tool_use' : 'end_turn' } }];
 }
 
+/** request_user_input_async's message (async-questions.ts) as a question card that only shows the questions: the user
+ * answers in a later message (AnsweredQuestionCard reads `async` in its input). */
+function asyncQuestionDrafts(item: JsonRecord): Draft[] | undefined {
+  const asked = asyncQuestions(item);
+  if (!asked) return undefined;
+  const id = text(item.id) ?? 'async-question';
+  return [toolUse(id, 'AskUserQuestion', { async: true, questions: asked.map(question => ({ question: question.question, header: '', multiSelect: false,
+    options: question.options.map(label => ({ label, description: '' })) })) }), toolResult(id, asked.map(question => question.question).join('\n'), false)];
+}
+
 /** An item_completed line's item as records (Codex's TurnItem, protocol/src/items.rs). */
 function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const item = object(payload.item), id = text(item.id) ?? '', turn = topology.turn, turnId = text(payload.turn_id);
@@ -346,11 +357,14 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
       const content = promptContent(item, turn?.images ?? []);
       const words = typeof content === 'string' ? content : content.filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (turn) turn.images = [];
+      // An answer to async questions from Codex's own editor: what it answered, as Codex shows it.
+      const reply = asyncReplyText(words);
+      if (reply !== undefined) { if (turn) turn.prompted = true; return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: reply } }]; }
       if (isInjected(words) || !words.trim() && typeof content === 'string') return [hidden('injected-prompt')];
       if (turn) turn.prompted = true;
       return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content } }];
     }
-    case 'AgentMessage': return work(agentMessage(item));
+    case 'AgentMessage': return work(asyncQuestionDrafts(item) ?? agentMessage(item));
     case 'Reasoning': {
       const thinking = [...list(item.summary_text), ...list(item.raw_content)].filter((part): part is string => typeof part === 'string' && !!part.trim()).join('\n\n');
       return thinking ? work([{ type: 'assistant', agyStep: 'process', message: { content: [{ type: 'thinking', thinking, signature: '' }], stop_reason: null } }]) : [hidden('reasoning')];

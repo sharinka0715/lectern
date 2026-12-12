@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› ask async cx:asyncq
+
+
+? Pick a color?
+
+  • red
+  • blue
+
+? Any notes?
+
+• Asked: {"accepted":true}
+
+  Worked for <1s • 11:09
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  Fake Model medium · /home/user/project · Fake title
+  ← for agents · ? for shortcuts

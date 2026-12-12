@@ -21,6 +21,10 @@ export interface NativeQuestionScreen {
   input?: {kind: 'other' | 'notes'; number: number; value: string; focused: boolean};
   /** True only for the preview chooser's explicit `n to add notes` affordance. */
   canAmend?: boolean;
+  /** Codex CLI: notes on any choice (canAmend) without previews. */
+  notesOnly?: boolean;
+  /** Codex CLI: cancelling (Esc) interrupts the turn, not just the question. */
+  cancelEndsTurn?: boolean;
   preview?: string;
   review?: {question: string; answer: string}[];
   /** Empty on the review page (2.1.326 has no footer there). */

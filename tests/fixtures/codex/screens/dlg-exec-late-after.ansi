@@ -1,0 +1,40 @@
+
+[1;2m› [0m[39m[49mpatch outside cx:patchout
+
+
+[2m▸ Worked for <1s • 10:57
+[0m[39m[49m
+[2m• [0m[39m[49mPatch result: Exit code: 0
+  Wall time: 0.1 seconds
+  Output:
+  Success. Updated the following files:
+  A /tmp/lectern-probe-outside.txt
+
+
+[1;2m› [0m[39m[49mneed perms cx:perms
+
+
+You did not grant additional permissions
+
+[2m• [0m[39m[49mPermissions result: {"permissions":{"network":null,"file_system":null},"scope":"turn"}
+
+[2m  Worked for 1s • 10:57
+[0m[39m[49m
+
+[1;2m› [0m[39m[49mlate one cx:late
+
+
+[2m▸ Worked for 5s • 10:57
+[0m[39m[49m
+[38;5;2m✔ [39mYou [1mapproved[0m[39m[49m codex to run [2mtouch "$HOME/late-probe"[0;1m[39m[49m this time[0m[39m[49m
+
+[2m• [0m[39m[49mLate result: time: 0.0000 seconds
+  Process exited with code 0
+  Original token count: 0
+  Output:
+
+
+[1m›[0m[39m[49m xxxxxxxxxxxx
+
+  [38;5;6mFake Model medium[39m · [38;5;2m/home/user/project[39m · [38;5;5mFake title[39m
+                                                                                               ⚠ 1 warning · [1mf2[0m[39m[49m to view
