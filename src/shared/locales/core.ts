@@ -26,6 +26,7 @@ export const core = {
   modeBypass: ['完全放行', 'Bypass permissions'],
   modeDontAsk: ['不询问权限', "Don't ask"],
   modeManual: ['手动', 'Manual'],
+  modeReadOnly: ['只读', 'Read only'],
   backgroundShells: ['{count} 个终端', '{count, plural, one {# background shell} other {# background shells}}'],
   backgroundShell: ['终端', 'a background shell'],
   subagents: ['{count} 个子代理', '{count, plural, one {# subagent} other {# subagents}}'],

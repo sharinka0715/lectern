@@ -1,10 +1,18 @@
 // The model and effort choices Claude Code offers on a machine, as its SDK
 // reports them (initialize + get_settings), without opening the TUI.
+import { t } from './i18n';
 
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+/** Every CLI's reasoning efforts, in the order their menus list them: Claude Code's and Antigravity CLI's are low … max;
+ * Codex CLI also has none, minimal, ultra and persistent (gpt-6.3-astra's long-running level), and lists persistent
+ * before max and ultra (its picker keeps those two under "More reasoning…"; Alt+. goes xhigh → persistent → max). */
+export const EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'persistent', 'max', 'ultra'] as const;
 export type EffortLevel = typeof EFFORT_LEVELS[number];
 export const isEffortLevel = (value: unknown): value is EffortLevel =>
   typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value);
+/** Claude Code's levels (`--effort`, its SDK's supportedEffortLevels): what its model probe and launch accept. */
+export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly EffortLevel[];
+export const isClaudeEffortLevel = (value: unknown): value is EffortLevel =>
+  typeof value === 'string' && (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(value);
 
 /** A model value that can be passed as one argv item: an alias, an ID, or a
  * gateway ID such as `codex/gpt-6-sol` or `claude-fable-5-1[1m]`. Never an option. */
@@ -21,9 +29,13 @@ export interface ModelChoice {
   description?: string;
   /** Effort levels the model accepts, in the native slider's order. Empty: no effort control. */
   efforts: EffortLevel[];
-  /** Antigravity CLI through an enterprise model gateway: the level it uses when started without `--effort` (the
-   * variant its model list names, "Gemini 4 Carbon (Medium)"). Absent: agy's own default, no level. */
+  /** The level the model runs at when none is chosen: Antigravity CLI through an enterprise model gateway (the variant
+   * its model list names, "Gemini 4 Carbon (Medium)"), Codex CLI (its catalog's default_reasoning_level). Absent: the
+   * CLI's own default, no level. */
   defaultEffort?: EffortLevel;
+  /** What a level does on this model, as the CLI's menu says it (Codex CLI: "Keep working on long-running tasks").
+   * Absent: the menu shows the level alone. */
+  effortNotes?: Partial<Record<EffortLevel, string>>;
   /** Antigravity CLI's Orchestrator: its variants ("Orchestrator (Neon)") as one row, as agy's /model panel lists
    * them, with the Planner and Executor saved in the machine's settings (each a model at an effort, set in the
    * terminal's /model). Nothing saved: empty. */
@@ -54,6 +66,43 @@ export interface ModelCatalog {
   /** Antigravity CLI through an enterprise model gateway (AGY_LLM_GATEWAY_URL): the effort is chosen when it starts
    * (`--effort`); agy can neither change nor report it mid-conversation. */
   gateway?: boolean;
+  /** Codex CLI: where its list came from and what the machine's configuration says (src/codex/models.ts). */
+  codex?: CodexCatalogInfo;
+}
+
+/** How a Codex CLI on a machine is signed in and where its requests go: `subscription` (the built-in OpenAI provider with
+ * a ChatGPT sign-in: the only one with quota), `api` (the built-in provider with an API key), `gateway` (another
+ * model_provider), `signed-out`, `unknown` (`codex login status` said something else, or could not run). */
+export type CodexRoute = 'subscription' | 'api' | 'gateway' | 'signed-out' | 'unknown';
+
+/** A Codex model's context, as its catalog row gives it with the configuration's overrides applied. */
+export interface CodexModelContext {
+  /** The model's window W: model_context_window when set (no more than max_context_window), else the catalog's. */
+  window?: number;
+  /** effective_context_window_percent (95 when the catalog says nothing): Codex reports W × this / 100 as the window. */
+  percent: number;
+  /** The auto-compact limit before the 90% cap: model_auto_compact_token_limit when set (`configured`), else the catalog's. */
+  autoCompactLimit?: number;
+  configured?: boolean;
+}
+
+export interface CodexCatalogInfo {
+  /** $CODEX_HOME on the machine: a list is one machine's, one CLI's and one CODEX_HOME's. */
+  home: string;
+  /** models_cache.json (what Codex last fetched for the account), model_catalog_json (the configuration's own file), or
+   * the catalog built into codex (`codex debug models --bundled`, when neither is there or readable). */
+  source: 'cache' | 'catalog-json' | 'bundled';
+  route: CodexRoute;
+  /** model_provider as configured ("openai" when unset). */
+  provider: string;
+  /** service_tier as configured ("default", "fast", "flex"). */
+  serviceTier?: string;
+  /** Each listed model's context, and the configured model's (by slug) when the list leaves it out. */
+  context: Record<string, CodexModelContext>;
+  /** The `--profile` the list was read with (its `<name>.config.toml` over config.toml). */
+  profile?: string;
+  /** config.toml still selects a legacy profile (`profile = "name"`): Codex 0.177.3 refuses to start with it. */
+  legacyProfile?: string;
 }
 
 /** A renderer request for a machine's lists, and what it gets back. */
@@ -74,6 +123,26 @@ export function defaultModelChoice(catalog: ModelCatalog): ModelChoice | undefin
 export function effortsFor(catalog: ModelCatalog, value?: string): EffortLevel[] {
   const row = value === undefined ? defaultModelChoice(catalog) : catalog.models.find(item => item.value === value);
   return row?.efforts ?? [];
+}
+
+/** The level a new session on a model row (the default row when none is chosen) starts at without a chosen one: the
+ * machine's setting when that model takes it (never through an Antigravity CLI gateway, where `--effort` is per launch),
+ * else the row's own default level (Codex CLI's default_reasoning_level, a gateway variant's). */
+export function defaultEffortFor(catalog: ModelCatalog, value?: string): EffortLevel | undefined {
+  const row = value === undefined ? defaultModelChoice(catalog) : catalog.models.find(item => item.value === value);
+  const levels = row?.efforts ?? [];
+  const setting = catalog.gateway ? undefined : catalog.defaults.effort;
+  const level = setting !== undefined && levels.includes(setting) ? setting : row?.defaultEffort;
+  return level !== undefined && levels.includes(level) ? level : undefined;
+}
+
+/** A level's words in the level menus: the CLI's own (Codex CLI's catalog: "Keep working on long-running tasks") after
+ * Lectern's note for a level that runs long (persistent) or uses quota faster (max, ultra). Only a row that describes its
+ * levels (`effortNotes`: Codex CLI's) has any; Claude Code's and Antigravity CLI's levels show alone. */
+export function effortDescription(row: ModelChoice | undefined, level: EffortLevel): string | undefined {
+  if (!row?.effortNotes) return;
+  const note = level === 'persistent' ? t('codexModels.persistentNote') : level === 'max' || level === 'ultra' ? t('codexModels.fasterUsageNote') : undefined;
+  return [note, row.effortNotes[level]].filter(Boolean).join(' · ') || undefined;
 }
 
 /** Drop choices the catalog no longer offers (another folder, a changed machine). */

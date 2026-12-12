@@ -333,6 +333,13 @@ export interface SubscriptionWindow {
   /** Unix epoch seconds, never a relative duration. */
   resetsAt?: number;
 }
+/** A limit window of a CLI that names its windows by length (Codex CLI: its primary is not always the 5-hour one). */
+export interface QuotaWindow extends SubscriptionWindow {
+  /** The window's length (token_count's window_minutes: 300, 10080); absent when only the status line named it. */
+  minutes?: number;
+  /** The CLI's name for it: "5h", "daily", "weekly", "monthly", "annual", or "usage" / "secondary usage" for others. */
+  label: string;
+}
 /** Antigravity CLI's quota groups: Google's models ("gemini", Orchestrator included) and the others ("3p": Claude, GPT). */
 export type AgyQuotaGroup = 'gemini' | '3p';
 export interface NativeStatusLineObservation {
@@ -343,6 +350,11 @@ export interface NativeStatusLineObservation {
   /** Antigravity CLI signed in with a Google account: every group's windows, each group counted on its own, and the
    * current model's group (the one `fiveHour` and `sevenDay` are of). */
   agyQuota?: { current: AgyQuotaGroup; groups: Partial<Record<AgyQuotaGroup, { fiveHour?: SubscriptionWindow; sevenDay?: SubscriptionWindow }>> };
+  /** Codex CLI signed in with ChatGPT: every limit window it reports, in its order (primary, secondary), each with its
+   * length; `fiveHour` and `sevenDay` stay unset (the controller's quota-as-of rules are Claude Code's). */
+  quotaWindows?: QuotaWindow[];
+  /** The plan the quota is of, as the CLI names it (Codex CLI's rate_limits.plan_type: "plus", "pro"…). */
+  quotaPlan?: string;
   /** Unix epoch seconds: the 5h and 7d figures are at least this recent (main/quota-as-of.ts). Absent: not known. */
   quotaAsOf?: number;
   /** Native gateway spend_limit or custom route observed in the live callback environment. */

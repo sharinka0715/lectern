@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BellOff, CircleHelp, Clock, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
-import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, SessionSnapshot, SubscriptionWindow } from "../shared/types";
+import { BellOff, CircleHelp, Clock, Eye, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
+import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, QuotaWindow, SessionSnapshot, SubscriptionWindow } from "../shared/types";
 import { fullResetTime, quotaCountdown, zoneOffset, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime } from "./quota-time";
 import { tip } from "./Tooltip";
 import type { TipCardData, TipItem, TipLevel, TipMeter } from "./TipCard";
@@ -55,7 +55,8 @@ function contextDisplay({
       const autoWindow = claude && usedPercentage !== undefined && usedPercentage > 0 && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
       const estimate = autoWindow ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       // Where the CLI compacts on its own (compact-threshold.ts): the ring is full there.
-      // Any other CLI: what its backend reports (NativeStatusLineObservation.compactThreshold). TODO(codex): Codex CLI's.
+      // Any other CLI: what its backend reports (NativeStatusLineObservation.compactThreshold; Codex CLI's is min(its
+      // auto-compact limit, 90% of the model's window), the capacity the window it reports, 95% of it).
       const threshold = agy ? statusLine.compactThreshold ?? agyCompactThreshold(`${statusLine.modelId} ${statusLine.modelName ?? ''}`, capacity)
         : !claude ? statusLine.compactThreshold
         : autoWindow ? claudeCompactThreshold(estimate ?? Math.round(inputTokens! * 100 / usedPercentage!), 'estimate')
@@ -77,7 +78,7 @@ function contextDisplay({
       const shown = percent === undefined ? undefined : Math.round(percent);
       const compactTokens = threshold && number.format(threshold.tokens);
       const compactLine = !threshold ? null : t(threshold.source === 'estimate' ? 'telemetry.compactAtAboutUsed' : threshold.source === 'override' ? 'telemetry.compactAtCustomUsed' : 'telemetry.compactAtUsed',
-        { tokens: compactTokens!, percent: toCompact === undefined ? '—' : fine(toCompact), setting: `AGY_CLI_AUTO_COMPACT_OVERRIDE=${threshold.override ?? ''}` });
+        { tokens: compactTokens!, percent: toCompact === undefined ? '—' : fine(toCompact), setting: threshold.setting ?? `AGY_CLI_AUTO_COMPACT_OVERRIDE=${threshold.override ?? ''}` });
       const compactDetail = !threshold ? '' : threshold.source === 'estimate' ? t('telemetry.cardAboutTokens', { tokens: compactTokens! })
         : threshold.source === 'override' ? `${tokenCount(threshold.tokens)} · ${t('telemetry.cardCustom')}` : tokenCount(threshold.tokens);
       return {
@@ -208,12 +209,19 @@ const modeHelp: Record<string, MessageKey> = {
 /** Antigravity CLI's own: full access is a launch flag there, and a mode Lectern doesn't know is shown as is. */
 const agyModeHelp: Record<string, MessageKey> = { ...modeHelp, bypassPermissions: 'agy.modeBypass', other: 'agy.modeOther' };
 
-/** Each CLI's modes, and where Lectern reads the current one. TODO(codex): Codex CLI's own (its approval presets). */
-const CLI_MODE_HELP: Record<CliKind, Record<string, MessageKey>> = { claude: modeHelp, agy: agyModeHelp, codex: modeHelp };
-const CLI_MODE_SOURCE: Record<CliKind, MessageKey> = { claude: 'telemetry.modeFromFooter', agy: 'agy.modeFromStatusLine', codex: 'telemetry.modeFromFooter' };
+/** Codex CLI's (src/codex/observation.ts codexExecutionMode): its presets under Lectern's modes. */
+const codexModeHelp: Record<string, MessageKey> = {
+  default: 'codexModels.helpDefault', auto: 'codexModels.helpAuto', plan: 'codexModels.helpPlan', bypassPermissions: 'codexModels.helpFullAccess',
+  readOnly: 'codexModels.helpReadOnly', dontAsk: 'codexModels.helpNever', other: 'codexModels.helpOther',
+};
+
+/** Each CLI's modes, where Lectern reads the current one, and how to switch. */
+const CLI_MODE_HELP: Record<CliKind, Record<string, MessageKey>> = { claude: modeHelp, agy: agyModeHelp, codex: codexModeHelp };
+const CLI_MODE_SOURCE: Record<CliKind, MessageKey> = { claude: 'telemetry.modeFromFooter', agy: 'agy.modeFromStatusLine', codex: 'codexModels.modeFromStatusLine' };
+const CLI_MODE_SWITCH: Record<CliKind, MessageKey> = { claude: 'telemetry.modeSwitchHint', agy: 'telemetry.modeSwitchHint', codex: 'codexModels.modeSwitchHint' };
 
 const modeIcons: Record<string, LucideIcon> = {
-  auto: Zap, acceptEdits: FilePen, plan: ListChecks, bypassPermissions: ShieldOff, dontAsk: BellOff, default: Hand,
+  auto: Zap, acceptEdits: FilePen, plan: ListChecks, bypassPermissions: ShieldOff, dontAsk: BellOff, default: Hand, readOnly: Eye,
 };
 
 /** How full a meter is: green while little is used, then blue, orange and red as the share nears the limit. */
@@ -230,9 +238,25 @@ function UsageRing({ percent, tone }: { percent?: number; tone?: string }) {
   </svg>;
 }
 
-/** When a window refills: the 5h window counts down, the 7d window shows the time in the chosen zone. */
-function resetTime(label: string, seconds: number, now: number, zone?: string) {
-  return label === "5h" ? quotaCountdown(seconds - now) : zonedReset(seconds, now, zone);
+/** When a window refills: the 5h window (any shorter than a day) counts down, the 7d window shows the time in the chosen zone. */
+function resetTime(slot: QuotaSlot, seconds: number, now: number, zone?: string) {
+  return slot.countdown ? quotaCountdown(seconds - now) : zonedReset(seconds, now, zone);
+}
+
+/** A quota window's place in the row: its short label ("5h", "7d"), its card's title, whether its reset counts down
+ * (windows shorter than a day) or shows the time. */
+interface QuotaSlot { key: string; label: string; title: string; countdown: boolean }
+const fixedSlot = (label: '5h' | '7d'): QuotaSlot => ({ key: label, label, title: t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }), countdown: label === '5h' });
+
+/** Codex CLI's windows by their length (QuotaWindow.minutes: its primary is not always the 5-hour one): "5h", "7d", "1d",
+ * "30d"; one of an unknown length by Codex's word for it ("usage"). */
+export function quotaWindowSlot(window: QuotaWindow, index: number): QuotaSlot {
+  const minutes = window.minutes;
+  if (minutes === undefined) return { key: `${index}`, label: window.label, title: t('codexModels.quotaTitle', { span: t('codexModels.spanOther') }), countdown: false };
+  const hours = Math.max(1, Math.round(minutes / 60)), days = Math.max(1, Math.round(minutes / 1440));
+  return minutes < 1440 * 0.95
+    ? { key: `${index}`, label: `${hours}h`, title: t('codexModels.quotaTitle', { span: t('codexModels.spanHours', { n: hours }) }), countdown: true }
+    : { key: `${index}`, label: `${days}d`, title: t('codexModels.quotaTitle', { span: t('codexModels.spanDays', { n: days }) }), countdown: false };
 }
 
 /** Antigravity CLI's quota groups as `agy usage` names them. */
@@ -276,8 +300,9 @@ function windowItems(label: string, window: SubscriptionWindow, now: number, pre
 /** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. `agy`: an Antigravity
  * CLI conversation (whole shares on the bar), with its quota groups when signed in with a Google account (every group's
  * window on the card). */
-function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number, zone?: string, asOf?: number,
-  agy?: { quota?: NativeStatusLineObservation['agyQuota'] }) {
+function quotaMeter(slot: QuotaSlot, window: SubscriptionWindow, now: number, zone?: string, asOf?: number,
+  agy?: { quota?: NativeStatusLineObservation['agyQuota'] }, plan?: string) {
+  const label = slot.label;
   const expired = window.resetsAt !== undefined && now >= window.resetsAt;
   const { percent, used, remaining } = windowShares(window, !!agy);
   const shown = agy ? wholeShare(percent) : used;
@@ -289,30 +314,32 @@ function quotaMeter(label: '5h' | '7d', window: SubscriptionWindow, now: number,
   const detail = [
     ...groups.length ? groups : windowDetail(label, window, now, !!agy, zone),
     asOf === undefined ? t('telemetry.asOfUnknown') : t('telemetry.asOf', { time: zonedAsOf(asOf, now, zone) }),
+    ...plan ? [t('codexModels.quotaPlan', { plan })] : [],
   ].join('\n');
   const sections = quota ? (['gemini', '3p'] as const).flatMap(group => {
     const own = quota.groups[group]?.[name];
     return own ? [{ items: windowItems(label, own, now, true, zone, { name: t(quotaGroupNames[group]), current: group === quota.current }) }] : [];
   }) : [];
   const card: TipCardData = {
-    title: t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }),
+    title: slot.title,
     // With groups, each says its own share; the status bar's is the current one's.
     ...!sections.length && { value: expired ? t('telemetry.pendingUpdate') : shown, level: expired ? undefined : usageLevel(agy ? Math.round(percent) : percent) },
     // How recent, and the zone of that time and of every reset time on the card.
     subtitle: `${asOf === undefined ? t('telemetry.cardAsOfUnknown') : t('telemetry.cardAsOf', { time: zonedPastTime(asOf, now, zone) })} · ${
       t('telemetry.cardZoneValue', { zone: zone || t('telemetry.localTimeZone'), offset: zoneOffset(zone) })}`,
     sections: sections.length ? sections : [{ items: windowItems(label, window, now, !!agy, zone) }],
+    ...plan && { notes: [t('codexModels.quotaPlan', { plan })] },
   };
-  return <span key={label} className="telemetry-item session-quota-usage" data-quota-window={label} data-quota-as-of={asOf ?? ""}
+  return <span key={slot.key} className="telemetry-item session-quota-usage" data-quota-window={label} data-quota-as-of={asOf ?? ""}
     {...quota && { "data-quota-group": quota.current }}
-    {...tip(t('telemetry.quotaTitle', { hours: label === '5h' ? 5 : 7 }), detail, card)}>
+    {...tip(slot.title, detail, card)}>
     <span>{label}</span>
     <UsageRing percent={expired ? undefined : percent} tone={expired ? undefined : usageLevel(agy ? Math.round(percent) : percent)} />
     {!expired && <progress className="telemetry-sr-only" aria-label={t('telemetry.windowUsedLabel', { label })} max={100} value={percent}
       aria-valuetext={t('telemetry.usedLeft', { used, remaining })} />}
     <span className="context-number">{expired ? t('telemetry.pendingUpdate') : shown}</span>
-    {!expired && window.resetsAt !== undefined && <span className="quota-reset" aria-label={t('telemetry.resetLabel', { time: resetTime(label, window.resetsAt, now, zone) })}>
-      <RotateCw size={10} aria-hidden="true" />{resetTime(label, window.resetsAt, now, zone)}
+    {!expired && window.resetsAt !== undefined && <span className="quota-reset" aria-label={t('telemetry.resetLabel', { time: resetTime(slot, window.resetsAt, now, zone) })}>
+      <RotateCw size={10} aria-hidden="true" />{resetTime(slot, window.resetsAt, now, zone)}
     </span>}
   </span>;
 }
@@ -353,10 +380,13 @@ export function SessionTelemetryDisplay({
   const cache = cacheState(line, usage.contextUsage, now, words);
   const billing = line?.nonSubscriptionRoute ? 'third-party'
     : endpointBilling === 'api' || endpointBilling === 'third-party' ? endpointBilling
-    : line?.fiveHour || line?.sevenDay ? 'subscription' : endpointBilling ?? 'unknown';
+    : line?.fiveHour || line?.sevenDay || line?.quotaWindows?.length ? 'subscription' : endpointBilling ?? 'unknown';
   const showLimits = showSubscriptionQuota && billing === 'subscription';
   const activeCache = !!(showCacheTtl && cache.expires && cache.expires > now);
-  const windows = [line?.fiveHour, line?.sevenDay, ...Object.values(agy?.quota?.groups ?? {}).flatMap(group => [group?.fiveHour, group?.sevenDay])];
+  // Codex CLI's windows, each by its length (none of them is assumed to be the 5-hour one).
+  const lengthWindows = line?.quotaWindows?.length ? line.quotaWindows : undefined;
+  const windows = [line?.fiveHour, line?.sevenDay, ...Object.values(agy?.quota?.groups ?? {}).flatMap(group => [group?.fiveHour, group?.sevenDay]),
+    ...lengthWindows ?? []];
   const nextReset = showLimits && windows.some(window => window?.resetsAt !== undefined && window.resetsAt > now);
   const [, tick] = useState(0);
   const row = useRef<HTMLDivElement>(null);
@@ -370,7 +400,7 @@ export function SessionTelemetryDisplay({
     : <>{cache.estimated && t('telemetry.estimated')}<Clock size={12} role="img" aria-label={t('telemetry.remaining')} />{countdown(cache.expires - now)}</>;
   const ModeIcon = (executionMode && modeIcons[executionMode.mode]) || CircleHelp;
   const sourceTitle = line?.nonSubscriptionRoute ? t('telemetry.sourceCustomRoute')
-    : showLimits && (line?.fiveHour || line?.sevenDay) ? t('telemetry.sourceSubscription', words)
+    : showLimits && (line?.fiveHour || line?.sevenDay || line?.quotaWindows?.length) ? t('telemetry.sourceSubscription', words)
     : t('telemetry.sourceLogin', words);
   const billingText = line?.nonSubscriptionRoute === 'custom' ? t('telemetry.customRoute') : t(billingLabels[billing]);
   const modeHelpText = executionMode ? (help[executionMode.mode] ? t(help[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown');
@@ -380,7 +410,7 @@ export function SessionTelemetryDisplay({
     sections: [{ items: [
       ...modeHelpText ? [{ kind: "text", text: modeHelpText } as const] : [],
       ...modeSource ? [{ kind: "text", text: modeSource, icon: "info", tone: "muted" } as const] : [],
-      { kind: "text", text: t('telemetry.modeSwitchHint'), icon: "key", tone: "muted" },
+      { kind: "text", text: t(CLI_MODE_SWITCH[agent]), icon: "key", tone: "muted" },
     ] }],
   };
   const cacheTtl = line?.promptCache ? line.promptCache.ttl : cache.estimated ? usage.contextUsage?.cacheCreationTtl : undefined;
@@ -393,7 +423,7 @@ export function SessionTelemetryDisplay({
       <span className="telemetry-group">
       <span className="telemetry-item session-execution-mode" data-execution-mode={executionMode?.mode ?? "unknown"}
         {...tip(executionMode ? t('telemetry.modeTitle', { label: executionMode.label }) : t('telemetry.modeUnknownTitle'),
-          [modeHelpText, modeSource, t('telemetry.modeSwitchHint')].filter(Boolean).join("\n"), modeCard)}>
+          [modeHelpText, modeSource, t(CLI_MODE_SWITCH[agent])].filter(Boolean).join("\n"), modeCard)}>
         <ModeIcon size={12} aria-hidden="true" />
         {executionMode?.label ?? t('telemetry.modeUnknown')}{executionMode && executionModeLastObserved ? t('telemetry.modeLast') : ""}
       </span>
@@ -415,9 +445,10 @@ export function SessionTelemetryDisplay({
       {showSubscriptionQuota && <span className="telemetry-group telemetry-quota">
       <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
         {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`, billingCard)}>{billingText}</span>
-      {showLimits && line?.fiveHour && quotaMeter('5h', line.fiveHour, now, timeZone, line.quotaAsOf, agy)}
-      {showLimits && line?.sevenDay && quotaMeter('7d', line.sevenDay, now, timeZone, line.quotaAsOf, agy)}
-      {showLimits && !line?.fiveHour && !line?.sevenDay && <span className="telemetry-item telemetry-chip" {...tip(t('telemetry.quotaMissing'), t('telemetry.quotaMissingHelp'))}>{t('telemetry.quotaMissing')}</span>}
+      {showLimits && line?.fiveHour && quotaMeter(fixedSlot('5h'), line.fiveHour, now, timeZone, line.quotaAsOf, agy)}
+      {showLimits && line?.sevenDay && quotaMeter(fixedSlot('7d'), line.sevenDay, now, timeZone, line.quotaAsOf, agy)}
+      {showLimits && lengthWindows?.map((window, index) => quotaMeter(quotaWindowSlot(window, index), window, now, timeZone, line?.quotaAsOf, undefined, line?.quotaPlan))}
+      {showLimits && !line?.fiveHour && !line?.sevenDay && !lengthWindows && <span className="telemetry-item telemetry-chip" {...tip(t('telemetry.quotaMissing'), t('telemetry.quotaMissingHelp'))}>{t('telemetry.quotaMissing')}</span>}
       </span>}
     </div>
   );

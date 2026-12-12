@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+• Model changed to gpt-fake-astra persistent for this session only
+
+■ Reasoning level 'high' is unavailable for gpt-fake-mini. Available: low, medium.
+
+• Model changed to gpt-fake-astra max for this session only
+
+• Model changed to gpt-fake-astra max for this session only
+
+■ Model 'nosuch-model' is unavailable. Use /model to see available models.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Astra · max · Ready · Context 0% used · Ask for approval · Workspace · Standard · 01a269ab-fc4c-7a73-93fb-
+  d3f8aba84529
+  ← for agents · ? for shortcuts

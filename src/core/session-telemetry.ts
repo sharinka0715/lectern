@@ -6,8 +6,9 @@ import type { ContextUsageObservation } from './request-usage';
 export type { ContextUsageObservation } from './request-usage';
 import { isEditorRule, stripTerminalEscapes, withoutRightNotice, withoutTaskRows } from './screen';
 
-/** `other`: Antigravity CLI reported a mode Lectern doesn't know (its label is that word). */
-export type ExecutionMode = 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions' | 'default' | 'dontAsk' | 'other';
+/** `other`: Antigravity CLI or Codex CLI reported a mode Lectern doesn't know (its label is that word). `readOnly`: Codex
+ * CLI's Read Only permissions. */
+export type ExecutionMode = 'auto' | 'acceptEdits' | 'plan' | 'bypassPermissions' | 'default' | 'dontAsk' | 'readOnly' | 'other';
 
 export interface ExecutionModeObservation {
   mode: ExecutionMode;

@@ -1,4 +1,4 @@
-import { EFFORT_LEVELS, isEffortLevel, isModelValue, type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
+import { CLAUDE_EFFORT_LEVELS, isClaudeEffortLevel, isModelValue, type EffortLevel, type LaunchChoices, type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
 import { t } from '../shared/i18n';
 
 // Claude Code answers SDK control requests in `-p --input-format stream-json`
@@ -24,9 +24,9 @@ function models(value: unknown): ModelChoice[] {
     const row = object(item);
     const label = text(row.displayName, 256), description = typeof row.description === 'string' && row.description.length <= 1024 ? row.description.trim() : undefined;
     if (!isModelValue(row.value) || !label || row.disabled === true) continue;
-    const levels = row.supportsEffort === true && Array.isArray(row.supportedEffortLevels) ? row.supportedEffortLevels.filter(isEffortLevel) : [];
+    const levels = row.supportsEffort === true && Array.isArray(row.supportedEffortLevels) ? row.supportedEffortLevels.filter(isClaudeEffortLevel) : [];
     rows.push({ value: row.value, ...(isModelValue(row.resolvedModel) && { resolvedModel: row.resolvedModel }), label,
-      ...(description && { description }), efforts: EFFORT_LEVELS.filter(level => levels.includes(level)) });
+      ...(description && { description }), efforts: CLAUDE_EFFORT_LEVELS.filter(level => levels.includes(level)) });
   }
   if (!rows.length) throw new ModelProbeError(t('backend.emptyModelList'));
   return rows;
@@ -58,7 +58,7 @@ export function parseModelProbe(stdout: string, observedAt = new Date().toISOStr
     defaults: {
       ...(isModelValue(applied.model) && { model: applied.model }),
       ...(isModelValue(effective.model) && { settingModel: effective.model }),
-      ...(isEffortLevel(effort) && { effort: effort as EffortLevel }),
+      ...(isClaudeEffortLevel(effort) && { effort: effort as EffortLevel }),
       ...(typeof applied.ultracodeAvailable === 'boolean' && { ultracodeAvailable: applied.ultracodeAvailable }),
     },
   };
@@ -70,7 +70,7 @@ export function launchChoiceArgs(choices: LaunchChoices = {}): string[] {
   if (!choices || typeof choices !== 'object') throw new Error(t('backend.invalidLaunchOptions'));
   const { model, effort } = choices;
   if (model !== undefined && !isModelValue(model)) throw new Error(t('backend.invalidModel'));
-  if (effort !== undefined && !isEffortLevel(effort)) throw new Error(t('backend.invalidEffort'));
+  if (effort !== undefined && !isClaudeEffortLevel(effort)) throw new Error(t('backend.invalidEffort'));
   return [...(model !== undefined && model !== 'default' ? ['--model', model] : []), ...(effort !== undefined ? ['--effort', effort] : [])];
 }
 

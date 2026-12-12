@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+■ Reasoning level 'high' is unavailable for gpt-fake-mini.
+Available: low, medium.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────
+  Fake Astra · xhigh · Ready · Context 0% used · Ask for
+  approval · Workspace · Standard · 01a269ac-6164-7523-b551-
+  8c2daa2da6e1
+  ← for agents · ? for shortcuts

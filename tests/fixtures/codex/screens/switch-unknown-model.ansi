@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+[2m• [0m[39m[49mModel changed to gpt-fake-astra persistent for this session only
+
+[38;5;1m■ Reasoning level 'high' is unavailable for gpt-fake-mini. Available: low, medium.[39m
+
+[2m• [0m[39m[49mModel changed to gpt-fake-astra max for this session only
+
+[2m• [0m[39m[49mModel changed to gpt-fake-astra max for this session only
+
+[38;5;1m■ Model 'nosuch-model' is unavailable. Use /model to see available models.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[38;2;255;178;66m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Astra[39m · [38;2;246;226;183mmax[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard[39m · [38;2;148;153;174m01a269ab-fc4c-7a73-93fb-[39m
+  [38;2;148;153;174md3f8aba84529[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts

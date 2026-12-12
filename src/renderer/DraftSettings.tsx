@@ -1,7 +1,7 @@
 import { SettingsFileEditor, settingsText } from './ConversationSettingsDialog';
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
-import { defaultModelChoice, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
+import { defaultEffortFor, defaultModelChoice, effortDescription, effortsFor, validLaunchChoices, type LaunchChoices, type ModelCatalogState } from "../shared/model-catalog";
 import { tip } from "./Tooltip";
 import { useEntrance } from "./entrance";
 import { settingCard } from "./TipCard";
@@ -86,9 +86,9 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
   const defaultRow = catalog && defaultModelChoice(catalog);
   const modelRow = catalog?.models.find(row => row.value === choices.model);
   const levels = catalog ? effortsFor(catalog, choices.model) : [];
-  // Antigravity CLI through an enterprise model gateway: each model's own default level (none for one it doesn't know).
-  const fallback = catalog?.gateway ? (modelRow ?? defaultRow)?.defaultEffort : catalog?.defaults.effort;
-  const defaultEffort = fallback && levels.includes(fallback) ? fallback : undefined;
+  // The machine's level when the model takes it, else the model's own (Codex CLI's; Antigravity CLI through an
+  // enterprise model gateway: none for a model it doesn't know).
+  const defaultEffort = catalog ? defaultEffortFor(catalog, choices.model) : undefined;
   // Antigravity CLI's Orchestrator: its saved Planner and Executor, each with its own effort (set in the terminal).
   const orchestrator = (modelRow ?? (choices.model === undefined ? defaultRow : undefined))?.orchestrator;
   const saved = orchestrator && orchestratorSaved(orchestrator);
@@ -100,7 +100,7 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       ...(catalog?.models ?? []).filter(row => row.value !== "default").map(row => ({ key: row.value, value: row.value, label: row.label,
         description: row.description ?? (row.orchestrator && orchestratorRoles(row.orchestrator)) }))]
     : [{ key: "", value: undefined, label: t('settings.default'), description: defaultEffort ? t('settings.defaultEffortFor', { label: defaultEffort }) : t('settings.defaultEffort') },
-      ...levels.map(level => ({ key: level, value: level, label: level, description: undefined }))];
+      ...levels.map(level => ({ key: level, value: level, label: level, description: effortDescription(modelRow ?? (choices.model === undefined ? defaultRow : undefined), level) }))];
   function choose(value: string | undefined) {
     if (openKind === "model") onChange(validLaunchChoices(catalog, { model: value, effort: choices.effort }));
     else onChange({ ...choices, effort: value as LaunchChoices["effort"] });

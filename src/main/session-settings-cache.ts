@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NativeStatusLineObservation, SessionSettingKind, SessionSettingOption, SessionSettingSnapshot, SessionSettingsState } from '../shared/types';
 import { settingKinds, type CatalogEntry } from './model-catalogs';
-import { EFFORT_LEVELS, type AgyOrchestrator, type EffortLevel, type ModelCatalog } from '../shared/model-catalog';
+import { EFFORT_LEVELS, effortDescription, type AgyOrchestrator, type EffortLevel, type ModelCatalog } from '../shared/model-catalog';
 import type { SessionSettingsDiskStore, VerifiedSelections } from './session-settings-disk-store';
 import { t } from '../shared/i18n';
 import { agyGatewayEffort } from '../agy/models';
@@ -123,7 +123,12 @@ export class SessionSettingsCache {
       const gateway = live?.agyGateway, gatewayEffort = gateway && agyGatewayEffort(catalog.models, modelIndex, gateway);
       const effortCurrent = gateway ? levels.filter(level => level === gatewayEffort) : effortSelection ? levels.filter(level => level === effortSelection.label)
         : live?.effort ? levels.filter(level => level === live.effort!.toLowerCase()) : [];
-      const effortOptions = levels.map(level => ({ id: source.effortIds[level], label: level, current: effortCurrent.length === 1 && effortCurrent[0] === level }));
+      // Codex CLI describes each level (effortDescription); the other CLIs' levels show alone.
+      const describing = modelIndex !== undefined ? catalog.models[modelIndex] : undefined;
+      const effortOptions = levels.map(level => {
+        const description = effortDescription(describing, level);
+        return { id: source.effortIds[level], label: level, ...(description && { description }), current: effortCurrent.length === 1 && effortCurrent[0] === level };
+      });
       const common = { source: 'catalog' as const, sessionId: handle.sessionId, paneId: handle.paneId, observedAt: catalog.observedAt, complete: true };
       menus.model = { ...common, kind: 'model', token: entry.tokens.model, command: '/model', options: modelOptions,
         currentOptionId: modelOptions.find(option => option.current)?.id, ...entry.receipts.model };

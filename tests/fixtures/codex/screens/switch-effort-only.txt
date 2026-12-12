@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+• Model changed to gpt-fake-astra persistent for this session only
+
+■ Reasoning level 'high' is unavailable for gpt-fake-mini. Available: low, medium.
+
+• Model changed to gpt-fake-astra max for this session only
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                          M A X
+  ← for agents · ? for shortcuts
