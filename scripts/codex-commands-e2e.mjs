@@ -70,7 +70,8 @@ try {
     console.error('FAILED', error?.message ?? error);
     const id = pane();
     console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-24).join('\n'));
-    console.error('UI', JSON.stringify({ errors: await errors().catch(() => []), status: await page.evaluate(() => document.querySelector('.session-row.active')?.getAttribute('data-status')).catch(() => '') }));
+    console.error('UI', JSON.stringify({ errors: await errors().catch(() => []), status: await page.evaluate(() => document.querySelector('.session-row.active')?.getAttribute('data-status')).catch(() => ''),
+      prompts: await users().catch(() => []), toasts: await page.evaluate(() => [...document.querySelectorAll('.toast, [role="alert"], [role="status"]')].map(el => el.textContent?.trim()).filter(Boolean)).catch(() => []) }));
     console.error('FAKE', JSON.stringify(fake.requests.slice(-6).map(({ kind, plan, step }) => ({ kind, plan, step }))));
   };
   /** Rewinds to the user message holding `prompt` (Codex puts it back into its box, Lectern into its own), edits it, sends. */

@@ -40,7 +40,9 @@ test('codex commands backend: /compact, /goal to its end, /rename running and sa
     await h.backend.sendMessage(h.workspace, id, '/review check the change cx:rv');
     const card = await until(async () => { await h.read(id); return h.display().getMessages().flatMap(message => message.tools).find(tool => tool.name === 'CodexReview' && tool.result); }, 'the review card');
     assert.deepEqual(JSON.parse(card.result!), { findings: 1, priorities: [2], correctness: 'patch is incorrect', confidence: 0.6 });
-    assert.ok(h.replies().some(text => /Missing newline/.test(text)));
+    // The findings come as the reply a moment after the card's verdict (another line of the rollout; a slow runner read
+    // the card first).
+    await until(async () => { await h.read(id); return h.replies().some(text => /Missing newline/.test(text)) || undefined; }, 'the findings as the reply');
     assert.ok(!h.users().some(text => /check the change/.test(text)), 'the reviewer\'s prompt is no prompt of the user\'s');
     // Closed, then renamed as saved: no session, the title kept.
     const pane = await h.idle(id, 'idle before closing');

@@ -818,7 +818,12 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       catch (error) { if (error instanceof CodexKeyNotSent) throw new Error(t('controller.confirmIdleEmpty')); throw error; }
       screen = parseCodexScreen(frame);
     };
-    const settle = async (test: () => boolean) => { for (let read = 0; read < 25 && !test(); read++) { await delay(80); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); } return test(); };
+    // By the clock, not a count of reads: on a slow machine Codex took over 2 s to put the prompt back after Enter, and
+    // Lectern said the rewind failed while Codex had done it, the prompt left in Codex's box (macOS CI).
+    const settle = async (test: () => boolean, ms = 5000) => {
+      for (const end = Date.now() + ms; !test() && Date.now() < end;) { await delay(80); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); }
+      return test();
+    };
     const leave = async () => { if (screen.hints?.backtrack) await this.keyCommand(workspace, pane, frame, span, ['Escape']).catch(() => undefined); };
     await key(['Escape']);
     if (!await settle(() => screen.hints?.backtrack === 'primed')) throw new Error(t('codexCommands.rewindNotOpened'));
@@ -832,7 +837,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     }
     if (!selectionIs(selectedPrompt(frame, screen), target)) { await leave(); throw new Error(t('controller.rewindTargetUnverified')); }
     await key(['Enter']);
-    if (await settle(() => promptRestored(screen, target) || steerRefused(frame)) && !steerRefused(frame)) {
+    if (await settle(() => promptRestored(screen, target) || steerRefused(frame), 10_000) && !steerRefused(frame)) {
       diagnostic.event('codex.rewound', { workspaceId: workspace.id, sessionId, paneId: pane.id, back: listed.length });
       return { restoredDraft: target };
     }
