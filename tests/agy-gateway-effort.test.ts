@@ -121,7 +121,7 @@ test('a gateway conversation\'s launch is remembered apart from its settings fil
   await store.save(target, chat, '~/agy.json');
   await store.saveAgyLaunch(target, chat, { model: 'gemini-4-neon' });
   assert.deepEqual([store.get(target, chat), store.agyLaunch(target, chat)], [{ settingsFile: '~/agy.json' }, { model: 'gemini-4-neon' }]);
-  // The conversation agy named takes the chat's launch once, never over its own.
+  // The conversation agy named takes the chat's launch and settings file once, never over its own.
   await store.inherit(target, chat, conversation);
   await store.saveAgyLaunch(target, chat, { model: 'gemini-4-carbon', effort: 'low' });
   await store.inherit(target, chat, conversation);
@@ -130,7 +130,7 @@ test('a gateway conversation\'s launch is remembered apart from its settings fil
   assert.deepEqual(restored.agyLaunch(target, conversation), { model: 'gemini-4-neon' });
   assert.deepEqual(restored.agyLaunch(target, chat), { model: 'gemini-4-carbon', effort: 'low' });
   assert.deepEqual(restored.get(target, chat), { settingsFile: '~/agy.json' });
-  assert.equal(restored.get(target, conversation), undefined);
+  assert.deepEqual(restored.get(target, conversation), { settingsFile: '~/agy.json' });
   // Only a model value and a level are kept from the file.
   const file = join(root, 'conversation-settings.json'), text = JSON.parse(await readFile(file, 'utf8'));
   for (const launch of Object.values(text.agyLaunch) as Record<string, unknown>[]) Object.assign(launch, { model: '--evil', effort: 'turbo', extra: 1 });

@@ -101,6 +101,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Support for Antigravity CLI 1.5.30: Lectern no longer says it is newer than the version tested, and the context hover card reads its new context share right.'],
       ['Antigravity 对话里 /clear 之后，原来的对话留在原页签里，不再变成空的「新对话」并在侧栏另列一行。',
         'After /clear in an Antigravity conversation the old one stays in its tab, no longer turning into an empty "New conversation" with the old one listed again in the sidebar.'],
+      ['Antigravity 新对话在草稿里选的配置文件会跟着这段对话：关闭后续接、/clear 和 /fork 之后照样使用，第一次续接也不再重复询问。',
+        'The settings file chosen in an Antigravity draft stays with the conversation: resuming it after closing, /clear and /fork keep using it, and the first resume no longer asks again.'],
       ['退出时的对话清单显示 Antigravity 对话的标题和后台任务，有后台命令在跑的对话不再算作闲置。',
         'The quit dialog lists Antigravity conversations with their titles and background tasks, and one whose background commands still run no longer counts as idle.'],
       ['Antigravity 长对话从末尾读起或往上翻页时，工具结果不再对不上调用，后台命令的通知也带上命令名。',

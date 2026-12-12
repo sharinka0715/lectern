@@ -118,14 +118,17 @@ try {
     const resume = page.getByRole('button', { name: '续接会话', exact: true });
     await resume.waitFor({ timeout: 30000 });
     await noClaude('closed, the resume bar shown');
+    // Nothing asked: the chat kept its draft's settings file (none); the model and effort come from the last launch.
+    await page.evaluate(() => {
+      window.lecternAsked = 0;
+      new MutationObserver(() => { if (document.querySelector('dialog.settings-file-dialog[open]')) window.lecternAsked++; })
+        .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    });
     await resume.click();
-    // The first resume asks for a settings file (none); the model and effort come from the last launch.
-    const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
-    await firstResume.waitFor({ timeout: 30000 });
-    await firstResume.getByRole('button', { name: '续接', exact: true }).click();
     await shows('effort', 'low');
     await send('after resume');
     await waitReply('after resume');
+    assert.equal(await page.evaluate(() => window.lecternAsked), 0, 'the resume asked for no settings file');
     assert.equal(level('after resume'), 'LOW');
     await noClaude('resumed');
   } catch (error) {

@@ -85,6 +85,10 @@ const SURVEY_TRIES = 2, SURVEY_RETRY_MS = 5_000;
 export interface AgyConversationMemory {
   agyConversations(): Iterable<readonly [string, string]>;
   saveAgyConversation(sessionId: string, conversation: string | undefined): Promise<void>;
+  /** The settings file kept for a conversation (ConversationSettingsStore; undefined: none kept), and keeping one
+   * (`inherit`: only where none is kept yet). */
+  settingsFile?(workspace: Workspace, sessionId: string): string | null | undefined;
+  saveSettingsFile?(workspace: Workspace, sessionId: string, file: string | null, inherit?: boolean): Promise<void>;
 }
 
 /** Antigravity CLI's folders (Workspace.agent 'agy'): Backend hands them here, the CLI backend of agy (backend/cli-backend.ts). */
@@ -268,10 +272,20 @@ export class AgyBackend implements CliBackend {
     });
     return states;
   }
+  /** `file`: the conversation's own settings file, kept for it (its resumes start with it again, as Claude Code's do). */
   async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null): Promise<SessionInfo> {
     const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
     this.provisional.add(id);
-    return this.launch(workspace, id, undefined, undefined, choices, false, file);
+    const session = await this.launch(workspace, id, undefined, undefined, choices, false, file);
+    await this.memory?.saveSettingsFile?.(workspace, id, normalizeSettingsPath(file));
+    return session;
+  }
+  /** A conversation the pane's agy moved to (/clear, /fork) runs with the settings file the process started with. */
+  private async inheritSettings(workspace: Workspace, from: string, to: string) {
+    const file = this.memory?.settingsFile?.(workspace, from);
+    if (file === undefined || from === to) return;
+    await this.memory?.saveSettingsFile?.(workspace, to, file, true)
+      .catch(error => diagnostic.event('agy.settings.inherit_failed', { workspaceId: workspace.id, error: String(error) }, 'warn'));
   }
   /** `bypass`: agy's --dangerously-skip-permissions (no consent dialog; tools then run without asking). `choices`: the
    * model and effort (through an enterprise model gateway, what the conversation ran with). */
@@ -462,6 +476,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history, still the
       // conversation it was (a new chat's id names agy's: dropping that left its tab empty, titled 「新对话」).
       await this.rebind(workspace, pane.id, reported, reported);
+      await this.inheritSettings(workspace, sessionId, reported);
       this.alias(sessionId, pane.conversationId);
       return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
     }
@@ -664,11 +679,14 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     }
     if (!fork) throw new Error(t('agy.forkUnconfirmed'));
     await this.rebind(workspace, pane.id, fork, fork);
+    await this.inheritSettings(workspace, sessionId, fork);
     if (original !== sessionId) this.alias(sessionId, original);
     this.reads.delete(this.key(workspace, sessionId));
     diagnostic.event('agy.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id });
     const forked: SessionInfo = { id: fork, title: title ?? t('backend.newConversation'), path: `agy:${fork}`, paneId: pane.id, mapping: 'exact', status: 'idle' };
-    return { original: await this.launch(workspace, sessionId, original, title), fork: forked };
+    // The original resumes as any resume does: with its own settings file (it used to start without one).
+    const file = this.memory?.settingsFile?.(workspace, sessionId) ?? null;
+    return { original: await this.launch(workspace, sessionId, original, title, {}, false, file), fork: forked };
   }
   /** The conversation's title in agy's index ('' before agy named it; undefined when the index cannot be read). */
   private async titleOf(workspace: Workspace, conversation: string): Promise<string | undefined> {

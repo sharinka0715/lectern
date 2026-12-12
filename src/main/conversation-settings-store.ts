@@ -68,12 +68,17 @@ export class ConversationSettingsStore {
     const value = agyLaunchChoices(launch) ?? {};
     return this.write(() => ({ launches: new Map(this.launches).set(conversationSettingsKey(target, sessionId), value) }));
   }
-  /** A new chat's launch for the conversation agy named after its first message (which lists it once this app no
-   * longer knows the chat's own id), unless that has its own. */
+  /** A new chat's settings file and launch for the conversation the CLI named after its first message (which lists it
+   * once this app no longer knows the chat's own id), each unless that has its own. */
   inherit(target: WorkspaceEndpoint, from: string, to: string): Promise<void> {
     const source = conversationSettingsKey(target, from), key = conversationSettingsKey(target, to);
-    if (!this.launches.has(source) || this.launches.has(key)) return Promise.resolve();
-    return this.write(() => this.launches.has(key) ? undefined : { launches: new Map(this.launches).set(key, { ...this.launches.get(source) }) });
+    const launch = () => this.launches.has(source) && !this.launches.has(key), record = () => this.records.has(source) && !this.records.has(key);
+    if (!launch() && !record()) return Promise.resolve();
+    return this.write(() => {
+      const launches = launch() ? new Map(this.launches).set(key, { ...this.launches.get(source) }) : undefined;
+      const records = record() ? new Map(this.records).set(key, { ...this.records.get(source)! }) : undefined;
+      return launches || records ? { launches, records } : undefined;
+    });
   }
 
   agyConversations(): [string, string][] { return [...this.conversations]; }

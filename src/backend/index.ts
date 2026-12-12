@@ -249,7 +249,10 @@ export class Backend {
     const memory = options.conversationSettings;
     const agy = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.agyConversations && memory.saveAgyConversation
-        ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation) } : undefined);
+        ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation),
+          // A conversation's settings file, kept as Claude Code's are (saved with a new chat; a conversation the pane moves to inherits it).
+          settingsFile: (workspace, session) => memory.get(workspace, session)?.settingsFile,
+          saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
     const codex = new CodexBackend(this.transport, (...args) => this.tmux(...args), options.codexCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.codexConversations && memory.saveCodexConversation
         ? { codexConversations: () => memory.codexConversations!(), saveCodexConversation: (session, thread) => memory.saveCodexConversation!(session, thread),
@@ -1471,8 +1474,8 @@ remaining=$(list_target)
     const cli = this.cli(workspace);
     if (cli) {
       const result = await cli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
-      // A new chat's gateway launch also under the conversation the CLI named, which lists it once this app no longer
-      // knows the chat's own id.
+      // A new chat's settings file and gateway launch also under the conversation the CLI named, which lists it once
+      // this app no longer knows the chat's own id (or that id names another conversation, after a rewind).
       const conversation = result.cli?.kind === 'agy' ? result.cli.read.conversationId : result.cli?.kind === 'codex' ? result.cli.read.threadId : undefined;
       if (conversation && conversation !== sessionId) await this.options.conversationSettings?.inherit?.(workspace, sessionId, conversation);
       return result;

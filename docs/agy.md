@@ -39,7 +39,7 @@
    - **关闭与重启后的标题**：关闭后按发现结果返回该会话（标题取索引），不再返回占位的「新对话」；新对话的 Lectern id → agy 会话 id 存在 `conversation-settings.json` 的 `agyConversations`，重启后页签、侧栏和记录仍对得上（以前只在内存里，重启后页签指向不存在的会话）；页签名随发现结果保存，重启后目录读到之前先显示它。
    - **分叉**：`/fork`（裸命令会弹出补全列表，不是对话框）；pane 跟到新会话（状态栏报告的新 id），原会话在新 pane 续接。
    - **/goal**：设置记录 → 每条「Stop hook blocked termination … Original request: 条件」系统消息算一次未达成 → 回复里的 `<!-- GOAL_COMPLETE -->` 达成、`<!-- GOAL_CANCELLED -->` 取消（标记不显示）；Esc 只是暂停，下一条消息继续；agy 没有 `/goal clear`（会被当成新目标），目标胶囊里改为说明。
-   - **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。
+   - **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。新建时按会话存下草稿的选择（没选也存为默认），agy 给出会话 id 后同一记录也存到该 id 下，续接时带上；`/clear`、`/fork` 后 pane 里的新会话继承进程启动时的文件，`/fork` 的原会话按自己的记录续接（`agy-settings-record`、`agy-backend-settings` 测试）。
    - **未读**：发现时对索引里有变化的会话在目标机取 inode、大小，并用 awk 找上次看到之后最后一条已完成回复（无工具调用的 DONE PLANNER_RESPONSE）的结束位置。
    - **问答 Write-in**：卡片里填写，按回车打开 agy 的「Your answer:」栏、键入、核对后提交。
    - **斜杠命令**：agy 文件夹用 `src/shared/agy-commands.ts` 的规则（不是 Claude Code 的）；打开 agy 面板的命令留给终端。

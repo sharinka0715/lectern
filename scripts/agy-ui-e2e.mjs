@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
@@ -279,13 +279,21 @@ try {
     // next read, and after a restart the closed new chat (its id Lectern's own) named no conversation.
     await page.waitForTimeout(1500);
     await titlesKept(closing, 'agy 改名', 'closing');
+    const chatId = await page.locator('.session-row.active').getAttribute('data-session-id');
     await app.close();
+    // A new chat keeps what its draft chose (no file here), so its resumes don't ask; one Lectern has no record for
+    // (from before 0.5.0, or started elsewhere) asks on its first resume: the records go to make it that one.
+    const settingsRecords = path.join(profile, 'conversation-settings.json');
+    const kept = JSON.parse(await readFile(settingsRecords, 'utf8'));
+    assert.deepEqual(kept[JSON.stringify(['local', null, null, chatId])], { settingsFile: null }, 'the new chat kept its draft\'s choice');
+    for (const key of Object.keys(kept)) if (key.startsWith('[')) delete kept[key];
+    await writeFile(settingsRecords, JSON.stringify(kept));
     await launch();
     await page.locator('article.message-user:not([data-leaving])', { hasText: 'hello agy' }).first().waitFor({ timeout: 30000 });
     await page.waitForFunction(() => document.querySelector('.session-row.active .session-title')?.textContent === 'agy 改名', null, { timeout: 30000 });
     await titlesKept(0, 'agy 改名', 'restarting');
     await resume().click();
-    // The first resume asks for a settings file, in agy's words.
+    // The first resume of a conversation without a record asks for a settings file, in agy's words.
     const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
     await firstResume.waitFor({ timeout: 30000 });
     assert.match(await firstResume.locator('input').getAttribute('placeholder'), /antigravity-cli\/settings\.json/);
@@ -433,9 +441,41 @@ try {
     await trust.locator('[data-permission-option="1"]').click();
     await waitReply('REPLY to: hello trust', 40000);
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
+
+    step('the draft\'s settings file stays with the chat: closed and resumed, nothing asked, agy starts with it again');
+    await ready();
+    const withFile = await page.locator('.session-row.active').getAttribute('data-session-id');
+    await page.locator('button.editor-action[aria-label="关闭当前对话"]').first().click();
+    await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
+    const resumeFile = page.getByRole('button', { name: '续接会话', exact: true });
+    await resumeFile.waitFor({ timeout: 30000 });
+    // Any settings dialog from here on: the first resume's question would be one.
+    await page.evaluate(() => {
+      window.lecternAsked = 0;
+      new MutationObserver(() => { if (document.querySelector('dialog.settings-file-dialog[open]')) window.lecternAsked++; })
+        .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+    });
+    await resumeFile.click();
+    await ready(60000);
+    assert.equal(await page.evaluate(() => window.lecternAsked), 0, 'the resume asked nothing: the chat kept its file');
+    // agy runs with the file again: merged with Lectern's status line into a private copy (without it, inline JSON).
+    const [, filePid] = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid} #{session_name}').split('\n')
+      .find(line => line.split(' ')[2]?.startsWith(`lectern-agy-${withFile.slice(0, 8)}-`))?.split(' ') ?? [];
+    assert.ok(filePid, 'the resumed chat has a pane');
+    assert.match(execFileSync('ps', ['-o', 'args=', '-p', filePid], { encoding: 'utf8' }), /(^|\s)--settings[ =]\S*\/lectern-settings-\d+\/[0-9a-f-]{36}\.json(\s|$)/);
+    await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
+    // The sidebar's entry for it names the file.
+    await page.locator(`.session-row[data-session-id="${withFile}"]`).click({ button: 'right' });
+    await page.locator('.context-menu:popover-open').getByRole('menuitem', { name: '自定义配置文件…', exact: true }).click();
+    const fileEditor = page.locator('dialog.settings-file-dialog[open]');
+    await fileEditor.waitFor({ timeout: 30000 });
+    assert.equal(await fileEditor.locator('input').inputValue(), settingsFile);
+    await fileEditor.getByRole('button', { name: '取消', exact: true }).click();
+    await fileEditor.waitFor({ state: 'hidden', timeout: 30000 });
+    await noClaude('resumed with its settings file');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'back to the box', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust', 'settings file kept'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.
