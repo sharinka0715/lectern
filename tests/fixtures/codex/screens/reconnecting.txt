@@ -1,0 +1,40 @@
+› CMD approve test
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› !not a shell command
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:40 PM
+
+
+› /foo literal slash
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:40 PM
+
+
+› HANG for queue edit
+
+
+■ '/compact' is disabled while a task is in progress.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› hello while server down
+
+
+• Reconnecting... waiting for network (4s • esc to interrupt)
+  └ Connection failed: error sending request
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-5.5 default · Thinking · Context 0% used · 01a26931-799d-74f3-994c-653244adbdbe · Ask for approval · Workspace
+  ← for agents · ? for shortcuts

@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mstream tall cx:tall
+[39m[49m  Streamed line 35 of the reply.
+  Streamed line 36 of the reply.
+  Streamed line 37 of the reply.
+  Streamed line 38 of the reply.
+  Streamed line 39 of the reply.
+  Streamed line 40 of the reply.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mStopping all background terminals.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mescalate cx:escalate
+                        [39m[49m                                                                        [38;2;238;238;238m[48;2;68;68;68m
+[39m[49m                          [1mEnable full access?[0m[39m[49m
+[38;5;1m✗ [39mYou [1mcanceled[0m[39m[49m the reque  When Codex runs with full access, it can edit any file on your
+[2m    ▸ Ran touch /tmp/cx-[0m[39m[49m  computer and run commands with network, without your approval.        [2m
+[0m[39m[49m                          [38;5;1mExercise caution when enabling full access. This significantly[39m
+■ Conversation interrupt  [38;5;1mincreases the risk of data loss, leaks, or unexpected behavior.[39m
+
+[2m• [0m[39m[49mPermission selection r
+                        [1;7m› 1. Yes, continue anyway  [0;7m[39m[49mApply full access for this session[1m           [0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m                        [39m[49m  2. Cancel                [2mGo back without enabling full access[0m[39m[49m         [38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mpatch it cx:patch     [39m[49m                                                                        [38;2;238;238;238m[48;2;68;68;68m
+                        [39m[49m  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back                                               [0m[38;2;238;238;238m[48;2;68;68;68m
+[39m[49m
+[2m• [0;1m[39m[49mAdded[0m[39m[49m hello.txt ([38;5;2m+1[39m [38;5;1m-0[39m)
+[48;2;33;58;43m    [2m1 [0m[38;5;2m[48;2;33;58;43m+[38;2;205;214;244mhello from the fake[39m
+[2m[49m    + Show details
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mPermission selection requested: Approve for me
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;242;181;144m133K used[39m · [38;2;148;153;174m01a2694b-383d-7830-a734-e773c0905a83[39m · [38;2;233;144;169m5h 75% left[39m ·
+  [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mApprove for me[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard[39m

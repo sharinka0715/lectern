@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mCMD approve test
+[2m[39m[49m    ▸ Ran touch /etc/codex-probe-should-not-exist (exit 1)
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68m!not a shell command
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:40 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68m/foo literal slash
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:40 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mHANG for queue edit
+
+[39m[49m
+[1m[38;2;138;138;138m•[0m[39m[49m [2mWorking[0m[39m[49m [2m(2s • [0;1m[39m[49mesc[0;2m[39m[49m to interrupt)[0m[39m[49m
+
+[2m• [0m[39m[49mQueued follow-up inputs
+[2m  ↳ [3mqueued A[0m[39m[49m
+[2m  ↳ [3mqueued B line1[0m[39m[49m
+    [2;3mline2[0m[39m[49m
+    [2;3mline3[0m[39m[49m
+[2;3m    …[0m[39m[49m
+    [1mshift+←[0;2m[39m[49m edit last queued message[0m[39m[49m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-5.5 default[39m · [38;2;200;169;238mWorking[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;148;153;174m01a26931-799d-74f3-994c-653244adbdbe[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts

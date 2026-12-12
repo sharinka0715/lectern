@@ -1,0 +1,40 @@
+  long098 long099 long100 long101 long102 long103 long104 long105 long106 long107 long108 long109 long110 long111
+  long112 long113 long114 long115 long116 long117 long118 long119
+
+
+• Released after the hold.
+
+  Worked for <1s • 08:08
+
+
+› run a tool cx:runhold1
+
+    ▸ Running sleep 600; echo done-run
+
+• Model interrupted to submit steer instructions.
+
+
+› steer while the tool runs
+
+
+• The command finished.
+
+  Worked for <1s • 08:09
+
+
+› and one queued
+
+
+• The command finished.
+  └ Tip: Run /review to get a code review of your current changes.
+
+  Worked for <1s • 08:09
+
+  1 background terminal running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 130K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  ← for agents · ? for shortcuts

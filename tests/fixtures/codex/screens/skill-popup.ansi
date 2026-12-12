@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mqueued via tab
+[2m[39m[49m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:22 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68msecond queued
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:22 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mHANG now
+
+[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mHANG again
+
+[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mUnrecognized command '/foo'. Type "/" for a list of supported commands.
+
+[1;7m› Image Gen          [0;7m[39m[49m[Skill] Generate or edit images for websites, games, and more[1m
+[0m[39m[49m  OpenAI Docs        [2m[Skill] Codex and ChatGPT Work Q&A, plus first-time API setup[0m[39m[49m
+  Review Agent       [2m[Skill] Find actionable bugs in code changes[0m[39m[49m
+  Skill Creator      [2m[Skill] Create or update a skill[0m[39m[49m
+  Skill Installer    [2m[Skill] Install curated skills from openai/skills or other repos[0m[39m[49m
+  create-statusline  [2m[Skill] Build and enable a custom MCP statusline for the Codex CLI. Use when someone wants a provi…
+[0m[39m[49m
+  [1menter[0;2m[39m[49m insert · [0;1m[39m[49mesc[0;2m[39m[49m close[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m $
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-5.5 default[39m · [38;2;171;223;167m/home/user/project[39m · [38;2;180;190;254mhello there[39m
+

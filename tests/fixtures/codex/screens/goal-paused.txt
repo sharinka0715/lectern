@@ -1,0 +1,40 @@
+› SUBAGENT spawn again
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Goal paused Objective: write a haiku about tests Time: 8s.
+
+• Hello from the fake model. This is a
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-5.5 default · /home/user/project · Probe title · Main [default]
+  ← for agents · ? for shortcuts                                                             Goal paused (/goal resume)

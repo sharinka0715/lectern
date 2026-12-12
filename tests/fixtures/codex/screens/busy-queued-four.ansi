@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m[39m[49m (v0.177.3)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mhello cx:demo
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model.
+
+[2m  Worked for <1s • 08:08
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mplease wait cx:hold1
+
+[39m[49m
+
+[1m[38;2;138;138;138m•[0m[39m[49m [2mWorking[0m[39m[49m [2m(11s • [0;1m[39m[49mesc[0;2m[39m[49m to interrupt)[0m[39m[49m
+
+[2m• [0m[39m[49mQueued follow-up inputs
+[2m  ↳ [3mqueued one[0m[39m[49m
+[2m  ↳ [3mqueued two first line[0m[39m[49m
+    [2;3msecond line[0m[39m[49m
+    [2;3mthird line[0m[39m[49m
+[2;3m    …[0m[39m[49m
+[2m  ↳ [3mqueued three is long queued three is long queued three is long queued three is long queued three is long queued[0m[39m[49m
+    [2;3mthree is long queued three is long queued three is long queued three is long queued three is long queued three is[0m[39m[49m
+    [2;3mlong queued three is long[0m[39m[49m
+[2m  ↳ [3mlong000 long001 long002 long003 long004 long005 long006 long007 long008 long009 long010 long011 long012 long013[0m[39m[49m
+    [2;3mlong014 long015 long016 long017 long018 long019 long020 long021 long022 long023 long024 long025 long026 long027[0m[39m[49m
+    [2;3mlong028 long029 long030 long031 long032 long033 long034 long035 long036 long037 long038 long039 long040 long041[0m[39m[49m
+[2;3m    …[0m[39m[49m
+    [1mshift+←[0;2m[39m[49m edit last queued message[0m[39m[49m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mWorking[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;242;181;144m5.03K used[39m · [38;2;148;153;174m01a2694b-383d-7830-a734-e773c0905a83[39m · [38;2;233;144;169m5h 75% left[39m ·
+  [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts

@@ -1,0 +1,40 @@
+› patch it cx:patch
+    1 +hello from the fake
+    + Show details
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Permission selection requested: Approve for me
+
+• Permission selection requested: Full Access
+
+• Permission selection requested: Ask for approval
+
+
+› ask me two cx:ask2
+
+
+• Questions 2/2 answered
+  • Which color do you prefer?
+    answer: None of the above
+    note: my note here
+  • Which size should the widget be?
+    answer: Small
+
+• Thanks for the answers.
+
+  Worked for 18s • 08:12
+
+
+› ask again cx:ask2
+
+
+
+  Submit with unanswered questions?
+  1 unanswered question
+
+  › 1. Proceed  Submit with 1 unanswered question
+    2. Go back  Return to the first unanswered question
+
+  Press enter to confirm or esc to go back
+

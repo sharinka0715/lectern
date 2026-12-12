@@ -1,0 +1,40 @@
+› ask me two cx:ask2
+  Worked for 18s • 08:12
+
+
+› ask again cx:ask2
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› make a plan cx:plan
+
+
+▸ Worked for <1s • 08:13
+
+• Proposed Plan
+
+
+  # Plan
+
+  • Step one: read the code.
+  • Step two: write the fix.
+
+
+
+› two bg cx:bg2
+
+
+▸ Worked for 1s • 08:13
+
+• Started two background terminals.
+
+  2 background terminals running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 140K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  ← for agents · ? for shortcuts

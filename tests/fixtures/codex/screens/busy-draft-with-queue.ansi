@@ -1,0 +1,40 @@
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mhello cx:demo
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model.
+
+[2m  Worked for <1s • 08:08
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mplease wait cx:hold1
+
+[39m[49m
+[1m[38;2;128;128;128m•[0m[39m[49m [2mWorking[0m[39m[49m [2m(10s • [0;1m[39m[49mesc[0;2m[39m[49m to interrupt)[0m[39m[49m
+
+[2m• [0m[39m[49mQueued follow-up inputs
+[2m  ↳ [3mqueued one[0m[39m[49m
+[2m  ↳ [3mqueued two first line[0m[39m[49m
+    [2;3msecond line[0m[39m[49m
+    [2;3mthird line[0m[39m[49m
+[2;3m    …[0m[39m[49m
+[2m  ↳ [3mqueued three is long queued three is long queued three is long queued three is long queued three is long queued[0m[39m[49m
+    [2;3mthree is long queued three is long queued three is long queued three is long queued three is long queued three is[0m[39m[49m
+    [2;3mlong queued three is long[0m[39m[49m
+    [1mshift+←[0;2m[39m[49m edit last queued message[0m[39m[49m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m long000 long001 long002 long003 long004 long005 long006 long007 long008 long009 long010 long011 long012 long013
+  long014 long015 long016 long017 long018 long019 long020 long021 long022 long023 long024 long025 long026 long027
+  long028 long029 long030 long031 long032 long033 long034 long035 long036 long037 long038 long039 long040 long041
+  long042 long043 long044 long045 long046 long047 long048 long049 long050 long051 long052 long053 long054 long055
+  long056 long057 long058 long059 long060 long061 long062 long063 long064 long065 long066 long067 long068 long069
+  long070 long071 long072 long073 long074 long075 long076 long077 long078 long079 long080 long081 long082 long083
+  long084 long085 long086 long087 long088 long089 long090 long091 long092 long093 long094 long095 long096 long097
+  long098 long099 long100 long101 long102 long103 long104 long105 long106 long107 long108 long109 long110 long111
+  long112 long113 long114 long115 long116 long117 long118 long119
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mWorking[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;242;181;144m5.03K used[39m · [38;2;148;153;174m01a2694b-383d-7830-a734-e773c0905a83[39m · [38;2;233;144;169m5h 75% left[39m ·
+  [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard[39m
+  [1mtab[0m[39m[49m to queue message

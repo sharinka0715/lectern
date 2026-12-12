@@ -1,0 +1,40 @@
+› stream tall cx:tall
+  Streamed line 28 of the reply.
+  Streamed line 29 of the reply.
+  Streamed line 30 of the reply.
+  Streamed line 31 of the reply.
+  Streamed line 32 of the reply.
+  Streamed line 33 of the reply.
+  Streamed line 34 of the reply.
+  Streamed line 35 of the reply.
+  Streamed line 36 of the reply.
+  Streamed line 37 of the reply.
+  Streamed line 38 of the reply.
+  Streamed line 39 of the reply.
+  Streamed line 40 of the reply.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Stopping all background terminals.
+
+
+› escalate cx:escalate
+
+
+    ▸ Running touch /tmp/cx-escalated-probe
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Do you allow the fake to touch a file outside the workspace?
+
+  $ touch /tmp/cx-escalated-probe
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch /tmp/cx-escalated-probe` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

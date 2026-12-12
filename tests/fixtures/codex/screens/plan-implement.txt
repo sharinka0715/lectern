@@ -1,0 +1,40 @@
+› ask me two cx:ask2
+    answer: None of the above
+    note: my note here
+  • Which size should the widget be?
+    answer: Small
+
+• Thanks for the answers.
+
+  Worked for 18s • 08:12
+
+
+› ask again cx:ask2
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› make a plan cx:plan
+
+
+▸ Worked for <1s • 08:13
+
+• Proposed Plan
+
+
+  # Plan
+
+  • Step one: read the code.
+  • Step two: write the fix.
+
+
+
+  Implement this plan?
+
+
+› 1. Yes, implement this plan          Switch to Default and start coding
+  2. Yes, clear context and implement  Fresh thread with this plan
+  3. No, stay in Plan mode             Continue planning with the model
+
+  enter select · esc back

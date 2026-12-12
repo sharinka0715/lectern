@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68m/tmp/x.txt is a path/foo bar
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:25 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mcheck README.md
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for <1s • 3:26 PM
+[0m[39m[49m
+[1m[38;5;2m•[0m[39m[49m [1mYou ran[0m[39m[49m [38;2;137;180;250mecho[38;2;205;214;244m shell-ok[38;2;148;226;213m;[38;2;205;214;244m [38;2;137;180;250mls[39m
+[2m  └ shell-ok[0m[39m[49m
+    [2mREADME.md[0m[39m[49m
+
+[2m  Worked for <1s • 3:27 PM
+[0m[39m[49m
+  [1mKeyboard shortcuts[0m[39m[49m  ·  Tab: Keyboard
+
+  [1mCompose[0m[39m[49m                       [1mSession[0m[39m[49m                                    [1mTranscript (open first)[0m[39m[49m
+  [38;2;99;168;248m/[39m        Commands             [38;2;99;168;248mtab[39m            Send message                [38;2;99;168;248m^t[39m                         Open transcript
+  [38;2;99;168;248m@[39m        Mention files        [38;2;99;168;248mshift+tab[39m      Change mode                 [38;2;99;168;248mf3[39m                         Find text
+  [38;2;99;168;248m![39m        Shell command        [38;2;99;168;248malt+,[39m          Less reasoning              [38;2;99;168;248mpgup / pgdn[39m                Scroll
+  [38;2;99;168;248m^j[39m       New line             [38;2;99;168;248malt+.[39m          More reasoning              [38;2;99;168;248m^space[39m                     Start selection
+  [38;2;99;168;248m^v[39m       Paste image          [38;2;99;168;248mf8[39m             Voice                       [38;2;99;168;248m^home / ^end[39m               Top / latest
+  [38;2;99;168;248m^g[39m       External editor      [38;2;99;168;248m←[39m              Agents (empty prompt)       [38;2;99;168;248mshift+alt+, / shift+alt+.[39m  Top / latest
+  [38;2;99;168;248m^r[39m       Search history       [38;2;99;168;248malt+← / alt+→[39m  Subagents (empty prompt)
+  [38;2;99;168;248mesc esc[39m  Edit last message    [38;2;99;168;248mf4[39m             Inspect activity
+                                [38;2;99;168;248m^c[39m             Quit
+
+  [38;2;99;168;248m/keymap[39m customize
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-5.5 default[39m · [38;2;171;223;167m/home/user/project[39m · [38;2;180;190;254mhello there[39m
+  [1m?[0m[39m[49m / [1mesc[0m[39m[49m close

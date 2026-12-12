@@ -1,0 +1,40 @@
+[38;2;238;238;238m[48;2;68;68;68m
+[2m[39m[49m    ▸ Ran echo one; sleep 6; echo two
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68msteer during tool
+
+[39m[49m
+[2m• [0m[39m[49mHello from the fake model. This is a short reply.
+
+[2m  Worked for 7s • 3:34 PM
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mBG job
+
+[39m[49m
+[2m• [0m[39m[49mTool finished. Final answer after tool.
+[2m    ▸ Ran sleep 90; echo bgdone (exit -1)
+[0m[39m[49m
+[2m  Worked for 1s • 3:34 PM
+[0m[39m[49m
+[38;5;5m/ps[39m
+
+[1mBackground terminals[0m[39m[49m
+
+[3m  • No background terminals running.[0m[39m[49m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mHANG please
+
+[39m[49m
+
+  [1mTask is still running[0m[39m[49m
+  [2mChoose what happens to the current task.[0m[39m[49m
+
+
+[1;7m› 1. Cancel task        [0;7m[39m[49mStop the current task and stay in Codex[1m
+[0m[39m[49m  2. Run in background  [2mExit Codex and leave the task running[0m[39m[49m
+  3. Exit               [2mStop the current task and exit Codex[0m[39m[49m
+
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

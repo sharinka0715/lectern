@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› hello cx:demo
+
+
+• Hello from the fake model.
+
+  Worked for <1s • 08:14
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-fake · medium · Ready · Context 0% used · 5.03K used · 01a26951-278e-7d23-be9a-32525d7a1e64 · 5h 75% left · weekly
+  60% left · Ask for approval · Workspace · Standard
+  ← for agents · ? for shortcuts

@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mescalate cx:escalate
+
+[39m[49m
+[38;5;1m✗ [39mYou [1mcanceled[0m[39m[49m the request to run [2mtouch /tmp/cx-escalated-probe[0m[39m[49m
+[2m    ▸ Ran touch /tmp/cx-escalated-probe (exit 1)
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mPermission selection requested: Read Only
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mpatch it cx:patch
+
+[39m[49m
+[2m• [0;1m[39m[49mAdded[0m[39m[49m hello.txt ([38;5;2m+1[39m [38;5;1m-0[39m)
+[48;2;33;58;43m    [2m1 [0m[38;5;2m[48;2;33;58;43m+[38;2;205;214;244mhello from the fake[39m
+[2m[49m    + Show details
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mPermission selection requested: Approve for me
+
+[2m• [0m[39m[49mPermission selection requested: Full Access
+
+[2m• [0m[39m[49mPermission selection requested: Ask for approval
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mask me two cx:ask2
+
+[39m[49m
+
+  [2mQuestion 1/2 (2 unanswered)[0m[39m[49m
+  [38;2;99;168;248mWhich color do you prefer?[39m
+
+  [1;7m› 1. Red (Recommended)  [0;7m[39m[49mA warm color.[1m                                                                               [0m[39m[49m
+    2. Blue               [2mA cool color.[0m[39m[49m
+    3. None of the above  [2mOptionally, add details in notes (tab)[0m[39m[49m
+
+  [1mtab[0m[39m[49m to add notes[2m | [0;1m[39m[49menter[0m[39m[49m to submit answer[2m | [0;1m[39m[49m←/→[0m[39m[49m to navigate questions[2m | [0;1m[39m[49mesc[0m[39m[49m to interrupt
+

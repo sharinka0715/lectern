@@ -1,0 +1,40 @@
+
+    ▸ Ran echo one; sleep 6; echo two
+
+
+› steer during tool
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for 7s • 3:34 PM
+
+
+› BG job
+
+
+• Tool finished. Final answer after tool.
+    ▸ Ran sleep 90; echo bgdone (exit -1)
+
+  Worked for 1s • 3:34 PM
+
+/ps
+
+Background terminals
+
+  • No background terminals running.
+
+
+› HANG please
+
+
+
+  Task is still running
+  Choose what happens to the current task.
+
+
+› 1. Cancel task        Stop the current task and stay in Codex
+  2. Run in background  Exit Codex and leave the task running
+  3. Exit               Stop the current task and exit Codex
+
+  enter select · esc back

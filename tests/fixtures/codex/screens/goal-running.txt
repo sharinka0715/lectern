@@ -1,0 +1,40 @@
+› SUBAGENT spawn again
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:37 PM
+
+• Hello from the fake model. This is a
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-5.5 default · /home/user/project · Probe title · Main [default]
+  ← for agents · esc to interrupt                                                                    Pursuing goal (7s)

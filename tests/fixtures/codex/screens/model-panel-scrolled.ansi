@@ -1,0 +1,40 @@
+[2m• [0m[39m[49mTool finished. Final answer after tool.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mASK me
+
+[39m[49m
+[2m• [0m[39m[49mTool finished. Final answer after tool.
+
+[2m  Worked for <1s • 3:28 PM
+[0m[39m[49m
+[2m• [0m[39m[49mModel changed to gpt-5.5 medium for Plan mode.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mASK me
+
+[39m[49m
+[2m•[0m[39m[49m [1mQuestions[0;2m[39m[49m 1/1 answered[0m[39m[49m
+  • Which color do you prefer?
+[2m    answer: [0m[38;2;99;168;248m[49mBlue[39m
+
+[2m• [0m[39m[49mTool finished. Final answer after tool.
+
+[2m  Worked for 15s • 3:28 PM
+[0m[39m[49m
+[2m• [0m[39m[49mModel changed to gpt-5.5 default for Default mode.
+
+
+  [1mSelect Model and Effort[0m[39m[49m
+
+[38;2;99;168;248m↑[39m
+  5. GPT-6.1-Sol         [2mPrevious generation model for coding and everyday work.[0m[39m[49m
+  6. GPT-6-Astra         [2mPrevious generation model for complex coding and professional work.[0m[39m[49m
+  7. GPT-6-Sol           [2mLegacy model for coding and everyday work.[0m[39m[49m
+  8. GPT-6-Luna          [2mFast and affordable model for easier tasks.[0m[39m[49m
+  9. GPT-5.6-Sol         [2mLegacy model for coding and everyday work.[0m[39m[49m
+      GPT-5.6-Terra      [2mLegacy balanced model for agentic coding.[0m[39m[49m
+      GPT-5.6-Luna       [2mLegacy fast model for simpler tasks.[0m[39m[49m
+[1;7m›     GPT-5.5 (current)  [0;7m[39m[49mLegacy coding model.[1m
+[0m[39m[49m
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

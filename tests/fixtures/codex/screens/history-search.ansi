@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mcheck README.md
+[2m[39m[49m  └ shell-ok[0m[39m[49m
+    [2mREADME.md[0m[39m[49m
+
+[2m  Worked for <1s • 3:27 PM
+[0m[39m[49m
+[2m• [0m[39m[49mModel changed to gpt-5.5 medium for Plan mode.
+
+[2m• [0m[39m[49mModel changed to gpt-5.5 default for Default mode.
+
+[2m• [0m[39m[49mModel changed to gpt-5.5 medium for Plan mode.
+
+[2m• [0m[39m[49mModel changed to gpt-5.5 default for Default mode.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mCMD please
+
+[39m[49m
+[38;5;1m✗ [39mYou [1mcanceled[0m[39m[49m the request to run [2mtouch /etc/codex-probe-should-not-exist[0m[39m[49m
+[2m    ▸ Ran touch /etc/codex-probe-should-not-exist (exit 1)
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mPermission selection requested: Read Only
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mPATCH it
+
+[39m[49m
+[2m▸ Worked for 6s • 3:28 PM
+[0m[39m[49m
+[2m• [0m[39m[49mTool finished. Final answer after tool.
+
+[2m• [0m[39m[49mConversation reverted to this point. File changes are unchanged.
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m /model
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mGPT-5.5 high[39m · [38;2;171;223;167m/home/user/project[39m · [38;2;180;190;254mhello there[39m
+  [2mreverse-i-search: [0m[39m[49m

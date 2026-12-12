@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mstream tall cx:tall
+[39m[49m  Streamed line 28 of the reply.
+  Streamed line 29 of the reply.
+  Streamed line 30 of the reply.
+  Streamed line 31 of the reply.
+  Streamed line 32 of the reply.
+  Streamed line 33 of the reply.
+  Streamed line 34 of the reply.
+  Streamed line 35 of the reply.
+  Streamed line 36 of the reply.
+  Streamed line 37 of the reply.
+  Streamed line 38 of the reply.
+  Streamed line 39 of the reply.
+  Streamed line 40 of the reply.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+[2m• [0m[39m[49mStopping all background terminals.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mescalate cx:escalate
+
+[39m[49m
+[38;5;1m✗ [39mYou [1mcanceled[0m[39m[49m the request to run [2mtouch /tmp/cx-escalated-probe[0m[39m[49m
+[2m    ▸ Ran touch /tmp/cx-escalated-probe (exit 1)
+[0m[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+  [1mUpdate Model Permissions[0m[39m[49m
+
+
+[1;7m› 1. Ask for approval (current)  [0;7m[39m[49mRead and edit workspace files and run commands, with approval required for internet[1m
+                                 [0;7m[39m[49maccess or edits outside the workspace[1m
+[0m[39m[49m  2. Approve for me              [2mOnly ask for actions detected as potentially unsafe[0m[39m[49m
+  3. Full Access                 [2mUse with caution: Codex can edit files outside this workspace and access the internet[0m[39m[49m
+                                 [2mwithout approval[0m[39m[49m
+  4. Read Only                   [2mRead workspace files, with approval required for edits or internet access[0m[39m[49m
+
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

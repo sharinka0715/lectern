@@ -1,0 +1,40 @@
+› escalate cx:escalate
+• Permission selection requested: Read Only
+
+
+› patch it cx:patch
+
+
+• Added hello.txt (+1 -0)
+    1 +hello from the fake
+    + Show details
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Permission selection requested: Approve for me
+
+• Permission selection requested: Full Access
+
+• Permission selection requested: Ask for approval
+
+
+› ask me two cx:ask2
+
+
+• Questions 2/2 answered
+  • Which color do you prefer?
+    answer: None of the above
+    note: my note here
+  • Which size should the widget be?
+    answer: Small
+
+• Thanks for the answers.
+
+  Worked for 18s • 08:12
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 135K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  ← for agents · ? for shortcuts                                                         Plan mode (shift+tab to cycle)

@@ -1,0 +1,40 @@
+› queued via tab
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:22 PM
+
+
+› second queued
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:22 PM
+
+
+› HANG now
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› HANG again
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Unrecognized command '/foo'. Type "/" for a list of supported commands.
+
+› Image Gen          [Skill] Generate or edit images for websites, games, and more
+  OpenAI Docs        [Skill] Codex and ChatGPT Work Q&A, plus first-time API setup
+  Review Agent       [Skill] Find actionable bugs in code changes
+  Skill Creator      [Skill] Create or update a skill
+  Skill Installer    [Skill] Install curated skills from openai/skills or other repos
+  create-statusline  [Skill] Build and enable a custom MCP statusline for the Codex CLI. Use when someone wants a provi…
+
+  enter insert · esc close
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› $
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-5.5 default · /home/user/project · hello there
+

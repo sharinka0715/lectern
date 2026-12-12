@@ -1,0 +1,40 @@
+› CMD approve test
+    ▸ Ran touch /etc/codex-probe-should-not-exist (exit 1)
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› !not a shell command
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:40 PM
+
+
+› /foo literal slash
+
+
+• Hello from the fake model. This is a short reply.
+
+  Worked for <1s • 3:40 PM
+
+
+› HANG for queue edit
+
+
+• Working (2s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ queued A
+  ↳ queued B line1
+    line2
+    line3
+    …
+    shift+← edit last queued message
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-5.5 default · Working · Context 0% used · 01a26931-799d-74f3-994c-653244adbdbe · Ask for approval · Workspace
+  ← for agents · ? for shortcuts

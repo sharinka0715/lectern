@@ -1,0 +1,40 @@
+› stream tall cx:tall
+  Streamed line 35 of the reply.
+  Streamed line 36 of the reply.
+  Streamed line 37 of the reply.
+  Streamed line 38 of the reply.
+  Streamed line 39 of the reply.
+  Streamed line 40 of the reply.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Stopping all background terminals.
+
+
+› escalate cx:escalate
+
+                          Enable full access?
+✗ You canceled the reque  When Codex runs with full access, it can edit any file on your
+    ▸ Ran touch /tmp/cx-  computer and run commands with network, without your approval.
+                          Exercise caution when enabling full access. This significantly
+■ Conversation interrupt  increases the risk of data loss, leaks, or unexpected behavior.
+
+• Permission selection r
+                        › 1. Yes, continue anyway  Apply full access for this session
+                          2. Cancel                Go back without enabling full access
+› patch it cx:patch
+                          enter select · esc back
+
+• Added hello.txt (+1 -0)
+    1 +hello from the fake
+    + Show details
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Permission selection requested: Approve for me
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 133K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Approve for me · Workspace · Standard

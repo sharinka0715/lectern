@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.3)
+     /home/user/project
+
+
+› hello cx:demo
+
+
+• Hello from the fake model.
+
+  Worked for <1s • 08:08
+
+
+› please wait cx:hold1
+
+
+
+• Working (11s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ queued one
+  ↳ queued two first line
+    second line
+    third line
+    …
+  ↳ queued three is long queued three is long queued three is long queued three is long queued three is long queued
+    three is long queued three is long queued three is long queued three is long queued three is long queued three is
+    long queued three is long
+  ↳ long000 long001 long002 long003 long004 long005 long006 long007 long008 long009 long010 long011 long012 long013
+    long014 long015 long016 long017 long018 long019 long020 long021 long022 long023 long024 long025 long026 long027
+    long028 long029 long030 long031 long032 long033 long034 long035 long036 long037 long038 long039 long040 long041
+    …
+    shift+← edit last queued message
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5.03K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  ← for agents · ? for shortcuts

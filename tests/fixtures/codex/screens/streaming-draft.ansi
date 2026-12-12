@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mrun a tool cx:runhold1
+
+[2m[39m[49m    ▸ Running sleep 600; echo done-run
+[0m[39m[49m
+[2m• [0m[39m[49mModel interrupted to submit steer instructions.
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68msteer while the tool runs
+
+[39m[49m
+[2m• [0m[39m[49mThe command finished.
+
+[2m  Worked for <1s • 08:09
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mand one queued
+
+[39m[49m
+[2m• [0m[39m[49mThe command finished.
+
+[2m  Worked for <1s • 08:09
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mstream please cx:streaming
+
+[39m[49m
+[2m• [0m[39m[49mStreamed line 01 of the reply.
+  Streamed line 02 of the reply.
+  Streamed line 03 of the reply.
+  Streamed line 04 of the reply.
+  Streamed line 05 of the reply.
+
+[2m  1 background terminal running · /ps to view · /stop to close[0m[39m[49m
+
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m draft during stream
+[38;2;128;128;128m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mFake Model[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mWorking[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;242;181;144m130K used[39m · [38;2;148;153;174m01a2694b-383d-7830-a734-e773c0905a83[39m · [38;2;233;144;169m5h 75% left[39m ·
+  [38;2;233;144;169mweekly 60% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard[39m
+  [1mtab[0m[39m[49m to queue message · [1mesc[0m[39m[49m to interrupt

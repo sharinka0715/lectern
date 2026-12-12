@@ -1,0 +1,40 @@
+› stream tall cx:tall
+  Streamed line 11 of the reply.
+  Streamed line 12 of the reply.
+  Streamed line 13 of the reply.
+  Streamed line 14 of the reply.
+  Streamed line 15 of the reply.
+  Streamed line 16 of the reply.
+  Streamed line 17 of the reply.
+  Streamed line 18 of the reply.
+  Streamed line 19 of the reply.
+  Streamed line 20 of the reply.
+  Streamed line 21 of the reply.
+  Streamed line 22 of the reply.
+  Streamed line 23 of the reply.
+  Streamed line 24 of the reply.
+  Streamed line 25 of the reply.
+  Streamed line 26 of the reply.
+  Streamed line 27 of the reply.
+  Streamed line 28 of the reply.
+  Streamed line 29 of the reply.
+  Streamed line 30 of the reply.
+  Streamed line 31 of the reply.
+  Streamed line 32 of the reply.
+  Streamed line 33 of the reply.
+  Streamed line 34 of the reply.
+  Streamed line 35 of the reply.
+  Streamed line 36 of the reply.
+  Streamed line 37 of the reply.
+  Streamed line 38 of the reply.
+  Streamed line 39 of the reply.
+  Streamed line 40 of the reply.
+
+  1 background terminal running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 130K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  ← for agents · esc to interrupt

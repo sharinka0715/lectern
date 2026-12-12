@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mask me two cx:ask2
+[2m[39m[49m    answer: [0m[38;2;99;168;248m[49mNone of the above[39m
+[2m    note: [0m[38;2;99;168;248m[49mmy note here[39m
+  • Which size should the widget be?
+[2m    answer: [0m[38;2;99;168;248m[49mSmall[39m
+
+[2m• [0m[39m[49mThanks for the answers.
+
+[2m  Worked for 18s • 08:12
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mask again cx:ask2
+
+[39m[49m
+■ Conversation interrupted - use /feedback if something went wrong
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mmake a plan cx:plan
+
+[39m[49m
+[2m▸ Worked for <1s • 08:13
+[0m[39m[49m
+[2m• [0;1m[39m[49mProposed Plan[0m[39m[49m
+
+
+  [1;4m[38;2;243;139;168m# Plan[0m[39m[49m
+
+  [38;2;148;226;213m• [39mStep one: read the code.
+  [38;2;148;226;213m• [39mStep two: write the fix.
+
+
+
+  [1mImplement this plan?[0m[39m[49m
+
+
+[1;7m› 1. Yes, implement this plan          [0;7m[39m[49mSwitch to Default and start coding[1m
+[0m[39m[49m  2. Yes, clear context and implement  [2mFresh thread with this plan[0m[39m[49m
+  3. No, stay in Plan mode             [2mContinue planning with the model[0m[39m[49m
+
+  [1menter[0;2m[39m[49m select · [0;1m[39m[49mesc[0;2m[39m[49m back

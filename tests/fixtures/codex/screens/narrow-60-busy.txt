@@ -1,0 +1,40 @@
+› make a plan cx:plan
+  • Step two: write the fix.
+
+
+
+› two bg cx:bg2
+
+
+▸ Worked for 1s • 08:13
+
+• Started two background terminals.
+
+
+› wait again cx:hold2
+
+
+■ Conversation interrupted - use /feedback if something went
+wrong
+
+• Stopping all background terminals.
+
+
+› narrow wait cx:hold3
+
+
+• Working (2s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ narrow queued one with some words
+  ↳ narrow queued two
+    shift+← edit last queued message
+
+────────────────────────────────────────────────────────────
+› a narrow draft that is long enough to wrap onto another
+  row
+────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 140K
+  used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left
+  · weekly 60% left · Ask for approval · Workspace ·…
+  tab to queue message

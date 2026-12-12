@@ -1,0 +1,40 @@
+› run a tool cx:runhold1
+
+    ▸ Running sleep 600; echo done-run
+
+• Model interrupted to submit steer instructions.
+
+
+› steer while the tool runs
+
+
+• The command finished.
+
+  Worked for <1s • 08:09
+
+
+› and one queued
+
+
+• The command finished.
+
+  Worked for <1s • 08:09
+
+
+› stream please cx:streaming
+
+
+• Streamed line 01 of the reply.
+  Streamed line 02 of the reply.
+  Streamed line 03 of the reply.
+  Streamed line 04 of the reply.
+  Streamed line 05 of the reply.
+
+  1 background terminal running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› draft during stream
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 130K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  tab to queue message · esc to interrupt

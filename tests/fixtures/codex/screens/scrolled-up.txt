@@ -1,0 +1,40 @@
+› patch it cx:patch
+    + Show details
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+• Permission selection requested: Approve for me
+
+• Permission selection requested: Full Access
+
+• Permission selection requested: Ask for approval
+
+
+› ask me two cx:ask2
+
+
+• Questions 2/2 answered
+  • Which color do you prefer?
+    answer: None of the above
+    note: my note here
+  • Which size should the widget be?
+    answer: Small
+
+• Thanks for the answers.
+
+  Worked for 18s • 08:12
+
+
+› ask again cx:ask2
+
+
+
+  2 background terminals running · /ps to view · /stop to close
+
+                                                 ↓ Back to bottom · esc
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Ready · Context 0% used · 140K used · 01a2694b-383d-7830-a734-e773c0905a83 · 5h 75% left ·
+  weekly 60% left · Ask for approval · Workspace · Standard
+  enter/esc latest · ? shortcuts
