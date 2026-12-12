@@ -1,6 +1,6 @@
 // What a CLI other than Claude Code implements for Lectern: Backend (index.ts) runs Claude Code itself and hands a
 // folder of another CLI (Workspace.agent, shared/cli-kinds.ts) to that CLI's backend, looked up by the folder's CLI
-// (Backend.cli). Antigravity CLI's is AgyBackend (src/agy/backend.ts); Codex CLI's is to come. Each reuses Backend's
+// (Backend.cli). Antigravity CLI's is AgyBackend (src/agy/backend.ts), Codex CLI's CodexBackend (src/codex/backend.ts). Each reuses Backend's
 // Transport, tmux and pane helpers and translates its own transcripts into Claude Code shaped records, so the
 // transcript store, the message display, paging, search and the turn rail stay the same for every CLI.
 import type { ReadResult, SubagentRead } from './index';
@@ -13,10 +13,11 @@ import type { LaunchChoices, ModelCatalog } from '../shared/model-catalog';
 import type { SettingsFileValidation } from '../shared/conversation-settings';
 import type { CompletionItem, HistoryScan, ReplyBaselines, ResumedSession, SessionInfo, SubagentFile, TurnScan, Workspace, WorkspaceDiscovery } from '../shared/types';
 import type { AgyRead } from '../agy/backend';
+import type { CodexRead } from '../codex/adapter';
 
 /** A CLI's own reading of its screen and state, carried by ReadResult.cli to the controller, which reads it through
- * that CLI's screen adapter (cli-screen.ts). One member per CLI: add Codex CLI's as `{ kind: 'codex'; read: … }`. */
-export type CliRead = { kind: 'agy'; read: AgyRead };
+ * that CLI's screen adapter (cli-screen.ts). One member per CLI. */
+export type CliRead = { kind: 'agy'; read: AgyRead } | { kind: 'codex'; read: CodexRead };
 
 export interface CliBackend {
   // Discovery and sessions.

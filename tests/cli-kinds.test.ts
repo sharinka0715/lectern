@@ -26,8 +26,8 @@ test('absent is Claude Code; every other CLI is stored by its name', () => {
   assert.deepEqual(CLI_KINDS.map(agentField), [{}, { agent: 'agy' }, { agent: 'codex' }]);
   assert.equal(isCliAgent('claude'), false);
   assert.equal(isCliAgent('codex'), true);
-  // Codex CLI has no backend yet: no view of its own.
-  assert.deepEqual([...SHOWN_CLIS], ['claude', 'agy']);
+  // Every CLI has a backend, and a view of its own.
+  assert.deepEqual([...SHOWN_CLIS], ['claude', 'agy', 'codex']);
 });
 
 test('names as shown: {cli}, {assistant} and the tab', () => {
@@ -53,7 +53,7 @@ test('the quit dialog names the one CLI, or all of them in order', () => {
   assert.equal(quitWords([{ agent: 'codex' }, { agent: 'agy' }, {}]).cli, 'Claude Code、Antigravity CLI 或 Codex CLI');
 });
 
-test('host tools: codex is a tool of its own (not probed yet, so missing)', () => {
+test('host tools: codex is a tool of its own (missing where the probe found none)', () => {
   const tools: HostTools = { system: 'Linux', distro: [], managers: [], root: false,
     tmux: { path: '/usr/bin/tmux' }, claude: { path: '/usr/bin/claude' }, agy: { path: '/usr/bin/agy' } };
   assert.equal(toolName('codex'), 'Codex CLI');
@@ -66,7 +66,7 @@ test('host tools: codex is a tool of its own (not probed yet, so missing)', () =
   assert.equal(isMissingToolsError(missingToolsMessage('gpu', ['agy'])), true);
 });
 
-test('commands: each CLI its own; Codex CLI none yet', () => {
+test('commands: each CLI its own; Codex CLI none sent from the box yet', () => {
   assert.equal(CLI_COMMANDS.claude.policy('/compact').kind, 'send');
   assert.equal(CLI_COMMANDS.agy.policy('/codesearch x').kind, 'block');
   assert.deepEqual(CLI_COMMANDS.codex.policy('hello'), { kind: 'text' });
@@ -95,8 +95,8 @@ test('stored folders and machines: old files read the same, codex ones are kept,
   const prefs = (value: object) => loadDesktopState({ getItem: key => key === desktopPreferencesKey ? JSON.stringify(value) : null });
   const connections = [{ id: '1', name: 'a', host: 'a' }, { id: '2', name: 'b', host: 'b', agent: 'agy' }, { id: '3', name: 'c', host: 'c', agent: 'codex' }, { id: '4', name: 'd', host: 'd', agent: 'gemini' }];
   assert.deepEqual(prefs({ connections }).connections.map(row => row.id), ['1', '2', '3']);
-  // A view that is not shown (yet) opens Claude Code's.
-  assert.deepEqual([prefs({ sidebarAgent: 'agy' }).sidebarAgent, prefs({ sidebarAgent: 'codex' }).sidebarAgent], ['agy', 'claude']);
+  // A view that is not shown opens Claude Code's.
+  assert.deepEqual([prefs({ sidebarAgent: 'agy' }).sidebarAgent, prefs({ sidebarAgent: 'codex' }).sidebarAgent, prefs({ sidebarAgent: 'gemini' }).sidebarAgent], ['agy', 'codex', 'claude']);
 });
 
 test('the controller reads another CLI\'s screen through its adapter; Claude Code\'s has none', () => {
@@ -109,16 +109,12 @@ test('the controller reads another CLI\'s screen through its adapter; Claude Cod
     { running: true, canStop: true, queued: ['next'], draftOccupied: false });
 });
 
-test('a codex folder is refused by the backend before anything runs; Claude Code only operations say so', async () => {
+test('a codex folder goes to the Codex CLI backend; Claude Code only operations say so; an unknown CLI is refused', async () => {
   const backend = new Backend();
   try {
     const codex = { ...folder, agent: 'codex' as const };
-    const unsupported = t('backend.cliUnsupported', agentWords('codex'));
-    assert.equal(unsupported, 'Lectern 暂时还不能运行 Codex CLI 的对话。');
-    await assert.rejects(backend.discover(codex), { message: unsupported });
-    await assert.rejects(backend.readSession(codex, 'id-1'), { message: unsupported });
-    await assert.rejects(backend.discoverHistoryProjects({ kind: 'local', agent: 'codex' }), { message: unsupported });
-    await assert.rejects(backend.bindSession(codex, 'id-1', '%1'), { message: unsupported });
+    await assert.rejects(backend.bindSession(codex, 'id-1', '%1'), { message: 'Codex 对话暂不支持这个操作。' });
+    await assert.rejects(backend.discover({ ...folder, agent: 'gemini' as never }), /Invalid CLI/);
     // The words Antigravity CLI conversations always had for these.
     await assert.rejects(backend.bindSession({ ...folder, agent: 'agy' }, 'id-1', '%1'), { message: 'Antigravity 对话暂不支持这个操作。' });
     assert.throws(() => backend.askBtw(folder, 'id-1', '%1', 100, 'why?'), { message: 'Claude 对话暂不支持这个操作。' });

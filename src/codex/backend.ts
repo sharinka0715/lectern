@@ -1,0 +1,851 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { JsonRecord } from '../core/jsonl';
+import type { Transport } from '../backend/transport';
+import { quoteShell as q } from '../backend/transport';
+import type { ReadResult, SubagentRead } from '../backend';
+import type { CliBackend } from '../backend/cli-backend';
+import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
+import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
+import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
+import type { CompletionItem, HistoryScan, PaneInfo, ReplyBaselines, ResumedSession, SessionInfo, SubagentFile, TerminalFrame, TurnScan, Workspace, WorkspaceDiscovery } from '../shared/types';
+import type { LaunchChoices, ModelCatalog } from '../shared/model-catalog';
+import type { SettingsFileValidation } from '../shared/conversation-settings';
+import type { HostTool } from '../shared/host-tools';
+import type { TaskOutputRead, TaskOutputWindow } from '../backend/task-output-files';
+import type { ActivityReadTarget } from '../core/session-activity';
+import { normalizeSettingsPath } from '../backend/conversation-settings';
+import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
+import { agentWords, t } from '../shared/i18n';
+import { diagnostic } from '../diagnostics';
+import { countsSummary } from '../core/background-work';
+import { completeLines } from '../agy/read';
+import { foldersExistScript } from '../agy/discovery';
+import { SendStarts } from '../agy/send-start';
+import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
+  codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
+import { codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow } from './read';
+import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
+import { isLegacyRollout, translateLegacyLines } from './legacy';
+import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
+import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
+import { codexBoxHolds, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
+import { codexLastTurn } from './preview';
+import { codexEndpointBilling, codexObservation } from './observation';
+import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
+import { codexSwitchCommand, codexSwitchOutcome } from './settings';
+import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
+import { CodexKeyNotSent, answerCodexDialog } from './dialog-keys';
+import { spanDigest } from '../agy/backend';
+import type { CodexRead } from './adapter';
+
+/** The status line Lectern starts Codex with (`-c tui.status_line=…`): what it reads of the running session, the
+ * thread id last (36 characters: on a narrow pane it would push the others off). PLAN.md, research/tui.md §8. */
+export const CODEX_STATUS_ITEMS = ['model', 'reasoning', 'run-state', 'context-used', 'five-hour-limit', 'weekly-limit', 'approval-mode', 'permissions', 'fast-mode', 'thread-id'];
+export const CODEX_STATUS_LINE = `tui.status_line=${JSON.stringify(CODEX_STATUS_ITEMS)}`;
+/** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads. */
+export const codexLaunchArgs = () => ['--no-daemon', '-c', CODEX_STATUS_LINE];
+// eslint-disable-next-line no-control-regex
+const SGR = /\x1b\[[0-9;:]*m/g;
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
+
+interface CodexLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
+/** Where the threads Codex named for Lectern's new chats are kept across restarts (ConversationSettingsStore). */
+export interface CodexConversationMemory {
+  codexConversations(): Iterable<readonly [string, string]>;
+  saveCodexConversation(sessionId: string, thread: string | undefined): Promise<void>;
+}
+/** A rollout file of a thread's history and its first line, as found by its rollout id. */
+interface SegmentFile { file: string; inode: string; meta: CodexSessionMeta }
+/** A session's live read: its thread's current rollout, how far it was read, the history before it, the turn so far. */
+interface ReadState {
+  thread: string; file: string; inode: string; size: number; offset: number; pending: Buffer;
+  rollout: string; lineage: CodexLineage; context: CodexTranslateContext; topology: CodexTopology; legacy: boolean;
+  /** The rollout's last token_count: the context and its window. */
+  tokens?: CodexTokenSample;
+}
+/** The largest older page read at once. */
+const MAX_OLDER_PAGE = 16 * 1024 * 1024;
+/** How long Codex has after `/quit` to leave its pane before Lectern closes the pane itself. */
+const QUIT_MS = 5000;
+
+/** The terminal view: the pane's visible rows, with colours, as the poll captured them. */
+function frame(pane: CodexPane, capture: string): TerminalFrame {
+  const rows = capture.replace(/\n$/, '').split('\n');
+  return { paneId: pane.id, ansi: rows.slice(-pane.height).join('\n'), cols: pane.width, rows: pane.height, cursorX: pane.cursorX, cursorY: pane.cursorY, cursorVisible: pane.cursorVisible };
+}
+/** Why Codex waits, as Claude Code's records say it (the controller's cards go by it). */
+function waitingFor(screen: CodexScreen): string | undefined {
+  const kind = screen.dialog?.asks ? screen.dialog.kind : undefined;
+  if (!kind) return undefined;
+  return ['exec', 'patch', 'network', 'permissions'].includes(kind) ? 'permission prompt' : kind === 'question' || kind === 'unanswered' ? 'input needed' : 'dialog open';
+}
+
+/** Codex CLI's folders (Workspace.agent 'codex'): Backend hands them here (backend/cli-backend.ts). */
+export class CodexBackend implements CliBackend {
+  private readonly locations = new Map<string, CodexLocation>();
+  /** A new chat's own id (the pane's) → the thread Codex started for it (its status line names it at once). */
+  private readonly aliases = new Map<string, string>();
+  /** Ids of new chats this app started (they name no thread by themselves). */
+  private readonly provisional = new Set<string>();
+  private readonly reads = new Map<string, ReadState>();
+  /** Rollout files by rollout id (`undefined`: looked for, not found), for the history before a rewind or a fork. */
+  private readonly segments = new Map<string, SegmentFile | undefined>();
+  /** Each thread's reply progress as last read, with the list's time it was read at (replyProgress). */
+  private readonly progress = new Map<string, { updatedAt?: string; value: { inode: string; size: number; completedThrough?: number } }>();
+  /** Messages sent until their replies show (agy/send-start.ts): at work meanwhile. */
+  private readonly starts = new SendStarts();
+  /** The model lists read on each machine (models.ts), and the last one, which the status row reads (codexObservation). */
+  private readonly catalogs = new CodexCatalogs();
+  private readonly machineCatalogs = new Map<string, ModelCatalog>();
+  constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
+    private readonly command = 'codex',
+    /** Refuses with what to install when the machine lacks tmux or Codex CLI (Backend.requireTools). */
+    private readonly requireTools: (workspace: Workspace, needs: readonly HostTool[]) => Promise<void> = async () => {},
+    private readonly memory?: CodexConversationMemory) {
+    for (const [session, thread] of memory?.codexConversations() ?? [])
+      if (UUID.test(session) && UUID.test(thread)) this.aliases.set(session.toLowerCase(), thread.toLowerCase());
+  }
+  private key(workspace: Workspace, sessionId: string) { return `${workspace.id}:${sessionId}`; }
+  /** The thread a session id names from now on (undefined: its own), kept for the next start of the app. */
+  private alias(sessionId: string, thread: string | undefined) {
+    if (thread === sessionId) thread = undefined;
+    if (this.aliases.get(sessionId) === thread) return;
+    if (thread) this.aliases.set(sessionId, thread); else this.aliases.delete(sessionId);
+    this.memory?.saveCodexConversation(sessionId, thread)
+      .catch(error => diagnostic.event('codex.alias.save_failed', { sessionId, error: String(error) }, 'warn'));
+  }
+  /** The thread a session id names: itself, or the one a new chat became. */
+  threadOf(sessionId: string, pane?: CodexPane): string | undefined {
+    return pane?.threadId ?? this.aliases.get(sessionId) ?? (this.provisional.has(sessionId) ? undefined : sessionId);
+  }
+
+  private async locate(workspace: Workspace): Promise<CodexLocation> {
+    const signature = `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}|${workspace.cwd}`;
+    const cached = this.locations.get(signature);
+    if (cached) return cached;
+    const script = `cd ${expandPath(workspace.cwd)} || exit 1\nprintf '%s\\0%s\\0%s\\0%s\\0' "$(pwd -P)" "$PWD" "$(tmux -V 2>/dev/null)" "$(uname -s)"`;
+    const { stdout } = await this.transport.run(workspace, script, { tag: 'codex.locate' });
+    const [cwd, logical, tmuxVersion, os] = stdout.toString('utf8').split('\0');
+    if (!cwd?.startsWith('/')) throw new Error('Could not resolve the folder on the target');
+    const location = { cwd, aliases: [...new Set([cwd, logical].filter(Boolean))], tmuxVersion: tmuxVersion ?? '', os: os ?? '' };
+    this.locations.set(signature, location);
+    return location;
+  }
+  invalidateWorkspace(workspaceId: string) {
+    for (const key of [...this.reads.keys()]) if (key.startsWith(`${workspaceId}:`)) this.reads.delete(key);
+    this.locations.clear();
+  }
+  resetRead(workspaceId: string, sessionId: string) { this.reads.delete(`${workspaceId}:${sessionId}`); }
+  private async panes(workspace: Workspace): Promise<CodexPane[]> {
+    const { stdout } = await this.transport.run(workspace, codexPaneProbe(this.tmux), { tag: 'codex.panes' });
+    return parseCodexPanes(stdout.toString('utf8'));
+  }
+  private belongs(pane: CodexPane, location: CodexLocation) { return location.aliases.includes(pane.boundCwd ?? pane.cwd); }
+  /** The panes, each one's screen (plain), and the folder's threads (`folders`; all of them without), in one command. */
+  private async survey(workspace: Workspace, folders?: string[]): Promise<{ panes: CodexPane[]; screens: Map<string, string>; threads?: CodexThread[] }> {
+    const separator = `__LECTERN_CODEX_${randomUUID()}__`, part = `__LECTERN_CODEX_PANE_${randomUUID()}__`;
+    const { stdout } = await this.transport.run(workspace, `lectern_panes=$(${codexPaneProbe(this.tmux)})
+printf '%s' "$lectern_panes"
+for p in $(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' '$6 == "0" {print $1}'); do
+  printf '%s%s\\n' ${q(part)} "$p"; ${this.tmux('capture-pane', '-p', '-t')} "$p" 2>/dev/null
+done
+printf '%s' ${q(separator)}
+${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 1024, timeoutMs: 60_000 });
+    const text = stdout.toString('utf8'), at = text.indexOf(separator);
+    if (at < 0) throw new Error('Incomplete Codex CLI discovery');
+    const [paneRows, ...captures] = text.slice(0, at).split(part);
+    const screens = new Map(captures.map(chunk => { const newline = chunk.indexOf('\n'); return [chunk.slice(0, newline), chunk.slice(newline + 1)] as const; }));
+    return { panes: parseCodexPanes(paneRows), screens, threads: parseCodexThreads(text.slice(at + separator.length)) };
+  }
+  /** The thread a live pane's status line names (thread-id), when it shows; a new chat's pane learns it here. */
+  private async follow(workspace: Workspace, pane: CodexPane, screen: CodexScreen | undefined): Promise<string | undefined> {
+    const reported = screen?.statusLine?.threadId?.toLowerCase();
+    if (!pane.sessionId || !codexAlive(pane) || !reported || !UUID.test(reported)) return pane.threadId;
+    if (!pane.threadId) {
+      await this.rebind(workspace, pane.id, pane.sessionId, reported);
+      this.alias(pane.sessionId, reported);
+    } else if (reported !== pane.threadId) {
+      // /clear or /new in the pane: Codex works on a new thread now, listed on its own; the old one is history.
+      await this.rebind(workspace, pane.id, reported, reported);
+      this.alias(pane.sessionId, pane.threadId);
+    } else return pane.threadId;
+    pane.sessionId = pane.threadId ? reported : pane.sessionId;
+    pane.threadId = reported;
+    return reported;
+  }
+  /** Name the pane's session and thread (a new chat's first status line, or /clear). */
+  private async rebind(workspace: Workspace, paneId: string, sessionId: string, thread: string) {
+    await this.transport.run(workspace, this.tmux('set-option', '-p', '-t', paneId, PANE_SESSION, sessionId, ';', 'set-option', '-p', '-t', paneId, PANE_THREAD, thread),
+      { tag: 'codex.rebind' }).catch(error => diagnostic.event('codex.rebind.failed', { paneId, error: String(error) }, 'warn'));
+    diagnostic.event('codex.rebind', { workspaceId: workspace.id, paneId, sessionId, thread });
+  }
+  /** A running pane's state by its screen (a dialog waits, the busy row works), with the background terminals Codex lists
+   * over its box (`background`, as Claude Code's discovery gives it: the sidebar shows it for a conversation not open). */
+  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'background'> {
+    if (!codexAlive(pane)) return { status: 'history' };
+    if (!capture?.trim()) return { status: 'unknown' };
+    const screen = parseCodexScreen(capture), status = codexScreenStatus(screen, pane.title);
+    const background = status === 'idle' ? countsSummary({ shells: screen.backgroundTerminals ?? 0, agents: 0, monitors: 0, workflows: 0 }) : undefined;
+    return { status, ...(background && { background }) };
+  }
+  /** `baselines`: where the sidebar last saw each conversation (sidebar-receipts.ts), for its unread markers. */
+  async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
+    const location = await this.locate(workspace);
+    const found = await this.survey(workspace, location.aliases);
+    const panes = found.panes.filter(pane => this.belongs(pane, location));
+    const rows = new Map((found.threads ?? []).map(row => [row.id, row]));
+    const sessions: SessionInfo[] = [], listed = new Set<string>();
+    for (const pane of panes) {
+      const capture = found.screens.get(pane.id);
+      const thread = await this.follow(workspace, pane, capture ? parseCodexScreen(capture) : undefined) ?? this.threadOf(pane.sessionId ?? '', pane);
+      const sessionId = pane.sessionId ?? thread;
+      if (!sessionId || listed.has(sessionId)) continue;
+      const row = thread ? rows.get(thread) : undefined;
+      listed.add(sessionId);
+      if (thread) listed.add(thread);
+      sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), ...(row?.titleSource && { titleSource: row.titleSource }),
+        ...(thread && { path: `codex:${thread}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
+        paneId: pane.id, mapping: 'exact', ...this.paneState(pane, capture) });
+    }
+    // Saved threads of the folder; one a new chat became stays under the chat's id. A folder whose saved conversations are
+    // not scanned (historyScan: false) lists only what runs or Lectern started; their titles still come from the list.
+    const owner = new Map([...this.aliases].map(([session, thread]) => [thread, session]));
+    for (const row of found.threads ?? []) {
+      if (!location.aliases.includes(row.cwd)) continue;
+      if (workspace.historyScan === false && !owner.has(row.id)) continue;
+      const id = owner.get(row.id) ?? row.id;
+      if (listed.has(id) || listed.has(row.id)) continue;
+      listed.add(id);
+      sessions.push({ id, title: row.title || t('backend.newConversation'), ...(row.titleSource && { titleSource: row.titleSource }),
+        path: `codex:${row.id}`, ...(row.updatedAt && { updatedAt: row.updatedAt }), mapping: 'unbound', status: 'history' });
+    }
+    await this.replyProgress(workspace, sessions, rows, baselines);
+    const paneInfos: PaneInfo[] = panes.map(pane => ({ id: pane.id, sessionName: pane.sessionName, cwd: pane.cwd, command: pane.command,
+      title: '', ...(pane.sessionId && { sessionId: pane.sessionId }), managed: true, active: codexAlive(pane) }));
+    diagnostic.event('codex.discovered', { workspaceId: workspace.id, panes: panes.length, sessions: sessions.length, listed: found.threads ? found.threads.length : 'unavailable' });
+    return { workspace, sessions, panes: paneInfos, ...(!found.threads && { diagnostic: t('codex.listUnavailable') }) };
+  }
+  /**
+   * Each listed conversation's `replyProgress`, as Claude Code's discovery gives it: its current rollout's inode and size
+   * and, past the position the sidebar last saw, the end of the newest finished reply (a task_complete with a message;
+   * a /compact's has none). Read again only for a thread the list says changed, at most 64 a time; a `.zst` (a week
+   * idle) is left out.
+   */
+  private async replyProgress(workspace: Workspace, sessions: SessionInfo[], rows: Map<string, CodexThread>, baselines?: ReplyBaselines) {
+    const entries = sessions.flatMap(session => {
+      const thread = session.path?.startsWith('codex:') ? session.path.slice(6) : undefined, file = thread && rows.get(thread)?.rollout;
+      return thread && file && /^\/[^\n\0]*\.jsonl$/.test(file) ? [{ session, thread, file }] : [];
+    });
+    const cacheKey = (thread: string) => `${workspace.id}:${thread}`;
+    const stale = entries.filter(({ thread }) => {
+      const cached = this.progress.get(cacheKey(thread)), updatedAt = rows.get(thread)?.updatedAt;
+      return !cached || !updatedAt || cached.updatedAt !== updatedAt;
+    }).slice(0, 64);
+    if (stale.length) {
+      try {
+        const lines = stale.map(({ session, thread, file }) => {
+          const after = baselines?.[session.id]?.offset;
+          return `lectern_progress ${thread} ${q(file)} ${after !== undefined && Number.isSafeInteger(after) && after >= 0 ? after : -1}`;
+        });
+        const { stdout } = await this.transport.run(workspace, `${REPLY_PROGRESS}\n${lines.join('\n')}`, { tag: 'codex.reply_progress', maxBytes: 1024 * 1024 });
+        for (const line of stdout.toString('utf8').split('\n')) {
+          const [id, inode, size, done] = line.trim().split(' ');
+          if (!id || !UUID.test(id) || !/^\d+$/.test(inode ?? '') || !/^\d+$/.test(size ?? '')) continue;
+          const value = { inode: inode!, size: +size!, ...(/^\d+$/.test(done ?? '') && { completedThrough: Math.min(+done!, +size!) }) };
+          const session = stale.find(entry => entry.thread === id)?.session, baseline = session && baselines?.[session.id];
+          // A reply found past a position in another file (a rewind's, since) says nothing about this one.
+          if (baseline && baseline.inode !== value.inode) delete value.completedThrough;
+          this.progress.set(cacheKey(id), { updatedAt: rows.get(id)?.updatedAt, value });
+        }
+        while (this.progress.size > 4096) this.progress.delete(this.progress.keys().next().value!);
+      } catch (error) { diagnostic.event('codex.reply_progress.failed', { workspaceId: workspace.id, error: String(error) }, 'warn'); }
+    }
+    for (const { session, thread } of entries) {
+      const value = this.progress.get(cacheKey(thread))?.value, baseline = baselines?.[session.id];
+      if (!value) continue;
+      session.replyProgress = { inode: value.inode, offset: value.size, ...(baseline?.inode === value.inode && baseline.offset > value.size && { reset: true }),
+        ...(baseline?.inode === value.inode && value.completedThrough !== undefined && { completedThrough: value.completedThrough }) };
+    }
+  }
+  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null): Promise<SessionInfo> {
+    if (normalizeSettingsPath(file)) throw new Error(t('codex.settingsFileUnsupported'));
+    const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
+    this.provisional.add(id);
+    return this.launch(workspace, id, undefined, undefined, choices, false);
+  }
+  /** `bypass`: Codex's --dangerously-bypass-approvals-and-sandbox (no approvals, no sandbox). */
+  async resumeSession(workspace: Workspace, sessionId: string, bypass = false, file: string | null = null, choices: LaunchChoices = {}): Promise<ResumedSession> {
+    if (normalizeSettingsPath(file)) throw new Error(t('codex.settingsFileUnsupported'));
+    const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
+    if (existing?.paneId && existing.status !== 'history') return existing;
+    const thread = this.threadOf(sessionId);
+    if (!thread) throw new Error('Cannot resume a missing transcript');
+    return this.launch(workspace, sessionId, thread, existing?.title, choices, bypass);
+  }
+  /** Codex takes the model and effort mid-conversation (/model): no restart needed. */
+  async relaunch(): Promise<SessionInfo> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  /** Start Codex in a pane of its own: `thread` resumes it (`codex resume <id>`), none starts a new one. The pane goes
+   * when Codex exits (exec). COLORTERM: with more than 16 colours and the background unknown Codex draws its box's rules,
+   * which the screen reader goes by (screen.ts). */
+  private async launch(workspace: Workspace, sessionId: string, thread?: string, title?: string, choices: LaunchChoices = {}, bypass = false): Promise<SessionInfo> {
+    return diagnostic.operation('codex.launch', { workspaceId: workspace.id, sessionId, action: thread ? 'resume' : 'create', bypass: bypass ? 1 : 0 }, async () => {
+      await this.requireTools(workspace, ['tmux', 'codex']);
+      const location = await this.locate(workspace);
+      const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
+      const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(), ...(model ? ['-m', model] : []),
+        ...(choices.effort ? ['-c', `model_reasoning_effort="${choices.effort}"`] : []), ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : [])];
+      const shell = `COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')}`;
+      const name = `${CODEX_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
+      const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(thread ? [[PANE_THREAD, thread]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
+        .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);
+      const { stdout } = await this.transport.run(workspace, this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', name,
+        '-c', location.cwd, `sh -c ${q(shell)}`, ...options), { tag: 'codex.launch' });
+      const paneId = stdout.toString('utf8').trim().split('\n')[0];
+      if (!/^%\d+$/.test(paneId)) throw new Error(t('codex.startFailed', { reason: 'tmux' }));
+      if (thread && thread !== sessionId) this.alias(sessionId, thread);
+      const named = await this.waitForStartup(workspace, paneId, !thread);
+      if (!thread && named) { await this.rebind(workspace, paneId, sessionId, named); this.alias(sessionId, named); }
+      diagnostic.event('codex.launch.bound', { workspaceId: workspace.id, sessionId, paneId, thread: thread ?? named });
+      const known = thread ?? named;
+      return { id: sessionId, title: title ?? t('backend.newConversation'), ...(known && { path: `codex:${known}` }), paneId, mapping: 'exact', status: 'idle' };
+    });
+  }
+  /** Until Codex shows its input box or a dialog that asks (folder trust, hooks review: the card answers it); the pane
+   * gone is a failed start. With `thread`: a box's status line names the new thread (shown before any message; looked
+   * for up to 3 s more), returned. */
+  private async waitForStartup(workspace: Workspace, paneId: string, thread: boolean): Promise<string | undefined> {
+    let boxSince: number | undefined;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', paneId, '#{pane_dead}|#{pane_current_command}')} 2>/dev/null || echo gone
+printf '\\0'
+${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.startup' });
+      const [state, capture = ''] = stdout.toString('utf8').split('\0');
+      if (state.trim() === 'gone' || state.startsWith('1|')) throw new Error(t('codex.startFailed', { reason: capture.trim().split('\n').slice(-3).join(' ') || 'exited' }));
+      const screen = parseCodexScreen(capture);
+      if (screen.dialog?.asks) return undefined;
+      if (screen.composer) {
+        const id = screen.statusLine?.threadId?.toLowerCase();
+        if (!thread || (id && UUID.test(id))) return id && UUID.test(id) ? id : undefined;
+        boxSince ??= Date.now();
+        if (Date.now() - boxSince > 3000) return undefined;
+      }
+      await delay(150);
+    }
+    throw new Error(t('codex.startFailed', { reason: 'timeout' }));
+  }
+  /** Codex takes its settings from its own config.toml and `-c`; a conversation's settings file (Claude Code's JSON) is
+   * not one of them yet. */
+  async inspectSettings(_workspace: Workspace, file: string | null): Promise<SettingsFileValidation> {
+    const settingsFile = normalizeSettingsPath(file);
+    return settingsFile ? { settingsFile: null, overrides: [], error: t('codex.settingsFileUnsupported') } : { settingsFile: null, overrides: [] };
+  }
+  async validateSettings(workspace: Workspace, file: string | null): Promise<{ validation: SettingsFileValidation; catalog?: ModelCatalog }> {
+    const validation = await this.inspectSettings(workspace, file);
+    return { validation, ...(!validation.error && { catalog: await this.modelCatalog(workspace) }) };
+  }
+  /** A rollout file of the history by its rollout id (cached: an earlier segment stays as it was). */
+  private async segmentFile(workspace: Workspace, rollout: string): Promise<SegmentFile | undefined> {
+    if (this.segments.has(rollout)) return this.segments.get(rollout);
+    const { stdout } = await this.transport.run(workspace, codexHeadScript('segment', rollout), { tag: 'codex.segment', maxBytes: 64 * 1024 * 1024 });
+    const head = decodeCodexHead(stdout), meta = head && sessionMeta(head.line);
+    const found = head && meta ? { file: head.file, inode: head.inode, meta } : undefined;
+    this.segments.set(rollout, found);
+    while (this.segments.size > 512) this.segments.delete(this.segments.keys().next().value!);
+    return found;
+  }
+  /** The thread's history up to its current file `current` (lineage.ts): the files before it found by their rollout ids. */
+  private async lineageOf(workspace: Workspace, current: { rollout: string; meta: CodexSessionMeta }): Promise<CodexLineage> {
+    for (let round = 0; ; round++) {
+      const lineage = codexLineage(current, rollout => this.segments.get(rollout)?.meta);
+      if (!lineage.missing || this.segments.has(lineage.missing) || round > 32) return lineage;
+      await this.segmentFile(workspace, lineage.missing);
+    }
+  }
+  /** The history a cursor of the session read pages of: the live read's, or found again (the same current file). */
+  private async historyOf(workspace: Workspace, sessionId: string, inode: string): Promise<{ lineage: CodexLineage; files: Map<string, { file: string; inode: string }>; legacy: boolean }> {
+    const state = this.reads.get(this.key(workspace, sessionId));
+    let current: { rollout: string; meta: CodexSessionMeta; file: string; inode: string; legacy: boolean } | undefined;
+    if (state && state.inode === inode) current = { rollout: state.rollout, meta: state.lineage.segments.at(-1)!.meta, file: state.file, inode: state.inode, legacy: state.legacy };
+    else {
+      const thread = this.threadOf(sessionId);
+      const { stdout } = thread ? await this.transport.run(workspace, codexHeadScript('thread', thread), { tag: 'codex.head', maxBytes: 64 * 1024 * 1024 }) : { stdout: Buffer.alloc(0) };
+      const head = decodeCodexHead(stdout), found = head && rolloutOf(head.file, head.line);
+      if (!head || !found || head.inode !== inode) throw new Error(t('backend.transcriptChanged'));
+      current = { ...found, file: head.file, inode: head.inode, legacy: isLegacyRollout(head.line) };
+    }
+    const lineage = await this.lineageOf(workspace, current);
+    const files = new Map<string, { file: string; inode: string }>([[current.rollout, { file: current.file, inode: current.inode }]]);
+    for (const segment of lineage.segments.slice(0, -1)) { const known = this.segments.get(segment.rollout); if (known) files.set(segment.rollout, known); }
+    return { lineage, files, legacy: current.legacy };
+  }
+  /** One target command: the panes, the session's pane captured with styles, and its thread's rollout from the cursor. */
+  private pollScript(sessionId: string, thread: string | undefined, state: ReadState | undefined, separator: string): string {
+    return `lectern_panes=$(${codexPaneProbe(this.tmux)})
+printf '%s\\0' "$lectern_panes"
+p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId.toLowerCase())} 'tolower($7) == s && $6 == "0" {print $1; exit}')
+if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-t')} "$p" 2>/dev/null; fi
+printf '%s' ${q(separator)}
+${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.inode, offset: state.offset }) : "printf 'missing\\n'"}`;
+  }
+  private unread(sessionId: string): ReadResult {
+    return { session: { id: sessionId, title: t('backend.newConversation'), mapping: 'unbound', status: 'history' }, screen: '', viewport: '', jsonl: Buffer.alloc(0), reset: false, active: false, hasMore: false };
+  }
+  /** The conversation's new records (from a turn's start on a first read), its pane and the screen (adapter.ts). */
+  async readSession(workspace: Workspace, sessionId: string, again = true): Promise<ReadResult> {
+    return diagnostic.operation('codex.read', { workspaceId: workspace.id, sessionId }, async () => {
+      const location = await this.locate(workspace);
+      const key = this.key(workspace, sessionId);
+      const thread = this.threadOf(sessionId);
+      let state = this.reads.get(key);
+      if (state && state.thread !== thread) state = undefined;
+      const separator = `__LECTERN_CODEX_${randomUUID()}__`;
+      const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, thread, state, separator), { tag: 'codex.poll', maxBytes: 40 * 1024 * 1024 });
+      const at = stdout.indexOf(separator);
+      if (at < 0) throw new Error('Incomplete Codex CLI poll response');
+      const [paneText = '', capture = ''] = stdout.subarray(0, at).toString('utf8').split('\0');
+      const pane = parseCodexPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
+      const live = !!pane && codexAlive(pane);
+      const screen = live ? parseCodexScreen(capture) : undefined;
+      if (pane && live) {
+        const named = await this.follow(workspace, pane, screen);
+        // /clear in the pane: it is another session's now; this one reads as history.
+        if (pane.sessionId !== sessionId.toLowerCase()) return again ? this.readSession(workspace, sessionId, false) : this.unread(sessionId);
+        // A new chat's thread, named in this read (or known to its pane only): its rollout is read right away.
+        if (named && named !== thread) { this.alias(sessionId, named); if (again) return this.readSession(workspace, sessionId, false); }
+      }
+      const window = decodeCodexWindow(stdout.subarray(at + separator.length));
+      const reset = !window.same && (!state || window.missing || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
+      let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0;
+      if (!window.missing && !window.same) {
+        if (reset || !state) {
+          const meta = window.meta ? rolloutOf(window.file, window.meta) : undefined;
+          const current = meta ?? { rollout: rolloutIdOf(window.file) ?? thread!, meta: { id: thread! } };
+          const lineage = await this.lineageOf(workspace, current);
+          state = { thread: thread!, file: window.file, inode: window.inode, size: window.size, offset: window.start, pending: Buffer.alloc(0), rollout: current.rollout, lineage,
+            context: segmentContext(lineage.segments.at(-1)!, { sessionId, ...(!current.meta.cwd && { cwd: location.cwd }) }), topology: new CodexTopology(),
+            legacy: !!window.meta && isLegacyRollout(window.meta) };
+        }
+        const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
+        const read = completeLines(data, !reset || window.aligned, reset ? window.start : window.start - state.pending.length);
+        skipped = read.skipped;
+        const context = { ...state.context, tokens: (sample: CodexTokenSample) => { tokens = keptSample(tokens, sample); } };
+        records = state.legacy ? translateLegacyLines(read.lines, context, state.topology) : translateLines(read.lines, context, state.topology);
+        const end = window.start + window.data.length;
+        this.reads.set(key, { ...state, size: window.size, offset: end, pending: data.subarray(read.consumed), tokens });
+        state = this.reads.get(key);
+      } else if (window.missing) { this.reads.delete(key); state = undefined; }
+      const end = state ? state.offset : 0, size = state?.size ?? 0;
+      const logical = reset && state ? logicalOffset(state.lineage, state.rollout, window.start + skipped) : undefined;
+      const olderCursor: HistoryCursor | undefined = logical ? { before: logical, inode: state!.inode, size } : undefined;
+      // The screen decides: a dialog that asks waits, the busy row works. A message just sent whose turn Codex has not
+      // drawn yet is at work (agy/send-start.ts; Codex 0.177.3 drew it 27 ms after Enter here).
+      const starting = live && this.starts.starting(pane!.id, !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
+      const shown = screen ? codexScreenStatus(screen, pane!.title) : undefined;
+      const nativeStatus = !live ? undefined : shown === 'waiting' ? 'waiting' : shown === 'working' || starting ? 'busy' : screen!.backgroundTerminals ? 'shell' : 'idle';
+      const nativeWaitingFor = nativeStatus === 'waiting' ? waitingFor(screen!) ?? 'dialog open' : undefined;
+      // Model, level, context against where Codex compacts, quota (observation.ts), with the machine's list once read.
+      const catalog = this.machineCatalogs.get(machineKey(workspace));
+      const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog }) : undefined;
+      const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
+      const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle';
+      const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }),
+        ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }),
+        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
+      return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
+          mapping: pane ? 'exact' : 'unbound', status },
+        screen: '', viewport: '', jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
+        hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
+        ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
+        ...(observation && { statusLine: observation, statusLineManaged: true }), ...(catalog?.codex && { endpointBilling: codexEndpointBilling(catalog.codex.route) }),
+        ...(live && { terminalFrame: frame(pane!, capture) }),
+        screenCapturedAt: new Date().toISOString(), cli: { kind: 'codex', read } };
+    });
+  }
+  /** The page before `cursor` (a position in the whole history, lineage.ts logicalOffset): in the same file while bytes are
+   * left before it, then the file before it at its part's end; from a turn's start (read.ts codexOlderScript). */
+  async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
+    if (cursor.before <= 0) return { jsonl: Buffer.alloc(0) };
+    const { lineage, files, legacy } = await this.historyOf(workspace, sessionId, cursor.inode);
+    const position = fileOffset(lineage, cursor.before);
+    const at = position && olderRead(lineage, { rollout: position.rollout, before: position.offset });
+    const segment = at && lineage.segments.find(item => item.rollout === at.rollout), file = at && files.get(at.rollout);
+    if (!at || !segment || !file) return { jsonl: Buffer.alloc(0) };
+    const bytes = Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024)));
+    const { stdout } = await this.transport.run(workspace, codexOlderScript(file.file, file.inode, at.before, bytes), { tag: 'codex.older', maxBytes: 80 * 1024 * 1024 });
+    const page = decodeCodexOlder(stdout, at.before, bytes);
+    if (page.changed) throw new Error(t('backend.transcriptChanged'));
+    const location = await this.locate(workspace);
+    const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
+    const context = segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), topology = new CodexTopology();
+    // Line by line, as one pass: where each line's records start in the page, at what position in the history, so that a
+    // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes).
+    const records: JsonRecord[] = [], lineStarts: { at: number; offset: number }[] = [];
+    let offset = 0;
+    for (const line of lines) {
+      const own = legacy && segment === lineage.segments.at(-1) ? translateLegacyLines([line], context, topology) : translateLines([line], context, topology);
+      if (!own.length) continue;
+      lineStarts.push({ at: offset, offset: segment.logicalStart + line.offset });
+      for (const record of own) { records.push(record); offset += Buffer.byteLength(JSON.stringify(record)) + 1; }
+    }
+    const before = segment.logicalStart + page.start + skipped;
+    return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), lineStarts,
+      ...(before > 0 && { olderCursor: { before, inode: cursor.inode, size: cursor.size } }) };
+  }
+  /** The turns before `cursor` for the rail, walked back from `tip` (the record the oldest loaded one hangs off) to the
+   * nearest compaction or the history's start: one awk pass a file of the history (turn-index.ts), newest file first. */
+  async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
+    const named = parseRecordId(tip);
+    if (!named) return { entries: [] };
+    const { lineage, files } = await this.historyOf(workspace, sessionId, cursor.inode);
+    const position = fileOffset(lineage, cursor.before), location = await this.locate(workspace);
+    let index = lineage.segments.findIndex(segment => segment.rollout === named.rollout);
+    if (index < 0 || !position) return { entries: [] };
+    const entries: TurnScan['entries'] = [];
+    for (let first = true; index >= 0; index--, first = false) {
+      const segment = lineage.segments[index], file = files.get(segment.rollout);
+      // A compressed file is left out (its turns show once its pages are read).
+      if (!file || file.file.endsWith('.zst')) break;
+      const before = first && segment.rollout === position.rollout ? position.offset : segment.end ?? 0;
+      if (before <= 0) continue;
+      const { stdout } = await this.transport.run(workspace, codexTurnIndexScript(q(file.file), { before, inode: file.inode }, { tip: first ? named.ordinal : -1 }),
+        { tag: 'codex.turn_index', maxBytes: 64 * 1024 * 1024, timeoutMs: 20_000 + Math.ceil(before / 5_000) });
+      const output = stdout.toString('utf8');
+      if (!output.startsWith('ok\n')) throw new Error(t('backend.transcriptChanged'));
+      const scan = parseCodexTurnIndex(output.slice(3), segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), segment.logicalStart);
+      entries.unshift(...scan.entries);
+      if (scan.compaction) return { entries, compaction: scan.compaction };
+    }
+    return { entries };
+  }
+  // Background terminals' output, subagents, forks, renames, rewinds and /side come with their own branches (PLAN.md).
+  async readTaskOutput(): Promise<TaskOutputRead> { return { found: false }; }
+  async listSubagents(): Promise<SubagentFile[]> { return []; }
+  async readSubagent(): Promise<SubagentRead> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  async readSubagentOlder(): Promise<HistoryPage> { return { jsonl: Buffer.alloc(0) }; }
+  async forkSession(): Promise<{ original: SessionInfo; fork: SessionInfo }> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  async renameSession(): Promise<SessionInfo> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  async rewindTo(): Promise<{ restoredDraft: string }> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  async askBtw(): Promise<string[]> { throw new Error(t('backend.notSupported', agentWords('codex'))); }
+  async skillCatalog(): Promise<CompletionItem[]> { return []; }
+  /** The machine's model list as Codex's /model offers it (models.ts: its catalog, its configuration, the sign-in; no
+   * request, no quota), read in the folder (a trusted project's .codex/config.toml counts). Kept for the status row. */
+  async modelCatalog(workspace: Workspace): Promise<ModelCatalog> {
+    const machine = machineKey(workspace);
+    const { stdout } = await this.transport.run(workspace, codexModelsScript({ command: this.command, cwd: workspace.cwd, known: this.catalogs.known(machine) }),
+      { tag: 'codex.models', timeoutMs: 70_000, maxBytes: 4 * 1024 * 1024 });
+    const catalog = codexModelCatalog(this.catalogs.resolve(machine, parseCodexModelsOutput(stdout.toString('utf8'))));
+    this.machineCatalogs.set(machine, catalog);
+    while (this.machineCatalogs.size > 64) this.machineCatalogs.delete(this.machineCatalogs.keys().next().value!);
+    return catalog;
+  }
+  /** "发现会话": the folders Codex's threads on a machine started in (its threads list), and which still exist. */
+  async scanHistory(target: Pick<Workspace, 'kind' | 'host' | 'port'>): Promise<HistoryScan> {
+    const workspace: Workspace = { id: 'codex-history', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port, agent: 'codex' };
+    const { stdout } = await this.transport.run(workspace, codexThreadsScript(), { tag: 'codex.history', timeoutMs: 120_000, maxBytes: 32 * 1024 * 1024 });
+    const threads = parseCodexThreads(stdout.toString('utf8'));
+    if (!threads) throw new Error(t('codex.listUnavailable'));
+    const folders = [...new Set(threads.map(thread => thread.cwd))].slice(0, 1000);
+    const { stdout: found } = await this.transport.run(workspace, foldersExistScript(folders), { tag: 'codex.history.folders', timeoutMs: 30_000 });
+    const there = new Set(folders.filter((_, index) => found.toString('ascii')[index] === '1'));
+    const scan = codexHistoryProjects(threads.filter(thread => folders.includes(thread.cwd)), folder => there.has(folder), threads.length);
+    return { ...scan, truncated: scan.truncated || folders.length >= 1000 };
+  }
+  /** The session's running pane, checked again right before keys go to it. */
+  private async livePane(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }): Promise<CodexPane> {
+    return checkedPane(await this.panes(workspace), sessionId, expected);
+  }
+  private async capture(workspace: Workspace, paneId: string, styles = false): Promise<string> {
+    const { stdout } = await this.transport.run(workspace, `${this.tmux('capture-pane', '-p', ...(styles ? ['-e'] : []), '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.capture' });
+    return stdout.toString('utf8');
+  }
+  /**
+   * Keys (or a paste: `input` into tmux's buffer, then pasted) in one target command: the pane checked (the same id and
+   * process, the session's, alive) and rows `span` of `frame` still those read; then the keys, a wait on the target
+   * until the screen changes (every 20 ms, at most 40 times) and the screen read back: one round trip over SSH.
+   * Refused (nothing sent): CodexKeyNotSent. The transport failing after the guards: the keys may have gone. `frame`
+   * may have styles (the guard compares the rows' text); the screen comes back with them.
+   */
+  private async keyCommand(workspace: Workspace, pane: CodexPane, frame: string, span: { top: number; footer: number }, keys: string[], input?: string): Promise<string> {
+    const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
+    const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
+    const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
+    const refused = `LECTERN_CODEX_NOT_SENT_${randomUUID()}`, sent = `LECTERN_CODEX_SENT_${randomUUID()}`, buffer = `lectern-codex-${randomUUID().slice(0, 8)}`;
+    // A paste's text is read into tmux's buffer first (the command's input is then always read), dropped when refused.
+    const send = input === undefined ? this.tmux('send-keys', '-t', pane.id, ...keys)
+      : `${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)}${keys.length ? ` && ${this.tmux('send-keys', '-t', pane.id, ...keys)}` : ''}`;
+    const refuse = `{ ${input === undefined ? '' : `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null; `}printf '%s' ${q(refused)}; exit 0; }`;
+    const { stdout } = await this.transport.run(workspace, `${input === undefined ? '' : `${this.tmux('load-buffer', '-b', buffer, '-')} || { printf '%s' ${q(refused)}; exit 0; }\n`}[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || ${refuse}
+lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+[ "\${lectern_digest%% *}" = ${q(spanDigest(frame.replace(SGR, ''), span))} ] || ${refuse}
+lectern_before=$(${capture})
+${send}
+lectern_wait=0
+while [ "$lectern_wait" -lt 40 ]; do sleep 0.02; [ "$(${capture})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done
+printf '%s' ${q(sent)}
+${this.tmux('capture-pane', '-p', '-e', '-t', pane.id)} 2>/dev/null
+exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !== undefined && { input }) });
+    const text = stdout.toString('utf8');
+    if (text === refused) throw new CodexKeyNotSent();
+    const at = text.indexOf(sent);
+    if (at < 0) throw new PermissionInputUnconfirmed();
+    return text.slice(at + sent.length);
+  }
+  /**
+   * A message into Codex's empty box as one bracketed paste (send.ts codexPasteText), checked there, then Enter: while a
+   * reply runs, Tab instead (Codex queues it for after the turn: user's choice, 2026-12-12) unless `mode` is a steer (Enter
+   * mid-turn: Codex takes it into the running turn). Both keys are bound to the box as checked. Never Ctrl+C or Ctrl+D
+   * (an empty idle box quits Codex at once). Done once the box is empty again; a text still there is said, not resent.
+   */
+  async sendMessage(workspace: Workspace, sessionId: string, text: string, mode: 'send' | 'queue' | 'steer' = 'send'): Promise<void> {
+    if (!text.trim()) throw new Error(t('controller.invalidMessage'));
+    // eslint-disable-next-line no-control-regex
+    if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n?/g, '\n'))) throw new Error(t('controller.invalidMessage'));
+    const pane = await this.livePane(workspace, sessionId);
+    const pasted = codexPasteText(text);
+    // The paste is bound to the box as read; refused (Codex redrew it: nothing sent), read again, at most three times.
+    let before: CodexScreen, frame: string | undefined;
+    for (let attempt = 0; frame === undefined; attempt++) {
+      const frame0 = await this.capture(workspace, pane.id, true);
+      before = parseCodexScreen(frame0);
+      const refusal = codexBoxRefusal(before);
+      if (refusal === 'no-box') throw new Error(t('controller.nativeInputBusyWait'));
+      if (refusal) throw new Error(t('codex.draftInBox'));
+      const box = before.composer!;
+      try { frame = await this.keyCommand(workspace, pane, frame0, { top: box.span.top, footer: box.span.bottom }, [], pasted); }
+      catch (error) {
+        if (!(error instanceof CodexKeyNotSent)) throw error;
+        if (attempt >= 2) throw new Error(t('controller.nativeInputBusyWait'));
+        await delay(150);
+      }
+    }
+    let landed: CodexScreen | undefined;
+    for (let attempt = 0; attempt < 20 && !landed; attempt++) {
+      const screen = parseCodexScreen(frame);
+      if (codexPasteLanded(screen.composer, pasted) && !screen.composer!.popup) landed = screen;
+      else { await delay(100); frame = await this.capture(workspace, pane.id, true); }
+    }
+    if (!landed) {
+      await this.eraseBox(workspace, pane, frame, pasted).catch(() => {});
+      throw new Error(t('codex.notLanded'));
+    }
+    const busy = !!before!.busy || !!landed.busy || this.starts.pending(pane.id);
+    const key = busy && mode !== 'steer' ? 'Tab' : 'Enter';
+    await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
+    // The key bound to the box holding the paste; refused, again while the box still holds it (three times at most).
+    let after: string | undefined;
+    for (let attempt = 0; after === undefined; attempt++) {
+      const box = parseCodexScreen(frame).composer;
+      if (!box || !codexPasteLanded(box, pasted)) throw new Error(t('codex.notSent'));
+      try { after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [key]); }
+      catch (error) {
+        if (!(error instanceof CodexKeyNotSent) || attempt >= 2) throw error instanceof CodexKeyNotSent ? new Error(t('codex.notSent')) : error;
+        await delay(100); frame = await this.capture(workspace, pane.id, true);
+      }
+    }
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const box = parseCodexScreen(after).composer;
+      if (box?.empty || !box) break;
+      if (attempt === 29) throw new Error(t('codex.sendUnconfirmed'));
+      await delay(100); after = await this.capture(workspace, pane.id, true);
+    }
+    if (key === 'Enter' && !busy) this.starts.note(pane.id);
+    diagnostic.event('codex.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, key, mode, length: text.length });
+  }
+  /**
+   * The running conversation's model or level, for this session only (settings.ts: `/model [<slug>] --reasoning=<level>`,
+   * config.toml untouched, so the machine's list need not be read again): typed into the idle, empty box as one paste,
+   * checked there, Enter, then Codex's own answer read (its "Model changed to …" row, its "■ …" refusal, or the status
+   * line). A refusal says Codex's words; Codex still starting is tried once more. Never typed twice otherwise.
+   */
+  async switchSetting(workspace: Workspace, sessionId: string, expectedPid: number | undefined, kind: 'model' | 'effort', value: string, label: string): Promise<void> {
+    const pane = await this.livePane(workspace, sessionId);
+    if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
+    for (let attempt = 0; ; attempt++) {
+      const before = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(before), box = screen.composer;
+      if (codexBoxRefusal(screen) || screen.busy || screen.pending || !box) throw new Error(t('controller.confirmIdleEmpty'));
+      const command = codexSwitchCommand(kind, value, { effort: screen.statusLine?.reasoning }, this.machineCatalogs.get(machineKey(workspace)));
+      let frame = await this.keyCommand(workspace, pane, before, { top: box.span.top, footer: box.span.bottom }, [], command)
+        .catch(error => { if (error instanceof CodexKeyNotSent) throw new Error(t('controller.confirmIdleEmpty')); throw error; });
+      for (let read = 0; read < 20 && !codexBoxHolds(parseCodexScreen(frame).composer, command); read++) { await delay(100); frame = await this.capture(workspace, pane.id, true); }
+      const typed = parseCodexScreen(frame).composer;
+      if (!codexBoxHolds(typed, command)) { await this.eraseBox(workspace, pane, frame, command); throw new Error(t('codex.dialogChanged')); }
+      let after = await this.keyCommand(workspace, pane, frame, { top: typed!.span.top, footer: typed!.span.bottom }, ['Enter'])
+        .catch(error => { if (error instanceof CodexKeyNotSent) throw new Error(t('codex.notSent')); throw error; });
+      const expected = kind === 'model' ? { model: value, label, ...(command.includes('--reasoning=') && { effort: screen.statusLine?.reasoning }) } : { effort: value };
+      for (const end = Date.now() + 3000; ; await delay(120), after = await this.capture(workspace, pane.id, true)) {
+        const outcome = codexSwitchOutcome(before, after, expected);
+        if (outcome.state === 'confirmed') return;
+        if (outcome.state === 'refused' && outcome.retry && attempt === 0) { await delay(1000); break; }
+        if (outcome.state === 'refused') throw new Error(outcome.message);
+        if (outcome.state === 'other' || Date.now() > end) throw new Error(t('controller.processChangedConfirm'));
+      }
+    }
+  }
+  /** Take back what Lectern pasted into the box (a paste that did not land as it should): from the end, Ctrl+U (the line
+   * up to the cursor) and Backspace (into the line above) for each of its lines, bound to the box as read; never Esc (it
+   * stops a reply) nor Ctrl+C (an empty box quits Codex). True once the box shows empty. */
+  private async eraseBox(workspace: Workspace, pane: CodexPane, frame: string, pasted: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const box = parseCodexScreen(frame).composer;
+      if (!box) return false;
+      if (box.empty) return true;
+      const lines = Math.min(400, Math.max(pasted.split('\n').length, box.text.split('\n').length) + 1);
+      const keys = ['End', ...Array.from({ length: lines }, () => ['C-u', 'BSpace']).flat(), 'C-u'];
+      try { frame = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, keys); }
+      catch (error) { if (!(error instanceof CodexKeyNotSent)) throw error; frame = await this.capture(workspace, pane.id, true); continue; }
+      for (let read = 0; read < 10; read++) {
+        if (parseCodexScreen(frame).composer?.empty) return true;
+        await delay(60); frame = await this.capture(workspace, pane.id, true);
+      }
+    }
+    return false;
+  }
+  async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: TurnAction): Promise<TurnActionResult & { restoredDraft?: undefined; partial?: undefined }> {
+    if (action.kind === 'queue' || action.kind === 'steer') {
+      await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+      await this.sendMessage(workspace, sessionId, action.text, action.kind);
+      return {};
+    }
+    if (action.kind !== 'stop') throw new Error(t('backend.notSupported', agentWords('codex')));
+    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    // A message just sent whose turn Codex has not drawn yet: its busy row is waited for (a second at most) before Esc.
+    const starting = this.starts.pending(pane.id);
+    this.starts.forget(pane.id);
+    const { stdout } = await this.transport.run(workspace, stopScript(this.tmux, pane.id, starting ? 50 : 1), { tag: 'codex.stop' });
+    diagnostic.event('codex.stop', { workspaceId: workspace.id, sessionId, paneId: pane.id, starting, sent: stdout.toString('ascii').trim() === 'sent' });
+    return {};
+  }
+  /** Answer the dialog a card shows (dialog-keys.ts): one round trip to read the pane and screen, then one a key. True
+   * when the dialog closed (the card can go now). */
+  async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean> {
+    let pane: CodexPane | undefined;
+    const started = Date.now();
+    const answer = await answerCodexDialog({
+      observe: async () => {
+        const separator = `__LECTERN_CODEX_${randomUUID()}__`;
+        const { stdout } = await this.transport.run(workspace, `${codexPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-e', '-t', paneId)} 2>/dev/null`, { tag: 'codex.dialog_observe' });
+        const text = stdout.toString('utf8'), at = text.indexOf(separator);
+        if (at < 0) throw new Error(t('codex.dialogChanged'));
+        pane = checkedPane(parseCodexPanes(text.slice(0, at)), sessionId, { paneId, pid: panePid });
+        return text.slice(at + separator.length);
+      },
+      capture: () => this.capture(workspace, paneId, true),
+      key: (frame, span, keys) => this.keyCommand(workspace, pane!, frame, span, keys),
+    }, card, action);
+    diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
+    return answer.closed;
+  }
+  /** Quit Codex in this pane: `/quit` typed into its idle, empty box (Codex saves the thread and exits; the pane goes
+   * with it), checked gone; a pane busy, asking or not gone in QUIT_MS is closed. The conversation stays as history,
+   * returned as the folder lists it now (`rediscover`; quitting closes many and reads nothing afterwards). */
+  async closeSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, idleOnly = false, rediscover = true): Promise<SessionInfo | null> {
+    const pane = (await this.panes(workspace)).find(item => item.id === paneId);
+    // A negative PID: closing a listed conversation when quitting, the pane's own PID not known.
+    if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
+    if (pane && idleOnly && codexAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
+    if (pane && codexAlive(pane) && !await this.quit(workspace, pane).catch(() => false))
+      await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.close' });
+    else if (pane && !codexAlive(pane)) await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.close' });
+    const thread = pane?.threadId ?? this.threadOf(sessionId);
+    if (thread && thread !== sessionId) this.alias(sessionId, thread);
+    this.starts.forget(paneId);
+    if (!thread) return null;
+    // The chat replaces its sidebar row with this (App's closeConversation), which the tab and the title bar name too.
+    const listed = rediscover ? await this.discover(workspace).then(found => found.sessions.find(item => item.id === sessionId), error => {
+      diagnostic.event('codex.close.rediscover_failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn');
+    }) : undefined;
+    return listed ?? { id: sessionId, title: t('backend.newConversation'), path: `codex:${thread}`, mapping: 'unbound', status: 'history' };
+  }
+  /** `/quit` in the idle, empty box (pasted, seen there with its completion row, then Enter), and the pane gone. */
+  private async quit(workspace: Workspace, pane: CodexPane): Promise<boolean> {
+    const frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
+    if (codexBoxRefusal(screen) || screen.busy || screen.pending) return false;
+    const box = screen.composer!;
+    let after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [], '/quit');
+    for (let attempt = 0; attempt < 15 && parseCodexScreen(after).composer?.text.trim() !== '/quit'; attempt++) { await delay(100); after = await this.capture(workspace, pane.id, true); }
+    const typed = parseCodexScreen(after).composer;
+    if (typed?.text.trim() !== '/quit') { await this.eraseBox(workspace, pane, after, '/quit'); return false; }
+    await this.keyCommand(workspace, pane, after, { top: typed.span.top, footer: typed.span.bottom }, ['Enter']).catch(error => { if (!(error instanceof PermissionInputUnconfirmed)) throw error; });
+    for (const end = Date.now() + QUIT_MS; Date.now() < end; await delay(100)) {
+      const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', pane.id, '#{pane_dead}')} 2>/dev/null || echo gone`, { tag: 'codex.quit' });
+      if (stdout.toString('ascii').trim() !== '0') return true;
+    }
+    return false;
+  }
+  /** Running conversations of a folder with their pane PIDs (quitting). */
+  async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
+    const location = await this.locate(workspace);
+    const found = await this.survey(workspace, []);
+    return found.panes.filter(pane => codexAlive(pane) && this.belongs(pane, location) && pane.sessionId).map(pane => ({ id: pane.sessionId!,
+      title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const, status: this.paneState(pane, found.screens.get(pane.id)).status }));
+  }
+  /** The pane keys may go to (terminal takeover): Codex running there, the PID the caller verified. */
+  async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {
+    const pane = await this.livePane(workspace, sessionId);
+    if (pid !== undefined && pane.pid !== pid) throw new Error('Terminal pane process changed; enable control again before sending input');
+    return { id: pane.id, pid: pane.pid };
+  }
+  /** Whether the conversation is idle now (closing idle ones when quitting): the box shown, no turn, nothing pending, no
+   * background terminal, no dialog. */
+  async idle(workspace: Workspace, paneId: string): Promise<boolean> {
+    const screen = parseCodexScreen(await this.capture(workspace, paneId, true));
+    return !!screen.composer && !screen.busy && !screen.pending && !screen.backgroundTerminals && !screen.dialog;
+  }
+}
+
+/** The newest token_count for the status row: its context, and the quota of Codex's own limit (limit_id "codex"; a
+ * model's own limit, another id, keeps the one before). */
+function keptSample(previous: CodexTokenSample | undefined, sample: CodexTokenSample): CodexTokenSample {
+  const id = sample.rateLimits?.limit_id;
+  if (id === undefined || id === null || id === 'codex' || !previous?.rateLimits) return sample;
+  return { ...sample, rateLimits: previous.rateLimits };
+}
+/** A machine as the model lists are kept by (models.ts CodexCatalogs). */
+const machineKey = (workspace: Pick<Workspace, 'kind' | 'host' | 'port'>) => `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}`;
+/** The session's running pane among `panes`, as keys may go to it: Codex alive there, the expected pane and process. */
+function checkedPane(panes: CodexPane[], sessionId: string, expected?: { paneId: string; pid: number }): CodexPane {
+  const pane = panes.find(item => item.sessionId === sessionId.toLowerCase());
+  if (!pane || pane.dead) throw new Error(t('codex.noPane'));
+  if (!codexAlive(pane)) throw new Error(t('codex.notCodex'));
+  if (expected && (expected.paneId !== pane.id || expected.pid !== pane.pid)) throw new Error(t('controller.sessionOrTerminalChanged'));
+  return pane;
+}
+/** A turn's end among records read (the translation's turn_duration, its hidden end of a /compact or `!` turn, an
+ * interruption, an error). */
+function turnEnded(records: JsonRecord[]): boolean {
+  return records.some(record => (record.type === 'system' && (record.subtype === 'turn_duration' || record.codexLine === 'task_complete'))
+    || record.isApiErrorMessage === true || (record.type === 'user' && JSON.stringify((record.message as { content?: unknown } | undefined)?.content ?? '').includes('[Request interrupted by user]')));
+}
+/** Esc for a stop, in one target command, only while the screen says a turn runs and no dialog is open: the busy row
+ * ("• Working (3s • esc to interrupt)") or, while text streams, the hint row's "esc to interrupt" (a question's footer
+ * says it too, between "|"). On an idle box Esc would arm Codex's rewind; on a dialog it would answer it, which is the
+ * user's to do. `polls` reads 20 ms apart (a turn just sent may not show yet). Prints "sent" or "idle". */
+function stopScript(tmux: (...args: string[]) => string, paneId: string, polls: number): string {
+  return `lectern_try=0
+while [ "$lectern_try" -lt ${polls} ]; do
+  lectern_rows=$(${tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null | sed '/^[[:space:]]*$/d')
+  if printf '%s\n' "$lectern_rows" | tail -n 14 | grep -q 'esc to interrupt)' || printf '%s\n' "$lectern_rows" | tail -n 1 | grep -E 'esc (twice )?to interrupt' | grep -qv '[|]'; then
+    ${tmux('send-keys', '-t', paneId, 'Escape')}; printf sent; exit 0
+  fi
+  lectern_try=$((lectern_try + 1)); sleep 0.02
+done
+printf idle`;
+}
+/** Each line "<thread> <inode> <size> <end of the newest finished reply after the offset, or ->" (replyProgress). */
+const REPLY_AWK = `NR == 1 && skip { o += length($0) + 1; next }
+{ e = o + length($0) + 1
+  if (index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"task_complete\\"") && !index($0, "\\"last_agent_message\\":null")) last = e
+  o = e }
+END { if (last) print last; else print "-" }`;
+const REPLY_PROGRESS = `lectern_progress() {
+  f=$2
+  [ -f "$f" ] || return 0
+  set -- "$1" "$3" "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
+  done=-
+  if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
+    if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi
+    done=$(tail -c +$((s + 1)) "$f" | LC_ALL=C awk -v o="$s" -v skip="$([ "$2" -gt 0 ] && echo 1 || echo 0)" ${q(REPLY_AWK)})
+  fi
+  printf '%s %s %s %s\\n' "$1" "$3" "$4" "$done"
+}`;

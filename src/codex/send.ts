@@ -1,0 +1,43 @@
+import type { CodexComposer, CodexScreen } from './screen';
+
+/**
+ * What Lectern pastes into Codex CLI's box for a message, and how it knows the paste landed (research/tui.md §3, §5;
+ * probed 2026-12-12 with 0.177.3). Only bracketed pastes: Codex reads characters typed fast as a paste burst and takes
+ * an Enter within 120 ms of them as a newline. A paste that starts with `!` switches the box to shell mode (Enter runs
+ * it here, not through the model) and one starting with an unknown `/name` is refused as an unknown command: a leading
+ * space keeps either a prompt (Codex trims it when it submits). A text ending in `@word` or `$word` leaves the mention or
+ * skill list open, where Enter picks an entry: a trailing space closes it. Over LARGE_PASTE characters Codex folds the
+ * paste into "[Pasted Content N chars]" (N counts the paste's characters, the space included) and sends it whole.
+ */
+export const LARGE_PASTE = 1000;
+
+/** The text pasted for a message (`command`: a slash command Lectern means Codex to run, sent as it is). */
+export function codexPasteText(text: string, command = false): string {
+  const body = text.replace(/\r\n?/g, '\n');
+  const lead = !command && /^[!/]/u.test(body) ? ' ' : '';
+  const trail = /(?:^|\s)[@$]\S*$/u.test(body) ? ' ' : '';
+  return lead + body + trail;
+}
+const flat = (value: string) => value.replace(/\s+/gu, '');
+/** The box holds `pasted` (codexPasteText's) and nothing else: whole; folded into its placeholder; or, a tall draft
+ * scrolled in the box, its rows a tail of it (more than one row shown). */
+export function codexPasteLanded(composer: CodexComposer | undefined, pasted: string): boolean {
+  if (!composer || composer.empty) return false;
+  const chars = [...pasted].length;
+  if (chars > LARGE_PASTE) return /^\[Pasted Content (\d+) chars\](?: #\d+)?$/u.exec(composer.text.trim())?.[1] === String(chars);
+  if (!composer.folded) return flat(composer.text) === flat(pasted);
+  const shown = flat(composer.text);
+  return composer.text.includes('\n') && shown.length > 0 && flat(pasted).endsWith(shown);
+}
+/** What keeps Lectern from pasting a message into the box now: no box (a dialog, a panel, Codex starting or gone), a
+ * draft there, a completion list open, the box in shell mode. */
+export function codexBoxRefusal(screen: CodexScreen): 'no-box' | 'draft' | 'popup' | 'shell' | undefined {
+  const box = screen.composer;
+  if (!box || screen.dialog || screen.panel || screen.view) return 'no-box';
+  if (box.shell) return 'shell';
+  if (box.popup) return 'popup';
+  if (!box.empty) return 'draft';
+  return undefined;
+}
+/** A turn runs on screen: its busy row, or the hint row's "esc to interrupt" while text streams. */
+export const codexTurnRuns = (screen: CodexScreen) => !!screen.busy;

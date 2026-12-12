@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseHostProbe } from '../src/backend/host-probe';
 import {
   CLAUDE_INSTALL, claudeHints, compareVersions, isMissingToolsError, linuxFamily, missingTools, missingToolsMessage,
-  outdatedClaude, agyVersionNotice, TESTED_AGY, machineParams, systemLabel, tmuxHints, toolList, versionNumber, type HostTools,
+  outdatedClaude, agyVersionNotice, TESTED_AGY, codexVersionNotice, TESTED_CODEX, installHints, machineParams, systemLabel, tmuxHints, toolList, versionNumber, type HostTools,
 } from '../src/shared/host-tools';
 import { setLocale, t, translate } from '../src/shared/i18n';
 import { probeReply, type ProbeFields } from './helpers/host-probe';
@@ -18,7 +18,7 @@ test('the probe reply is parsed into the system, package managers and both tools
   assert.deepEqual(ubuntu, {
     system: 'Linux', arch: 'x86_64', osVersion: '24.04', distro: ['ubuntu', 'debian'], distroName: 'Ubuntu 24.04 LTS',
     managers: ['apt-get', 'npm'], root: false,
-    tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' }, agy: {},
+    tmux: { path: '/usr/bin/tmux', version: 'tmux 3.4' }, claude: { path: '/home/dev/.local/bin/claude', version: '2.1.329 (Claude Code)' }, agy: {}, codex: {},
   });
   assert.equal(systemLabel(ubuntu), 'Ubuntu 24.04 LTS (x86_64)');
   const macOS = mac(['brew']);
@@ -42,6 +42,11 @@ test('a missing tool is reported with what was found outside the PATH, and sever
   assert.deepEqual(missingTools(tools({ claude: null }), ['agy']), ['agy']);
   assert.deepEqual(missingTools(tools({ claude: null, extra: ['agy.path=/opt/agy'] }), ['agy']), []);
   assert.deepEqual(missingTools(tools({ claude: null }), ['claude', 'agy']), ['claude', 'agy']);
+  // Codex CLI is probed the same way ("codex-cli 0.177.3"), and installed with npm.
+  const withCodex = tools({ extra: ['codex.path=/home/dev/.npm-global/bin/codex', 'codex.version=codex-cli 0.177.3'] });
+  assert.deepEqual(withCodex.codex, { path: '/home/dev/.npm-global/bin/codex', version: 'codex-cli 0.177.3' });
+  assert.deepEqual(missingTools(tools({ claude: null }), ['codex']), ['codex']);
+  assert.deepEqual(installHints(withCodex, 'codex').map(hint => hint.command), ['npm i -g @openai/codex']);
 });
 
 test('an incomplete reply is a failed check, never a missing tool', () => {
@@ -288,4 +293,14 @@ test('Antigravity CLI other than the tested release: older to update, newer to u
   assert.equal(agyVersionNotice(tools()), undefined, 'not installed: the missing-tools notice says so instead');
   assert.match(t('hostTools.agyOlder', { ...machineParams('lab'), version: '1.5.20', tested: TESTED_AGY }), /lab 上的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.5\.29/);
   assert.match(t('hostTools.agyNewer', { ...machineParams(), version: '1.6.0', tested: TESTED_AGY }), /^本机的 Antigravity CLI 1\.6\.0 比 Lectern 测试过的 1\.5\.29 新/);
+});
+
+test('Codex CLI other than the tested release: older to update, newer to update Lectern; never when missing', () => {
+  const codex = (version: string) => tools({ extra: ['codex.path=/home/dev/.npm-global/bin/codex', `codex.version=codex-cli ${version}`] });
+  assert.deepEqual(codexVersionNotice(codex('0.170.0')), { version: '0.170.0', newer: false });
+  assert.deepEqual(codexVersionNotice(codex('0.178.0')), { version: '0.178.0', newer: true });
+  assert.equal(codexVersionNotice(codex(TESTED_CODEX)), undefined, 'the tested release');
+  assert.equal(codexVersionNotice(tools()), undefined, 'not installed: the missing-tools notice says so instead');
+  assert.match(t('codex.older', { ...machineParams('lab'), version: '0.170.0', tested: TESTED_CODEX }), /lab 上的 Codex CLI 0\.170\.0 早于 Lectern 测试过的/);
+  assert.match(t('codex.newer', { ...machineParams(), version: '0.178.0', tested: TESTED_CODEX }), /^本机的 Codex CLI 0\.178\.0 比 Lectern 测试过的/);
 });

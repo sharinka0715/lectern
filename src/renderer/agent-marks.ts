@@ -5,6 +5,5 @@ import type { AgentKind } from "./desktop-state";
 export const agentMarks: Record<AgentKind, string | undefined> = {
   claude: new URL("./assets/claude-code.svg", import.meta.url).href,
   agy: new URL("./assets/antigravity.svg", import.meta.url).href,
-  // TODO(codex): Codex CLI's published mark, fetched and credited like the others, before it is a shown CLI.
-  codex: undefined,
+  codex: new URL("./assets/codex.svg", import.meta.url).href,
 };

@@ -1,0 +1,13 @@
+<!-- Codex CLI's mark in Lectern: drawn for Lectern (a terminal prompt in a rounded square), not OpenAI's logo, which
+     Lectern does not ship. Its colours read on light and dark themes alike. -->
+<svg width="88" height="88" viewBox="0 0 88 88" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="codex_mark_g" x1="10" y1="6" x2="78" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B7CF8"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="76" height="76" rx="20" fill="url(#codex_mark_g)"/>
+  <path d="M26 31L40 44L26 57" stroke="white" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 58H63" stroke="white" stroke-width="7" stroke-linecap="round"/>
+</svg>

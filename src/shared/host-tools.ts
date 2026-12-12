@@ -12,8 +12,8 @@ export type HostAgent = CliKind;
 /** Display order. */
 export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
 export const toolName = (tool: HostTool) => tool === 'tmux' ? 'tmux' : CLI_INFO[tool].cli;
-/** The CLIs the host check looks for (backend/host-probe.ts). TODO(codex): probe `codex --version` too. */
-export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy'];
+/** The CLIs the host check looks for (backend/host-probe.ts). */
+export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy', 'codex'];
 /** The oldest Claude Code release the compatibility matrix tests: npm's `stable` dist-tag when this release was
  * made (scripts/cc-matrix/versions.mjs tests stable, latest and next). Raise it to the then-current stable before
  * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
@@ -22,7 +22,6 @@ export const OLDEST_TESTED_CLAUDE = '2.1.332';
 export const TESTED_AGY = '1.5.29';
 /** The Codex CLI release Lectern's tests ran with (only npm's latest is tested; CI warns when it installs another). */
 export const TESTED_CODEX = '0.177.3';
-// TODO(codex): TESTED_CODEX's notice, like agyVersionNotice, once the host check probes codex.
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
@@ -51,7 +50,7 @@ export interface HostTools {
   claude: HostToolState;
   /** Absent in a reply from before agy was probed. */
   agy?: HostToolState;
-  /** Not probed yet (PROBED_CLIS): always absent. */
+  /** Absent in a reply from before Codex CLI was probed. */
   codex?: HostToolState;
 }
 /** A probe that ran (`tools`), or why it could not run: never read as a missing tool. */
@@ -100,6 +99,13 @@ export function outdatedClaude(tools: HostTools): string | undefined {
 export function agyVersionNotice(tools: HostTools): { version: string; newer: boolean } | undefined {
   const version = tools.agy?.path ? versionNumber(tools.agy.version) : undefined;
   const order = version ? compareVersions(version, TESTED_AGY) : 0;
+  return version && order ? { version, newer: order > 0 } : undefined;
+}
+
+/** Codex CLI other than the tested release ("codex-cli 0.177.3"): older (update it) or newer. Never a block. */
+export function codexVersionNotice(tools: HostTools): { version: string; newer: boolean } | undefined {
+  const version = tools.codex?.path ? versionNumber(tools.codex.version) : undefined;
+  const order = version ? compareVersions(version, TESTED_CODEX) : 0;
   return version && order ? { version, newer: order > 0 } : undefined;
 }
 
@@ -163,12 +169,15 @@ export function claudeHints(tools: HostTools): InstallHint[] {
 /** Antigravity CLI's official installer (https://antigravity.google/docs/getting-started). */
 export const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 export const AGY_UPDATE = 'agy update';
+/** Codex CLI from npm (https://github.com/openai/codex): the install and, for an older one, the update. */
+export const CODEX_INSTALL = 'npm i -g @openai/codex';
+export const CODEX_UPDATE = 'npm i -g @openai/codex@latest';
 export function installHints(tools: HostTools, tool: HostTool): InstallHint[] {
   switch (tool) {
     case 'tmux': return tmuxHints(tools);
     case 'claude': return claudeHints(tools);
     case 'agy': return [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }];
-    case 'codex': return []; // TODO(codex): the official install commands.
+    case 'codex': return [{ label: 'codex.viaNpm', command: CODEX_INSTALL }];
   }
 }
 

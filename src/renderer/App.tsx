@@ -76,8 +76,8 @@ import { SHOWN_CLIS, cliOf, type CliKind } from "../shared/cli-kinds";
 const policyFor = (workspace: Workspace, text: string) => CLI_COMMANDS[cliOf(workspace)].policy(text);
 /** The first message waits for the CLI to start (Antigravity CLI's own wording; the others' named with `{cli}`). */
 const FIRST_QUEUED: Record<CliKind, MessageKey> = { claude: 'app.firstQueued', agy: 'app.firstQueuedAgy', codex: 'app.firstQueued' };
-/** The full-access resume, said for each CLI; none: not offered. TODO(codex): offer it once Codex CLI resumes with full access. */
-const BYPASS_TIP: Record<CliKind, MessageKey | undefined> = { claude: 'app.resumeBypassTip', agy: 'agy.resumeBypassTip', codex: undefined };
+/** The full-access resume, said for each CLI; none: not offered. */
+const BYPASS_TIP: Record<CliKind, MessageKey | undefined> = { claude: 'app.resumeBypassTip', agy: 'agy.resumeBypassTip', codex: 'codex.resumeBypassTip' };
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -98,7 +98,7 @@ import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } fro
 import { AgentContext, CLI_DISPLAY, agentConnections, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
 import { taskPlacement } from "./turn-tasks";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
-import { AgyVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
+import { AgyVersion, CodexVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
 import { LecternMark } from "./LecternMark";
 import { ResizableSidebar } from "./ResizableSidebar";
@@ -2193,9 +2193,11 @@ function ChatPane({ view, resumes, setResume }: {
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
-        {/* Each CLI's version notice. TODO(codex): Codex CLI's, once the host check reads its version. */}
+        {/* Each CLI's version notice. */}
         {workspace && cliOf(workspace) === "claude" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
         {workspace && cliOf(workspace) === "agy" && hostStatus?.state === "ok" && <AgyVersion machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}
+          onCheckUpdates={info.demo ? undefined : checkForUpdatesFromMenu}/>}
+        {workspace && cliOf(workspace) === "codex" && hostStatus?.state === "ok" && <CodexVersion machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}
           onCheckUpdates={info.demo ? undefined : checkForUpdatesFromMenu}/>}
         {discovery?.diagnostic && (
           <div className="notice-banner">{discovery.diagnostic}</div>

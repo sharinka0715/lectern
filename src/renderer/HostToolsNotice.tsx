@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
-import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
+import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, codexVersionNotice, CODEX_UPDATE, TESTED_CODEX, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
 import { agentWords, t, type MessageKey } from "../shared/i18n";
 import "./host-tools.css";
@@ -43,8 +43,8 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
   </section>;
 }
 
-/** What to do after installing a CLI: sign in once in a terminal. TODO(codex): Codex CLI's (`codex login`), checked first. */
-const SIGN_IN_AFTER: Record<HostTool, MessageKey | undefined> = { tmux: undefined, claude: 'hostTools.signInAfter', agy: 'agy.signInAfter', codex: undefined };
+/** What to do after installing a CLI: sign in once in a terminal. */
+const SIGN_IN_AFTER: Record<HostTool, MessageKey | undefined> = { tmux: undefined, claude: 'hostTools.signInAfter', agy: 'agy.signInAfter', codex: 'codex.signInAfter' };
 
 function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
   const hints = installHints(tools, tool);
@@ -92,6 +92,22 @@ export function AgyVersion({ machineKey, machine, tools, onCheckUpdates }: { mac
     <span>{t(notice.newer ? 'hostTools.agyNewer' : 'hostTools.agyOlder', params)}</span>
     {notice.newer ? onCheckUpdates && <button type="button" onClick={onCheckUpdates}>{t('hostTools.checkLecternUpdate')}</button>
       : <CommandLine command={AGY_UPDATE}/>}
+    <button type="button" className="icon-button" aria-label={t('hostTools.dismiss')} title={t('hostTools.dismiss')}
+      onClick={() => { dismissed.add(id); setRevision(n => n + 1); }}><X size={14}/></button>
+  </div>;
+}
+
+/** Codex CLI other than the release Lectern is tested with (like AgyVersion): older, its update; newer, a check for a
+ * newer Lectern. Dismissible, never a block. */
+export function CodexVersion({ machineKey, machine, tools, onCheckUpdates }: { machineKey: string; machine?: string; tools: HostTools; onCheckUpdates?(): void }) {
+  const notice = codexVersionNotice(tools), id = `${machineKey}\ncodex ${notice?.version}`;
+  const [, setRevision] = useState(0);
+  if (!notice || dismissed.has(id)) return null;
+  const params = { ...machineParams(machine), version: notice.version, tested: TESTED_CODEX };
+  return <div className="notice-banner host-tools-outdated" role="status" data-machine-key={machineKey} data-codex-version={notice.newer ? 'newer' : 'older'}>
+    <span>{t(notice.newer ? 'codex.newer' : 'codex.older', params)}</span>
+    {notice.newer ? onCheckUpdates && <button type="button" onClick={onCheckUpdates}>{t('hostTools.checkLecternUpdate')}</button>
+      : <CommandLine command={CODEX_UPDATE}/>}
     <button type="button" className="icon-button" aria-label={t('hostTools.dismiss')} title={t('hostTools.dismiss')}
       onClick={() => { dismissed.add(id); setRevision(n => n + 1); }}><X size={14}/></button>
   </div>;

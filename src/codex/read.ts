@@ -1,0 +1,188 @@
+import { zstdDecompressSync } from 'node:zlib';
+import { quoteShell as q } from '../backend/transport';
+import { CODEX_TURN_STARTS_AWK } from './transcript';
+import { CODEX_FIND_ROLLOUT, CODEX_FIND_SEGMENT } from './discovery';
+
+/**
+ * Reading a Codex rollout by byte position (research/storage.md §2, §6.4): a first read takes the file's end from a
+ * turn's start (the translation keeps only the current turn, transcript.ts CodexTopology), growing the window until one
+ * starts in it; live reads go on from the last complete line. A cold file Codex compressed (`.jsonl.zst`) is read
+ * whole: decompressed on the target when it has zstd, else sent compressed and decompressed here. The file is found by
+ * the thread's id (CODEX_FIND_ROLLOUT): again when the one read last is gone or stopped growing (a rewind writes a new
+ * file and leaves the old one as it was).
+ */
+export const TAIL_BYTES = 2 * 1024 * 1024;
+export const LIVE_BYTES = 1024 * 1024;
+/** The largest first window, or older page, read to find a turn's start (past it a read starts mid-turn). */
+export const MAX_WINDOW = 16 * 1024 * 1024;
+/** How much of a rollout's first line (session_meta, with Codex's base instructions) is sent. */
+export const META_BYTES = 1024 * 1024;
+
+export interface CodexCursor { file: string; inode: string; offset: number }
+
+/** `$src` (the readable bytes of `$f`: a decompressed copy of a `.zst`), `$size` known: the first turn start at or after
+ * `$s` (that offset), searching windows of `$t` bytes from the end and growing them 4x to MAX_WINDOW; `$s` 0 is one.
+ * Sets `start` and `aligned` (0 when no turn starts in the largest window: the read then starts at its first line). */
+const ALIGN = `lectern_align() {
+  start=0; aligned=1; t=$1
+  while [ "$size" -gt "$t" ]; do
+    s=$((size - t))
+    a=$(tail -c +$((s + 1)) "$src" | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
+    if [ -n "$a" ]; then start=$((s + a)); return 0; fi
+    if [ "$t" -ge ${MAX_WINDOW} ]; then start=$s; aligned=0; return 0; fi
+    t=$((t * 4))
+  done
+}`;
+
+/** One read of a thread's current rollout. Prints "missing\n"; or "same <inode>\n" (a `.zst` read before: it does not
+ * change); or "zst <inode> <bytes>\n<path>\n" and the compressed file (no zstd on the target); or
+ * "ok <inode> <size> <start> <count> <aligned> <meta>\n<path>\n", then `meta` bytes of the first line (a first read
+ * only) and `count` bytes from `start`. `cursor`: where the last read of `file` ended (a first read without). */
+export function codexWindowScript(thread: string, cursor: CodexCursor | undefined, max = LIVE_BYTES, tail = TAIL_BYTES): string {
+  const inode = cursor ? cursor.inode.replace(/[^0-9]/g, '') : '';
+  return `${CODEX_FIND_ROLLOUT}
+${ALIGN}
+f=${cursor ? q(cursor.file) : "''"}; from=${cursor ? Math.max(0, Math.floor(cursor.offset)) : -1}
+case "$f" in (*.zst) f= ;; esac
+if [ -z "$f" ] || [ ! -f "$f" ] || [ "$(wc -c < "$f" | tr -d ' ')" -le "$from" ]; then
+  found=$(lectern_rollout ${q(thread)}); [ -n "$found" ] && f=$found
+fi
+[ -n "$f" ] && [ -f "$f" ] || { printf 'missing\\n'; exit 0; }
+ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}'); src=$f; tmp=
+case "$f" in (*.zst)
+  [ "$ino" = '${inode}' ] && { printf 'same %s\\n' "$ino"; exit 0; }
+  if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && zstd -dcq "$f" > "$tmp"; then src=$tmp
+  else [ -n "$tmp" ] && rm -f "$tmp"; printf 'zst %s %s\\n%s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')" "$f"; cat "$f"; exit 0; fi ;;
+esac
+size=$(wc -c < "$src" | tr -d ' ')
+if [ "$ino" = '${inode}' ] && [ "$from" -ge 0 ] && [ "$from" -le "$size" ]; then start=$from; aligned=1; limit=${max}; meta=0
+else lectern_align ${tail}; limit=${MAX_WINDOW}; meta=$(head -n 1 "$src" | head -c ${META_BYTES} | wc -c | tr -d ' '); fi
+count=$((size - start)); [ "$count" -gt "$limit" ] && count=$limit
+printf 'ok %s %s %s %s %s %s\\n%s\\n' "$ino" "$size" "$start" "$count" "$aligned" "$meta" "$f"
+[ "$meta" -gt 0 ] && head -n 1 "$src" | head -c "$meta"
+[ "$count" -gt 0 ] && tail -c +$((start + 1)) "$src" | head -c "$count"
+[ -n "$tmp" ] && rm -f "$tmp"
+exit 0`;
+}
+
+/** What codexWindowScript read. `same`: the `.zst` the cursor read, unchanged. `meta`: the file's first line (a first read). */
+export interface CodexWindow { missing: boolean; same?: boolean; file: string; inode: string; size: number; start: number; data: Buffer;
+  aligned: boolean; meta?: string }
+const MISSING: CodexWindow = { missing: true, file: '', inode: '', size: 0, start: 0, data: Buffer.alloc(0), aligned: true };
+
+/** Where the lines after each turn's end start in `data` (CODEX_TURN_STARTS_AWK, here), with 0 first. */
+export function turnStarts(data: Buffer): number[] {
+  const starts = [0], marks = ['"type":"event_msg","payload":{"type":"task_complete"', '"type":"event_msg","payload":{"type":"turn_aborted"'].map(mark => Buffer.from(mark));
+  for (let from = 0; from < data.length;) {
+    const end = data.indexOf(10, from);
+    const line = data.subarray(from, end < 0 ? data.length : end);
+    if (end >= 0 && marks.some(mark => line.includes(mark))) starts.push(end + 1);
+    if (end < 0) break;
+    from = end + 1;
+  }
+  return starts;
+}
+/** A whole decompressed rollout as a first read of it would take it (codexWindowScript's lectern_align). */
+export function windowOf(whole: Buffer, tail = TAIL_BYTES): { start: number; aligned: boolean } {
+  const starts = turnStarts(whole);
+  for (let t = tail; whole.length > t; t *= 4) {
+    const s = whole.length - t, found = starts.find(start => start > s && start < whole.length);
+    if (found !== undefined) return { start: found, aligned: true };
+    if (t >= MAX_WINDOW) return { start: s, aligned: false };
+  }
+  return { start: 0, aligned: true };
+}
+export function decodeCodexWindow(output: Buffer): CodexWindow {
+  const newline = output.indexOf(10);
+  const header = output.subarray(0, newline < 0 ? output.length : newline).toString('ascii').trim().split(' ');
+  if (header[0] === 'missing' || newline < 0) return MISSING;
+  if (header[0] === 'same') return { ...MISSING, missing: false, same: true, inode: header[1] ?? '' };
+  const pathEnd = output.indexOf(10, newline + 1);
+  if (pathEnd < 0) throw new Error('Unreadable Codex CLI rollout window');
+  const file = output.subarray(newline + 1, pathEnd).toString('utf8'), body = output.subarray(pathEnd + 1);
+  if (header[0] === 'zst') {
+    if (!/^\d+$/.test(header[1] ?? '') || body.length !== Number(header[2])) throw new Error('Incomplete Codex CLI rollout');
+    const whole = zstdDecompressSync(body), { start, aligned } = windowOf(whole), first = whole.indexOf(10);
+    return { missing: false, file, inode: header[1], size: whole.length, start, aligned, data: whole.subarray(start),
+      meta: whole.subarray(0, first < 0 ? whole.length : first).toString('utf8') };
+  }
+  const [, inode, size, start, count, aligned, meta] = header;
+  if (header[0] !== 'ok' || ![inode, size, start, count, meta].every(value => /^\d+$/.test(value ?? ''))) throw new Error('Unreadable Codex CLI rollout window');
+  if (body.length < +meta + +count) throw new Error('Incomplete Codex CLI rollout window');
+  return { missing: false, file, inode, size: +size, start: +start, aligned: aligned !== '0', data: body.subarray(+meta, +meta + +count),
+    ...(+meta > 0 && { meta: body.subarray(0, +meta).toString('utf8').replace(/\n$/, '') }) };
+}
+
+/** The page of `file` (a rollout of the thread's history) before its offset `before`: from the first turn start in the
+ * last `bytes` before it (growing 4x to MAX_WINDOW; none: from that window's first line). Prints "changed\n" (not the
+ * file the cursor read); "zst <inode> <bytes>\n" and the compressed file (no zstd on the target); or
+ * "ok <inode> <start> <count> <aligned>\n" and the bytes [start, before). */
+export function codexOlderScript(file: string, inode: string, before: number, bytes: number): string {
+  const end = Math.max(0, Math.floor(before));
+  return `f=${q(file)}; before=${end}
+ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+[ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
+src=$f; tmp=
+case "$f" in (*.zst)
+  if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && zstd -dcq "$f" > "$tmp"; then src=$tmp
+  else [ -n "$tmp" ] && rm -f "$tmp"; printf 'zst %s %s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')"; cat "$f"; exit 0; fi ;;
+esac
+start=0; aligned=1; t=${Math.max(64 * 1024, Math.min(MAX_WINDOW, Math.floor(bytes)))}
+while [ "$before" -gt "$t" ]; do
+  s=$((before - t))
+  a=$(head -c "$before" "$src" | tail -c +$((s + 1)) | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
+  if [ -n "$a" ]; then start=$((s + a)); break; fi
+  if [ "$t" -ge ${MAX_WINDOW} ]; then start=$s; aligned=0; break; fi
+  t=$((t * 4))
+done
+printf 'ok %s %s %s %s\\n' "$ino" "$start" "$((before - start))" "$aligned"
+head -c "$before" "$src" | tail -c +$((start + 1))
+[ -n "$tmp" ] && rm -f "$tmp"
+exit 0`;
+}
+/** An older page as read: its bytes start at `start` of the file (a line start unless `aligned` is false). */
+export interface CodexPageRead { changed: boolean; inode: string; start: number; data: Buffer; aligned: boolean }
+export function decodeCodexOlder(output: Buffer, before: number, bytes: number): CodexPageRead {
+  const newline = output.indexOf(10);
+  const header = output.subarray(0, newline < 0 ? output.length : newline).toString('ascii').trim().split(' ');
+  if (header[0] === 'changed' || newline < 0) return { changed: true, inode: '', start: 0, data: Buffer.alloc(0), aligned: true };
+  const body = output.subarray(newline + 1);
+  if (header[0] === 'zst') {
+    if (body.length !== Number(header[2])) throw new Error('Incomplete Codex CLI rollout');
+    const whole = zstdDecompressSync(body).subarray(0, before), { start, aligned } = windowOf(whole, Math.max(64 * 1024, Math.min(MAX_WINDOW, bytes)));
+    return { changed: false, inode: header[1], start, data: whole.subarray(start), aligned };
+  }
+  const [, inode, start, count, aligned] = header;
+  if (header[0] !== 'ok' || ![inode, start, count].every(value => /^\d+$/.test(value ?? '')) || body.length < +count) throw new Error('Incomplete Codex CLI rollout page');
+  return { changed: false, inode, start: +start, data: body.subarray(0, +count), aligned: aligned !== '0' };
+}
+
+/** The file of a thread (`thread`: CODEX_FIND_ROLLOUT, its current one) or of a rollout of its history (`segment`:
+ * CODEX_FIND_SEGMENT) with its first line: "missing\n"; "head <inode>\n<path>\n" and the line; or, a `.zst` with no
+ * zstd on the target, "zst <inode> <bytes>\n<path>\n" and the compressed file. */
+export function codexHeadScript(kind: 'thread' | 'segment', id: string): string {
+  return `${CODEX_FIND_ROLLOUT}
+${CODEX_FIND_SEGMENT}
+f=$(${kind === 'thread' ? 'lectern_rollout' : 'lectern_segment'} ${q(id)})
+[ -n "$f" ] && [ -f "$f" ] || { printf 'missing\\n'; exit 0; }
+ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+case "$f" in
+  (*.zst) if command -v zstd >/dev/null 2>&1; then printf 'head %s\\n%s\\n' "$ino" "$f"; zstd -dcq "$f" | head -n 1 | head -c ${META_BYTES}
+    else printf 'zst %s %s\\n%s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')" "$f"; cat "$f"; fi ;;
+  (*) printf 'head %s\\n%s\\n' "$ino" "$f"; head -n 1 "$f" | head -c ${META_BYTES} ;;
+esac
+exit 0`;
+}
+export function decodeCodexHead(output: Buffer): { file: string; inode: string; line: string } | undefined {
+  const newline = output.indexOf(10), header = output.subarray(0, newline < 0 ? output.length : newline).toString('ascii').trim().split(' ');
+  const pathEnd = newline < 0 ? -1 : output.indexOf(10, newline + 1);
+  if ((header[0] !== 'head' && header[0] !== 'zst') || pathEnd < 0 || !/^\d+$/.test(header[1] ?? '')) return undefined;
+  const file = output.subarray(newline + 1, pathEnd).toString('utf8');
+  let body = output.subarray(pathEnd + 1);
+  if (header[0] === 'zst') {
+    if (body.length !== Number(header[2])) throw new Error('Incomplete Codex CLI rollout');
+    body = zstdDecompressSync(body);
+  }
+  const end = body.indexOf(10);
+  return { file, inode: header[1], line: body.subarray(0, end < 0 ? body.length : end).toString('utf8') };
+}

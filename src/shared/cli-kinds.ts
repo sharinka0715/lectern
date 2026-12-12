@@ -1,5 +1,4 @@
-// The coding-agent CLIs Lectern drives in tmux: Claude Code, Antigravity CLI (src/agy) and Codex CLI (src/codex,
-// still to come). Stored records (workspaces.json's folders, the renderer's saved machines, discovery targets, the
+// The coding-agent CLIs Lectern drives in tmux: Claude Code, Antigravity CLI (src/agy) and Codex CLI (src/codex). Stored records (workspaces.json's folders, the renderer's saved machines, discovery targets, the
 // quit dialog's rows) keep the field they always had, `agent`, absent for Claude Code, so files written before
 // another CLI existed read the same. Code that does something per CLI looks it up here or switches over CliKind:
 // adding a CLI is then a type error wherever it has to be decided (docs/adding-a-cli.md).
@@ -33,8 +32,8 @@ export const CLI_INFO: Record<CliKind, CliInfo> = {
   codex: { cli: 'Codex CLI', assistant: 'Codex', label: 'Codex', sessionPrefix: 'lectern-codex-' },
 };
 
-/** The CLIs the activity bar, the sidebar and the command center offer, in order. Codex CLI joins once it has a
- * backend (src/backend/index.ts cliBackends); until then a codex folder is refused there. */
-export const SHOWN_CLIS = ['claude', 'agy'] as const satisfies readonly CliKind[];
+/** The CLIs the activity bar, the sidebar and the command center offer, in order (each has a backend: src/backend/index.ts
+ * cliBackends). */
+export const SHOWN_CLIS = ['claude', 'agy', 'codex'] as const satisfies readonly CliKind[];
 export type ShownCli = typeof SHOWN_CLIS[number];
 export const isShownCli = (value: unknown): value is ShownCli => (SHOWN_CLIS as readonly unknown[]).includes(value);

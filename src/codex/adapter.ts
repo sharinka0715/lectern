@@ -1,0 +1,44 @@
+// Codex CLI's screen for the controller (backend/cli-screen.ts): what CodexBackend.readSession read of Codex's own layout
+// (screen.ts, dialogs.ts, status-line.ts, preview.ts), as ReadResult.cli.
+import type { CliScreenAdapter } from '../backend/cli-screen';
+import type { ReadResult } from '../backend';
+import type { CodexScreen } from './screen';
+import { codexScreenStatus } from './screen';
+import { codexPermissionScreen } from './dialogs';
+import { codexPreview, type CodexTurnOnScreen } from './preview';
+import { codexExecutionMode } from './observation';
+
+/** What CodexBackend.readSession read of Codex's screen. `title`: the pane's title (Codex's activity there); `display`:
+ * the pane's rows as plain text for the read-only terminal view; `bypass`: Lectern started it with full access. */
+export interface CodexRead { screen: CodexScreen; title?: string; lastTurn?: CodexTurnOnScreen; threadId?: string; display?: string; bypass?: boolean }
+
+const flat = (text: string) => text.replace(/\s+/gu, '');
+/** Every message waiting to go in (Lectern sends with Tab while a reply runs; Enter is a steer): steers waiting for a
+ * tool call, those the server put off to the turn's end, then the queue. */
+const pendingTexts = (screen: CodexScreen) => screen.pending ? [...screen.pending.steer, ...screen.pending.endOfTurn, ...screen.pending.queued].map(item => item.text) : [];
+
+export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
+  status: read => codexScreenStatus(read.screen, read.title),
+  // Full access shows as such in the status line ("Full Access"), launched with it or switched to it.
+  executionMode: read => codexExecutionMode(read.screen.statusLine, !!read.screen.hints?.planMode),
+  preview: (read, userText, known) => codexPreview(read.screen, read.lastTurn, userText, known, read.title),
+  busy: read => !!read.screen.busy,
+  composerEmpty: read => !!read.screen.composer?.empty,
+  // Only a dialog that asks (an approval, a question, folder trust, hooks review, a notice to choose): a list panel the
+  // user opened in the terminal (/model) is theirs.
+  dialog: read => read.screen.dialog?.asks ? codexPermissionScreen(read.screen.dialog) : undefined,
+  settingsReady: read => !!read.screen.composer?.empty && !read.screen.composer.popup && !read.screen.composer.shell && !read.screen.busy
+    && !read.screen.dialog && !read.screen.panel && !read.screen.view,
+  queued: read => pendingTexts(read.screen),
+  tasks: read => read.screen.backgroundTerminals ?? 0,
+  display: read => read.display,
+  // A prompt a rewind put back while Codex's box still holds it; other text there keeps Lectern from sending over it.
+  turnControls: (read, memory, controls) => {
+    const box = read.screen.composer;
+    const restoredDraft = memory?.restoredDraft && box && !box.empty && !read.screen.busy && (box.folded || flat(box.text) === flat(memory.restoredDraft)) ? memory.restoredDraft : undefined;
+    return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy };
+  },
+};
+
+/** What CodexBackend.readSession read of Codex's screen (tests, and what reads Codex's own fields). */
+export const codexRead = (result: Pick<ReadResult, 'cli'>): CodexRead | undefined => result.cli?.kind === 'codex' ? result.cli.read : undefined;

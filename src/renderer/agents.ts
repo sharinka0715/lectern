@@ -1,4 +1,4 @@
-// The sidebar's tabs, one per CLI (shared/cli-kinds.ts SHOWN_CLIS: Claude Code and Antigravity): each has its own
+// The sidebar's tabs, one per CLI (shared/cli-kinds.ts SHOWN_CLIS: Claude Code, Antigravity and Codex): each has its own
 // machines (saved SSH connections), folders and conversation discovery. A folder's tab is its Workspace.agent; a
 // machine's, its profile's.
 import { createContext, useContext } from "react";
@@ -15,7 +15,7 @@ export const agentConnections = (connections: ConnectionProfile[], agent: AgentK
 export { agentField } from "../shared/cli-kinds";
 /** The tab's name as shown (never "agy" or "codex"). */
 export const agentLabel = (agent: AgentKind) => CLI_INFO[agent].label;
-/** What a conversation's chat shows differently per CLI (only Antigravity CLI's so far, docs/adding-a-cli.md). */
+/** What a conversation's chat shows differently per CLI (docs/adding-a-cli.md). */
 export interface CliDisplay {
   /** Replies may hold HTML, shown as such (markdown-html.ts replyHtml). */
   replyHtml: boolean;
@@ -27,8 +27,9 @@ export interface CliDisplay {
 export const CLI_DISPLAY: Record<AgentKind, CliDisplay> = {
   claude: { replyHtml: false, processFolds: false, turnTasks: false },
   agy: { replyHtml: true, processFolds: true, turnTasks: true },
-  // TODO(codex): decide each from its transcripts (docs/adding-a-cli.md, steps 2 and 9).
-  codex: { replyHtml: false, processFolds: false, turnTasks: false },
+  // Its records mark commentary and tools as the process and the final answer as the answer (codex/transcript.ts agyStep);
+  // no HTML in replies; update_plan's list and its place are the activity branch's.
+  codex: { replyHtml: false, processFolds: true, turnTasks: false },
 };
 /** The CLI of the conversation a chat pane shows (its folder's, else the sidebar tab's): components in it name that
  * CLI in their messages (`t(key, useAgentWords())`, shared/i18n.ts `{cli}` and `{assistant}`). */

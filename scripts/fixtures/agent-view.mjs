@@ -2,7 +2,7 @@
 // in VS Code, and the side bar also follows the CLI of the conversation in front by itself. Tests that only want a
 // view's machines and folders in sight use this rather than clicking its tab.
 
-/** Shows the side bar with the view named `name` (Claude Code or Antigravity). */
+/** Shows the side bar with the view named `name` (Claude Code, Antigravity or Codex). */
 export async function showAgentView(page, name) {
   const tab = page.getByRole('tab', { name, exact: true });
   const sidebar = page.locator('#workspace-sidebar');

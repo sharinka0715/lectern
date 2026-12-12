@@ -31,6 +31,7 @@ import type { AnswerPrompt } from './ssh-login';
 import { linkScript, startTerminalLink, type TerminalLink } from './terminal-link';
 import { inputSteps, tmuxLiteral } from './typed-input';
 import { AgyBackend } from '../agy/backend';
+import { CodexBackend } from '../codex/backend';
 import type { CliBackend, CliRead } from './cli-backend';
 import { CLI_AGENTS, CLI_INFO, cliOf, isCliAgent, type CliAgent } from '../shared/cli-kinds';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
@@ -105,7 +106,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
@@ -236,7 +237,7 @@ export class Backend {
   // instead of waiting on the machine again (knownRunning).
   private readonly discoveries = new Map<string, { okAt?: number; failedAt?: number; error?: string }>();
   /** The backend of each CLI other than Claude Code, which this class runs itself (cli-backend.ts): its folders'
-   * operations go there (cli). A CLI without one (Codex CLI, so far) is refused. Add Codex CLI's here. */
+   * operations go there (cli). A CLI without one is refused. */
   private readonly cliBackends: { readonly [K in CliAgent]?: CliBackend };
   constructor(private readonly options: BackendOptions = {}) {
     this.transport = new Transport(options.sshConfigPath, { rehearsal: options.rehearsal, reuseUserMasters: options.reuseSshConnections,
@@ -249,7 +250,10 @@ export class Backend {
     const agy = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.agyConversations && memory.saveAgyConversation
         ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation) } : undefined);
-    this.cliBackends = { agy };
+    const codex = new CodexBackend(this.transport, (...args) => this.tmux(...args), options.codexCommand,
+      (workspace, needs) => this.requireTools(workspace, needs), memory?.codexConversations && memory.saveCodexConversation
+        ? { codexConversations: () => memory.codexConversations!(), saveCodexConversation: (session, thread) => memory.saveCodexConversation!(session, thread) } : undefined);
+    this.cliBackends = { agy, codex };
   }
   /** The backend of the folder's CLI; none for Claude Code, which this class runs. A CLI Lectern has no backend for
    * is refused here, before anything runs on its machine. */
@@ -509,7 +513,7 @@ ${presenceReadScript(location.claudeDir)}`;
     return diagnostic.operation('backend.host_check', { kind: machine.kind, host: machine.host, port: machine.port }, async (): Promise<HostCheck> => {
       try {
         // A test double for claude may not answer --version; only the real CLI is asked.
-        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', version: !this.options.claudeCommand });
+        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', codex: this.options.codexCommand ?? 'codex', version: !this.options.claudeCommand });
         const { stdout } = await this.transport.run(machine, script, { tag: 'host.tools', timeoutMs: 20_000, maxBytes: 64 * 1024 });
         const tools = parseHostProbe(stdout.toString('utf8'));
         diagnostic.event('backend.host_check.result', { kind: machine.kind, host: machine.host, system: tools.system, distro: tools.distro, managers: tools.managers,
@@ -1466,7 +1470,7 @@ remaining=$(list_target)
       const result = await cli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
       // A new chat's gateway launch also under the conversation the CLI named, which lists it once this app no longer
       // knows the chat's own id.
-      const conversation = result.cli?.read.conversationId;
+      const conversation = result.cli?.kind === 'agy' ? result.cli.read.conversationId : result.cli?.kind === 'codex' ? result.cli.read.threadId : undefined;
       if (conversation && conversation !== sessionId) await this.options.conversationSettings?.inherit?.(workspace, sessionId, conversation);
       return result;
     }

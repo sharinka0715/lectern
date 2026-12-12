@@ -110,8 +110,8 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
 export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false, pinned = false): MenuEntry[] {
   const title = session.title || t('app.newChat'), running = !!session.paneId;
   const pinDisabled = !pinned && desktopState().pinnedSessions.length >= maxPinnedSessions;
-  // agy: the conversation a new chat became is in its path (agy:<conversation>).
-  const agy = cliOf(workspace) === "agy", conversation = agy && session.path?.startsWith("agy:") ? session.path.slice(4) : session.id;
+  // Another CLI's conversation under the id it gives it ("agy:<id>", "codex:<thread>"); a new chat's own id until then.
+  const kind = cliOf(workspace), conversation = kind !== "claude" && session.path?.startsWith(`${kind}:`) ? session.path.slice(kind.length + 1) : session.id;
   const resume = RESUME_COMMAND[cliOf(workspace)]?.(conversation);
   return [
     { label: t('sidebar.open'), icon: icon(MessageSquare), onSelect: () => {
@@ -150,7 +150,7 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
 const RESUME_COMMAND: Record<CliKind, ((conversation: string) => string) | undefined> = {
   claude: id => `claude --resume ${id}`,
   agy: conversation => `agy --conversation=${conversation}`,
-  codex: undefined, // TODO(codex): its resume command, with the id Codex CLI gives the conversation.
+  codex: thread => `codex resume ${thread}`,
 };
 
 function shellQuote(value: string) {

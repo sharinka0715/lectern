@@ -150,14 +150,15 @@ interface CliTraits {
 const SKILL_REFUSALS: Record<CliKind, { unverified: MessageKey; missing: MessageKey }> = {
   claude: { unverified: 'controller.skillUnverified', missing: 'controller.skillMissing' },
   agy: { unverified: 'agy.skillsUnverified', missing: 'agy.commandUnknown' },
-  // TODO(codex): Codex CLI's wording (what it does with a name it does not know).
+  // Codex CLI's commands are never `installed` (shared/codex-commands.ts refuses those Lectern does not send).
   codex: { unverified: 'controller.skillUnverified', missing: 'controller.skillMissing' },
 };
 const CLI_TRAITS: Record<CliKind, CliTraits> = {
   claude: { shellsEndWithProcess: false, listsSubagents, pollsSubagents: version => versionAtLeast(version, [2, 1, 310]) !== false },
   agy: { shellsEndWithProcess: true, listsSubagents: () => true, pollsSubagents: () => true },
-  // TODO(codex): from Codex CLI's own records (its subagents' rollouts, what its exit does to background terminals).
-  codex: { shellsEndWithProcess: false, listsSubagents: () => true, pollsSubagents: () => true },
+  // Its subagents and background terminals come with their own branch (their rollouts, what its exit does to them):
+  // until then the transcript alone says what ran.
+  codex: { shellsEndWithProcess: false, listsSubagents: () => false, pollsSubagents: () => false },
 };
 
 /** The conversation's activity for its snapshot. Claude Code 2.1.310+ (`listed`): every

@@ -2,13 +2,14 @@
 // arrives as text (ReadResult.screen, viewport) that the controller parses itself; another CLI's backend reads its
 // own layout and returns that reading as ReadResult.cli (cli-backend.ts CliRead), and that CLI's adapter answers
 // the controller's questions about it: the status, the streamed reply, a dialog, the turn controls, whether the box
-// takes a setting now. Antigravity CLI's adapter is src/agy/adapter.ts; Codex CLI adds its own and one case below.
+// takes a setting now. Antigravity CLI's adapter is src/agy/adapter.ts, Codex CLI's src/codex/adapter.ts.
 import type { NativePermissionScreen } from '../shared/native-permission';
 import type { TurnControls } from '../shared/turn-controls';
 import type { ExecutionModeObservation } from '../core/session-telemetry';
 import type { ScreenPreview } from '../core/screen';
 import type { CliRead } from './cli-backend';
 import { agyScreenAdapter } from '../agy/adapter';
+import { codexScreenAdapter } from '../codex/adapter';
 
 /** The turn controls the controller works out the same for every CLI, which the adapter completes (turnControls). */
 export interface CliTurnBasics {
@@ -64,6 +65,6 @@ export function cliScreen(cli: CliRead | undefined): CliScreen | undefined {
   if (!cli) return undefined;
   switch (cli.kind) {
     case 'agy': return bind(cli.kind, agyScreenAdapter, cli.read);
-    // Codex CLI: case 'codex': return bind(cli.kind, codexScreenAdapter, cli.read);
+    case 'codex': return bind(cli.kind, codexScreenAdapter, cli.read);
   }
 }
