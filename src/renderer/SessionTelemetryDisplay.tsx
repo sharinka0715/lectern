@@ -7,6 +7,7 @@ import type { TipCardData, TipItem, TipLevel, TipMeter } from "./TipCard";
 import { agyCompactThreshold, claudeCompactThreshold } from "../shared/compact-threshold";
 import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from "../shared/i18n";
 import { useAgent } from "./agents";
+import type { CliKind } from "../shared/cli-kinds";
 import { rich } from "./i18n";
 
 const number = { format: (value: number) => formatNumber(value, { maximumFractionDigits: 1 }) };
@@ -42,8 +43,8 @@ const windowMeter = (label: MessageKey, detail: string, percent: number | undefi
 
 function contextDisplay({
   statusLineManaged, statusLine, contextUsage,
-}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">, words: MessageParams, agent: string) {
-  const agy = agent === 'agy';
+}: Pick<SessionSnapshot, "statusLineManaged" | "statusLine" | "contextUsage">, words: MessageParams, agent: CliKind) {
+  const agy = agent === 'agy', claude = agent === 'claude';
   if (statusLineManaged && statusLine) {
     const { usedPercentage, contextWindowSize: capacity, inputTokens } = statusLine;
     if (capacity !== undefined || inputTokens !== undefined || usedPercentage !== undefined) {
@@ -51,10 +52,12 @@ function contextDisplay({
       // From 2.1.336, with auto-compact on, Claude Code's share is of its auto-compact window while the capacity stays
       // the model's window: a share that the exact counters cannot round to is of that smaller window.
       // Antigravity CLI's share is of its whole window (its total input; the counters are of the latest request).
-      const autoWindow = !agy && usedPercentage !== undefined && usedPercentage > 0 && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
+      const autoWindow = claude && usedPercentage !== undefined && usedPercentage > 0 && exact !== undefined && Math.abs(usedPercentage - exact) > 0.5;
       const estimate = autoWindow ? autoCompactWindowEstimate(inputTokens!, usedPercentage!, capacity!) : undefined;
       // Where the CLI compacts on its own (compact-threshold.ts): the ring is full there.
+      // Any other CLI: what its backend reports (NativeStatusLineObservation.compactThreshold). TODO(codex): Codex CLI's.
       const threshold = agy ? statusLine.compactThreshold ?? agyCompactThreshold(`${statusLine.modelId} ${statusLine.modelName ?? ''}`, capacity)
+        : !claude ? statusLine.compactThreshold
         : autoWindow ? claudeCompactThreshold(estimate ?? Math.round(inputTokens! * 100 / usedPercentage!), 'estimate')
         : capacity ? claudeCompactThreshold(capacity, 'window') : undefined;
       const toCompact = threshold && inputTokens !== undefined ? Math.min(100, inputTokens / threshold.tokens * 100) : undefined;
@@ -205,6 +208,10 @@ const modeHelp: Record<string, MessageKey> = {
 /** Antigravity CLI's own: full access is a launch flag there, and a mode Lectern doesn't know is shown as is. */
 const agyModeHelp: Record<string, MessageKey> = { ...modeHelp, bypassPermissions: 'agy.modeBypass', other: 'agy.modeOther' };
 
+/** Each CLI's modes, and where Lectern reads the current one. TODO(codex): Codex CLI's own (its approval presets). */
+const CLI_MODE_HELP: Record<CliKind, Record<string, MessageKey>> = { claude: modeHelp, agy: agyModeHelp, codex: modeHelp };
+const CLI_MODE_SOURCE: Record<CliKind, MessageKey> = { claude: 'telemetry.modeFromFooter', agy: 'agy.modeFromStatusLine', codex: 'telemetry.modeFromFooter' };
+
 const modeIcons: Record<string, LucideIcon> = {
   auto: Zap, acceptEdits: FilePen, plan: ListChecks, bypassPermissions: ShieldOff, dontAsk: BellOff, default: Hand,
 };
@@ -336,9 +343,9 @@ export function SessionTelemetryDisplay({
   executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, ...usage
 }: Props) {
   const agent = useAgent(), words = agentWords(agent);
-  // Antigravity CLI reports no prompt cache.
-  const showCacheTtl = cacheShown && agent !== 'agy';
-  const help = agent === 'agy' ? agyModeHelp : modeHelp;
+  // Only Claude Code's prompt cache has a known lifetime (Antigravity CLI reports none).
+  const showCacheTtl = cacheShown && agent === 'claude';
+  const help = CLI_MODE_HELP[agent];
   const agy = agent === 'agy' ? { quota: usage.statusLineManaged ? usage.statusLine?.agyQuota : undefined } : undefined;
   const context = contextDisplay(usage, words, agent);
   const line = usage.statusLineManaged ? usage.statusLine : undefined;
@@ -367,7 +374,7 @@ export function SessionTelemetryDisplay({
     : t('telemetry.sourceLogin', words);
   const billingText = line?.nonSubscriptionRoute === 'custom' ? t('telemetry.customRoute') : t(billingLabels[billing]);
   const modeHelpText = executionMode ? (help[executionMode.mode] ? t(help[executionMode.mode], words) : undefined) : t('telemetry.modeNotShown');
-  const modeSource = executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : agent === 'agy' ? 'agy.modeFromStatusLine' : 'telemetry.modeFromFooter');
+  const modeSource = executionMode && t(executionModeLastObserved ? 'telemetry.modeLastSeen' : CLI_MODE_SOURCE[agent], words);
   const modeCard: TipCardData = {
     title: t('telemetry.cardMode'), value: executionMode ? executionMode.label + (executionModeLastObserved ? t('telemetry.modeLast') : "") : t('telemetry.unknown'),
     sections: [{ items: [

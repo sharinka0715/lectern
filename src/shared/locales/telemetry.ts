@@ -66,7 +66,7 @@ export const telemetry = {
   modeUnknownTitle: ['权限模式未知', 'Permission mode unknown'],
   modeNotShown: ['终端里还没有显示可识别的权限模式。', 'The terminal has not shown a recognizable permission mode yet.'],
   modeLastSeen: ['这是最近一次在终端里看到的模式，当前画面上没有显示。', 'This is the mode last seen in the terminal; the current screen does not show it.'],
-  modeFromFooter: ['取自 Claude Code 终端页脚。', 'Taken from the Claude Code terminal footer.'],
+  modeFromFooter: ['取自 {cli} 终端页脚。', 'Taken from the {cli} terminal footer.'],
   modeSwitchHint: ['需要切换时，在原生终端里按 Shift + Tab。', 'To switch, press Shift + Tab in the native terminal.'],
   modeUnknown: ['未知权限模式', 'Unknown permission mode'],
   modeLast: ['（上次）', ' (last seen)'],

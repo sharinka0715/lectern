@@ -1,5 +1,6 @@
 import type { NavigationSessionStatus, SessionStatus } from "../shared/types";
-import { t, type MessageKey } from '../shared/i18n';
+import { agentWords, t, type MessageKey } from '../shared/i18n';
+import type { CliKind } from '../shared/cli-kinds';
 
 export function isMessageInputReady(input: {
   status: SessionStatus;
@@ -12,16 +13,18 @@ export function isMessageInputReady(input: {
     (!input.navigationStatus || input.navigationStatus === "idle");
 }
 
-/** The placeholders that name the CLI, in an Antigravity CLI conversation. */
+/** The placeholders that name the CLI, in an Antigravity CLI conversation (its own wording). */
 const agyPlaceholders: Partial<Record<MessageKey, MessageKey>> = {
   'composer.launching': 'agy.composerLaunching', 'composer.sendWhenReady': 'agy.composerSendWhenReady', 'composer.firstMessage': 'agy.composerFirstMessage',
   'composer.chatPrompt': 'agy.composerChatPrompt', 'composer.handlingTrust': 'agy.composerHandlingTrust', 'composer.waitingPermission': 'agy.composerWaitingPermission',
   'composer.waitingTerminal': 'agy.composerWaitingTerminal', 'composer.workingNoInput': 'agy.composerWorkingNoInput',
 };
-/** The composer placeholder. A disabled composer always says why; `agy`: in an Antigravity CLI conversation. */
-export function composerPlaceholder(input: Parameters<typeof placeholderKey>[0] & { agy?: boolean }): string {
-  const key = placeholderKey(input);
-  return key.startsWith('composer.') ? t((input.agy && agyPlaceholders[key as MessageKey]) || key as MessageKey) : key;
+/** Each CLI's own placeholders in place of the common ones, which name it with `{cli}` and `{assistant}`. */
+const cliPlaceholders: Record<CliKind, Partial<Record<MessageKey, MessageKey>>> = { claude: {}, agy: agyPlaceholders, codex: {} };
+/** The composer placeholder. A disabled composer always says why; `agent`: the conversation's CLI (Claude Code when absent). */
+export function composerPlaceholder(input: Parameters<typeof placeholderKey>[0] & { agent?: CliKind }): string {
+  const key = placeholderKey(input), agent = input.agent ?? 'claude';
+  return key.startsWith('composer.') ? t(cliPlaceholders[agent][key as MessageKey] ?? key as MessageKey, agentWords(agent)) : key;
 }
 function placeholderKey(input: {
   workspace: boolean; sessionId: boolean; snapshot: boolean; paneId: boolean;

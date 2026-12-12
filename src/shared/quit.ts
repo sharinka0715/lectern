@@ -4,6 +4,7 @@
 import { backgroundParts, type BackgroundCounts } from './activity';
 import { agentWords, joinList, t, type MessageParams } from './i18n';
 import type { WorkspaceEndpoint } from './types';
+import { CLI_INFO, CLI_KINDS, cliOf, type CliAgent } from './cli-kinds';
 
 /** What a running conversation is doing, as far as Lectern can tell. */
 export type QuitActivity = 'working' | 'waiting' | 'idle' | 'unknown';
@@ -32,14 +33,15 @@ export interface QuitSession {
   error?: string;
   /** Closing only the idle conversations: this one is not idle and keeps running. */
   keep?: boolean;
-  /** An Antigravity CLI conversation (Workspace.agent). */
-  agent?: 'agy';
+  /** The conversation's CLI (Workspace.agent; absent: Claude Code). */
+  agent?: CliAgent;
 }
 
-/** The CLI the quit messages name: Antigravity CLI when every conversation is one, both when they are mixed. */
+/** The CLI the quit messages name: the one every conversation runs in, several when they are mixed. */
 export function quitWords(sessions: readonly Pick<QuitSession, 'agent'>[]): MessageParams {
-  const agy = sessions.filter(session => session.agent === 'agy').length;
-  return !agy ? {} : agy === sessions.length ? agentWords('agy') : { cli: t('quit.bothClis') };
+  const names = CLI_KINDS.filter(kind => sessions.some(session => cliOf(session) === kind)).map(kind => CLI_INFO[kind].cli);
+  return names.length === 1 ? agentWords(cliOf(sessions[0])) : names.length
+    ? { cli: t('quit.bothClis', { rest: joinList(names.slice(0, -1)), last: names.at(-1) }) } : {};
 }
 
 /** A folder whose machine could not be checked when quitting. */

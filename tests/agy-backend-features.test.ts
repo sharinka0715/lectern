@@ -2,6 +2,7 @@
 // chatting: a conversation settings file, subagents, /goal, a written-in answer, unread positions, /rename
 // (running and saved) and /fork. Skipped where agy is not installed.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,7 +53,7 @@ test('agy backend: settings file, subagents, goal, write-in, unread, rename and 
     return result;
   };
   const replies = () => display.getMessages().filter(message => message.role === 'assistant').map(message => message.text);
-  const idleBox = (id: string, what: string) => until(async () => { const r = await read(id); return r.active && r.agy?.screen.composer?.empty && !r.agy.screen.busy ? r : undefined; }, what);
+  const idleBox = (id: string, what: string) => until(async () => { const r = await read(id); return r.active && agyRead(r)?.screen.composer?.empty && !agyRead(r)!.screen.busy ? r : undefined; }, what);
   try {
     // A settings file: agy checks it (it refuses unknown keys); a good one starts the session with it, never saved.
     const good = join(folder.path, 'agy-settings.json'), bad = join(folder.path, 'bad-settings.json');
@@ -113,7 +114,7 @@ test('agy backend: settings file, subagents, goal, write-in, unread, rename and 
     // A question's "Write-in...": typed into agy's answer field from the card.
     await idleBox(id, 'an idle box before the question');
     await backend.sendMessage(workspace, id, 'PICK one');
-    const question = await until(async () => (await read(id)).agy?.screen.dialog, 'the question');
+    const question = await until(async () => agyRead(await read(id))?.screen.dialog, 'the question');
     const card = agyPermissionScreen(question);
     const writeIn = card.options.find(option => option.writeIn)!;
     const pane = await read(id);

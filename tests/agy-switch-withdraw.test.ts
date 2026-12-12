@@ -2,6 +2,7 @@
 // confirmed (here a model id long enough to wrap in agy's box) is taken back out of the box, not left in it. agy
 // 1.5.27 opens a completion list under "/model <prefix>", and two Esc then keep the command. Skipped without agy.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -35,11 +36,11 @@ test('agy: a switch command that can\'t be confirmed leaves the box empty', { sk
   const workspace: Workspace = { id: 'agy-withdraw', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
   try {
     const { id } = await backend.createSession(workspace, undefined, { model: 'gemini-fake' });
-    const idle = await until(async () => { const read = await backend.readSession(workspace, id); return read.agy?.screen.composer?.empty && !read.agy.screen.busy ? read : undefined; }, 'an idle box');
+    const idle = await until(async () => { const read = await backend.readSession(workspace, id); return agyRead(read)?.screen.composer?.empty && !agyRead(read)!.screen.busy ? read : undefined; }, 'an idle box');
     // "/model gemini-wrap-www…" is wider than the 120-column box: it wraps, so the box never reads as the command.
     await assert.rejects(backend.switchSetting(workspace, id, idle.panePid, 'model', long, long), /dialog|对话框/);
     const after = await backend.readSession(workspace, id);
-    assert.equal(after.agy?.screen.composer?.empty, true, `the box after: ${JSON.stringify(after.agy?.screen.composer)}`);
+    assert.equal(agyRead(after)?.screen.composer?.empty, true, `the box after: ${JSON.stringify(agyRead(after)?.screen.composer)}`);
   } finally {
     await transport.dispose();
     // agy writes its caches as it quits: the sandbox goes once it has.

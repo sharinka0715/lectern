@@ -21,7 +21,7 @@ import type { ChatMessage, GoalEvent, MessageAttachment, PeerMessage } from "../
 import { reportActionError } from "./diagnostics";
 import type { ReplyDetail } from "./desktop-state";
 import { assistantName, formatNumber, t } from '../shared/i18n';
-import { useAgent, useAgentWords } from './agents';
+import { CLI_DISPLAY, useAgent, useAgentWords } from './agents';
 import { goalDurationText } from './GoalStatus';
 import { TurnTimingLabel, turnDurationText } from './TurnTiming';
 import { answerText } from '../shared/reply-process';
@@ -126,7 +126,7 @@ function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }
 
 /** Reasoning folded as in Claude Code ("Thought for Ns"); the text opens on demand. */
 function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
-  const words = useAgentWords(), html = useAgent() === 'agy';
+  const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
   const [open, setOpen] = useState(false);
   return <details className="tool-block activity-row thought-row" data-tool-id={row.tool.id} data-thought
     onToggle={event => setOpen(event.currentTarget.open)}>
@@ -182,7 +182,7 @@ function ProcessFold({ part, open, onToggle, children }: { part: ProcessPart; op
 type ReplyProps = { message: ChatMessage; onOpenPath: OpenPath; onOpenAttachment: (attachment: MessageAttachment) => void };
 
 function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean }) {
-  const words = useAgentWords(), html = useAgent() === 'agy';
+  const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
   // A user message shows the files its @-mentions name as chips in their place, like the input box,
   // with its images (and attached files it does not name) in a row above the text. A mention
   // counts when the transcript recorded the file, Lectern attached or knows it, or the reference
@@ -286,7 +286,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
       data-message-id={message.id}
       data-source={message.source}
       data-role={message.role}
-      data-process-folds={agent === 'agy' && !isUser ? '' : undefined}
+      data-process-folds={CLI_DISPLAY[agent].processFolds && !isUser ? '' : undefined}
       onContextMenu={event => showContextMenu(event, messageMenu(event, message, { markdown, workspaceId: scope?.workspaceId, onOpenPath, onRewind, onQuote }), t('chat.messageActions'))}
     >
       {!isUser && (

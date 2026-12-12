@@ -12,7 +12,7 @@ import { findImportedWorkspace } from "./history-import";
 import { DiscoverMachinePicker, type DiscoverMachine } from "./DiscoverMachinePicker";
 import type { SshMachine } from "./ssh-machines";
 import { reportActionError } from "./diagnostics";
-import { localeTag, t } from '../shared/i18n';
+import { cliName, localeTag, t } from '../shared/i18n';
 
 function timestampLabel(value?: string) {
   if (!value) return "";
@@ -64,7 +64,7 @@ export function HistoryImportDialog({
   const [chosen, setChosen] = useState(new Set<string>());
   const [machine, setMachine] = useState<DiscoverMachine | undefined>(initial);
   const choices = (local ? 1 : 0) + machines.length;
-  const cli = agent === "agy" ? "Antigravity CLI" : "Claude Code";
+  const cli = cliName(agent);
   const scanProjects = useCallback(async (target: HistoryTarget) => {
     const generation = ++request.current;
     setLoading(true);

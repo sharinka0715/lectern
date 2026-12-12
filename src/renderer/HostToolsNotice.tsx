@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
 import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
-import { agentWords, t } from "../shared/i18n";
+import { agentWords, t, type MessageKey } from "../shared/i18n";
 import "./host-tools.css";
 
 /** One command with a copy button (the system clipboard through the main process). */
@@ -32,7 +32,8 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
       <strong>{t('hostTools.title', { ...machineParams(machine), tools: toolList(missing) })}</strong>
       <span className="host-tools-system">{t('hostTools.system', { system: systemLabel(tools) })}</span>
     </div>
-    <p>{t('hostTools.explain', agentWords(agents?.length && agents.every(agent => agent === "agy") ? "agy" : undefined))}</p>
+    {/* Named after the folders' CLI when they share one; Claude Code's words when they are mixed. */}
+    <p>{t('hostTools.explain', agentWords(agents?.length && agents.every(agent => agent === agents[0]) ? agents[0] : undefined))}</p>
     {missing.map(tool => <ToolSteps key={tool} tool={tool} tools={tools}/>)}
     <div className="host-tools-actions">
       <button type="button" onClick={onRecheck} disabled={checking}>
@@ -42,6 +43,9 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
   </section>;
 }
 
+/** What to do after installing a CLI: sign in once in a terminal. TODO(codex): Codex CLI's (`codex login`), checked first. */
+const SIGN_IN_AFTER: Record<HostTool, MessageKey | undefined> = { tmux: undefined, claude: 'hostTools.signInAfter', agy: 'agy.signInAfter', codex: undefined };
+
 function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
   const hints = installHints(tools, tool);
   return <div className="host-tools-tool" data-tool={tool}>
@@ -50,7 +54,7 @@ function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
       <span>{t(hint.label, hint.params)}</span>
       <CommandLine command={hint.command}/>
     </div>) : <span>{t('hostTools.noHint')}</span>}
-    {(tool === "claude" || tool === "agy") && <p className="host-tools-note">{t(tool === "agy" ? 'agy.signInAfter' : 'hostTools.signInAfter')}</p>}
+    {SIGN_IN_AFTER[tool] && <p className="host-tools-note">{t(SIGN_IN_AFTER[tool]!)}</p>}
   </div>;
 }
 

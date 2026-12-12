@@ -34,7 +34,7 @@ async function snapshotAt(count: number, tasks: number, since: string): Promise<
       first = false;
       return { session: { id: conversation, title: 'Chat', mapping: 'exact', paneId: '%5', status: 'idle' }, panePid: 42, viewport: '', screen: '',
         nativeStatus: tasks ? 'shell' : 'idle', nativeStartedAt: Date.parse(since), active: true, jsonl, reset, hasMore: false,
-        agy: { screen: { queued: [], interrupted: false, composer: { text: '', empty: true, folded: false, bare: true }, ...(tasks && { tasks }) } } } as unknown as ReadResult;
+        cli: { kind: 'agy', read: { screen: { queued: [], interrupted: false, composer: { text: '', empty: true, folded: false, bare: true }, ...(tasks && { tasks }) } } } } as unknown as ReadResult;
     },
   };
   const controller = new Controller({ get: () => workspace } as unknown as WorkspaceStore, backend as never);

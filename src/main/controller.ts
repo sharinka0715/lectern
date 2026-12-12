@@ -25,9 +25,9 @@ import { awaitingOwnWork, listsSubagents, mergeSubagents, metaTracked, runningSu
 import { mergeSubagentShells, SubagentShellSamples } from '../core/subagent-shells';
 import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
-import { agyPermissionScreen, agyPreview, agyScreenStatus } from '../agy/screen';
-import { assertAgySendable } from '../agy/commands';
-import { agyExecutionMode } from '../agy/status-line';
+import { cliScreen } from '../backend/cli-screen';
+import { agentField, cliOf, type CliKind } from '../shared/cli-kinds';
+import { sendableCommand } from '../shared/cli-commands';
 import { agyGatewayLaunch } from '../agy/models';
 import type { AgyLaunch } from '../agy/discovery';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
@@ -54,13 +54,12 @@ import { ModelCatalogs } from './model-catalogs';
 import { sightQuota, type QuotaSighting } from './quota-as-of';
 import { effortsFor, isEffortLevel, isModelValue, type LaunchChoices, type ModelCatalogState } from '../shared/model-catalog';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
-import type { DirectoryTrustDecision, GoalObservation, ReplyBaselines, SessionSettingKind, SessionSettingSnapshot, SettingSwitchMode, SessionSnapshot, SubagentListing, SubagentShellListing, TerminalControl, TerminalInput, TerminalKey, Workspace } from '../shared/types';
+import type { SubagentFile, DirectoryTrustDecision, GoalObservation, ReplyBaselines, SessionSettingKind, SessionSettingSnapshot, SettingSwitchMode, SessionSnapshot, SubagentListing, SubagentShellListing, TerminalControl, TerminalInput, TerminalKey, Workspace } from '../shared/types';
 import { WorkspaceStore } from './store';
-import { commandPolicy } from '../shared/native-commands';
 import { samePrompt } from '../shared/native-prompt';
 import type { TerminalLink } from '../backend/terminal-link';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
-import { agentWords, t } from '../shared/i18n';
+import { agentWords, t, type MessageKey } from '../shared/i18n';
 
 type Watch = { id: string; polls: number; workspace: Workspace; sessionId: string; display: MessageDisplay; snapshot: SessionSnapshot; failures: number;
   /** A read of this watch is in flight (poll()). */
@@ -137,16 +136,38 @@ export function workingDirectory(current: string | undefined, folder: readonly s
   return current && launch && !folder.some(path => path.replace(/\/+$/, '') === current.replace(/\/+$/, '')) ? { current, launch } : undefined;
 }
 
+/** What the controller does differently per CLI, beyond reading its screen (backend/cli-screen.ts). */
+interface CliTraits {
+  /** Its background commands end when it exits, which writes no end for them (agy kills them). */
+  shellsEndWithProcess: boolean;
+  /** Every subagent of the session is listed with its state: its own index (agy/backend.ts subagentFile), or
+   * Claude Code 2.1.310+'s meta files. */
+  listsSubagents(cliVersion: string | undefined, files: readonly SubagentFile[]): boolean;
+  /** The poll lists the session's subagents: always, or unless Claude Code's version predates meta states. */
+  pollsSubagents(cliVersion: string | undefined): boolean;
+}
+/** A slash command that must be one of the machine's skills or commands: when that cannot be checked, or it is not. */
+const SKILL_REFUSALS: Record<CliKind, { unverified: MessageKey; missing: MessageKey }> = {
+  claude: { unverified: 'controller.skillUnverified', missing: 'controller.skillMissing' },
+  agy: { unverified: 'agy.skillsUnverified', missing: 'agy.commandUnknown' },
+  // TODO(codex): Codex CLI's wording (what it does with a name it does not know).
+  codex: { unverified: 'controller.skillUnverified', missing: 'controller.skillMissing' },
+};
+const CLI_TRAITS: Record<CliKind, CliTraits> = {
+  claude: { shellsEndWithProcess: false, listsSubagents, pollsSubagents: version => versionAtLeast(version, [2, 1, 310]) !== false },
+  agy: { shellsEndWithProcess: true, listsSubagents: () => true, pollsSubagents: () => true },
+  // TODO(codex): from Codex CLI's own records (its subagents' rollouts, what its exit does to background terminals).
+  codex: { shellsEndWithProcess: false, listsSubagents: () => true, pollsSubagents: () => true },
+};
+
 /** The conversation's activity for its snapshot. Claude Code 2.1.310+ (`listed`): every
  * subagent of the session's folder, each with the state its meta file and the process give
  * (core/subagent-status.ts); otherwise what the loaded transcript says. */
 function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: string) {
-  const live = watch.live ?? 'unknown', snapshot = watch.display.activity.snapshot(live === 'alive');
-  // agy kills its background commands when it exits and writes no end for them.
-  const base = watch.workspace.agent === 'agy' ? endedWithEarlierProcess(snapshot, watch.nativeStartedAt) : snapshot;
+  const live = watch.live ?? 'unknown', snapshot = watch.display.activity.snapshot(live === 'alive'), traits = CLI_TRAITS[cliOf(watch.workspace)];
+  const base = traits.shellsEndWithProcess ? endedWithEarlierProcess(snapshot, watch.nativeStartedAt) : snapshot;
   const files = watch.subagents?.files ?? [];
-  // agy lists every subagent with its state in its own index (agy/backend.ts subagentFile).
-  const listed = watch.workspace.agent === 'agy' || listsSubagents(cliVersion, files);
+  const listed = traits.listsSubagents(cliVersion, files);
   const merged = listed ? mergeSubagents(base, files, { live, since: watch.nativeStartedAt }) : base;
   // A subagent whose own background shell or subagent still runs is not done (it resumes when that reports).
   const activity = awaitingOwnWork(mergeSubagentShells(merged, watch.subagentShells?.shells ?? [], { live, since: watch.nativeStartedAt, native: watch.nativeStatus,
@@ -157,7 +178,7 @@ function activityOf(watch: Watch, cliVersion: string | undefined, viewport?: str
 }
 /** The poll lists the subagent folder (at most once a second) unless the session's version predates meta states. */
 const listsFolder = (watch: Watch, now: number) =>
-  (watch.workspace.agent === 'agy' || versionAtLeast(watch.snapshot.cliVersion, [2, 1, 310]) !== false) && (watch.subagentsAt === undefined || now - watch.subagentsAt >= 900);
+  CLI_TRAITS[cliOf(watch.workspace)].pollsSubagents(watch.snapshot.cliVersion) && (watch.subagentsAt === undefined || now - watch.subagentsAt >= 900);
 /** The poll follows the background shells of the session's subagents (at most once a second), every version. */
 const scansShells = (watch: Watch, now: number) => watch.shellsAt === undefined || now - watch.shellsAt >= 900;
 /** The subagents' shells as the last snapshot shows them (their output is sampled with the session's own). */
@@ -362,7 +383,7 @@ export class Controller extends EventEmitter {
     this.backend.invalidateWorkspace(workspace.id);
     // Whitelist persisted fields; do not retain caller supplied extra properties.
     const { id, name, kind, cwd, host, port, historyScan, agent } = workspace;
-    return this.store.save({ id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }), ...(agent === 'agy' && { agent }) });
+    return this.store.save({ id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }), ...agentField(cliOf({ agent })) });
   }
   /** Only the scan flag changes: open conversations and cached locations stay as they are. */
   async enableHistoryScan(id: string) {
@@ -412,7 +433,7 @@ export class Controller extends EventEmitter {
     const catalog = workspace.agent === 'agy' ? this.catalogs.get(workspace, file)?.catalog : undefined;
     const launch = catalog?.gateway ? agyGatewayLaunch(catalog, choices) : choices;
     const session = await this.backend.createSession(workspace, launch, file, options.launch);
-    if (catalog?.gateway) await this.backend.saveAgyLaunch?.(workspace, session.id, launch);
+    if (catalog?.gateway) await this.backend.saveLaunchChoices?.(workspace, session.id, launch);
     return session;
   }
   async renameSession(workspaceId: string, sessionId: string, title: string) {
@@ -433,12 +454,12 @@ export class Controller extends EventEmitter {
     const workspace = this.store.get(id);
     // An Antigravity CLI gateway conversation resumes on the model and effort it last ran with (agy would take its
     // default model), as far as the machine's list still offers them.
-    const remembered = workspace.agent === 'agy' ? this.backend.agyLaunch?.(workspace, sessionId) : undefined;
+    const remembered = workspace.agent === 'agy' ? this.backend.launchChoices?.(workspace, sessionId) : undefined;
     const file = this.settingsFile({ workspace, sessionId });
     const catalog = remembered && this.catalogs.get(workspace, file)?.catalog;
-    const agyChoices = remembered && (!catalog || catalog.gateway) ? catalog ? agyGatewayLaunch(catalog, remembered, true) : remembered : undefined;
-    const session = await this.backend.resumeSession(workspace, sessionId, nonce, { ...options, ...(agyChoices && { agyChoices }) });
-    if (agyChoices) await this.backend.saveAgyLaunch?.(workspace, sessionId, agyChoices);
+    const launchChoices = remembered && (!catalog || catalog.gateway) ? catalog ? agyGatewayLaunch(catalog, remembered, true) : remembered : undefined;
+    const session = await this.backend.resumeSession(workspace, sessionId, nonce, { ...options, ...(launchChoices && { launchChoices }) });
+    if (launchChoices) await this.backend.saveLaunchChoices?.(workspace, sessionId, launchChoices);
     this.catalogs.warm(workspace, file);
     return session;
   }
@@ -957,6 +978,8 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.rewind.view', { watchId: watch.id, sessionId: watch.sessionId, from: watch.rewindView, to: rewindView, hasMore: result.hasMore });
         watch.rewindView = rewindView;
       }
+      // Another CLI's screen as it read it (backend/cli-screen.ts); Claude Code's is read here from its viewport.
+      const cli = cliScreen(result.cli);
       const editor = result.active ? turnComposer(result.viewport ?? '', result.styledViewport) : undefined;
       // Claude Code's /btw panel in place of the input box: the reply, if any, runs on above it.
       const btwPanel = result.active && result.viewport ? readBtw(result.viewport) : undefined;
@@ -1002,7 +1025,7 @@ export class Controller extends EventEmitter {
       watch.live = live;
       watch.nativeStartedAt = since;
       watch.paneLive = result.active;
-      watch.agyLaunch = result.agy?.launch;
+      watch.agyLaunch = result.cli?.kind === 'agy' ? result.cli.read.launch : undefined;
       if (watch.inactiveHistory && !result.active && !result.reset && !result.hasMore && !result.jsonl.length && !subagentsChanged && !shellsChanged && !liveChanged && !watch.goalProbe?.settled &&
           !watch.failures && watch.snapshot.endpointBilling === result.endpointBilling && watch.snapshot.status === 'idle' && watch.snapshot.settingBusy === settingBusy &&
           watch.snapshot.trustBusy === trustBusy && watch.snapshot.navigationStatus === result.session.status &&
@@ -1047,14 +1070,14 @@ export class Controller extends EventEmitter {
         diagnostic.event('controller.hooks.status', { ...dialogHooks, enabled: (this.backend.dialogHooksEnabled?.() ?? false), records: result.dialogHooks?.records.length,
           rejected: result.dialogHooks?.rejected, started: result.dialogHooks?.started });
       }
-      const executionMode = !result.active ? undefined : result.agy ? agyExecutionMode(result.agy.status, result.agy.launch?.bypass, result.agy.screen) : parseExecutionMode(result.viewport ?? result.screen);
+      const executionMode = !result.active ? undefined : cli ? cli.executionMode() : parseExecutionMode(result.viewport ?? result.screen);
       if (executionMode && watch.settingsHandle) this.executionModes.set(watch.settingsHandle, executionMode);
       // The composer border shows Ultracode; a named session's title hides it (undefined).
       const ultracode = result.active && result.viewport && !result.directoryTrust ? observeUltracode(result.viewport) : undefined;
       if (ultracode !== undefined && watch.settingsHandle) this.settingsCache.rememberUltracode(watch.settingsHandle, ultracode);
-      // After a takeover the screen still says what the CLI is doing (agy's own layout: its viewport here is empty).
+      // After a takeover the screen still says what the CLI is doing (another CLI's own layout: its viewport here is empty).
       const observedStatus = questionScreen ? 'waiting' : watch.manualRecovery || watch.snapshot.terminalControl
-        ? result.agy ? agyScreenStatus(result.agy.screen) : classifySessionScreen(result.viewport ?? result.screen).status : undefined;
+        ? cli ? cli.status() : classifySessionScreen(result.viewport ?? result.screen).status : undefined;
       diagnostic.event('controller.poll.apply', { jsonlCaptureId, jsonl: summarize(result.jsonl), initialAlreadyApplied: !!repair, screenCaptureId: watch.screenCaptureId,
         manualRecovery: !!watch.manualRecovery, terminalControlActive: !!watch.snapshot.terminalControl, questionScreen: !!questionScreen,
         nativeStatus: result.nativeStatus, navigationError: result.session.status === 'error',
@@ -1069,7 +1092,7 @@ export class Controller extends EventEmitter {
       watch.display.activity.samples(result.activitySamples ?? []);
       watch.shellSamples?.apply(result.activitySamples ?? [], shownSubagentShells(watch));
       // A viewport belongs to the latest turn. Do not attach it to an older history page.
-      if (applyScreen && result.agy) { const agy = result.agy; watch.display.ingestPreview(userText => agyPreview(agy.screen, agy.lastTurn, userText)); }
+      if (applyScreen && cli) watch.display.ingestPreview((userText, known) => cli.preview(userText, known));
       else if (applyScreen) watch.display.ingestScreen(previewScreen, result.viewport);
       if (!result.active && watch.snapshot.paneId && (watch.snapshot.status === 'working' || watch.snapshot.status === 'waiting')) {
         // The pane may be closed from a normal terminal rather than our key bar.
@@ -1093,8 +1116,8 @@ export class Controller extends EventEmitter {
       // A stop that kept the prompt still waits a moment for Claude Code to put one back; a summary, until written.
       const awaitingTakeBack = !memory?.restoredDraft && (!!stopped && Date.now() - stopped.at < 5000 || !!summary && Date.now() - summary.at < SUMMARY_TAKE_BACK_MS);
       if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty && !awaitingTakeBack) this.turnMemory.delete(turnKey);
-      // agy: a prompt a rewind put back is gone from its box once sent or cleared.
-      if (memory && result.agy && !this.turnBusy && result.agy.screen.composer?.empty) this.turnMemory.delete(turnKey);
+      // Another CLI: a prompt a rewind put back is gone from its box once sent or cleared.
+      if (memory && cli && !this.turnBusy && cli.composerEmpty()) this.turnMemory.delete(turnKey);
       watch.inactiveHistory = inactiveFilter = !result.active && !result.hasMore;
       watch.nativeTasks = result.active && !result.hasMore ? result.nativeTasks : undefined;
       const messages = presentedMessages(watch);
@@ -1140,7 +1163,7 @@ export class Controller extends EventEmitter {
         // text in the reply cannot. Before the transcript has the call, Claude Code's own record
         // of waiting for it vouches for it (earlyPermission); while it waits, a native dialog
         // Lectern does not know is read by its common layout (permissionDialog).
-        const dialog = result.agy ? result.active && !result.hasMore && result.agy.screen.dialog ? agyPermissionScreen(result.agy.screen.dialog) : undefined
+        const dialog = cli ? result.active && !result.hasMore ? cli.dialog() : undefined
           : (!result.nativeStatus || result.nativeStatus === 'waiting') && result.active && !result.directoryTrust && !result.hasMore && result.viewport
           ? permissionDialog(result.viewport, result.nativeStatus) : undefined;
         // With the recording hooks on: a tool's dialog shows the call's whole input from its
@@ -1199,7 +1222,7 @@ export class Controller extends EventEmitter {
       // rewinding (nativeInputReady) still wait for the background work.
       const busyInBackground = result.nativeStatus === 'busy' && result.session.status === 'idle' && !!result.session.background;
       const settingsPaneReady = paneCanAcceptInput || (result.active && !result.hasMore && busyInBackground && !editor?.running);
-      const settingsInputReady = result.agy ? paneCanAcceptInput && !!result.agy.screen.composer?.empty && !result.agy.screen.busy && !result.agy.screen.dialog
+      const settingsInputReady = cli ? paneCanAcceptInput && cli.settingsReady()
         : settingsPaneReady && isIdleEmptyComposer(result.viewport ?? result.screen, result.styledViewport);
       const nativeInputReady = paneCanAcceptInput && settingsInputReady;
       // The machine answered: read its model list once (cached until the app quits).
@@ -1219,7 +1242,7 @@ export class Controller extends EventEmitter {
           result.nativeStatus, result.session.status === 'error', delegated) : 'idle';
       // What closing this conversation would stop, during or after a reply; after it, the sidebar's and the banner's.
       const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed,
-        result.agy ? result.agy.screen.tasks ?? 0 : undefined) : undefined;
+        cli ? cli.tasks() : undefined) : undefined;
       watch.afterTurn = status === 'idle' ? counts : undefined;
       watch.snapshot = {
         workspaceId: watch.workspace.id, sessionId: watch.sessionId, paneId: result.session.paneId, panePid: result.panePid,
@@ -1231,7 +1254,7 @@ export class Controller extends EventEmitter {
         backgroundWork: counts,
         lastCompact: result.hasMore ? undefined : watch.compactSamples.receipt(watch.display.activity.currentCompact), turnProgress, goal,
         tasks: watch.nativeTasks ?? watch.display.tasks.list,
-        messages, historyPage: historyPage(watch), screen: result.agy?.display ?? result.screen, viewport: result.agy?.display ?? result.viewport,
+        messages, historyPage: historyPage(watch), screen: cli?.display() ?? result.screen, viewport: cli?.display() ?? result.viewport,
         // While the fast link runs, its captures are newer than this poll's.
         terminalFrame: watch.terminalLink && !watch.terminalLink.closed ? watch.snapshot.terminalFrame : result.terminalFrame, screenCapturedAt: result.screen ? result.screenCapturedAt ?? new Date().toISOString() : undefined,
         navigationStatus: result.session.status, navigationStatusDetail: result.session.statusDetail,
@@ -1240,10 +1263,10 @@ export class Controller extends EventEmitter {
           ? editor?.suggestion : undefined,
         question, questionBusy: !!question && !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: question && watch.question?.unconfirmed,
         permission, permissionBusy: !!permission && !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: permission && watch.permission?.unconfirmed,
-        turnControls: result.active && result.agy && !question ? agyTurnControls(result.agy, memory, {
-          running: !result.hasMore && !composerOverlap && !!result.agy.screen.busy,
-          canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && !!result.agy.screen.busy,
-          queued: result.hasMore ? [] : result.agy.screen.queued,
+        turnControls: result.active && cli && !question ? cli.turnControls(memory, {
+          running: !result.hasMore && !composerOverlap && cli.busy(),
+          canStop: !settingBusy && !trustBusy && !watch.snapshot.terminalControl && !this.turnBusy && cli.busy(),
+          queued: result.hasMore ? [] : cli.queued(),
         }) : result.active && !result.directoryTrust && !question ? {
           running: !result.hasMore && !composerOverlap && result.nativeStatus !== 'waiting' && (btwPanel ? btwMain : !!editor?.running && editor.empty),
           // The box holds the prompt a stop put back: no turn runs (Claude Code may stay busy with background work).
@@ -1457,9 +1480,9 @@ export class Controller extends EventEmitter {
       if (this.watch === watch) this.schedulePoll(watch, 0, true);
     }
   }
-  /** agy's rewind is one step in its own menu: the prompt (and the prompts after it, to find its row) goes
-   * back into agy's box, and from there into Lectern's (turnControls.restoredDraft). */
-  private async agyRewind(watch: Watch, sessionId: string, pane: string, pid: number, uuid: string, turnKey: string) {
+  /** Another CLI's rewind (Antigravity CLI's) is one step in its own menu: the prompt (and the prompts after it, to
+   * find its row) goes back into its box, and from there into Lectern's (turnControls.restoredDraft). */
+  private async promptRewind(watch: Watch, sessionId: string, pane: string, pid: number, uuid: string, turnKey: string) {
     const prompts = watch.display.getMessages().filter(message => message.role === 'user' && message.source === 'jsonl');
     const at = prompts.findIndex(message => message.rewindUuid === uuid);
     if (at < 0 || prompts.filter(message => message.rewindUuid === uuid).length !== 1) throw new Error(t('controller.rewindTargetUnverified'));
@@ -1467,7 +1490,7 @@ export class Controller extends EventEmitter {
     this.sending = this.turnBusy = true;
     this.settingRevision++;
     try {
-      await this.backend.agyRewind(watch.workspace, sessionId, pane, pid, texts);
+      await this.backend.rewindToPrompts(watch.workspace, sessionId, pane, pid, texts);
       const restoredUuid = watch.display.confirmNativeRewind(texts[0], uuid);
       this.turnMemory.set(turnKey, { pane, pid, restoredDraft: texts[0], restoredUuid });
       diagnostic.event('controller.agy.rewind', { watchId: watch.id, sessionId, rewound: !!restoredUuid });
@@ -1500,7 +1523,8 @@ export class Controller extends EventEmitter {
     // A close only needs the panel open; the other choices are bound to the list they were made on.
     if ('signature' in action && (!memory.pickerOpen || action.kind !== 'cancelRewind' && menu?.signature !== action.signature)) throw new Error(t('controller.rewindMenuUpdated'));
     if (action.kind === 'sendRestored' && (!watch.snapshot.turnControls?.restoredDraft || watch.snapshot.turnControls.restoredDraft !== action.original)) throw new Error(t('controller.nativeDraftChanged'));
-    if (watch.workspace.agent === 'agy' && action.kind === 'rewindTo') return this.agyRewind(watch, sessionId, pane, pid, action.uuid, turnKey);
+    // Claude Code's rewind is checked against its records below (a native turn action); another CLI rewinds by prompts.
+    if (cliOf(watch.workspace) !== 'claude' && action.kind === 'rewindTo') return this.promptRewind(watch, sessionId, pane, pid, action.uuid, turnKey);
     this.sending = this.turnBusy = true;
     this.settingRevision++;
     // The prompt a stop is about, as Lectern knows it before the key.
@@ -1686,10 +1710,10 @@ export class Controller extends EventEmitter {
     this.settingRevision++;
     try {
       const restored = watch.snapshot.turnControls?.restoredDraft;
-      if (watch.workspace.agent === 'agy') {
-        // agy answers above its box; the whole exchange is read in one step (no fork or clearing there).
-        if (action.kind !== 'btw') throw new Error(t('agy.unsupported'));
-        const answer = await this.backend.agyBtw(watch.workspace, watch.sessionId, pane, pid, question!);
+      if (cliOf(watch.workspace) !== 'claude') {
+        // Another CLI (agy) answers above its box; the whole exchange is read in one step (no fork or clearing there).
+        if (action.kind !== 'btw') throw new Error(t('backend.notSupported', agentWords(watch.workspace.agent)));
+        const answer = await this.backend.askBtw(watch.workspace, watch.sessionId, pane, pid, question!);
         Object.assign(exchange!, { status: 'done', answer: answer.map(text => ({ indent: /^ */u.exec(text)![0].length, runs: [{ text: text.trimStart() }] })) });
         diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind, agy: true });
         return;
@@ -1716,24 +1740,14 @@ export class Controller extends EventEmitter {
   /** Native slash commands by allow-list; installed skills and commands pass. */
   private async assertSendable(workspaceId: string, text: unknown) {
     if (typeof text !== 'string') return;
-    const workspace = this.store.get(workspaceId);
-    if (workspace.agent === 'agy') {
-      const skill = assertAgySendable(text);
-      if (!skill) return;
-      let found = false;
-      try { found = await this.backend.completions.isInstalled(workspace, skill); }
-      catch { throw new Error(t('agy.skillsUnverified', { name: skill })); }
-      if (!found) throw new Error(t('agy.commandUnknown', { name: skill }));
-      return;
-    }
-    const policy = commandPolicy(text);
-    if (policy.kind === 'block') throw new Error(policy.message);
-    if (policy.kind === 'route') throw new Error(t('controller.routedCommand', { name: policy.name, target: policy.target }));
-    if (policy.kind !== 'installed') return;
+    const workspace = this.store.get(workspaceId), kind = cliOf(workspace);
+    // Each CLI's own commands (shared/cli-commands.ts); a name that must be one of the machine's skills is checked.
+    const name = sendableCommand(kind, text);
+    if (!name) return;
     let installed = false;
-    try { installed = await this.backend.completions.isInstalled(this.store.get(workspaceId), policy.name); }
-    catch { throw new Error(t('controller.skillUnverified', { name: policy.name })); }
-    if (!installed) throw new Error(t('controller.skillMissing', { name: policy.name }));
+    try { installed = await this.backend.completions.isInstalled(workspace, name); }
+    catch { throw new Error(t(SKILL_REFUSALS[kind].unverified, { name })); }
+    if (!installed) throw new Error(t(SKILL_REFUSALS[kind].missing, { name }));
   }
   async sendMessage(workspaceId: string, sessionId: string, text: string): Promise<void> {
     if (this.watch?.snapshot.terminalControl) throw new Error(t('controller.endTakeoverFirst'));
@@ -1916,7 +1930,7 @@ export class Controller extends EventEmitter {
         // sessions: the machine's lists say what a new chat starts with.
         this.catalogs.refreshMachineSoon(watch.workspace);
         // An Antigravity CLI gateway conversation resumes on the model it switched to (at that model's own level).
-        if (menu.kind === 'model' && watch.agyLaunch?.gateway) await this.backend.saveAgyLaunch?.(watch.workspace, sessionId, { model: rows[index].value });
+        if (menu.kind === 'model' && watch.agyLaunch?.gateway) await this.backend.saveLaunchChoices?.(watch.workspace, sessionId, { model: rows[index].value });
         // Reproject the verified acknowledgement so even a caller reusing the
         // returned menu gets the current GUI handles, never the native ticket.
         return this.settingsCache.state(handle, catalog, this.watch === watch ? watch.snapshot.statusLine : undefined)!.menus[menu.kind]!;
@@ -1935,11 +1949,11 @@ export class Controller extends EventEmitter {
     const model = index !== undefined ? catalog.models[index].value : launch.model;
     const choices: LaunchChoices = { ...(model && { model }), effort: level };
     diagnostic.event('controller.agy.relaunch', { watchId: watch.id, sessionId: watch.sessionId, model, effort: level, bypass: launch.bypass });
-    await this.backend.agyRelaunch(watch.workspace, watch.sessionId, handle.paneId, handle.panePid, choices, launch.bypass);
+    await this.backend.relaunchSession(watch.workspace, watch.sessionId, handle.paneId, handle.panePid, choices, launch.bypass);
     // The old process's menus are done with; the read below binds the new one's.
     this.settingsCache.invalidate(handle);
     if (watch.settingsHandle === handle) watch.settingsHandle = undefined;
-    await this.backend.saveAgyLaunch?.(watch.workspace, watch.sessionId, choices);
+    await this.backend.saveLaunchChoices?.(watch.workspace, watch.sessionId, choices);
     if (this.watch === watch) await this.refresh(watch.workspace.id, watch.sessionId).catch(error => diagnostic.event('controller.agy.relaunch.read_failed', { error: errorDetails(error) }, 'warn'));
     const next = watch.settingsHandle && this.settingsCache.state(watch.settingsHandle, this.catalogs.get(watch.workspace, this.settingsFile(watch)), watch.snapshot.statusLine)?.menus.effort;
     return next ?? { ...menu, options: menu.options.map(option => ({ ...option, current: option.label === level })), currentOptionId: menu.options.find(option => option.label === level)?.id };
@@ -2122,11 +2136,3 @@ export class Controller extends EventEmitter {
   }
 }
 
-/** An agy session's turn controls: its busy row and queue, and a prompt a rewind put back while agy's box
- * still holds it (folded or wrapped there); other text in agy's box keeps Lectern from sending over it. */
-function agyTurnControls(read: NonNullable<ReadResult['agy']>, memory: TurnMemory | undefined, controls: { running: boolean; canStop: boolean; queued: string[] }) {
-  const box = read.screen.composer, flat = (text: string) => text.replace(/\s+/gu, '');
-  const restoredDraft = memory?.restoredDraft && box && !box.empty && !read.screen.busy && (box.folded || flat(box.text) === flat(memory.restoredDraft)) ? memory.restoredDraft : undefined;
-  return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy,
-    ...(read.screen.queueSending && controls.queued.length && { queueSending: true }) };
-}

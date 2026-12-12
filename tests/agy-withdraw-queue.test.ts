@@ -3,6 +3,7 @@
 // wraps it), taken back: the text is the one sent, agy's box is empty, the reply goes on and ends, nothing reaches the
 // model. Nothing queued: refused, no key. Also once alt+m sent the queue ("Sending to agent..."): Up still takes it.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -48,26 +49,26 @@ test('agy back to the box: two queued taken back, the reply goes on, nothing sen
     };
     const texts = (role: 'user' | 'assistant') => display.getMessages().filter(message => message.role === role).map(message => message.text);
     const asked = (text: string) => gateway.requests.some(request => !request.title && request.request.includes(text));
-    const { panePid } = await until(async () => { const result = await read(); return result.active && result.nativeStatus === 'idle' && result.agy?.screen.composer?.empty ? result : undefined; }, 'an idle box');
+    const { panePid } = await until(async () => { const result = await read(); return result.active && result.nativeStatus === 'idle' && agyRead(result)?.screen.composer?.empty ? result : undefined; }, 'an idle box');
     const withdraw = () => backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'withdrawQueue' });
     // Nothing queued: refused, and no key went (no letter left in the box, no prompt brought back from history).
     await assert.rejects(withdraw());
-    assert.equal((await read()).agy?.screen.composer?.empty, true);
+    assert.equal(agyRead(await read())?.screen.composer?.empty, true);
     await backend.sendMessage(workspace, id, 'HOLD go');
     display = new MessageDisplay(id);
     // The reply's text reaches the transcript only when it ends: its busy row on the screen.
-    await until(async () => (await read()).agy?.screen.busy ? true : undefined, 'the held reply');
+    await until(async () => agyRead(await read())?.screen.busy ? true : undefined, 'the held reply');
     await backend.sendMessage(workspace, id, first);
-    await until(async () => (await read()).agy?.screen.queued.length === 1 || undefined, 'the first queued');
+    await until(async () => agyRead(await read())?.screen.queued.length === 1 || undefined, 'the first queued');
     await backend.sendMessage(workspace, id, second);
-    const queued = await until(async () => { const result = await read(); return result.agy?.screen.queued.length === 2 ? result : undefined; }, 'both queued');
-    assert.deepEqual(queued.agy?.screen.queued, ['mike first line...', second]);
+    const queued = await until(async () => { const result = await read(); return agyRead(result)?.screen.queued.length === 2 ? result : undefined; }, 'both queued');
+    assert.deepEqual(agyRead(queued)?.screen.queued, ['mike first line...', second]);
     assert.deepEqual(await withdraw(), { withdrawn: `${first}\n${second}` });
     const after = await read();
-    assert.deepEqual(after.agy?.screen.queued, []);
-    assert.equal(after.agy?.screen.composer?.empty, true, `agy's box emptied: ${JSON.stringify(after.agy?.screen.composer)}`);
+    assert.deepEqual(agyRead(after)?.screen.queued, []);
+    assert.equal(agyRead(after)?.screen.composer?.empty, true, `agy's box emptied: ${JSON.stringify(agyRead(after)?.screen.composer)}`);
     assert.equal(after.nativeStatus, 'busy', 'the reply goes on');
-    assert.equal(after.agy?.screen.interrupted, false);
+    assert.equal(agyRead(after)?.screen.interrupted, false);
     await until(async () => { const result = await read(); return result.nativeStatus === 'idle' && texts('assistant').some(text => text.includes('Withdraw turn ends.')) ? result : undefined; }, 'the end of the reply', 40000);
     await new Promise(resolve => setTimeout(resolve, 2000));
     const end = await read();
@@ -76,13 +77,13 @@ test('agy back to the box: two queued taken back, the reply goes on, nothing sen
     assert.ok(!texts('user').some(text => text.includes(second)), JSON.stringify(texts('user')));
     // alt+m sent the queue ("Sending to agent...", it goes in when the step ends): Up still takes it back.
     await backend.sendMessage(workspace, id, 'HOLD again');
-    await until(async () => (await read()).agy?.screen.busy ? true : undefined, 'the second held reply');
+    await until(async () => agyRead(await read())?.screen.busy ? true : undefined, 'the second held reply');
     await backend.sendMessage(workspace, id, 'oscar on its way');
-    await until(async () => (await read()).agy?.screen.queued.length === 1 || undefined, 'one queued');
+    await until(async () => agyRead(await read())?.screen.queued.length === 1 || undefined, 'one queued');
     await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
-    assert.equal((await read()).agy?.screen.queueSending, true);
+    assert.equal(agyRead(await read())?.screen.queueSending, true);
     assert.deepEqual(await withdraw(), { withdrawn: 'oscar on its way' });
-    assert.equal((await read()).agy?.screen.composer?.empty, true);
+    assert.equal(agyRead(await read())?.screen.composer?.empty, true);
     await until(async () => { const result = await read(); return result.nativeStatus === 'idle' ? result : undefined; }, 'the end of the second reply', 40000);
     await new Promise(resolve => setTimeout(resolve, 2000));
     assert.equal((await read()).nativeStatus, 'idle');

@@ -2,6 +2,7 @@
 // Two messages queued while a turn of several steps runs (agy 1.5.29 marks only the last with its alt+m hint), alt+m on
 // the empty box: agy hands them over as one message before the turn's next step instead of after the turn.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -47,23 +48,23 @@ test('agy send queue now: alt+m puts two queued messages in before the next step
       return result;
     };
     const texts = (role: 'user' | 'assistant') => display.getMessages().filter(message => message.role === role).map(message => message.text);
-    const { panePid } = await until(async () => { const result = await read(); return result.active && result.nativeStatus === 'idle' && result.agy?.screen.composer?.empty ? result : undefined; }, 'an idle box');
+    const { panePid } = await until(async () => { const result = await read(); return result.active && result.nativeStatus === 'idle' && agyRead(result)?.screen.composer?.empty ? result : undefined; }, 'an idle box');
     // Nothing queued: nothing to send now.
     await assert.rejects(backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' }));
     await backend.sendMessage(workspace, id, 'FLUSH go');
     display = new MessageDisplay(id);
     await until(async () => (await read(), texts('assistant').some(text => text.includes('Flush turn starts.')) || undefined), 'the turn\'s first step');
     await backend.sendMessage(workspace, id, 'first flushed');
-    await until(async () => { const result = await read(); return result.agy?.screen.queued.length === 1 && result.agy.screen.composer?.empty ? true : undefined; }, 'the first queued');
+    await until(async () => { const result = await read(); return agyRead(result)?.screen.queued.length === 1 && agyRead(result)!.screen.composer?.empty ? true : undefined; }, 'the first queued');
     await backend.sendMessage(workspace, id, 'second flushed');
-    const queued = await until(async () => { const result = await read(); return result.agy?.screen.queued.length === 2 ? result : undefined; }, 'both queued');
+    const queued = await until(async () => { const result = await read(); return agyRead(result)?.screen.queued.length === 2 ? result : undefined; }, 'both queued');
     assert.equal(queued.nativeStatus, 'busy', 'busy with two queued (only the last row has the hint)');
-    assert.deepEqual(queued.agy?.screen.queued, ['first flushed', 'second flushed']);
+    assert.deepEqual(agyRead(queued)?.screen.queued, ['first flushed', 'second flushed']);
     await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
     const after = await read();
-    assert.ok(after.agy?.screen.queueSending || !after.agy?.screen.queued.length, 'sending (or already in)');
+    assert.ok(agyRead(after)?.screen.queueSending || !agyRead(after)?.screen.queued.length, 'sending (or already in)');
     // Again while they are on their way: nothing more to do.
-    if (after.agy?.screen.queueSending) await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
+    if (agyRead(after)?.screen.queueSending) await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
     await until(async () => (await read(), texts('assistant').some(text => text.includes('REPLY to: first flushed')) || undefined), 'the reply to the queue', 30000);
     await until(async () => { const result = await read(); return result.nativeStatus === 'idle' ? result : undefined; }, 'the end of the turn', 30000);
     assert.ok(texts('user').some(text => text === 'first flushed\nsecond flushed'), `one message: ${JSON.stringify(texts('user'))}`);

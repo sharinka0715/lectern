@@ -6,6 +6,7 @@
 // a deadline. A folder whose last discovery failed is not probed again: its earlier
 // conversations are listed as unconfirmed and the machine is marked.
 import { allTranslations, t } from '../shared/i18n';
+import { agentField, cliOf } from '../shared/cli-kinds';
 import type { SessionInfo, SessionSnapshot, Workspace } from '../shared/types';
 import { endpointKey, quitIdle, type QuitActivity, type QuitAnswer, type QuitPrompt, type QuitSession, type QuitUnchecked, type QuitWhenRunning } from '../shared/quit';
 
@@ -93,7 +94,7 @@ export function summarizeRunning(input: { workspaces: Workspace[]; known: Map<st
         workspaceId: workspace.id, sessionId: row.id, title, ...(!title && { prompt: firstPrompt(snapshot) }), folder: workspace.name, endpoint,
         paneId: row.paneId, panePid: row.panePid ?? (snapshot?.panePid || undefined), activity: activityOf(row, snapshot),
         ...(background ? { background } : (snapshot?.background || row.background) && { backgroundUnknown: true }),
-        ...(unconfirmed && { unconfirmed: true }), ...(workspace.agent === 'agy' && { agent: 'agy' as const }),
+        ...(unconfirmed && { unconfirmed: true }), ...agentField(cliOf(workspace)),
       });
     }
   }

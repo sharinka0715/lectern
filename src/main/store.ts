@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Workspace } from '../shared/types';
 import { validateWorkspace } from '../backend/transport';
+import { agentField, cliOf } from '../shared/cli-kinds';
 import { t } from '../shared/i18n';
 
 /** Only connection/directory preferences. Transcripts never go in this store. */
@@ -15,7 +16,7 @@ export class WorkspaceStore {
       if (!Array.isArray(content)) throw new Error(t('main.workspaceConfigInvalid'));
       this.items = content.map(item => {
         const { id, name, kind, cwd, host, port, historyScan, agent } = validateWorkspace(item);
-        return { id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }), ...(agent === 'agy' && { agent }) };
+        return { id, name, kind, cwd, host, port, ...(historyScan === false && { historyScan }), ...agentField(cliOf({ agent })) };
       });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;

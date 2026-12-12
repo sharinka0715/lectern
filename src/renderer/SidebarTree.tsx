@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
+import { cliOf } from "../shared/cli-kinds";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
 import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
@@ -74,7 +75,7 @@ function MachineSection({ machine, searchOpen, demo, add, login, menu, connectio
   const problem = remote && connection && "message" in connection ? connection : undefined;
   // A machine without tmux or Claude Code (see host-tools.ts) is marked like a connection problem.
   // A machine with no folders yet is checked for Claude Code; otherwise for the CLIs its folders use.
-  const agents = [...new Set(machine.folders.map(folder => folder.agent ?? "claude"))];
+  const agents = [...new Set(machine.folders.map(cliOf))];
   const lacks = hostMissing(useHostTools()(machine.endpoint), agents.length ? agents : undefined);
   return <section className="machine-section" aria-label={machine.name} data-machine-key={machine.key} data-connection={remote ? connection?.state : undefined}
     data-missing-tools={lacks.join(" ") || undefined}>

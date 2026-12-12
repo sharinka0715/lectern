@@ -1,0 +1,45 @@
+// Each CLI's slash commands as Lectern's composer treats them: what sending one means (CommandPolicy), its `/` list
+// and the notes beside its built-ins. Claude Code's are native-commands.ts and completion-commands.ts, Antigravity
+// CLI's agy-commands.ts. A CLI whose backend lists its skills (CliBackend.skillCatalog) gets them as `installed`.
+import { agentWords, t, type MessageKey } from './i18n';
+import { builtinCommandNotes, matchingCommands } from './completion-commands';
+import { commandPolicy, slashCommandName, type CommandPolicy } from './native-commands';
+import { agyCommandNotes, agyCommandPolicy, agyMatchingCommands } from './agy-commands';
+import type { CompletionItem } from './types';
+import type { CliKind } from './cli-kinds';
+
+export interface CliCommands {
+  /** What sending `text` means in a conversation of this CLI. */
+  policy(text: string): CommandPolicy;
+  /** The `/` list for the typed prefix: the CLI's built-ins, with `installed` (the machine's skills or commands). */
+  matching(prefix: string, installed?: CompletionItem[]): CompletionItem[];
+  /** What a built-in does, beside it in the list where its name alone says too little. */
+  notes: Partial<Record<string, MessageKey>>;
+}
+
+/** No commands yet: every slash command is refused (a CLI without a backend, its folders refused too). */
+const noCommands = (kind: CliKind): CliCommands => ({
+  policy: text => {
+    const name = slashCommandName(text);
+    return name ? { kind: 'block', name, message: t('backend.cliUnsupported', agentWords(kind)) } : { kind: 'text' };
+  },
+  matching: () => [],
+  notes: {},
+});
+
+/** The main process's check of what goes to the CLI as typed text (the chat box applies the same policy first): a
+ * refused or routed command throws; returns the name of a slash command that must still be one of the machine's
+ * skills or commands (`installed`). */
+export function sendableCommand(kind: CliKind, text: string): string | undefined {
+  const policy = CLI_COMMANDS[kind].policy(text);
+  if (policy.kind === 'block') throw new Error(policy.message);
+  if (policy.kind === 'route') throw new Error(t('controller.routedCommand', { name: policy.name, target: policy.target }));
+  return policy.kind === 'installed' ? policy.name : undefined;
+}
+
+export const CLI_COMMANDS: Record<CliKind, CliCommands> = {
+  claude: { policy: commandPolicy, matching: matchingCommands, notes: builtinCommandNotes },
+  agy: { policy: agyCommandPolicy, matching: agyMatchingCommands, notes: agyCommandNotes },
+  // TODO(codex): Codex CLI's own commands (shared/codex-commands.ts, like agy-commands.ts).
+  codex: noCommands('codex'),
+};

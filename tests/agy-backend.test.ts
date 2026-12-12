@@ -1,6 +1,7 @@
 // A real agy (sandbox HOME, loopback fake gateway, private tmux) driven by AgyBackend: start, send,
 // permission, stop, queue, close and resume. Skipped where agy is not installed.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -54,7 +55,7 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     const idle = await until(async () => {
       const result = await read(id);
       seen = result.terminalFrame?.ansi.replace(/\x1b\[[0-9;:]*m/g, '') ?? '(no frame)';
-      return result.active && result.agy?.screen.composer?.empty ? result : undefined;
+      return result.active && agyRead(result)?.screen.composer?.empty ? result : undefined;
     }, 'an idle box').catch(error => { throw new Error(`${error.message}; the pane showed:\n${seen}`); });
     assert.equal(idle.nativeStatus, 'idle');
     // The first message names the conversation; the session keeps the new chat's id.
@@ -68,7 +69,7 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     // A tool's permission dialog: the card's first choice runs it. agy 1.5.29's auto mode no longer asks: its default mode does.
     await askBeforeTools((...args) => tmux.tmux(...args), created.paneId!);
     await backend.sendMessage(workspace, id, 'TOOL_RUN now');
-    const dialog = await until(async () => (await read(id)).agy?.screen.dialog, 'the permission dialog');
+    const dialog = await until(async () => agyRead(await read(id))?.screen.dialog, 'the permission dialog');
     assert.equal(dialog.kind, 'command');
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'waiting');
     const { agyPermissionScreen } = await import('../src/agy/screen');
@@ -80,18 +81,18 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     assert.match(bash?.result ?? '', /from-tool/);
     // Stop: Esc ends the reply; agy keeps what had streamed and Lectern shows it interrupted.
     await backend.sendMessage(workspace, id, 'HOLD please');
-    const busy = await until(async () => { const r = await read(id); return r.agy?.screen.busy && r.agy?.lastTurn?.text.includes('Starting a slow reply') ? r : undefined; }, 'the slow reply');
+    const busy = await until(async () => { const r = await read(id); return agyRead(r)?.screen.busy && agyRead(r)?.lastTurn?.text.includes('Starting a slow reply') ? r : undefined; }, 'the slow reply');
     assert.equal(busy.nativeStatus, 'busy');
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.status, 'working');
     await backend.turnAction(workspace, id, busy.session.paneId!, busy.panePid!, { kind: 'stop' });
     await until(async () => (await read(id), display.getMessages().filter(message => message.role === 'assistant').at(-1)?.interrupted || undefined), 'the interruption');
     // A message sent during a reply waits in agy's queue and goes out after it.
     await backend.sendMessage(workspace, id, 'SLOW one');
-    await until(async () => (await read(id)).agy?.screen.busy, 'the second slow reply');
+    await until(async () => agyRead(await read(id))?.screen.busy, 'the second slow reply');
     const queued = await read(id);
     await backend.turnAction(workspace, id, queued.session.paneId!, queued.panePid!, { kind: 'queue', text: 'after the slow one' });
     // agy draws the queued row on its next frame after the Enter, which a read right away can miss (seen on CI).
-    const waiting = await until(async () => { const rows = (await read(id)).agy?.screen.queued; return rows?.length ? rows : undefined; }, 'the queued row');
+    const waiting = await until(async () => { const rows = agyRead(await read(id))?.screen.queued; return rows?.length ? rows : undefined; }, 'the queued row');
     assert.deepEqual(waiting, ['after the slow one']);
     await until(async () => (await read(id), replies().includes('REPLY to: after the slow one') || undefined), 'the queued reply');
     assert.ok(replies().includes('slow one\nslow two'));
@@ -118,11 +119,11 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
       [['gemini-fake', 'Fake Model', 'low,medium,high', undefined], ['gemini-other', 'Other Model', 'low,medium,high', undefined], ['gemini-m1', 'Model Number 1', 'low,medium,high', undefined]]);
     assert.equal(catalog.models.length, 22);
     assert.deepEqual(catalog.defaults, { settingModel: 'gemini-fake', model: 'gemini-fake' });
-    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box');
+    await until(async () => agyRead(await read(id))?.screen.composer?.empty || undefined, 'an idle box');
     // The running session's model, switched by agy's /model <id> (far down a list that would scroll in its panel).
     await backend.switchSetting(workspace, id, again.panePid, 'model', 'gemini-m17', 'Model Number 17');
     assert.equal((await read(id)).statusLine?.modelName, 'Model Number 17');
-    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'an idle box after the switch');
+    await until(async () => agyRead(await read(id))?.screen.composer?.empty || undefined, 'an idle box after the switch');
     await backend.switchSetting(workspace, id, again.panePid, 'model', 'gemini-other', 'Other Model');
     assert.equal((await read(id)).statusLine?.modelName, 'Other Model');
     // agy saved the switch as the default of new sessions.
@@ -132,7 +133,7 @@ test('agy backend: a real agy behind the fake gateway', { skip: !agy && 'agy is 
     // A side question: answered above the box, read, dismissed; nothing typed stays behind.
     const asked = await read(id);
     assert.deepEqual(await backend.askBtw(workspace, id, asked.session.paneId!, asked.panePid!, 'what is two plus two'), ['REPLY to: what is two plus two']);
-    await until(async () => (await read(id)).agy?.screen.composer?.empty || undefined, 'the box after /btw');
+    await until(async () => agyRead(await read(id))?.screen.composer?.empty || undefined, 'the box after /btw');
     await backend.sendMessage(workspace, id, 'after resume');
     await until(async () => (await read(id), replies().includes('REPLY to: after resume') || undefined), 'a reply after resuming');
   } finally {

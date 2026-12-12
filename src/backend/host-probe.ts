@@ -6,16 +6,18 @@
 // header and `end`; anything else (an incomplete reply) is a failed check, never a
 // missing tool.
 import { quoteShell } from './transport';
-import type { HostTool, HostTools, HostToolState } from '../shared/host-tools';
+import { PROBED_CLIS, type HostTool, type HostTools, type HostToolState } from '../shared/host-tools';
+import type { CliKind } from '../shared/cli-kinds';
 
 const HEADER = 'lectern-host-probe 1';
 /** Common install directories a non-login shell's PATH lacks; only reported, never used. */
 const elsewhere = ['$HOME/bin', '$HOME/.npm-global/bin', '$HOME/.bun/bin', '$HOME/.volta/bin', '$HOME/.linuxbrew/bin',
   '/home/linuxbrew/.linuxbrew/bin', '/opt/local/bin', '/snap/bin', '/usr/local/sbin'];
 
-/** The probe script. `claude`: the executable sessions launch (a test double may stand in);
- * `version: false` skips running it (a double may not understand --version). */
-export function hostProbeScript({ claude = 'claude', agy = 'agy', version = true }: { claude?: string; agy?: string; version?: boolean } = {}): string {
+/** The probe script. `claude`, `agy`: the executables sessions launch (a test double may stand in), each CLI's own
+ * name by default; `version: false` skips running them (a double may not understand --version). */
+export function hostProbeScript({ version = true, ...commands }: Partial<Record<CliKind, string>> & { version?: boolean } = {}): string {
+  const claude = commands.claude ?? 'claude';
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
   return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
 lectern_tool() {
@@ -45,8 +47,7 @@ for lectern_manager in brew port apt-get dnf yum zypper pacman apk npm; do
  command -v "$lectern_manager" >/dev/null 2>&1 && lectern_field manager "$lectern_manager"
 done
 lectern_tool tmux tmux -V
-lectern_tool claude ${quoteShell(claude)} ${version ? '--version' : "''"}
-lectern_tool agy ${quoteShell(agy)} ${version ? '--version' : "''"}
+${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? kind)} ${version ? '--version' : "''"}`).join('\n')}
 if [ -z "$(command -v ${quoteShell(claude)} 2>/dev/null)" ] && [ -n "$lectern_claude_path_error" ]; then
  for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do [ -x "$lectern_cli" ] && lectern_field claude.ambiguous "$lectern_cli"; done
 fi
@@ -81,7 +82,8 @@ export function parseHostProbe(output: string): HostTools {
   return {
     system: one('system') ?? '', ...(one('arch') && { arch: one('arch') }), ...(osVersion && { osVersion }),
     distro, ...(distroName && { distroName }), managers: values.get('manager') ?? [], root: one('uid') === '0',
-    tmux: tool('tmux'), claude: tool('claude'), agy: tool('agy'),
+    tmux: tool('tmux'), claude: tool('claude'),
+    ...Object.fromEntries(PROBED_CLIS.filter(kind => kind !== 'claude').map(kind => [kind, tool(kind)])),
   };
 }
 

@@ -68,11 +68,16 @@ import { checkForUpdatesFromMenu, UpdatePrompt } from "./UpdatePrompt";
 import { QuitPromptHost } from "./QuitDialog";
 import { needsSshLogin, openSshLogin } from "./ssh-login";
 import { checkSshMachines, connectSshMachine, machineConnection, machineDisconnected, markNavigated, setMachineConnection, sshConnectionError, sshMachineKey, sshMachines, useMachineConnections, useNavigated } from "./ssh-machines";
-import { commandPolicy, goalCommand } from "../shared/native-commands";
-import { agyCommandPolicy } from "../shared/agy-commands";
+import { goalCommand } from "../shared/native-commands";
+import { CLI_COMMANDS } from "../shared/cli-commands";
+import { SHOWN_CLIS, cliOf, type CliKind } from "../shared/cli-kinds";
 
 /** What a slash command typed in the box means for the folder's CLI. */
-const policyFor = (workspace: Workspace, text: string) => workspace.agent === "agy" ? agyCommandPolicy(text) : commandPolicy(text);
+const policyFor = (workspace: Workspace, text: string) => CLI_COMMANDS[cliOf(workspace)].policy(text);
+/** The first message waits for the CLI to start (Antigravity CLI's own wording; the others' named with `{cli}`). */
+const FIRST_QUEUED: Record<CliKind, MessageKey> = { claude: 'app.firstQueued', agy: 'app.firstQueuedAgy', codex: 'app.firstQueued' };
+/** The full-access resume, said for each CLI; none: not offered. TODO(codex): offer it once Codex CLI resumes with full access. */
+const BYPASS_TIP: Record<CliKind, MessageKey | undefined> = { claude: 'app.resumeBypassTip', agy: 'agy.resumeBypassTip', codex: undefined };
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -90,7 +95,7 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
-import { AgentContext, agentConnections, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { AgentContext, CLI_DISPLAY, agentConnections, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
 import { taskPlacement } from "./turn-tasks";
 import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
 import { AgyVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
@@ -133,7 +138,7 @@ import {
   reportSnapshotApplied,
   setDiagnosticContext,
 } from "./diagnostics";
-import { agentWords, t } from '../shared/i18n';
+import { agentWords, t, type MessageKey } from '../shared/i18n';
 import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
 import { connectionStatus } from './connection-status';
@@ -601,7 +606,7 @@ function ChatPane({ view, resumes, setResume }: {
   // A machine without tmux or Claude Code: no new chat or resume starts there (a live pane still works).
   const hostOf = useHostTools();
   const hostStatus = workspace ? hostOf(workspace) : undefined;
-  const hostLacks = hostMissing(hostStatus, workspace ? [workspace.agent ?? "claude"] : undefined);
+  const hostLacks = hostMissing(hostStatus, workspace ? [cliOf(workspace)] : undefined);
   const hostName = workspace?.kind === "ssh" ? machineLabel(workspace) : undefined;
   const hostBlocked = !!workspace && hostLacks.length > 0 && !paneId;
   const canType = canSend || (isDraft && !launch && !busy && (!hostBlocked || disconnected)) || !!(disconnected && paneId && !busy);
@@ -621,7 +626,7 @@ function ChatPane({ view, resumes, setResume }: {
   const [draftFile, setDraftFile] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState(0);
   const [settingsEditor, setSettingsEditor] = useState<{
-    workspaceId: string; agy?: boolean; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
+    workspaceId: string; agent?: CliKind; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
     onApply(file: string | null): void | Promise<void>; onClose(): void;
   }>();
   const [overrides, setOverrides] = useState<{ sources: SettingsOverrideSource[]; decide(decision: OverrideDecision): void }>();
@@ -1108,7 +1113,7 @@ function ChatPane({ view, resumes, setResume }: {
     return new Promise<string | null | undefined>(resolve => {
       let result: string | null | undefined;
       setSettingsEditor({
-        workspaceId: target.id, agy: target.agent === "agy", initial: null, mode: 'resume',
+        workspaceId: target.id, agent: cliOf(target), initial: null, mode: 'resume',
         onApply: async file => { await window.desktop.saveConversationSettings(target.id, sid, file); result = file; },
         onClose: () => { setSettingsEditor(undefined); resolve(result); },
       });
@@ -1119,7 +1124,7 @@ function ChatPane({ view, resumes, setResume }: {
     try {
       const record = await window.desktop.getConversationSettings(target.id, chat.id);
       setSettingsEditor({
-        workspaceId: target.id, agy: target.agent === "agy", initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
+        workspaceId: target.id, agent: cliOf(target), initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
         onApply: file => window.desktop.saveConversationSettings(target.id, chat.id, file),
         onClose: () => setSettingsEditor(undefined),
       });
@@ -1694,7 +1699,7 @@ function ChatPane({ view, resumes, setResume }: {
   const paneAgent = workspace ? workspaceAgent(workspace) : tab;
   const words = agentWords(paneAgent);
   // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
-  const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, paneAgent === "agy", activeStatus === "working" || activeStatus === "waiting");
+  const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, CLI_DISPLAY[paneAgent].turnTasks, activeStatus === "working" || activeStatus === "waiting");
   const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
   /** The connection state in the breadcrumbs: the sidebar's menu of the conversation's machine (connection, folders,
    * discovery). */
@@ -1748,7 +1753,7 @@ function ChatPane({ view, resumes, setResume }: {
       ({ kind: "action", key: id, label, icon, run, hint });
     return [
       action("new-chat", t('app.newChatButton'), SquarePen, newChat, `${key}N`),
-      ...(["claude", "agy"] as const).map(agent => ({ ...action(`view:${agent}`, t('workbench.switchToAgent', { name: agentLabel(agent) }),
+      ...SHOWN_CLIS.map(agent => ({ ...action(`view:${agent}`, t('workbench.switchToAgent', { name: agentLabel(agent) }),
         undefined, () => setDesktop({ sidebarAgent: agent, sidebarOpen: true }), tab === agent ? current : undefined), image: agentMarks[agent] })),
       action("filter", t('workbench.filterSidebar'), Search, () => { setSidebarOpen(true); requestAnimationFrame(() => filterRef.current?.focus()); }, `${key}K`),
       action("sidebar", prefs.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar'), PanelLeft, () => setSidebarOpen(!prefs.sidebarOpen)),
@@ -2184,12 +2189,13 @@ function ChatPane({ view, resumes, setResume }: {
             </button>
           </div>
         )}
-        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[workspace.agent ?? "claude"]} onRecheck={() => recheckHost(workspace)}/>}
+        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[cliOf(workspace)]} onRecheck={() => recheckHost(workspace)}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
-        {workspace && workspace.agent !== "agy" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
-        {workspace?.agent === "agy" && hostStatus?.state === "ok" && <AgyVersion machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}
+        {/* Each CLI's version notice. TODO(codex): Codex CLI's, once the host check reads its version. */}
+        {workspace && cliOf(workspace) === "claude" && hostStatus?.state === "ok" && <OutdatedClaude machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}/>}
+        {workspace && cliOf(workspace) === "agy" && hostStatus?.state === "ok" && <AgyVersion machineKey={machineKey(workspace)} machine={hostName} tools={hostStatus.tools}
           onCheckUpdates={info.demo ? undefined : checkForUpdatesFromMenu}/>}
         {discovery?.diagnostic && (
           <div className="notice-banner">{discovery.diagnostic}</div>
@@ -2301,7 +2307,7 @@ function ChatPane({ view, resumes, setResume }: {
             />
           )}
           {launch && launch.phase !== "creating" && launch.sessionId === sessionId && <div className="resume-bar first-message-bar" role="status">
-            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t(workspace?.agent === "agy" ? 'app.firstQueuedAgy' : 'app.firstQueued')}</span>
+            <span>{launch.phase === "sending" ? t('app.sendingFirst') : t(FIRST_QUEUED[cliOf(workspace)], agentWords(workspace?.agent))}</span>
             {launch.phase === "waiting" && <button type="button" onClick={cancelFirstMessage}>{t('app.cancelSend')}</button>}
           </div>}
           {snapshot?.pendingFork && <div className="resume-bar">
@@ -2318,11 +2324,11 @@ function ChatPane({ view, resumes, setResume }: {
                 {t('app.resume')}
               </button>
               {/* Full access: claude --dangerously-skip-permissions (backend/bypass-launch.ts). */}
-              <button className="resume-bypass" onClick={() => void resume(true)} disabled={busy || hostBlocked} aria-busy={resumingBypass || undefined}
-                {...tip(t('app.resumeBypass'), t(paneAgent === "agy" ? 'agy.resumeBypassTip' : 'app.resumeBypassTip'))}>
+              {BYPASS_TIP[paneAgent] && <button className="resume-bypass" onClick={() => void resume(true)} disabled={busy || hostBlocked} aria-busy={resumingBypass || undefined}
+                {...tip(t('app.resumeBypass'), t(BYPASS_TIP[paneAgent]!))}>
                 {resumingBypass ? <Loader2 size={14} className="rotating" /> : <ShieldOff size={14} />}
                 {t('app.resumeBypass')}
-              </button>
+              </button>}
             </div>
           )}
           {!question && <>
@@ -2346,7 +2352,7 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="composer-input">
             <textarea
               ref={inputRef}
-              aria-label={t(workspace?.agent === "agy" ? 'app.messageLabelAgy' : 'app.messageLabel')}
+              aria-label={t('app.messageLabel', agentWords(workspace?.agent))}
               placeholder={promptSuggestion ?? composerPlaceholder({
                 workspace: !!workspace, sessionId: !!sessionId, snapshot: !!snapshot, paneId: !!paneId,
                 canSend, inTurn, compacting, terminalLocked, draftOccupied: !!controls?.draftOccupied,
@@ -2356,7 +2362,7 @@ function ChatPane({ view, resumes, setResume }: {
                 draft: isDraft, folderResolving: !!workspace && !sessionId && folderResolving,
                 launching: launch?.phase === "creating", pendingFirst: !!launch && launch.phase !== "creating",
                 hostBlocked: hostBlocked ? t('hostTools.composerBlocked', { ...machineParams(hostName), tools: toolList(hostLacks) }) : undefined,
-                agy: workspace?.agent === "agy",
+                agent: cliOf(workspace),
               })}
               {...attachments.inputProps(completion.inputProps)}
               onPaste={attachments.onPaste}
@@ -2407,7 +2413,7 @@ function ChatPane({ view, resumes, setResume }: {
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
             <div className="composer-settings" ref={composerContext}>
               {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} onChange={setDraftChoices}
-                file={draftFile} onFile={setDraftFile} agy={workspace?.agent === "agy"}
+                file={draftFile} onFile={setDraftFile} agent={cliOf(workspace)}
                 disabled={!!launch || busy || !!disconnected} /> : <SessionSettings key={settingScope} workspaceId={workspaceId} sessionId={sessionId} paneId={paneId} status={activeStatus}
                 navigationStatus={snapshot?.navigationStatus} nativeInputReady={snapshot?.settingsInputReady}
                 pendingSettingCommand={snapshot?.pendingSettingCommand} settings={snapshot?.settings}

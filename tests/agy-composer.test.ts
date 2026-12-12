@@ -1,5 +1,6 @@
 // Antigravity CLI's composer: its own slash commands and skills, images attached by path, @-mentions as text.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { agyCommandPolicy, agyMatchingCommands, agySkillItems } from '../src/shared/agy-commands';
 import { matchingCommands } from '../src/shared/completion-commands';
@@ -187,7 +188,7 @@ test('agy composer with a real agy: its skills, images attached by path, @-menti
     assert.deepEqual(skills.map(item => [item.value, item.source]).sort(), [['proj-skill', 'project'], ['user-skill', 'user']]);
     const { id } = await backend.createSession(workspace);
     const read = () => backend.readSession(workspace, id);
-    await until(async () => { const result = await read(); return result.active && result.agy?.screen.composer?.empty ? result : undefined; }, 'an idle box');
+    await until(async () => { const result = await read(); return result.active && agyRead(result)?.screen.composer?.empty ? result : undefined; }, 'an idle box');
     const answered = (text: string) => until(async () => gateway.requests.find(request => !request.title && request.request === text), `the request ${text}`)
       .catch(async error => { throw new Error(`${error.message}; requests: ${JSON.stringify(gateway.requests)}; screen:\n${(await read()).terminalFrame?.ansi.replace(/\x1b\[[0-9;:]*m/g, '')}`); });
     // Both images go out with the message as images; the text keeps their mentions, the @-mention of a text file stays text.
@@ -199,9 +200,9 @@ test('agy composer with a real agy: its skills, images attached by path, @-menti
     await answered('/proj-skill hi');
     // An image agy does not take: nothing is sent and agy's box is left empty, without attachments.
     const before = gateway.requests.length;
-    await until(async () => (await read()).agy?.screen.composer?.empty && !(await read()).agy?.screen.busy || undefined, 'the reply to end');
+    await until(async () => agyRead(await read())?.screen.composer?.empty && !agyRead(await read())?.screen.busy || undefined, 'the reply to end');
     await assert.rejects(backend.sendMessage(workspace, id, 'see @/nonexistent/x.png'), /x\.png/);
-    const after = await until(async () => { const screen = (await read()).agy?.screen; return screen?.composer?.empty && !screen.attachments ? screen : undefined; }, 'an empty box');
+    const after = await until(async () => { const screen = agyRead(await read())?.screen; return screen?.composer?.empty && !screen.attachments ? screen : undefined; }, 'an empty box');
     assert.equal(after.attachments, undefined);
     assert.equal(gateway.requests.length, before);
     await backend.sendMessage(workspace, id, 'after the missing image');
@@ -221,10 +222,10 @@ test('agy composer: its placeholders name Antigravity, not Claude Code', async (
   const { composerPlaceholder } = await import('../src/renderer/composer-state');
   const base = { workspace: true, sessionId: true, snapshot: true, paneId: true, canSend: false, inTurn: false, terminalLocked: false,
     draftOccupied: false, settingBusy: false, trustBusy: false, questionBusy: false, rewind: false, busy: false, permission: false, status: 'working' as const };
-  assert.equal(composerPlaceholder({ ...base, canSend: true, status: 'idle', agy: true }), '和 Antigravity 聊聊你的想法…');
+  assert.equal(composerPlaceholder({ ...base, canSend: true, status: 'idle', agent: 'agy' }), '和 Antigravity 聊聊你的想法…');
   assert.equal(composerPlaceholder({ ...base, canSend: true, status: 'idle' }), '和 Claude 聊聊你的想法…');
-  assert.equal(composerPlaceholder({ ...base, sessionId: false, draft: true, agy: true }), '输入第一条消息，发送后才启动 Antigravity CLI…');
-  assert.equal(composerPlaceholder({ ...base, permission: true, agy: true }), 'Antigravity 在等待工具授权，请在上方选择…');
-  assert.equal(composerPlaceholder({ ...base, terminalLocked: true, agy: true }), '终端接管中，结束接管后恢复聊天…');
-  assert.equal(composerPlaceholder({ ...base, hostBlocked: 'no tmux', agy: true }), 'no tmux');
+  assert.equal(composerPlaceholder({ ...base, sessionId: false, draft: true, agent: 'agy' }), '输入第一条消息，发送后才启动 Antigravity CLI…');
+  assert.equal(composerPlaceholder({ ...base, permission: true, agent: 'agy' }), 'Antigravity 在等待工具授权，请在上方选择…');
+  assert.equal(composerPlaceholder({ ...base, terminalLocked: true, agent: 'agy' }), '终端接管中，结束接管后恢复聊天…');
+  assert.equal(composerPlaceholder({ ...base, hostBlocked: 'no tmux', agent: 'agy' }), 'no tmux');
 });

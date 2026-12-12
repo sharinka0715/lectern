@@ -3,6 +3,10 @@ import type { Namespace } from './types';
 /** src/backend: discovery, sessions, history, SSH and terminal errors and statuses. */
 export const backend = {
   uploadNoPath: ['上传后没有得到文件路径', 'The upload returned no file path.'],
+  /** A folder of a CLI Lectern has no backend for yet (shared/cli-kinds.ts). */
+  cliUnsupported: ['Lectern 暂时还不能运行 {cli} 的对话。', "Lectern can't run {cli} conversations yet."],
+  /** Something the conversation's CLI does not do here (Claude Code's terminal binding or Ultracode in another CLI…). */
+  notSupported: ['{assistant} 对话暂不支持这个操作。', "This isn't supported for {assistant} conversations yet."],
   noJsonlCwd: ['{count} 个 JSONL 无法确认工作目录，未计入目录历史。{examples}{more}。', '{count, plural, one {# JSONL file has} other {# JSONL files have}} no confirmed working directory and {count, plural, one {is} other {are}} not counted in the folder history. {examples}{more}.'],
   examplesMore: [' 等', ' and more'],
   reasonEmpty: ['文件为空', 'empty file'],

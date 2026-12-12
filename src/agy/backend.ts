@@ -4,6 +4,7 @@ import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
 import { quoteShell as q } from '../backend/transport';
 import type { ReadResult, SubagentRead } from '../backend';
+import type { CliBackend } from '../backend/cli-backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
 import type { TurnAction, TurnActionResult } from '../shared/turn-controls';
 import type { NativePermissionScreen, PermissionAction } from '../shared/native-permission';
@@ -86,8 +87,8 @@ export interface AgyConversationMemory {
   saveAgyConversation(sessionId: string, conversation: string | undefined): Promise<void>;
 }
 
-/** Antigravity CLI folders (Workspace.agent === 'agy'): the Claude Code backend hands them here. */
-export class AgyBackend {
+/** Antigravity CLI's folders (Workspace.agent 'agy'): Backend hands them here, the CLI backend of agy (backend/cli-backend.ts). */
+export class AgyBackend implements CliBackend {
   private readonly locations = new Map<string, AgyLocation>();
   /** A new chat's own id (the pane's) → the conversation agy named once the first message went out. */
   private readonly aliases = new Map<string, string>();
@@ -513,8 +514,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(nativeStartedAt !== undefined && { nativeStartedAt }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
-      screenCapturedAt: new Date().toISOString(), agy: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
-        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } };
+      screenCapturedAt: new Date().toISOString(), cli: { kind: 'agy', read: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
+        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } } };
     });
   }
   /** Turn end records read with no time (TranslateContext.unended) and those still waiting from earlier reads: the ones

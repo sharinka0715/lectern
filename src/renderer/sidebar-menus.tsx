@@ -7,6 +7,7 @@ import { agentField, profileAgent } from "./agents";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
 import { agentWords, t } from '../shared/i18n';
+import { cliOf, type CliKind } from '../shared/cli-kinds';
 import { connectSshMachine, disconnectSshMachine, sshDisconnectHint } from './ssh-machines';
 
 /** Everything a sidebar right-click can do; App supplies the implementations. */
@@ -110,8 +111,8 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
   const title = session.title || t('app.newChat'), running = !!session.paneId;
   const pinDisabled = !pinned && desktopState().pinnedSessions.length >= maxPinnedSessions;
   // agy: the conversation a new chat became is in its path (agy:<conversation>).
-  const agy = workspace.agent === "agy", conversation = agy && session.path?.startsWith("agy:") ? session.path.slice(4) : session.id;
-  const resume = agy ? `cd ${shellQuote(workspace.cwd)} && agy --conversation=${conversation}` : `cd ${shellQuote(workspace.cwd)} && claude --resume ${session.id}`;
+  const agy = cliOf(workspace) === "agy", conversation = agy && session.path?.startsWith("agy:") ? session.path.slice(4) : session.id;
+  const resume = RESUME_COMMAND[cliOf(workspace)]?.(conversation);
   return [
     { label: t('sidebar.open'), icon: icon(MessageSquare), onSelect: () => {
       revisitTreeSession(workspace, session.id);
@@ -138,12 +139,19 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
     { label: t('conversationSettings.edit'), icon: icon(Settings2), onSelect: () => actions.editConversationSettings(workspace, session) },
     { label: t('sidebar.copyTitle'), icon: icon(Copy), onSelect: () => copyWithToast(title) },
     { label: t('sidebar.copySessionId'), icon: icon(Hash), onSelect: () => copyWithToast(conversation) },
-    { label: t('sidebar.copyResume'), icon: icon(SquareTerminal), onSelect: () => copyWithToast(resume, t('sidebar.copiedResume')) },
+    ...resume ? [{ label: t('sidebar.copyResume'), icon: icon(SquareTerminal), onSelect: () => copyWithToast(`cd ${shellQuote(workspace.cwd)} && ${resume}`, t('sidebar.copiedResume')) }] : [],
     "separator",
     { label: t('sidebar.archive'), icon: icon(Archive), disabled: actions.demo || running, hint: running ? t('sidebar.running') : undefined,
       onSelect: () => actions.archiveSession(workspace, session) },
   ];
 }
+
+/** The command that resumes a saved conversation (its id as the CLI knows it) in a terminal; none: not offered. */
+const RESUME_COMMAND: Record<CliKind, ((conversation: string) => string) | undefined> = {
+  claude: id => `claude --resume ${id}`,
+  agy: conversation => `agy --conversation=${conversation}`,
+  codex: undefined, // TODO(codex): its resume command, with the id Codex CLI gives the conversation.
+};
 
 function shellQuote(value: string) {
   if (value === "~" || value.startsWith("~/")) return value.replace(/[^\w~/.-]/g, ch => `\\${ch}`);

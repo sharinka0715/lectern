@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ChatView } from "../shared/types";
+import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
 import { markNavigated } from "./ssh-machines";
 import { validTimeZone } from "./quota-time";
@@ -77,11 +78,11 @@ export interface ConnectionProfile {
   name: string;
   host: string;
   port?: number;
-  /** 'agy': a machine of the Antigravity tab; absent: Claude Code's. Each tab keeps its own list. */
-  agent?: "agy";
+  /** The CLI whose tab the machine is in (shared/cli-kinds.ts); absent: Claude Code's. Each tab keeps its own list. */
+  agent?: CliAgent;
 }
 /** The CLI a sidebar tab, folder or machine belongs to. */
-export type AgentKind = "claude" | "agy";
+export type AgentKind = CliKind;
 export const defaultChatLayout = {
   chatLineHeight: 130,
   composerLineHeight: 135,
@@ -314,7 +315,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       quotaTimeZone: typeof p.quotaTimeZone === "string" && validTimeZone(p.quotaTimeZone) ? p.quotaTimeZone : "",
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,
-      sidebarAgent: p.sidebarAgent === "agy" ? "agy" : "claude",
+      sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),
       split: p.split === true,
       direction: p.direction === "rows" ? "rows" : "columns",
@@ -335,7 +336,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
               validHost(c.host) &&
               (c.port === undefined ||
                 (Number.isInteger(c.port) && c.port > 0 && c.port <= 65535)) &&
-              (c.agent === undefined || c.agent === "agy"),
+              (c.agent === undefined || isCliAgent(c.agent)),
           )
         : [],
       archivedSessions: Array.isArray(p.archivedSessions)

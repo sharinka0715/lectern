@@ -3,6 +3,7 @@
 // two Escapes as one only 60–250 ms apart, so Lectern's two used to be split by the round trip and agy's box kept the
 // prompt ("the box already holds text"). Skipped where agy is not installed.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -50,7 +51,7 @@ test('agy rewind over a slow link: the prompt put back is replaced by the edited
   /** Until the last message is a reply to `text` and agy is idle. */
   const replied = (id: string, text: string) => until(async () => {
     const result = await read(id), last = display.getMessages().at(-1);
-    return last?.role === 'assistant' && flat(prompts().at(-1) ?? '') === flat(text) && !result.agy?.screen.busy ? true : undefined;
+    return last?.role === 'assistant' && flat(prompts().at(-1) ?? '') === flat(text) && !agyRead(result)?.screen.busy ? true : undefined;
   }, `the reply to ${text.slice(0, 20)}`);
   // agy 1.5.29 lists a many-line prompt on one row (lines joined with spaces) and cuts a long one with "...".
   const lines = 'first line\nsecond line\n\nfourth line';
@@ -59,14 +60,14 @@ test('agy rewind over a slow link: the prompt put back is replaced by the edited
     const created = await backend.createSession(workspace);
     const id = created.id;
     display = new MessageDisplay(id);
-    await until(async () => { const result = await read(id); return result.active && result.agy?.screen.composer?.empty ? true : undefined; }, 'an idle box');
+    await until(async () => { const result = await read(id); return result.active && agyRead(result)?.screen.composer?.empty ? true : undefined; }, 'an idle box');
     for (const text of ['first prompt', long, lines, 'last prompt']) { await backend.sendMessage(workspace, id, text); await replied(id, text); }
     for (const [target, edited] of [['last prompt', 'edited last'], [lines, 'edited lines'], [long, 'edited long']]) {
       const all = prompts(), at = all.findIndex(text => text === target);
       assert.ok(at >= 0, `the prompt to rewind to is shown: ${target.slice(0, 20)}`);
       const pane = await read(id);
       await backend.rewindTo(workspace, id, pane.session.paneId!, pane.panePid!, all.slice(at));
-      const box = (await read(id)).agy?.screen.composer;
+      const box = agyRead(await read(id))?.screen.composer;
       assert.ok(box && !box.empty && (box.folded || flat(box.text) === flat(target)), `agy's box holds the prompt again: ${JSON.stringify(box)}`);
       await backend.sendRestored(workspace, id, edited);
       await replied(id, edited);

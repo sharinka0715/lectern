@@ -14,7 +14,8 @@ export const quit = {
   closeIdleHint: ['回复完成、没有后台任务的', 'Done, nothing running'],
   noIdle: ['没有闲置的对话：每个对话都在回复、等你确认或有后台任务', 'No idle conversations: each is replying, waiting for you or working in the background'],
   idleTitle: ['关闭这 {count} 个闲置对话并退出？', '{count, plural, one {Close this idle conversation} other {Close these # idle conversations}} and quit?'],
-  bothClis: ['Claude Code 或 Antigravity CLI', 'Claude Code or Antigravity CLI'],
+  /** Conversations of several CLIs: `{rest}` all but the last, joined as a list. */
+  bothClis: ['{rest} 或 {last}', '{rest} or {last}'],
   idleMessage: ['下面标为「将关闭」的对话回复已完成、没有后台任务，关闭会退出其中的 {cli}，历史保留、之后可以续接；其余 {kept} 个继续在各自机器上运行。关闭前会逐个再确认一次仍然闲置，已经开始工作的不会关闭。',
     'The conversations marked "Will close" have finished replying and run nothing in the background: closing them quits {cli} in each, and their history stays, to resume later. The other {kept} keep running on their machines. Each is checked to be still idle just before it closes; one that started working meanwhile is left running.'],
   willClose: ['将关闭', 'Will close'],

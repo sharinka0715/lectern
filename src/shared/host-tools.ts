@@ -3,19 +3,24 @@
 // src/backend/transport.ts). The backend probes each machine once (host-probe.ts);
 // this module says what is missing and which install commands fit its system.
 import { allTranslations, joinList, t, type MessageKey, type MessageParams, agentWords } from './i18n';
+import { CLI_INFO, CLI_KINDS, type CliKind } from './cli-kinds';
 
-export type HostTool = 'tmux' | 'claude' | 'agy';
+/** tmux, and each CLI's executable: named as the CLI is in code (claude, agy, codex). */
+export type HostTool = 'tmux' | CliKind;
 /** Which CLI a folder's conversations run in (Workspace.agent); Claude Code when absent. */
-export type HostAgent = 'claude' | 'agy';
+export type HostAgent = CliKind;
 /** Display order. */
 export const hostTools: readonly HostTool[] = ['tmux', 'claude'];
-export const toolName = (tool: HostTool) => tool === 'claude' ? 'Claude Code' : tool === 'agy' ? 'Antigravity CLI' : 'tmux';
+export const toolName = (tool: HostTool) => tool === 'tmux' ? 'tmux' : CLI_INFO[tool].cli;
+/** The CLIs the host check looks for (backend/host-probe.ts). TODO(codex): probe `codex --version` too. */
+export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy'];
 /** The oldest Claude Code release the compatibility matrix tests: npm's `stable` dist-tag when this release was
  * made (scripts/cc-matrix/versions.mjs tests stable, latest and next). Raise it to the then-current stable before
  * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
 export const OLDEST_TESTED_CLAUDE = '2.1.332';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
 export const TESTED_AGY = '1.5.29';
+// TODO(codex): TESTED_CODEX and its notice, like TESTED_AGY and agyVersionNotice, once the host check probes codex.
 
 export interface HostToolState {
   /** Absolute path on the launch PATH; absent when the tool is not found there. */
@@ -44,13 +49,15 @@ export interface HostTools {
   claude: HostToolState;
   /** Absent in a reply from before agy was probed. */
   agy?: HostToolState;
+  /** Not probed yet (PROBED_CLIS): always absent. */
+  codex?: HostToolState;
 }
 /** A probe that ran (`tools`), or why it could not run: never read as a missing tool. */
 export type HostCheck = { ok: true; tools: HostTools } | { ok: false; message: string };
 
 /** What the machine lacks for the CLIs its folders use (tmux always). */
 export function missingTools(tools: HostTools, agents: readonly HostAgent[] = ['claude']): HostTool[] {
-  const needed: HostTool[] = ['tmux', ...(agents.includes('claude') ? ['claude' as const] : []), ...(agents.includes('agy') ? ['agy' as const] : [])];
+  const needed: HostTool[] = ['tmux', ...CLI_KINDS.filter(kind => agents.includes(kind))];
   return needed.filter(tool => !tools[tool]?.path);
 }
 /** "tmux", "Claude Code", or both joined for the current language. */
@@ -63,12 +70,13 @@ export function toolList(tools: readonly HostTool[]): string {
 export const machineParams = (machine?: string) => ({ where: machine ? 'ssh' : 'local', machine: machine ?? '' });
 /** The error a session operation fails with on a machine that lacks a tool it needs (`machine`: an SSH name, or none for this computer). */
 export function missingToolsMessage(machine: string | undefined, missing: readonly HostTool[]): string {
-  const note = t('hostTools.missingNote', agentWords(missing.includes('agy') ? 'agy' : undefined));
+  // Named after the CLI that is missing; Claude Code's words when it is (or only tmux is).
+  const note = t('hostTools.missingNote', agentWords(missing.find(tool => tool !== 'tmux' && tool !== 'claude')));
   return t('hostTools.missingError', { ...machineParams(machine), tools: toolList(missing), note });
 }
 /** That error, in either language (a backend error may be worded before a language switch). */
 export const isMissingToolsError = (message: string | undefined) =>
-  !!message && [...allTranslations('hostTools.missingNote'), ...allTranslations('hostTools.missingNote', agentWords('agy'))].some(note => message.includes(note));
+  !!message && CLI_KINDS.flatMap(kind => allTranslations('hostTools.missingNote', agentWords(kind))).some(note => message.includes(note));
 
 /** "2.1.329" from "2.1.329 (Claude Code)"; undefined when there is no x.y.z. */
 export function versionNumber(text: string | undefined): string | undefined {
@@ -153,8 +161,14 @@ export function claudeHints(tools: HostTools): InstallHint[] {
 /** Antigravity CLI's official installer (https://antigravity.google/docs/getting-started). */
 export const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 export const AGY_UPDATE = 'agy update';
-export const installHints = (tools: HostTools, tool: HostTool): InstallHint[] => tool === 'tmux' ? tmuxHints(tools)
-  : tool === 'agy' ? [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }] : claudeHints(tools);
+export function installHints(tools: HostTools, tool: HostTool): InstallHint[] {
+  switch (tool) {
+    case 'tmux': return tmuxHints(tools);
+    case 'claude': return claudeHints(tools);
+    case 'agy': return [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }];
+    case 'codex': return []; // TODO(codex): the official install commands.
+  }
+}
 
 /** "macOS 15.1 (arm64)", "Ubuntu 24.04 LTS (x86_64)", or the bare `uname -s`. */
 export function systemLabel(tools: HostTools): string {

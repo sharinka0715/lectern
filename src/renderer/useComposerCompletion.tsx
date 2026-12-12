@@ -5,15 +5,15 @@ import { File, Folder, Slash } from 'lucide-react';
 import type { ChatView, CompletionItem } from '../shared/types';
 import { applyCompletion, completionAction, completionAt } from './completion-input';
 import { imeOwnsKey } from './enter-key';
-import { builtinCommandNotes, matchingCommands } from '../shared/completion-commands';
-import { agyCommandNotes, agyMatchingCommands } from '../shared/agy-commands';
+import { CLI_COMMANDS } from '../shared/cli-commands';
+import { cliOf, type CliAgent } from '../shared/cli-kinds';
 import { useEntrance } from './entrance';
 import './composer-completion.css';
 
 interface Options {
   workspaceId: string; sessionId: string; view: ChatView; enabled: boolean;
-  /** The folder's CLI: an Antigravity CLI folder lists agy's own commands and skills, not Claude Code's. */
-  agent?: 'agy';
+  /** The folder's CLI (Workspace.agent): each lists its own commands and skills (an Antigravity CLI folder agy's). */
+  agent?: CliAgent;
   value: string; onValue(value: string, inputType?: string): void; inputRef: RefObject<HTMLTextAreaElement | null>;
   /** A file picked from the @ list replaces the mention typed so far (`start`…`end`) itself (a chip); false to insert its text instead. */
   onFile?(start: number, end: number, path: string): boolean;
@@ -26,7 +26,7 @@ function CommandNote({ note }: { note: MessageKey }) {
 }
 
 export function useComposerCompletion({ workspaceId, sessionId, view, enabled, agent, value, onValue, inputRef, onFile }: Options) {
-  const commands = agent === 'agy' ? agyMatchingCommands : matchingCommands, notes = agent === 'agy' ? agyCommandNotes : builtinCommandNotes;
+  const { matching: commands, notes } = CLI_COMMANDS[cliOf({ agent })];
   const id = useId(), [focused, setFocused] = useState(false), [composing, setComposing] = useState(false);
   const [range, setRange] = useState([0, 0]), [dismissed, setDismissed] = useState('');
   const [loadingKey, setLoadingKey] = useState('');

@@ -2,6 +2,7 @@
 // behind the loopback gateway, private tmux): the model list with efforts, a new chat on a chosen model and effort,
 // switching both while it runs, and the new defaults agy saves. Skipped where agy or openssl is missing.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,14 +53,14 @@ test('agy models and efforts: a signed-in account (ADC)', { skip: (!agy && 'agy 
     // A new chat on a chosen model and effort: agy starts on that variant.
     const created = await backend.createSession(workspace, undefined, { model: 'gemini-4-neon', effort: 'high' });
     const id = created.id;
-    await until(async () => (await backend.readSession(workspace, id)).agy?.screen.composer?.empty || undefined, 'an idle box');
+    await until(async () => agyRead(await backend.readSession(workspace, id))?.screen.composer?.empty || undefined, 'an idle box');
     await backend.sendMessage(workspace, id, 'hello adc');
     await until(async () => { const line = await status(id); return line?.modelFamily === 'Gemini 4 Neon' && line.effort === 'high' ? line : undefined; }, 'Gemini 4 Neon at high');
     const started = await backend.readSession(workspace, id);
-    assert.deepEqual(started.agy?.launch, { model: 'gemini-4-neon', effort: 'high', bypass: false, gateway: false });
+    assert.deepEqual(agyRead(started)?.launch, { model: 'gemini-4-neon', effort: 'high', bypass: false, gateway: false });
     assert.equal(started.statusLine?.agyGateway, undefined);
     const pid = started.panePid;
-    const idle = () => until(async () => { const read = await backend.readSession(workspace, id); return read.agy?.screen.composer?.empty && !read.agy.screen.busy || undefined; }, 'an idle box');
+    const idle = () => until(async () => { const read = await backend.readSession(workspace, id); return agyRead(read)?.screen.composer?.empty && !agyRead(read)!.screen.busy || undefined; }, 'an idle box');
     await idle();
     // The effort, then the model (a base id: agy keeps the family's default effort), while it runs.
     await backend.switchSetting(workspace, id, pid, 'effort', 'low', 'low');

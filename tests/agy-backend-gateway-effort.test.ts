@@ -3,6 +3,7 @@
 // same conversation, and a resume with a model, effort and full access. The effort is checked where it matters: the
 // thinkingLevel agy sends the gateway. Skipped where agy is not installed.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -41,7 +42,7 @@ test('agy through an enterprise model gateway: efforts at launch, a restart for 
     display.ingestJsonl(result.jsonl, result.reset, result.reset ? !!result.olderCursor : undefined);
     return result;
   };
-  const idle = (id: string) => until(async () => { const result = await read(id); return result.active && result.agy?.screen.composer?.empty && !result.agy.screen.busy ? result : undefined; }, 'an idle box');
+  const idle = (id: string) => until(async () => { const result = await read(id); return result.active && agyRead(result)?.screen.composer?.empty && !agyRead(result)!.screen.busy ? result : undefined; }, 'an idle box');
   const replied = (id: string, text: string) => until(async () => (await read(id), display.getMessages().some(message => message.role === 'assistant' && message.text === `REPLY to: ${text}`) || undefined), `the reply to ${text}`);
   /** The newest request agy sent for this prompt (not the title generator's). */
   const sent = (text: string) => gateway.requests.filter(item => !item.title && item.request === text).at(-1);
@@ -61,13 +62,13 @@ test('agy through an enterprise model gateway: efforts at launch, a restart for 
     assert.equal(sent('first at high')?.thinking?.thinkingLevel, 'HIGH');
     assert.match(sent('first at high')!.url, /gemini-4-carbon:/);
     const running = await until(async () => { const result = await read(id); return result.statusLine?.agyGateway ? result : undefined; }, 'the status line');
-    assert.deepEqual(running.agy?.launch, { model: 'gemini-4-carbon', effort: 'high', bypass: false, gateway: true });
+    assert.deepEqual(agyRead(running)?.launch, { model: 'gemini-4-carbon', effort: 'high', bypass: false, gateway: true });
     assert.deepEqual(running.statusLine?.agyGateway, { model: 'gemini-4-carbon', effort: 'high' });
     assert.equal(running.statusLine?.modelName, 'Gemini 4 Carbon');
     const conversation = backend.conversationOf(id)!;
     // Busy: no restart.
     await backend.sendMessage(workspace, id, 'HOLD this');
-    await until(async () => (await read(id)).agy?.screen.busy || undefined, 'the reply running');
+    await until(async () => agyRead(await read(id))?.screen.busy || undefined, 'the reply running');
     const busy = await read(id);
     await assert.rejects(backend.relaunch(workspace, id, { paneId: busy.session.paneId!, pid: busy.panePid! }, { model: 'gemini-4-carbon', effort: 'low' }, false, null),
       /idle|空闲/);
@@ -78,7 +79,7 @@ test('agy through an enterprise model gateway: efforts at launch, a restart for 
     const after = await idle(id);
     // A new process (the pane id can come back: the private server went with its last pane).
     assert.notEqual(after.panePid, before.panePid);
-    assert.deepEqual(after.agy?.launch, { model: 'gemini-4-carbon', effort: 'low', bypass: false, gateway: true });
+    assert.deepEqual(agyRead(after)?.launch, { model: 'gemini-4-carbon', effort: 'low', bypass: false, gateway: true });
     assert.equal(backend.conversationOf(id), conversation);
     await backend.sendMessage(workspace, id, 'second at low');
     await replied(id, 'second at low');
@@ -90,7 +91,7 @@ test('agy through an enterprise model gateway: efforts at launch, a restart for 
     await until(async () => (await read(id)).active ? undefined : true, 'the pane gone');
     await backend.resumeSession(workspace, id, true, null, { model: 'gemini-4-neon', effort: 'medium' });
     const resumed = await idle(id);
-    assert.deepEqual(resumed.agy?.launch, { model: 'gemini-4-neon', effort: 'medium', bypass: true, gateway: true });
+    assert.deepEqual(agyRead(resumed)?.launch, { model: 'gemini-4-neon', effort: 'medium', bypass: true, gateway: true });
     await backend.sendMessage(workspace, id, 'third on neon');
     await replied(id, 'third on neon');
     assert.equal(sent('third on neon')?.thinking?.thinkingLevel, 'MEDIUM');

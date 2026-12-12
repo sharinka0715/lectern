@@ -1,12 +1,14 @@
 import { Bug, CircleHelp, Settings, Sparkles } from "lucide-react";
 import type { AgentKind } from "./desktop-state";
+import { SHOWN_CLIS } from "../shared/cli-kinds";
 import { agentLabel } from "./agents";
 import { agentMarks } from "./agent-marks";
 import { tip } from "./Tooltip";
-import { t } from "../shared/i18n";
+import { agentWords, t } from "../shared/i18n";
 import "./activity-bar.css";
 
-const AGENTS: AgentKind[] = ["claude", "agy"];
+/** The views, in order: the CLIs shown so far (a hidden one, Codex CLI, joins SHOWN_CLIS when it has a backend). */
+const AGENTS: readonly AgentKind[] = SHOWN_CLIS;
 
 interface Props {
   agent: AgentKind;
@@ -37,7 +39,7 @@ export function ActivityBar({ agent, sidebarOpen, version, onSelect, onSettings,
         {AGENTS.map(item => (
           <button key={item} type="button" role="tab" className="activity-bar-item agent-tab" data-agent={item}
             aria-selected={agent === item} data-open={agent === item && sidebarOpen || undefined} tabIndex={agent === item ? 0 : -1}
-            aria-label={agentLabel(item)} {...tip(agentLabel(item), t(item === "agy" ? 'app.agentTabAgyHelp' : 'app.agentTabClaudeHelp'))}
+            aria-label={agentLabel(item)} {...tip(agentLabel(item), t('app.agentTabHelp', agentWords(item)))}
             onClick={() => onSelect(item)}>
             <img src={agentMarks[item]} alt="" draggable={false} />
             {/* The name as text too (screen readers read the label; the text is for tools that read the tab's text). */}

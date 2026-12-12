@@ -3,6 +3,7 @@
 // agy-commands-e2e once). The tracker on its own, then a real agy behind the loopback gateway: the read right after
 // the send, and a stop pressed at once.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
@@ -57,7 +58,7 @@ test('agy send start: busy at once after a send, and a stop at once stops the re
   const workspace: Workspace = { id: 'agy-folder', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
   try {
     const { id, paneId } = await backend.createSession(workspace);
-    const idle = async () => { const read = await backend.readSession(workspace, id); return read.active && read.nativeStatus === 'idle' && read.agy?.screen.composer?.empty && !read.agy.screen.busy ? read : undefined; };
+    const idle = async () => { const read = await backend.readSession(workspace, id); return read.active && read.nativeStatus === 'idle' && agyRead(read)?.screen.composer?.empty && !agyRead(read)!.screen.busy ? read : undefined; };
     const { panePid } = await until(idle, 'an idle box');
     for (const round of [1, 2, 3]) {
       // The read Lectern makes right after sending: busy whether or not agy drew its busy row yet.
@@ -72,7 +73,7 @@ test('agy send start: busy at once after a send, and a stop at once stops the re
     await backend.sendMessage(workspace, id, 'HOLD on');
     await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'stop' });
     const stopped = await until(idle, 'the stopped reply', 10000);
-    assert.doesNotMatch(stopped.agy?.display ?? '', /still going/);
+    assert.doesNotMatch(agyRead(stopped)?.display ?? '', /still going/);
   } finally {
     await transport.dispose();
     await stopAgyServer(tmux);

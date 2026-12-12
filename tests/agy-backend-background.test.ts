@@ -2,6 +2,7 @@
 // reply is agy's "shell" state (the conversation idle, the command listed under its box), the sidebar's discovery
 // says so too, and one that agy ended when it exited counts no more once it runs again. Skipped where agy is not installed.
 import test from 'node:test';
+import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { isolateTmux } from './helpers/private-tmux';
@@ -64,15 +65,15 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
   const shells = (status: string) => display.activity.snapshot(true).filter(item => item.kind === 'shell' && item.status === status);
   // As the controller counts them (activityOf, the poll's backgroundCounts).
   const counts = (r: Read) => backgroundCounts(endedWithEarlierProcess(display.activity.snapshot(true), r.nativeStartedAt), undefined,
-    r.nativeStatus, r.nativeStartedAt, true, r.agy?.screen.tasks ?? 0);
+    r.nativeStatus, r.nativeStartedAt, true, agyRead(r)?.screen.tasks ?? 0);
   // agy's auto mode may run the command without asking: allow it when it asks.
   const allow = async (id: string, reply: string) => {
-    const dialog = await until(async () => { const r = await read(id); return r.agy?.screen.dialog ?? (replied(reply) ? null : undefined); }, 'the permission dialog or the reply');
+    const dialog = await until(async () => { const r = await read(id); return agyRead(r)?.screen.dialog ?? (replied(reply) ? null : undefined); }, 'the permission dialog or the reply');
     if (!dialog) return;
     const frame = await read(id);
     await backend.answerPermission(workspace, id, frame.session.paneId!, frame.panePid!, agyPermissionScreen(dialog), { kind: 'choose', number: 1 });
   };
-  const idleBox = (id: string, what: string) => until(async () => { const r = await read(id); return r.active && r.agy?.screen.composer?.empty && !r.agy.screen.busy ? r : undefined; }, what);
+  const idleBox = (id: string, what: string) => until(async () => { const r = await read(id); return r.active && agyRead(r)?.screen.composer?.empty && !agyRead(r)!.screen.busy ? r : undefined; }, what);
   const longPids: number[] = [];
   try {
     // Full access (agy 1.5.29 runs commands it deems safe in a sandbox of its own, which this container may not have):
@@ -94,18 +95,18 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     await backend.sendMessage(workspace, id, 'SHORTBG now');
     await allow(id, 'It runs.');
     // The reply done, its command runs on: listed under the box, agy's "shell", the conversation idle, one shell running.
-    const running = await until(async () => { const r = await read(id); return replied('It runs.') && !r.agy?.screen.busy && r.agy?.screen.tasks === 1 ? r : undefined; }, 'the reply with its command running');
+    const running = await until(async () => { const r = await read(id); return replied('It runs.') && !agyRead(r)?.screen.busy && agyRead(r)?.screen.tasks === 1 ? r : undefined; }, 'the reply with its command running');
     assert.deepEqual([running.nativeStatus, running.session.status, counts(running).shells], ['shell', 'idle', 1]);
     const listed = (await backend.discover(workspace)).sessions.find(session => session.id === id);
     assert.deepEqual([listed?.status, listed?.background], ['idle', '1 个终端仍在运行']);
     // It ends: agy reports it, then nothing runs.
-    const ended = await until(async () => { const r = await read(id); return !r.agy?.screen.busy && !r.agy?.screen.tasks && shells('completed').length ? r : undefined; }, 'the command\'s end');
+    const ended = await until(async () => { const r = await read(id); return !agyRead(r)?.screen.busy && !agyRead(r)?.screen.tasks && shells('completed').length ? r : undefined; }, 'the command\'s end');
     assert.deepEqual([ended.nativeStatus, counts(ended).shells], ['idle', 0]);
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.background, undefined);
     // A restart: agy ends the command still running and writes no end for it.
     await backend.sendMessage(workspace, id, 'LONGBG now');
     await allow(id, 'Long one runs.');
-    const long = await until(async () => { const r = await read(id); return replied('Long one runs.') && !r.agy?.screen.busy && r.agy?.screen.tasks === 1 ? r : undefined; }, 'the long command running');
+    const long = await until(async () => { const r = await read(id); return replied('Long one runs.') && !agyRead(r)?.screen.busy && agyRead(r)?.screen.tasks === 1 ? r : undefined; }, 'the long command running');
     assert.equal(counts(long).shells, 1);
     longPids.push(...longUnder(long.panePid!));
     assert.ok(longPids.length > 0, 'the long command runs under agy');

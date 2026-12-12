@@ -31,6 +31,8 @@ import type { AnswerPrompt } from './ssh-login';
 import { linkScript, startTerminalLink, type TerminalLink } from './terminal-link';
 import { inputSteps, tmuxLiteral } from './typed-input';
 import { AgyBackend } from '../agy/backend';
+import type { CliBackend, CliRead } from './cli-backend';
+import { CLI_AGENTS, CLI_INFO, cliOf, isCliAgent, type CliAgent } from '../shared/cli-kinds';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { missingCwdNotice, projectSlug, scanHistoryProjects } from './history';
 import { normalizeSessionTitle } from '../shared/session-title';
@@ -68,7 +70,7 @@ import { parseDirectoryTrust } from '../core/trust-screen';
 import { BYPASS_FLAG, bypassRefusal, bypassStartMode } from './bypass-launch';
 import { focusedSettingCommandHistory, hasPendingSettingCommand, isIdleEmptyComposer, parseSettingScreen } from '../core/settings-screen';
 import { NativeDirectoryTrust, DirectoryTrustError, TrustKeyNotSent, type TrustDriver, type TrustObservation } from './native-trust';
-import { t } from '../shared/i18n';
+import { agentWords, t } from '../shared/i18n';
 import { hostProbeScript, HostToolsError, parseHostProbe } from './host-probe';
 import { missingTools, missingToolsMessage, type HostCheck, type HostTool } from '../shared/host-tools';
 import { launchPreferences, type LaunchPreferences } from '../shared/prompt-cache';
@@ -116,8 +118,9 @@ export interface ReadResult { /** Asked for with `listSubagents`: every subagent
   rewindStartedAt?: number;
   /** The folder's absolute paths on the target (physical first, then as written): where its conversations start. */
   folderPaths?: string[]; nativeTasks?: ConversationTask[]; endpointBilling?: EndpointBilling; transcriptPosition?: TranscriptPosition; olderCursor?: HistoryCursor; skippedHistoryRecords?: number; activitySamples?: ActivitySample[]; subagentShells?: SubagentShellListing; statusLineManaged?: boolean; statusLine?: NativeStatusLineObservation; session: SessionInfo; screen: string; styledScreen?: string; viewport?: string; styledViewport?: string; terminalFrame?: TerminalFrame; jsonl: Buffer; reset: boolean; active: boolean; hasMore: boolean; panePid?: number; runtimeInstanceId?: string; screenCapturedAt?: string; nativeStatus?: NativeStatus; nativeWaitingFor?: string; nativeStartedAt?: number; directoryTrust?: DirectoryTrustSnapshot;
-  /** An Antigravity CLI session (agy/backend.ts): its screen read by agy's layout, its status line sample. */
-  agy?: import('../agy/backend').AgyRead }
+  /** A conversation of a CLI other than Claude Code (cli-backend.ts): its screen as that CLI reads it, which the
+   * controller reads through the CLI's screen adapter (cli-screen.ts); Claude Code's is in the fields above. */
+  cli?: CliRead }
 export class SessionMappingError extends Error {
   constructor(message: string) { super(message); this.name = 'SessionMappingError'; }
 }
@@ -232,19 +235,41 @@ export class Backend {
   // When each folder's discovery last succeeded or failed: quitting trusts a failure
   // instead of waiting on the machine again (knownRunning).
   private readonly discoveries = new Map<string, { okAt?: number; failedAt?: number; error?: string }>();
-  /** Folders whose conversations run in Antigravity CLI (Workspace.agent === 'agy'). */
-  private readonly agyCli: AgyBackend;
+  /** The backend of each CLI other than Claude Code, which this class runs itself (cli-backend.ts): its folders'
+   * operations go there (cli). A CLI without one (Codex CLI, so far) is refused. Add Codex CLI's here. */
+  private readonly cliBackends: { readonly [K in CliAgent]?: CliBackend };
   constructor(private readonly options: BackendOptions = {}) {
     this.transport = new Transport(options.sshConfigPath, { rehearsal: options.rehearsal, reuseUserMasters: options.reuseSshConnections,
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
     if (!options.claudeCommand) this.endpointBilling = new EndpointBillingCache(this.transport);
     this.artifacts = new WorkspaceArtifacts(this.transport);
-    this.completions = new ComposerCompletions(this.transport, this.artifacts, workspace => this.agyCli.skillCatalog(workspace));
+    this.completions = new ComposerCompletions(this.transport, this.artifacts, async workspace => this.cli(workspace)?.skillCatalog(workspace) ?? []);
     if (options.tmuxSocket && !/^[A-Za-z0-9_.-]{1,80}$/.test(options.tmuxSocket)) throw new Error('Invalid tmux socket name');
     const memory = options.conversationSettings;
-    this.agyCli = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
+    const agy = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.agyConversations && memory.saveAgyConversation
         ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation) } : undefined);
+    this.cliBackends = { agy };
+  }
+  /** The backend of the folder's CLI; none for Claude Code, which this class runs. A CLI Lectern has no backend for
+   * is refused here, before anything runs on its machine. */
+  private cli(workspace: Pick<Workspace, 'agent'>): CliBackend | undefined {
+    if (workspace.agent !== undefined && !isCliAgent(workspace.agent)) throw new Error('Invalid CLI');
+    const kind = cliOf(workspace);
+    if (kind === 'claude') return undefined;
+    const backend = this.cliBackends[kind];
+    if (!backend) throw new Error(t('backend.cliUnsupported', agentWords(kind)));
+    return backend;
+  }
+  /** Refuse what only Claude Code conversations do (binding a terminal, a handoff's history, Ultracode…). */
+  private claudeOnly(workspace: Pick<Workspace, 'agent'>): void {
+    if (this.cli(workspace)) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
+  }
+  /** The folder's CLI backend for what only such a CLI does (a gateway relaunch, its own /btw and rewind). */
+  private cliOnly(workspace: Pick<Workspace, 'agent'>): CliBackend {
+    const cli = this.cli(workspace);
+    if (!cli) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
+    return cli;
   }
   private tmux(...args: string[]): string { return ['tmux', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
   private launchPreferences = launchPreferences(undefined);
@@ -289,7 +314,9 @@ export class Backend {
     const paneList = this.tmux('list-panes', '-a', '-F', PANE_FORMAT);
     // Only panes Lectern started (tmux sessions named lectern-…) and panes the user
     // explicitly bound are considered. Windows the user opened are never read.
-    return `{ ${paneList} 2>/dev/null || true; } | awk -F '[|]~lectern~[|]' '($4 ~ /^lectern-/ && $4 !~ /^lectern-agy-/) || $8 == "manual"'`;
+    // The other CLIs' sessions are theirs (cli-kinds.ts sessionPrefix).
+    const others = CLI_AGENTS.map(kind => ` && $4 !~ /^${CLI_INFO[kind].sessionPrefix}/`).join('');
+    return `{ ${paneList} 2>/dev/null || true; } | awk -F '[|]~lectern~[|]' '($4 ~ /^lectern-/${others}) || $8 == "manual"'`;
   }
   private probeScript(location: Location): string {
     // Keep unrelated process arguments on the target. One remote command
@@ -503,7 +530,7 @@ ${presenceReadScript(location.claudeDir)}`;
       if (/timed out; no input is retried/.test(check.message)) return;
       throw new Error(check.message);
     }
-    const missing = missingTools(check.tools, workspace.agent === 'agy' ? ['agy'] : ['claude']);
+    const missing = missingTools(check.tools, [cliOf(workspace)]);
     if (missing.some(tool => needs.includes(tool))) throw new HostToolsError(this.toolsMessage(workspace, missing), missing);
   }
   private toolsMessage(workspace: Workspace, missing: readonly HostTool[]) {
@@ -560,12 +587,15 @@ exit 1`;
     return path;
   }
   async discoverHistoryProjects(target: HistoryTarget): Promise<HistoryScan> {
-    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind, agent: target?.agent }, () => target?.agent === 'agy'
-      ? this.agyCli.scanHistory(validateWorkspace({ id: 'history-discovery', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port }))
-      : scanHistoryProjects(target, this.transport));
+    return diagnostic.operation('backend.history_projects', { targetKind: target?.kind, agent: target?.agent }, async () => {
+      const cli = this.cli(target ?? {});
+      return cli ? cli.scanHistory(validateWorkspace({ id: 'history-discovery', name: 'History discovery', cwd: '~', kind: target.kind, host: target.host, port: target.port }))
+        : scanHistoryProjects(target, this.transport);
+    });
   }
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
-    if (workspace.agent === 'agy') return this.agyCli.discover(workspace, baselines);
+    const cli = this.cli(workspace);
+    if (cli) return cli.discover(workspace, baselines);
     const outcome = (patch: { okAt?: number; failedAt?: number; error?: string }) =>
       this.discoveries.set(workspace.id, { ...this.discoveries.get(workspace.id), ...patch });
     return this.discoverNow(workspace, baselines).then(result => { outcome({ okAt: Date.now() }); return result; }, error => {
@@ -679,9 +709,10 @@ exit 1`;
   }
   private async getSession(workspace: Workspace, sessionId: string): Promise<SessionInfo> {
     assertSessionId(sessionId);
-    if (workspace.agent === 'agy') {
-      // An agy folder's conversations come from agy's own index and panes (settings files, for one).
-      const session = (await this.agyCli.discover(workspace)).sessions.find(item => item.id === sessionId);
+    const cli = this.cli(workspace);
+    if (cli) {
+      // Another CLI's conversations come from its own index and panes (settings files, for one).
+      const session = (await cli.discover(workspace)).sessions.find(item => item.id === sessionId);
       if (!session) throw new Error('Session does not belong to this workspace');
       return session;
     }
@@ -729,7 +760,8 @@ exit 1`;
     return { callback, hooks, nonce, settings };
   }
   async inspectConversationSettings(workspace: Workspace, file: string | null, options: { launch?: boolean; sessionId?: string; nonce?: string } = {}): Promise<SettingsFileValidation> {
-    if (workspace.agent === 'agy') return this.agyCli.inspectSettings(workspace, file, !!options.launch);
+    const cli = this.cli(workspace);
+    if (cli) return cli.inspectSettings(workspace, file, !!options.launch);
     try {
       const normalized = normalizeSettingsPath(file);
       if (!normalized && !options.launch) return { settingsFile: null, overrides: [] };
@@ -798,7 +830,8 @@ exit 1`;
     } finally { await invocation.staged?.remove().catch(() => {}); }
   }
   async validateConversationSettings(workspace: Workspace, file: string | null) {
-    if (workspace.agent === 'agy') return this.agyCli.validateSettings(workspace, file);
+    const cli = this.cli(workspace);
+    if (cli) return cli.validateSettings(workspace, file);
     const validation = await this.inspectConversationSettings(workspace, file);
     if (validation.error) return { validation };
     try {
@@ -809,7 +842,8 @@ exit 1`;
     }
   }
   async probeModelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
-    if (workspace.agent === 'agy') return this.agyCli.modelCatalog(workspace, file);
+    const cli = this.cli(workspace);
+    if (cli) return cli.modelCatalog(workspace, file);
     return diagnostic.operation('backend.model_probe', { workspaceId: workspace.id, kind: workspace.kind, host: workspace.host }, async () => {
       const { catalog } = await this.probeSettings(workspace, file);
       if (!catalog) throw new Error(t('conversationSettings.cliFailed'));
@@ -944,12 +978,14 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     return uploadAttachment(this.transport, validateWorkspace(workspace), name, data);
   }
   async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }): Promise<SessionInfo> {
-    if (workspace.agent === 'agy') return this.agyCli.createSession(workspace, launch, choices, file);
+    const cli = this.cli(workspace);
+    if (cli) return cli.createSession(workspace, launch, choices, file);
     if (launch) assertSessionId(launch.id);
     return this.launch(workspace, launch?.id ?? randomUUID(), false, undefined, choices, file, launch?.nonce);
   }
   async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
-    if (workspace.agent === 'agy') return this.agyCli.renameSession(workspace, sessionId, value);
+    const cli = this.cli(workspace);
+    if (cli) return cli.renameSession(workspace, sessionId, value);
     const title = normalizeSessionTitle(value);
     return this.withInput(workspace, sessionId, async () => {
       const discovery = await this.discover(workspace);
@@ -995,23 +1031,25 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   }
   /** `bypass`: with --dangerously-skip-permissions (startBypass: a refusal throws, another mode is told). */
   async resumeSession(workspace: Workspace, sessionId: string, nonce?: string, options: ResumeOptions = {}): Promise<ResumedSession> {
-    if (workspace.agent === 'agy') return this.agyCli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null, options.agyChoices);
+    const cli = this.cli(workspace);
+    if (cli) return cli.resumeSession(workspace, sessionId, !!options.bypass, this.conversationSettings(workspace, sessionId)?.settingsFile ?? null, options.launchChoices);
     assertSessionId(sessionId);
     return this.withInput(workspace, sessionId, () => this.launch(workspace, sessionId, true, undefined, {}, undefined, nonce, options.bypass === true));
   }
-  /** Antigravity CLI through an enterprise model gateway: restart the running conversation with another effort
-   * (agy/backend.ts relaunch), its settings file as before; `choices` and `bypass` are how it ran. */
-  async agyRelaunch(workspace: Workspace, sessionId: string, paneId: string, panePid: number, choices: LaunchChoices, bypass: boolean): Promise<SessionInfo> {
-    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
-    return this.withInput(workspace, sessionId, () => this.agyCli.relaunch(workspace, sessionId, { paneId, pid: panePid }, choices, bypass,
+  /** A CLI that takes the model and effort only at launch (Antigravity CLI through an enterprise model gateway):
+   * restart the running conversation with other `choices` (CliBackend.relaunch), its settings file as before;
+   * `bypass`: how it ran. */
+  async relaunchSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number, choices: LaunchChoices, bypass: boolean): Promise<SessionInfo> {
+    const cli = this.cliOnly(workspace);
+    return this.withInput(workspace, sessionId, () => cli.relaunch(workspace, sessionId, { paneId, pid: panePid }, choices, bypass,
       this.conversationSettings(workspace, sessionId)?.settingsFile ?? null));
   }
-  /** What an Antigravity CLI gateway conversation runs with, remembered for its next resume. */
-  async saveAgyLaunch(workspace: Workspace, sessionId: string, choices: LaunchChoices) {
+  /** What such a conversation runs with, remembered for its next resume (conversation-settings.json's agyLaunch). */
+  async saveLaunchChoices(workspace: Workspace, sessionId: string, choices: LaunchChoices) {
     assertSessionId(sessionId);
     await this.options.conversationSettings?.saveAgyLaunch?.(workspace, sessionId, choices);
   }
-  agyLaunch(workspace: Workspace, sessionId: string): LaunchChoices | undefined {
+  launchChoices(workspace: Workspace, sessionId: string): LaunchChoices | undefined {
     assertSessionId(sessionId);
     return this.options.conversationSettings?.agyLaunch?.(workspace, sessionId);
   }
@@ -1021,7 +1059,8 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
       return {paneId:record.source.id, panePid:record.source.pid};
   }
   async forkSession(workspace: Workspace, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }> {
-    if (workspace.agent === 'agy') return this.agyCli.forkSession(workspace, sessionId, paneId, panePid);
+    const cli = this.cli(workspace);
+    if (cli) return cli.forkSession(workspace, sessionId, paneId, panePid);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1141,7 +1180,8 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   /** The conversations running in a folder now, with their pane PIDs: one tmux probe and one
    * screen read, no history scan, nothing remembered. For quitting. */
   async runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]> {
-    if (workspace.agent === 'agy') return this.agyCli.runningSessions(workspace);
+    const cli = this.cli(workspace);
+    if (cli) return cli.runningSessions(workspace);
     return diagnostic.operation('backend.running_sessions', { workspaceId: workspace.id }, async () => {
       const location = await this.locate(workspace), probed = await this.probe(workspace);
       const panes = probed.filter(pane => this.paneBelongs(pane, location, !!pane.sessionId && !!this.sessions.get(this.key(workspace, pane.sessionId))?.path));
@@ -1162,7 +1202,8 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
    * Claude Code is already gone counts as closed; one that moved or changed fails. */
   /** A conversation listed by the quit dialog; `idleOnly`: only while Claude Code says it is idle (no reply, dialog or background work). */
   async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<void> {
-    if (workspace.agent === 'agy') { await this.agyCli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly, false); return; }
+    const cli = this.cli(workspace);
+    if (cli) { await cli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly, false); return; }
     assertSessionId(sessionId); assertPaneId(paneId);
     const location = await this.locate(workspace), panes = await this.probe(workspace);
     const pane = panes.find(item => item.id === paneId);
@@ -1176,7 +1217,8 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     await this.closeSession(workspace, sessionId, paneId, pane.pid, false, idleOnly);
   }
   async closeSession(workspace: Workspace, sessionId: string, expectedPane: string, expectedPid: number, rediscover = true, idleOnly = false): Promise<SessionInfo | null> {
-    if (workspace.agent === 'agy') return this.agyCli.closeSession(workspace, sessionId, expectedPane, expectedPid, idleOnly);
+    const cli = this.cli(workspace);
+    if (cli) return cli.closeSession(workspace, sessionId, expectedPane, expectedPid, idleOnly);
     assertPaneId(expectedPane);
     if (!Number.isSafeInteger(expectedPid) || expectedPid < 1) throw new Error(t('backend.invalidPid'));
     return diagnostic.operation('backend.close', { workspaceId: workspace.id, sessionId, expectedPane, expectedPid }, () =>
@@ -1254,7 +1296,7 @@ remaining=$(list_target)
     ].map(([option, value]) => this.tmux('set-option', '-p', '-t', paneId, option, value)).join('\n'));
   }
   async bindSession(workspace: Workspace, sessionId: string, paneId: string): Promise<void> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    this.claudeOnly(workspace);
     assertPaneId(paneId);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const panes = await this.probe(workspace), pane = panes.find(p => p.id === paneId);
@@ -1273,9 +1315,9 @@ remaining=$(list_target)
     const key = `${workspaceId}:${sessionId}`;
     this.screenCache = undefined;
     this.cursors.delete(key);
-    // An Antigravity CLI conversation's read state too: a new reader of it (a reload, a retry, a closed tab opened
+    // Another CLI's read state too (Antigravity CLI's): a new reader of it (a reload, a retry, a closed tab opened
     // again) went on from the old reader's offset and showed only what came since, often nothing.
-    this.agyCli.resetRead(workspaceId, sessionId);
+    for (const cli of Object.values(this.cliBackends)) cli.resetRead(workspaceId, sessionId);
     this.readGenerations.set(key, (this.readGenerations.get(key) ?? 0) + 1);
     diagnostic.event('backend.jsonl.cursor_reset', { workspaceId, sessionId, generation: this.readGenerations.get(key) }, 'debug');
   }
@@ -1306,7 +1348,7 @@ remaining=$(list_target)
   /** Read-only access to the predecessor's complete ORIGINAL file, including
    * any branch that was not copied after the matching compact boundary. */
   async readHandoffHistory(workspace: Workspace, tipSessionId: string, sourceSessionId: string, cursor?: HistoryCursor, sizeMiB = 0.125): Promise<HistoryPage> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    this.claudeOnly(workspace);
     assertSessionId(sourceSessionId);
     await this.getSession(workspace,tipSessionId);
     const key = this.key(workspace,tipSessionId), layout = this.physicalPages.get(key);
@@ -1341,7 +1383,8 @@ remaining=$(list_target)
   }
   /** The subagent transcripts of a session, newest first, with their meta files. */
   async listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]> {
-    if (workspace.agent === 'agy') return this.agyCli.listSubagents(workspace, sessionId);
+    const cli = this.cli(workspace);
+    if (cli) return cli.listSubagents(workspace, sessionId);
     const dirs = await this.subagentDirs(workspace, sessionId);
     const { stdout } = await this.transport.run(workspace, subagentListScript(dirs, sessionId), { tag: 'session.subagents', maxBytes: 4 * 1024 * 1024 });
     return decodeSubagentList(stdout);
@@ -1349,7 +1392,8 @@ remaining=$(list_target)
   /** A subagent's own transcript, read like the open conversation's: the newest
    * page first (reset), then appended bytes from `cursor`. */
   async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
-    if (workspace.agent === 'agy') return this.agyCli.readSubagent(workspace, sessionId, agentId, cursor);
+    const cli = this.cli(workspace);
+    if (cli) return cli.readSubagent(workspace, sessionId, agentId, cursor);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     const response = await this.transport.run(workspace, liveTranscriptScript(files, cursor, true), { tag: 'session.subagent', maxBytes: 2 * 1024 * 1024 });
     const window = decodeFileWindow(response.stdout);
@@ -1367,25 +1411,29 @@ remaining=$(list_target)
   }
   /** A window of a background shell's or monitor's native output file (task-output-files.ts). */
   async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
-    if (workspace.agent === 'agy') return this.agyCli.readTaskOutput(workspace, sessionId, taskId, window);
+    const cli = this.cli(workspace);
+    if (cli) return cli.readTaskOutput(workspace, sessionId, taskId, window);
     const script = taskOutputScript(await this.subagentDirs(workspace, sessionId), sessionId, taskId, window);
     const { stdout } = await this.transport.run(workspace, script, { tag: 'session.task_output', maxBytes: window.limit + 1024 });
     return decodeTaskOutput(stdout);
   }
   async readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
-    if (workspace.agent === 'agy') return this.agyCli.readSubagentOlder(workspace, sessionId, agentId, cursor, sizeMiB);
+    const cli = this.cli(workspace);
+    if (cli) return cli.readSubagentOlder(workspace, sessionId, agentId, cursor, sizeMiB);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     return new TranscriptPages(this.transport, workspace, sessionId, files, '', agentId).older(cursor, sizeMiB);
   }
   /** The last goal record before the first page (TranscriptPages.lastGoalStatus); not across a resumed layout. */
   async readGoalBefore(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<JsonRecord | undefined> {
-    if (workspace.agent === 'agy') return undefined;
+    // Claude Code's records only (another CLI's transcript is translated as it is read).
+    if (this.cli(workspace)) return undefined;
     if (cursor.layout || this.physicalPages.get(this.key(workspace, sessionId))) return;
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     return new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).lastGoalStatus(cursor);
   }
   async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
-    if (workspace.agent === 'agy') return this.agyCli.readOlderHistory(workspace, sessionId, cursor, sizeMiB);
+    const cli = this.cli(workspace);
+    if (cli) return cli.readOlderHistory(workspace, sessionId, cursor, sizeMiB);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const key = this.key(workspace,sessionId), layout = this.physicalPages.get(key);
     if (layout) {
@@ -1399,7 +1447,8 @@ remaining=$(list_target)
   /** The selected branch's turns older than `cursor`, walked back from `tip`, the parent the oldest loaded
    * record names (turn-index.ts): one pass on the target, a few KB on the wire. */
   async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
-    if (workspace.agent === 'agy') return this.agyCli.turnIndex(workspace, sessionId, cursor, tip);
+    const cli = this.cli(workspace);
+    if (cli) return cli.turnIndex(workspace, sessionId, cursor, tip);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const key = this.key(workspace, sessionId), layout = this.physicalPages.get(key);
     if (layout) {
@@ -1412,11 +1461,12 @@ remaining=$(list_target)
     return { entries, ...(compaction && { compaction }) };
   }
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false, scanSubagentShells = false): Promise<ReadResult> {
-    if (workspace.agent === 'agy') {
-      const result = await this.agyCli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
-      // A new chat's gateway launch also under the conversation agy named, which lists it once this app no longer
+    const cli = this.cli(workspace);
+    if (cli) {
+      const result = await cli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
+      // A new chat's gateway launch also under the conversation the CLI named, which lists it once this app no longer
       // knows the chat's own id.
-      const conversation = result.agy?.conversationId;
+      const conversation = result.cli?.read.conversationId;
       if (conversation && conversation !== sessionId) await this.options.conversationSettings?.inherit?.(workspace, sessionId, conversation);
       return result;
     }
@@ -1635,7 +1685,8 @@ ${after}`;
     });
   }
   private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime): Promise<string> {
-    if (workspace.agent === 'agy') { this.inputGuards.delete(this.key(workspace, sessionId)); return (await this.agyCli.paneOf(workspace, sessionId, expected?.panePid)).id; }
+    const cli = this.cli(workspace);
+    if (cli) { this.inputGuards.delete(this.key(workspace, sessionId)); return (await cli.paneOf(workspace, sessionId, expected?.panePid)).id; }
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     const pane = this.currentPane(await this.probe(workspace), session, location);
     if (!pane?.active) throw new Error('Claude is not running in this pane. Resume the conversation before sending; input was not sent.');
@@ -1695,7 +1746,8 @@ ${after}`;
     try { return await operation(); } finally { this.sending.delete(lease); this.inputGuards.delete(this.key(workspace, sessionId)); this.screenCache = undefined; }
   }
   async sendMessage(workspace: Workspace, sessionId: string, text: string, expectedEmptyPane?: string): Promise<void> {
-    if (workspace.agent === 'agy') return this.agyCli.sendMessage(workspace, sessionId, text);
+    const cli = this.cli(workspace);
+    if (cli) return cli.sendMessage(workspace, sessionId, text);
     return diagnostic.operation('backend.send', { workspaceId: workspace.id, sessionId }, async () => {
     if (typeof text !== 'string' || !text.trim() || text.length > 100_000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) throw new Error('Message must be 1–100,000 characters without terminal control codes');
     return this.withInput(workspace, sessionId, () => this.submitText(workspace, sessionId, text, expectedEmptyPane));
@@ -1917,18 +1969,19 @@ ${after}`;
       });
     });
   }
-  /** agy folders: ask a /btw side question and read its answer (agy/backend.ts askBtw). */
-  agyBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string) {
-    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
-    return this.agyCli.askBtw(workspace, sessionId, paneId, panePid, question);
+  /** Another CLI's /btw: ask a side question and read its answer in one step (CliBackend.askBtw); Claude Code's
+   * goes step by step (btwStep). */
+  askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string) {
+    return this.cliOnly(workspace).askBtw(workspace, sessionId, paneId, panePid, question);
   }
-  /** agy folders: rewind to the first of `prompts` (the rest are the prompts after it) in agy's own menu. */
-  agyRewind(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]) {
-    if (workspace.agent !== 'agy') throw new Error(t('agy.unsupported'));
-    return this.agyCli.rewindTo(workspace, sessionId, paneId, panePid, prompts);
+  /** Another CLI's rewind: to the first of `prompts` (the rest are the prompts after it) in its own menu
+   * (CliBackend.rewindTo); Claude Code's is a turn action (rewindTo) checked against its records. */
+  rewindToPrompts(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]) {
+    return this.cliOnly(workspace).rewindTo(workspace, sessionId, paneId, panePid, prompts);
   }
   async turnAction(workspace: Workspace, sessionId: string, paneId: string, panePid: number, action: NativeTurnAction, target?: RewindTarget, assertCurrent?: () => void, position?: TranscriptPosition, instanceId?: string) {
-    if (workspace.agent === 'agy') return this.agyCli.turnAction(workspace, sessionId, paneId, panePid, action);
+    const cli = this.cli(workspace);
+    if (cli) return cli.turnAction(workspace, sessionId, paneId, panePid, action);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -1945,7 +1998,7 @@ ${after}`;
   }
   /** A step of a /btw side question in this pane (native-btw.ts). */
   async btwStep(workspace: Workspace, sessionId: string, paneId: string, panePid: number, step: BtwStep) {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    this.claudeOnly(workspace);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, () =>
@@ -1970,7 +2023,8 @@ ${after}`;
   }
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativePermissionScreen,
     action: PermissionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, call?: PermissionCall): Promise<boolean | void> {
-    if (workspace.agent === 'agy') return this.agyCli.answerPermission(workspace, sessionId, paneId, panePid, screen, action);
+    const cli = this.cli(workspace);
+    if (cli) return cli.answerPermission(workspace, sessionId, paneId, panePid, screen, action);
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     return this.withInput(workspace, sessionId, async () => {
@@ -2396,14 +2450,15 @@ sleep 0.1`, false, undefined, true), async () => {
     return this.settings.bindChoices({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, paneId, choices);
   }
   async setUltracode(workspace: Workspace, sessionId: string, on: boolean, expected?: SettingRuntime): Promise<{ ultracode: boolean; message: string }> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    this.claudeOnly(workspace);
     return this.withInput(workspace, sessionId, () => this.settings.setUltracode(this.settingDriver(workspace, sessionId, { expected }),
       { workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, on));
   }
   async setSessionSetting(workspace: Workspace, sessionId: string, token: string, optionId: string, expected?: SettingRuntime, mode: SettingSwitchMode = 'menu'): Promise<SessionSettingSnapshot> {
-    if (workspace.agent === 'agy') return this.withInput(workspace, sessionId, async () => {
+    const cli = this.cli(workspace);
+    if (cli) return this.withInput(workspace, sessionId, async () => {
       const { kind, choice, applied } = this.settings.takeChoice({ workspaceId: workspace.id, sessionId, targetKey: sessionSettingsTarget(workspace) }, token, optionId);
-      await this.agyCli.switchSetting(workspace, sessionId, expected?.panePid, kind, choice.value ?? choice.label, choice.label);
+      await cli.switchSetting(workspace, sessionId, expected?.panePid, kind, choice.value ?? choice.label, choice.label);
       return applied;
     });
     return this.withInput(workspace, sessionId, async () => {
@@ -2465,14 +2520,15 @@ sleep 0.1`, false, undefined, true), async () => {
     };
   }
   async getDirectoryTrust(workspace: Workspace, sessionId: string): Promise<DirectoryTrustSnapshot | undefined> {
-    if (workspace.agent === 'agy') return undefined;
+    // Claude Code's trust dialog; another CLI's is a card of its own (answerPermission).
+    if (this.cli(workspace)) return undefined;
     return this.withInput(workspace, sessionId, async () => {
       const location = await this.locate(workspace), session = await this.getSession(workspace, sessionId), revision = this.configRevision(workspace.id);
       return this.directoryTrust.get(this.directoryTrustDriver(workspace, session, location, revision), { workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${revision}` });
     });
   }
   async respondDirectoryTrust(workspace: Workspace, sessionId: string, token: string, decision: DirectoryTrustDecision): Promise<DirectoryTrustResult> {
-    if (workspace.agent === 'agy') throw new Error(t('agy.unsupported'));
+    this.claudeOnly(workspace);
     return this.withInput(workspace, sessionId, async () => {
       const location = await this.locate(workspace), session = await this.getSession(workspace, sessionId), revision = this.configRevision(workspace.id);
       return this.directoryTrust.respond(this.directoryTrustDriver(workspace, session, location, revision), { workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${revision}` }, token, decision);

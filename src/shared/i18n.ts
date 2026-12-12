@@ -14,12 +14,13 @@
 // `{cli}` and `{assistant}` name the coding agent a message is about: Claude Code
 // and Claude unless given, so a Claude Code conversation reads them as before; an
 // Antigravity CLI conversation passes `agentWords('agy')` (Antigravity CLI,
-// Antigravity) and never reads "Claude".
+// Antigravity) and never reads "Claude"; the names per CLI are in cli-kinds.ts.
 //
 // The current locale is process-wide. The main process sets it at startup and
 // when the user switches language; the renderer sets it before its first render.
 // It starts as zh-CN, the source language, so unit tests read Chinese.
 import { dictionaries } from './locales';
+import { CLI_INFO, isCliAgent } from './cli-kinds';
 
 export const locales = ['zh-CN', 'en'] as const;
 export type Locale = typeof locales[number];
@@ -80,15 +81,16 @@ export function resolveLocale(options: { env?: string; preference?: unknown; sys
 }
 
 /** The coding agent's names when a message is given none: Claude Code's. */
-const AGENT_DEFAULTS: MessageParams = { cli: 'Claude Code', assistant: 'Claude' };
-/** The names `{cli}` and `{assistant}` take for a conversation's agent (Workspace.agent; absent: Claude Code). */
+const AGENT_DEFAULTS: MessageParams = { cli: CLI_INFO.claude.cli, assistant: CLI_INFO.claude.assistant };
+/** The names `{cli}` and `{assistant}` take for a conversation's agent (Workspace.agent or a CliKind; absent or
+ * 'claude': Claude Code, the defaults). */
 export function agentWords(agent?: string): MessageParams {
-  return agent === 'agy' ? { cli: 'Antigravity CLI', assistant: 'Antigravity' } : {};
+  return isCliAgent(agent) ? { cli: CLI_INFO[agent].cli, assistant: CLI_INFO[agent].assistant } : {};
 }
-/** The program's name as shown: Antigravity CLI or Claude Code. */
-export const cliName = (agent?: string) => agent === 'agy' ? 'Antigravity CLI' : 'Claude Code';
-/** Who replies, as shown: Antigravity or Claude. */
-export const assistantName = (agent?: string) => agent === 'agy' ? 'Antigravity' : 'Claude';
+/** The program's name as shown: Claude Code, Antigravity CLI, Codex CLI (shared/cli-kinds.ts). */
+export const cliName = (agent?: string) => CLI_INFO[isCliAgent(agent) ? agent : 'claude'].cli;
+/** Who replies, as shown: Claude, Antigravity, Codex. */
+export const assistantName = (agent?: string) => CLI_INFO[isCliAgent(agent) ? agent : 'claude'].assistant;
 
 /** The message for `key` in the current locale. Unknown keys return the key itself. */
 export function t(key: MessageKey, params?: MessageParams): string {

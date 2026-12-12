@@ -5,6 +5,7 @@ import type { HostCheck } from './host-tools';
 import type { LaunchPreferences } from './prompt-cache';
 import type { PetInfo, PetPreferences, PetSummary, PetTarget } from './pet';
 import type { GlassOverride } from './glass';
+import type { CliAgent } from './cli-kinds';
 export type HostKind = 'local' | 'ssh';
 export interface Workspace {
   id: string;
@@ -17,8 +18,9 @@ export interface Workspace {
   /** false: saved conversations are not scanned until the user asks (new folders start this way).
    * Running Lectern panes in the folder are still listed. Absent means scanning is on. */
   historyScan?: false;
-  /** 'agy': this folder's conversations run in Antigravity CLI (src/agy) instead of Claude Code. */
-  agent?: 'agy';
+  /** The CLI this folder's conversations run in (shared/cli-kinds.ts): 'agy' Antigravity CLI (src/agy), 'codex'
+   * Codex CLI; absent: Claude Code. */
+  agent?: CliAgent;
 }
 export type WorkspaceEndpoint = Pick<Workspace, 'kind' | 'host' | 'port'>;
 /** An SSH machine to log in to; the alias or user@host as typed in the connection. */
@@ -27,8 +29,8 @@ export type SshLoginPromptKind = 'secret' | 'text' | 'hostkey' | 'confirm' | 'in
 /** One OpenSSH prompt during an in-app login (password, one-time code, new host key…). */
 export interface SshLoginPrompt { loginId: string; promptId: string; kind: SshLoginPromptKind; text: string; context?: string }
 export interface WorkspaceDirectoryPage { path: string; directories: string[]; nextOffset?: number }
-/** A machine to discover conversations on; `agent: 'agy'`: Antigravity CLI's, else Claude Code's. */
-export type HistoryTarget = WorkspaceEndpoint & { agent?: 'agy' };
+/** A machine to discover conversations on, those of the CLI `agent` names (absent: Claude Code's). */
+export type HistoryTarget = WorkspaceEndpoint & { agent?: CliAgent };
 export interface HistoryProject {
   cwd: string;
   sessionCount: number;
@@ -116,8 +118,9 @@ export interface SessionInfo {
 export interface ResumeOptions {
   /** Start Claude Code with --dangerously-skip-permissions ("full access"). */
   bypass?: boolean;
-  /** Main process only (never from the renderer): an Antigravity CLI gateway conversation's model and effort. */
-  agyChoices?: import('./model-catalog').LaunchChoices;
+  /** Main process only (never from the renderer): the model and effort a CLI that takes them only at launch resumes
+   * with (Antigravity CLI through a gateway). */
+  launchChoices?: import('./model-catalog').LaunchChoices;
 }
 /** A resumed conversation, and what its start said beyond that: with full access asked for, Claude Code
  * started in another mode (the mode turned off by settings: `notice`, Claude Code's own words). */
