@@ -17,7 +17,7 @@
 
 ## 测试
 
-- 单测用从真实 agy 采来的屏幕与记录样本（`tests/fixtures/agy/`）。
+- 单测用从真实 agy 采来的屏幕与记录样本（`tests/fixtures/agy/`），新版本按 `scripts/agy-matrix/capture-samples.mjs` 重采（沙箱、假网关，见 1.5.30 补充）。
 - `scripts/agy-matrix/`：隔离 HOME + 本机假 Gemini 网关（`AGY_LLM_GATEWAY_URL`）+ 私有 tmux，跑真实 agy 的场景；网关模型的推理强度 agy 不让调，所以另有 ADC 登录（`agySandbox({ adc })`）：假服务账号的 `token_uri` 指向假网关，agy 发往 Vertex AI 的请求经 `HTTPS_PROXY` 到假网关，由它用沙箱自签 CA（`vertexCertificates`，`AGY_CA_CERT`）结束 TLS 并照常按计划回复，其余主机一律拒绝；这时 agy 给出和 Google 账号一样的带强度的模型列表、/effort 和 /model 面板（`tests/agy-backend-models.test.ts`、`scripts/agy-models-e2e.mjs`）。CI 用官方安装脚本装最新版并关自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`）。
 - 桌面端到端测试 `scripts/agy-ui-e2e.mjs` 用真实 agy；没装 agy 的机器上跳过。
 
@@ -104,5 +104,9 @@
 - **ADC 登录的模型列表**：先向 Gemini for Google Cloud 要模型目录（`businessaicode.googleapis.com` 的 `GET /v1beta:fetchDefaultConfig?vertexLocation=projects/<项目>/locations/global`）并等它回来；连接被拒或 404 时重试几次后 `agy models` 报 `timed out waiting for available models`，新对话的模型选择器一直不就绪。回 403 `SERVICE_DISABLED`（项目没有开这个 API）时改用默认的 ADC 模型目录（日志 `falling back to default ADC model catalog`），列出的模型与 1.5.29 相同。沙箱的假网关就这样回答，证书也签了这个主机名（`scripts/agy-matrix/`）。agy 还会对 Vertex AI 上的第三方模型发 `rawPredict` 探测是否可用。
 - **权限模式**：网关模式和 ADC 登录的新会话都从默认模式开始，没有自动模式，Shift+Tab 依次是 默认 → accept-edits → plan → 默认（1.5.29 从 auto 开始：auto → plan → 默认 → accept-edits）；默认模式下状态栏没有 `cycle_mode`、空框没有灰字，Lectern 显示「手动」。`sandbox.mjs` 的 `askBeforeTools` 照样把 pane 切到默认模式。
 - **上下文百分比**：状态栏的 `context_window.used_percentage` 改为相对自动压缩阈值（Gemini 4 Carbon 12,950 tokens 报 2.529296875，即 ÷ 512,000；网关的未知模型 12,943 报 5.0559，即 ÷ 256,000），1.5.29 相对模型窗口；`context_window_size` 仍是模型窗口。两个阈值与 Lectern 的阈值表（`shared/compact-threshold.ts`）一致。圆环本来就按 `total_input_tokens` ÷ 阈值算，悬停里的模型窗口占比改为 `total_input_tokens` ÷ `context_window_size`（`session-telemetry-display.test.ts`）。
-- **没变的**：`agy models`、`-p /model`、`-p /skills`（技能名相同）、`--help` 的输出和网关请求（含 `thinkingConfig`）与 1.5.29 相同（沙箱逐项对比）；真实 agy 的单测和桌面测试在 1.5.30 下全部重跑通过，屏幕和会话记录样本沿用 1.5.29 的。
+- **没变的**：`agy models`、`-p /model`、`-p /skills`（技能名相同）、`--help` 的输出和网关请求（含 `thinkingConfig`）与 1.5.29 相同（沙箱逐项对比）；真实 agy 的单测和桌面测试在 1.5.30 下全部重跑通过。
+- **重采样本**：`scripts/agy-matrix/capture-samples.mjs` 按原来的提示词和计划在沙箱里重放，重采了 `tests/fixtures/agy/screens/` 里 27 个画面（空框、草稿、流式、思考、排队与立即发送、停止、命令权限框、问答框、信任框、补全列表、后台任务、子代理、步骤清单等）和 `basic.transcript.jsonl`（取到问答框出现时为止）。读屏和转换的结果与旧样本一致，差别只在抓屏时刻（忙碌行的 Generating/Working、流到第几行）。会话记录的行、字段和顺序与 1.5.26 的样本相同，只多了下面的 `exit_code`。新版本发布后照此重采、对比再替换。
+- **命令的退出码**：`run_command` 的结果行多了 `exit_code`（数字）。输出很长时结果先写「The tool's output was truncated due to being too long. You can find the full output in a file at …/steps/<n>/output.txt.」和「Here is a preview with the middle of the output truncated:」，`Command exited with code N.` 在这之后（1.5.27 的样本已是这样），Lectern 以前只看开头，长输出的失败命令被当成成功；现在先看 `exit_code`，没有时跳过这段说明再看（`commandFailed`，`exit-code.transcript.jsonl`）。
+- **等待转后台**：`WaitMsBeforeAsync` 要 60000 的命令约 10 秒后就转到后台（结果写「Tool is running as a background task」），回复照常结束、命令留在输入框下的任务列表；更早的版本没有核对。
+- **默认模式下改文件不询问**：工作区里的 `write_file`、`edit_file` 直接执行，命令仍弹权限框；忙碌行下的提示说要 request-review 模式才逐个确认文件改动。`permission-create`、`permission-edit` 两个样本仍是 1.5.26 的（画面解析不变）。
 - **自动更新**：本机 `~/.local/bin/agy` 2026-12-12 18:11 自行更新到 1.5.30（旧文件留作 `agy.<数字>.old`）。测试沙箱都带 `AGY_CLI_DISABLE_AUTO_UPDATE=true`，触发更新的是别的 agy 进程；对比旧版时把旧文件复制成名为 `agy` 的文件再用 `AGY_BIN` 指过去（Lectern 认 pane 里的命令名）。

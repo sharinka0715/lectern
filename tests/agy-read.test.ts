@@ -45,6 +45,11 @@ test('agy read: a first read takes the whole tail, up to the file\'s end; later 
   assert.equal(first.start + first.data.length, size, 'the first read ends at the end of the file');
   const stale = decodeWindow(run(transcriptWindowScript(q(path), { inode: '1', offset: 10 }, 500, 2000)));
   assert.equal(stale.start + stale.data.length, size, 'another file under the path reads like a first read');
+  // With the index and state of the lines before it, as a first read: they place its lines (it used to come without).
+  assert.ok(first.index.length > 0);
+  assert.deepEqual([stale.start, stale.index, stale.state], [first.start, first.index, first.state]);
+  const past = decodeWindow(run(transcriptWindowScript(q(path), { inode: run(`ls -di ${q(path)} | awk '{print $1}'`).toString().trim(), offset: size + 10 }, 500, 2000)));
+  assert.deepEqual([past.start, past.index], [first.start, first.index], 'a cursor past the end (a shorter file, the same inode): the same');
   const ino = run(`ls -di ${q(path)} | awk '{print $1}'`).toString().trim();
   const next = decodeWindow(run(transcriptWindowScript(q(path), { inode: ino, offset: 100 }, 500, 2000)));
   assert.equal(next.start, 100);

@@ -1,5 +1,5 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.27
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
@@ -15,14 +15,14 @@
   Running it.
 
 ○ Running (seq 1 60; for i in $(seq 1 12); do echo row $i; sleep 1; done) (ctrl+o to expand)
-⣻  Running command... 2s
+⣷  Running command... 2s
+└ Tip: In request-review mode, file edits are shown for approval before being applied.
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ● [18:11:02] for i in $(seq 1 30); do echo bg $i; sleep 1; done running
+  ● [21:33:12] for i in $(seq 1 30); do echo bg $i; sleep 1; done running
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-
+esc to cancel                                                                            Fake Model · 1 task(s) · /tasks
 
 
 

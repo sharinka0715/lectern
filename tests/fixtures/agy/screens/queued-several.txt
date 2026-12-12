@@ -1,22 +1,22 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.29
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
   ▄▀▀      ▀▀▄
 
 ────────────────────────────────────────────────────────────
-> HOLD go
+> LONGREPLY go
 
   Starting a slow reply.
-⣻  Generating...
+⡿  Generating...
 ▸ first queued
 ▸ second queued...
 ▸ third queued long words long words long words long words long words long words long wor... (alt+m to send immediately)
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Press up to edit queued messages                                                                     auto · Fake Model
+  Press up to edit queued messages                                                                            Fake Model
 
 
 

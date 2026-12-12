@@ -132,6 +132,26 @@ test('agy transcript: a compaction\'s trigger, duration and own usage (Claude Co
   assert.ok(auto.every(record => compactReceipt(record)!.trigger === 'auto'));
 });
 
+test('agy transcript: a command that failed is an error by its exit code, a long output too (agy 1.5.30)', () => {
+  // `exit 3` after one line, then `exit 4` after 2000 lines: agy 1.5.30 writes exit_code on the result, and a long
+  // output's result opens with its note on where the whole output is, "Command exited with code 4." only after it
+  // (read as success before).
+  const records = translateLines(fileLines('exit-code.transcript.jsonl'), { conversation });
+  const results = records.flatMap(record => {
+    const content = (record.message as { content?: unknown } | undefined)?.content;
+    return Array.isArray(content) ? content.filter(block => block.type === 'tool_result') : [];
+  });
+  assert.deepEqual(results.map(block => [/exited with code (\d)/.exec(block.content)?.[1], block.is_error]), [['3', true], ['4', true]]);
+  assert.match(results[1].content, /^The tool's output was truncated/);
+  // agy before 1.5.30 (no exit_code): by its words, after that note too; an exit code of 0 is none.
+  const step = (exit: number | undefined, content: string) => JSON.stringify({ step_index: 1, source: 'MODEL', type: 'GENERIC', status: 'DONE',
+    ...(exit !== undefined && { exit_code: exit }), content: `Created At: 2026-12-12T21:34:18+08:00\nCompleted At: 2026-12-12T21:34:19+08:00\n${content}` });
+  const failed = (text: string) => (translateLines([{ text, offset: 0 }], { conversation })[0].message as { content: { is_error: boolean }[] }).content[0].is_error;
+  const note = "The tool's output was truncated due to being too long. You can find the full output in a file at file:///x.\n\nHere is a preview with the middle of the output truncated:\n";
+  assert.deepEqual([failed(step(undefined, `${note}Command exited with code 4.\n\nCommand output:\n1\n`)), failed(step(undefined, 'Command exited with code 0.\n')),
+    failed(step(0, 'Command exited with code 0.\n\nCommand output:\nCommand exited with code 1.\n')), failed(step(2, 'Command exited with code 2.\n'))], [true, false, false, true]);
+});
+
 /** A fixture's records as the activity store sees them (the conversation's own id is in the file name's transcript). */
 function background(name: string, id: string, count?: number) {
   const records = translateLines(fileLines(name).slice(0, count), { conversation: id, cwd: '/home/user/project' });

@@ -1,6 +1,6 @@
 Accessing workspace:
 
-/home/user/project
+/home/user/elsewhere
 
 Do you trust the contents of this project?
 
@@ -10,7 +10,7 @@ Antigravity CLI requires permission to read, edit, and execute files here.
   No, exit
 
   ↑/↓ Navigate · enter Confirm
-
+                                                                                                              Fake Model
 
 
 

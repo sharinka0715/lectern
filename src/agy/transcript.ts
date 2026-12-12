@@ -27,6 +27,8 @@ export interface AgyStep {
   output_tokens?: number;
   cache_read_tokens?: number;
   tool_calls?: { name?: string; args?: Record<string, unknown> }[];
+  /** A command's exit code, on its result (agy 1.5.30). */
+  exit_code?: number;
   /** Files attached to a prompt (images pasted or dropped in the box): agy's own copies on the machine. */
   media?: { mime_type?: string; uri?: string }[];
 }
@@ -196,6 +198,13 @@ export function backgroundTask(text: string): string | undefined {
 /** A tool step's body without agy's "Created At / Completed At / Duration" header; terminal line ends become \n. */
 export function toolResultText(content: string): string {
   return content.replace(/^Created At: [^\n]*\n(?:Completed At: [^\n]*\n(?:Duration: [^\n]*\n)?)?/, '').replace(/\r\n/g, '\n');
+}
+/** Whether a command's result says it failed: its exit code (agy 1.5.30 writes it), else its words. A long output's result
+ * opens with agy's note on where the whole output is, the exit line after it. */
+const LONG_OUTPUT_NOTE = /^The tool's output was truncated[^\n]*\n\nHere is a preview[^\n]*\n/;
+export function commandFailed(step: AgyStep, text: string): boolean {
+  if (typeof step.exit_code === 'number' && Number.isSafeInteger(step.exit_code)) return step.exit_code !== 0;
+  return /^Command exited with code [1-9]/.test(text.replace(LONG_OUTPUT_NOTE, ''));
 }
 /** When a tool step ended (its "Completed At" header, local time with offset), as an ISO time. */
 export function toolCompletedAt(content: string): string | undefined {
@@ -381,7 +390,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       // (1.5.27: an error saying so) ends the turn: agy shows "Interrupted", at the time the step ended.
       const stopped = step.status === 'CANCELED' || step.status === 'ERROR' && /\bdenied permission\b/i.test(step.error ?? '');
       const result: JsonRecord = { ...base(stopped ? 'result' : undefined), type: 'user', message: { role: 'user', content: [{ type: 'tool_result',
-        tool_use_id: link.answers ?? `${link.id}:orphan`, content: text, is_error: failed || /^Command exited with code [1-9]/.test(text) }] }, ...(detail && { toolUseResult: detail }) };
+        tool_use_id: link.answers ?? `${link.id}:orphan`, content: text, is_error: failed || commandFailed(step, text) }] }, ...(detail && { toolUseResult: detail }) };
       if (!stopped) return chain([result]);
       const at = toolCompletedAt(step.content ?? '');
       return chain([result, { ...base(), ...(at && { timestamp: at }), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }]);
@@ -468,15 +477,17 @@ function nameTasks(step: AgyStep, topology: AgyTopology) {
 }
 
 /** What the lines before a window leave its lines (read.ts AGY_STATE_AWK's rows, oldest first): the goal being worked
- * toward, and the names of the background tasks started there (a notice names its task by number only). Without them a
- * window that starts after them (a first read from the end, an older page) translated what agy did differently: a
- * background command's end without its name, a schedule's firing that did not end it, a goal's replies ending turns. */
-export function primeTopology(topology: AgyTopology, rows: readonly { kind: 'goal' | 'tasks'; json: string }[]) {
+ * toward, the names of the background tasks started there (a notice names its task by number only), and the step
+ * right before it (a checkpoint after a typed /compact is the user's). Without them a window that starts after them (a
+ * first read from the end, an older page) translated what agy did differently: a background command's end without its
+ * name, a schedule's firing that did not end it, a goal's replies ending turns, a compaction neither manual nor automatic. */
+export function primeTopology(topology: AgyTopology, rows: readonly { kind: 'goal' | 'tasks' | 'last'; json: string }[]) {
   for (const row of rows) {
-    let step: AgyStep;
+    let step: AgyStep & { compact?: unknown };
     try { step = JSON.parse(row.json) as AgyStep; } catch { continue; }
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index)) continue;
-    if (row.kind === 'goal') topology.goal = nextGoal(step, topology.goal);
+    if (row.kind === 'last') topology.lastStep = { index: step.step_index, compact: step.compact === true };
+    else if (row.kind === 'goal') topology.goal = nextGoal(step, topology.goal);
     else nameTasks(step, topology);
   }
 }

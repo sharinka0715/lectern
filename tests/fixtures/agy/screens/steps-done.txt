@@ -1,5 +1,5 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.27
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
@@ -10,15 +10,7 @@
 
   Planning.
 
-● Ran (sleep 5; echo first) (ctrl+o to expand)
-
-  Step one done, on to two.
-
-● Ran (sleep 5; echo second) (ctrl+o to expand)
-
-  Thinking more. Still thinking.
-
-● Ran 2 commands (sleep 5; echo third · sleep 4; echo fourth) (ctrl+o to expand)
+● Ran 2 commands (sleep 5; echo first · sleep 3; echo second) (ctrl+o to expand)
 
   All steps finished.
 
@@ -26,6 +18,14 @@
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ? for shortcuts                                                                                               Fake Model
+
+
+
+
+
+
+
+
 
 
 

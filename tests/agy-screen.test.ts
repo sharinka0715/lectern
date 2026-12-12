@@ -35,7 +35,7 @@ test('agy screen: the busy row, queued messages and an interrupted turn', () => 
   assert.equal(parseAgyScreen(screen('after-tool')).interrupted, false);
 });
 
-test('agy screen: several queued messages, and "send now" (agy 1.5.29, captured)', () => {
+test('agy screen: several queued messages, and "send now" (captured: agy 1.5.29, again 1.5.30)', () => {
   // Only the last queued row carries the alt+m hint; the ones above are bare. Read as idle (no busy row) before.
   const several = parseAgyScreen(screen('queued-several'));
   assert.equal(several.busy?.label, 'Generating...');
@@ -194,7 +194,9 @@ test('agy screen: background tasks listed under the box, and a tip under the bus
   const busy = parseAgyScreen(screen('background-busy'));
   assert.deepEqual(busy.composer, { text: '', empty: true, folded: false, bare: true });
   assert.match(busy.busy?.label ?? '', /^Running command\.\.\. 2s$/);
-  assert.equal(idle.tasks, 1);
+  // agy 1.5.30: both commands of the turn, the second also gone to the background after about 10 s (it asked for 60).
+  assert.equal(idle.tasks, 2);
+  assert.equal(agyLastTurn(screen('background-idle', true))?.text, 'BG first.\n\nRunning it.\n\nForeground done.');
   assert.equal(parseAgyScreen(screen('idle-empty')).tasks, undefined);
   // Past four tasks: "↓ 1 more".
   assert.deepEqual(parseAgyScreen(screen('background-more')).composer, { text: '', empty: true, folded: false, bare: true });

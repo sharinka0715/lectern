@@ -1,4 +1,3 @@
-[90m────────────────────────────────────────────────────────────
 [1m[34m> hello there[0m[39m[49m
 
   REPLY to: hello there
@@ -6,7 +5,7 @@
 [90m────────────────────────────────────────────────────────────
 [1m[34m> THINK first[0m[39m[49m
 
-[37m▸ Thought for 1s[39m
+[37m▸ Thought for 4s[39m
 
   思考后的回答。
 
@@ -33,8 +32,9 @@
 
   我先运行一个命令。
 
-[33m●[39m [1m[33mRunning[0m[39m[49m [37m(echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye)[39m [37m(ctrl+o to expand)[39m
-⣷  [90mRunning com[94mmand.[90m.. 1s[39m
+[33m○[39m [1m[33mRunning[0m[39m[49m [37m(echo hi-from-tool; sleep 4; touch made-by-tool.txt; echo bye)[39m [37m(ctrl+o to expand)[39m
+⣷  [90mRunning co[94mmmand[90m... 2s[39m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [94m>[39m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel[39m                                                                                                 [2mFake Model

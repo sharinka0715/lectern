@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgyBackend } from '../src/agy/backend';
@@ -15,7 +15,8 @@ import { TAIL_BYTES } from '../src/agy/read';
 import { repairSlices, type HistoryCursor } from '../src/backend/transcript-pages';
 import { Transport } from '../src/backend/transport';
 import { MessageDisplay } from '../src/core/message-display';
-import type { Workspace } from '../src/shared/types';
+import { compactReceipt } from '../src/core/turn-progress';
+import type { CompactReceipt, Workspace } from '../src/shared/types';
 
 const skip = process.platform === 'win32' ? 'POSIX shell' : false;
 const conversation = '5e1f0c2a-7d3b-4c8e-9a10-000000000001';
@@ -38,14 +39,28 @@ function setup(root: string, transportFor: (transport: Transport) => Transport =
   return { root, logs, transcript: join(logs(conversation), 'transcript.jsonl'), transport, backend, workspace };
 }
 type Setup = ReturnType<typeof setup>;
+/** The compactions each reader read (the receipt under the compaction's row, turn-progress.ts: what started it, how
+ * long it took, its usage), by id: a revision read later replaces the record. */
+const compactions = new WeakMap<MessageDisplay, Map<string, CompactReceipt>>();
+function noteCompactions(display: MessageDisplay, jsonl: Buffer) {
+  const seen = compactions.get(display) ?? new Map<string, CompactReceipt>();
+  compactions.set(display, seen);
+  for (const line of jsonl.toString('utf8').split('\n')) {
+    if (!line.trim()) continue;
+    const receipt = compactReceipt(JSON.parse(line));
+    if (receipt) seen.set(receipt.id, receipt);
+  }
+}
 /** What a reader shows of the conversation: its messages (without their ids, which follow the order records came in),
- * activity, goal and task list. */
+ * activity, goal, task list and compactions. */
 function shown(display: MessageDisplay) {
   return { messages: display.getMessages().map(({ id: _id, ...message }) => message), activity: display.activity.snapshot(true),
-    goal: display.goal, tasks: display.tasks.list, pending: display.pendingBackground };
+    goal: display.goal, tasks: display.tasks.list, pending: display.pendingBackground,
+    compactions: [...compactions.get(display)?.values() ?? []].sort((a, b) => a.id.localeCompare(b.id)) };
 }
 /** As the controller ingests a poll. */
 function ingest(display: MessageDisplay, result: Awaited<ReturnType<AgyBackend['readSession']>>) {
+  noteCompactions(display, result.jsonl);
   display.ingestJsonl(result.jsonl, result.reset, result.reset ? !!result.olderCursor : undefined);
 }
 
@@ -88,6 +103,7 @@ async function readHistory(env: Setup, display: MessageDisplay, older: { cursor?
     for (const part of !requireNewTurn || extending ? repairSlices(page, older.cursor!, conversation) : [page]) {
       const next = part.olderCursor;
       assert.ok(!next || (next.before > 0 && next.before < older.cursor!.before), 'the history cursor moves back');
+      noteCompactions(display, part.jsonl);
       const complete = display.prependJsonl(part.jsonl, !!next, true, requireNewTurn, part.sourceSessionId);
       older.cursor = next;
       if (!next || complete) return;
@@ -119,6 +135,7 @@ async function fromEnd(env: Setup, data: Buffer) {
   const { size, ino } = statSync(env.transcript), whole = new MessageDisplay(conversation);
   const all = await retried(() => env.backend.readOlderHistory(env.workspace, conversation, { before: size, inode: String(ino), size }, 16));
   assert.equal(all.olderCursor, undefined);
+  noteCompactions(whole, all.jsonl);
   whole.ingestJsonl(all.jsonl, true, false);
   return { paged: shown(display), whole: shown(whole) };
 }
@@ -148,6 +165,8 @@ test('agy read modes: at once, in live chunks, with answers lost, and from the e
     try {
       const whole = await atOnce(env, data);
       assert.ok(whole.messages.length > 0, `${name}: something to read`);
+      // A typed /compact, then its checkpoint: the user's (the first read and older pages cut between them too).
+      if (name === 'compact.transcript.jsonl') assert.deepEqual(whole.compactions.map(item => item.trigger), ['manual']);
       assert.deepEqual(await live(env, data, 1499), whole, `${name}: live, 1499 bytes a time`);
       assert.deepEqual(await live(lost, data, 997), whole, `${name}: live, 997 bytes a time, some answers lost`);
       const count = data.toString('utf8').split('\n').filter(Boolean).length;
@@ -162,6 +181,30 @@ test('agy read modes: at once, in live chunks, with answers lost, and from the e
       for (const item of [env, lost]) await item.transport.dispose();
     }
   }
+}));
+
+// A cursor gone stale (another file under the path) reads the file's end again, as a first read: with the index of the
+// lines before it, which places its lines (it used to come without: its first lines had no parents, its tool results
+// answered no call).
+test('agy read modes: a transcript replaced under the path reads like a first read', { skip }, () => withHome(async root => {
+  const env = setup(root);
+  try {
+    for (const name of ['process.transcript.jsonl', 'background.transcript.jsonl']) {
+      const data = fixture(name), count = data.toString('utf8').split('\n').filter(Boolean).length;
+      env.backend.resetRead(env.workspace.id, conversation);
+      writeFileSync(env.transcript, fixture('basic.transcript.jsonl'));
+      await env.backend.readSession(env.workspace, conversation);
+      // Written beside it and moved over it: another inode.
+      writeFileSync(`${env.transcript}.new`, padded(data, Math.floor(count / 2)));
+      renameSync(`${env.transcript}.new`, env.transcript);
+      const again = await env.backend.readSession(env.workspace, conversation);
+      env.backend.resetRead(env.workspace.id, conversation);
+      const fresh = await env.backend.readSession(env.workspace, conversation);
+      assert.equal(again.reset, true);
+      assert.ok(fresh.olderCursor, `${name}: the first read starts after the start`);
+      assert.deepEqual([again.jsonl.toString('utf8'), again.olderCursor], [fresh.jsonl.toString('utf8'), fresh.olderCursor], name);
+    }
+  } finally { await env.transport.dispose(); }
 }));
 
 const has = (tool: string) => spawnSync('sh', ['-c', `command -v ${tool}`]).status === 0;

@@ -1,5 +1,5 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.26
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
@@ -13,7 +13,7 @@
 ────────────────────────────────────────────────────────────
 > THINK first
 
-▸ Thought for 1s
+▸ Thought for 4s
 
   思考后的回答。
 
@@ -21,12 +21,12 @@
 > SLOW stream
 
   第一行流式输出
-  第二行流式输出
-⣟  Generating...
+⣯  Generating...
 ▸ queued while busy (alt+m to send immediately)
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                                            Fake Model
 
 
 

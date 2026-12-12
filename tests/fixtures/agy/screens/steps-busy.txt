@@ -1,5 +1,5 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.27
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
@@ -10,8 +10,8 @@
 
   Planning.
 
-● Running (sleep 5; echo first) (ctrl+o to expand)
-⣻  0/9 steps · Running command... 1s
+○ Running (sleep 5; echo first) (ctrl+o to expand)
+⣽  0/9 steps · Running command... 1s
   ⎿  ● Read the config
      ○ Map the modules
      ○ Write the parser

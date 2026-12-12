@@ -3,6 +3,8 @@
 // in an isolated HOME, a loopback fake model gateway (scripts/agy-matrix/fake-gateway.mjs) and a
 // private tmux. No real model request; nothing reads the real ~/.gemini.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,6 +35,9 @@ const plans = {
     { text: 'Flush turn finished alone.' }],
   // Held while its queue is taken back into Lectern's box ("撤回到输入框").
   WITHDRAW: [{ chunks: [{ text: 'Withdraw reply starts.\n' }, { text: 'Withdraw reply ends.', delay: 10000 }] }],
+  // A command with full access (it does not ask), and after a usual resume (it asks again).
+  FULLRUN: [{ calls: [{ name: 'run_command', args: { CommandLine: 'echo full-access >> full-access.txt', toolSummary: 'Append to full-access.txt', WaitMsBeforeAsync: 10000 } }] },
+    { text: 'Full access command done.' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-ui-')));
 const gateway = await startGateway({ plans });
@@ -341,6 +346,73 @@ try {
     await waitReply('REPLY to: after the fork', 30000);
     await ready();
     assert.equal(tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid}'), panes, 'the panes and their processes are untouched');
+
+    step('resume with full access: agy with --dangerously-skip-permissions, its badge, commands without asking; closed, a usual resume asks again');
+    await ready();
+    const mode = () => page.locator('.session-execution-mode').getAttribute('data-execution-mode');
+    const usualMode = await mode();
+    assert.notEqual(usualMode, 'bypassPermissions');
+    console.log(`the mode before: ${usualMode}`);
+    /** The command line of the agy in this conversation's pane (it execs agy) and the pane's full-access option. */
+    const launched = () => {
+      const [id, pid] = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid} #{session_name}').split('\n')
+        .find(line => line.split(' ')[2]?.startsWith(`lectern-agy-${forked.slice(0, 8)}-`))?.split(' ') ?? [];
+      if (!id) return { args: '', bypass: '' };
+      return { args: execFileSync('ps', ['-o', 'args=', '-p', pid], { encoding: 'utf8' }).trim(), bypass: tmux('show-options', '-p', '-v', '-t', id, '@lectern_agy_bypass').trim() };
+    };
+    const closeChat = async () => {
+      await page.locator('button.editor-action[aria-label="关闭当前对话"]').first().click();
+      await page.locator('dialog.confirm-action[open]').getByRole('button', { name: '关闭对话', exact: true }).click();
+      await resume().waitFor({ timeout: 30000 });
+    };
+    /** Resumes from the resume bar (with full access or as usual), through the settings file asked for a first resume. */
+    const resumeAs = async bypass => {
+      await page.locator(`.resume-bar button${bypass ? '.resume-bypass' : ':not(.resume-bypass)'}`).first().click();
+      const asked = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
+      await Promise.race([asked.waitFor({ timeout: 60000 }).then(() => asked.getByRole('button', { name: '续接', exact: true }).click(), () => {}),
+        page.waitForFunction(() => !document.querySelector('.resume-bar:not([data-leaving])'), null, { timeout: 60000 })]);
+      await ready(60000);
+    };
+    // Each card seen from here on (a command that asks).
+    await page.evaluate(() => {
+      window.lecternCards = 0;
+      new MutationObserver(() => { if (document.querySelector('section.permission-card:not([data-leaving])')) window.lecternCards++; })
+        .observe(document.body, { subtree: true, childList: true });
+    });
+    await closeChat();
+    // The resume bar offers it, in Antigravity CLI's words.
+    const offer = page.locator('.resume-bar button.resume-bypass');
+    assert.match(await offer.getAttribute('data-tip-detail') ?? await offer.getAttribute('title') ?? '', /Antigravity CLI/);
+    await noClaude('the resume bar with full access');
+    await resumeAs(true);
+    assert.match(launched().args, /(^|\s)--dangerously-skip-permissions(\s|$)/);
+    assert.equal(launched().bypass, '1');
+    await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'bypassPermissions', null, { timeout: 30000 });
+    const badge = page.locator('.session-execution-mode');
+    assert.match(await badge.innerText(), /完全放行/);
+    assert.match(await badge.getAttribute('data-tip-detail') ?? '', /--dangerously-skip-permissions/);
+    assert.doesNotMatch(await badge.getAttribute('data-tip-detail') ?? '', /自动拒绝/, 'Antigravity CLI\'s own words, not Claude Code\'s');
+    await noClaude('the full access badge');
+    // No card: the command runs as it is.
+    await send('FULLRUN with full access');
+    await waitReply('Full access command done.', 40000);
+    assert.equal(await page.evaluate(() => window.lecternCards), 0, 'no permission card with full access');
+    assert.ok(existsSync(path.join(trusted, 'full-access.txt')), 'the command ran');
+    // Closed, a usual resume: agy without the flag, the mode it had, and the command asks again.
+    await closeChat();
+    await resumeAs(false);
+    assert.doesNotMatch(launched().args, /--dangerously-skip-permissions/);
+    assert.equal(launched().bypass, '');
+    await page.waitForFunction(mode => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === mode, usualMode, { timeout: 30000 });
+    if (usualMode === 'default') {
+      await send('FULLRUN asked again');
+      const asks = page.locator('section.permission-card:not([data-leaving])');
+      await asks.waitFor({ timeout: 30000 });
+      assert.match(await asks.innerText(), /echo full-access >> full-access\.txt/);
+      await asks.locator('[data-permission-option="1"]').click();
+      await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant:not([data-leaving])')]
+        .filter(el => el.innerText.includes('Full access command done.')).length >= 2, null, { timeout: 40000 });
+    }
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
     step('a settings file for a new chat, folder trust as a card, then the first message');
@@ -363,7 +435,7 @@ try {
     await page.waitForFunction(() => document.querySelector('button[data-setting-kind="model"]')?.textContent?.includes('Other Model'), null, { timeout: 30000 });
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'back to the box', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'settings file', 'trust'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

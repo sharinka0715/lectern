@@ -1,30 +1,30 @@
 
-      ▄▀▀▄        Antigravity CLI 1.5.27
+      ▄▀▀▄        Antigravity CLI 1.5.30
      ▀▀▀▀▀▀       Enterprise Gateway
     ▀▀▀▀▀▀▀▀      Fake Model
    ▄▀▀    ▀▀▄     /home/user/project
   ▄▀▀      ▀▀▄
 
 ────────────────────────────────────────────────────────────
-> bgtest please
+> fgtest please
 
-  Starting it.
+  BG first.
 
-● Running (for i in 1 2 3 4 5 6; do echo line $i; sleep 1; done) (ctrl+o to expand)
+● Running (for i in $(seq 1 30); do echo bg $i; sleep 1; done) (ctrl+o to expand)
 
-  It runs in the background.
+  Running it.
+
+○ Running (seq 1 60; for i in $(seq 1 12); do echo row $i; sleep 1; done) (ctrl+o to expand)
+
+  Foreground done.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 >
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ● [18:07:27] for i in 1 2 3 4 5 6; do echo line $i; sleep 1; done running
+  ● [21:33:14] seq 1 60; for i in $(seq 1 12); do echo row $i; sleep 1; done running
+  ● [21:33:12] for i in $(seq 1 30); do echo bg $i; sleep 1; done running
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-? for shortcuts                                                                          Fake Model · 1 task(s) · /tasks
-
-
-
-
-
+? for shortcuts                                                                          Fake Model · 2 task(s) · /tasks
 
 
 

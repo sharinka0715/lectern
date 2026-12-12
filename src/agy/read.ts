@@ -11,7 +11,9 @@ export interface AgyCursor { inode: string; offset: number }
 
 /** Prints "inode size start count\n", `count` bytes from start (at most `max`; a first read, with no cursor or a
  * stale one, the whole of the last `tail` bytes: up to the file's end, so that it shows the newest turns at once) and, with `index`, one
- * "offset step type calls" row for each line before start (AGY_INDEX_AWK); or "missing\n". With `ends`: then a line
+ * "offset step type calls" row for each line before start (AGY_INDEX_AWK) and their state (linesBefore); or "missing\n". A
+ * first read always has them: a stale cursor (another file under the path, or one shorter than the cursor) too, which used
+ * to read the tail without them (its lines then had no parents and its tool results no calls). With `ends`: then a line
  * "@ends" and when the replies that end a turn in those bytes ended (step-times.ts), from the line that starts at
  * `ends.from` when the read goes on from the cursor (the line it had read part of), and of the steps `ends.steps` (read
  * before when their end was not known yet). */
@@ -23,14 +25,14 @@ export function transcriptWindowScript(path: string, cursor: AgyCursor | undefin
 if [ -f "$f" ]; then
   ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
   size=$(wc -c < "$f" | tr -d ' ')
-  start=${cursor ? cursor.offset : -1}; limit=${max}
+  start=${cursor ? cursor.offset : -1}; limit=${max}; first=${index ? 1 : 0}
   if [ "$ino" != ${inode ? `'${inode}'` : "''"} ] || [ "$start" -lt 0 ] || [ "$start" -gt "$size" ]; then
-    start=$(( size > ${tail} ? size - ${tail} : 0 )); limit=${Math.max(max, tail)}
+    start=$(( size > ${tail} ? size - ${tail} : 0 )); limit=${Math.max(max, tail)}; first=1
   fi
   count=$(( size - start )); [ "$count" -gt "$limit" ] && count=$limit
   printf '%s %s %s %s\n' "$ino" "$size" "$start" "$count"
   if [ "$count" -gt 0 ]; then tail -c +$((start + 1)) "$f" | head -c "$count"; fi
-  ${index ? linesBefore('$start') : ':'}
+  if [ "$first" = 1 ]; then ${linesBefore('$start')}; fi
   ${ends ? `printf '\\n@ends\\n'; efrom=$start
   ${from !== undefined ? `[ "$start" = '${cursor!.offset}' ] && efrom=${from}` : ':'}
   ${stepEndsScript(ends.conversation, 'tail -c +$((efrom + 1)) "$f" | head -c $((start + count - efrom))', ends.steps)}` : ':'}
@@ -62,23 +64,27 @@ export const AGY_INDEX_AWK = `BEGIN { o = 0 }
 /** The lines before a window whose effect outlives them (before `limit` when given), each as a step of their own
  * (translated by transcript.ts primeTopology): the last 4 that set, name again or end a goal ("G": the step's index,
  * type, status and source, then its content onwards, at most 16 KB), and the last 32 replies calling run_command or
- * schedule ("T": the index, then the calls onwards, at most 4 KB), whose tasks a later notice names by number only.
+ * schedule ("T": the index, then the calls onwards, at most 4 KB), whose tasks a later notice names by number only, and
+ * the last step ("L": its index and whether it is a typed /compact, which makes a checkpoint right after it the user's).
  * Printed at the end, after "@state", it runs after AGY_INDEX_AWK in the same awk (linesBefore). */
 export const AGY_STATE_AWK = String.raw`function key(name,   v) {
   v = ""; if (match($0, "\"" name "\":\"[A-Z_]+\"")) v = substr($0, RSTART + length(name) + 4, RLENGTH - length(name) - 5); return v }
-BEGIN { at = 0; ng = 0; nt = 0 }
+BEGIN { at = 0; ng = 0; nt = 0; ls = "" }
 { if (limit == "" || at < limit + 0) {
     sx = ""; if (match($0, /"step_index":[0-9]+/)) sx = substr($0, RSTART + 13, RLENGTH - 13)
     ty = key("type")
+    if (sx != "") { ls = sx; lc = ty == "USER_INPUT" && key("source") == "USER_EXPLICIT" && match($0, /"content":"<USER_REQUEST>\\n\/compact(\\[nrt]| |")/) }
     if (sx != "" && (ty == "USER_INPUT" && index($0, "\"content\":\"<USER_REQUEST>\\n/goal") || ty == "SYSTEM_MESSAGE" && index($0, "Stop hook blocked termination") || ty == "PLANNER_RESPONSE" && index($0, "<!-- GOAL_"))) {
       ix = index($0, "\"content\":"); rs = ix ? substr($0, ix) : ""
       if (rs != "" && length(rs) <= 16384) { g[ng % 4] = "G {\"step_index\":" sx ",\"type\":\"" ty "\",\"status\":\"" key("status") "\",\"source\":\"" key("source") "\"," rs; ng++ } }
     if (sx != "" && ty == "PLANNER_RESPONSE") { ix = index($0, "\"tool_calls\":[")
       if (ix) { rs = substr($0, ix); if (length(rs) <= 4096 && (index(rs, "{\"name\":\"run_command\"") || index(rs, "{\"name\":\"schedule\""))) { c[nt % 32] = "T {\"step_index\":" sx "," rs; nt++ } } } }
   at += length($0) + 1 }
-END { print ""; print "@state"; for (j = (ng > 4 ? ng - 4 : 0); j < ng; j++) print g[j % 4]; for (j = (nt > 32 ? nt - 32 : 0); j < nt; j++) print c[j % 32] }`;
-/** One of AGY_STATE_AWK's rows: a step (as JSON) of the lines before a window that sets the goal or names tasks. */
-export interface AgyStateRow { kind: 'goal' | 'tasks'; json: string }
+END { print ""; print "@state"; for (j = (ng > 4 ? ng - 4 : 0); j < ng; j++) print g[j % 4]; for (j = (nt > 32 ? nt - 32 : 0); j < nt; j++) print c[j % 32]
+  if (ls != "") print "L {\"step_index\":" ls ",\"compact\":" (lc ? "true" : "false") "}" }`;
+/** One of AGY_STATE_AWK's rows: a step (as JSON) of the lines before a window that sets the goal or names tasks, or the
+ * last one (`{ step_index, compact }`). */
+export interface AgyStateRow { kind: 'goal' | 'tasks' | 'last'; json: string }
 
 /** `times`: the end times read along (transcriptWindowScript's `ends`), unless the database could not be read. */
 export interface TranscriptWindow { missing: boolean; inode: string; size: number; start: number; data: Buffer; index: { offset: number; step: number; type: string; calls: number }[];
@@ -93,7 +99,7 @@ export function decodeWindow(output: Buffer): TranscriptWindow {
   const marker = rest.indexOf('\n@ends\n'), times = marker < 0 ? undefined : parseStepTimes(rest.subarray(marker + 7).toString('utf8'));
   const before = marker < 0 ? rest : rest.subarray(0, marker), at = before.indexOf('\n@state\n');
   const state = at < 0 ? [] : before.subarray(at + 8).toString('utf8').split('\n').flatMap((row): AgyStateRow[] =>
-    /^[GT] \{/.test(row) ? [{ kind: row[0] === 'G' ? 'goal' : 'tasks', json: row.slice(2) }] : []);
+    /^[GTL] \{/.test(row) ? [{ kind: row[0] === 'G' ? 'goal' : row[0] === 'T' ? 'tasks' : 'last', json: row.slice(2) }] : []);
   const index = (at < 0 ? before : before.subarray(0, at)).toString('ascii').split('\n').flatMap(row => {
     const [offset, step, type, calls] = row.trim().split(' ');
     return /^\d+$/.test(offset ?? '') && /^\d+$/.test(step ?? '') ? [{ offset: +offset, step: +step, type: type ?? '', calls: +(calls ?? 0) || 0 }] : [];
