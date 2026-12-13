@@ -68,8 +68,9 @@ try {
     { id: 'beta', name: '乙项目', kind: 'local', cwd: path.join(root, 'beta') },
   ]));
   await launch();
-  // A fresh profile opens the first folder by itself.
-  await group('甲项目').getByText('甲 对话 7', { exact: true }).waitFor();
+  // A fresh profile opens the first folder by itself. (The app's start and the folder's first scan: over 10 s on a busy
+  // macOS runner with two steps at a time, hence the longer wait here only.)
+  await group('甲项目').getByText('甲 对话 7', { exact: true }).waitFor({ timeout: 30000 });
   await group('甲项目').getByRole('button', { name: '展开更多 甲项目 的对话', exact: true }).click();
   assert.equal((await shown('甲项目')).length, 7);
   await button('收起 甲项目').click();
@@ -103,7 +104,7 @@ try {
   // A restart: everything as it was, though 甲's conversation is restored in the pane.
   await app.close();
   await launch();
-  await page.getByRole('main').getByText('回复：甲 对话 1', { exact: true }).waitFor();
+  await page.getByRole('main').getByText('回复：甲 对话 1', { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await page.locator('.sidebar-tree').getAttribute('data-sidebar-sort'), 'projects');
   await button('展开机器 本地').click();
   await expectTree('after a restart');

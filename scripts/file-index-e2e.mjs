@@ -142,7 +142,10 @@ try {
   await timeList('first @', '@', 'README.md');
   await page.screenshot({ path: path.join(output, '1-first-at.png') });
   await timeList('@READ (next keystroke)', '@READ', 'README.md');
-  await timeList('@needle (deep name)', '@needle', 'docs/guide/deep/needle-deep.md');
+  // A name below the first listing comes with a name-filtered walk the open list asks for again (FileIndex.narrowed):
+  // its scan stops at its own deadline, but a runner busy enough to take 3.2 s to list a root of 6 entries (macOS, run
+  // 49046309626) landed it after 15 s.
+  await timeList('@needle (deep name)', '@needle', 'docs/guide/deep/needle-deep.md', { timeout: measureOnly ? 10000 : 30000 });
   await timeList('@src/mod-07/ (subfolder)', '@src/mod-07/', 'src/mod-07/file-00.ts');
   await timeList('@src/ typed', '@src/mod-2', 'src/mod-20', { gap: 60 });
   if (!measureOnly) {

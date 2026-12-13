@@ -14,6 +14,7 @@ import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { cliMentions } from './fixtures/agent-wording.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
+import { focusWindow } from './fixtures/focus-window.mjs';
 import { CODE_MODEL, MODELS, startFakeCodex } from './codex-matrix/fake-codex.mjs';
 import { codexSandbox, findCodex, stopCodexServer } from './codex-matrix/sandbox.mjs';
 
@@ -54,6 +55,8 @@ try {
   page.setDefaultTimeout(30000);
   await page.waitForFunction(() => document.body);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
+  // Unread marks are checked below: the window focused, as a reader's is (replies shown unfocused are unread later).
+  await focusWindow(app, page);
   await showAgentView(page, 'Codex');
   const input = page.locator('form.composer textarea');
   const ready = (timeout = 30000) => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout });
