@@ -73,8 +73,19 @@ try {
     step('rewind to the last prompt, edit, send'); await rewindAndSend('last prompt', 'edited last');
     step('rewind to the many-line prompt, edit, send'); await rewindAndSend(lines, 'edited lines');
     step('rewind to the long prompt, edit, send'); await rewindAndSend(long, 'edited long');
-    step('rewind to the first prompt, edit, send'); await rewindAndSend('first prompt', 'edited first', FIRST_EDIT_MS);
-    assert.equal(await page.locator('.session-row').count(), 1, 'one conversation: the chat followed the rewind');
+    step('rewind to the first prompt, edit, send');
+    const option = name => tmux('show-options', '-pqv', '-t', pane(), name).trim();
+    const left = option('@lectern_agy_conversation');
+    await rewindAndSend('first prompt', 'edited first', FIRST_EDIT_MS);
+    // agy starts a new conversation and keeps the one it left as a saved conversation of its own (its list shows
+    // both): the chat follows the new one, the old one is history, listed once a discovery after the follow ran.
+    const started = option('@lectern_agy_conversation');
+    assert.ok(started && left && started !== left, 'the pane follows agy to the conversation the rewind started');
+    await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"][data-status="history"]`), left, { timeout: 30000 });
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.session-row')].map(el => ({ id: el.dataset.sessionId, live: el.dataset.sessionLive, active: el.classList.contains('active') })));
+    assert.equal(rows.length, 2, `the chat and the conversation it left: ${JSON.stringify(rows)}`);
+    assert.ok(!rows.some(row => row.id === started), 'the new conversation is the chat, not a row of its own');
+    assert.ok(rows.some(row => row.active && row.live === 'true' && row.id !== left), 'the chat on screen is the running one');
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     const id = pane();

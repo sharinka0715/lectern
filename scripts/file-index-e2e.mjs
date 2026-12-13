@@ -133,7 +133,7 @@ try {
   const opened = Date.now();
   if (!measureOnly) {
     const [root] = await until(async () => { const found = await scans('big'); return found.length && found; }, 'the new chat indexes its working directory');
-    results.rootScanMs = root.durationMs; results.rootEntries = root.entries;
+    results.rootScanMs = root.durationMs; results.rootEntries = root.entries; results.rootTruncated = root.truncated;
     assert.equal(root.depth, 0);
     assert.ok(root.entries < 1000, `big/ is listed, not walked (${root.entries} entries)`);
   }
@@ -142,9 +142,8 @@ try {
   await timeList('first @', '@', 'README.md');
   await page.screenshot({ path: path.join(output, '1-first-at.png') });
   await timeList('@READ (next keystroke)', '@READ', 'README.md');
-  // A name below the first listing comes with a name-filtered walk the open list asks for again (FileIndex.narrowed):
-  // its scan stops at its own deadline, but a runner busy enough to take 3.2 s to list a root of 6 entries (macOS, run
-  // 49046309626) landed it after 15 s.
+  // A runner busy enough to take 3.2 s to list a root of 6 entries (macOS, run 49046309626) cuts the first walk
+  // short above docs/guide/deep; the miss walks again and the open list asks again when that lands.
   await timeList('@needle (deep name)', '@needle', 'docs/guide/deep/needle-deep.md', { timeout: measureOnly ? 10000 : 30000 });
   await timeList('@src/mod-07/ (subfolder)', '@src/mod-07/', 'src/mod-07/file-00.ts');
   await timeList('@src/ typed', '@src/mod-2', 'src/mod-20', { gap: 60 });
@@ -164,7 +163,10 @@ try {
 
   if (!measureOnly) {
     assert.ok((await scans('big')).some(scan => scan.depth === 1), 'entering big/ indexed it');
-    for (const label of ['first @', '@READ (next keystroke)', '@needle (deep name)', '@big/item-0 (inside big/)']) assert.ok(results[label] < 1000, `${label}: ${results[label]} ms`);
+    // A walk its deadline cut short (a busy runner) did not reach docs/guide/deep: the name comes with the walk again
+    // that the miss starts (FileIndex.missed), seconds later.
+    for (const label of ['first @', '@READ (next keystroke)', ...results.rootTruncated ? [] : ['@needle (deep name)'], '@big/item-0 (inside big/)'])
+      assert.ok(results[label] < 1000, `${label}: ${results[label]} ms`);
     // Expiry: a fresh index answers from memory; once it is older than the TTL the
     // old list is answered at once and replaced in place when the rescan lands.
     const rootScans = async () => (await scans('big')).filter(scan => scan.depth === 0).length;

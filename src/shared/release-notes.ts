@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.0-beta.2',
+    features: [],
+    fixes: [
+      ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',
+        'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
+    ],
+  },
+  {
     version: '0.5.0-beta.1',
     features: [
       ['支持 Codex CLI：活动栏多了 Codex，机器和文件夹单独管理，对话可以新建、续接、实时查看、停止和排队，分屏时可与另外两种 CLI 并排。',

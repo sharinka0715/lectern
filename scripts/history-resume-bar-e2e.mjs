@@ -62,18 +62,28 @@ async function observeRefreshes(cycles, expectBanner) {
     const shown = () => dock.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
     const height = shown();
     const start = performance.now();
-    const observed = { bannerChanges: [], maxHeightChangePx: 0, maxMessageShiftPx: 0 };
-    let visible = expectBanner;
-    function sample() {
+    const observed = { bannerChanges: [], maxHeightChangePx: 0, maxMessageShiftPx: 0, shifts: [],
+      initial: { scrollTop: Math.round(viewport.scrollTop), scrollHeight: viewport.scrollHeight, messages: viewport.querySelectorAll('.message').length } };
+    let visible = expectBanner, changed = [];
+    const label = node => node.nodeType === 1 ? `${node.tagName.toLowerCase()}.${[...node.classList].slice(0, 3).join('.')}` : '#text';
+    function sample(records = []) {
+      for (const record of records) if (record.type === 'childList') changed.push(...[...record.addedNodes].map(n => '+' + label(n)), ...[...record.removedNodes].map(n => '-' + label(n)));
+      else if (record.type === 'attributes') changed.push(`@${label(record.target)}:${record.attributeName}`);
       const nowVisible = !!document.querySelector(".resume-bar")?.getBoundingClientRect().height;
       if (visible !== nowVisible) {
         observed.bannerChanges.push({ ms: Math.round(performance.now() - start), visible: nowVisible });
         visible = nowVisible;
       }
       observed.maxHeightChangePx = Math.max(observed.maxHeightChangePx, Math.abs(shown() - height));
-      observed.maxMessageShiftPx = Math.max(observed.maxMessageShiftPx, Math.abs(anchor.getBoundingClientRect().top - top));
+      const shift = Math.abs(anchor.getBoundingClientRect().top - top);
+      // What moved it (a failure says what changed: content height, scroll position, nodes added or removed).
+      if (shift > 1 && observed.shifts.length < 8) observed.shifts.push({ ms: Math.round(performance.now() - start), shift: Math.round(shift),
+        scrollTop: Math.round(viewport.scrollTop), scrollHeight: viewport.scrollHeight, clientHeight: viewport.clientHeight,
+        messages: viewport.querySelectorAll('.message').length, connected: anchor.isConnected, changed: [...new Set(changed)].slice(0, 12) });
+      changed = [];
+      observed.maxMessageShiftPx = Math.max(observed.maxMessageShiftPx, shift);
     }
-    const mutations = new MutationObserver(sample), resize = new ResizeObserver(sample);
+    const mutations = new MutationObserver(records => sample(records)), resize = new ResizeObserver(() => sample());
     mutations.observe(document.body, { childList: true, subtree: true, attributes: true });
     resize.observe(viewport);
     resize.observe(dock);

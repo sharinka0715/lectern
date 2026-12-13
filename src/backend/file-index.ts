@@ -50,6 +50,8 @@ interface DirIndex {
   truncated: boolean;
   scannedAt: number;
   retryAt?: number;
+  /** A miss already walked this folder again because the walk that made it was cut short (or this is that walk). */
+  retried?: boolean;
 }
 const fold = (s: string) => s.normalize().toLowerCase();
 const up = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -305,13 +307,17 @@ export class FileIndex {
     if (this.cache.get(index.key) === index) { this.cache.delete(index.key); this.cache.set(index.key, index); }
     if (this.limits.now() - index.scannedAt >= this.limits.ttlMs) this.refresh(ws, wsKey, index);
   }
-  /** Nothing matched: files may have appeared since an index that is not brand new. */
+  /** Nothing matched: files may have appeared since an index that is not brand new. A walk its deadline cut short (a
+   * busy endpoint) may simply not have reached the name: that one is walked again at once, while the user waits, and
+   * the open list asks again when it lands. Once per such index, the walk that lands included: an endpoint that is
+   * always that slow walks twice, not on and on (a CI Mac cut the first walk and never found a deep name). */
   private missed(ws: Workspace, wsKey: string, index: DirIndex) {
+    if (index.truncated && !index.retried) { index.retried = true; this.refresh(ws, wsKey, index, true); return; }
     if (this.limits.now() - index.scannedAt >= this.limits.missMs) this.refresh(ws, wsKey, index);
   }
-  private refresh(ws: Workspace, wsKey: string, index: DirIndex) {
+  private refresh(ws: Workspace, wsKey: string, index: DirIndex, again = false) {
     if ((index.retryAt ?? 0) > this.limits.now()) return;
-    this.scan(ws, wsKey, index.dir, false, index.filter).catch(error => {
+    this.scan(ws, wsKey, index.dir, again, index.filter, again).catch(error => {
       index.retryAt = this.limits.now() + Math.min(this.limits.ttlMs, 30_000);
       failed(ws, error);
     });
@@ -327,7 +333,8 @@ export class FileIndex {
     return scope;
   }
   /** One scan per workspace folder at a time; concurrent callers share it. */
-  private scan(ws: Workspace, wsKey: string, dir: string, urgent: boolean, filter?: string): Promise<DirIndex> {
+  /** `retried`: the index that lands is a miss's walk again (missed). */
+  private scan(ws: Workspace, wsKey: string, dir: string, urgent: boolean, filter?: string, retried = false): Promise<DirIndex> {
     const key = wsKey + '\0' + dir + (filter ? '\0' + filter : ''), running = this.scans.get(key);
     if (running) {
       // A user is waiting: a queued background scan moves to the front and may use the reserve.
@@ -341,6 +348,7 @@ export class FileIndex {
     const task = this.slot(key, urgent).then(async release => {
       try { return await this.walk(ws, wsKey, key, dir, filter); } finally { release(); }
     }).then(index => {
+      if (retried) index.retried = true;
       if (epoch === `${this.generation}:${this.epochs.get(ws.id) ?? 0}`) { this.store(key, index); this.emit(ws.id); }
       return index;
     });

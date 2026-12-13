@@ -124,6 +124,28 @@ test('a miss rescans an index that is not brand new, so files Claude just wrote 
   assert.equal(scans(), 2);
 });
 
+test('a miss on a walk that was cut short walks again at once, once per index', posixOnly, async t => {
+  const { index, values, updated, scans } = await fixture(t, { maxEntries: 8, fanout: 100 });
+  await values('');
+  assert.equal(scans(), 1, 'the first walk stops at the entry limit, above deep/a/b/c');
+  // The endpoint was only busy: the walk again reaches the name, and the open list asks again when it lands.
+  index.limits.maxEntries = 40_000;
+  let landed = updated();
+  assert.deepEqual(await values('needle'), []);
+  await landed;
+  assert.deepEqual(await values('needle'), ['deep/a/b/c/needle.txt']);
+  assert.equal(scans(), 2);
+  // Always that slow: the walk again is cut short too, and a miss on it does not walk on and on.
+  const slow = await fixture(t, { maxEntries: 8, fanout: 100 });
+  await slow.values('');
+  landed = slow.updated();
+  assert.deepEqual(await slow.values('needle'), []);
+  await landed;
+  assert.deepEqual(await slow.values('needle'), []);
+  assert.deepEqual(await slow.values('needle'), []);
+  assert.equal(slow.scans(), 2);
+});
+
 test('scans stop at the entry and time limits; the listing says what is complete', posixOnly, async t => {
   const { values, scans } = await fixture(t, { maxEntries: 8, fanout: 100 });
   const root = await values('');
@@ -133,7 +155,10 @@ test('scans stop at the entry and time limits; the listing says what is complete
   assert.equal(scans(), 2);
   const slow = await fixture(t, { scanSeconds: 0 });
   assert.deepEqual(await slow.values(''), [], 'a walk out of time returns what it has (here: nothing)');
-  assert.equal(slow.scans(), 1);
+  await slow.updated();
+  assert.equal(slow.scans(), 2, 'the miss walks once again (out of time too), then no more');
+  assert.deepEqual(await slow.values(''), []);
+  assert.equal(slow.scans(), 2);
 });
 
 test('a folder larger than one listing is searched by name on the endpoint, then from memory', posixOnly, async t => {
