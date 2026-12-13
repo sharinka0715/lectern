@@ -1109,10 +1109,39 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
         const outcome = codexSwitchOutcome(before, after, expected);
         if (outcome.state === 'confirmed') return;
         if (outcome.state === 'refused' && outcome.retry && attempt === 0) { await delay(1000); break; }
+        // A model Codex's list does not have yet: its TUI can start with that list empty (a ChatGPT sign-in, GitHub's Linux
+        // runner: the status line showed the slug, /model's picker listed the model). The picker fetches it: once.
+        if (outcome.state === 'refused' && outcome.reason === 'model' && attempt === 0 && await this.fetchModelList(workspace, pane)) break;
         if (outcome.state === 'refused') throw new Error(outcome.message);
         if (outcome.state === 'other' || Date.now() > end) throw new Error(t('controller.processChangedConfirm'));
       }
     }
+  }
+  /** Open Codex's /model picker in the idle, empty box (it fetches the model list), then close it with Esc once it shows
+   * (bound to its rows). True when the picker came and went. */
+  private async fetchModelList(workspace: Workspace, pane: CodexPane): Promise<boolean> {
+    const plain = (frame: string) => frame.replace(SGR, '').split('\n');
+    let frame = await this.capture(workspace, pane.id, true);
+    const screen = parseCodexScreen(frame), box = screen.composer;
+    if (!box?.empty || screen.busy || screen.pending || codexBoxRefusal(screen)) return false;
+    if (!await this.enterCommand(workspace, pane, frame, screen, '/model')) return false;
+    let rows: { top: number; footer: number } | undefined;
+    for (const end = Date.now() + 5000; !rows && Date.now() < end; await delay(100)) {
+      frame = await this.capture(workspace, pane.id, true);
+      const lines = plain(frame), top = lines.findIndex(line => /^\s*Select Model and Effort\s*$/u.test(line));
+      const footer = top < 0 ? -1 : lines.findIndex((line, index) => index > top && /\besc back\b/u.test(line));
+      if (top >= 0 && footer > top) rows = { top, footer };
+    }
+    if (!rows) return false;
+    await this.keyCommand(workspace, pane, frame, rows, ['Escape']).catch(() => undefined);
+    for (const end = Date.now() + 3000; Date.now() < end; await delay(100)) {
+      const latest = await this.capture(workspace, pane.id, true), after = parseCodexScreen(latest);
+      if (after.composer?.empty && !plain(latest).some(line => /Select Model and Effort/u.test(line))) {
+        diagnostic.event('codex.models.fetched_by_picker', { workspaceId: workspace.id, paneId: pane.id });
+        return true;
+      }
+    }
+    return false;
   }
   /** Take back what Lectern pasted into the box (a paste that did not land as it should): from the end, Ctrl+U (the line
    * up to the cursor) and Backspace (into the line above) for each of its lines, bound to the box as read; never Esc (it

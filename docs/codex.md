@@ -112,6 +112,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 
 - ChatGPT 登录下 `codex debug models` 只给内置目录，不再带账号从服务端取到的模型（0.177.3 会带）。「只用阻塞式提问」的目录副本因此改为优先取 Codex 自己缓存的账号目录 `$CODEX_HOME/models_cache.json`（Codex 能直接把它当 `model_catalog_json` 读），没有缓存（全新安装后第一次）才用 `debug models`；否则副本里没有账号的模型，状态栏只显示 slug，`/model` 报「Model '…' is unavailable」（`blocking-questions.ts`）。
 - npm 发新版时平台包（`@openai/codex-linux-x64` 等）会晚于主包出现：CI 的安装步骤装到能运行为止（ci.yml `codex_install`）。
+- Codex 的 TUI 可能以空的模型列表启动（ChatGPT 登录，GitHub 的 Linux runner 上每次都这样；本机与 macOS 没出现）：状态栏只显示模型 slug，`/model <slug> --reasoning=…` 被拒（「Model '…' is unavailable」），而打开 `/model` 选择器时它会拉取列表、列出全部模型。Lectern 切换模型或强度遇到这种拒绝时，先打开再关闭一次选择器（约 1.3 秒），然后重试（`CodexBackend.fetchModelList`）。0.177.3 与 0.177.4 都如此。
 - 其余行为与 0.177.3 相同（本机单测、e2e 全部通过）。
 
 ## Codex 行为（0.177.3 实测）

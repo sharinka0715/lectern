@@ -74,13 +74,13 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     const { id } = await backend.createSession(workspace);
     const idle = () => until(async () => { const result = await backend.readSession(workspace, id); const screen = codexRead(result)?.screen;
       return screen?.composer?.empty && !screen.busy && !screen.dialog && screen.statusLine?.weekly ? result : undefined; }, 'an idle box with the quota', 30_000);
-    // The model named as the copy names it: a copy without the account's models showed the slug for good (Codex knew no
-    // such model); a busy machine's first idle frame can show it too, before Codex has read its catalog.
-    await idle();
-    let ready = await until(async () => { const result = await backend.readSession(workspace, id), line = codexRead(result)?.screen.statusLine;
-      return line?.weekly && line.model === 'Fake Model' ? result : undefined; }, 'the model named as the copy names it', 30_000);
+    // Codex's TUI names the model from its own model list, which can start empty (its start-up model/list came back so
+    // on GitHub's Linux runner: the status line showed the slug, while /model's picker, fetching the list, had every
+    // model). The level switch below still works: Lectern opens the picker once when Codex says the model is unknown.
+    let ready = await idle();
     const line = codexRead(ready)!.screen.statusLine!;
     assert.ok(line.fiveHour && line.weekly, 'both quota windows on the status line');
+    assert.ok(['Fake Model', 'gpt-fake'].includes(line.model ?? ''), line.model);
     const staged = copies(world.sandbox.tmp).map(file => JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')));
     assert.deepEqual(staged.flatMap(copy => copy.models.map((model: { slug: string; display_name: string }) => [model.slug, model.display_name])),
       [['gpt-fake', 'Fake Model'], ['gpt-fake-mini', 'Fake Mini'], ['gpt-fake-code', 'Fake Code']]);
