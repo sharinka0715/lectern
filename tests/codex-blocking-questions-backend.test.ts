@@ -116,6 +116,17 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     console.error(`[catalog] copies: ${copies(world.sandbox.tmp).map(name => `${name}: ${slugs(path.join(dir, name))}`).join(' | ') || 'none'}; cache: ${slugs(path.join(world.sandbox.codexHome, 'models_cache.json'))}`);
     const login = spawnSync(world.sandbox.binary, ['login', 'status'], { env: process.env, encoding: 'utf8', timeout: 20_000 });
     console.error(`[catalog] codex login status: ${(login.stdout + login.stderr).trim().split('\n')[0]}`);
+    // What the TUI itself lists: its screen, then its /model picker (Esc closes it).
+    try {
+      const tmux = (...args: string[]) => spawnSync('tmux', ['-L', 'cxblocksub', ...args], { encoding: 'utf8' }).stdout ?? '';
+      const pane = tmux('list-panes', '-a', '-F', '#{pane_id}').trim().split('\n')[0];
+      const tail = () => tmux('capture-pane', '-p', '-t', pane).split('\n').filter(line => line.trim()).slice(-14).join('\n');
+      console.error(`[tui] screen:\n${tail()}`);
+      tmux('send-keys', '-t', pane, '-l', '/model'); await new Promise(resolve => setTimeout(resolve, 300));
+      tmux('send-keys', '-t', pane, 'Enter'); await new Promise(resolve => setTimeout(resolve, 1500));
+      console.error(`[tui] /model:\n${tail()}`);
+      tmux('send-keys', '-t', pane, 'Escape');
+    } catch (tuiError) { console.error('[tui] unreadable:', String(tuiError)); }
     // The machine's own Codex layers (managed config, requirements), which apply to every CODEX_HOME.
     const system = existsSync('/etc/codex') ? readdirSync('/etc/codex') : [];
     console.error(`[catalog] /etc/codex: ${system.join(', ') || 'none'}${system.map(name => { try { return `\n--- ${name}\n${readFileSync(path.join('/etc/codex', name), 'utf8').slice(0, 1500)}`; } catch { return ''; } }).join('')}`);
