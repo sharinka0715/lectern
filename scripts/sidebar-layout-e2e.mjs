@@ -547,8 +547,11 @@ try {
   // At the 850 px minimum the sidebar leaves the chat 500 px beside the activity bar.
   const narrowest = 850 - (await page.locator('.activity-bar').boundingBox()).width - 500;
   const openDrawer = () => page.getByRole('button', { name: '浏览工作目录', exact: true }).click();
-  // The pane's 文件 button again closes its 文件 tab, and the side panel with it (its last tab).
-  const closeDrawer = async () => { await openDrawer(); await drawer.waitFor({ state: 'detached' }); };
+  // Closing its 文件 tab closes the side panel with it (its last tab); over the conversation it covers the pane's buttons.
+  const closeDrawer = async () => {
+    await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
+    await drawer.waitFor({ state: 'detached' });
+  };
   const drawer = page.locator('aside.side-panel');
   // The side panel (UI v3, the window's): it docks while the room beside the sidebar leaves the
   // chat 500px and shows over the chat otherwise, never resizing the sidebar.

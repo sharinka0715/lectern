@@ -250,7 +250,8 @@ try {
   await page.locator('aside.side-panel .file-tree').waitFor();
   const minimum = await checkLayout();
   await page.screenshot({ path: path.join(output, 'minimum-split-drawer.png') });
-  await button(pane('secondary'), '浏览工作目录').click();
+  // Here it lies over the conversations (and their buttons): its tab's own close button closes it.
+  await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   // Folders are added on a machine in the sidebar; the command center's folder rows only switch between them.
   await commandCenter().click();
@@ -290,7 +291,7 @@ try {
   await page.locator('.sidebar').waitFor({ state: 'hidden' });
   await checkLayout();
   await button(titlebar(), '展开侧栏').click();
-  await button(pane('primary'), '浏览工作目录').click();
+  await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   await chooseProject(empty);
   await commandCenter().getByText(empty.name, { exact: true }).waitFor();

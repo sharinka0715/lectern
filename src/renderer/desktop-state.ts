@@ -10,6 +10,8 @@ import { glassPreferenceOf, type GlassPreference } from "../shared/glass";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
 import { normalizedSide } from "./tabs/side-layout";
+/** Made whole by the side panel's own rules (tabs/side-layout.ts). */
+export { normalizedSide };
 import { closedOtherTabs, closedPane, closedTab, keptTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
   tabIn, type LayoutPatch } from "./chat-tabs";
 
