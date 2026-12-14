@@ -2313,6 +2313,7 @@ function ChatPane({ view, resumes, setResume }: {
                 snapshot?.trustBusy || snapshot?.settingBusy || terminalLocked
               }
               onViewTerminal={() => setTerminalOpen(true)}
+              starting={launch?.sessionId === sessionId}
               onExited={() => {
                 if (
                   !workspace ||

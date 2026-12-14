@@ -14,6 +14,7 @@ export function DirectoryTrustCard({
   busy,
   onViewTerminal,
   onExited,
+  starting,
 }: {
   workspaceId: string;
   prompt: DirectoryTrustSnapshot;
@@ -21,6 +22,8 @@ export function DirectoryTrustCard({
   onViewTerminal(): void;
   /** Parent guards the current selection; exit can unmount this card first. */
   onExited(): void;
+  /** A new chat's start (its first message waiting), not a resume: what declining full access leaves. */
+  starting?: boolean;
 }) {
   const alive = useRef(true);
   const submitting = useRef(false);
@@ -98,7 +101,7 @@ export function DirectoryTrustCard({
       <div className="directory-trust-body">
         {bypass ? <>
           <p>{t('cards.bypassExplain')}</p>
-          <p className="directory-trust-scope">{t('cards.bypassRemembered')}</p>
+          <p className="directory-trust-scope">{t(starting ? 'cards.bypassRememberedNew' : 'cards.bypassRemembered')}</p>
         </> : <>
         <code className="directory-trust-path">{prompt.cwd}</code>
         <p>

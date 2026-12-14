@@ -82,6 +82,7 @@ try {
   await chat.send('完全放行 第一次');
   const consent = page.locator('.directory-trust-card[data-directory-trust-kind="bypass"]:not([data-leaving])');
   await consent.waitFor({ timeout: 30_000 });
+  assert.match(await consent.innerText(), /新对话不会启动/, 'the card says what declining leaves for a new chat');
   await screenshot('zh-02-consent');
   assert.ok((await launches()).at(-1).args.includes(FLAG));
   await consent.locator('[data-trust-decision="exit"]').click();
