@@ -197,7 +197,9 @@ try {
   await expectLatest('primary', metadata);
   const mark = await page.evaluate(() => window.desktop.markDiagnosticIncident('开始验证普通会话首屏'));
   const since = (await readEvents()).find(e => e.event === 'incident.mark' && e.data.incidentId === mark).seq;
-  await row(long.sessionId).click();
+  // Opened as a kept tab (double-click): a single click opens a preview tab, which the
+  // swap below would replace, and a replaced tab drops the pages it had loaded.
+  await row(long.sessionId).dblclick();
   await expectLatest("primary", long);
   const initial = await assertInitial("primary", long);
   // Wait for the archive's real next poll to prove idle time never walks backwards.

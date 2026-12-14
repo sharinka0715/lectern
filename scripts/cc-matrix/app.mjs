@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { _electron, resizeWindow } from '../fixtures/electron.mjs';
+import { besideTaskList, closeSide, sidePanel } from '../fixtures/side-panel.mjs';
 import { SESSION_PREFIX } from './sandbox.mjs';
 
 // Elements fading out stay a moment with data-leaving (inert, hidden from roles): never count or click them.
@@ -27,7 +28,8 @@ export const sel = {
   thought: 'details.thought-row[data-thought]',
   activityPill: '.activity-float-pill',
   openSubagent: '.activity-open-conversation',
-  // The window's side panel (UI v3): tasks open in tabs, the 活动 tab lists them (fixtures/side-panel.mjs besideTaskList).
+  // The window's side panel (UI v3): tasks open in tabs, a conversation's 活动 tab lists them (openTaskBeside below).
+  // Hidden tabs stay mounted: a row or detail can be in the page without showing.
   subagentColumn: 'aside.side-panel',
   subagentRow: id => `aside.side-panel .task-column-list button[data-agent-id="${id}"]`,
   subagentDetail: id => `aside.side-panel [data-subagent-detail="${id}"]`,
@@ -40,6 +42,20 @@ export const sel = {
   goalClear: '[data-goal-clear]:not([data-leaving])',
   goalEvent: kind => `[data-goal-event="${kind}"]:not([data-leaving])`,
 };
+
+/**
+ * Opens a task (subagent, shell, monitor) from its activity card's button (`sel.openSubagent`) in a fresh side panel:
+ * what earlier checks left there is closed first (the panel is the window's: other conversations' 活动 lists stay
+ * otherwise, and a list shown in the group the task opens in hides it). Then the conversation's 活动 list is split off
+ * below (fixtures/side-panel.mjs besideTaskList): the task's tab above, the list below, both shown; a row clicked opens
+ * its task above. Returns the list.
+ */
+export async function openTaskBeside(page, button) {
+  if (await sidePanel(page).count()) await closeSide(page);
+  await button.click();
+  await sidePanel(page).waitFor();
+  return besideTaskList(page);
+}
 
 /** Workspaces the app starts with: one per folder, all on this machine, sharing
  * the sandbox's Claude configuration directory. */

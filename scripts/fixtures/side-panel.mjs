@@ -28,21 +28,26 @@ export async function closeSide(page) {
   await sidePanel(page).waitFor({ state: 'detached' });
 }
 /**
- * The 活动 tab in a group of its own below the shown tab (opened when needed), so the list and what it opens both show:
- * with two groups, a list opens its tasks in the other group.
+ * The focused pane's conversation's 活动 tab in a group of its own below the shown tab (opened when needed), so the list
+ * and what it opens both show: with two groups, a list opens its tasks in the other group. The panel may hold other
+ * conversations' 活动 tabs too (each titled 活动): the pane's 活动 button, pressed while its own list shows, finds this one.
+ * Returns that list.
  */
 export async function besideTaskList(page, pane = page.locator('.desk-pane[data-active="true"]').first()) {
-  const tab = sideTab(page, /^(活动|Activity)$/), groups = page.locator('aside.side-panel .side-group');
-  if (!await tab.count()) {
-    await pane.locator('.editor-actions').getByRole('button', { name: /^(查看会话活动|Show conversation activity)$/ }).click();
-    await tab.waitFor();
-  }
+  const button = pane.locator('.editor-actions').getByRole('button', { name: /^(查看会话活动|Show conversation activity)$/ });
+  const groups = page.locator('aside.side-panel .side-group');
+  if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
+  await button.and(page.locator('[aria-pressed="true"]')).waitFor();
+  // Opened or shown, it is the shown tab of the active group (opening or showing a tab makes its group the active one).
+  const active = page.locator('aside.side-panel .side-group[data-active]');
   if (await groups.count() < 2) {
-    await tab.click({ button: 'right' });
+    await active.locator('.chat-tab[data-shown]').click({ button: 'right' });
     await page.locator('.context-menu').getByRole('menuitem', { name: /^(拆到下方|Split down)$/ }).click();
     await groups.nth(1).waitFor();
   }
-  await tab.locator('.chat-tab-main').click();
-  await taskList(page).waitFor();
-  return taskList(page);
+  // Split off, it is shown in the new group, the active one. Later opens may make the other group active: by its index.
+  const at = await groups.evaluateAll(all => all.findIndex(group => group.hasAttribute('data-active')));
+  const list = groups.nth(at).locator('.task-column-list:visible');
+  await list.waitFor();
+  return list;
 }

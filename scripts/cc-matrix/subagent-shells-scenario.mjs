@@ -1,6 +1,6 @@
 // Background shells a subagent starts (its own transcript records them, not the main one): the
-// activity card's terminal section and the task column list them with the subagent that started
-// them, running until their notification arrives, their output readable; the sidebar counts them
+// activity card's terminal section and the conversation's 活动 list in the side panel list them with the subagent
+// that started them, running until their notification arrives, their output readable; the sidebar counts them
 // as background tasks (it used to say only "background tasks running": Claude Code's session record
 // said shells ran, the main transcript had none). One keeps running after the subagent reported;
 // Lectern is quit and opened again meanwhile (a fresh read of the subagent's transcript).
@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { launchApp, sel, ui as uiOf } from './app.mjs';
+import { launchApp, openTaskBeside, sel, ui as uiOf } from './app.mjs';
 import { readJsonl } from './sandbox.mjs';
 
 export function subagentShellsScenario({ startChat, poll, compareVersions }) {
@@ -81,8 +81,9 @@ export function subagentShellsScenario({ startChat, poll, compareVersions }) {
           const counted = await poll(() => label(id), text => text === waiting, 30_000);
           note('sidebar', counted);
           assert.equal(counted, waiting);
-          // The task column: its command and output, and which subagent started it.
-          await page.locator(`${card(long)} ${sel.openSubagent}`).click();
+          // Its tab in the side panel: its command and output, and which subagent started it; the 活动 list below
+          // has the other one, ended.
+          await openTaskBeside(page, page.locator(`${card(long)} ${sel.openSubagent}`));
           const detail = page.locator(sel.taskDetail(long));
           await detail.locator('.task-output', { hasText: 'ccm-ssm-long-start' }).waitFor({ timeout: 30_000 });
           assert.match(await detail.locator('[data-task-subagent]').innerText(), /Matrix shell helper/);
@@ -101,7 +102,8 @@ export function subagentShellsScenario({ startChat, poll, compareVersions }) {
           await page.locator(card(long, 'running')).waitFor({ timeout: 30_000 });
           await page.locator(card(short, 'completed')).waitFor({ timeout: 30_000 });
           assert.equal(await poll(() => label(id), text => text === waiting, 30_000), waiting);
-          await page.locator(`${card(long)} ${sel.openSubagent}`).click();
+          // The panel comes back with the window's tabs: opened afresh all the same, to read what this run shows.
+          await openTaskBeside(page, page.locator(`${card(long)} ${sel.openSubagent}`));
           await page.locator(sel.taskDetail(long)).locator('.task-output', { hasText: 'ccm-ssm-long-start' }).waitFor({ timeout: 30_000 });
         });
         await check('subagent-shell-ended', async () => {
