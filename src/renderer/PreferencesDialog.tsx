@@ -180,7 +180,7 @@ export function PreferencesDialog({
       <header className="pref-header">
         <h2>{t('prefs.title')}</h2>
         <button className="icon-button" aria-label={t('prefs.close')} onClick={onClose}>
-          <X size={17} />
+          <X size={15} />
         </button>
       </header>
       <div className="pref-layout">
@@ -215,7 +215,7 @@ export function PreferencesDialog({
               <h3>{t('prefs.tabAppearance')}</h3>
               <label>
                 {t('prefs.language')}
-                <select aria-label={t('prefs.languageLabel')} value={language?.preference ?? "system"} disabled={!language}
+                <select className="picker" aria-label={t('prefs.languageLabel')} value={language?.preference ?? "system"} disabled={!language}
                   onChange={e => void window.desktop.setLocalePreference(e.target.value as LocalePreference).then(setLanguage)}>
                   <option value="system">{t('prefs.languageSystem', { name: t(language?.system === "en" ? 'prefs.languageEn' : 'prefs.languageZh') })}</option>
                   <option value="zh-CN">{t('prefs.languageZh')}</option>
@@ -224,7 +224,7 @@ export function PreferencesDialog({
               </label>
               <label>
                 {t('prefs.theme')}
-                <select
+                <select className="picker"
                   aria-label={t('prefs.themeLabel')}
                   value={settings.theme}
                   onChange={(e) =>
@@ -240,7 +240,7 @@ export function PreferencesDialog({
               </label>
               <label>
                 {t('prefs.glass')}
-                <select aria-label={t('prefs.glass')} value={settings.glass}
+                <select className="picker" aria-label={t('prefs.glass')} value={settings.glass}
                   onChange={e => setDesktop({ glass: e.target.value === "off" ? "off" : "auto" })}>
                   <option value="auto">{t('prefs.glassAuto')}</option>
                   <option value="off">{t('prefs.glassOff')}</option>
@@ -294,7 +294,7 @@ export function PreferencesDialog({
               </label>
               <label>
                 {t('prefs.replyDetail')}
-                <select
+                <select className="picker"
                   aria-label={t('prefs.replyDetail')}
                   value={settings.replyDetail}
                   onChange={e => setDesktop({ replyDetail: e.target.value as typeof settings.replyDetail })}
@@ -304,17 +304,17 @@ export function PreferencesDialog({
                 </select>
               </label>
               <label>{t('prefs.showThinkingAsText')}
-                <input type="checkbox" checked={settings.showThinkingAsText} onChange={e => setDesktop({ showThinkingAsText: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings.showThinkingAsText} onChange={e => setDesktop({ showThinkingAsText: e.currentTarget.checked })} />
               </label>
               <label>{t('prefs.showCacheTtl')}
-                <input type="checkbox" checked={settings.showCacheTtl} onChange={e => setDesktop({ showCacheTtl: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings.showCacheTtl} onChange={e => setDesktop({ showCacheTtl: e.currentTarget.checked })} />
               </label>
               <label>{t('prefs.showQuota')}
-                <input type="checkbox" checked={settings.showSubscriptionQuota} onChange={e => setDesktop({ showSubscriptionQuota: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings.showSubscriptionQuota} onChange={e => setDesktop({ showSubscriptionQuota: e.currentTarget.checked })} />
               </label>
               <label>
                 {t('prefs.quotaZone')}
-                <select aria-label={t('prefs.quotaZoneLabel')} value={settings.quotaTimeZone}
+                <select className="picker" aria-label={t('prefs.quotaZoneLabel')} value={settings.quotaTimeZone}
                   onChange={e => setDesktop({ quotaTimeZone: e.target.value })}>
                   <option value="">{t('prefs.localZone', { offset: zoneOffset() })}</option>
                   {zoneChoices.map(({ zone, offset }) => <option key={zone} value={zone}>{t('prefs.zoneOption', { zone, offset })}</option>)}
@@ -372,7 +372,7 @@ export function PreferencesDialog({
             ))}
             {previewToggles.map(({ key, label }) => (
               <label key={key}>{t(label)}
-                <input type="checkbox" checked={settings[key]} onChange={e => setDesktop({ [key]: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings[key]} onChange={e => setDesktop({ [key]: e.currentTarget.checked })} />
               </label>
             ))}
             <figure className="pref-code-preview">
@@ -443,7 +443,7 @@ export function PreferencesDialog({
               <h3>{t('prefs.tabSession')}</h3>
               <label>
                 {t('prefs.settingSwitch')}
-                <select aria-label={t('prefs.settingSwitch')} value={settings.settingSwitch}
+                <select className="picker" aria-label={t('prefs.settingSwitch')} value={settings.settingSwitch}
                   onChange={e => setDesktop({ settingSwitch: e.target.value === "menu" ? "menu" : "inline" })}>
                   <option value="inline">{t('prefs.switchInline')}</option>
                   <option value="menu">{t('prefs.switchMenu')}</option>
@@ -451,12 +451,12 @@ export function PreferencesDialog({
               </label>
               <p>{t('prefs.switchHelp')}</p>
               <label>{t('prefs.enableWorkflows')}
-                <input type="checkbox" checked={settings.enableWorkflows} onChange={e => setDesktop({ enableWorkflows: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings.enableWorkflows} onChange={e => setDesktop({ enableWorkflows: e.currentTarget.checked })} />
               </label>
               <p>{t('prefs.workflowsHelp')}</p>
               <label>
                 {t('prefs.cacheTtl')}
-                <select aria-label={t('prefs.cacheTtl')} aria-describedby="cache-ttl-default-help cache-ttl-help" value={settings.promptCacheTtlPreset}
+                <select className="picker" aria-label={t('prefs.cacheTtl')} aria-describedby="cache-ttl-default-help cache-ttl-help" value={settings.promptCacheTtlPreset}
                   onChange={e => setDesktop({ promptCacheTtlPreset: promptCacheTtlPreset(e.target.value) })}>
                   {promptCacheTtlPresets.map(preset => <option key={preset} value={preset}>{t(cacheTtlLabels[preset])}</option>)}
                 </select>
@@ -464,15 +464,15 @@ export function PreferencesDialog({
               <p id="cache-ttl-default-help">{t('prefs.cacheTtlDefaultHelp')}</p>
               <p id="cache-ttl-help">{t('prefs.cacheTtlHelp')}</p>
               <label>{t('conversationSettings.warn')}
-                <input type="checkbox" checked={settings.warnSettingsOverrides} onChange={e => setDesktop({ warnSettingsOverrides: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" checked={settings.warnSettingsOverrides} onChange={e => setDesktop({ warnSettingsOverrides: e.currentTarget.checked })} />
               </label>
               <label>{t('prefs.dialogHooks')}
-                <input type="checkbox" aria-describedby="dialog-hooks-help" checked={settings.dialogHooks} onChange={e => setDesktop({ dialogHooks: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" aria-describedby="dialog-hooks-help" checked={settings.dialogHooks} onChange={e => setDesktop({ dialogHooks: e.currentTarget.checked })} />
               </label>
               <p id="dialog-hooks-help">{t('prefs.dialogHooksHelp')}</p>
               {hookStatus && <p className="pref-hook-status" data-hook-state={hookStatus.state} role="status">{t(hookStatusText(hookStatus))}</p>}
               <label>{t('prefs.codexAsyncQuestions')}
-                <input type="checkbox" aria-describedby="codex-async-questions-help" checked={settings.codexAsyncQuestions} onChange={e => setDesktop({ codexAsyncQuestions: e.currentTarget.checked })} />
+                <input type="checkbox" className="switch" aria-describedby="codex-async-questions-help" checked={settings.codexAsyncQuestions} onChange={e => setDesktop({ codexAsyncQuestions: e.currentTarget.checked })} />
               </label>
               <p id="codex-async-questions-help">{t('prefs.codexAsyncQuestionsHelp')}</p>
               <QuitPreferenceSetting resetKey={quitReset} />

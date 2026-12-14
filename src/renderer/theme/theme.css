@@ -14,9 +14,10 @@
   gap: calc(6 * var(--ui-px));
   width: 100%;
   padding: calc(5 * var(--ui-px)) 4px calc(7 * var(--ui-px));
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--r-lg);
   background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
   font-size: var(--text-label);
   transition: background-color var(--dur-1) ease;
 }
@@ -39,59 +40,85 @@
 .theme-card-accent { inset: 48% 29% 46% 28%; border-radius: var(--r-xs); }
 .theme-card-action { top: 67%; left: 29%; width: 8px; aspect-ratio: 1; border-radius: 50%; }
 .theme-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A small round key on the card's corner, lifted off the preview. */
 .theme-card-menu {
   position: absolute;
   top: calc(8 * var(--ui-px));
   right: 8px;
-  background: var(--surface-raised);
   padding: 2px;
-  box-shadow: 0 0 0 1px var(--line);
+  border-radius: var(--r-full);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-soft), var(--glass-ring);
 }
 .theme-buttons { display: flex; flex-wrap: wrap; gap: calc(8 * var(--ui-px)) 8px; }
 .theme-editor .theme-buttons { justify-content: flex-end; }
 .pref-section .theme-section [role="alert"] { color: var(--danger); }
-.pref-section .theme-color-row input[aria-invalid="true"],
-.pref-section .theme-editor > label input[aria-invalid="true"] { border-color: var(--danger); }
+/* Opened, the editor's title is scrolled to the page's top (ThemeEditor.tsx), as far from the edge as the page's own top. */
+.theme-editor { scroll-margin-top: calc(20 * var(--ui-px)); }
 .theme-editor-modes { width: fit-content; margin: calc(12 * var(--ui-px)) 0; }
 /* A card like the settings' rows (workbench.css). */
 .theme-color-groups { overflow: hidden; border-radius: var(--r-lg); background: var(--surface); }
 .theme-color-groups details + details { border-top: 1px solid var(--line); }
+/* A group's heading: the app's own chevron (not the browser's black triangle) turning to open, the count at the end. */
 .theme-color-groups summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
-  padding: calc(8 * var(--ui-px)) 10px;
+  padding: calc(9 * var(--ui-px)) 12px;
+  list-style: none;
   font-size: var(--text-label);
   font-weight: var(--fw-semibold);
   transition: background-color var(--dur-1) ease;
 }
+.theme-color-groups summary::-webkit-details-marker { display: none; }
+.theme-color-groups summary::before {
+  content: ""; flex: none; width: 12px; height: 12px; background: var(--muted);
+  clip-path: polygon(36% 20%, 46% 12%, 76% 50%, 46% 88%, 36% 80%, 60% 50%);
+  transition: rotate var(--spring-snappy-dur) var(--spring-snappy);
+}
+.theme-color-groups details[open] > summary::before { rotate: 90deg; }
 .theme-color-groups summary:hover { background: var(--hover); }
 .theme-color-groups summary > span {
-  float: inline-end;
+  margin-left: auto;
   color: var(--muted);
   font-size: var(--text-meta);
   font-weight: var(--fw-regular);
 }
+/* An opened group's colors fade in (as a tool call's details do). */
+.theme-color-groups details::details-content { opacity: 0; }
+.theme-color-groups details[open]::details-content { opacity: 1; transition: opacity 160ms var(--ease-out); }
+/* Rows of colors without a line between each (eight lines in a group were too many); the groups keep theirs. */
 .theme-color-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px minmax(80px, 120px) 30px;
   align-items: center;
   gap: 8px;
-  padding: calc(4 * var(--ui-px)) 10px;
-  border-top: 1px solid var(--line);
+  padding: calc(3 * var(--ui-px)) 12px;
 }
 .pref-section .theme-color-label {
   min-height: calc(26 * var(--ui-px));
   border: 0;
   overflow-wrap: anywhere;
 }
-.pref-section .theme-color-row .theme-hex { grid-column: 3; font-family: var(--font-mono); }
+/* One step shorter than a text field, so the row keeps its height. */
+.pref-section .theme-color-row .theme-hex { grid-column: 3; height: calc(28 * var(--ui-px)); padding: 0 9px; font-family: var(--font-mono); }
+/* A real swatch (it was a 3px dot in a padded box): the color fills it inside a field's outline, corners concentric
+   (8 outside, 2 of padding, 6 inside). */
 .pref-section .theme-color-row .theme-color-picker {
   grid-column: 2;
   width: 100%;
   height: calc(26 * var(--ui-px));
-  padding: 0 2px;
-  border-radius: var(--r-xs);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  box-shadow: var(--field-ring);
+  overflow: hidden;
   cursor: pointer;
 }
+.theme-color-picker::-webkit-color-swatch-wrapper { padding: 2px; }
+.theme-color-picker::-webkit-color-swatch { border: 0; border-radius: var(--r-xs); }
 .theme-color-reset { grid-column: 4; }
 .theme-contrast, .theme-sample {
   margin-top: calc(12 * var(--ui-px));
@@ -104,8 +131,7 @@
   display: grid;
   gap: calc(6 * var(--ui-px));
   padding: calc(10 * var(--ui-px)) 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--text);
 }
@@ -156,7 +182,7 @@
 .font-card {
   display: grid; gap: calc(3 * var(--ui-px)); min-width: 0;
   padding: calc(10 * var(--ui-px)) 14px calc(9 * var(--ui-px));
-  border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+  border: 0; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line);
   background: var(--surface-raised); color: var(--text); text-align: start;
   transition: background-color var(--dur-1) ease;
 }
@@ -174,23 +200,28 @@
   min-height: calc(48 * var(--ui-px)); border-bottom: 1px solid var(--line); font-size: var(--text-label);
 }
 .theme-font-setting:last-child { border-bottom: 0; }
+/* The button looks like a settings row's picker (select.picker): a quiet rounded block, no outline. */
 .font-picker-trigger {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: min(100%, 280px);
-  padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
-  background: var(--surface); color: var(--text); font-size: var(--text-label); text-align: start;
-  transition: border-color var(--dur-1) ease;
+  min-height: var(--ctl-h); padding: 0 10px 0 12px; border: 0; border-radius: var(--r-sm);
+  background: var(--fill-quiet); color: var(--text); font-size: var(--text-label); text-align: start;
+  transition: background-color var(--dur-1) ease;
 }
-.font-picker-trigger:hover, .font-picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
-.font-picker-trigger > svg { flex: none; color: var(--muted); }
+.font-picker-trigger:hover, .font-picker-trigger[aria-expanded="true"] { background: var(--fill-quiet-hover); }
+.font-picker-trigger > svg { flex: none; color: var(--muted); transition: rotate var(--spring-snappy-dur) var(--spring-snappy); }
+.font-picker-trigger[aria-expanded="true"] > svg { rotate: 180deg; }
 .font-picker-value { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* A popover above the Settings dialog, placed by FontPicker; hidden until React has drawn it open. */
+/* A popover above the Settings dialog, placed by FontPicker; hidden until React has drawn it open. One of the app's
+   floating menus (V15): the context menu's glass, radius and rows, and its entrance (Settings is outside the
+   conversation, so the selector may start it). */
 .font-picker {
-  inset: auto; margin: 0; flex-direction: column; padding: 6px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-md);
-  background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-pop);
+  inset: auto; margin: 0; flex-direction: column; padding: calc(6 * var(--ui-px)) 6px;
+  border: 0; border-radius: var(--r-xl); color: var(--page-text);
+  background: var(--glass-bg); backdrop-filter: var(--glass-filter); box-shadow: var(--shadow-float), var(--glass-ring);
 }
 .font-picker:popover-open { display: flex; }
 .font-picker:not([data-open]) { visibility: hidden; }
+.font-picker[data-open] { transform-origin: top right; animation: context-menu-in var(--spring-snappy-dur) var(--spring-snappy); }
 .font-picker-search { flex: none; margin-bottom: calc(4 * var(--ui-px)); }
 .font-picker-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .font-picker-group {
@@ -199,11 +230,11 @@
 }
 .font-picker-option {
   display: flex; align-items: center; gap: 8px; min-height: calc(30 * var(--ui-px)); padding: calc(3 * var(--ui-px)) 8px;
-  border-radius: var(--r-xs); font-size: var(--text-ui); cursor: default;
+  border-radius: var(--r-md); font-size: var(--text-ui); cursor: default;
   /* Rows out of view are not drawn, so only the fonts in view are loaded. */
   content-visibility: auto; contain-intrinsic-size: auto calc(30 * var(--ui-px));
 }
-.font-picker-option[aria-selected="true"] { background: var(--selection); }
+.font-picker-option[aria-selected="true"] { background: var(--page-selected); }
 .font-picker-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .font-picker-option > svg { flex: none; color: var(--accent); }
 .font-picker-note {

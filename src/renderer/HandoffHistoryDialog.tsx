@@ -84,9 +84,9 @@ export function HandoffHistoryDialog({ sources, onClose, ...props }: SourceProps
     if (event.target === event.currentTarget) { event.preventDefault(); onClose(); }
   }}>
     <header className="pref-header"><h2>{t('dialogs.handoffTitle')}</h2>
-      <button className="icon-button" type="button" aria-label={t('dialogs.closeHandoff')} onClick={onClose}><X size={18} /></button></header>
+      <button className="icon-button" type="button" aria-label={t('dialogs.closeHandoff')} onClick={onClose}><X size={15} /></button></header>
     <div className="handoff-source"><label>{t('dialogs.originalRecord')}
-      <select value={sourceId} onChange={e => setSelected(e.target.value)}>
+      <select className="picker" value={sourceId} onChange={e => setSelected(e.target.value)}>
         {sources.map((id, i) => <option key={id} value={id}>{t('dialogs.segment', { n: i + 1 })}{i === sources.length - 1 ? t('dialogs.latestSegment') : ''} · {id.slice(0, 8)}</option>)}
       </select></label>
       <p>{t('dialogs.handoffNote')}</p></div>

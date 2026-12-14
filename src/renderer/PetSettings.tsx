@@ -36,7 +36,7 @@ export function PetSettings({ platform }: { platform: string }) {
 
   const checkbox = (key: Toggle, label: MessageKey) => <label>
     {t(label)}
-    <input type="checkbox" checked={pet[key]} onChange={event => update({ [key]: event.currentTarget.checked })} />
+    <input type="checkbox" className="switch" checked={pet[key]} onChange={event => update({ [key]: event.currentTarget.checked })} />
   </label>;
 
   function actions(event: MouseEvent<HTMLButtonElement>, info: PetInfo) {
