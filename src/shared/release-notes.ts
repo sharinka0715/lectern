@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.3',
     features: [],
+    changes: [
+      ['页签上 CLI 图标总在最前，右侧栏的子代理、终端、监控页签前面是各自的图标，状态圆点都移到标题后面。',
+        'Tabs show their CLI\'s mark first, the side panel\'s subagent, terminal and monitor tabs their kind\'s icon, the status dot after the title.'],
+    ],
     fixes: [
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],

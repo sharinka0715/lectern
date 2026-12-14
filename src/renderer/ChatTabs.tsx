@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
 import { workspaceAgent } from "./agents";
-import { mixedAgents, otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
+import { otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
   archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, keepChatTab, openChat, placeChatTab,
@@ -57,7 +57,6 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const shownAt = tabIndex(tabs, shown);
   const agentOf = (tab: ChatTarget) => { const workspace = byId.get(tab.workspaceId); return workspace && workspaceAgent(workspace); };
   // Claude Code and Antigravity conversations open side by side (either pane): each tab names its CLI.
-  const mixed = mixedAgents(prefs, agentOf);
   const tabKey = (tab: ChatTarget) => tab.workspaceId + "\n" + tab.sessionId;
   const byKey = new Map(tabs.map(tab => [tabKey(tab), tab]));
   // Showing a tab (a click, Ctrl+Tab) leaves it a preview tab or a kept one.
@@ -99,14 +98,15 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const stripTabs: StripTab[] = tabs.map(tab => {
     const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
     const label = tabLabel(tab, workspace, session), state = status(tab, session);
-    const agent = mixed ? agentOf(tab) : undefined;
+    const agent = agentOf(tab);
     const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
     const lines = [label, note, tab.preview && t('workbench.previewTab')].filter(Boolean).join("\n");
     return {
       key: tabKey(tab), title: label, tooltip: lines, preview: tab.preview, muted: !tab.sessionId && tab.draft,
-      lead: state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />,
-      trail: agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt={cliName(agent)} {...tip(cliName(agent))}
-        draggable={false} onClick={() => show(tab)} />,
+      // Whose it is first, whichever CLIs are open; its state after the title.
+      // In the tab's button: no text of its own (the tab is named by its title), its CLI on hover.
+      lead: agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt="" aria-hidden="true" {...tip(cliName(agent))} draggable={false} />,
+      status: state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />,
     };
   });
   // A key the strip reports is one of its tabs.

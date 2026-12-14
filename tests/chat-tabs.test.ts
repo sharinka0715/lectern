@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closedOtherTabs, closedTab, keptTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
+  closedOtherTabs, closedTab, keptTab, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
   type PaneLayout,
 } from '../src/renderer/chat-tabs';
 import type { ChatTarget } from '../src/renderer/desktop-state';
@@ -152,18 +152,6 @@ test('tabs keep the titles their folders list, which name them before the folder
   assert.equal(tabTitle({ tabs: restarted }, chat('a', '')), 'Renamed');
   assert.equal(tabLabel(restarted.primary[0], { id: 'w', name: 'notes' } as never, undefined), 'Renamed');
   assert.equal(tabTitle({ tabs: restarted }, chat('x', '')), '');
-});
-
-test('tabs name their CLI only while the window has tabs of both', () => {
-  const kinds: Record<string, 'claude' | 'agy'> = { w: 'claude', g: 'agy' };
-  const agentOf = (tab: ChatTarget) => kinds[tab.workspaceId];
-  const gemini: ChatTarget = { workspaceId: 'g', sessionId: 'x', title: 'x' }, draft: ChatTarget = { workspaceId: 'g', sessionId: '', title: '', draft: true };
-  assert.equal(mixedAgents(one([a, b]), agentOf), false, 'all Claude Code');
-  assert.equal(mixedAgents(one([gemini]), agentOf), false, 'all Antigravity');
-  assert.equal(mixedAgents(one([a, draft]), agentOf), true, 'a new chat counts');
-  assert.equal(mixedAgents(two([a], [gemini]), agentOf), true, 'across both panes');
-  assert.equal(mixedAgents({ split: false, tabs: { primary: [a], secondary: [gemini] } }, agentOf), false, 'a closed pane\'s tabs are gone');
-  assert.equal(mixedAgents(one([a, { workspaceId: 'unlisted', sessionId: 'y', title: 'y' }]), agentOf), false, 'a folder this window does not list');
 });
 
 // UI v3 T02: VS Code's preview tab, one per pane (tabs/preview-rule.ts for the places).

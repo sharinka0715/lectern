@@ -71,8 +71,8 @@
    bundled Chinese face has no italic, so it is synthesized here (Inter has a true italic); a little room on the right
    keeps the slanted last glyph uncut. */
 .chat-tab[data-preview] .chat-tab-title { font-style: italic; font-synthesis: style; padding-right: 2px; }
-/* The tab's CLI (Claude Code or Antigravity CLI), while the window has tabs of both: its own mark, in its colors. */
-.chat-tab-agent { flex: 0 0 auto; width: 14px; height: 14px; margin: 0 2px 0 4px; object-fit: contain; -webkit-user-drag: none; }
+/* The tab's CLI (Claude Code, Antigravity CLI or Codex CLI), first on every tab: its own mark, in its colors. */
+.chat-tab-agent { flex: 0 0 auto; width: 14px; height: 14px; object-fit: contain; -webkit-user-drag: none; }
 .chat-tab-close {
   flex: 0 0 auto;
   display: grid;

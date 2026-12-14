@@ -15,8 +15,10 @@ export interface StripTab {
   unread?: boolean;
   /** A new chat not started yet: its title quieter. */
   muted?: boolean;
-  /** Before the title: a status dot or a kind's icon. */
+  /** Before the title: what it is (a CLI's mark, a kind's icon). */
   lead?: ReactNode;
+  /** After the title, inside the button: its state (a status dot). */
+  status?: ReactNode;
   /** After the title, outside the button: a conversation's CLI mark. */
   trail?: ReactNode;
 }
@@ -146,6 +148,7 @@ export function TabStrip({ tabs, shown, label, focused, className, variant = "ch
               {tab.lead}
               <span className={`chat-tab-title${tab.muted ? " draft" : ""}`}>{tab.title}</span>
               {tab.owner && <span className="side-tab-owner">{tab.owner}</span>}
+              {tab.status}
             </button>
             {tab.trail}
             <button type="button" className="chat-tab-close" aria-label={t('workbench.closeTab')} title={t('workbench.closeTab')} tabIndex={-1}
