@@ -423,6 +423,19 @@ try {
     }
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   try {
+    step('folder trust declined on its card ("No, exit"): agy ends, the new chat is back with the message in its box');
+    await page.getByRole('button', { name: '在 agy 新目录 新建对话' }).click();
+    const panesIn = dir => tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_current_path}').split('\n').filter(line => line.endsWith(` ${dir}`));
+    await send('declined first');
+    const declineCard = page.locator('section.permission-card:not([data-leaving])');
+    await declineCard.waitFor({ timeout: 30000 });
+    assert.match(await declineCard.innerText(), /Do you trust the contents of this project\?/);
+    await declineCard.locator('[data-permission-option="2"]').click();
+    await page.waitForFunction(() => document.querySelector('form.composer textarea')?.value === 'declined first', null, { timeout: 30000 });
+    assert.deepEqual(panesIn(untrusted), [], 'agy ended');
+    assert.equal(await page.getByText('新对话没有启动成功', { exact: false }).count(), 0, 'the user ended it: no error');
+    await input.fill('');
+
     step('a settings file for a new chat, folder trust as a card, then the first message');
     await page.getByRole('button', { name: '在 agy 新目录 新建对话' }).click();
     // agy checks the file (it refuses unknown keys); this one starts the chat on the other model.
@@ -475,7 +488,7 @@ try {
     await noClaude('resumed with its settings file');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'back to the box', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust', 'settings file kept'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'trust declined', 'settings file', 'trust', 'settings file kept'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

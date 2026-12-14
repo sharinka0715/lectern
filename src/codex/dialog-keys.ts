@@ -34,8 +34,9 @@ export const sameAsCard = (dialog: CodexDialog | undefined, card: NativePermissi
   && codexPermissionScreen(dialog).title === card.title
   && dialog.options.length === card.options.length && dialog.options.every((option, index) => option.label === card.options[index].label);
 
-/** `guidance`: what the user wrote for "No, and tell Codex what to do differently", to send once Codex ended the turn. */
-export interface CodexDialogAnswer { closed: boolean; choice?: string; guidance?: string }
+/** `guidance`: what the user wrote for "No, and tell Codex what to do differently", to send once Codex ended the turn.
+ * `kind`: the dialog's (folder trust declined ends Codex: CodexBackend.answerPermission). */
+export interface CodexDialogAnswer { closed: boolean; kind: CodexDialog['kind']; choice?: string; guidance?: string }
 /** Answer the dialog `card` shows: the arrows to the chosen row (each checked), then Enter; or Esc to cancel. `closed`:
  * the dialog went (the box is back, or Codex exited), not replaced by another. A key whose effect stays unknown:
  * PermissionInputUnconfirmed (the card stays, unconfirmed, and nothing is sent again). */
@@ -81,14 +82,15 @@ export async function answerCodexDialog(driver: CodexDialogDriver, card: NativeP
     if (!screen.trim()) return 'closed' as const;
     const parsed = parseCodexScreen(screen);
     if (parsed.dialog) return sameAsCard(parsed.dialog, card) ? undefined : 'next' as const;
-    return parsed.composer || parsed.exited ? 'closed' as const : undefined;
+    // A full-screen view took its place: folder trust declined goes back to the Agent Command Center (sandbox, 0.177.4).
+    return parsed.composer || parsed.exited || parsed.view ? 'closed' as const : undefined;
   });
   try {
     if (action.kind === 'cancel') {
       await press(['Escape']);
       const result = await outcome();
       if (!result) throw new PermissionInputUnconfirmed();
-      return { closed: result === 'closed' };
+      return { closed: result === 'closed', kind: dialog.kind };
     }
     let focused = dialog.options.findIndex(option => option.focused);
     if (focused < 0) throw changed();
@@ -107,7 +109,7 @@ export async function answerCodexDialog(driver: CodexDialogDriver, card: NativeP
     await press(['Enter']);
     const result = await outcome();
     if (!result) throw new PermissionInputUnconfirmed();
-    return { closed: result === 'closed', choice, ...(action.kind === 'write' && { guidance: action.text }) };
+    return { closed: result === 'closed', kind: dialog.kind, choice, ...(action.kind === 'write' && { guidance: action.text }) };
   } catch (error) {
     if (awaiting && !(error instanceof PermissionInputUnconfirmed)) throw new PermissionInputUnconfirmed(error);
     throw error;

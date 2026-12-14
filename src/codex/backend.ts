@@ -31,7 +31,7 @@ import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
-import { codexBoxHolds, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
+import { codexBoxHolds, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexObservation } from './observation';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
@@ -43,7 +43,7 @@ import { answerCodexQuestion } from './question-keys';
 import { rememberAnswer, rememberQuestions, type CodexQuestionMemo } from './questions';
 import { CodexNotices } from './notices';
 import { setCodexPlanMode } from './plan-mode';
-import { codexDialogCard, isMcpApproval } from './dialogs';
+import { CODEX_TRUST_CHOICE, codexDialogCard, isMcpApproval } from './dialogs';
 import type { NativeQuestionScreen } from '../shared/native-question';
 import type { QuestionAction } from '../shared/question-action';
 import { codexSkillItems, codexSkillsScript } from './skills';
@@ -69,6 +69,8 @@ export const codexLaunchArgs = (blocking = false) => ['--no-daemon', '-c', CODEX
 // eslint-disable-next-line no-control-regex
 const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** How long a start waits on a box Codex drew while still loading (screen.ts codexLoading; waitForStartup). */
+const LOADING_BOX_MS = 20_000;
 const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
 interface CodexLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
@@ -430,10 +432,11 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
     });
   }
   /** Until Codex shows its input box or a dialog that asks (folder trust, hooks review: the card answers it); the pane
-   * gone is a failed start. With `thread`: a box's status line names the new thread (shown before any message; looked
-   * for up to 3 s more), returned. */
+   * gone is a failed start. A box Codex draws while it still loads (screen.ts codexLoading: before its folder trust
+   * check, or until it has the model list) is not taken, up to LOADING_BOX_MS: a trust dialog may still take its place.
+   * With `thread`: the status line names the new thread (shown before any message; looked for up to 3 s more), returned. */
   private async waitForStartup(workspace: Workspace, paneId: string, thread: boolean): Promise<string | undefined> {
-    let boxSince: number | undefined, shown = '';
+    let boxSince: number | undefined, loadedSince: number | undefined, shown = '';
     for (let attempt = 0; attempt < 200; attempt++) {
       const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', paneId, '#{pane_dead}|#{pane_current_command}')} 2>/dev/null || echo gone
 printf '\\0'
@@ -451,9 +454,11 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
       if (screen.dialog?.asks) return undefined;
       if (screen.composer) {
         const id = screen.statusLine?.threadId?.toLowerCase();
-        if (!thread || (id && UUID.test(id))) return id && UUID.test(id) ? id : undefined;
-        boxSince ??= Date.now();
-        if (Date.now() - boxSince > 3000) return undefined;
+        if (id && UUID.test(id)) return id;
+        const now = Date.now();
+        boxSince ??= now;
+        if (!codexLoading(screen)) loadedSince ??= now;
+        if (loadedSince !== undefined && (!thread || now - loadedSince > 3000) || now - boxSince > LOADING_BOX_MS) return undefined;
       }
       await delay(150);
     }
@@ -636,12 +641,15 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const catalog = this.sessionCatalog(workspace, sessionId);
       const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog }) : undefined;
       const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
-      const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle';
+      // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message
+      // waits (the renderer sends it at an idle status only).
+      const loading = live && nativeStatus === 'idle' && codexLoading(screen!, !!thread);
+      const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : loading ? 'unknown' : 'idle';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
-          mapping: pane ? 'exact' : 'unbound', status },
+          mapping: pane ? 'exact' : 'unbound', status, ...(loading && { statusDetail: t('codex.loading') }) },
         screen: '', viewport: '', jsonl, reset, active: live,
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
@@ -1252,6 +1260,13 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
     // "No, and tell Codex what to do differently": Codex ended the turn; the words go in as the next message.
     if (answer.guidance !== undefined) await sendGuidance(() => this.sendMessage(workspace, sessionId, answer.guidance!), () => this.capture(workspace, paneId, true), answer.guidance);
+    // Folder trust declined (its other choice, or Esc): Codex goes back to its Agent Command Center, which Lectern does not
+    // drive. As Claude Code's "No, exit", this Codex ends: a new chat goes back to its draft, a resumed one to its history.
+    if (answer.closed && answer.kind === 'trust' && !answer.choice?.startsWith(CODEX_TRUST_CHOICE)) {
+      diagnostic.event('codex.trust.declined', { workspaceId: workspace.id, sessionId, paneId });
+      await this.closeSession(workspace, sessionId, paneId, panePid, false, false)
+        .catch(error => diagnostic.event('codex.trust.close_failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
+    }
     return answer.closed;
   }
   /** A click on the question card (question-keys.ts), the set's memo kept for the pane. */

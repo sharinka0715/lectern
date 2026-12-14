@@ -3,7 +3,7 @@
 import type { CliScreenAdapter } from '../backend/cli-screen';
 import type { ReadResult } from '../backend';
 import type { CodexScreen } from './screen';
-import { codexScreenStatus } from './screen';
+import { codexLoading, codexScreenStatus } from './screen';
 import { codexDialogCard, codexPermissionScreen } from './dialogs';
 import { codexQuestionScreen, type CodexQuestionMemo } from './questions';
 import { codexPreview, type CodexTurnOnScreen } from './preview';
@@ -34,7 +34,7 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   // request_user_input, its unanswered confirmation and MCP forms: Claude Code's question card (questions.ts).
   question: read => read.screen.dialog && codexDialogCard(read.screen.dialog) === 'question' ? codexQuestionScreen(read.screen.dialog, read.questions) : undefined,
   settingsReady: read => !!read.screen.composer?.empty && !read.screen.composer.popup && !read.screen.composer.shell && !read.screen.busy
-    && !read.screen.dialog && !read.screen.panel && !read.screen.view,
+    && !read.screen.dialog && !read.screen.panel && !read.screen.view && !codexLoading(read.screen, !!read.threadId),
   queued: read => pendingTexts(read.screen),
   // While a turn runs, its busy row counts the command running in front too ("1 background terminal running"): the
   // transcript's background terminals count then.

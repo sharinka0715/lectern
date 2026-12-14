@@ -2,7 +2,8 @@
 // The desktop app with a Codex CLI folder: the installed codex (CODEX_BIN, PATH or npm's global install) in a sandbox
 // (its own HOME and CODEX_HOME, a loopback fake service, a private tmux; scripts/codex-matrix/). No real model request;
 // nothing reads the real ~/.codex. The folder is added on the Codex tab; a new chat, its reply and the sidebar's state,
-// a stop, a message queued during a reply, closing, restarting the app and resuming.
+// a stop, a message queued during a reply, closing, restarting the app and resuming; a new chat in a folder Codex does not
+// trust yet: declined on the trust card (Codex ends, the message back in the box), then trusted (the message goes once).
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -136,8 +137,41 @@ try {
     await page.waitForFunction(() => { const all = [...document.querySelectorAll('article.message-user:not([data-leaving]), article.message-assistant:not([data-leaving])')];
       const at = all.findIndex(el => el.classList.contains('message-user') && el.innerText.includes('after resume')); return at >= 0 && all.slice(at + 1).some(el => el.classList.contains('message-assistant')); }, null, { timeout: 30000 });
     await ownWords('resumed');
+
+    step('a new chat in a folder Codex does not trust yet: declined on its card, Codex ends and the message is back in the box');
+    await page.getByRole('button', { name: '在 本地 添加项目文件夹' }).click();
+    const added = page.locator('dialog[open]');
+    await added.getByLabel('工作目录').fill(sandbox.untrusted);
+    await added.getByRole('button', { name: '添加目录', exact: true }).click();
+    await added.waitFor({ state: 'detached' });
+    await page.locator('.new-chat-button').click();
+    const firstText = 'first in an untrusted folder', mainRequests = () => fake.requests.filter(r => r.kind === 'main' && JSON.stringify(r.body?.input ?? '').includes(firstText)).length;
+    const trustCard = () => page.locator('section.permission-card:not([data-leaving])');
+    await send(firstText);
+    await trustCard().waitFor({ timeout: 40000 });
+    assert.match(await trustCard().innerText(), /Trust this folder\?/u);
+    await ownWords('the trust card');
+    // "Back to Agent Command Center" (Codex's other choice): Lectern ends that Codex, as Claude Code's "No, exit".
+    const panesIn = dir => tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_current_path}').split('\n').filter(line => line.endsWith(` ${dir}`));
+    await trustCard().locator('[data-permission-option="2"]').click();
+    await page.waitForFunction(text => document.querySelector('form.composer textarea')?.value === text, firstText, { timeout: 30000 });
+    await page.waitForFunction(() => !document.querySelector('section.permission-card:not([data-leaving])'), null, { timeout: 15000 });
+    assert.deepEqual(panesIn(sandbox.untrusted), [], 'Codex ended');
+    assert.equal(await page.getByText('新对话没有启动成功', { exact: false }).count(), 0, 'the user ended it: no error');
+    assert.equal(mainRequests(), 0);
+
+    step('sent again, trusted on its card: the first message goes in once, by itself');
+    await page.locator('form.composer .send-button').click();
+    await trustCard().waitFor({ timeout: 40000 });
+    await trustCard().locator('[data-permission-option="1"]').click();
+    await waitReply(`REPLY to: ${firstText}`, 40000);
+    await rowStatus('idle');
+    await page.waitForTimeout(1500);
+    assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: firstText }).count(), 1, 'one bubble');
+    assert.equal(mainRequests(), 1, 'sent once');
+    assert.equal(await input.inputValue(), '', 'nothing left in the box');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['add folder', 'first reply', 'sidebar status', 'stop', 'queue', 'close, restart and resume'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['add folder', 'first reply', 'sidebar status', 'stop', 'queue', 'close, restart and resume', 'trust declined', 'trusted'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);

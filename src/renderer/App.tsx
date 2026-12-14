@@ -504,6 +504,8 @@ function ChatPane({ view, resumes, setResume }: {
     // A refusal, or leaving auto mode (which stops the turn), hands the next move to the user.
     const chosen = action.kind === 'choose' ? permission.options.find(option => option.number === action.number) : undefined;
     const reject = action.kind === 'cancel' || chosen?.key === 'BTab' || rejects(chosen?.label ?? '');
+    // A card before a new chat's first message (folder trust): if the CLI ends now, the user ended it (the launch effect).
+    if (launch?.sessionId === sessionId && launch.phase === 'waiting') startupAnswered.current = launch.id;
     setAnsweringScopes(previous => new Set(previous).add(settingScope));
     try {
       await window.desktop.answerPermission(workspaceId, sessionId, paneId, snapshot.panePid, permission.token, action);
@@ -589,6 +591,8 @@ function ChatPane({ view, resumes, setResume }: {
   const [launch, setLaunch] = useState<DraftLaunch>();
   const launchRef = useRef<DraftLaunch | undefined>(undefined);
   launchRef.current = launch;
+  /** The launch whose startup card (folder trust) the user answered on a permission card. */
+  const startupAnswered = useRef<string | undefined>(undefined);
   // A pane closed while its new chat waits for Claude (a split closing) leaves the
   // first message in that chat's input box rather than losing it.
   const mounted = useRef(true);
@@ -651,14 +655,19 @@ function ChatPane({ view, resumes, setResume }: {
       drop(); setLaunch(undefined);
       return;
     }
-    if (snapshot?.sessionId === sid && !snapshot.paneId && (snapshot.status === "offline" || snapshot.status === "error") && Date.now() - current.startedAt > 3000) {
-      // Claude exited before it could take the message: back to the new chat.
+    // The CLI ended before it could take the message (Claude Code's read fails; Antigravity and Codex CLI read the chat
+    // as history once its pane is gone): back to the new chat. Right after a startup card's answer it was the user's
+    // choice (folder trust declined: Antigravity's "No, exit", Codex's back to its Command Center), as Claude Code's
+    // trust card says (onExited below), no error then.
+    const declined = startupAnswered.current === current.id;
+    if (snapshot?.sessionId === sid && !snapshot.paneId && (snapshot.status === "offline" || snapshot.status === "error" || snapshot.navigationStatus === "history")
+        && (declined || Date.now() - current.startedAt > 3000)) {
       const ws = workspacesRef.current.find(w => w.id === current.workspaceId);
       drop(); setLaunch(undefined);
       if (ws) {
         patchWorkspace(ws.id, value => ({ ...(value ?? { workspace: ws, panes: [] }), sessions: (value?.sessions ?? []).filter(item => item.id !== sid) }));
         backToDraft(ws, current.text, current.choices);
-        setError(t('app.chatStartFailed'), ws);
+        if (!declined) setError(t('app.chatStartFailed'), ws);
       }
       return;
     }

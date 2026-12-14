@@ -73,6 +73,8 @@ export interface FakeCodexOptions {
   /** A step's usage when it names none. */
   usage?: CodexUsage;
   chunkMs?: number;
+  /** Answer the model list this late (a slow network: Codex 0.177.4 shows its box but keeps loading until it has the list). */
+  modelsDelayMs?: number;
   /** true: a throwaway CA for the 'chatgpt' sign-in (fake.ca). */
   tls?: true | CodexCertificates;
   logFile?: string;
