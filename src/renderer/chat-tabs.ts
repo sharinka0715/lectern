@@ -224,19 +224,6 @@ export function tabLabel(tab: ChatTarget, workspace: Workspace | undefined, sess
   return tab.draft ? (workspace ? t('workbench.draftTabIn', { folder: workspace.name }) : t('app.newChat')) : workspace?.name || tab.title || t('app.chat');
 }
 
-/**
- * Whether the window's tabs (both panes) hold conversations of both CLIs, Claude Code and Antigravity CLI: then
- * each tab shows its CLI's mark. `agentOf` is a tab's CLI (its folder's), none for a folder this window does not list.
- */
-export function mixedAgents(layout: Pick<PaneLayout, "split" | "tabs">, agentOf: (tab: ChatTarget) => AgentKind | undefined) {
-  const kinds = new Set<AgentKind>();
-  for (const view of views(layout)) for (const tab of layout.tabs[view]) {
-    const kind = agentOf(tab);
-    if (kind) kinds.add(kind);
-  }
-  return kinds.size > 1;
-}
-
 /** Ctrl+Tab / Ctrl+PageDown (⌘⇧] on macOS) shows the next tab, with Shift / PageUp (⌘⇧[) the previous one. */
 export function tabStep(event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "target">, mac: boolean): 1 | -1 | 0 {
   if (event.altKey || typeof Element !== "undefined" && event.target instanceof Element && event.target.closest(".xterm")) return 0;

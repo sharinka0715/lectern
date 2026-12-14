@@ -6,6 +6,7 @@ import { updateSidePanel, useDesktopState, type SidePanel, type SideTab } from "
 import { fileKind, type FileKind } from "./file-kind";
 import { feedOf, openedJustNow, useSideFeed, type ChatFeed } from "./side-feed";
 import { SideContent, taskItem } from "./SideContent";
+import { activityIcons } from "./ActivityList";
 import { TabStrip, type StripTab } from "./tabs/TabStrip";
 import { closedSide, flippedSide, keptSide, mergedSide, movedSide, ownersShown, shownSide, splitSide } from "./tabs/side-layout";
 import { tabTitle } from "./chat-tabs";
@@ -38,7 +39,7 @@ interface Props {
 
 /** A tab as its strip draws it: what it is (an icon, a task's state), its conversation when the panel holds several. */
 function stripTab(tab: SideTab, panel: SidePanel, feed: ChatFeed | undefined, owners: boolean, chatTitle: string, shown: boolean): StripTab {
-  let lead: ReactNode, owner: string | undefined, unread = false;
+  let lead: ReactNode, status: ReactNode, owner: string | undefined, unread = false;
   if (tab.kind === "activity") lead = <ActivityIcon aria-hidden="true" />;
   else if (tab.kind === "files") lead = <FolderOpen aria-hidden="true" />;
   else if (tab.kind === "attachment") lead = <Paperclip aria-hidden="true" />;
@@ -50,8 +51,10 @@ function stripTab(tab: SideTab, panel: SidePanel, feed: ChatFeed | undefined, ow
     const twin = panel.groups.some(group => group.tabs.some(other => other !== tab && other.kind === "file" && other.path?.split("/").at(-1) === name));
     if (twin && tab.path?.includes("/")) owner = tab.path.split("/").at(-2);
   } else {
-    const item = taskItem(feed, tab);
-    lead = <i className="side-tab-dot" data-state={item?.status ?? "unobserved"} aria-hidden="true" />;
+    const item = taskItem(feed, tab), Icon = activityIcons[tab.kind as keyof typeof activityIcons] ?? activityIcons.agent;
+    // Its kind's icon first (as its group's in the activity list), its state after the title.
+    lead = <Icon aria-hidden="true" />;
+    status = <i className="side-tab-dot" data-state={item?.status ?? "unobserved"} aria-hidden="true" />;
     const now = signature(item);
     if (shown || !seen.has(tab.key)) seen.set(tab.key, now);
     unread = !shown && seen.get(tab.key) !== now;
@@ -62,7 +65,7 @@ function stripTab(tab: SideTab, panel: SidePanel, feed: ChatFeed | undefined, ow
     chat: chatTitle, project: project ?? "" }) : tab.path;
   // A list's title is the app's word for it, in the language shown now.
   const title = tab.kind === "activity" ? t("files.activity") : tab.kind === "files" ? t("files.files") : tab.title;
-  return { key: tab.key, title, tooltip, preview: !!tab.preview, owner, unread, lead };
+  return { key: tab.key, title, tooltip, preview: !!tab.preview, owner, unread, lead, status };
 }
 
 /**

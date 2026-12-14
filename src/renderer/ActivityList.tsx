@@ -9,7 +9,9 @@ import { agentWords, t } from '../shared/i18n';
 import './task-column.css';
 
 const groupLabels = { agent: 'activity.kindAgent', shell: 'activity.kindShell', monitor: 'activity.kindMonitor', schedule: 'activity.kindSchedule' } as const;
-const groupIcons = { agent: Bot, shell: Terminal, monitor: Radio, schedule: CalendarClock } as const;
+/** Each kind's icon: its group's here, its tab's in the side panel (SideGroup.tsx). */
+export const activityIcons = { agent: Bot, shell: Terminal, monitor: Radio, schedule: CalendarClock } as const;
+const groupIcons = activityIcons;
 
 /** Whether `id` (a task tab's) names this row: its key, or a subagent's agent ID once that key changed. */
 export const isTask = (entry: TaskEntry, id: string) => entry.key === id || !!entry.agent?.agentId && id === 'agent:' + entry.agent.agentId;

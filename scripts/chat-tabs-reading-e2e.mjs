@@ -245,19 +245,22 @@ try {
     await page.screenshot({ path: path.join(output, 'failure-reading.png') }).catch(() => {});
   }
 
-  // Agent marks: none while every tab is Claude Code's; with an Antigravity tab open, one on every tab.
-  assert.equal(await page.locator('.chat-tab-agent').count(), 0, 'one CLI: no marks');
+  // Agent marks: one on every tab, first, whichever CLIs are open; the status dot after the title.
+  const tabCount = await page.locator('.chat-tab').count();
+  assert.equal(await page.locator('.chat-tab-main > .chat-tab-agent:first-child[data-agent="claude"]').count(), tabCount, 'one CLI: its mark first on every tab');
+  assert.equal(await page.locator('.chat-tab-main > .chat-tab-title ~ .session-status-dot').count(), await page.locator('.chat-tab .session-status-dot').count(),
+    'the status dot after the title');
   await showAgentView(page, 'Antigravity');
   await page.locator('.new-chat-button').click();
   await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor();
   const marks = await page.evaluate(() => [...document.querySelectorAll('.chat-tab')].map(tab => {
     const mark = tab.querySelector('.chat-tab-agent');
-    return { title: tab.querySelector('.chat-tab-title')?.textContent, name: mark?.getAttribute('alt'), tip: mark?.getAttribute('data-tip'),
-      width: mark?.getBoundingClientRect().width, drawn: mark?.complete && mark.naturalWidth > 0, after: !!mark?.previousElementSibling?.matches('.chat-tab-main'),
-      before: !!mark?.nextElementSibling?.matches('.chat-tab-close') };
+    return { title: tab.querySelector('.chat-tab-title')?.textContent, name: mark?.getAttribute('data-tip'), alt: mark?.getAttribute('alt'), tip: mark?.getAttribute('data-tip'),
+      width: mark?.getBoundingClientRect().width, drawn: mark?.complete && mark.naturalWidth > 0, first: !!mark && mark === mark.parentElement?.firstElementChild
+        && mark.parentElement.matches('.chat-tab-main'), before: !!mark?.nextElementSibling?.matches('.chat-tab-title') };
   }));
   const expected = marks.map(mark => ({ ...mark, name: mark.title.startsWith('新对话') ? 'Antigravity CLI' : 'Claude Code' }));
-  assert.deepEqual(marks, expected.map(mark => ({ ...mark, tip: mark.name, width: 14, drawn: true, after: true, before: true })), JSON.stringify(marks));
+  assert.deepEqual(marks, expected.map(mark => ({ ...mark, alt: '', tip: mark.name, width: 14, drawn: true, first: true, before: true })), JSON.stringify(marks));
   assert.ok(marks.length >= 4, JSON.stringify(marks));
   // What shows or is read out (text, names, hover cards): never "agy" (data-agent is not shown).
   const words = await page.locator('.chat-tabs').evaluateAll(strips => strips.map(strip => [strip.innerText,
@@ -275,7 +278,7 @@ try {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.locator('.chat-tab', { hasText: '新对话 · 另一个 CLI' }).locator('.chat-tab-close').click({ force: true });
   await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor({ state: 'detached' });
-  await page.waitForFunction(() => !document.querySelector('.chat-tab-agent'));
+  await page.waitForFunction(() => !document.querySelector('.chat-tab-agent[data-agent="agy"]') && document.querySelectorAll('.chat-tab-agent').length === document.querySelectorAll('.chat-tab').length);
   results.agentMarks = marks.length;
   if (readingError) throw readingError;
   console.log(JSON.stringify({ success: true, output, results }));
