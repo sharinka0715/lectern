@@ -411,14 +411,16 @@ async function boot() {
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     ownPage(contents, permission, details.requestingUrl, details.isMainFrame));
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    // 正文缩略图使用当前窗口的 blob URL。文件预览沿用 data URL。
+    // 正文缩略图和 PDF 预览使用当前窗口的 blob URL；图片预览沿用 data URL。
     const localImage = details.resourceType === 'image' && details.webContentsId === window?.webContents.id && details.url.startsWith('blob:');
+    // A PDF preview: the window's own blob URL in a frame (FileView.tsx; a data URL over 2 MiB is never navigated).
+    const localPdf = details.resourceType === 'subFrame' && details.webContentsId === window?.webContents.id && details.url.startsWith('blob:');
     const inlineMedia = localImage || details.resourceType === 'image' && /^data:image\/(?:png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,/i.test(details.url)
       || details.resourceType === 'subFrame' && details.url.startsWith('data:application/pdf;base64,');
     const pdfViewer = details.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/')
       || details.url.startsWith('chrome://resources/');
     const appAsset = isAppUrl(details.url, rendererDir, devUrl);
-    const allowed = inlineMedia || pdfViewer || appAsset || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
+    const allowed = inlineMedia || localPdf || pdfViewer || appAsset || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
     callback({ cancel: !allowed });
   });
   // Read before the backend's first SSH connection: it decides which master commands use.
