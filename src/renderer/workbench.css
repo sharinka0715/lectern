@@ -290,6 +290,10 @@
   line-height: 1.6;
   margin: calc(6 * var(--ui-px)) 0 calc(14 * var(--ui-px));
 }
+/* Switching pages (V17): the new page rises in; not with the dialog's own entrance (data-ready comes after it). */
+.pref-page { animation: pref-page-in var(--dur-2) var(--ease-out); }
+.desktop-preferences:not([data-ready]) .pref-page { animation: none; }
+@keyframes pref-page-in { from { opacity: 0; translate: 0 6px; } }
 /* Settings rows come in groups (spec C11): each run of rows between headings and notes is one card on the page's
    paper, rows a line apart; a note right under a run reads as that card's footer. A row is a setting (label), a
    listed machine, folder or archived conversation (.pref-project), a font slot or the pet's size. The runs are found

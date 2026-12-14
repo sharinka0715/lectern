@@ -126,6 +126,24 @@ async function openingAnimations(trigger, selector) {
   await page.locator(`${selector}:modal`).waitFor({ state: "attached" });
   return page.evaluate(() => window.__openingAnimations);
 }
+/** The CSS animations of the Settings page that a click on a page's button puts in, read as it is inserted. */
+async function pageAnimations(button) {
+  await page.evaluate(() => {
+    window.__pageAnimations = undefined;
+    const dialog = document.querySelector(".desktop-preferences"), before = dialog.querySelector(".pref-page");
+    const observer = new MutationObserver(() => {
+      const section = dialog.querySelector(".pref-page");
+      if (!section || section === before) return;
+      observer.disconnect();
+      window.__pageAnimations = section.getAnimations().filter(animation => animation instanceof CSSAnimation)
+        .map(animation => animation.animationName);
+    });
+    observer.observe(dialog, { subtree: true, childList: true });
+  });
+  await button.click();
+  await page.waitForFunction(() => window.__pageAnimations !== undefined);
+  return page.evaluate(() => window.__pageAnimations);
+}
 function assertOpaqueEntry(motion) {
   assert.deepEqual(motion.map(animation => animation.name), ["dialog-in"]);
   const frames = motion[0].frames;
@@ -396,6 +414,9 @@ try {
   await settings.waitFor();
   await settings.getByLabel("界面主题").selectOption("dark");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  // UI v3 (V09): a picker is still a select (selectOption() above), drawn by the app: its list is the app's menu.
+  assert.deepEqual(await settings.getByLabel("界面主题").evaluate(el => [el.classList.contains("picker"), getComputedStyle(el).appearance]),
+    [true, "base-select"]);
   await settings.getByLabel("界面字号").focus();
   await page.keyboard.press("ArrowRight");
   await settings.getByLabel("输入框最大高度").focus();
@@ -415,6 +436,22 @@ try {
   assert.equal(await preview.locator("summary").evaluate(el => getComputedStyle(el).fontSize), "18px");
   await checkChatLayout("primary", customLayout);
   await checkChatLayout("secondary", customLayout);
+  // UI v3 (V08, T04): a switch stays a checkbox (its role, check() and uncheck()), drawn by the app.
+  const previewTabs = settings.getByRole("checkbox", { name: "预览页签", exact: true });
+  const savedPreviewTabs = () => page.evaluate(() => JSON.parse(localStorage.getItem("lectern.desktop.preferences.v1")).previewTabs);
+  assert.equal(await previewTabs.evaluate(el => getComputedStyle(el).appearance), "none");
+  assert.equal(await previewTabs.isChecked(), true, "preview tabs are on by default");
+  await previewTabs.uncheck();
+  assert.equal(await savedPreviewTabs(), false);
+  await previewTabs.check();
+  assert.equal(await savedPreviewTabs(), true);
+  // V17: a page switched to rises in, at once with reduced motion; never under the dialog's own entrance (data-ready).
+  await page.locator(".desktop-preferences[data-ready]").waitFor();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual(await pageAnimations(settings.getByRole("button", { name: "文件预览", exact: true })), ["pref-page-in"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await pageAnimations(settings.getByRole("button", { name: "聊天排版", exact: true })), [], "pages switch at once with reduced motion");
+  await page.emulateMedia({ reducedMotion: null });
   await settings.getByRole("button", { name: "SSH 连接", exact: true }).click();
   await settings.getByRole("button", { name: "添加 SSH 连接" }).click();
   await settings.getByLabel("连接名称").fill("开发主机");

@@ -173,6 +173,9 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   /** Conversations hidden from the sidebar; restorable from Settings → 回收站. */
   archivedSessions: ArchivedSession[];
   pinnedSessions: PinnedSession[];
+  /** A single click opens a conversation, file or task in the pane's one preview tab, which the next one replaces
+   * (VS Code's workbench.editor.enablePreview); off: every open keeps its tab. Settings › Chat layout. */
+  previewTabs: boolean;
 }
 export const defaultFontSize = 18;
 export const composerLineRange = { min: 3, max: 30 } as const;
@@ -215,6 +218,7 @@ const defaults: DesktopState = {
   connections: [],
   archivedSessions: [],
   pinnedSessions: [],
+  previewTabs: true,
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
 const listeners = new Set<() => void>();
@@ -347,6 +351,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
             && typeof a.title === "string" && typeof a.archivedAt === "string").slice(-5000)
         : [],
       pinnedSessions: pinnedSessionsOf(p.pinnedSessions),
+      previewTabs: p.previewTabs !== false,
     });
   } catch {
     return defaults;

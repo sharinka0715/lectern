@@ -127,8 +127,13 @@ export function PreferencesDialog({
     const off = window.desktop.onLocaleChange(state => { if (live) setLanguage(state); });
     return () => { live = false; off(); };
   }, []);
+  // Pages rise in as they are switched (.pref-page), but not the first one, under the dialog's own entrance: data-ready
+  // comes once that is over (a timer, not animationend, which reduced motion never sends).
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     dialog.current?.showModal();
+    const timer = setTimeout(() => setReady(true), 400);
+    return () => clearTimeout(timer);
   }, []);
   // Folders and machines of the sidebar's tab: Claude Code and Antigravity keep their own (agents.ts).
   const sorted = orderProjects(agentWorkspaces(workspaces, agent), settings.projectOrder);
@@ -174,6 +179,7 @@ export function PreferencesDialog({
     <dialog
       ref={dialog}
       className="modal desktop-preferences"
+      data-ready={ready || undefined}
       onCancel={onClose}
       aria-label={t('prefs.title')}
     >
@@ -209,7 +215,8 @@ export function PreferencesDialog({
             </button>
           ))}
         </nav>
-        <section className="pref-section">
+        {/* One element per page: switching pages starts the new one at its top, rising in (V17). */}
+        <section key={tab} className="pref-section pref-page">
           {tab === "appearance" && (
             <>
               <h3>{t('prefs.tabAppearance')}</h3>
@@ -354,6 +361,12 @@ export function PreferencesDialog({
                 </div>
               </figure>
               <button className="pref-action" onClick={() => setDesktop(defaultChatLayout)}>{t('prefs.resetLayout')}</button>
+              {/* How single clicks open tabs (T04); not part of the layout's defaults above. */}
+              <label>{t('prefs.previewTabs')}
+                <input type="checkbox" className="switch" aria-describedby="preview-tabs-help" checked={settings.previewTabs}
+                  onChange={e => setDesktop({ previewTabs: e.currentTarget.checked })} />
+              </label>
+              <p id="preview-tabs-help">{t('prefs.previewTabsNote')}</p>
             </>
           )}
           {tab === "preview" && <>
