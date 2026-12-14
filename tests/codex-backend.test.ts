@@ -45,13 +45,22 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
   const world = await codexWorld({ tmux: 'cxbackend', fake: { plans } });
   const transport = new Transport(undefined, {});
   const { backend, workspace, memory, read, reset, messages, replies, answered } = harness(world, transport, 'cxbackend');
+  /** The box idle and empty (idleBox); timed out, the error shows the pane as last read (a macOS CI run timed out once). */
+  const idleRead = async (id: string, what: string) => {
+    let last: ReadResult | undefined;
+    try { return await until(async () => idleBox(last = await read(id)), what); } catch (error) {
+      const shown = last && codexRead(last);
+      throw new Error(`${(error as Error).message}; status ${last?.session.status}, busy ${JSON.stringify(shown?.screen.busy)}, `
+        + `box ${JSON.stringify(shown?.screen.composer?.text)}; the pane:\n${shown?.display ?? '(none)'}`);
+    }
+  };
   try {
     // A new chat: Lectern's id, the thread Codex's status line names at once (before any message), remembered.
     const created = await backend.createSession(workspace);
     assert.ok(created.paneId);
     const id = created.id;
     reset(id);
-    const idle = await until(async () => idleBox(await read(id)), 'an idle box');
+    const idle = await idleRead(id, 'an idle box');
     assert.equal(idle.nativeStatus, 'idle');
     // Codex draws its status line's thread id a moment after the box (a slow macOS runner read the box first).
     const thread = await until(async () => (await read(id), backend.threadOf(id)), 'the thread on the status line');
@@ -68,32 +77,32 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     // The machine's model list (models.ts), then this session's level and model switched with /model (settings.ts).
     const catalog = await backend.modelCatalog(workspace);
     assert.ok(['gpt-fake', 'gpt-fake-mini'].every(model => catalog.models.some(row => row.value === model)), JSON.stringify(catalog.models.map(row => row.value)));
-    const before = await until(async () => idleBox(await read(id)), 'idle before switching');
+    const before = await idleRead(id, 'idle before switching');
     assert.equal(before.statusLine?.modelId, 'gpt-fake');
     await backend.switchSetting(workspace, id, before.panePid, 'effort', 'high', 'High');
     assert.equal(codexRead(await read(id))?.screen.statusLine?.reasoning, 'high');
-    await until(async () => idleBox(await read(id)), 'idle after the first switch');
+    await idleRead(id, 'idle after the first switch');
     await backend.switchSetting(workspace, id, before.panePid, 'model', 'gpt-fake-mini', 'Fake Mini');
     const switched = await until(async () => { const result = await read(id); return result.statusLine?.modelId === 'gpt-fake-mini' ? result : undefined; }, 'the new model');
     assert.equal(switched.statusLine?.modelName, 'Fake Mini');
     assert.ok(!messages().some(message => message.role === 'user' && message.text.startsWith('/model')), 'the switches are no prompts');
-    await until(async () => idleBox(await read(id)), 'idle after switching');
+    await idleRead(id, 'idle after switching');
     // `!` runs a shell command in Codex's shell mode, as in Claude Code (a turn of its own, no model request); text Codex
     // would read as an unknown command or a mention list goes as a prompt.
     const asked = world.fake.requests.length;
     await backend.sendMessage(workspace, id, '!echo shell-from-lectern');
     await until(async () => (await read(id), messages().some(message => message.shell?.command === 'echo shell-from-lectern' && message.shell.stdout === 'shell-from-lectern\n') || undefined), 'the shell command');
     assert.equal(world.fake.requests.filter(request => request.kind === 'main').length, world.fake.requests.slice(0, asked).filter(request => request.kind === 'main').length, 'no model request');
-    await until(async () => idleBox(await read(id)), 'idle again');
+    await idleRead(id, 'idle again');
     await backend.sendMessage(workspace, id, '/tmp/notes is where I keep @README');
     await until(async () => (await read(id), replies().includes('REPLY to: /tmp/notes is where I keep @README') || undefined), 'the slash prompt');
     // A long paste folds in the box ("[Pasted Content N chars]") and goes out whole.
-    await until(async () => idleBox(await read(id)), 'idle before the long paste');
+    await idleRead(id, 'idle before the long paste');
     const long = `${'long line of text '.repeat(40)}\n${'second part '.repeat(40)}`.trim();
     await backend.sendMessage(workspace, id, long);
     await until(async () => (await read(id), messages().some(message => message.role === 'user' && message.text.replace(/\s+/g, ' ') === long.replace(/\s+/g, ' ')) || undefined), 'the long prompt');
     // Stop: Esc ends the reply; what had streamed stays, shown interrupted.
-    await until(async () => idleBox(await read(id)), 'idle before the hold');
+    await idleRead(id, 'idle before the hold');
     await backend.sendMessage(workspace, id, 'hold please cx:hold');
     const busy = await until(async () => { const result = await read(id); return codexRead(result)?.screen.busy && codexRead(result)?.lastTurn?.text.includes('Starting a slow reply') ? result : undefined; }, 'the slow reply');
     assert.equal(busy.nativeStatus, 'busy');
@@ -101,7 +110,7 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     await backend.turnAction(workspace, id, busy.session.paneId!, busy.panePid!, { kind: 'stop' });
     await until(async () => (await read(id), messages().filter(message => message.role === 'assistant').at(-1)?.interrupted || undefined), 'the interruption');
     // A message sent during a reply waits in Codex's queue (Tab) and goes in as a turn of its own after it.
-    await until(async () => idleBox(await read(id)), 'idle before the queue');
+    await idleRead(id, 'idle before the queue');
     await backend.sendMessage(workspace, id, 'long one cx:long');
     const running = await until(async () => { const result = await read(id); return codexRead(result)?.screen.busy ? result : undefined; }, 'the long reply');
     await backend.turnAction(workspace, id, running.session.paneId!, running.panePid!, { kind: 'queue', text: 'after the long one' });
@@ -110,7 +119,7 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     await until(async () => (await read(id), answered('after the long one')), 'the queued reply', 40_000);
     assert.ok(replies().some(text => text.includes('step 8')));
     // Closed with /quit: the conversation stays listed under the new chat's id, as history, with Codex's title.
-    const last = await until(async () => idleBox(await read(id)), 'idle before closing');
+    const last = await idleRead(id, 'idle before closing');
     const closed = await backend.closeSession(workspace, id, last.session.paneId!, last.panePid!);
     assert.deepEqual([closed?.id, closed?.title, closed?.status], [id, 'Fake title', 'history']);
     assert.ok(!(await backend.discover(workspace)).sessions.find(session => session.id === id)?.paneId);
@@ -128,7 +137,7 @@ test('codex backend: a real Codex CLI behind the fake service', { skip: skipWith
     const resumed = await backend.resumeSession(workspace, id);
     assert.ok(resumed.paneId);
     reset(id);
-    await until(async () => idleBox(await read(id)), 'the resumed box');
+    await idleRead(id, 'the resumed box');
     assert.ok(answered('after the long one'));
     await backend.sendMessage(workspace, id, 'after resume');
     await until(async () => (await read(id), answered('after resume')), 'a reply after resuming');

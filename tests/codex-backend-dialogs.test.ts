@@ -146,7 +146,9 @@ test('codex: a new chat with full access: no consent; where the folder is not tr
   const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', 'cxbypassnew', ...args].map(q).join(' '), world.sandbox.binary);
   const folder = (id: string, cwd: string): Workspace => ({ id, name: id, kind: 'local', cwd, agent: 'codex' });
   const fullAccess = async (workspace: Workspace, id: string) => {
-    const result = await until(async () => { const read = await backend.readSession(workspace, id); return codexRead(read)?.screen.composer?.empty && codexRead(read)?.screen.statusLine?.permissions ? read : undefined; }, 'the box with its status line');
+    // Not the status line Codex draws while it still loads after the trust card ("Permissions unknown": screen.ts codexLoading).
+    const loaded = (read: ReadResult) => { const permissions = codexRead(read)?.screen.statusLine?.permissions; return !!permissions && permissions !== 'Permissions unknown'; };
+    const result = await until(async () => { const read = await backend.readSession(workspace, id); return codexRead(read)?.screen.composer?.empty && loaded(read) ? read : undefined; }, 'the box with its status line');
     assert.deepEqual([codexRead(result)?.bypass, cliScreen(result.cli)?.executionMode()?.mode, codexRead(result)?.screen.statusLine?.permissions], [true, 'bypassPermissions', 'Full Access']);
   };
   try {
