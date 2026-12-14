@@ -227,7 +227,10 @@ function createWindow() {
     win.webContents.send('lectern:window-readable', false);
     petWindow?.setMainFocused(false);
   };
-  win.on('blur', publishInactive).on('hide', publishInactive).on('minimize', publishInactive);
+  // Automated runs keep focus inside the app (silent-windows.ts): another test's app taking the OS focus blurs this
+  // window natively and must not stop its receipts (two macOS e2e at once marked replies unread). Read the state again.
+  const lost = silentWindows ? publishReadable : publishInactive;
+  win.on('blur', lost).on('hide', lost).on('minimize', lost);
   win.on('focus', publishReadable).on('show', publishReadable).on('restore', publishReadable);
   routeExternalLinks(window.webContents, url => {
     shell.openExternal(url).catch(error => diagnostic.event('link.open_failed', { error: errorDetails(error) }, 'warn'));

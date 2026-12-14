@@ -712,7 +712,8 @@ try {
   await enlargedImage.evaluate(async img => { await img.decode(); });
   assert.ok((await enlargedImage.boundingBox()).width > (await attached.boundingBox()).width);
   await enlarged.getByRole('button', { name: '原始尺寸' }).click();
-  assert.equal((await enlargedImage.boundingBox()).width, 2);
+  const natural = (await enlargedImage.boundingBox()).width;
+  assert.ok(Math.abs(natural - 2) < 0.01, `original size: ${natural}`);
   await app.evaluate(({ clipboard }) => {
     clipboard.write = async ([item]) => {
       const png = await item.getType('image/png');
