@@ -18,7 +18,7 @@
 .side-panel:has(:is(.side-resize, .side-sash)[data-dragging]) :is(iframe, video, audio) { pointer-events: none; }
 
 /* A group: its strip, its path row, maybe a note, its content. */
-.side-group { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side-bg); }
+.side-group { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side-bg); container-type: inline-size; }
 /* Between two groups: a hairline, 4 each side to grab, the grabber in its middle. */
 .side-sash { position: relative; flex: none; z-index: 7; height: 1px; margin: calc(-4 * var(--ui-px)) 0; padding: calc(4 * var(--ui-px)) 0; background: var(--side-line) content-box;
   cursor: row-resize; touch-action: none; user-select: none; outline: none; }
@@ -71,7 +71,7 @@
 /* Under the strip, one 22-high row for the shown tab (VS Code's breadcrumbs): where it is (its conversation first,
    when it has one), then its facts, then its own tools as 20-square icon keys. */
 .side-crumbs { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--tree-row-h); padding: 0 8px 0 var(--side-list-pad); background: var(--side-bg);
-  color: var(--muted); font-size: var(--side-list-font); white-space: nowrap; }
+  color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
 .side-path { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; overflow: hidden; }
 .side-path > :is(span, button) { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .side-path > button:hover { color: var(--text); text-decoration: underline; }

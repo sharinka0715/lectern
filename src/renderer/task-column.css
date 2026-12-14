@@ -47,7 +47,8 @@
    main conversation's (its bubbles and cards keep the paper's colours, the same as the conversation's). */
 .subagent-detail { --chat-line-height: 1.4; }
 .subagent-detail .transcript-area { min-width: 0; container-type: inline-size; }
-.subagent-detail .conversation { width: calc(100% - 20px); padding-top: calc(6 * var(--ui-px)); }
+/* As wide as the lists beside it leave: the same sides (--side-list-pad) left and right. */
+.subagent-detail .conversation { width: auto; margin-inline: var(--side-list-pad); padding-top: calc(6 * var(--ui-px)); }
 .subagent-detail .conversation-intro { display: none; }
 .subagent-detail .message { margin-bottom: calc(10 * var(--ui-px)); }
 .subagent-detail :is(.message-content, .markdown, .user-text) { font-size: var(--text-label); }
