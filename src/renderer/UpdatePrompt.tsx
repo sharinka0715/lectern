@@ -76,6 +76,9 @@ function UpdateDialog({ state, onClosed }: { state: UpdateState; onClosed(): voi
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    // Not the close button (showModal's pick, with its focus ring): the download button when there is one, otherwise
+    // the dialog itself, Tab then reaching its first control.
+    (element.querySelector<HTMLElement>('[data-initial-focus]') ?? element).focus();
     return () => element.close();
   }, []);
   useLocale();
@@ -85,11 +88,11 @@ function UpdateDialog({ state, onClosed }: { state: UpdateState; onClosed(): voi
   const close = (mode: 'later' | 'skip' = 'later') => { onClosed(); act(() => window.desktop.dismissUpdate(mode)); };
   const release = 'release' in status ? status.release : undefined;
   const title = status.kind === 'error' ? t('errorTitle') : status.kind === 'available' || release ? t('promptTitle') : t('settingsTitle');
-  return <dialog ref={dialog} className="modal update-prompt" aria-labelledby="update-prompt-title" data-status={status.kind}
+  return <dialog ref={dialog} className="modal update-prompt" tabIndex={-1} aria-labelledby="update-prompt-title" data-status={status.kind}
     onCancel={event => { event.preventDefault(); if (status.kind !== 'downloading') close(); }}>
     <div className="modal-header">
       <h2 id="update-prompt-title">{title}</h2>
-      {status.kind !== 'downloading' && <button type="button" className="icon-button" aria-label={t('close')} onClick={() => close()}><X size={18} /></button>}
+      {status.kind !== 'downloading' && <button type="button" className="icon-button" aria-label={t('close')} onClick={() => close()}><X size={15} /></button>}
     </div>
     {release && <p className="modal-description">{t('promptVersion', { version: release.version, current: state.currentVersion })}</p>}
     {status.kind === 'checking' && <p className="modal-description" role="status">{t('checking')}</p>}
@@ -102,7 +105,7 @@ function UpdateDialog({ state, onClosed }: { state: UpdateState; onClosed(): voi
     </>}
     {status.kind === 'downloading' && <div className="update-progress" role="status">
       <span>{t('downloading', { name: status.asset.name })}</span>
-      <progress aria-label={t('downloading', { name: status.asset.name })} max={status.total || undefined} value={status.received} />
+      <progress className="progress" aria-label={t('downloading', { name: status.asset.name })} max={status.total || undefined} value={status.received} />
       <small>{t('progress', { received: formatBytes(status.received), total: formatBytes(status.total) })}</small>
     </div>}
     {status.kind === 'downloaded' && <div className="update-done" role="status">
@@ -120,11 +123,11 @@ function UpdateActions({ state, t, act, close }: {
   const { status } = state;
   const page = <button type="button" className="secondary-button" onClick={() => act(() => window.desktop.openUpdatePage())}>{t('openPage')}</button>;
   if (status.kind === 'available') return <div className="modal-footer">
-    <button type="button" className="secondary-button" onClick={() => close('skip')}>{t('skip')}</button>
+    <button type="button" className="text-button" onClick={() => close('skip')}>{t('skip')}</button>
     <span className="spacer" />
     <button type="button" className="secondary-button" onClick={() => close('later')}>{t('later')}</button>
     {status.asset
-      ? <button type="button" className="primary-button" onClick={() => act(() => window.desktop.downloadUpdate())}>{t('download')}</button>
+      ? <button type="button" className="primary-button" data-initial-focus onClick={() => act(() => window.desktop.downloadUpdate())}>{t('download')}</button>
       : page}
   </div>;
   if (status.kind === 'downloading') return <div className="modal-footer">
@@ -170,7 +173,7 @@ export function UpdateSettings() {
     <p>{t('currentVersion', { version: state.currentVersion })}</p>
     {!state.configured ? <p className="update-not-configured">{t('notConfigured')}</p> : <>
       <label>{t('autoCheck')}
-        <input type="checkbox" aria-label={t('autoCheck')} checked={state.autoCheck}
+        <input type="checkbox" className="switch" aria-label={t('autoCheck')} checked={state.autoCheck}
           onChange={event => {
             const autoCheck = event.currentTarget.checked;
             // Show the choice at once; the saved state follows from the main process.

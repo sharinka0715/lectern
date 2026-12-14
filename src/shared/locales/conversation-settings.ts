@@ -1,5 +1,5 @@
 export const conversationSettings = {
-  title: ['自定义Claude配置文件路径（JSON格式）', 'Custom Claude settings file path (JSON)'],
+  title: ['自定义 Claude 配置文件路径（JSON 格式）', 'Custom Claude settings file path (JSON)'],
   default: ['默认配置', 'Default configuration'],
   placeholder: ['留空则只用 ~/.claude/settings.json', 'Leave empty to use ~/.claude/settings.json'],
   help: ['填写目标机器上的绝对路径或 ~/ 路径。文件中的配置会叠加到 Claude Code 的其他设置上，修改文件后下次启动或续接时生效。', 'Enter an absolute path or a ~/ path on the target machine. This file layers over the other Claude Code settings. File changes apply on the next launch or resume.'],

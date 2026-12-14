@@ -47,7 +47,7 @@ async function startApp(locale = 'zh-CN', userData = profile) {
 const overrides = () => page.locator('.settings-override-dialog[open]');
 const editor = () => page.locator('[data-setting-menu="file"]');
 const field = (container, locale = 'zh-CN') => container.getByRole('textbox', {
-  name: locale === 'en' ? 'Custom Claude settings file path (JSON)' : '自定义Claude配置文件路径（JSON格式）',
+  name: locale === 'en' ? 'Custom Claude settings file path (JSON)' : '自定义 Claude 配置文件路径（JSON 格式）',
 });
 const screenshot = name => page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
 
