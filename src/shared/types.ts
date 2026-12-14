@@ -817,6 +817,10 @@ export interface DesktopAPI {
   inspectConversationSettings(workspaceId: string, file: string | null, options?: import('./conversation-settings').SettingsInspection): Promise<import('./conversation-settings').SettingsFileValidation>;
   validateConversationSettings(workspaceId: string, file: string | null): Promise<import('./conversation-settings').SettingsFileValidation>;
   saveConversationSettings(workspaceId: string, sessionId: string, file: string | null): Promise<void>;
+  /** The settings files applied before on the folder's machine for its CLI, newest first (paths only). */
+  recentSettingsFiles(workspaceId: string): Promise<string[]>;
+  /** `file` applied from the settings dialog: first in that list (at most 12); `remove`: taken off it. The list after it. */
+  rememberSettingsFile(workspaceId: string, file: string, remove?: boolean): Promise<string[]>;
   /** `bypass`: start Claude Code with --dangerously-skip-permissions ("full access"). */
   resumeSession(workspaceId: string, sessionId: string, nonce?: string, options?: ResumeOptions): Promise<ResumedSession>;
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;

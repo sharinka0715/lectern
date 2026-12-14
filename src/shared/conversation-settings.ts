@@ -29,3 +29,11 @@ export interface SettingsFileValidation {
 
 export const conversationSettingsKey = (target: WorkspaceEndpoint, sessionId: string) =>
   JSON.stringify([target.kind, target.host ?? null, target.port ?? null, sessionId]);
+/** The settings files applied before on one machine for one CLI (the settings dialog's list): paths only, newest first. */
+export const RECENT_SETTINGS_FILES_MAX = 12;
+export const recentSettingsFilesKey = (target: WorkspaceEndpoint, cli: string) =>
+  JSON.stringify([target.kind, target.host ?? null, target.port ?? null, cli]);
+/** `files` with `file` first (once), at most RECENT_SETTINGS_FILES_MAX; or (`remove`) without it. */
+export function recentSettingsFiles(files: readonly string[], file: string, remove = false): string[] {
+  return [...(remove ? [] : [file]), ...files.filter(item => item !== file)].slice(0, RECENT_SETTINGS_FILES_MAX);
+}

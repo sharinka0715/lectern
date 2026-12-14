@@ -106,7 +106,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
@@ -745,6 +745,17 @@ exit 1`;
   conversationSettings(workspace: Workspace, sessionId: string): ConversationSettingsRecord | undefined {
     assertSessionId(sessionId);
     return this.options.conversationSettings?.get(workspace, sessionId);
+  }
+  /** The settings files applied before on the folder's machine for its CLI (paths only, newest first): the settings
+   * dialog's list. */
+  recentSettingsFiles(workspace: Workspace): string[] {
+    return this.options.conversationSettings?.recentFiles?.(workspace, cliOf(workspace)) ?? [];
+  }
+  /** `file` applied from the settings dialog (it passed the check), first in that list; or (`remove`) taken off it. */
+  async rememberSettingsFile(workspace: Workspace, file: string, remove = false): Promise<string[]> {
+    const normalized = normalizeSettingsPath(file);
+    if (!normalized) throw new Error(t('conversationSettings.path'));
+    return await this.options.conversationSettings?.rememberFile?.(workspace, cliOf(workspace), normalized, remove) ?? [];
   }
   async saveConversationSettings(workspace: Workspace, sessionId: string, file: string | null) {
     await this.getSession(workspace, sessionId);

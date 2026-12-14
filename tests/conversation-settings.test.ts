@@ -68,6 +68,47 @@ test('conversation records persist null, follow an endpoint across folders and i
   assert.equal(restored.get({ kind: 'ssh', host: 'fixture' }, sid), undefined);
 });
 
+test('settings files applied before: per machine and CLI, newest first, once each, at most 12, removable, paths only', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lectern-settings-recent-'));
+  const store = new ConversationSettingsStore(root);
+  await store.load();
+  const backend = new Backend({ conversationSettings: store });
+  t.after(async () => { await backend.dispose(); await rm(root, { recursive: true, force: true }); });
+  const agy: Workspace = { ...workspace, id: 'fixture-agy', agent: 'agy' }, ssh: Workspace = { ...workspace, id: 'fixture-ssh', kind: 'ssh', host: 'fixture-host' };
+  const elsewhere: Workspace = { ...workspace, id: 'fixture-other', cwd: '/sample/another' };
+  assert.deepEqual(backend.recentSettingsFiles(workspace), []);
+  await backend.rememberSettingsFile(workspace, '/sample/a.json');
+  await backend.rememberSettingsFile(workspace, ' ~/b.json ');
+  assert.deepEqual(await backend.rememberSettingsFile(workspace, '/sample/a.json'), ['/sample/a.json', '~/b.json'], 'used again: first, once');
+  // Another folder on the same machine and CLI shares the list; another CLI or machine has its own.
+  assert.deepEqual(backend.recentSettingsFiles(elsewhere), ['/sample/a.json', '~/b.json']);
+  assert.deepEqual(backend.recentSettingsFiles(agy), []);
+  assert.deepEqual(backend.recentSettingsFiles(ssh), []);
+  await backend.rememberSettingsFile(agy, '/sample/agy.json');
+  await backend.rememberSettingsFile(ssh, '~/remote.json');
+  assert.deepEqual([backend.recentSettingsFiles(agy), backend.recentSettingsFiles(ssh)], [['/sample/agy.json'], ['~/remote.json']]);
+  await assert.rejects(backend.rememberSettingsFile(workspace, 'relative.json'), /路径|path/);
+  await assert.rejects(backend.rememberSettingsFile(workspace, '  '), /路径|path/);
+  // At most 12: the oldest goes.
+  for (let n = 0; n < 13; n++) await backend.rememberSettingsFile(workspace, `/sample/n${n}.json`);
+  const twelve = backend.recentSettingsFiles(workspace);
+  assert.equal(twelve.length, 12);
+  assert.deepEqual([twelve[0], twelve.at(-1)], ['/sample/n12.json', '/sample/n1.json']);
+  // Removed from the list; the rest kept in order, and across a restart (paths only in the file).
+  assert.deepEqual((await backend.rememberSettingsFile(workspace, '/sample/n5.json', true)).includes('/sample/n5.json'), false);
+  const restored = new ConversationSettingsStore(root);
+  await restored.load();
+  assert.deepEqual(restored.recentFiles(workspace, 'claude'), twelve.filter(file => file !== '/sample/n5.json'));
+  assert.deepEqual(restored.recentFiles(agy, 'agy'), ['/sample/agy.json']);
+  const saved = JSON.parse(await readFile(join(root, 'conversation-settings.json'), 'utf8'));
+  assert.deepEqual(Object.keys(saved.recentSettingsFiles).sort(), [JSON.stringify(['local', null, null, 'agy']), JSON.stringify(['local', null, null, 'claude']),
+    JSON.stringify(['ssh', 'fixture-host', null, 'claude'])].sort());
+  // Removing the last one leaves no entry for that machine and CLI.
+  await restored.rememberFile(ssh, 'claude', '~/remote.json', true);
+  assert.deepEqual(restored.recentFiles(ssh, 'claude'), []);
+  assert.equal(JSON.parse(await readFile(join(root, 'conversation-settings.json'), 'utf8')).recentSettingsFiles[JSON.stringify(['ssh', 'fixture-host', null, 'claude'])], undefined);
+});
+
 test('a native UUID change inherits the path the process was launched with', async t => {
   const root = await mkdtemp(join(tmpdir(), 'lectern-settings-native-'));
   const records = new ConversationSettingsStore(root);

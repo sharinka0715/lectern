@@ -288,6 +288,12 @@ export class Controller extends EventEmitter {
     if (catalog) this.catalogs.remember(workspace, validation.settingsFile, catalog);
     return { ...validation, catalog };
   }
+  recentSettingsFiles(workspaceId: string) {
+    return this.backend.recentSettingsFiles(this.store.get(workspaceId));
+  }
+  rememberSettingsFile(workspaceId: string, file: string, remove = false) {
+    return this.backend.rememberSettingsFile(this.store.get(workspaceId), file, remove);
+  }
   async saveConversationSettings(workspaceId: string, sessionId: string, file: string | null) {
     await this.backend.saveConversationSettings(this.store.get(workspaceId), sessionId, file);
     if (this.watch?.workspace.id === workspaceId && this.watch.sessionId === sessionId) this.hydrateSettings(this.watch);
