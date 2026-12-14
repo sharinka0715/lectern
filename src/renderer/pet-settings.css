@@ -1,6 +1,9 @@
+/* Group headings like the other pages' (workbench.css, .pref-section h3). */
 .pet-settings h4 {
-  margin: calc(14 * var(--ui-px)) 0 calc(8 * var(--ui-px));
+  margin: calc(22 * var(--ui-px)) 0 calc(10 * var(--ui-px));
+  color: var(--secondary-text);
   font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
 .pet-settings-grid {
   display: grid;
@@ -16,15 +19,18 @@
   align-items: center;
   gap: calc(4 * var(--ui-px));
   padding: calc(6 * var(--ui-px)) 5px calc(8 * var(--ui-px));
+  border: 0;
   border-radius: var(--r-lg);
-  border: 1px solid var(--line);
   background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text);
   font-size: var(--text-label);
   cursor: pointer;
-  transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease;
+  transition: background-color var(--dur-1) ease;
 }
-.pet-settings-choice[aria-checked="true"] { border-color: var(--accent); }
+/* Chosen: the 2px accent frame of the theme and font cards. */
+.pet-settings-choice[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pet-settings-choice[aria-checked="true"]:focus-visible { outline-offset: 2px; }
 .pet-settings-choice:hover { background: var(--surface-muted); }
 .pet-settings-sprite {
   width: 96px;
@@ -40,11 +46,14 @@
   text-overflow: ellipsis;
 }
 .pet-settings-source { color: var(--muted); font-size: var(--text-caption); }
-.pet-settings-options {
+/* The card's options: the small round key of the theme cards (two classes: .icon-button comes later in the bundle). */
+.pet-settings-card .pet-settings-options {
   position: absolute;
   top: calc(4 * var(--ui-px));
   right: 4px;
+  border-radius: var(--r-full);
   background: var(--surface-raised);
+  box-shadow: var(--shadow-soft), var(--glass-ring);
 }
 .pet-settings-library-actions { margin-top: calc(8 * var(--ui-px)); }
 .pet-settings .pet-settings-error { color: var(--danger-dot); }
@@ -57,3 +66,5 @@
   font-size: var(--text-label);
 }
 .pet-settings-size .segmented { margin: 0; }
+/* Each size is one character wide: give the segments room. */
+.pet-settings-size .segmented button { min-width: 40px; }

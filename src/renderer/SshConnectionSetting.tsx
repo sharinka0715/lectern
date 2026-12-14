@@ -29,13 +29,13 @@ export function SshConnectionSetting({ platform }: { platform: string }) {
   const current = settings ?? defaultSshConnectionPreferences;
   return <div className="pref-ssh-connection">
     <label>{t('prefs.reuseSshConnections')}
-      <input type="checkbox" aria-describedby="ssh-reuse-help" disabled={!settings || saving}
+      <input type="checkbox" className="switch" aria-describedby="ssh-reuse-help" disabled={!settings || saving}
         checked={current.reuseConnections} onChange={event => change({ reuseConnections: event.currentTarget.checked })} />
     </label>
     <p id="ssh-reuse-help">{t('prefs.reuseSshConnectionsHelp')}</p>
     {platform !== "win32" && <>
       <label><span id="ssh-keep-label">{t('prefs.sshKeepAfterQuit')}</span>
-        <select aria-labelledby="ssh-keep-label" aria-describedby="ssh-keep-help" disabled={!settings || saving} value={current.keepAliveSeconds}
+        <select className="picker" aria-labelledby="ssh-keep-label" aria-describedby="ssh-keep-help" disabled={!settings || saving} value={current.keepAliveSeconds}
           onChange={event => change({ keepAliveSeconds: Number(event.currentTarget.value) as SshKeepAliveSeconds })}>
           {sshKeepAliveChoices.map(seconds => <option key={seconds} value={seconds}>{t(durationLabels[seconds])}</option>)}
         </select>

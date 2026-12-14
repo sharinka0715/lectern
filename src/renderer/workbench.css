@@ -169,7 +169,8 @@
 }
 .handoff-source { flex: none; padding: calc(12 * var(--ui-px)) 20px; border-bottom: 1px solid var(--line); }
 .handoff-source label { display: flex; align-items: center; gap: 10px; color: var(--secondary-text); font-size: var(--text-label); }
-.handoff-source select { min-width: 0; max-width: 80%; padding: calc(5 * var(--ui-px)) 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-raised); color: var(--text); }
+/* The source is a picker (select.picker, styles.css): the quiet block, its list the app's menu. */
+.handoff-source select.picker { min-width: 0; max-width: 80%; }
 .handoff-source p { margin: calc(7 * var(--ui-px)) 0 0; color: var(--muted); font-size: var(--text-meta); }
 .handoff-body { display: flex; flex: 1; min-height: 0; position: relative; }
 .handoff-body .transcript-area { min-width: 0; container-type: inline-size; }
@@ -207,41 +208,52 @@
   font-weight: var(--fw-bold);
 }
 .pref-header { flex-shrink: 0; }
+/* UI v3 (V08): no header band in Settings. Its name sits on the side list, an island inset in the dialog (22 − 10 = 12);
+   each page starts at the top with its own title; the close button floats at the corner over the scrolling page, so it
+   is thin glass (M2). The header keeps its elements (and the press test's .pref-header .icon-button). */
+.desktop-preferences .pref-header {
+  position: absolute; inset: 0 0 auto 0; z-index: 4; padding: calc(22 * var(--ui-px)) 24px 0 30px;
+  border-bottom: 0; background: none; pointer-events: none;
+}
+.desktop-preferences .pref-header > * { pointer-events: auto; }
+.desktop-preferences .pref-header .icon-button {
+  width: calc(28 * var(--ui-px)); height: calc(28 * var(--ui-px)); margin-top: calc(-8 * var(--ui-px)); padding: 0;
+  justify-content: center; border-radius: 50%; color: var(--secondary-text);
+  background: var(--glass-thin-bg); backdrop-filter: var(--glass-thin-filter); box-shadow: var(--shadow-soft), var(--glass-ring);
+}
+.desktop-preferences .pref-header .icon-button:hover {
+  background: linear-gradient(var(--fill-quiet-hover), var(--fill-quiet-hover)), var(--glass-thin-bg); color: var(--text);
+}
 .pref-layout {
   flex: 1;
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 212px minmax(0, 1fr);
   min-height: 0;
 }
 .pref-layout nav {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
-  padding: calc(12 * var(--ui-px)) 8px;
+  gap: calc(2 * var(--ui-px));
+  margin: 10px 0 10px 10px;
+  padding: calc(58 * var(--ui-px)) 8px calc(8 * var(--ui-px));
+  border-radius: var(--r-lg);
   background: var(--rail);
 }
-.pref-layout nav button,
-.pref-action {
+.pref-layout nav button {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  background: transparent;
-  padding: calc(8 * var(--ui-px)) 10px;
+  min-height: calc(34 * var(--ui-px));
+  padding: calc(4 * var(--ui-px)) 10px;
   border-radius: var(--r-sm);
-  color: var(--text);
+  background: transparent;
   font-size: var(--text-label);
-  transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-/* Pressed, an action gives a little and springs back, as .secondary-button does; the tabs do not. */
-.pref-action:active:not(:disabled) { scale: .96; transition: scale var(--dur-1) var(--ease-out); }
 .pref-layout nav button { color: var(--rail-secondary); }
 .pref-layout nav button > svg { color: var(--rail-muted); }
-.pref-layout nav button:hover,
-.pref-action:hover {
-  background: var(--hover);
-}
-.pref-layout nav button:hover { color: var(--rail-text); }
+.pref-layout nav button:hover { background: var(--hover); color: var(--rail-text); }
 .pref-layout nav button[aria-current] {
   background: var(--rail-selected);
   color: var(--rail-text);
@@ -250,23 +262,38 @@
 .pref-layout nav button[aria-current] > svg { color: var(--rail-ice); }
 .pref-layout nav { overflow-y: auto; }
 .pref-section {
-  padding: calc(22 * var(--ui-px)) 28px calc(28 * var(--ui-px));
+  padding: calc(20 * var(--ui-px)) 32px calc(28 * var(--ui-px)) 28px;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* A page's title, then quieter group headings ("配色方案", "字体"): one step apart, not the same size and weight. */
 .pref-section h3 {
-  font-size: var(--text-ui);
-  font-weight: var(--fw-bold);
+  margin-top: calc(22 * var(--ui-px));
   margin-bottom: calc(10 * var(--ui-px));
+  color: var(--secondary-text);
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
+.pref-section > h3:first-child, .pref-section > :first-child > h3:first-child {
+  margin: 0 0 calc(14 * var(--ui-px));
+  padding-right: 40px;
+  color: var(--text);
+  font-size: var(--text-title);
+  font-weight: var(--fw-bold);
+}
+/* Notes step back one size from the settings they explain. */
 .pref-section p {
   color: var(--muted);
-  font-size: var(--text-label);
+  font-size: var(--text-meta);
   line-height: 1.6;
-  margin: calc(8 * var(--ui-px)) 0 calc(16 * var(--ui-px));
+  margin: calc(6 * var(--ui-px)) 0 calc(14 * var(--ui-px));
 }
+/* Switching pages (V17): the new page rises in; not with the dialog's own entrance (data-ready comes after it). */
+.pref-page { animation: pref-page-in var(--dur-2) var(--ease-out); }
+.desktop-preferences:not([data-ready]) .pref-page { animation: none; }
+@keyframes pref-page-in { from { opacity: 0; translate: 0 6px; } }
 /* Settings rows come in groups (spec C11): each run of rows between headings and notes is one card on the page's
    paper, rows a line apart; a note right under a run reads as that card's footer. A row is a setting (label), a
    listed machine, folder or archived conversation (.pref-project), a font slot or the pet's size. The runs are found
@@ -276,7 +303,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: calc(48 * var(--ui-px));
+  min-height: calc(46 * var(--ui-px));
   font-size: var(--text-label);
 }
 .pref-section :is(label:not(.theme-color-label), .pref-project, .theme-font-setting, .pet-settings-size) {
@@ -298,7 +325,8 @@
 .pref-section :is(label:not(.theme-color-label), .pref-project, .theme-font-setting, .pet-settings-size) + p { margin-top: calc(6 * var(--ui-px)); padding-inline: 14px; }
 /* A second note under the same card. */
 .pref-section :is(label:not(.theme-color-label), .pref-project, .theme-font-setting, .pet-settings-size) + p + p { padding-inline: 14px; }
-.pref-section input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--action); }
+/* On or off is a switch (input.switch, styles.css); a tick box left without the class keeps its old look. */
+.pref-section input[type="checkbox"]:not(.switch) { width: 17px; height: 17px; accent-color: var(--action); }
 .pref-section label > span,
 .pref-actions {
   display: flex;
@@ -311,27 +339,54 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.pref-section input:not([type="range"]):not([type="checkbox"]),
-.pref-section select,
-.field-label select {
-  border: 1px solid var(--line-strong);
+/* Text fields: paper with one outline (--field-ring), the accent halo on focus, like every field (V07); kept at one
+   class's weight (:where) so a field's own class can size it. Pickers are select.picker (styles.css): a settings
+   row's is the quiet rounded block. */
+.pref-section input:where(:not([type="range"], [type="checkbox"], [type="color"])) {
+  height: var(--ctl-h-lg);
+  padding: 0 12px;
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--surface);
+  background: var(--page-surface);
+  box-shadow: var(--field-ring);
   color: var(--text);
-  padding: calc(6 * var(--ui-px)) 10px;
   min-width: 0;
   font: inherit;
   font-size: var(--text-label);
+  transition: box-shadow var(--dur-1) ease;
+}
+.pref-section input:where(:not([type="range"], [type="checkbox"], [type="color"])):focus-visible { outline: none; box-shadow: var(--field-ring-focus); }
+/* A value that cannot be saved (a theme's name or color): a danger outline, focused or not. */
+.pref-section input:where(:not([type="range"], [type="checkbox"], [type="color"]))[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
+.pref-section select.picker { flex: none; max-width: 100%; }
+/* A select another package has not made a picker yet keeps its old outlined look. */
+.pref-section select:not(.picker) {
+  min-width: 0; padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text); font-size: var(--text-label);
 }
 .pref-section input[type="range"] {
   accent-color: var(--action);
   width: 115px;
 }
+/* A settings row's button: the quiet button (no outline), one step smaller (32 high, radius 8). */
 .pref-action {
-  border: 1px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ctl-h);
   margin-top: calc(12 * var(--ui-px));
-  font-weight: var(--fw-semibold);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fill-quiet);
+  color: var(--text);
+  font-size: var(--text-label);
+  font-weight: var(--fw-medium);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
 }
+.pref-action:hover:not(:disabled) { background: var(--fill-quiet-hover); }
+/* Pressed, an action gives a little and springs back, as .secondary-button does; the tabs do not. */
+.pref-action:active:not(:disabled) { scale: .96; transition: scale var(--dur-1) var(--ease-out); }
 /* The previews are cards too, like the rows above them. */
 .pref-chat-preview, .pref-code-preview {
   margin: calc(16 * var(--ui-px)) 0 0;
@@ -361,13 +416,15 @@
 }
 @media (max-width: 640px) {
   .pref-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .pref-layout nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
-  .pref-layout nav button { padding: calc(5 * var(--ui-px)) 8px; }
+  .pref-layout nav { flex-direction: row; flex-wrap: wrap; margin: 0 10px; padding: calc(6 * var(--ui-px)) 6px; }
+  .pref-layout nav button { min-height: 0; padding: calc(5 * var(--ui-px)) 8px; }
   .pref-section { padding: calc(12 * var(--ui-px)) 12px; }
   .pref-section label { flex-wrap: wrap; gap: 4px 10px; }
+  /* The list runs across the top: the header is a row above it again (no room to save for it on the list). */
+  .desktop-preferences .pref-header { position: static; padding: calc(12 * var(--ui-px)) 14px calc(4 * var(--ui-px)) 20px; }
+  .desktop-preferences .pref-header .icon-button { margin-top: 0; }
 }
 .pref-action.primary {
-  border-color: transparent;
   background: var(--action);
   color: var(--on-action);
 }
@@ -414,12 +471,22 @@
 /* SSH config import */
 .pref-connection-actions { justify-content: flex-start; flex-wrap: wrap; }
 .pref-ssh-connection { margin-top: calc(18 * var(--ui-px)); }
-.pref-ssh-machine-button { flex-shrink: 0; }
+/* A machine's connect button is a row's button too: the quiet one without an outline, 32 high. */
+.pref-project .pref-ssh-machine-button {
+  flex-shrink: 0; min-height: var(--ctl-h); padding: 0 12px; border: 0; border-radius: var(--r-sm); background: var(--fill-quiet);
+}
+.pref-project .pref-ssh-machine-button:hover:not(:disabled) { background: var(--fill-quiet-hover); }
 .pref-actions .pref-import-link { margin-right: auto; }
 .ssh-import-modal .history-scan-summary { gap: 12px; }
-.ssh-import-filter { flex: 1; min-width: 0; padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-label); }
+/* The import's filter is a text field like the others (V07, V13); hosts it cannot use are faint rows, not dashed boxes. */
+.ssh-import-filter {
+  flex: 1; min-width: 0; height: var(--ctl-h-lg); padding: 0 12px; border: 0; border-radius: var(--r-sm);
+  background: var(--page-surface); box-shadow: var(--field-ring); color: var(--text); font: inherit; font-size: var(--text-label);
+  transition: box-shadow var(--dur-1) ease;
+}
+.ssh-import-filter:focus-visible { outline: none; box-shadow: var(--field-ring-focus); }
 .ssh-import-modal .history-project-row { cursor: pointer; }
-.ssh-import-modal .history-project-row[data-status="unsupported"] { border-style: dashed; }
+.ssh-import-modal .history-project-row[data-status="unsupported"] { border: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 
 /* Settings → 回收站 */
 .pref-trash-group { margin: calc(12 * var(--ui-px)) 0; }

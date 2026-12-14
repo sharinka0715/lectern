@@ -100,7 +100,7 @@ export function WorkspaceDirectoryPicker({ target, initialPath, onSelect, onClos
       <div><h2 id="directory-picker-title">{t('files.chooseFolder')}</h2>
         <div className="directory-picker-host">{target.kind === 'ssh' ? <Server size={14}/> : <Laptop size={14}/>} {host}</div>
       </div>
-      <button type="button" className="icon-button" disabled={creating} onClick={onClose} aria-label={t('files.closePicker')}><X size={18}/></button>
+      <button type="button" className="icon-button" disabled={creating} onClick={onClose} aria-label={t('files.closePicker')}><X size={15}/></button>
     </div>
     <form className="directory-picker-navigation" onSubmit={event => { event.preventDefault(); if (!loading && !editing) void openDirectory(address || '~'); }}>
       <button type="button" className="icon-button" title={t('files.home')} aria-label={t('files.home')} disabled={editing} onClick={() => void openDirectory('~')}><House size={17}/></button>

@@ -15,6 +15,7 @@ export function DirectoryTrustCard({
   onViewTerminal,
   onExited,
   starting,
+  onAnswer,
 }: {
   workspaceId: string;
   prompt: DirectoryTrustSnapshot;
@@ -24,6 +25,8 @@ export function DirectoryTrustCard({
   onExited(): void;
   /** A new chat's start (its first message waiting), not a resume: what declining full access leaves. */
   starting?: boolean;
+  /** An answer is on its way (its conversation's tab then stays: T02). */
+  onAnswer?(): void;
 }) {
   const alive = useRef(true);
   const submitting = useRef(false);
@@ -44,6 +47,7 @@ export function DirectoryTrustCard({
   async function respond(decision: DirectoryTrustDecision) {
     if (disabled || submitting.current) return;
     submitting.current = true;
+    onAnswer?.();
     setPending(decision);
     setError("");
     try {

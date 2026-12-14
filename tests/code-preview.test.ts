@@ -52,10 +52,19 @@ test('preview settings keep valid values and fall back per field', () => {
   assert.equal(saved.previewHighlight, false);
 });
 
-test('the preview line height defaults to 140%; a saved height stays', () => {
+test('the preview defaults (UI v3: code and text 12 px, code 130%, text 135%); a saved size stays', () => {
   const read = (value: unknown) => loadDesktopState({ getItem: () => JSON.stringify(value) });
-  assert.equal(defaultPreview.previewCodeLineHeight, 140);
-  assert.equal(defaultPreview.previewTextLineHeight, 140);
+  assert.equal(defaultPreview.previewCodeLineHeight, 130);
+  assert.equal(defaultPreview.previewCodeFontSize, 12);
+  assert.equal(defaultPreview.previewTextFontSize, 12);
+  assert.equal(defaultPreview.previewTextLineHeight, 135);
   const chosen = read({ previewCodeLineHeight: 160, previewTextLineHeight: 165 });
   assert.deepEqual([chosen.previewCodeLineHeight, chosen.previewTextLineHeight], [160, 165]);
+  // Saved before them (no layoutRev): what was still the old default moves on, what was chosen stays.
+  const old = read({ previewCodeFontSize: 13, previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 150 });
+  assert.deepEqual([old.previewCodeFontSize, old.previewCodeLineHeight, old.previewTextFontSize, old.previewTextLineHeight, old.layoutRev], [12, 130, 12, 150, 1]);
+  const sized = read({ previewCodeFontSize: 14, previewTextFontSize: 16 });
+  assert.deepEqual([sized.previewCodeFontSize, sized.previewTextFontSize], [14, 16], 'sizes the user chose stay');
+  const since = read({ layoutRev: 1, previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 });
+  assert.deepEqual([since.previewCodeLineHeight, since.previewTextFontSize, since.previewTextLineHeight], [140, 15, 140], 'chosen since');
 });

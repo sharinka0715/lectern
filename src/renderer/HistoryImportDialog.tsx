@@ -165,7 +165,6 @@ export function HistoryImportDialog({
     >
       <div className="modal-header">
         <div>
-
           <span className="eyebrow" data-discover-agent={agent}>{agentLabel(agent)}</span>
           <h2 id="history-import-title">
             {t('dialogs.discoverTitle')}
@@ -183,7 +182,7 @@ export function HistoryImportDialog({
           onClick={onClose}
           disabled={importing}
         >
-          <X size={19} />
+          <X size={15} />
         </button>
       </div>
       <p className="modal-description">
@@ -239,6 +238,7 @@ export function HistoryImportDialog({
                   >
                     <input
                       type="checkbox"
+                      className="check"
                       aria-label={t('dialogs.selectFolder', { path: project.cwd })}
                       checked={
                         !existing && chosen.has(project.cwd) && project.exists

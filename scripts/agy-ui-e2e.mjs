@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closeSide, sidePanel } from './fixtures/side-panel.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
@@ -236,13 +238,12 @@ try {
     await agents.locator('.activity-float-toggle').click();
     const agentCard = page.locator('article.activity-card[data-activity-state="completed"]', { hasText: 'Greeting Helper' }).first();
     await agentCard.locator('.activity-open-conversation').click();
-    const column = page.locator('[data-task-column]');
+    const column = sidePanel(page);
     await column.locator('article.message-user', { hasText: 'CHILDJOB say hi' }).waitFor({ timeout: 30000 })
       .catch(async error => { console.error('COLUMN', (await column.innerText().catch(() => '(none)')).slice(0, 800)); throw error; });
     await column.locator('article.message-assistant', { hasText: 'Hi from the subagent.' }).waitFor();
     await noClaude('a subagent in the task column');
-    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
-    await column.waitFor({ state: 'detached' });
+    await closeSide(page);
     // Fold the activity card back so it covers nothing later.
     const fold = page.locator('.activity-float-anchor button[aria-label="收起会话活动"]');
     if (await fold.count()) await fold.click();
@@ -335,7 +336,7 @@ try {
     console.log(`the first part showed ${shownAfter} ms after sending`);
     assert.equal(await page.locator(`.session-row[data-session-id="${forked}"]`).getAttribute('data-status'), 'working',
       `still replying when another conversation shows (first part after ${shownAfter} ms)`);
-    await page.locator(`.session-row[data-session-id="${original}"]`).click();
+    await openKept(page, original);
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') === 'true', forked, { timeout: 60000 });
     await page.locator(`.session-row[data-session-id="${forked}"]`).click();
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') !== 'true', forked, { timeout: 30000 });

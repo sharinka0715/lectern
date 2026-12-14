@@ -547,9 +547,13 @@ try {
   // At the 850 px minimum the sidebar leaves the chat 500 px beside the activity bar.
   const narrowest = 850 - (await page.locator('.activity-bar').boundingBox()).width - 500;
   const openDrawer = () => page.getByRole('button', { name: '浏览工作目录', exact: true }).click();
-  const closeDrawer = () => page.getByRole('button', { name: '关闭文件预览', exact: true }).click();
-  const drawer = page.locator('.artifact-drawer');
-  // The preview belongs to the chat pane: it docks while the pane leaves the
+  // Closing its 文件 tab closes the side panel with it (its last tab); over the conversation it covers the pane's buttons.
+  const closeDrawer = async () => {
+    await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
+    await drawer.waitFor({ state: 'detached' });
+  };
+  const drawer = page.locator('aside.side-panel');
+  // The side panel (UI v3, the window's): it docks while the room beside the sidebar leaves the
   // chat 500px and shows over the chat otherwise, never resizing the sidebar.
   const drawerPosition = () => drawer.evaluate(el => getComputedStyle(el).position);
   await separator().press('Home');
@@ -563,7 +567,7 @@ try {
   assert.ok((await main().boundingBox()).x + dockedChat <= (await drawer.boundingBox()).x + 1, 'The docked preview sits beside the chat');
   await separator().press('End');
   await expectSidebarWidth(480);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.artifact-drawer')).position === 'absolute');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('aside.side-panel')).position === 'absolute');
   assert.ok(await width(main()) >= 499, 'An overlaid preview leaves the conversation its width');
   // The pane's actions sit at the right end of its tab bar: the tabs, with their titles, end before them; under it the
   // breadcrumbs' long titles truncate within their row.

@@ -9,7 +9,10 @@ import { fontChoiceOf, type FontSource } from "../shared/theme/fonts";
 import { glassPreferenceOf, type GlassPreference } from "../shared/glass";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
-import { closedOtherTabs, closedPane, closedTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
+import { normalizedSide } from "./tabs/side-layout";
+/** Made whole by the side panel's own rules (tabs/side-layout.ts). */
+export { normalizedSide };
+import { closedOtherTabs, closedPane, closedTab, keptTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
   tabIn, type LayoutPatch } from "./chat-tabs";
 
 export interface ChatTarget {
@@ -19,7 +22,44 @@ export interface ChatTarget {
   /** A new chat in this folder that has not started yet (sessionId is ""). No
    * tmux pane or Claude process exists until its first message is sent. */
   draft?: true;
+  /** VS Code's preview tab (UI v3 T02): opened with a single click, replaced by the next one. At most one per pane
+   * (normalizedTabs); a property of the tab in `tabs[view]`, not of `panes[view]`. Kept across restarts. */
+  preview?: true;
 }
+/** Whose a side panel tab is: a conversation (UI v3 T03). Its tabs go when the conversation has no tab in either pane. */
+export interface SideOwner { workspaceId: string; sessionId: string }
+export const sideTabKinds = ["activity", "files", "file", "attachment", "agent", "shell", "monitor", "schedule"] as const;
+export type SideTabKind = typeof sideTabKinds[number];
+/** A tab of the side panel. A file's tab is the same whichever conversation opened it (no owner). */
+export interface SideTab {
+  /** 'file:<host>:<path>'; a conversation's: '<kind>:<archiveKey>[:<task or attachment id>]'. */
+  key: string;
+  kind: SideTabKind;
+  title: string;
+  owner?: SideOwner;
+  path?: string;
+  lines?: [number, number];
+  /** At most one per group; kept across restarts, as VS Code does. */
+  preview?: true;
+  /** The file tree's open folders. */
+  expanded?: string[];
+}
+export interface SideGroup { tabs: SideTab[]; shown: string | null }
+/** The side panel: one for the window, right of the panes, with one or two groups of tabs (UI v3 T01, T03). */
+export interface SidePanel {
+  open: boolean;
+  groups: [SideGroup] | [SideGroup, SideGroup];
+  /** The group things open in: the one last used. */
+  active: 0 | 1;
+  /** Two groups one above the other, or side by side. */
+  direction: "rows" | "columns";
+  /** The first group's share, 0.2–0.8. */
+  ratio: number;
+  /** The panel's width with one column of groups, and with two side by side (none: the stylesheet's default). */
+  width?: number;
+  widthColumns?: number;
+}
+export const defaultSidePanel: SidePanel = { open: false, groups: [{ tabs: [], shown: null }], active: 0, direction: "rows", ratio: 0.5 };
 export type ReplyDetail = "compact" | "individual";
 export type SidebarSortMode = "projects" | "recent" | "priority";
 export type SplitDirection = "columns" | "rows";
@@ -51,6 +91,8 @@ export interface SidebarFolds {
 }
 /** Before 0.2.3 only the expanded folders were kept, under a key of their own. */
 export const legacyExpandedKey = "lectern.expanded-projects.v1";
+/** Before UI v3 the file preview's width, the side panel's now (`side.width`). */
+export const legacyArtifactWidthKey = "lectern.artifact.width";
 const noFolds: SidebarFolds = { expandedFolders: [], collapsedMachines: [], collapsedGroups: [], folderListed: {}, groupListed: {} };
 const foldLimit = 1000;
 const keyList = (value: unknown) => Array.isArray(value)
@@ -98,16 +140,22 @@ export const chatLayoutRanges = [
   { key: "conversationWidth", label: "prefs.conversationWidth", min: 800, max: maxConversationWidth, step: 20, unit: " px" },
 ] as const;
 type ChatLayout = typeof defaultChatLayout;
-/** The right-hand file preview. Sizes are absolute, like the tool summary size. */
+/** The right-hand file preview. Sizes are absolute, like the tool summary size. UI v3 (layoutRev 1) made the panel
+ * denser, as VS Code's editor: code and text 12 px (the user's choice; were 13 and 15), code lines 130% (was 140), text
+ * lines 135% (was 140). */
 export const defaultPreview = {
-  previewCodeFontSize: 13,
-  previewCodeLineHeight: 140,
-  previewTextFontSize: 15,
-  previewTextLineHeight: 140,
+  previewCodeFontSize: 12,
+  previewCodeLineHeight: 130,
+  previewTextFontSize: 12,
+  previewTextLineHeight: 135,
   previewWrap: true,
   previewLineNumbers: true,
   previewHighlight: true,
 };
+/** The defaults before layoutRev 1: a saved value equal to one of them was most likely never chosen, and moves on. */
+const previewDefaultsBefore = { previewCodeFontSize: 13, previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 } as const;
+/** The revision of the layout defaults the preferences were saved under (none: before UI v3). */
+export const layoutRevision = 1;
 export const previewRanges = [
   { key: "previewCodeFontSize", label: "prefs.previewCodeFontSize", min: 10, max: 18, step: 1, unit: " px" },
   { key: "previewCodeLineHeight", label: "prefs.previewCodeLineHeight", min: 120, max: 200, step: 5, unit: "%" },
@@ -173,6 +221,15 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   /** Conversations hidden from the sidebar; restorable from Settings → 回收站. */
   archivedSessions: ArchivedSession[];
   pinnedSessions: PinnedSession[];
+  /** A single click opens a conversation, file or task in the pane's one preview tab, which the next one replaces
+   * (VS Code's workbench.editor.enablePreview); off: every open keeps its tab. Settings › Chat layout. */
+  previewTabs: boolean;
+  /** The note on preview tabs (T04) was shown, once, when the first preview tab appeared. */
+  previewTabsHinted: boolean;
+  /** Which layout defaults the saved values were chosen under (layoutRevision). */
+  layoutRev: number;
+  /** The side panel (UI v3 T03): read and changed through sidePanel() and updateSidePanel(). */
+  side: SidePanel;
 }
 export const defaultFontSize = 18;
 export const composerLineRange = { min: 3, max: 30 } as const;
@@ -215,6 +272,10 @@ const defaults: DesktopState = {
   connections: [],
   archivedSessions: [],
   pinnedSessions: [],
+  previewTabs: true,
+  previewTabsHinted: false,
+  layoutRev: layoutRevision,
+  side: defaultSidePanel,
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
 const listeners = new Set<() => void>();
@@ -237,12 +298,70 @@ function target(value: unknown): ChatTarget | null {
         sessionId: row.sessionId,
         title: row.title,
         ...(row.draft === true && row.sessionId === "" && { draft: true as const }),
+        // Tabs saved before preview tabs have none: they all stay (T04).
+        ...(row.preview === true && { preview: true as const }),
       }
     : null;
 }
 const maxTabs = 200;
 const targets = (value: unknown): ChatTarget[] => Array.isArray(value)
   ? value.map(target).filter((tab): tab is ChatTarget => !!tab).slice(0, maxTabs) : [];
+
+const text = (value: unknown, max = 4096): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
+function sideTab(value: unknown): SideTab | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>, owner = row.owner as Record<string, unknown> | undefined;
+  if (!text(row.key) || !(sideTabKinds as readonly unknown[]).includes(row.kind) || typeof row.title !== "string") return null;
+  const lines = Array.isArray(row.lines) && row.lines.length === 2 && row.lines.every(n => Number.isInteger(n) && n > 0) ? row.lines as [number, number] : undefined;
+  return {
+    key: row.key, kind: row.kind as SideTabKind, title: row.title,
+    ...(owner && typeof owner === "object" && typeof owner.workspaceId === "string" && typeof owner.sessionId === "string"
+      && { owner: { workspaceId: owner.workspaceId, sessionId: owner.sessionId } }),
+    ...(text(row.path) && { path: row.path }),
+    ...(lines && { lines }),
+    ...(row.preview === true && { preview: true as const }),
+    ...(Array.isArray(row.expanded) && { expanded: row.expanded.filter(item => text(item)).slice(0, 1000) as string[] }),
+  };
+}
+function sideGroup(value: unknown): SideGroup {
+  const row = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const tabs = Array.isArray(row.tabs) ? row.tabs.map(sideTab).filter((tab): tab is SideTab => !!tab).slice(0, maxTabs) : [];
+  return { tabs, shown: text(row.shown) ? row.shown : null };
+}
+const sideWidth = (value: unknown) => Number.isInteger(value) && (value as number) >= 200 && (value as number) <= 4000 ? value as number : undefined;
+/**
+ * The stored side panel; anything malformed takes its default. Before UI v3 the file preview kept only its width, under
+ * a key of its own (`legacyWidth`, ArtifactDrawer's 'lectern.artifact.width').
+ */
+export function sidePanelOf(value: unknown, legacyWidth?: string | null): SidePanel {
+  const row = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  const groups = Array.isArray(row?.groups) && row.groups.length ? row.groups.slice(0, 2).map(sideGroup) : [{ tabs: [], shown: null }];
+  const width = sideWidth(row ? row.width : legacyWidth == null ? undefined : Number(legacyWidth)), widthColumns = sideWidth(row?.widthColumns);
+  return normalizedSide({
+    open: row?.open === true,
+    groups: groups as SidePanel["groups"],
+    active: row?.active === 1 ? 1 : 0,
+    direction: row?.direction === "columns" ? "columns" : "rows",
+    ratio: bounded(row?.ratio, 0.2, 0.8, 0.5),
+    ...(width && { width }),
+    ...(widthColumns && { widthColumns }),
+  });
+}
+/** The side panel without the tabs of conversations `open` says are no longer open in either pane (a file's tab has no
+ * owner and stays). The same object when none goes. */
+export function sideWithOwners(panel: SidePanel, open: (owner: SideOwner) => boolean): SidePanel {
+  if (!panel.groups.some(group => group.tabs.some(tab => tab.owner && !open(tab.owner)))) return panel;
+  const groups = panel.groups.map(group => {
+    const at = group.tabs.findIndex(tab => tab.key === group.shown);
+    const tabs = group.tabs.filter(tab => !tab.owner || open(tab.owner));
+    if (tabs.length === group.tabs.length) return group;
+    // The shown tab gone: the nearest one still there to its right, else to its left.
+    const shown = tabs.some(tab => tab.key === group.shown) ? group.shown
+      : group.tabs.slice(at + 1).find(tab => tabs.includes(tab))?.key ?? group.tabs.slice(0, Math.max(at, 0)).reverse().find(tab => tabs.includes(tab))?.key ?? null;
+    return { tabs, shown };
+  });
+  return normalizedSide({ ...panel, groups: groups as SidePanel["groups"] });
+}
 export function validHost(host: string) {
   return (
     host.length <= 255 &&
@@ -267,17 +386,22 @@ function pinnedSessionsOf(value: unknown): PinnedSession[] {
   }
   return rows;
 }
-/** The state with its tabs matching its panes (preferences from before the tabs have none). */
+/** The state with its tabs matching its panes (preferences from before the tabs have none), and without side panel tabs of
+ * conversations no longer open in a pane (T01: a conversation's last tab closed, or a preview tab replaced). */
 function withTabs(layout: DesktopState): DesktopState {
   const tabs = normalizedTabs(layout);
-  return tabs === layout.tabs ? layout : { ...layout, tabs };
+  const next = tabs === layout.tabs ? layout : { ...layout, tabs };
+  const open = new Set([...next.tabs.primary, ...next.split ? next.tabs.secondary : []].map(tab => archiveKey(tab.workspaceId, tab.sessionId)));
+  const side = sideWithOwners(next.side, owner => open.has(archiveKey(owner.workspaceId, owner.sessionId)));
+  return side === next.side ? next : { ...next, side };
 }
 export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopState {
   try {
     const store = storage ?? window.localStorage;
     const p = JSON.parse(store.getItem(desktopPreferencesKey) ?? "null");
     const legacy = () => { try { return store.getItem(legacyExpandedKey); } catch { return null; } };
-    if (!p || typeof p !== "object") return { ...defaults, sidebarFolds: sidebarFoldsOf(undefined, legacy()) };
+    const legacyWidth = () => { try { return store.getItem(legacyArtifactWidthKey); } catch { return null; } };
+    if (!p || typeof p !== "object") return { ...defaults, sidebarFolds: sidebarFoldsOf(undefined, legacy()), side: sidePanelOf(undefined, legacyWidth()) };
     // Each setting is read independently: a missing or invalid one takes its default.
     const layout = { ...defaultChatLayout };
     for (const { key, min, max, step } of chatLayoutRanges) {
@@ -290,6 +414,10 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       preview[key] = min + Math.round((value - min) / step) * step;
     }
     for (const { key } of previewToggles) preview[key] = typeof p[key] === "boolean" ? p[key] : defaultPreview[key];
+    // Saved before the denser defaults: a value still at the old default takes the new one; one the user chose stays.
+    if (!(Number.isInteger(p.layoutRev) && p.layoutRev >= 1))
+      for (const [key, old] of Object.entries(previewDefaultsBefore) as [keyof typeof previewDefaultsBefore, number][])
+        if (preview[key] === old) preview[key] = defaultPreview[key];
     const colorTheme: unknown = p.colorTheme === "lagoon" ? "sky" : p.colorTheme;
     return withTabs({
       ...layout,
@@ -347,6 +475,10 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
             && typeof a.title === "string" && typeof a.archivedAt === "string").slice(-5000)
         : [],
       pinnedSessions: pinnedSessionsOf(p.pinnedSessions),
+      previewTabs: p.previewTabs !== false,
+      previewTabsHinted: p.previewTabsHinted === true,
+      layoutRev: layoutRevision,
+      side: sidePanelOf(p.side, "side" in p ? null : legacyWidth()),
     });
   } catch {
     return defaults;
@@ -377,9 +509,22 @@ export function reloadDesktopThemePreferences() {
   listeners.forEach(fn => fn());
 }
 
+/** Every preview tab kept: the panes' and the side panel's groups'. */
+function keptPreviews(layout: DesktopState): Pick<DesktopState, "tabs" | "panes" | "side"> {
+  const kept = (chat: ChatTarget) => { if (!chat.preview) return chat; const { preview: _, ...rest } = chat; return rest; };
+  const keptTab = (tab: SideTab) => { if (!tab.preview) return tab; const { preview: _, ...rest } = tab; return rest; };
+  return {
+    tabs: { primary: layout.tabs.primary.map(kept), secondary: layout.tabs.secondary.map(kept) },
+    panes: { primary: layout.panes.primary && kept(layout.panes.primary), secondary: layout.panes.secondary && kept(layout.panes.secondary) },
+    side: { ...layout.side, groups: layout.side.groups.map(group => ({ ...group, tabs: group.tabs.map(keptTab) })) as SidePanel["groups"] },
+  };
+}
 export function setDesktop(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
-  if ("panes" in patch || "tabs" in patch || "split" in patch) state = withTabs(state);
+  // Preview tabs turned off: the preview tabs there are kept at once (VS Code's "Pin preview editor once user disables preview").
+  if (patch.previewTabs === false) state = { ...state, ...keptPreviews(state) };
+  if ("side" in patch) state = { ...state, side: normalizedSide(state.side) };
+  if ("panes" in patch || "tabs" in patch || "split" in patch || "side" in patch) state = withTabs(state);
   try {
     localStorage.setItem(
       desktopPreferencesKey,
@@ -453,10 +598,26 @@ export function showChat(view: ChatView, chat: ChatTarget | null) {
   if (sameTarget(shown, chat) && (!chat || shown?.title === chat.title || !chat.title)) return;
   applyLayout(replacedTab(state, view, chat));
 }
-/** Opens a tab of `chat` in `view` (a click in the sidebar, a new chat), or shows its tab there. */
-export function openChat(view: ChatView, chat: ChatTarget) {
-  applyLayout(openedTab(state, view, chat));
+/**
+ * Opens a tab of `chat` in `view`, or shows its tab there (T02). `keep` (the default): to stay, as a double click, Enter,
+ * a new chat or the command center open it (a preview tab of it is kept); false: as the pane's preview tab, replacing
+ * the one there, as a single click in the sidebar does. Preview tabs turned off (Settings), every open keeps.
+ */
+export function openChat(view: ChatView, chat: ChatTarget, { keep = true }: { keep?: boolean } = {}) {
+  applyLayout(openedTab(state, view, chat, { keep: keep || !state.previewTabs }));
 }
+/** The preview tab of `chat` in `view` stays (double-clicked, Keep Open, or worked in); nothing for a kept tab. */
+export function keepChatTab(view: ChatView, chat: ChatTarget) {
+  const patch = keptTab(state, view, chat);
+  if (patch) setDesktop(patch);
+}
+/** Keeps `chat`'s tab wherever it is a preview tab (worked in from the sidebar: renamed, its settings file changed). */
+export function keepChatTabs(chat: ChatTarget) {
+  for (const view of ["primary", "secondary"] as const) keepChatTab(view, chat);
+}
+/** Whether `view`'s tab of `chat` is its preview tab. */
+export const isPreviewTab = (layout: Pick<DesktopState, "tabs">, view: ChatView, chat: ChatTarget | null) =>
+  !!chat && !!layout.tabs[view].find(tab => sameChat(tab, chat))?.preview;
 export function closeChatTab(view: ChatView, chat: ChatTarget) {
   markNavigated();
   applyLayout(closedTab(state, view, chat));
@@ -523,12 +684,25 @@ export function endChatDrag() { draggedChat = null; }
 export const currentChatDrag = () => draggedChat;
 export const chatDragType = "application/x-lectern-chat";
 export const workspaceDragType = "application/x-lectern-workspace";
-export function readDraggedChat(data: DataTransfer) {
+/** The conversation of a drag's data (its chatDragType text); dropped, it is a kept tab. */
+export function draggedChatOf(text: string) {
   try {
-    return target(JSON.parse(data.getData(chatDragType)));
+    const chat = target(JSON.parse(text));
+    if (!chat?.preview) return chat;
+    const { preview: _, ...kept } = chat;
+    return kept;
   } catch {
     return null;
   }
+}
+export const readDraggedChat = (data: DataTransfer) => draggedChatOf(data.getData(chatDragType));
+
+/** The side panel (UI v3 T01): B's components read it here and change it only through updateSidePanel. */
+export const sidePanel = (layout: Pick<DesktopState, "side"> = state) => layout.side;
+/** Changes the side panel; the result is made whole (normalizedSide) and saved. */
+export function updateSidePanel(change: (panel: SidePanel) => SidePanel) {
+  const side = change(state.side);
+  if (side !== state.side) setDesktop({ side });
 }
 export function orderProjects<T extends { id: string }>(
   projects: T[],

@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Code, Copy, Download, File, FileCode, FileImage, FileJson, FileQuestion, FileText, Loader2, Paperclip, RefreshCw, TextSelect, WrapText, X } from 'lucide-react';
+import { fileKind, type FileKind } from './file-kind';
+import { copyWithToast, showContextMenu, type MenuEntry } from './ContextMenu';
+import { pointedContent, selectionWithin } from './message-menus';
+import type { ArtifactPreview, MessageAttachment, Workspace } from '../shared/types';
+import { ArtifactMarkdown } from './ArtifactLinks';
+import { CodePreview } from './CodePreview';
+import { useDesktopState } from './desktop-state';
+import { isRelativePath, parentPath, pathBasename, type LineRange, type OpenPath } from './artifact-paths';
+import { ArtifactReferenceScope } from './ArtifactReferenceScope';
+import { FileTree, type TreeOpen } from './FileTree';
+import { t } from '../shared/i18n';
+import { LARGE_TEXT_BYTES, TEXT_OPEN_BYTES } from '../shared/preview-limits';
+import './artifacts.css';
+
+const fileIcons: Record<FileKind, typeof File> = { script: FileCode, data: FileJson, doc: FileText, style: FileCode, media: FileImage, other: File };
+const FileIcon = ({ 'data-kind': kind, ...props }: { className?: string; 'data-kind': FileKind; 'aria-hidden': 'true' }) => {
+  const Icon = fileIcons[kind];
+  return <Icon data-kind={kind} {...props} />;
+};
+
+export type FileTarget = { path: string; lines?: LineRange } | { attachment: MessageAttachment };
+function errorText(error: unknown) {
+  return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+}
+function sizeLabel(size: number) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+const kinds = { directory: 'files.kindDirectory', markdown: 'files.kindMarkdown', code: 'files.kindCode', text: 'files.kindText', document: 'files.kindDocument',
+  image: 'files.kindImage', pdf: 'files.kindPdf', video: 'files.kindVideo', audio: 'files.kindAudio', binary: 'files.kindBinary' } as const;
+
+function MediaPreview({ preview }: { preview: ArtifactPreview }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  const playable = preview.kind === 'video' || preview.kind === 'audio';
+  useEffect(() => {
+    if (!preview.data) return;
+    const blob = new Blob([new Uint8Array(preview.data)], { type: preview.kind === 'pdf' ? 'application/pdf' : preview.mime });
+    // Players seek inside a blob URL; a data URL would copy the whole file into a string.
+    if (playable) {
+      const value = URL.createObjectURL(blob);
+      setUrl(value);
+      return () => URL.revokeObjectURL(value);
+    }
+    const reader = new FileReader();
+    reader.onload = () => setUrl(String(reader.result));
+    reader.onerror = () => setFailed(true);
+    reader.readAsDataURL(blob);
+    return () => {
+      reader.onload = reader.onerror = null;
+      if (reader.readyState === FileReader.LOADING) reader.abort();
+    };
+  }, [preview, playable]);
+  if (failed) return <p className="artifact-note">{playable ? t('files.cannotPlay', { kind: t(kinds[preview.kind]) }) : t('files.cannotDecode')}</p>;
+  if (!url) return <div className="artifact-loading" role="status"><Loader2 size={17} className="rotating" />{t('files.loading')}</div>;
+  if (preview.kind === 'pdf') return <iframe className="artifact-pdf" title={t('files.pdfPreview', { name: preview.name })} src={url + '#toolbar=1&navpanes=0&view=FitH'} />;
+  if (preview.kind === 'video') return <div className="artifact-video">
+    <video src={url} controls preload="metadata" aria-label={t('files.videoLabel', { name: preview.name })} onError={() => setFailed(true)} />
+  </div>;
+  if (preview.kind === 'audio') return <div className="artifact-audio">
+    <audio src={url} controls preload="metadata" aria-label={t('files.audioLabel', { name: preview.name })} onError={() => setFailed(true)} />
+  </div>;
+  return <div className="artifact-image"><img src={url} alt={preview.name} onError={() => setFailed(true)} /></div>;
+}
+
+
+interface Props {
+  workspace: Workspace;
+  /** The conversation an attachment belongs to (it is read through it). */
+  sessionId?: string;
+  target: FileTarget;
+  /** The conversation's name for an attachment's path row; clicking it shows that conversation. */
+  owner?: { name: string; show(): void };
+  /** A link in the file, a folder's entry: opened in the panel, `from` this tab. */
+  onOpen(path: string, lines: LineRange | undefined, how: TreeOpen): void;
+  onClose(): void;
+  /** The root's classes: in the side panel, its slot (with the file preview's class that tests and styles know). */
+  className?: string;
+}
+
+/**
+ * A file's or an attachment's tab (UI v3, T03 and V04): one path row (where it is, its kind and size, its tools), then
+ * the content as the preview always showed it: code with line numbers, Markdown rendered or as source, text, images,
+ * PDF, audio and video. A folder shows as a tree of its own. Read once; again on 重新读取.
+ */
+export function FileView({ workspace, sessionId, target, owner, onOpen, onClose, className = 'side-slot artifact-drawer' }: Props) {
+  const [preview, setPreview] = useState<ArtifactPreview>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [chosenSource, setSource] = useState<boolean>();
+  const prefs = useDesktopState();
+  const [chosenWrap, setWrap] = useState<boolean>();
+  const wrap = chosenWrap ?? prefs.previewWrap;
+  /** The user chose to open a file too large to open at once. */
+  const [whole, setWhole] = useState(false);
+  const lines = 'path' in target ? target.lines : undefined;
+  // Cited lines are lines of the source; a large file is not rendered as Markdown unless asked.
+  const source = chosenSource ?? (!!lines || (preview?.size ?? 0) > TEXT_OPEN_BYTES);
+  const request = useRef<{ attempt: number; value: Promise<ArtifactPreview> }>(null);
+  const identity = 'path' in target ? target.path : target.attachment.id;
+  useEffect(() => {
+    let active = true;
+    // React StrictMode replays effects. Reuse this read, including its native access prompt.
+    if (!request.current || request.current.attempt !== attempt) request.current = {
+      attempt, value: 'path' in target ? window.desktop.previewArtifact(workspace.id, target.path, whole)
+        : window.desktop.previewMessageAttachment(workspace.id, sessionId ?? '', target.attachment.id),
+    };
+    request.current.value.then(value => { if (active) setPreview(value); }, error => { if (active) setError(errorText(error)); });
+    return () => { active = false; };
+  }, [workspace.id, sessionId, identity, attempt, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reload = () => { setPreview(undefined); setError(''); setAttempt(value => value + 1); };
+  const path = preview?.path ?? ('path' in target ? target.path : target.attachment.name);
+  const title = path === '.' ? workspace.name : preview?.name || pathBasename(path);
+  const open: OpenPath = (next, nextLines) => onOpen(next, nextLines, {});
+  async function download() {
+    setSaving(true);
+    setSaveError('');
+    try {
+      const complete = 'path' in target ? await window.desktop.downloadArtifact(workspace.id, preview?.path ?? target.path)
+        : await window.desktop.downloadMessageAttachment(workspace.id, sessionId ?? '', target.attachment.id);
+      setSaved(complete);
+    } catch (error) { setSaveError(errorText(error)); }
+    finally { setSaving(false); }
+  }
+  function menu(event: React.MouseEvent<HTMLElement>) {
+    const selected = selectionWithin(event.currentTarget).trim(), linked = pointedContent(event.target).file;
+    const filePath = 'path' in target ? (path === '.' ? workspace.cwd : path) : undefined;
+    const text = preview?.text !== undefined && preview.kind !== 'directory' ? preview.text : undefined;
+    const parent = 'path' in target ? parentPath(path) : undefined;
+    const entries: (MenuEntry | false)[] = [
+      !!selected && { label: t('files.copySelection'), icon: <TextSelect size={14} />, onSelect: () => copyWithToast(selected) },
+      !!linked && { label: t('files.previewLinked'), icon: <FileText size={14} />, onSelect: () => open(linked) },
+      !!linked && { label: t('files.copyLinkedPath'), icon: <Copy size={14} />, onSelect: () => copyWithToast(linked) },
+      'separator',
+      !!text && { label: t('files.copyContent'), icon: <Copy size={14} />, onSelect: () => copyWithToast(text, t(preview?.truncated ? 'files.copiedPartial' : 'files.copied')) },
+      !!filePath && { label: t('files.copyPath'), icon: <Copy size={14} />, onSelect: () => copyWithToast(filePath) },
+      { label: t('files.copyName'), icon: <Copy size={14} />, onSelect: () => copyWithToast(title) },
+      !!preview && preview.kind !== 'directory' && { label: t('files.downloadOriginal'), icon: <Download size={14} />, onSelect: download },
+      'separator',
+      preview?.kind === 'markdown' && preview.text !== undefined && { label: t(source ? 'files.showRendered' : 'files.showSource'), icon: <Code size={14} />, onSelect: () => setSource(!source) },
+      !!parent && { label: t('files.openParent'), icon: <FileText size={14} />, onSelect: () => open(parent) },
+      { label: t('files.reload'), icon: <RefreshCw size={14} />, onSelect: reload },
+      { label: t('files.closeTab'), icon: <X size={14} />, onSelect: onClose },
+    ];
+    showContextMenu(event, entries, t('files.filePreview'));
+  }
+  // The path row: a file's folder, then its directories, then its name; an attachment's conversation first.
+  const parts = 'path' in target && path !== '.' ? path.replace(/^\.\//, '').split('/').filter(Boolean) : [];
+  const textual = preview?.text !== undefined && preview.kind !== 'directory' && !preview.large && !(preview.kind === 'markdown' && !source);
+  let crumbs: ReactNode;
+  if ('attachment' in target) crumbs = <>{owner && <button type="button" onClick={owner.show}>{owner.name}</button>}<span>{t('files.sessionAttachment')}</span>
+    <span><Paperclip aria-hidden="true" /><span>{title}</span></span></>;
+  else crumbs = <>{isRelativePath(path) ? <span title={workspace.cwd}>{workspace.name}</span> : null}
+    {parts.slice(0, -1).map((part, index) => <span key={index}>{part}</span>)}
+    {path !== '.' && <span title={path}><FileIcon className="side-tab-icon" data-kind={fileKind(path)} aria-hidden="true" /><span>{parts.at(-1) ?? title}</span></span>}</>;
+  return <div className={className} data-artifact-path={path} data-artifact-kind={preview?.kind} onContextMenu={menu}>
+    <div className="side-crumbs">
+      <div className="side-path">{crumbs}</div>
+      {preview && <span className="side-facts" title={t(kinds[preview.kind])}>{preview.kind === 'directory' ? t(kinds.directory) : sizeLabel(preview.size)}</span>}
+      <span className="side-tools">
+        {textual && <button type="button" className="side-tool" aria-pressed={wrap} aria-label={t('files.wrap')} title={t('files.wrap')} onClick={() => setWrap(!wrap)}><WrapText /></button>}
+        {preview?.kind === 'markdown' && preview.text !== undefined && <button type="button" className="side-tool" aria-pressed={source} data-view-switch
+          aria-label={t(source ? 'files.showRendered' : 'files.showSource')} title={t(source ? 'files.showRendered' : 'files.showSource')} onClick={() => setSource(!source)}><Code /></button>}
+        {preview && preview.kind !== 'directory' && <button type="button" className="side-tool" disabled={saving} aria-label={t('files.downloadOriginal')}
+          title={t(saving ? 'files.saving' : saved ? 'files.saved' : 'files.downloadOriginal')} onClick={() => void download()}>{saved ? <Check /> : <Download />}</button>}
+      </span>
+    </div>
+    {saveError && <p role="alert" className="artifact-error">{saveError}</p>}
+    <div className={'artifact-content' + (preview?.kind === 'pdf' ? ' artifact-content-pdf' : '')}>
+      {error ? <div className="artifact-unavailable" role="alert"><FileQuestion size={27} /><strong>{t('files.cannotOpen')}</strong><p>{error}</p>
+        <button className="secondary-button" onClick={() => { setError(''); setAttempt(value => value + 1); }}><RefreshCw size={13} />{t('files.retry')}</button>
+      </div> : !preview ? <div className="artifact-loading" role="status"><Loader2 size={17} className="rotating" />{t('files.reading')}</div> : <>
+        {preview.notice && <p className="artifact-note">{preview.notice}</p>}
+        {preview.large ? <div className="artifact-unavailable artifact-large" role="group" aria-label={t('files.largeTitle', { size: sizeLabel(preview.size) })}>
+          <FileText size={27} /><strong>{t('files.largeTitle', { size: sizeLabel(preview.size) })}</strong>
+          <p>{preview.size > LARGE_TEXT_BYTES ? t('files.largeOpensPart', { limit: LARGE_TEXT_BYTES / 1024 / 1024 }) : t('files.largeOpensSlowly')}</p>
+          <div className="artifact-large-actions">
+            <button type="button" className="primary-button" onClick={() => { setWhole(true); setPreview(undefined); setAttempt(value => value + 1); }}>{t('files.openAnyway')}</button>
+            <button type="button" className="secondary-button" disabled={saving} onClick={() => void download()}><Download size={13} />{t('files.downloadToComputer')}</button>
+          </div>
+        </div>
+        : preview.kind === 'directory' ? <FolderTree workspaceId={workspace.id} root={preview.path} onOpen={(next, how) => onOpen(next, undefined, how)} />
+          : preview.kind === 'markdown' && preview.text !== undefined && !source ? <div className="markdown artifact-markdown"><ArtifactReferenceScope workspace={workspace} file={'path' in target ? preview.path : undefined}>
+            <ArtifactMarkdown text={preview.text} onOpen={open} inlineImages={'path' in target} /></ArtifactReferenceScope></div>
+          : preview.text === '' ? <p className="artifact-note">{t('files.emptyFile')}</p>
+          : preview.text !== undefined && preview.kind !== 'document' ? <CodePreview className="artifact-text" text={preview.text} name={preview.name}
+            highlight={prefs.previewHighlight && preview.kind !== 'text' && preview.size <= TEXT_OPEN_BYTES} lineNumbers={prefs.previewLineNumbers} wrap={wrap} focus={lines} />
+          : preview.text !== undefined ? <pre className="artifact-text artifact-document" data-wrap={wrap}>{preview.text}</pre>
+          : (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'video' || preview.kind === 'audio') && preview.data ? <MediaPreview preview={preview} />
+          : <div className="artifact-unavailable"><FileQuestion size={29} /><strong>{t(preview.truncated ? 'files.tooLarge' : 'files.unsupported')}</strong>
+            <p>{t('files.downloadToOpen')}</p></div>}
+        {preview.truncated && preview.text !== undefined && !preview.notice && <p className="artifact-note">{t('files.partial')}</p>}
+      </>}
+    </div>
+  </div>;
+}
+
+/** A folder opened in its own tab (a link to it): a tree of it, its folders opening in place. */
+function FolderTree({ workspaceId, root, onOpen }: { workspaceId: string; root: string; onOpen(path: string, how: TreeOpen): void }) {
+  const [expanded, setExpanded] = useState<string[]>([]);
+  return <FileTree workspaceId={workspaceId} root={root} expanded={expanded} onExpanded={setExpanded} onOpen={onOpen} refresh={0} />;
+}

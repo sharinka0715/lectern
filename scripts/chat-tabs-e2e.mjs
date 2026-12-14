@@ -2,7 +2,11 @@
 // Conversation tabs: a click in the sidebar opens a tab (or shows its tab), tabs switch the
 // pane, × and the middle button close them (the neighbour shows), Ctrl+Tab steps through them,
 // drags reorder them and move them to the other pane, the last tab of a pane closes it, and
-// the tabs come back after a restart. Screenshots in test-results/chat-tabs/.
+// the tabs come back after a restart. Preview tabs (UI v3 T02): a single click opens the pane's
+// one preview tab, replaced by the next; a double click, Enter, the middle button, the command
+// center, a drag, typing or Keep Open in its menu keep it; it stays a preview across a restart; the
+// setting turns it off; preferences from before it come back kept. Screenshots in
+// test-results/chat-tabs/.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +14,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { expectPreview, openKept } from './fixtures/tabs.mjs';
 
 const output = path.resolve('test-results', 'chat-tabs');
 await rm(output, { recursive: true, force: true });
@@ -97,9 +102,9 @@ try {
   await launch();
   // The folder's newest conversation opens by itself at launch, in a tab.
   await expectTabs('primary', ['05'], '05', 'launch');
-  await row('01').click();
+  await openKept(page, row('01'));
   await expectTabs('primary', ['05', '01'], '01', 'a click in the sidebar opens a tab right of the shown one');
-  await row('02').click();
+  await openKept(page, row('02'));
   await expectTabs('primary', ['05', '01', '02'], '02');
   await tab('primary', '01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'a tab shows its conversation');
@@ -113,8 +118,8 @@ try {
   await tab('primary', '05').click({ button: 'middle' });
   await expectTabs('primary', ['02'], '02', 'the middle button closes a tab');
   results.close = true;
-  await row('01').click();
-  await row('03').click();
+  await openKept(page, row('01'));
+  await openKept(page, row('03'));
   await expectTabs('primary', ['02', '01', '03'], '03');
   await pane('primary').getByText(reply(chatTitle('03')), { exact: true }).click();
   await page.keyboard.press('Control+Tab');
@@ -164,11 +169,125 @@ try {
   await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['02', '01'], '01', 'closing the new chat shows its left neighbour');
   results.draft = true;
-  // The tabs come back after a restart.
+  // Preview tabs (UI v3 T02): a single click opens the pane's one preview tab, its title in italics, the focus left in
+  // the sidebar; the next single click replaces it. Said once, the first time.
+  await row('03').click();
+  await expectTabs('primary', ['02', '01', '03'], '03', 'a single click: a preview tab right of the shown one');
+  await expectPreview(page, 'primary', chatTitle('03'));
+  await page.locator('.context-toast', { hasText: '单击是临时打开' }).waitFor();
+  assert.equal(await row('03').evaluate(el => document.activeElement === el), true, 'the focus stays in the sidebar');
+  await page.screenshot({ path: path.join(output, 'preview.png') });
+  await row('04').click();
+  await expectTabs('primary', ['02', '01', '04'], '04', 'the next single click replaces it, in its place');
+  await expectPreview(page, 'primary', chatTitle('04'));
+  await tab('primary', '02').click();
+  await row('03').click();
+  await expectTabs('primary', ['02', '03', '01'], '03', 'from a kept tab: right of it, the preview tab elsewhere gone');
+  assert.match(await tab('primary', '03').getAttribute('title'), /预览：双击标题保持打开/);
+  await tab('primary', '03').dblclick();
+  await expectPreview(page, 'primary', null);
+  results.previewReplaced = true;
+  // The keyboard: Space previews (the focus staying), Enter keeps; the middle button keeps.
+  await row('04').focus();
+  await page.keyboard.press('Space');
+  await expectTabs('primary', ['02', '03', '04', '01'], '04', 'Space');
+  await expectPreview(page, 'primary', chatTitle('04'));
+  assert.equal(await row('04').evaluate(el => document.activeElement === el), true, 'Space leaves the focus in the sidebar');
+  await page.keyboard.press('Enter');
+  await expectPreview(page, 'primary', null);
+  await row('05').click({ button: 'middle' });
+  await expectTabs('primary', ['02', '03', '04', '05', '01'], '05', 'the middle button');
+  await expectPreview(page, 'primary', null);
+  // The command center opens to keep; back and forward reopen a closed one as the preview tab.
+  await tab('primary', '05').click({ button: 'middle' });
+  await expectTabs('primary', ['02', '03', '04', '01'], '01');
+  await page.locator('.window-titlebar').getByRole('button', { name: '命令中心' }).click();
+  const pick = page.getByRole('dialog', { name: '命令中心' });
+  await pick.getByRole('combobox').fill(chatTitle('05'));
+  await pick.locator('[role="option"][data-kind="chat"]').first().click();
+  await expectTabs('primary', ['02', '03', '04', '01', '05'], '05', 'the command center');
+  await expectPreview(page, 'primary', null);
+  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await expectTabs('primary', ['02', '03', '04', '01'], '01');
+  await page.locator('.window-titlebar').getByRole('button', { name: '后退' }).click();
+  await expectTabs('primary', ['02', '03', '04', '01', '05'], '05', 'back');
+  await expectPreview(page, 'primary', chatTitle('05'));
+  // Dragged, it stays.
+  await drag(pane('primary').locator('.chat-tab').nth(4), pane('primary').locator('.chat-tab').nth(0));
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '05', 'dragged');
+  await expectPreview(page, 'primary', null);
+  results.previewEntries = true;
+  // A click on the folder previews its new chat; typing in it keeps the tab (an edited file stays in VS Code).
+  const draftTitle = '新对话 · 设计稿';
+  await page.locator('.workspace-row[data-workspace-id="designs"] .workspace-select').click();
+  await expectPreview(page, 'primary', draftTitle);
+  assert.equal(await pane('primary').locator('.chat-tab[data-preview] .chat-tab-title').evaluate(el => el.classList.contains('draft')), true);
+  const box = pane('primary').locator('form.composer textarea');
+  await box.click();
+  await page.keyboard.type('想法');
+  await expectPreview(page, 'primary', null);
+  await box.fill('');
+  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '02');
+  results.previewTyped = true;
+  // Keep Open, first in a preview tab's menu (only there), keeps it.
+  await tab('primary', '04').click({ button: 'middle' });
+  await row('04').click();
+  await expectPreview(page, 'primary', chatTitle('04'));
+  // Ctrl+K only focuses the sidebar's filter (no Ctrl+K Enter chord: the user's choice); Enter there keeps nothing.
+  await page.keyboard.press('Control+K');
+  await page.waitForFunction(() => document.activeElement?.matches('.project-filter input'));
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  await expectPreview(page, 'primary', chatTitle('04'));
+  await page.keyboard.press('Escape');
+  await tab('primary', '04').click({ button: 'right' });
+  const keepOpen = page.getByRole('menuitem', { name: '保持打开' });
+  assert.equal(await page.getByRole('menuitem').first().textContent(), '保持打开', 'first in the menu');
+  await keepOpen.click();
+  await expectPreview(page, 'primary', null);
+  await tab('primary', '04').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '关闭页签' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: '保持打开' }).count(), 0, 'not on a kept tab');
+  await page.keyboard.press('Escape');
+  results.previewKeepOpen = true;
+  // A preview tab is one again after a restart; the tabs come back.
+  await tab('primary', '03').click({ button: 'middle' });
+  await row('03').click();
+  await expectTabs('primary', ['05', '02', '04', '03', '01'], '03');
   await app.close();
   await launch();
-  await expectTabs('primary', ['02', '01'], '01', 'restored after a restart');
+  await expectTabs('primary', ['05', '02', '04', '03', '01'], '03', 'restored after a restart');
+  await expectPreview(page, 'primary', chatTitle('03'));
   results.restart = true;
+  // Settings › Chat layout › Preview tabs off: the preview tab is kept at once, and a single click opens to keep.
+  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  await settings.getByRole('button', { name: '聊天排版' }).click();
+  await settings.getByRole('checkbox', { name: '预览页签', exact: true }).uncheck();
+  await settings.getByRole('button', { name: '关闭设置' }).click();
+  await expectPreview(page, 'primary', null);
+  await tab('primary', '04').click({ button: 'middle' });
+  await row('04').click();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '04', 'preview tabs off: a single click keeps');
+  await expectPreview(page, 'primary', null);
+  results.previewOff = true;
+  // Preferences saved before preview tabs (none of their fields): the tabs come back kept, preview tabs are on, and
+  // the first preview tab is explained again.
+  await page.evaluate(key => {
+    const saved = JSON.parse(localStorage.getItem(key));
+    for (const field of ['previewTabs', 'previewTabsHinted', 'layoutRev', 'side']) delete saved[field];
+    localStorage.setItem(key, JSON.stringify(saved));
+  }, 'lectern.desktop.preferences.v1');
+  await page.reload();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '04', 'old preferences');
+  await expectPreview(page, 'primary', null);
+  await tab('primary', '02').click({ button: 'middle' });
+  await row('02').click();
+  await expectTabs('primary', ['05', '03', '04', '02', '01'], '02', 'old preferences: a single click previews, beside the kept tabs');
+  await expectPreview(page, 'primary', chatTitle('02'));
+  await page.locator('.context-toast', { hasText: '单击是临时打开' }).waitFor();
+  results.previewMigrated = true;
   await page.screenshot({ path: path.join(output, 'restored.png') });
   console.log(JSON.stringify({ success: true, output, results }));
 } catch (error) {

@@ -123,7 +123,7 @@ export const activity = {
   subagentColumn: ['子代理', 'Subagents'],
   subagentList: ['这个对话的子代理', "This conversation's subagents"],
   closeSubagents: ['关闭子代理栏', 'Close the subagent column'],
-  openSubagents: ['在右侧后台任务栏打开', 'Open in the task column'],
+  openSubagents: ['在右侧栏的「活动」页签中打开', "Open in the side panel's Activity tab"],
   viewConversation: ['查看对话', 'View conversation'],
   viewConversationTitle: ['在右侧后台任务栏查看「{title}」的对话', 'Show the conversation of “{title}” in the task column'],
   subagentNone: ['这个对话还没有子代理。', 'This conversation has no subagents yet.'],

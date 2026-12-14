@@ -10,22 +10,27 @@
 .rewind-choices button span,.rewind-panel blockquote,.turn-queue li{overflow-wrap:anywhere;white-space:pre-wrap}
 .rewind-choices button[aria-current=true]{background:var(--selected)}
 .rewind-panel button:disabled,.turn-text-action:disabled,.rewind-launch:disabled{opacity:.55;cursor:default}
-.rewind-picker.rewind-panel{position:fixed;inset:0;margin:auto;width:min(34rem,90vw);max-height:70vh;padding:calc(18 * var(--ui-px)) 18px;border-radius:var(--r-2xl);box-shadow:var(--shadow-modal)}
+/* The rewind picker is one of the app's dialogs (.modal): its width, padding, title bar and ring instead of a border. */
+.rewind-picker.rewind-panel{position:fixed;inset:0;margin:auto;width:min(var(--dialog-m),calc(100vw - 32px));max-height:88vh;padding:calc(24 * var(--ui-px)) 24px;border:0;border-radius:calc(var(--r-2xl) * var(--surface-corner-scale));box-shadow:var(--shadow-modal),var(--glass-ring)}
+.rewind-picker.rewind-panel > p{margin:calc(2 * var(--ui-px)) 0 calc(12 * var(--ui-px));font-size:var(--text-label)}
 .rewind-picker::backdrop{background:var(--backdrop)}
-.rewind-picker .rewind-choices button{gap:1rem;border-bottom:1px solid var(--line);border-radius:0;align-items:start}
+/* Its rows are menu rows: no rule between them, a quiet fill on hover. */
+.rewind-picker .rewind-choices button{gap:1rem;padding:calc(8 * var(--ui-px)) 10px;border-radius:var(--r-md);align-items:start}
+.rewind-picker .rewind-choices button:enabled:hover{background:var(--fill-quiet)}
 .rewind-picker .rewind-choices small{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .rewind-picker .rewind-choices span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .rewind-navigation{margin-top:calc(4 * var(--ui-px));display:flex;gap:5px}
 .rewind-panel blockquote{margin:calc(10 * var(--ui-px)) 0;padding:calc(4 * var(--ui-px)) 12px;border-left:3px solid var(--line-strong);color:var(--secondary-text)}
 /* The confirmation's choices (Claude Code's order), each with what it does. */
 .rewind-options{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin:calc(6 * var(--ui-px)) 0}
-.rewind-panel .rewind-options .rewind-choice{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:calc(2 * var(--ui-px));text-align:left;color:var(--text);padding:calc(7 * var(--ui-px)) 10px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.rewind-panel .rewind-options .rewind-choice{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:calc(2 * var(--ui-px));text-align:left;color:var(--text);padding:calc(7 * var(--ui-px)) 10px;border:0;border-radius:var(--r-md);background:var(--page-surface)}
 .rewind-panel .rewind-options .rewind-choice strong{font-weight:var(--fw-semibold);font-size:var(--text-label)}
 .rewind-panel .rewind-options .rewind-choice small{color:var(--muted);font-size:var(--text-meta);line-height:1.45}
-.rewind-panel .rewind-options .rewind-choice:enabled:hover{border-color:var(--line-strong)}
+.rewind-panel .rewind-options .rewind-choice:enabled:hover{background:var(--page-hover)}
 .rewind-panel .rewind-code-note{color:var(--text)}
 .rewind-context{display:flex;flex-direction:column;gap:calc(4 * var(--ui-px));margin:calc(6 * var(--ui-px)) 0;color:var(--muted);font-size:var(--text-meta)}
-.rewind-context input{font:inherit;font-size:var(--text-label);color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:calc(5 * var(--ui-px)) 8px}
+/* Its field is the dialogs' text field (styles.css), one size down. */
+.rewind-panel .rewind-context input{font-size:var(--text-label)}
 .rewind-panel .rewind-warning{color:var(--warning);font-size:var(--text-meta)}
 .rewind-choices .rewind-detail{display:block;color:var(--muted);font-size:var(--text-meta);margin-top:calc(2 * var(--ui-px))}
 .rewind-choices .rewind-steer-note{display:block;color:var(--muted);font-size:var(--text-meta);font-style:normal;margin-top:calc(2 * var(--ui-px))}

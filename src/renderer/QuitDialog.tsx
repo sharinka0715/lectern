@@ -111,7 +111,7 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
   const description = prompt.phase === 'failed' ? t('quit.failedMessage') : closing ? t('quit.closingNote') : choosing ? t('quit.idleMessage', { ...quitWords(prompt.sessions), kept: kept.length }) : t('quit.message', quitWords(prompt.sessions));
   return <dialog ref={dialog} className="modal quit-dialog" aria-labelledby="quit-dialog-title" data-phase={prompt.phase}
     onCancel={event => { event.preventDefault(); if (choosing) answer('back'); else if (!closing) answer('cancel'); }}>
-    <h2 id="quit-dialog-title">{title}</h2>
+    <div className="modal-header"><h2 id="quit-dialog-title">{title}</h2></div>
     <p className="modal-description">{description}</p>
     {kept.length && (choosing || closing || prompt.phase === 'failed') ? <>
       <h4 className="quit-list-title" data-list-title="close">{t('quit.willClose')} · {t('quit.machineCount', { count: targets.length })}</h4>
@@ -130,12 +130,12 @@ function QuitDialog({ prompt, platform }: { prompt: QuitPrompt; platform: string
       </div>
     </div>}
     {prompt.phase === 'confirm' && <label className="quit-remember">
-      <input type="checkbox" checked={remember} disabled={waiting} onChange={event => setRemember(event.currentTarget.checked)} />
+      <input type="checkbox" className="check" checked={remember} disabled={waiting} onChange={event => setRemember(event.currentTarget.checked)} />
       <span>{t('quit.remember')}<small>{t('quit.rememberHint')}</small></span>
     </label>}
     {closing ? <div className="quit-progress" role="status">
       <span>{t('quit.closingProgress', { done, total: targets.length })}</span>
-      <progress max={targets.length} value={done} />
+      <progress className="progress" max={targets.length} value={done} />
     </div> : <div className="modal-footer">
       {quitting && <span className="quit-waiting" role="status"><LoaderCircle size={14} className="rotating" />{t('quit.quitting')}</span>}
       <div className="spacer" />
@@ -176,7 +176,7 @@ export function QuitPreferenceSetting({ resetKey }: { resetKey: number }) {
   };
   return <>
     <label>{t('quit.settingLabel')}
-      <select aria-label={t('quit.settingLabel')} value={value ?? defaultQuitPreferences.whenRunning} disabled={!value}
+      <select className="picker" aria-label={t('quit.settingLabel')} value={value ?? defaultQuitPreferences.whenRunning} disabled={!value}
         onChange={event => change(event.target.value === 'leave' ? 'leave' : 'ask')}>
         <option value="ask">{t('quit.settingAsk')}</option>
         <option value="leave">{t('quit.settingLeave')}</option>

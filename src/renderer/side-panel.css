@@ -1,0 +1,123 @@
+/* The right panel (UI v3, T03 and V02): one for the window, right of the conversations. An editor group, as VS Code's:
+   the content on the conversation's paper, a hairline on its left, and at the top a strip of document tabs with one
+   22-high path row under it. One or two groups, one above the other or side by side. A narrow window shows it over
+   the conversations. Colours only through the --side-* tokens (styles.css, V01 addendum). */
+.side-panel { position: relative; flex: none; display: flex; flex-direction: column; width: clamp(340px, 38cqw, 560px); max-width: max(300px, calc(100% - 500px));
+  min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--side-line); background: var(--side-bg); color: var(--text); --panel-enter-shift: 12px; }
+.side-panel[data-direction="columns"] { flex-direction: row; }
+/* No room for the conversations' 500 beside it (SidePanelView measures): over them at the right edge, floating. */
+.side-panel[data-overlay] { position: absolute; inset: 0 0 0 auto; z-index: 45; box-shadow: var(--shadow-float); }
+.conversation-layout:has(> .side-panel[data-overlay]) { position: relative; }
+/* The left edge resizes the panel: a grabber on the hairline while the pointer, the focus or a drag is on it. */
+.side-resize { position: absolute; inset: 0 auto 0 0; z-index: 8; width: 8px; cursor: col-resize; touch-action: none; user-select: none; outline: none; -webkit-app-region: no-drag; }
+.side-resize::after, .side-sash::after { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 40px; translate: 0 -50%; border-radius: var(--r-full);
+  background: var(--line-strong); opacity: 0; transition: opacity var(--dur-1) ease; }
+:is(.side-resize, .side-sash):is(:hover, :focus-visible, [data-dragging])::after { opacity: 1; }
+:is(.side-resize, .side-sash)[data-dragging]::after { background: var(--accent); }
+.side-panel:has(:is(.side-resize, .side-sash)[data-dragging]) { user-select: none; }
+.side-panel:has(:is(.side-resize, .side-sash)[data-dragging]) :is(iframe, video, audio) { pointer-events: none; }
+
+/* A group: its strip, its path row, maybe a note, its content. */
+.side-group { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side-bg); }
+/* Between two groups: a hairline, 4 each side to grab, the grabber in its middle. */
+.side-sash { position: relative; flex: none; z-index: 7; height: 1px; margin: calc(-4 * var(--ui-px)) 0; padding: calc(4 * var(--ui-px)) 0; background: var(--side-line) content-box;
+  cursor: row-resize; touch-action: none; user-select: none; outline: none; }
+.side-sash::after { top: 50%; left: 50%; width: 40px; height: 4px; translate: -50% -50%; }
+.side-panel[data-direction="columns"] > .side-sash { width: 1px; height: auto; margin: 0 -4px; padding: 0 4px; cursor: col-resize; }
+.side-panel[data-direction="columns"] > .side-sash::after { width: 4px; height: 40px; }
+/* A low panel: the group without the focus folds to its strip. */
+.side-group[data-folded] { flex: none; }
+.side-group[data-folded] > :not(.side-tabbar) { display: none; }
+
+/* The strip (VS Code's editor tabs): 36 high, on paper (the user's choice), a hairline under it. Tabs as high as the
+   strip, square, a hairline between them; they keep their width and the strip scrolls sideways. */
+.side-tabbar { flex: none; display: flex; align-items: stretch; min-width: 0; height: calc(36 * var(--ui-px)); background: var(--side-tabbar-bg); box-shadow: inset 0 -1px var(--side-line); }
+.side-tabbar > .side-tabs { flex: 1 1 auto; align-items: stretch; gap: 0; min-width: 0; height: auto; margin: 0; padding: 0; overflow: auto hidden; scrollbar-width: none; }
+.side-tabs .chat-tab { flex: 0 0 auto; gap: 2px; min-width: 0; max-width: 220px; height: auto; margin: 0; padding: 0 4px 0 0; border: 0; border-right: 1px solid var(--side-line);
+  border-radius: 0; background: transparent; color: var(--side-tab-text); font-size: var(--text-meta); transition: none; }
+.side-tabs .chat-tab:not([data-shown]):hover { background: var(--side-tab-bg-hover); color: var(--text); }
+/* The shown tab: a tint, the conversation's text colour, and a line of the accent along its top (2px on paper, where
+   the tint alone is quiet); the group without the focus keeps the tint and drops the line. */
+.side-tabs .chat-tab[data-shown] { background: var(--side-tab-bg-selected); color: var(--text); box-shadow: inset 0 2px var(--side-tab-accent); }
+.side-group:not([data-active]) .side-tabs .chat-tab[data-shown] { box-shadow: none; }
+.side-tabs .chat-tab-main { gap: 6px; height: 100%; padding: 0 0 0 10px; background: transparent; color: inherit; font: inherit; }
+.side-tabs .chat-tab-main > svg { flex: none; width: 14px; height: 14px; }
+.side-tabs .chat-tab-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: inherit; color: inherit; }
+/* A preview tab's title in italics (synthesized for Chinese, as the app turns font synthesis off; VS Code's look). */
+.side-tabs .chat-tab[data-preview] .chat-tab-title { font-style: italic; font-synthesis: style; padding-right: 2px; }
+/* Whose tab it is, when the panel holds tabs of more than one conversation: after the title (VS Code's description). */
+.side-tab-owner { flex: 0 1000 auto; min-width: 3em; max-width: 9em; margin-left: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: .9em; font-style: normal; }
+/* A task's state before its title. */
+.side-tab-dot { flex: none; width: 7px; height: 7px; border-radius: var(--r-full); background: var(--line-strong); }
+.side-tab-dot[data-state="running"] { background: var(--accent); }
+.side-tab-dot[data-state="completed"] { background: var(--live); }
+.side-tab-dot[data-state="failed"] { background: var(--danger-dot); }
+/* The close button: 20 square, on the shown tab and under the pointer only; something new in a hidden tab shows a dot
+   in its place (VS Code's unsaved dot), the cross again under the pointer. */
+.side-tabs .chat-tab-close { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0; padding: 0; border-radius: var(--r-xs); background: transparent;
+  color: inherit; opacity: 0; transition: none; }
+.side-tabs .chat-tab-close:hover { background: var(--hover); }
+.side-tabs .chat-tab:is([data-shown], :hover, :focus-within) .chat-tab-close, .side-tabs .chat-tab[data-unread] .chat-tab-close { opacity: 1; }
+.side-tabs .chat-tab[data-unread]:not(:hover) .chat-tab-close svg { display: none; }
+.side-tabs .chat-tab[data-unread]:not(:hover) .chat-tab-close::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-full); background: currentColor; }
+/* The group's own keys at the strip's right end: split, more, hide the panel. */
+.side-tabbar .side-actions { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.side-action { display: grid; place-items: center; width: calc(22 * var(--ui-font-px)); height: calc(22 * var(--ui-font-px)); padding: 0; border: 0; border-radius: var(--r-xs);
+  background: transparent; color: var(--side-tab-text); -webkit-app-region: no-drag; }
+.side-action:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.side-action:disabled { opacity: .4; }
+.side-action svg { width: 15px; height: 15px; }
+
+/* Under the strip, one 22-high row for the shown tab (VS Code's breadcrumbs): where it is (its conversation first,
+   when it has one), then its facts, then its own tools as 20-square icon keys. */
+.side-crumbs { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--tree-row-h); padding: 0 6px 0 12px; background: var(--side-bg);
+  color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
+.side-path { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; overflow: hidden; }
+.side-path > :is(span, button) { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.side-path > button:hover { color: var(--text); text-decoration: underline; }
+.side-path > * + *::before { content: "›"; padding: 0 4px; opacity: .7; }
+.side-path > :last-child { flex: 0 1 auto; overflow: hidden; color: var(--secondary-text); }
+.side-path > * > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A task's row: its conversation's name gives way first, its state stays whole. */
+.side-path > button:first-child:not(:last-child) { flex: 0 1 auto; min-width: 3em; overflow: hidden; }
+.side-path > .side-state { flex: none; }
+.side-path svg { flex: none; width: 13px; height: 13px; }
+.side-facts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.side-facts:has(.activity-tally) { flex: none; display: inline-flex; align-items: center; }
+.side-tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.side-tool { display: grid; place-items: center; width: calc(20 * var(--ui-font-px)); height: calc(20 * var(--ui-font-px)); padding: 0; border: 0; border-radius: var(--r-xs);
+  background: transparent; color: var(--muted); }
+.side-tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.side-tool[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.side-tool:disabled { opacity: .45; }
+.side-tool svg { width: 14px; height: 14px; }
+.side-state { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary-text); }
+.side-state .side-tab-dot { width: 6px; height: 6px; }
+/* A note under the path row: a conversation not on screen (its content stopped there), a task gone from its list. */
+.side-note { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 12px; background: var(--page-surface-muted);
+  color: var(--secondary-text); font-size: var(--text-caption); }
+/* The content: each kept tab's own (hidden ones are not laid out), filling the group and scrolling by itself. */
+.side-body { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.side-body > .side-slot { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+/* Another tab shown: its content fades in (RightPanel marks it once; not when the panel opens, which has panel-enter). */
+.side-body[data-tab-enter] { animation: side-tab-in var(--dur-2) var(--ease-out); }
+@keyframes side-tab-in { from { opacity: 0; } }
+/* Where a dragged tab lands: the part of the group it takes, with the conversations' split target's look (it also
+   has the .split-drop.over classes, workbench.css). */
+.side-panel .side-drop { position: absolute; z-index: 9; margin: 0; font-size: var(--text-meta); pointer-events: none; animation: side-drop-in var(--dur-1) ease; }
+.side-drop[data-edge="bottom"] { inset: 60% 0 0 0; }
+.side-drop[data-edge="right"] { inset: 0 0 0 60%; }
+.side-drop[data-edge="center"] { inset: calc(36 * var(--ui-px)) 0 0 0; }
+@keyframes side-drop-in { from { opacity: 0; } }
+
+/* The contents in a tab: the file preview, the lists and the task details fill it (their own sheets size the rest). */
+.side-body .artifact-drawer { position: static; width: auto; max-width: none; border-left: 0; box-shadow: none; background: var(--side-bg); }
+.side-body :is(.subagent-detail, .task-detail) { flex: 1 1 0; }
+.side-body .subagent-detail > .subagent-progress { flex: none; min-height: var(--tree-row-h); padding: 0 12px; }
+.side-body .subagent-detail-head:empty, .side-body .subagent-detail-head[hidden] { display: none; }
+/* A file's icon on its tab and in its path row, coloured by kind like the tree's. */
+.side-tab-icon[data-kind="script"] { color: var(--file-icon-script); }
+.side-tab-icon[data-kind="data"] { color: var(--file-icon-data); }
+.side-tab-icon[data-kind="doc"] { color: var(--file-icon-doc); }
+.side-tab-icon[data-kind="style"] { color: var(--file-icon-style); }
+.side-tab-icon[data-kind="media"] { color: var(--file-icon-media); }

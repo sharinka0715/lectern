@@ -425,7 +425,7 @@ try {
     assert.equal(await diff.locator('.edit-diff-line.added code').innerText(), '+color: red');
     // The activity card floats over the chat; it may already be open, and lists a kind once that part is opened.
     const panel = page.locator('.activity-float');
-    if (!await panel.count()) await page.getByRole('button', { name: '查看会话活动' }).click();
+    if (!await panel.count()) await page.locator('.activity-float-pill').first().click();
     await panel.waitFor();
     await panel.getByRole('button', { name: /^终端/ }).click();
     assert.deepEqual(await panel.locator('[data-activity-id]').evaluateAll(cards => cards.map(card => card.getAttribute('data-activity-id'))), ['bg1'],

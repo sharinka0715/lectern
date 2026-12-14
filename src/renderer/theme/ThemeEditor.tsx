@@ -7,6 +7,7 @@ import { isPreset, presetIds, presetLabel } from '../../shared/theme/presets';
 import { resolveTheme, type ThemeDefinition } from '../../shared/theme/resolve';
 import { normalizeThemeName, type NamedTheme } from '../../shared/theme/theme-file';
 import { allowsAlpha, groupLabel, isAnsi, modes, tokenGroups, tokenLabel, type Token, type TokenGroup } from '../../shared/theme/tokens';
+import { prefersReducedMotion } from '../content-fade';
 import { setDesktop } from '../desktop-state';
 import { displayedMode, previewTheme, saveCustomTheme } from './runtime';
 
@@ -101,8 +102,9 @@ export function ThemeEditor({ initial, close }: { initial: NamedTheme & { id?: s
   const warnings = contrastWarnings(resolved[mode]);
   const validName = normalizeThemeName(name);
 
+  // Opened halfway down the page: its title goes to the top (it was left cut off), smoothly unless motion is reduced.
   useLayoutEffect(() => {
-    editor.current?.scrollIntoView({ block: 'nearest' });
+    editor.current?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     return () => previewTheme(null);
   }, []);
   useLayoutEffect(() => { previewTheme(draft, mode); }, [draft, mode]);
@@ -131,7 +133,7 @@ export function ThemeEditor({ initial, close }: { initial: NamedTheme & { id?: s
         aria-invalid={!validName || undefined} />
     </label>
     <label>{t('theme.base')}
-      <select value={draft.base} onChange={event => {
+      <select className="picker" value={draft.base} onChange={event => {
         const base = event.currentTarget.value;
         if (isPreset(base)) setDraft(prev => ({ ...prev, base }));
       }}>

@@ -115,13 +115,14 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
       { label: t('files.downloadImage'), icon: <Download size={14} />, onSelect: () => act('download') },
     ], t('files.imageActions'));
   }
-  return createPortal(<dialog className="chat-image-dialog" ref={dialog} aria-label={t('files.imagePreview', { name })}
+  // An information dialog: a click outside closes it (closedby), and the focus starts on the dialog, not its close button.
+  return createPortal(<dialog className="chat-image-dialog" ref={dialog} aria-label={t('files.imagePreview', { name })} closedby="any" tabIndex={-1}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onClose={onClose}>
     <div className="chat-image-dialog-bar"><span>{name}</span>
       <button type="button" className="icon-button" title={t('files.copyImage')} disabled={!original || !!loadError} onClick={() => void act('copy')}><Copy size={17} /></button>
       <button type="button" className="icon-button" title={t('files.downloadImage')} onClick={() => void act('download')}><Download size={17} /></button>
-      <button type="button" className="icon-button" autoFocus aria-label={t('files.closeImage')} onClick={() => dialog.current?.close()}><X size={19} /></button>
+      <button type="button" className="icon-button" aria-label={t('files.closeImage')} onClick={() => dialog.current?.close()}><X size={19} /></button>
     </div>
     <div className="chat-image-canvas" data-actual-size={actualSize}>
       {loadError ? <span className="chat-image-status chat-image-failed" role="alert"><ImageOff size={40} aria-hidden="true" />

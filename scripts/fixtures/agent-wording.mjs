@@ -11,7 +11,7 @@ export function claudeMentions(page) {
 export function cliMentions(page, names) {
   return page.evaluate(({ attributes, names }) => {
     const hits = [], pattern = new RegExp(`.{0,40}(?:${names.join('|')}).{0,40}`, 'su'), any = new RegExp(names.join('|'));
-    for (const root of document.querySelectorAll('main.main-area, [data-task-column], dialog[open], .context-menu, [role="tooltip"]')) {
+    for (const root of document.querySelectorAll('main.main-area, aside.side-panel, dialog[open], .context-menu, [role="tooltip"]')) {
       const text = pattern.exec(root.innerText ?? '')?.[0];
       if (text) hits.push(`text: ${text}`);
       for (const element of [root, ...root.querySelectorAll('*')]) for (const name of attributes) {

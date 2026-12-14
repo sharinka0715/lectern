@@ -227,7 +227,7 @@ try {
   assert.equal(await full.count(), 0);
 
   const panel = page.locator('.activity-float');
-  if (!await panel.count()) await page.getByRole('button', { name: '查看会话活动' }).click();
+  if (!await panel.count()) await page.locator('.activity-float-pill').first().click();
   await panel.waitFor();
   assert.equal(await panel.getByRole('button', { name: /^终端/ }).count(), 0, 'a foreground command is not a background task');
   await writeFile(path.join(cwd, 'timed.release'), '');

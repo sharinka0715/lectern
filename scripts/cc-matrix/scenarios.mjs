@@ -9,6 +9,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { sel } from './app.mjs';
+import { besideTaskList, closeSide } from '../fixtures/side-panel.mjs';
 import { API_KEY, descendants, readJsonl, reap } from './sandbox.mjs';
 import { textOf } from './fake-api.mjs';
 import { compareVersions } from './versions.mjs';
@@ -1803,6 +1804,7 @@ export const SCENARIOS = [
         await section.locator('.activity-float-toggle').click();
         await section.locator(sel.openSubagent).first().click();
         await page.locator(sel.subagentColumn).waitFor();
+        await besideTaskList(page);
         const row = page.locator(sel.subagentRow(agentId)), detail = page.locator(sel.subagentDetail(agentId));
         assert.equal(await row.getAttribute('data-state'), 'running');
         await detail.locator(`${sel.user}:has-text("Inspect the folder")`).waitFor({ timeout: 20_000 });
@@ -1832,7 +1834,7 @@ export const SCENARIOS = [
         await detail.locator(`${sel.assistant}:has-text("ccm-sa-child2-report")`).waitFor({ timeout: 40_000 });
         await page.waitForFunction(selector => document.querySelector(selector)?.dataset.state === 'completed', sel.subagentRow(agentId), { timeout: 60_000 });
         await page.screenshot({ path: path.join(ctx.dir, 'subagents.resumed.png') }).catch(() => {});
-        await page.locator(`${sel.subagentColumn} .task-column-bar button`).click();
+        await closeSide(page);
       });
       // Claude Code 2.1.310+ keeps each subagent's state in its meta file: two more subagents
       // (one ends at once, one is held running), then a turn longer than the first page. Opened
@@ -1891,6 +1893,7 @@ export const SCENARIOS = [
         await section.locator('.activity-float-toggle').click();
         await section.locator(sel.openSubagent).first().click();
         await page.locator(sel.subagentColumn).waitFor();
+        await besideTaskList(page);
         const rows = () => page.locator(`${sel.subagentColumn} .task-column-list button[data-kind="agent"]`).evaluateAll(buttons => buttons.map(row => [row.dataset.agentId, row.dataset.state, row.querySelector('.task-state')?.textContent]));
         await page.waitForFunction(selector => document.querySelectorAll(selector).length >= 3, `${sel.subagentColumn} .task-column-list button[data-kind="agent"]`, { timeout: 20_000 });
         const listed = await rows();
@@ -1911,6 +1914,7 @@ export const SCENARIOS = [
           const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
           if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
           await section.locator(sel.openSubagent).first().click();
+          await besideTaskList(page);
         }
         await page.waitForFunction(selector => { const state = document.querySelector(selector)?.dataset.state; return !!state && state !== 'running'; }, sel.subagentRow(more.held), { timeout: 30_000 });
         const meta = JSON.parse(await readFile(await metaPath(more.held), 'utf8'));
@@ -2007,6 +2011,7 @@ export const SCENARIOS = [
         await section.waitFor({ timeout: 20_000 });
         if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
         await section.locator(sel.openSubagent).first().click();
+        await besideTaskList(page);
         await page.locator(sel.subagentRow(agentId)).waitFor({ timeout: 20_000 });
       };
       // Its states over 4 s once it is no longer running: the folder is listed about once a second,
@@ -2106,6 +2111,7 @@ export const SCENARIOS = [
       await section.locator('.activity-float-toggle').click();
       await page.locator(`article.activity-card[data-activity-id="${plain}"] ${sel.openSubagent}`).click();
       await page.locator(sel.taskColumn).waitFor();
+      await besideTaskList(page);
       const detail = page.locator(sel.taskDetail(plain));
       await check('task-shell-output', async () => {
         await detail.locator('.task-output', { hasText: 'ccm-task-plain-1' }).waitFor({ timeout: 30_000 });
@@ -2132,7 +2138,7 @@ export const SCENARIOS = [
         await page.locator(sel.taskRow(watch)).click();
         await page.locator(sel.taskDetail(watch)).locator('.task-output', { hasText: 'ccm-monitor-2' }).waitFor({ timeout: 40_000 });
       });
-      await page.locator(`${sel.taskColumn} .task-column-bar button`).click();
+      await closeSide(page);
     },
   },
   {
@@ -2164,6 +2170,7 @@ export const SCENARIOS = [
         await section.waitFor({ timeout: 20_000 });
         if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
         await section.locator(sel.openSubagent).first().click();
+        await besideTaskList(page);
         const row = page.locator(`${sel.taskColumn} .task-column-list button[data-kind="agent"][data-state="running"]`);
         await row.waitFor({ timeout: 20_000 });
         await row.locator('[data-task-progress]', { hasText: label }).waitFor({ timeout: 80_000 });
@@ -2174,7 +2181,7 @@ export const SCENARIOS = [
         const agent = await row.getAttribute('data-agent-id');
         await page.waitForFunction(selector => document.querySelector(selector)?.dataset.state === 'completed', sel.subagentRow(agent), { timeout: 90_000 });
         assert.equal(await page.locator(`${sel.subagentRow(agent)} [data-task-progress]`).count(), 0, 'an ended subagent shows no label');
-        await page.locator(`${sel.taskColumn} .task-column-bar button`).click();
+        await closeSide(page);
       });
     },
   },

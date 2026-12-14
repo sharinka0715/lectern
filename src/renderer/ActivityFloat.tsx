@@ -6,6 +6,7 @@ import { ActivityCard, Tally } from "./ActivityPanel";
 import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { shouldAutoFoldActivity } from "./activity-fold";
 import { useEntrance } from "./entrance";
+import { useRightPanel, type OpenOptions } from "./right-panel-api";
 import "./activity-float.css";
 import { agentWords, cliName, t, type MessageKey } from '../shared/i18n';
 import { useAgent } from './agents';
@@ -52,6 +53,9 @@ const PILL_GAP = 6;
 function Section({ icon, title, summary, open, onToggle, children, action }: {
   icon: ReactNode; title: string; summary?: ReactNode; open: boolean; onToggle?: () => void; children?: ReactNode; action?: ReactNode;
 }) {
+  // Opening, the body fades in once (activity-float.css); the card is in the conversation's slot, so not by a selector.
+  const body = useRef<HTMLDivElement>(null);
+  useEntrance(body, open && !!children, false, "data-section-enter");
   return <section className="activity-float-section" data-open={open || undefined}>
     <div className="activity-float-row">
       <button type="button" className="activity-float-toggle" aria-expanded={onToggle ? open : undefined} disabled={!onToggle} onClick={onToggle}>
@@ -61,7 +65,7 @@ function Section({ icon, title, summary, open, onToggle, children, action }: {
       </button>
       {action}
     </div>
-    {open && children && <div className="activity-float-body">{children}</div>}
+    {open && children && <div ref={body} className="activity-float-body">{children}</div>}
   </section>;
 }
 
@@ -199,9 +203,13 @@ export function ActivityFloat(props: Props) {
     if ((wholePill.current > pillRoom) !== compact) setCompact(!compact);
   }, [open, compact, pillRoom, running, repo?.total, hasContent, temporarilyFolded]);
   const toggle = (name: string) => setSection(current => current === name ? undefined : name);
+  // What the card opens goes to the side panel: a click previews it, a double click keeps it, Ctrl/⌘ + click beside.
+  const panel = useRightPanel();
+  const openAttachment = (file: MessageAttachment, how: OpenOptions) => panel.open(file.path ? { kind: "file", path: file.path } : { kind: "attachment", file }, how);
 
+  // Folded, the pill stays: it is the card's only way back (the pane's 活动 button is the side panel's 活动 tab, UI v3).
   if (!open) return <div ref={root} className="activity-float-anchor">
-    {(hasContent || temporarilyFolded) && <button ref={pill} type="button" className="activity-float-pill" aria-label={t('activity.expand')}
+    {<button ref={pill} type="button" className="activity-float-pill" aria-label={t('activity.expand')}
       data-compact={compact || undefined}
       title={props.cliVersion ? t('activity.expandWithVersion', { ...words, version: props.cliVersion }) : t('activity.expand')} onClick={() => props.onChoice(true)}>
       <Activity size={14} aria-hidden="true" /><span className="activity-float-pill-label">{t('activity.pill')}</span>
@@ -234,7 +242,8 @@ export function ActivityFloat(props: Props) {
           const slash = file.path.replace(/\/$/u, "").lastIndexOf("/"), name = file.path.slice(slash + 1), dir = slash >= 0 ? file.path.slice(0, slash) : "";
           return <li key={file.path}>
             <button type="button" disabled={file.status === "deleted"} title={t('settings.labelWithValue', { name: t(statusNames[file.status]), value: `${file.from ? `${file.from} → ` : ""}${file.path}` })}
-              onClick={() => props.onOpenPath(`${repo.root}/${file.path}`)}>
+              onClick={event => panel.open({ kind: "file", path: `${repo.root}/${file.path}` }, { beside: event.ctrlKey || event.metaKey })}
+              onDoubleClick={() => panel.open({ kind: "file", path: `${repo.root}/${file.path}` }, { keep: true })}>
               <span className="activity-float-mark" data-status={file.status}>{statusMarks[file.status]}</span>
               <span className="activity-float-file">{name}{dir && <small>{dir}</small>}</span>
               {file.binary ? <small>{t('activity.binary')}</small> : <span className="activity-changes">
@@ -251,13 +260,14 @@ export function ActivityFloat(props: Props) {
           summary={<Tally items={list} lead={<Dots items={list} />} />}
           action={open && <button type="button" className="icon-button activity-float-refresh" aria-label={t('activity.openSubagents')} title={t('activity.openSubagents')}
             data-open-kind={kind} onClick={() => open(undefined, kind)}><PanelRight size={13} /></button>}>
-          {list.map(item => <ActivityCard key={item.id} item={item} now={now} expand={false} onOpen={open && (() => open(item))} />)}
+          {list.map(item => <ActivityCard key={item.id} item={item} now={now} expand={false} onOpen={open && (how => panel.open({ kind: "task", item }, how))} />)}
         </Section>;
       })}
       {attachments.length > 0 && <Section icon={<Paperclip size={14} />} title={t('activity.attachments')} open={section === "attachments"} onToggle={() => toggle("attachments")}
         summary={t('activity.attachmentCount', { count: attachments.length })}>
         <ul className="activity-float-attachments">{attachments.map(file => <li key={file.id}>
-          <button type="button" title={t('activity.openName', { name: file.name })} onClick={() => props.onOpenAttachment(file)}>
+          <button type="button" title={t('activity.openName', { name: file.name })} onClick={event => openAttachment(file, { beside: event.ctrlKey || event.metaKey })}
+            onDoubleClick={() => openAttachment(file, { keep: true })}>
             <AttachmentThumbnail workspaceId={props.workspaceId} sessionId={props.sessionId} file={file}
               icon={file.image ? <FileImage size={13} aria-hidden="true" /> : <Paperclip size={13} aria-hidden="true" />} />{file.name}</button>
         </li>)}</ul>

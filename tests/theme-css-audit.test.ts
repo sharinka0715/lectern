@@ -20,7 +20,6 @@ test('renderer stylesheet colors come from tokens outside the paper defaults and
         if (inDefaults) return;
         let line = source.replace(/rgb\(\s*var\(--shadow-rgb\)\s*\/\s*[\d.]+%\s*\)/gi, '');
         if (file === 'artifacts.css') {
-          if (line.trimStart().startsWith('.chat-image-dialog::backdrop {')) line = line.replace('rgb(30 24 16 / 55%)', '');
           if (line.trimStart().startsWith('.artifact-video video {')) line = line.replace('#000', '');
         }
         if (/#(?:[a-f0-9]{3,8})\b|\b(?:rgba?|hsl)\s*\(/i.test(line)) failures.push(folder + file + ':' + (index + 1) + ': ' + source.trim());

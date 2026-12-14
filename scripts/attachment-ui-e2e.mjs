@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { _electron } from "./fixtures/electron.mjs";
+import { closeSide, sideFile } from "./fixtures/side-panel.mjs";
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "tat-")));
 const privateServer = createPrivateTmux(root);
@@ -129,9 +130,9 @@ try {
   await assert.rejects(readdir(uploads), "a chosen file from disk is not copied either");
   // A file's card opens it in the preview.
   await cards.nth(1).getByRole("button", { name: `打开 ${document2}` }).click();
-  const drawer = page.getByRole("complementary", { name: "文件预览" });
+  const drawer = sideFile(page);
   await drawer.getByText("选择的文件").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   await drawer.waitFor({ state: "detached" });
   // Each card can be taken out again (its remove badge shows on hover).
   await cards.first().hover();
@@ -208,7 +209,7 @@ try {
   }
   await sent.locator('[data-attachment-chip="notes.md"]').click();
   await drawer.getByText("选择的文件").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   // The reply finishes first: the stop button turns back into the send button.
   await page.locator(".send-button").waitFor({ timeout: 30000 });
   await input.fill("小键盘发送二");

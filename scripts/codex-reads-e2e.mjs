@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closeSide, sidePanel } from './fixtures/side-panel.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { cliMentions } from './fixtures/agent-wording.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
@@ -126,13 +127,13 @@ try {
     const quiet = await card('终端', 'quiet-', 'running');
     assert.match(await quiet.locator('.activity-facts code').innerText(), /^\d+$/, 'its session id, from Codex\'s command_sessions note');
     await quiet.locator('.activity-open-conversation').click();
-    const column = page.locator('[data-task-column]');
+    const column = sidePanel(page);
     const detail = column.locator('[data-task-detail]').first();
     await detail.locator('.task-output', { hasText: /quiet-\d+/ }).waitFor({ timeout: 20000 });
-    assert.ok(await column.locator('.task-column-list button[data-kind="shell"][data-state="running"]').count() === 1, 'its last lines while it runs (/ps)');
-    await column.locator('.task-column-list button[data-kind="shell"][data-state="completed"]').waitFor({ timeout: 40000 });
+    assert.ok(await column.locator('[data-task-detail][data-state="running"]').count() === 1, 'its last lines while it runs (/ps)');
+    await column.locator('[data-task-detail][data-state="completed"]').waitFor({ timeout: 40000 });
     await detail.locator('.task-output', { hasText: 'quiet-14' }).waitFor({ timeout: 15000 });
-    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+    await closeSide(page);
     await ownWords('the background command');
 
     step('live: a subagent that ends while the chat is idle; its answer comes with the next turn, to its card');

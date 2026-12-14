@@ -34,6 +34,14 @@ function redPage() {
 }
 
 /** Claude Code records each line with its working directory: after `cd sub`, a reply's relative paths are from there. */
+/** The file shown in the window's side panel (UI v3: each file in a tab of its own; the hidden tabs are not laid out). */
+const sideFile = page => page.locator('aside.side-panel .artifact-drawer:visible');
+/** Closes every tab of the side panel: it goes. */
+async function closeSide(page) {
+  const tabs = page.locator('aside.side-panel .side-tabs .chat-tab');
+  while (await tabs.count()) await tabs.first().locator('.chat-tab-close').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
+}
 async function verifyReplyCwd(page, row, appendRows, cwd) {
   const sub = path.join(cwd, 'sub');
   await mkdir(sub, { recursive: true });
@@ -71,7 +79,7 @@ async function verifyReplyCwd(page, row, appendRows, cwd) {
   await cd.locator('summary').click();
   assert.equal(await cd.locator('.tool-output').getByRole('button', { name: 'notes.md', exact: true }).getAttribute('data-file-path'), 'sub/notes.md');
   await cd.locator('summary').click();
-  const drawer = page.getByRole('complementary', { name: '文件预览' });
+  const drawer = sideFile(page);
   for (const [reply, text, body, file] of [[first, '启动目录里', '根目录的笔记', 'notes.md'], [first, '进入 sub 后', '子目录的笔记', 'sub/notes.md'], [second, '第二条回复', '子目录的笔记', 'sub/notes.md']]) {
     await link(reply, text).click();
     await drawer.getByText(body, { exact: true }).waitFor();
@@ -84,8 +92,7 @@ async function verifyReplyCwd(page, row, appendRows, cwd) {
       return { width: area?.getBoundingClientRect().width, shown: label && getComputedStyle(label).display !== 'none' };
     });
     assert.equal(actions.shown, actions.width > 760, JSON.stringify(actions));
-    await drawer.getByRole('button', { name: '关闭文件预览' }).click();
-    await drawer.waitFor({ state: 'detached' });
+    await closeSide(page);
   }
   // The picture is sub's (2×1), not the root's (1×1), in the thumbnail's dialog too.
   await second.getByRole('button', { name: '放大 子目录图片', exact: true }).click();
@@ -252,7 +259,7 @@ async function verifyWrappedFileLinks(app, page, row, appendRows, cwd) {
   assert.equal(await description.textContent(), '-1 开 / +1 闭（Bridge 5.0 Hz / Google Robot 3.0 Hz）');
   assert.equal(await description.locator('[data-file-path]').count(), 0, 'Slash separators stay plain text');
 
-  const drawer = page.getByRole('complementary', { name: '文件预览' });
+  const drawer = sideFile(page);
   await tableLink.focus();
   await page.keyboard.press('Tab');
   assert.equal(await paragraphLink.evaluate(link => link === document.activeElement), true);
@@ -260,8 +267,7 @@ async function verifyWrappedFileLinks(app, page, row, appendRows, cwd) {
     await link.press(key);
     await drawer.getByText('# Wrapped path fixture', { exact: true }).waitFor();
     assert.equal(await drawer.getAttribute('data-artifact-path'), file);
-    await drawer.getByRole('button', { name: '关闭文件预览' }).click();
-    await drawer.waitFor({ state: 'detached' });
+    await closeSide(page);
   }
   assert.ok((await tableLink.getAttribute('title'))?.includes(file));
   const menu = page.locator('.context-menu:popover-open');
@@ -340,7 +346,7 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
     row('assistant', { id: randomUUID(), role: 'assistant', content: '改 `demo/lines.ts:262-281`，规则见 `.claude/CLAUDE.md`，日志在 demo/big.jsonl 。', stop_reason: 'end_turn' }),
   ]);
   const reply = page.locator('.message-assistant:not([data-leaving])').filter({ hasText: '规则见' });
-  const drawer = page.getByRole('complementary', { name: '文件预览' });
+  const drawer = sideFile(page);
   const cited = reply.getByRole('button', { name: 'demo/lines.ts:262-281', exact: true });
   assert.equal(await cited.getAttribute('data-file-lines'), '262-281');
   await cited.click();
@@ -352,10 +358,10 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   });
   assert.deepEqual(focus, { count: 20, first: 'export const line262 = 262;', last: 'export const line281 = 281;', visible: true });
   await drawer.screenshot({ path: path.join(results, 'desktop-cited-lines.png') });
-  await drawer.getByRole('button', { name: '关闭文件预览' }).click();
+  await closeSide(page);
   await reply.getByRole('button', { name: '.claude/CLAUDE.md', exact: true }).click();
   await drawer.getByRole('heading', { name: '项目规则' }).waitFor();
-  await drawer.getByRole('button', { name: '关闭文件预览' }).click();
+  await closeSide(page);
   await reply.getByRole('button', { name: 'demo/big.jsonl', exact: true }).click();
   const question = drawer.getByRole('group', { name: `文件较大（${(Buffer.byteLength(big) / 1024 / 1024).toFixed(1)} MB），是否打开？` });
   await question.waitFor();
@@ -364,14 +370,13 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   const saved = path.join(profile, 'saved big.jsonl');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, saved);
   await question.getByRole('button', { name: '下载到本地' }).click();
-  await drawer.getByText('已保存').waitFor();
+  await drawer.locator('.side-tools [title="已保存"]').waitFor();
   assert.equal(await readFile(saved, 'utf8'), big);
   await question.getByRole('button', { name: '仍然打开' }).click();
   // Seventy thousand lines: a slow runner takes its time to lay them out.
   await drawer.locator('.code-line').nth(69_999).waitFor({ state: 'attached', timeout: 60_000 });
   assert.equal(await drawer.locator('.code-preview').getAttribute('data-highlighted'), null, 'No syntax highlighting over 1 MiB');
-  await drawer.getByRole('button', { name: '关闭文件预览' }).click();
-  await drawer.waitFor({ state: 'detached' });
+  await closeSide(page);
 }
 
 /** A transcript opened while the machine does not answer yet (Lectern just started: everything is
@@ -572,8 +577,8 @@ try {
   assert.match(await edit.innerText(), /已应用的修改/);
   assert.match(await edit.innerText(), /\+export const answer = 42/);
   assert.match(await page.locator('.user-text').last().innerText(), /<literal>/);
-  const drawer = page.getByRole('complementary', { name: '文件预览' });
-  const close = () => drawer.getByRole('button', { name: '关闭文件预览' }).click();
+  const drawer = sideFile(page);
+  const close = () => closeSide(page);
   const pick = (name) => drawer.getByRole('button', { name, exact: true }).click();
   const userText = page.locator('.user-text').last();
   const panelPath = 'src/panels/ProxyPanel.tsx';
@@ -620,27 +625,28 @@ try {
   assert.deepEqual(await code.locator('.hljs-keyword').allTextContents(), ['export', 'const']);
   assert.equal(await code.locator('.hljs-number').textContent(), '42');
   assert.equal(await code.locator('.code-line').count(), 1, 'The final newline adds no empty line');
-  // The left edge resizes the panel like the sidebar; the width is kept for the next file.
-  const edge = drawer.getByRole('separator', { name: '调整文件预览宽度' });
-  const initialWidth = (await drawer.boundingBox()).width;
+  // The left edge resizes the side panel like the sidebar; the width is kept for the next file.
+  const side = page.locator('aside.side-panel');
+  const edge = page.getByRole('separator', { name: '调整右侧栏宽度' });
+  const initialWidth = (await side.boundingBox()).width;
   const grip = await edge.boundingBox();
   await page.mouse.move(grip.x + 3, grip.y + grip.height / 2);
   await page.mouse.down();
-  // The preview sits in the chat pane, which keeps 500px for the chat: in this 1280px window, beside the activity bar
-  // and the sidebar, the pane is about 928px wide and the default width 40% of it, so it widens by at most about 57px.
+  // The side panel leaves the conversations 500px: in this 1280px window, beside the activity bar and the sidebar, the
+  // room is about 928px and the default width 38% of it, so it widens by at most about 76px.
   await page.mouse.move(grip.x - 37, grip.y + grip.height / 2, { steps: 6 });
   await page.mouse.up();
-  const widened = (await drawer.boundingBox()).width;
+  const widened = (await side.boundingBox()).width;
   assert.ok(Math.abs(widened - initialWidth - 40) <= 2, `dragged ${initialWidth} → ${widened}`);
   await close();
   await edit.getByRole('button', { name: 'preview files/demo.ts' }).click();
   await drawer.getByText('export const answer = 42;', { exact: true }).waitFor();
-  assert.ok(Math.abs((await drawer.boundingBox()).width - widened) <= 1, 'the width survives reopening');
+  assert.ok(Math.abs((await side.boundingBox()).width - widened) <= 1, 'the width survives reopening');
   await edge.focus();
   await page.keyboard.press('ArrowRight');
-  assert.ok(Math.abs((await drawer.boundingBox()).width - (widened - 24)) <= 1, 'arrow keys resize too');
+  assert.ok(Math.abs((await side.boundingBox()).width - (widened - 24)) <= 1, 'arrow keys resize too');
   await edge.dblclick();
-  assert.ok(Math.abs((await drawer.boundingBox()).width - initialWidth) <= 1, 'double click restores the default width');
+  assert.ok(Math.abs((await side.boundingBox()).width - initialWidth) <= 1, 'double click restores the default width');
   await page.screenshot({ path: path.join(results, 'desktop-edit-file-preview.png') });
   await close();
   const tool = page.locator('[data-tool-id="read-file"]');
@@ -648,8 +654,8 @@ try {
   await drawer.getByText('extensionless fixture').waitFor();
   await close();
   if (!await tool.evaluate(node => node.open)) await tool.locator('summary').click();
-  // Opening the preview, its content enters from the right (panel-entrance.ts); the next file and the way back mount the
-  // panel again under a new key and do not play it again.
+  // Opening the side panel, its content enters from the right (panel-entrance.ts); the next file and going back to a
+  // tab do not play it again.
   await page.evaluate(() => {
     window.panelEntrances = [];
     document.addEventListener('animationstart', event => {
@@ -659,26 +665,36 @@ try {
   const entered = () => page.evaluate(() => window.panelEntrances);
   await tool.locator('[data-file-path="preview files/guide.md"]').click();
   await drawer.getByRole('heading', { name: 'Lectern 手册' }).waitFor();
-  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('.artifact-drawer').hasAttribute('data-panel-enter'));
+  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('aside.side-panel').hasAttribute('data-panel-enter'));
   const opened = await entered();
-  assert.ok(opened.every(parent => parent === 'artifact-drawer'), JSON.stringify(opened));
-  await pick('源码');
+  assert.ok(opened.every(parent => parent === 'side-panel'), JSON.stringify(opened));
+  await pick('显示源码');
   await drawer.locator('.code-preview[data-language="markdown"]').getByText('# Lectern 手册', { exact: true }).waitFor();
-  await pick('渲染');
+  await pick('显示渲染效果');
+  // A link in a preview tab keeps that tab (the new file would take its place) and opens as the next preview.
   await pick('源文件');
   await drawer.getByText('export const answer = 42;', { exact: true }).waitFor();
-  await pick('返回上一项');
+  const sideTab = name => side.locator('.side-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: name }) });
+  assert.equal(await sideTab('guide.md').getAttribute('data-preview'), null, 'the guide was kept');
+  assert.notEqual(await sideTab('demo.ts').getAttribute('data-preview'), null, 'the link opened a preview');
+  await sideTab('guide.md').locator('.chat-tab-main').click();
   await drawer.getByRole('heading', { name: 'Lectern 手册' }).waitFor();
   await drawer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.deepEqual(await entered(), opened, 'moving within the preview plays no entrance');
   await close();
+  // A folder's link opens a tab with a tree of it; its files open beside it as the next preview (the folder's tab kept).
   await page.getByRole('button', { name: '文件夹', exact: true }).click();
-  await pick('pixel.gif');
-  await page.waitForFunction(() => document.querySelector('.artifact-image img')?.naturalWidth === 2);
-  await pick('打开上级目录');
+  const folderTab = side.locator('.side-tabs .chat-tab').first();
+  const entry = name => side.locator(`.tree-row[data-entry-path$="/${name}"]`);
+  const pickEntry = async name => {
+    if (!await entry(name).isVisible()) await folderTab.locator('.chat-tab-main').click();
+    await entry(name).click();
+  };
+  await pickEntry('pixel.gif');
+  await page.waitForFunction(() => document.querySelector('aside.side-panel .artifact-image img')?.naturalWidth === 2);
   // Real VP8, H.264 and MP3 files play from memory in the native player.
   for (const [name, tag] of [['tiny.webm', 'video'], ['tiny.mp4', 'video'], ['tiny.mp3', 'audio']]) {
-    await pick(name);
+    await pickEntry(name);
     const player = drawer.locator(`.artifact-content ${tag}`);
     await player.waitFor();
     const loaded = await player.evaluate(media => new Promise(resolve => {
@@ -688,12 +704,10 @@ try {
     assert.deepEqual(loaded, tag === 'video' ? { ready: true, width: 16, duration: 1, blob: true } : { ready: true, width: 0, duration: loaded.duration, blob: true }, name);
     if (tag === 'audio') assert.ok(loaded.duration >= 0.4 && loaded.duration <= 0.7, `${name} duration ${loaded.duration}`);
     assert.equal(await drawer.getAttribute('data-artifact-kind'), tag);
-    await pick('打开上级目录');
   }
-  await pick('sample.docx');
+  await pickEntry('sample.docx');
   await drawer.getByText('离线文档正文').waitFor();
-  await pick('打开上级目录');
-  await pick('unknown.blob');
+  await pickEntry('unknown.blob');
   await drawer.getByText('此格式暂不支持预览').waitFor();
   // Only the native picker is replaced. IPC, target read, write and atomic rename stay live.
   await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' }); });
@@ -701,7 +715,7 @@ try {
   const downloadPath = path.join(profile, 'saved unknown.blob');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, downloadPath);
   await pick('下载原文件');
-  await drawer.getByText('已保存').waitFor();
+  await drawer.locator('.side-tools [title="已保存"]').waitFor();
   assert.deepEqual(await readFile(downloadPath), bytes);
   await close();
   const attached = page.getByRole('button', { name: '放大 粘贴图片.gif', exact: true });
@@ -761,15 +775,16 @@ try {
   await pick('重试');
   await drawer.getByText('now exists').waitFor();
   await close();
+  // The conversation's 文件 tab: a tree; a folder's entries a page at a time.
   await page.getByRole('button', { name: '浏览工作目录' }).click();
-  await pick('paged');
-  await drawer.getByRole('button', { name: '000', exact: true }).waitFor();
-  assert.equal(await drawer.locator('.artifact-entry').count(), 250);
-  await pick('加载更多');
-  await drawer.getByRole('button', { name: '250', exact: true }).waitFor();
-  assert.equal(await drawer.locator('.artifact-entry').count(), 251);
-  await page.keyboard.press('Escape');
-  await drawer.waitFor({ state: 'detached' });
+  const tree = side.locator('.file-tree');
+  await tree.locator('.tree-row[data-entry-path="paged"]').click();
+  await tree.locator('.tree-row[data-entry-path="paged/000"]').waitFor();
+  assert.equal(await tree.locator('.tree-row[data-entry-path^="paged/"]').count(), 250);
+  await tree.getByRole('button', { name: '加载更多', exact: true }).click();
+  await tree.locator('.tree-row[data-entry-path="paged/250"]').waitFor();
+  assert.equal(await tree.locator('.tree-row[data-entry-path^="paged/"]').count(), 251);
+  await closeSide(page);
   await verifyReplyCwd(page, row, appendRows, cwd);
   await verifyWrappedFileLinks(app, page, row, appendRows, cwd);
   await verifyFormulas(app, page, row, appendRows, cwd);
@@ -794,8 +809,7 @@ try {
   assert.doesNotMatch(await drawer.innerText(), /response for volatile/);
   await delayed.click();
   await drawer.getByText('正在读取…').waitFor();
-  await page.locator('.session-row.active').click();
-  await drawer.waitFor({ state: 'detached' });
+  await closeSide(page);
   await app.evaluate(() => globalThis.finishDelayedArtifact());
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await drawer.count(), 0);
