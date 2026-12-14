@@ -187,6 +187,24 @@
   --tabbar-filter: none;
   --tab-bg-hover: var(--page-hover);
   --tab-bg-selected: var(--page-selected);
+  /* UI v3. Quiet controls' fill: the page's text at 6%, 10% and 14% (iOS's tertiary fill), readable on paper, on the
+     rails and on glass. From --page-text, not --text: rails redefine --text, a dialog or menu reads as paper. */
+  --fill-quiet: color-mix(in srgb, var(--page-text) 6%, transparent);
+  --fill-quiet-hover: color-mix(in srgb, var(--page-text) 10%, transparent);
+  --fill-quiet-active: color-mix(in srgb, var(--page-text) 14%, transparent);
+  /* One outline for every text field and picker, and the accent halo on focus. */
+  --field-ring: inset 0 0 0 1px var(--line-strong);
+  --field-ring-focus: inset 0 0 0 1.5px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  /* A switch's knob: light in both schemes, whatever the theme (like --search-hit). */
+  --knob: light-dark(#fff, #f3eee4);
+  /* Three dialog widths (S asks one thing, M a form or a page, L a list to choose from); two control heights. */
+  --dialog-s: 440px;
+  --dialog-m: 560px;
+  --dialog-l: 720px;
+  --ctl-h: calc(32 * var(--ui-px));
+  --ctl-h-lg: calc(36 * var(--ui-px));
+  /* A list row: the side bar's, which the right panel's lists follow. */
+  --row-h: calc(30 * var(--ui-px));
   color: var(--text);
   background: var(--surface);
 }
@@ -287,7 +305,8 @@ code, pre, kbd { font-family: var(--font-mono); }
   .editor-action, .task-detail-label .icon-button,
   .activity-float > header .icon-button, .activity-float-refresh, .activity-type-icon,
   .activity-float-pill b, .activity-toolbar-count, .composer-attach, .composer-turn-action,
-  .send-button, .interrupt-button, .welcome-workspace > span) { --ui-px: var(--ui-font-px); }
+  .send-button, .interrupt-button, .welcome-workspace > span,
+  .modal-header .icon-button, .pref-header .icon-button, .rewind-picker header button, .chat-tab[data-fixed]) { --ui-px: var(--ui-font-px); }
 
 /* ───────── Rail (sidebar) ───────── */
 .sidebar {
@@ -380,7 +399,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   background: transparent;
   color: inherit;
   font-size: var(--text-meta);
-  font-weight: 560;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   transition: background-color var(--dur-1) ease;
 }
@@ -389,7 +408,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 }
 .error-banner .icon-button { color: inherit; }
 .notice-banner { background: var(--surface-sunken); color: var(--secondary-text); border-color: var(--line); font-size: var(--text-meta); }
-.notice-banner code, .demo-notice code { padding: 1px 5px; border-radius: 4px; background: var(--keycap); font-size: .92em; }
+.notice-banner code, .demo-notice code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--keycap); font-size: .92em; }
 .waiting-banner { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-line); }
 
 /* ───────── Transcript ───────── */
@@ -1111,9 +1130,9 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
 :is(.modal, .rewind-picker)::backdrop { transition: opacity 200ms var(--ease-out); }
 @starting-style { :is(.modal, .rewind-picker)::backdrop { opacity: 0; } }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.modal-header h2 { margin: 0; font-size: 1.125rem; font-weight: 650; line-height: 1.4; letter-spacing: -.005em; }
+.modal-header h2 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-bold); line-height: 1.4; letter-spacing: -.005em; }
 .modal-header .icon-button { margin: -4px -6px 0 0; }
-.modal-header .eyebrow { display: block; margin-bottom: calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: 560; }
+.modal-header .eyebrow { display: block; margin-bottom: calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
 .modal-description { margin: calc(10 * var(--ui-px)) 0 calc(20 * var(--ui-px)); color: var(--muted); font-size: var(--text-label); line-height: 1.75; }
 .modal-footer { display: flex; align-items: center; gap: 8px; padding-top: calc(20 * var(--ui-px)); }
 .spacer { flex: 1; }
@@ -1132,10 +1151,10 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
   transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .segmented button:hover:not(:disabled):not(.selected) { color: var(--text); }
-.segmented button.selected { background: var(--surface-raised); color: var(--text); font-weight: 560; box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 10%), 0 0 0 1px var(--line); }
+.segmented button.selected { background: var(--surface-raised); color: var(--text); font-weight: var(--fw-semibold); box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 10%), 0 0 0 1px var(--line); }
 
 /* ───────── Forms ───────── */
-.field-label { display: flex; flex-direction: column; gap: calc(7 * var(--ui-px)); margin-bottom: calc(16 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-label); font-weight: 520; }
+.field-label { display: flex; flex-direction: column; gap: calc(7 * var(--ui-px)); margin-bottom: calc(16 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-label); font-weight: var(--fw-medium); }
 .field-label input, .field-label select {
   width: 100%;
   min-width: 0;
@@ -1146,7 +1165,7 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
   background: var(--surface);
   color: var(--text);
   font-size: var(--text-ui);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .field-label input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); outline: none; }
 .field-label input::placeholder { color: var(--muted); }
@@ -1162,7 +1181,7 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
   transform: translateY(-50%);
   display: flex;
   padding: 6px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--muted);
 }
@@ -1178,6 +1197,76 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+/* UI v3's own controls, chosen by class on the elements that want them. They stay native elements, so roles, labels,
+   keys and Playwright's check() and selectOption() are unchanged; their colors are tokens, so every theme follows. */
+/* A setting that is on or off: a switch, its knob springs across. Sized by the font alone. */
+input.switch {
+  appearance: none; position: relative; flex: none; width: calc(36 * var(--ui-font-px)); height: calc(22 * var(--ui-font-px)); margin: 0;
+  border-radius: var(--r-full); background: var(--fill-quiet-active); cursor: pointer; transition: background-color var(--dur-2) ease;
+}
+input.switch::before {
+  content: ""; position: absolute; top: calc(2 * var(--ui-font-px)); left: calc(2 * var(--ui-font-px));
+  width: calc(18 * var(--ui-font-px)); height: calc(18 * var(--ui-font-px)); border-radius: 50%;
+  background: var(--knob); box-shadow: 0 1px 2px var(--shadow-key), 0 0 0 .5px var(--shadow-ambient);
+  transition: translate var(--spring-bouncy-dur) var(--spring-bouncy);
+}
+input.switch:checked { background: var(--action); }
+input.switch:checked::before { translate: calc(14 * var(--ui-font-px)) 0; }
+input.switch:disabled { opacity: .5; cursor: default; }
+/* A row chosen in a list: a tick box, the tick a clipped shape (no image). */
+input.check {
+  appearance: none; display: inline-grid; place-items: center; flex: none; width: calc(18 * var(--ui-font-px)); height: calc(18 * var(--ui-font-px));
+  margin: 0; border-radius: var(--r-xs); background: var(--page-surface-raised); box-shadow: inset 0 0 0 1.5px var(--line-strong); cursor: pointer;
+  transition: background-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+input.check:checked { background: var(--action); box-shadow: none; }
+input.check:checked::before {
+  content: ""; width: calc(11 * var(--ui-font-px)); height: calc(11 * var(--ui-font-px)); background: var(--on-action);
+  clip-path: polygon(12% 52%, 4% 62%, 38% 94%, 97% 22%, 88% 13%, 38% 72%);
+}
+input.check:disabled { opacity: .45; cursor: default; }
+/* A progress bar: a 6px capsule in the action color. A <progress class="progress">, or an element with
+   role="progressbar" holding an <i> as wide as the share done. */
+.progress { display: block; width: 100%; height: 6px; margin: 0; overflow: hidden; border: 0; border-radius: var(--r-full); background: var(--fill-quiet); appearance: none; }
+progress.progress::-webkit-progress-bar { background: transparent; }
+progress.progress::-webkit-progress-value { border-radius: var(--r-full); background: var(--action); transition: width 200ms ease; }
+.progress > i { display: block; height: 100%; border-radius: var(--r-full); background: var(--action); transition: width 200ms ease; }
+/* A picker: the customizable select (Chromium's base-select, 135 and up). The button is a quiet rounded block (a
+   settings row's), or a text field's look in a form; its list is one of the app's floating menus (the context menu's
+   glass, radius and rows), the current choice ticked, instead of the system's own list. */
+select.picker {
+  appearance: base-select; display: inline-flex; align-items: center; gap: 6px; width: auto; height: var(--ctl-h); padding: 0 8px 0 12px;
+  border: 0; border-radius: var(--r-sm); background: var(--fill-quiet); color: var(--text); font-size: var(--text-label); cursor: pointer;
+  transition: background-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+select.picker:hover:not(:disabled) { background: var(--fill-quiet-hover); }
+select.picker:focus-visible { outline: none; box-shadow: var(--field-ring-focus); }
+.field-label select.picker { width: 100%; height: var(--ctl-h-lg); padding: 0 10px 0 12px; background: var(--page-surface); box-shadow: var(--field-ring); font-size: var(--text-ui); }
+.field-label select.picker:focus-visible { box-shadow: var(--field-ring-focus); }
+select.picker::picker-icon {
+  content: ""; width: 14px; height: 14px; background: var(--page-muted); clip-path: polygon(22% 40%, 30% 32%, 50% 52%, 70% 32%, 78% 40%, 50% 68%);
+  transition: rotate var(--spring-snappy-dur) var(--spring-snappy);
+}
+select.picker:open::picker-icon { rotate: 180deg; }
+select.picker::picker(select) {
+  appearance: base-select; margin-block: 6px; min-width: anchor-size(width); padding: calc(6 * var(--ui-px)) 6px; border: 0; border-radius: var(--r-xl);
+  background: var(--glass-bg); backdrop-filter: var(--glass-filter); box-shadow: var(--shadow-float), var(--glass-ring); color: var(--page-text);
+  font-size: var(--text-ui); transform-origin: top right; opacity: 0; scale: .96;
+  transition: opacity var(--dur-1) ease, scale var(--spring-snappy-dur) var(--spring-snappy), overlay var(--dur-1) allow-discrete, display var(--dur-1) allow-discrete;
+}
+select.picker:open::picker(select) { opacity: 1; scale: 1; }
+@starting-style { select.picker:open::picker(select) { opacity: 0; scale: .96; } }
+select.picker option {
+  display: flex; align-items: center; gap: 10px; min-height: calc(32 * var(--ui-px)); padding: 0 10px; border-radius: var(--r-md);
+  background: transparent; color: inherit;
+}
+select.picker option:is(:hover, :focus-visible) { background: var(--page-hover); outline: none; }
+select.picker option:checked { font-weight: var(--fw-semibold); }
+select.picker option::checkmark {
+  order: 2; margin-left: auto; content: ""; width: 12px; height: 12px; background: var(--accent);
+  clip-path: polygon(12% 52%, 4% 62%, 38% 94%, 97% 22%, 88% 13%, 38% 72%);
+}
+select.picker option:not(:checked)::checkmark { visibility: hidden; }
 
 /* ───────── Buttons ───────── */
 .primary-button, .secondary-button {
@@ -1187,9 +1276,9 @@ dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy
   gap: 7px;
   min-height: calc(36 * var(--ui-px));
   padding: 0 15px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   font-size: var(--text-label);
-  font-weight: 560;
+  font-weight: var(--fw-semibold);
   white-space: nowrap;
   transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease, color var(--dur-1) ease,
     scale var(--spring-bouncy-dur) var(--spring-bouncy);

@@ -11,7 +11,9 @@ const scope = {
   files: ['activity-float.css', 'activity.css', 'question-card.css', 'turn-progress.css', 'turn-controls.css', 'conversation-search.css',
     'composer-completion.css', 'reply-activities.css', 'conversation-tasks.css', 'transcript-load.css', 'turn-rail.css', 'attachment-cards.css',
     'btw-panel.css', 'goal-status.css', 'shell-run.css', 'edit-diff.css', 'answered-question.css', 'entrance.css'],
-  sections: ['Transcript', 'Messages', 'Markdown', 'Tool calls', 'Composer', 'Terminal', 'Directory trust', 'Session settings & telemetry', 'Responsive'],
+  sections: ['Transcript', 'Messages', 'Markdown', 'Tool calls', 'Composer', 'Terminal', 'Directory trust', 'Session settings & telemetry', 'Responsive',
+    // UI v3, V01: the dialogs, fields, buttons and banners (Shell, Main pane and Motion are left for V24).
+    'Dialogs', 'Forms', 'Buttons', 'Banners'],
 };
 
 const withoutComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, comment => comment.replace(/[^\n]/g, ' '));
