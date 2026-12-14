@@ -1,10 +1,11 @@
 <!-- Codex CLI's mark: ChatGPT's favicon, https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon.6a33781f61.svg
-     (fetched 2026-12-14), as published: black, white in a dark scheme (Lectern's theme sets the window's). -->
+     (fetched 2026-12-14). The view box fits the mark (the favicon's margin left out, as with antigravity.svg); the mark
+     is as published: black, white in a dark scheme (Lectern's theme sets the window's). -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
-  width="180"
-  height="180"
-  viewBox="0 0 180 180"
+  width="150"
+  height="150"
+  viewBox="15 15 150 150"
   fill="none"
 >
   <style>
