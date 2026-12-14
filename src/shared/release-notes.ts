@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
     features: [],
+    changes: [
+      ['Codex 的标志换成 ChatGPT 的图标（官网图标原样，浅色主题是黑色、深色主题是白色）。',
+        "Codex's mark is now ChatGPT's icon (as published: black on light themes, white on dark)."],
+    ],
     fixes: [
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
