@@ -14,6 +14,7 @@ export function DirectoryTrustCard({
   busy,
   onViewTerminal,
   onExited,
+  onAnswer,
 }: {
   workspaceId: string;
   prompt: DirectoryTrustSnapshot;
@@ -21,6 +22,8 @@ export function DirectoryTrustCard({
   onViewTerminal(): void;
   /** Parent guards the current selection; exit can unmount this card first. */
   onExited(): void;
+  /** An answer is on its way (its conversation's tab then stays: T02). */
+  onAnswer?(): void;
 }) {
   const alive = useRef(true);
   const submitting = useRef(false);
@@ -41,6 +44,7 @@ export function DirectoryTrustCard({
   async function respond(decision: DirectoryTrustDecision) {
     if (disabled || submitting.current) return;
     submitting.current = true;
+    onAnswer?.();
     setPending(decision);
     setError("");
     try {

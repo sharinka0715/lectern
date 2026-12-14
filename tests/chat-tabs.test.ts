@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closedOtherTabs, closedTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
+  closedOtherTabs, closedTab, keptTab, mixedAgents, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
   type PaneLayout,
 } from '../src/renderer/chat-tabs';
 import type { ChatTarget } from '../src/renderer/desktop-state';
@@ -164,4 +164,52 @@ test('tabs name their CLI only while the window has tabs of both', () => {
   assert.equal(mixedAgents(two([a], [gemini]), agentOf), true, 'across both panes');
   assert.equal(mixedAgents({ split: false, tabs: { primary: [a], secondary: [gemini] } }, agentOf), false, 'a closed pane\'s tabs are gone');
   assert.equal(mixedAgents(one([a, { workspaceId: 'unlisted', sessionId: 'y', title: 'y' }]), agentOf), false, 'a folder this window does not list');
+});
+
+// UI v3 T02: VS Code's preview tab, one per pane (tabs/preview-rule.ts for the places).
+const marks = (tabs: ChatTarget[]) => tabs.map(tab => tab.sessionId + (tab.preview ? '*' : '')).join(' ');
+const pv = (tab: ChatTarget): ChatTarget => ({ ...tab, preview: true });
+
+test('a single click opens the pane\'s preview tab, which the next one replaces; to keep, it opens beside it', () => {
+  const layout = one([a, b], b);
+  const first = apply(layout, openedTab(layout, 'primary', c, { keep: false }));
+  assert.deepEqual([marks(first.tabs.primary), first.panes.primary?.sessionId], ['a b c*', 'c']);
+  const second = apply(first, openedTab(first, 'primary', d, { keep: false }));
+  assert.deepEqual([marks(second.tabs.primary), second.panes.primary?.sessionId], ['a b d*', 'd'], 'in its very place');
+  const fromKept = apply({ ...second, panes: { primary: a, secondary: null } }, openedTab({ ...second, panes: { primary: a, secondary: null } }, 'primary', c, { keep: false }));
+  assert.equal(marks(fromKept.tabs.primary), 'a c* b', 'right of the shown kept tab; the old preview gone');
+  const kept = apply(second, openedTab(second, 'primary', c));
+  assert.equal(marks(kept.tabs.primary), 'a b d* c', 'opened to keep: the preview tab stays');
+});
+
+test('opening a tab already open shows it; to keep, a preview tab stays; double-clicked or worked in, it is kept', () => {
+  const layout = one([a, pv(b)], a);
+  const shown = apply(layout, openedTab(layout, 'primary', b, { keep: false }));
+  assert.deepEqual([marks(shown.tabs.primary), shown.panes.primary?.sessionId], ['a b*', 'b']);
+  assert.equal(marks(apply(layout, openedTab(layout, 'primary', b)).tabs.primary), 'a b');
+  const kept = apply(shown, keptTab(shown, 'primary', b)!);
+  assert.deepEqual([marks(kept.tabs.primary), kept.panes.primary?.sessionId], ['a b', 'b']);
+  assert.equal(keptTab(kept, 'primary', b), undefined, 'a kept tab: nothing to do');
+  assert.equal(keptTab(kept, 'primary', c), undefined, 'no tab of it');
+});
+
+test('a moved tab is kept: dragged, to the other pane, split off; in place it stays as it was', () => {
+  const layout = two([a, pv(b)], [c]);
+  assert.equal(marks(apply(layout, placedTab(layout, b, 'primary', 0)).tabs.primary), 'b a', 'reordered');
+  assert.equal(marks(apply(layout, placedTab(layout, b, 'secondary')).tabs.secondary), 'c b', 'to the other pane');
+  assert.equal(marks(apply(layout, placedTab(layout, pv(d), 'secondary', 0)).tabs.secondary), 'd c', 'dropped from the sidebar');
+  const single = one([a, pv(b)], b);
+  assert.equal(marks(apply(single, splitLayout(single, b, 'right')).tabs.secondary), 'b', 'split off');
+  const inPlace = apply(single, replacedTab(single, 'primary', d));
+  assert.equal(marks(inPlace.tabs.primary), 'a d*', 'a new id in place: still the preview tab');
+  const draft: ChatTarget = { workspaceId: 'w', sessionId: '', title: '', draft: true };
+  const started = one([a, draft], draft);
+  assert.equal(marks(apply(started, replacedTab(started, 'primary', d)).tabs.primary), 'a d');
+});
+
+test('one preview tab per pane, and the shown conversation does not make a tab preview or kept', () => {
+  const doubled: PaneLayout = { split: true, active: 'primary', panes: { primary: a, secondary: c }, tabs: { primary: [pv(a), pv(b)], secondary: [pv(c), pv(d)] } };
+  assert.deepEqual([marks(normalizedTabs(doubled).primary), marks(normalizedTabs(doubled).secondary)], ['a* b', 'c* d']);
+  const stale: PaneLayout = { ...doubled, panes: { primary: pv(chat('a', 'new')), secondary: c }, tabs: { primary: [a, b], secondary: [c] } };
+  assert.deepEqual([marks(normalizedTabs(stale).primary), normalizedTabs(stale).primary[0].title], ['a b', 'new']);
 });

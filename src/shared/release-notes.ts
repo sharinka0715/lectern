@@ -36,7 +36,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
-    features: [],
+    features: [
+      ['页签像 VS Code 一样有预览页签：单击侧栏里的对话是临时打开，标题为斜体，再单击别的对话会替换它。',
+        'Tabs have VS Code\'s preview tab: a single click in the sidebar opens a conversation in an italic preview tab, which the next single click replaces.'],
+      ['双击对话或页签标题、在对话里输入或作答、拖动页签，或按 Ctrl+K 再按 Enter，预览页签就会保留下来。',
+        'A preview tab stays once you double-click the conversation or its title, type or answer in it, drag the tab, or press Ctrl+K then Enter.'],
+      ['设置 › 聊天排版里可以关闭预览页签，关掉后单击就是正式打开；升级前已打开的页签都保持原样。',
+        'Preview tabs can be turned off in Settings › Chat layout, where a single click then opens to stay; tabs open before the update stay as they were.'],
+    ],
     changes: [
       ['弹窗统一成标题、正文、操作三段：标题和按钮固定，只有正文滚动，关闭键是右上角的圆形键，宽度收成三档。',
         'Dialogs share one layout: the title and buttons stay put while only the body scrolls, the close button is a circle at the top right, and widths come in three sizes.'],
@@ -44,6 +51,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Buttons are rounded rectangles without outlines, and fields, tick boxes, progress bars, segmented controls and the missing-tmux notice have a new look.'],
       ['使用说明按「做什么 → 怎么做」重写并加了目录；使用说明、更新说明、诊断日志和绑定会话可以点外面关闭。',
         'The user guide is rewritten as what you want to do and how, with contents, and the guide, what\'s new, the diagnostic logs and binding a session close with a click outside.'],
+      ['新对话页签的标题改为灰色（斜体留给预览页签）；文件预览的默认行高和正文字号调小一点，自己调过的不变。',
+        'A new chat\'s tab title is grey rather than italic (italics mark the preview tab); file previews default to tighter lines and smaller text, unless you changed them.'],
     ],
     fixes: [
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',

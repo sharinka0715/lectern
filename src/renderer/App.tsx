@@ -5,7 +5,7 @@ import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, openChat, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
 import { tabTitle } from "./chat-tabs";
 import { Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
@@ -92,7 +92,7 @@ import { TerminalPanel, type TerminalPanelHandle } from "./TerminalPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { BindingDialog } from "./BindingDialog";
 import { HelpDialog } from "./HelpDialog";
-import { SidebarSortButton, SidebarTree } from "./SidebarTree";
+import { SidebarSortButton, SidebarTree, type ChatOpen } from "./SidebarTree";
 import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
@@ -151,6 +151,12 @@ import { reuseMessages, sameValue } from './stable-messages';
 const bindTmuxEvent = "lectern-bind-tmux";
 /** The sidebar's 「重新加载对话」: the pane named in its detail reads that conversation afresh (openSession's `reload`). */
 const reloadChatEvent = "lectern-reload-chat";
+/** A double click or Enter that opened a conversation (T02): the named pane sends the keyboard to its input box once
+ * it shows that conversation and the box can be typed in (within 10 s). */
+const focusComposerEvent = "lectern-focus-composer";
+function focusComposerOf(view: ChatView, chat: ChatTarget) {
+  window.dispatchEvent(new CustomEvent(focusComposerEvent, { detail: { view, workspaceId: chat.workspaceId, sessionId: chat.sessionId } }));
+}
 function errorText(e: unknown) {
   reportActionError(e);
   return e instanceof Error
@@ -355,6 +361,13 @@ function ChatPane({ view, resumes, setResume }: {
   const [answeringScopes, setAnsweringScopes] = useState<ReadonlySet<string>>(() => new Set());
   const terminalPanelRef = useRef<TerminalPanelHandle>(null);
   const selected = useRef<{ workspaceId: string; sessionId: string; draft?: boolean }>({ workspaceId: "", sessionId: "" });
+  /** Working in the shown conversation keeps its tab (T02): a preview tab stays once there is input in its box, once
+   * something is sent, answered, stopped, set, resumed, rewound, forked or renamed, or its terminal taken over (an
+   * edited file in VS Code). Only ever this way: an emptied box or an ended reply leaves it kept. */
+  const keepShownChat = useCallback(() => {
+    const { workspaceId, sessionId } = selected.current;
+    if (workspaceId) keepChatTab(view, { workspaceId, sessionId, title: "" });
+  }, [view]);
   // A folder view reads its sessions, then opens the newest; until then nothing can be typed.
   const [folderState, setFolderState] = useState<"resolving">();
   const folderResolving = folderState === "resolving";
@@ -465,6 +478,7 @@ function ChatPane({ view, resumes, setResume }: {
     if (!question || !paneId || !snapshot?.panePid || questionBusy || terminalLocked ||
         sessionRequest.current !== selectionGeneration || selected.current.workspaceId !== workspaceId || selected.current.sessionId !== sessionId)
       throw new Error(t('app.questionChanged'));
+    keepShownChat();
     setAnsweringScopes(previous => new Set(previous).add(settingScope));
     try {
       await window.desktop.answerQuestion(workspaceId, sessionId, paneId, snapshot.panePid, question.token, action);
@@ -482,6 +496,7 @@ function ChatPane({ view, resumes, setResume }: {
     // A refusal, or leaving auto mode (which stops the turn), hands the next move to the user.
     const chosen = action.kind === 'choose' ? permission.options.find(option => option.number === action.number) : undefined;
     const reject = action.kind === 'cancel' || chosen?.key === 'BTab' || rejects(chosen?.label ?? '');
+    keepShownChat();
     setAnsweringScopes(previous => new Set(previous).add(settingScope));
     try {
       await window.desktop.answerPermission(workspaceId, sessionId, paneId, snapshot.panePid, permission.token, action);
@@ -601,6 +616,26 @@ function ChatPane({ view, resumes, setResume }: {
   const composerFocus = useComposerFocus({ inputRef, area: composerDock, canType, scope: `${workspaceId}:${sessionId}`,
     card: !!(question || permission || directoryTrust) });
   const typing = canType || composerFocus.lock.holding;
+  const focusWanted = useRef<{ workspaceId: string; sessionId: string; until: number }>(undefined);
+  const [, wantFocus] = useState(0);
+  useEffect(() => {
+    const want = (event: Event) => {
+      const detail = (event as CustomEvent<{ view: ChatView; workspaceId: string; sessionId: string }>).detail;
+      if (detail?.view !== view) return;
+      focusWanted.current = { workspaceId: detail.workspaceId, sessionId: detail.sessionId, until: Date.now() + 10_000 };
+      wantFocus(n => n + 1);
+    };
+    window.addEventListener(focusComposerEvent, want);
+    return () => window.removeEventListener(focusComposerEvent, want);
+  }, [view]);
+  useEffect(() => {
+    const wanted = focusWanted.current, input = inputRef.current;
+    if (!wanted) return;
+    if (Date.now() > wanted.until) { focusWanted.current = undefined; return; }
+    if (wanted.workspaceId !== workspaceId || wanted.sessionId !== sessionId || !input || input.disabled || !canType) return;
+    focusWanted.current = undefined;
+    input.focus({ preventScroll: true });
+  });
   const [draftFile, setDraftFile] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState(0);
   const [settingsEditor, setSettingsEditor] = useState<{
@@ -674,6 +709,10 @@ function ChatPane({ view, resumes, setResume }: {
   const completion = useComposerCompletion({ workspaceId, sessionId: sessionId || (isDraft ? "draft" : ""), view, agent: workspace?.agent,
     enabled: typing && !sending && !rewindOpen, value: attachments.text, onValue: attachments.setText, inputRef, onFile: attachments.chooseFile });
   const uploading = attachments.pending.length > 0;
+  // Input in the box (typed, pasted, dropped, chosen, quoted, or left there before) keeps the tab: a changed file stays
+  // open in VS Code.
+  const composerFilled = !!draft || uploading;
+  useEffect(() => { if (composerFilled) keepShownChat(); }, [composerFilled, activityScope, keepShownChat]);
   const promptSuggestion = canSend && !sending && !launch && !inTurn && activeStatus === 'idle' &&
     snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId &&
     !attachments.text && !completion.popup && !completion.composing ? snapshot.promptSuggestion : undefined;
@@ -820,7 +859,7 @@ function ChatPane({ view, resumes, setResume }: {
         let restored = desktopState().panes[view];
         if (restored && !known.has(restored.workspaceId)) {
           const other = desktopState().tabs[view].find(tab => known.has(tab.workspaceId));
-          if (other) openChat(view, other);
+          if (other) openChat(view, other, { keep: false });
           restored = other ? desktopState().panes[view] : null;
         }
         const restoredWorkspace = list.find(w => w.id === restored?.workspaceId);
@@ -875,6 +914,16 @@ function ChatPane({ view, resumes, setResume }: {
     const chats = (JSON.parse(openChats) as [string, string][]).map(([workspaceId, sessionId]) => ({ workspaceId, sessionId }));
     void window.desktop.setOpenChats?.(chats).catch(() => { /* readers then follow the panes only */ });
   }, [primary, loaded, openChats, workspaces]);
+  // The first preview tab: what it is, said once (T04); not for the moment a double click's first click shows one.
+  const anyPreview = prefs.tabs.primary.some(tab => tab.preview) || prefs.split && prefs.tabs.secondary.some(tab => tab.preview);
+  useEffect(() => {
+    if (!primary || !anyPreview || desktopState().previewTabsHinted) return;
+    const timer = setTimeout(() => {
+      setDesktop({ previewTabsHinted: true });
+      showToast(t('workbench.previewTabsHint'), 6000);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [primary, anyPreview]);
   // Folds of folders and machines that left the sidebar are dropped, so they do not pile
   // up. The demo shares the preferences but not the folders: it leaves them alone.
   useEffect(() => {
@@ -967,10 +1016,33 @@ function ChatPane({ view, resumes, setResume }: {
     }
   }
 
+  // Ctrl/⌘+K focuses the sidebar's filter. Followed by Enter, the filter still empty, it is VS Code's Keep Open instead
+  // (workbench.action.keepEditor, T02): the focused pane's preview tab stays, and the focus and the sidebar go back.
+  const keepChord = useRef<{ at: number; from: Element | null; sidebarOpen: boolean }>(undefined);
+  useEffect(() => {
+    if (!primary) return;
+    const chord = (event: KeyboardEvent) => {
+      const pending = keepChord.current;
+      if (!pending || ["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
+      keepChord.current = undefined;
+      if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing
+        || Date.now() - pending.at > 2000 || filterRef.current?.value) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const active = desktopState().active, chat = desktopState().panes[active];
+      if (chat) keepChatTab(active, chat);
+      if (!pending.sidebarOpen) setDesktop({ sidebarOpen: false });
+      if (pending.from instanceof HTMLElement && pending.from.isConnected && pending.from !== filterRef.current) pending.from.focus({ preventScroll: true });
+      else filterRef.current?.blur();
+    };
+    window.addEventListener("keydown", chord, true);
+    return () => window.removeEventListener("keydown", chord, true);
+  }, [primary]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (primary && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        keepChord.current = { at: Date.now(), from: document.activeElement, sidebarOpen: desktopState().sidebarOpen };
         event.preventDefault();setSidebarOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());return;
       }
       if (desktopState().active !== view) return;
@@ -1010,7 +1082,7 @@ function ChatPane({ view, resumes, setResume }: {
   }
   /** "New chat" anywhere: a draft in that folder. No tmux pane or Claude process
    * starts until its first message is sent (sendFromDraft). */
-  function openDraft(target = workspace ?? (!primary ? primaryWorkspace : undefined), destination: ChatView = view) {
+  function openDraft(target = workspace ?? (!primary ? primaryWorkspace : undefined), destination: ChatView = view, { keep = true }: ChatOpen = {}) {
     if (!target) {
       // No folder yet: add one on this computer, or (on Windows) add an SSH machine first.
       if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
@@ -1018,7 +1090,8 @@ function ChatPane({ view, resumes, setResume }: {
     }
     markNavigated();
     // A new tab, or the folder's new chat tab already open in that pane.
-    openChat(destination, { workspaceId: target.id, sessionId: "", title: "", draft: true });
+    // To stay, as VS Code's new untitled file; a click on a folder's row previews it (T02).
+    openChat(destination, { workspaceId: target.id, sessionId: "", title: "", draft: true }, { keep });
     if (destination === view) enterDraft(target);
   }
 
@@ -1103,7 +1176,7 @@ function ChatPane({ view, resumes, setResume }: {
       const record = await window.desktop.getConversationSettings(target.id, chat.id);
       setSettingsEditor({
         workspaceId: target.id, agent: cliOf(target), initial: record?.settingsFile ?? null, mode: 'edit', running: !!chat.paneId,
-        onApply: file => window.desktop.saveConversationSettings(target.id, chat.id, file),
+        onApply: file => { keepChatTabs({ workspaceId: target.id, sessionId: chat.id, title: "" }); return window.desktop.saveConversationSettings(target.id, chat.id, file); },
         onClose: () => setSettingsEditor(undefined),
       });
     } catch (error) { setError(errorText(error), target); }
@@ -1113,6 +1186,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function resume(bypass = false) {
     markNavigated();
     if (!workspace || !sessionId || hostBlocked || busy || resuming) return;
+    keepShownChat();
     const shown = snapshot?.workspaceId === workspace.id && snapshot.sessionId === sessionId;
     // Do not advance the selection: the transcript is keyed by it and would remount.
     // If the user navigates away, let the resume finish in the background.
@@ -1197,6 +1271,7 @@ function ChatPane({ view, resumes, setResume }: {
 
   async function fork(binding: { paneId: string; panePid: number }) {
     if (!workspace || !sessionId || sending) return;
+    keepShownChat();
     const request = sessionRequest.current;
     const stillSelected = () => sessionRequest.current === request && selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId;
     setSending(true);
@@ -1223,6 +1298,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function sendFromDraft() {
     const target = workspace;
     if (!target || sessionId || launch || busy || (hostBlocked && !disconnected) || !draft.trim()) return;
+    keepShownChat();
     const text = draft, command = text.trim(), policy = policyFor(target, command);
     if (policy.kind === 'block') { setError(policy.message, target); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
@@ -1317,6 +1393,7 @@ function ChatPane({ view, resumes, setResume }: {
 
   async function send(mode: "queue" | "steer" = "queue") {
     if (isDraft && !sessionId) { await sendFromDraft(); return; }
+    if (draft.trim()) keepShownChat();
     if (disconnected && workspace?.host && sessionId && draft.trim() && !sending) {
       const pending = { request: sessionRequest.current, revision: snapshotRevision.current, text: draft, mode };
       if (await reconnectToSend(workspace)) setReconnectSend(pending);
@@ -1402,6 +1479,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function clearGoal() {
     const goal = snapshot?.sessionId === sessionId ? snapshot?.goal : undefined;
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || !goal || sending || !canSend) return;
+    keepShownChat();
     const ok = await confirmAction({ title: t('telemetry.goalClearTitle'), danger: true, confirmLabel: t('telemetry.goalClear'),
       message: goal.condition ? t('telemetry.goalClearMessage', { ...agentWords(workspace.agent), condition: goal.condition.length > 200 ? goal.condition.slice(0, 200) + '…' : goal.condition })
         : t('telemetry.goalClearMessageUnknown', agentWords(workspace.agent)) });
@@ -1420,6 +1498,7 @@ function ChatPane({ view, resumes, setResume }: {
    * typed in, once its turn can be stopped. */
   function requestStop() {
     if (!workspace || !sessionId || stopIntentRef.current || question || questionBusy) return;
+    keepShownChat();
     const intent = planStop(displayedMessages, outgoingScope, { draft, queued: controls?.queued.length ?? 0, sending: sendingPrompt });
     setStopIntent(intent);
     if (intent.takeBack && intent.text) setDraft(current => current || intent.text!);
@@ -1467,6 +1546,7 @@ function ChatPane({ view, resumes, setResume }: {
   async function askBtw(text: string) {
     const question = btwQuestion(text) ?? '';
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid) return;
+    keepShownChat();
     if (!question) {
       setDraft(current => current === text ? '' : current);
       if (snapshot.btw?.exchanges.length) await actOnTurn({ kind: 'btwOpen' }); else showToast(t('composer.btwUsage', words));
@@ -1483,6 +1563,7 @@ function ChatPane({ view, resumes, setResume }: {
   }
   async function actOnTurn(action: TurnAction) {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || sending || question || questionBusy) return;
+    keepShownChat();
     setSending(true);
     setError("");
     try {
@@ -1532,7 +1613,7 @@ function ChatPane({ view, resumes, setResume }: {
       const result = await refresh(saved.id);
       // The active pane shows this folder with nothing open: show its newest conversation, as on selection.
       const shown = desktopState().panes[desktopState().active];
-      if (result?.sessions.length && shown?.workspaceId === saved.id && !shown.sessionId) selectFromTree(saved, result.sessions[0].id);
+      if (result?.sessions.length && shown?.workspaceId === saved.id && !shown.sessionId) selectFromTree(saved, result.sessions[0].id, { keep: true });
     } catch (e) { setError(errorText(e), target); }
   }
 
@@ -1588,7 +1669,7 @@ function ChatPane({ view, resumes, setResume }: {
     editWorkspace: target => setWorkspaceModal(target),
     saveWorkspace: renameWorkspace,
     removeWorkspace,
-    open: (target, id) => void selectFromTree(target, id),
+    open: (target, id) => void selectFromTree(target, id, { keep: true }),
     openBeside: async (target, chat) => {
       if (target.kind === "ssh" && target.host && machineDisconnected(target) &&
           !await connectSshMachine({ host: target.host, port: target.port }, machineLabel(target))) return;
@@ -1599,8 +1680,9 @@ function ChatPane({ view, resumes, setResume }: {
       expandWorkspace(target);
       const chat: ChatTarget = { workspaceId: target.id, sessionId: id, title: workspaceStates[target.id]?.data?.sessions.find(c => c.id === id)?.title || t('app.chat') };
       // Where it shows, else its tab, else a new tab in the focused pane; that pane reads it afresh (reloadChatEvent).
-      const destination = shownIn(desktopState(), chat) ?? chatTabIn(chat) ?? desktopState().active;
-      openChat(destination, chat);
+      const open = shownIn(desktopState(), chat) ?? chatTabIn(chat), destination = open ?? desktopState().active;
+      // Not open yet: to stay; open, only read again (its tab as it was).
+      openChat(destination, chat, { keep: !open });
       focusChat(destination);
       window.dispatchEvent(new CustomEvent(reloadChatEvent, { detail: { view: destination, workspaceId: target.id, sessionId: id } }));
     },
@@ -1779,7 +1861,12 @@ function ChatPane({ view, resumes, setResume }: {
     .filter(chat => chat.paneId || !archivedKeys.has(archiveKey(entry.data!.workspace.id, chat.id))).map(chat => ({
     workspaceId:entry.data!.workspace.id,sessionId:chat.id,title:chat.title || t('app.chat'),
   }))).find(chat=>!sameChat(chat,prefs.panes[view])) || null;
-  async function selectFromTree(w:Workspace,id:string) {
+  /**
+   * Opens a conversation: a single click in the sidebar, the pet's panel and notifications open it in the pane's preview
+   * tab; `keep` (a double click, Enter, the middle button, the command center, 「打开」) to stay. `focus`: the keyboard
+   * goes to its input box (a double click, Enter).
+   */
+  async function selectFromTree(w:Workspace,id:string,{ keep = false, focus = false }: ChatOpen = {}) {
     if (w.kind === "ssh" && w.host && machineDisconnected(w) &&
         !await connectSshMachine({ host: w.host, port: w.port }, machineLabel(w))) return;
     navigateTo(w);
@@ -1788,14 +1875,17 @@ function ChatPane({ view, resumes, setResume }: {
     // A conversation shows in one pane at most: one already shown gets the focus there.
     const shown = shownIn(desktopState(), chat);
     if (shown) {
+      if (keep) keepChatTab(shown, chat);
       focusChat(shown);
       window.dispatchEvent(new CustomEvent("lectern-return-to-chat", { detail: shown }));
+      if (focus) focusComposerOf(shown, chat);
       return;
     }
     // It has one tab at most: an open one shows in its pane, otherwise a new tab opens in the focused pane.
     const destination = chatTabIn(chat) ?? desktopState().active;
-    openChat(destination, chat);
+    openChat(destination, chat, { keep });
     focusChat(destination);
+    if (focus) focusComposerOf(destination, chat);
     if (destination === view && (selected.current.workspaceId !== w.id || selected.current.sessionId !== id))
       void openSession(w.id,id);
   }
@@ -2019,14 +2109,15 @@ function ChatPane({ view, resumes, setResume }: {
           onToggle={target => { navigateTo(target); toggleWorkspace(target); }}
           onSelect={selectFromTree}
           onNavigateMachine={machine => navigateTo(machine.endpoint)}
-          onOpenDraft={target => { navigateTo(target); openDraft(target, prefs.active); }}
+          onOpenDraft={target => { navigateTo(target); openDraft(target, prefs.active, { keep: false }); }}
           onOpenMachine={machine => {
-            if (machine.folders.length) openDraft(machine.folders[0], prefs.active);
+            if (machine.folders.length) openDraft(machine.folders[0], prefs.active, { keep: false });
             else if (!info.demo) setWorkspaceModal({ machine });
           }}
           draftWorkspaceId={visibleSelection?.draft ? visibleSelection.workspaceId : undefined}
           splitOpen={unfocusedChat(prefs)}
           onRename={async (id, chat, title) => {
+            keepChatTabs({ workspaceId: id, sessionId: chat, title: "" });
             try {
               await renameTreeSession(id, chat, title);
             } catch (error) {
@@ -2243,9 +2334,11 @@ function ChatPane({ view, resumes, setResume }: {
                 busy ||
                 sending
               }
-              onBusyChange={(value) =>
-                setTerminalOperationBusy(settingScope, value)
-              }
+              onBusyChange={(value) => {
+                // Taking the terminal over (or typing in it) is working in the conversation; looking at it is not.
+                if (value) keepShownChat();
+                setTerminalOperationBusy(settingScope, value);
+              }}
               onClose={() => setTerminalOpen(false)}
             />
           )}
@@ -2264,6 +2357,7 @@ function ChatPane({ view, resumes, setResume }: {
               key={`${workspaceId}:${sessionId}:${directoryTrust.paneId}:${directoryTrust.cwd}`}
               workspaceId={workspaceId}
               prompt={directoryTrust}
+              onAnswer={keepShownChat}
               busy={
                 snapshot?.trustBusy || snapshot?.settingBusy || terminalLocked
               }
@@ -2408,7 +2502,7 @@ function ChatPane({ view, resumes, setResume }: {
                 statusLineManaged={statusLineManaged} statusLine={statusLine}
                 settingBusy={!!question || questionBusy || sending || busy || snapshot?.settingBusy || snapshot?.trustBusy || terminalLocked}
                 relaunchBlocked={relaunchBlocked(snapshot)}
-                onBusyChange={value => setSettingOperationBusy(settingScope, value)}/>}
+                onBusyChange={value => { if (value) keepShownChat(); setSettingOperationBusy(settingScope, value); }}/>}
             </div>
             <div className="composer-controls">
                 {/* During a reply a draft can wait for the turn or steer it now. */}
@@ -2550,7 +2644,7 @@ function ChatPane({ view, resumes, setResume }: {
   return (
     <div className="desktop-window">
       <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates} actions={paletteActions()}
-        machine={item => machineName(item, info.platform, prefs.connections)} onOpenChat={(target, id) => void selectFromTree(target, id)} />
+        machine={item => machineName(item, info.platform, prefs.connections)} onOpenChat={(target, id) => void selectFromTree(target, id, { keep: true })} />
       {provided}
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />

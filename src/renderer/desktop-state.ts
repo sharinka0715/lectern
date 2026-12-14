@@ -137,16 +137,21 @@ export const chatLayoutRanges = [
   { key: "conversationWidth", label: "prefs.conversationWidth", min: 800, max: maxConversationWidth, step: 20, unit: " px" },
 ] as const;
 type ChatLayout = typeof defaultChatLayout;
-/** The right-hand file preview. Sizes are absolute, like the tool summary size. */
+/** The right-hand file preview. Sizes are absolute, like the tool summary size. UI v3 (layoutRev 1) made the panel
+ * denser, as VS Code's editor: code lines 130% (was 140), text 14 px (was 15) at 135% (was 140). */
 export const defaultPreview = {
   previewCodeFontSize: 13,
-  previewCodeLineHeight: 140,
-  previewTextFontSize: 15,
-  previewTextLineHeight: 140,
+  previewCodeLineHeight: 130,
+  previewTextFontSize: 14,
+  previewTextLineHeight: 135,
   previewWrap: true,
   previewLineNumbers: true,
   previewHighlight: true,
 };
+/** The defaults before layoutRev 1: a saved value equal to one of them was most likely never chosen, and moves on. */
+const previewDefaultsBefore = { previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 } as const;
+/** The revision of the layout defaults the preferences were saved under (none: before UI v3). */
+export const layoutRevision = 1;
 export const previewRanges = [
   { key: "previewCodeFontSize", label: "prefs.previewCodeFontSize", min: 10, max: 18, step: 1, unit: " px" },
   { key: "previewCodeLineHeight", label: "prefs.previewCodeLineHeight", min: 120, max: 200, step: 5, unit: "%" },
@@ -215,6 +220,10 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   /** A single click opens a conversation, file or task in the pane's one preview tab, which the next one replaces
    * (VS Code's workbench.editor.enablePreview); off: every open keeps its tab. Settings › Chat layout. */
   previewTabs: boolean;
+  /** The note on preview tabs (T04) was shown, once, when the first preview tab appeared. */
+  previewTabsHinted: boolean;
+  /** Which layout defaults the saved values were chosen under (layoutRevision). */
+  layoutRev: number;
   /** The side panel (UI v3 T03): read and changed through sidePanel() and updateSidePanel(). */
   side: SidePanel;
 }
@@ -260,6 +269,8 @@ const defaults: DesktopState = {
   archivedSessions: [],
   pinnedSessions: [],
   previewTabs: true,
+  previewTabsHinted: false,
+  layoutRev: layoutRevision,
   side: defaultSidePanel,
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
@@ -430,6 +441,10 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       preview[key] = min + Math.round((value - min) / step) * step;
     }
     for (const { key } of previewToggles) preview[key] = typeof p[key] === "boolean" ? p[key] : defaultPreview[key];
+    // Saved before the denser defaults: a value still at the old default takes the new one; one the user chose stays.
+    if (!(Number.isInteger(p.layoutRev) && p.layoutRev >= 1))
+      for (const [key, old] of Object.entries(previewDefaultsBefore) as [keyof typeof previewDefaultsBefore, number][])
+        if (preview[key] === old) preview[key] = defaultPreview[key];
     const colorTheme: unknown = p.colorTheme === "lagoon" ? "sky" : p.colorTheme;
     return withTabs({
       ...layout,
@@ -488,6 +503,8 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
         : [],
       pinnedSessions: pinnedSessionsOf(p.pinnedSessions),
       previewTabs: p.previewTabs !== false,
+      previewTabsHinted: p.previewTabsHinted === true,
+      layoutRev: layoutRevision,
       side: sidePanelOf(p.side, "side" in p ? null : legacyWidth()),
     });
   } catch {
@@ -519,8 +536,20 @@ export function reloadDesktopThemePreferences() {
   listeners.forEach(fn => fn());
 }
 
+/** Every preview tab kept: the panes' and the side panel's groups'. */
+function keptPreviews(layout: DesktopState): Pick<DesktopState, "tabs" | "panes" | "side"> {
+  const kept = (chat: ChatTarget) => { if (!chat.preview) return chat; const { preview: _, ...rest } = chat; return rest; };
+  const keptTab = (tab: SideTab) => { if (!tab.preview) return tab; const { preview: _, ...rest } = tab; return rest; };
+  return {
+    tabs: { primary: layout.tabs.primary.map(kept), secondary: layout.tabs.secondary.map(kept) },
+    panes: { primary: layout.panes.primary && kept(layout.panes.primary), secondary: layout.panes.secondary && kept(layout.panes.secondary) },
+    side: { ...layout.side, groups: layout.side.groups.map(group => ({ ...group, tabs: group.tabs.map(keptTab) })) as SidePanel["groups"] },
+  };
+}
 export function setDesktop(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
+  // Preview tabs turned off: the preview tabs there are kept at once (VS Code's "Pin preview editor once user disables preview").
+  if (patch.previewTabs === false) state = { ...state, ...keptPreviews(state) };
   if ("side" in patch) state = { ...state, side: normalizedSide(state.side) };
   if ("panes" in patch || "tabs" in patch || "split" in patch || "side" in patch) state = withTabs(state);
   try {
@@ -608,6 +637,10 @@ export function openChat(view: ChatView, chat: ChatTarget, { keep = true }: { ke
 export function keepChatTab(view: ChatView, chat: ChatTarget) {
   const patch = keptTab(state, view, chat);
   if (patch) setDesktop(patch);
+}
+/** Keeps `chat`'s tab wherever it is a preview tab (worked in from the sidebar: renamed, its settings file changed). */
+export function keepChatTabs(chat: ChatTarget) {
+  for (const view of ["primary", "secondary"] as const) keepChatTab(view, chat);
 }
 /** Whether `view`'s tab of `chat` is its preview tab. */
 export const isPreviewTab = (layout: Pick<DesktopState, "tabs">, view: ChatView, chat: ChatTarget | null) =>
