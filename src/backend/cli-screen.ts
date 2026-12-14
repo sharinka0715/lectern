@@ -55,6 +55,8 @@ export interface CliScreenAdapter<R> {
   /** A CLI that shows its goal on the screen (Codex CLI's hint row): the indicator (active or paused; none: no goal going
    * on) and whether the screen is there to say so (`shown`: two such reads without one end an active goal). */
   goal?(read: R): { indicator?: GoalIndicator; shown: boolean };
+  /** Codex CLI's non-blocking questions: the live part their cards need (shared/codex-async.ts). */
+  asyncQuestions?(read: R): import('../shared/codex-async').CodexAsyncSnapshot | undefined;
 }
 
 /** An adapter's methods with the read given: what the controller calls. */

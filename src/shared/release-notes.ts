@@ -36,7 +36,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.3',
-    features: [],
+    features: [
+      ['Codex 边工作边问的问题可以直接在回复里的提问卡上作答：选建议答案、自己写或跳过，回复结束后也能答。',
+        'Questions Codex asks while it keeps working can be answered on their card in the reply: pick a suggested answer, write your own or skip, also after the reply has ended.'],
+    ],
+    changes: [
+      ['Codex 对话默认放开非阻塞提问，阻塞式提问照常可用；只想用阻塞式提问，在设置 › 会话里关掉。',
+        'Codex chats offer non-blocking questions by default, and blocking ones still work; for blocking questions only, turn them off in Settings › Session.'],
+    ],
     fixes: [
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],

@@ -46,6 +46,7 @@ import { earlyPermission, observePermission, pendingToolId, permissionDialog, ty
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
 import type { PermissionAction } from '../shared/native-permission';
 import type { QuestionAction } from '../shared/question-action';
+import { asyncQuestionKey, type AsyncQuestionAction, type AsyncQuestionTarget } from '../shared/codex-async';
 import { QuestionFocusTranscriptChanged, QuestionInputUnconfirmed } from '../backend/native-question-actions';
 import { TranscriptChangedNoKeys } from '../backend/native-settings';
 import { answeredQuestionId, earlyQuestion, observeQuestion, ownQuestion, pendingQuestionId, type OwnedQuestion, type WatchedQuestion } from './session-question';
@@ -1278,6 +1279,7 @@ export class Controller extends EventEmitter {
         promptSuggestion: status === 'idle' && settingsInputReady && !this.sending && !composerOverlap && !question && !permission && !result.directoryTrust
           ? editor?.suggestion : undefined,
         question, questionBusy: !!question && !!watch.question?.consumed && !watch.question.unconfirmed, questionUnconfirmed: question && watch.question?.unconfirmed,
+        codexAsync: result.active && !result.hasMore && cli ? cli.asyncQuestions?.() : undefined, codexAsyncBusy: watch.snapshot.codexAsyncBusy,
         permission, permissionBusy: !!permission && !!watch.permission?.consumed && !watch.permission.unconfirmed, permissionUnconfirmed: permission && watch.permission?.unconfirmed,
         turnControls: result.active && cli && !question ? cli.turnControls(memory, {
           running: !result.hasMore && !composerOverlap && cli.busy(),
@@ -1454,6 +1456,33 @@ export class Controller extends EventEmitter {
       this.settingRevision++;
       // 只有重新读取目标的原屏后，才为下一次点击签发 token。
       if (this.watch === watch) this.schedulePoll(watch, 0, true);
+    }
+  }
+  /** Codex CLI: a click on a card of its non-blocking questions (CodexBackend.answerAsyncQuestion). The input is Lectern's
+   * meanwhile, as for a question card; the question settles in the snapshot at once (the card shows what became of it
+   * before the next poll, as `question-closed` does for a question card), the poll right after reads the rest. */
+  async answerAsyncQuestion(workspaceId: string, sessionId: string, paneId: string, panePid: number, target: AsyncQuestionTarget, action: AsyncQuestionAction) {
+    const watch = this.watch;
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.snapshot.paneId !== paneId || watch.snapshot.panePid !== panePid || watch.failures)
+      throw new Error(t('codexAsync.changed'));
+    if (this.sending || watch.snapshot.terminalControl || this.trustOperation || this.settingOperation || watch.snapshot.codexAsyncBusy) throw new Error(t('codexAsync.busy'));
+    this.sending = this.turnBusy = true;
+    this.settingRevision++;
+    watch.snapshot = { ...watch.snapshot, codexAsyncBusy: true };
+    this.publish(watch, 'async-question-start');
+    try {
+      const settled = await this.backend.answerAsyncQuestion(watch.workspace, sessionId, paneId, panePid, target, action);
+      const live = watch.snapshot.codexAsync;
+      if (this.watch === watch) watch.snapshot = { ...watch.snapshot, codexAsync: { held: live?.held, waiting: live?.waiting ?? [], settled: { ...live?.settled, [asyncQuestionKey(target)]: settled } } };
+      return settled;
+    } finally {
+      this.sending = this.turnBusy = false;
+      this.settingRevision++;
+      if (this.watch === watch) {
+        watch.snapshot = { ...watch.snapshot, codexAsyncBusy: undefined };
+        this.publish(watch, 'async-question-done');
+        this.schedulePoll(watch, 0, true);
+      }
     }
   }
   async answerPermission(workspaceId: string, sessionId: string, paneId: string, panePid: number, token: string, action: PermissionAction) {

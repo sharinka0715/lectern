@@ -1,0 +1,40 @@
+› queue it cx:aqq
+
+  Worked for 30s • 21:16
+
+
+› two calls cx:aqtwo
+
+
+? First call?
+
+  • a
+  • b
+
+? Second call A?
+
+? Second call B?
+
+  • x
+  • Other
+
+• Working (4s • esc to interrupt)
+
+• Messages to be submitted after next tool call (press esc to interrupt and send immediately)
+  ↳ > Second call B?
+
+    LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL
+    …
+
+• Queued follow-up inputs
+
+
+  1 of 2
+  First call?
+
+  › 1. a
+    2. b
+    3. Other
+
+  enter submit   ^] skip   shift+→ main prompt   shift+← next question
+

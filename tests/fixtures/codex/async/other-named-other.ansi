@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mqueue it cx:aqq
+[38;2;99;168;248m[49m? Queue question?[39m
+
+  [38;2;148;226;213m• [39myes
+  [38;2;148;226;213m• [39mno
+
+[2m• [0m[39m[49mReleased q.
+
+[2m  Worked for 30s • 21:16
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mtwo calls cx:aqtwo
+
+[39m[49m
+[38;2;99;168;248m? First call?[39m
+
+  [38;2;148;226;213m• [39ma
+  [38;2;148;226;213m• [39mb
+
+[38;2;99;168;248m? Second call A?[39m
+
+[38;2;99;168;248m? Second call B?[39m
+
+  [38;2;148;226;213m• [39mx
+  [38;2;148;226;213m• [39mOther
+
+[1m[38;2;138;138;138m•[0m[39m[49m [2mWorking[0m[39m[49m [2m(1s • [0;1m[39m[49mesc[0;2m[39m[49m to interrupt)[0m[39m[49m
+
+[2m• [0m[39m[49mQueued follow-up inputs
+
+
+  [2m3 of 3[0m[39m[49m
+  [38;2;99;168;248mSecond call B?[39m
+
+  [1;7m› 1. x                                                                                                              [0m[39m[49m
+    2. Other
+    3. Other (write an answer)
+
+  [1menter[0m[39m[49m submit   [1m^][0m[39m[49m skip   [1mshift+→[0m[39m[49m prev question
+

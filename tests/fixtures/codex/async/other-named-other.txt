@@ -1,0 +1,40 @@
+› queue it cx:aqq
+? Queue question?
+
+  • yes
+  • no
+
+• Released q.
+
+  Worked for 30s • 21:16
+
+
+› two calls cx:aqtwo
+
+
+? First call?
+
+  • a
+  • b
+
+? Second call A?
+
+? Second call B?
+
+  • x
+  • Other
+
+• Working (1s • esc to interrupt)
+
+• Queued follow-up inputs
+
+
+  3 of 3
+  Second call B?
+
+  › 1. x
+    2. Other
+    3. Other (write an answer)
+
+  enter submit   ^] skip   shift+→ prev question
+

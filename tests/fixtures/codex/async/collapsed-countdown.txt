@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.4)
+     /home/user/project
+
+
+› queue it cx:aqq
+
+
+? Queue question?
+
+  • yes
+  • no
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (10s • esc to interrupt)
+
+• Queued follow-up inputs
+  ? 1 question · 20s
+    shift+← to answer
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5h 75% left · weekly 60% left · Ask for approval · Workspace ·
+  Standard · 01a274b1-ac7c-7c90-b489-7b5241e6568b
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

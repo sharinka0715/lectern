@@ -1,0 +1,25 @@
+/** src/codex/async-answer.ts and the cards of Codex CLI's non-blocking questions (AnsweredQuestionCard.tsx). Shown text
+ * says Codex CLI or Codex. */
+export const codexAsync = {
+  screenChanged: ['Codex CLI 的提问区和刚才读到的不一样了，没有作答，请重新查看。', "Codex CLI's questions are not as they were just read; nothing was answered. Take another look."],
+  unconfirmed: ['按键已发给 Codex CLI，但没在画面上看到效果，请查看终端。', 'A key went to Codex CLI, but its effect was not seen on screen; check the terminal.'],
+  answerCurrentFirst: ['Codex 正等着回答这一轮的提问。请先回答或跳过它们，再回答之前的问题：现在发出会让 Codex 丢掉这一轮的提问。',
+    "Codex is waiting for answers to this turn's questions. Answer or skip them first, then the earlier ones: sending now would make Codex drop this turn's questions."],
+  draftThere: ['终端里这道题有一段没发出的答案，Lectern 清不掉，请在终端里处理。', "This question has an unsent answer in the terminal that Lectern can't clear; deal with it in the terminal."],
+  refused: ['Codex 没有收下这个答案：{reason}', 'Codex did not take the answer: {reason}'],
+  invalid: ['答案不能为空，最多 4096 个字符，除换行外不能含控制字符。', 'The answer must not be empty, may have up to 4,096 characters and no control characters except line breaks.'],
+  busy: ['Codex CLI 正在处理别的操作，请稍后再答。', 'Codex CLI is busy with another operation; answer in a moment.'],
+  changed: ['这道题的状态已经变了，请重新查看。', "This question's state has changed; take another look."],
+  liveNote: ['Codex 一边工作一边问。答案作为插话，在它下一次调用工具后送到。', 'Codex asks while it keeps working. Answers go in as steers, after its next tool call.'],
+  afterNote: ['这一轮已经结束。答案会作为新消息发给 Codex。', 'This turn has ended. An answer goes to Codex as a new message.'],
+  write: ['自己写', 'Write my own'],
+  writeLabel: ['你的回答', 'Your answer'],
+  send: ['发送', 'Send'],
+  skip: ['跳过', 'Skip'],
+  sending: ['正在 Codex 里作答…', 'Answering in Codex…'],
+  waiting: ['待送达', 'Not delivered yet'],
+  waitingHint: ['Codex 已收下，会在下一次调用工具后交给模型。', 'Codex has it and hands it to the model after its next tool call.'],
+  handled: ['已在终端处理', 'Handled in the terminal'],
+  handledHint: ['Codex 不再保留这道题：在终端里回答或跳过了，或另一条消息让它丢掉了提问。', 'Codex no longer holds this question: it was answered or skipped in the terminal, or another message made Codex drop it.'],
+  progress: ['{done}/{total} 已处理', '{done} of {total} handled'],
+};

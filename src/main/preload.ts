@@ -149,6 +149,7 @@ const api: DesktopAPI = {
   releaseTaskOutputs: (id, session, view) => ipcRenderer.invoke('lectern:releaseTaskOutputs', id, session, view),
   unwatchSession: view => ipcRenderer.invoke('lectern:unwatchSession', view),
   answerQuestion: (id, session, pane, pid, token, action) => ipcRenderer.invoke('lectern:answerQuestion', id, session, pane, pid, token, action),
+  answerAsyncQuestion: (id, session, pane, pid, target, action) => ipcRenderer.invoke('lectern:answerAsyncQuestion', id, session, pane, pid, target, action),
   answerPermission: (id, session, pane, pid, token, action) => ipcRenderer.invoke('lectern:answerPermission', id, session, pane, pid, token, action),
   turnAction: (id, session, pane, pid, action) => ipcRenderer.invoke('lectern:turnAction', id, session, pane, pid, action),
   sendMessage: (id, session, text) => ipcRenderer.invoke('lectern:sendMessage', id, session, text),

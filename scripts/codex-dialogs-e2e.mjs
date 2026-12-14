@@ -4,8 +4,9 @@
 // No real model request; nothing reads the real ~/.codex. A command's approval declined with guidance (sent as the
 // next message), Plan mode switched from the mode badge, three questions on the question card (notes, a skipped one,
 // the review), the answered question card, the plan's implement offer, an MCP tool's approval, a question in Default
-// mode (blocking questions only, no async tool offered), Settings → Session allowing non-blocking questions and an async
-// question's read-only card in a new chat; no other CLI named anywhere in the conversation.
+// mode (blocking ones answer there with the non-blocking ones offered too), non-blocking questions answered on their card
+// while the turn runs (written answers, a suggested one, a skip: what the model got, the card answered from the records)
+// and after it (a message), Settings → Session turning them off (a new chat offers none); no other CLI named anywhere.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -64,6 +65,21 @@ try {
   }, tab, { timeout: 30000 });
   // LECTERN_E2E_SHOTS=<dir>: a screenshot of each card, to look at.
   const shot = async name => { if (process.env.LECTERN_E2E_SHOTS) await page.screenshot({ path: path.join(process.env.LECTERN_E2E_SHOTS, `${name}.png`) }); };
+  /** A card in the light and the dark theme (LECTERN_E2E_SHOTS), the theme following the system's as by default. */
+  const cardShots = async (locator, name) => {
+    if (!process.env.LECTERN_E2E_SHOTS) return;
+    await page.mouse.move(1, 1);
+    // Tall enough for the whole card between the breadcrumbs and the input area.
+    await resizeWindow(app, page, 1400, 1300).catch(() => {});
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await locator.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(400);
+      await locator.screenshot({ path: path.join(process.env.LECTERN_E2E_SHOTS, `${name}-${scheme}.png`) });
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await resizeWindow(app, page, 1400, 900).catch(() => {});
+  };
   const mode = () => page.locator('.composer-context .session-execution-mode').getAttribute('data-execution-mode');
   const dump = async error => {
     console.error('FAILED', error?.message ?? error);
@@ -163,7 +179,7 @@ try {
     await permission().waitFor({ state: 'detached', timeout: 30000 });
     await waitReply('echo: hi', 30000);
 
-    step('a question in Default mode (Lectern\'s sessions ask with blocking questions only): the card; Blue');
+    step('a question in Default mode (blocking ones answer there, the non-blocking ones offered too): the card; Blue');
     assert.notEqual(await mode(), 'plan');
     await send('ask me cx:ask1');
     await question().waitFor({ timeout: 30000 });
@@ -175,35 +191,77 @@ try {
     await question().waitFor({ state: 'detached', timeout: 30000 });
     await waitReply('"answers":["Blue"]', 30000);
     await page.locator('section.answered-question[data-question-state="completed"]', { hasText: 'Blue' }).last().waitFor({ timeout: 30000 });
-    assert.ok(!fake.requests.some(request => request.kind === 'main' && request.tools.includes('request_user_input_async')), 'no async tool offered');
+    assert.ok(fake.requests.filter(request => request.kind === 'main').every(request => request.tools.includes('request_user_input_async')), 'async questions offered');
     await rowStatus('idle');
 
-    step('Settings → Session: allow non-blocking questions (help says it applies to later chats), a new chat');
+    step('non-blocking questions while the turn runs: a written answer, a suggested one, one of my own, a skip, on their card');
+    await send('ask while working cx:aqe2e');
+    const card = page.locator('section.async-question').last();
+    await card.locator('li[data-async-question="2"][data-async-state="open"]').waitFor({ timeout: 40000 });
+    await page.waitForFunction(() => !!document.querySelector('section.async-question[data-question-state="async-open"] .async-question-note'), null, { timeout: 15000 });
+    assert.match(await card.locator('.async-question-note').innerText(), /插话/u);
+    await ownWords('the async questions');
+    // The second question (no suggested answers): its field; the first: a suggested answer; the third: skip.
+    await card.locator('li[data-async-question="1"] textarea').fill('Written in Lectern');
+    await card.locator('li[data-async-question="1"] button[data-async-send]').click();
+    await card.locator('li[data-async-question="1"][data-async-state="answered"]').waitFor({ timeout: 30000 });
+    assert.match(await card.locator('li[data-async-question="1"]').innerText(), /Written in Lectern\s*待送达/u);
+    await card.locator('li[data-async-question="0"] button[data-async-option="2"]').click();
+    await card.locator('li[data-async-question="0"][data-async-state="answered"]').waitFor({ timeout: 30000 });
+    await cardShots(card, 'async-answering');
+    // One with suggested answers, answered in my own words (Codex's Other).
+    await card.locator('li[data-async-question="3"] button[data-async-write]').click();
+    await card.locator('li[data-async-question="3"] textarea').fill('Hexagonal');
+    await card.locator('li[data-async-question="3"] textarea').press('Enter');
+    await card.locator('li[data-async-question="3"][data-async-state="answered"]').waitFor({ timeout: 30000 });
+    await card.locator('li[data-async-question="2"] button[data-async-skip]').click();
+    await card.locator('li[data-async-question="2"][data-async-state="skipped"]').waitFor({ timeout: 30000 });
+    assert.equal(await card.getAttribute('data-question-state'), 'async');
+    assert.match(await card.innerText(), /4\/4 已处理/u);
+    fake.release('aqe2e');
+    await waitReply('Replies: [[1,"Written in Lectern"],[0,"blue"],[3,"Hexagonal"]]', 30000);
+    // Answered from the records now: no answer waiting any more.
+    await page.waitForFunction(() => { const last = [...document.querySelectorAll('section.async-question')].at(-1);
+      return !!last && !last.querySelector('.async-question-waiting') && last.querySelectorAll('[data-async-state="answered"]').length === 3; }, null, { timeout: 30000 });
+    await cardShots(card, 'async-answered');
+    await rowStatus('idle');
+
+    step('non-blocking questions the turn left: answered after it (a message, a turn of its own)');
+    await send('ask and end cx:aqend');
+    await waitReply('Asked and done.', 40000);
+    await rowStatus('idle');
+    const ended = page.locator('section.async-question').last();
+    await ended.locator('li[data-async-question="0"][data-async-state="open"]').waitFor({ timeout: 15000 });
+    assert.match(await ended.locator('.async-question-note').innerText(), /新消息/u);
+    await ended.locator('li[data-async-question="0"] button[data-async-option="1"]').click();
+    await waitReply('Replies: [[0,"red"]]', 40000);
+    await ended.locator('li[data-async-question="0"][data-async-state="answered"]').waitFor({ timeout: 30000 });
+    await rowStatus('idle');
+
+    step('Settings → Session: non-blocking questions on by default, turned off (help says it applies to later chats), a new chat');
     const settings = page.getByRole('dialog', { name: '设置' });
     await page.getByRole('button', { name: '界面与连接设置' }).click();
     await settings.waitFor();
     await settings.locator('nav').getByRole('button', { name: '会话', exact: true }).click();
     const allow = settings.getByRole('checkbox', { name: 'Codex：允许非阻塞提问' });
-    assert.equal(await allow.isChecked(), false, 'off by default');
-    assert.match(await settings.locator('#codex-async-questions-help').innerText(), /只对之后新建或续接的对话生效/u);
-    await allow.check();
+    assert.equal(await allow.isChecked(), true, 'on by default');
+    assert.match(await settings.locator('#codex-async-questions-help').innerText(), /默认开启[\s\S]*只对之后新建或续接的对话生效/u);
+    await allow.uncheck();
     await shot('settings');
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'detached' });
-    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').codexAsyncQuestions), true);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').codexAsyncQuestions), false);
     await page.locator('.new-chat-button').click();
 
-    step('an async question: a read-only card, Codex goes on');
-    await send('ask async cx:asyncq');
-    await waitReply('Asked: {"accepted":true}', 40000);
-    const asked = page.locator('section.answered-question[data-question-state="async"]').last();
-    await asked.waitFor({ timeout: 15000 });
-    assert.match(await asked.innerText(), /Pick a color\?/u);
+    step('turned off: a new chat offers blocking questions only');
+    const before = fake.requests.length;
+    await send('hello without async questions');
+    await waitReply('REPLY to: hello without async questions', 40000);
+    const offered = fake.requests.slice(before).filter(request => request.kind === 'main');
+    assert.ok(offered.length && offered.every(request => !request.tools.includes('request_user_input_async') && request.tools.includes('message_user.request_user_input')));
     await rowStatus('idle');
-    await ownWords('the async question');
-    await shot('async');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'default-mode question', 'async setting', 'async question'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'default-mode question', 'async answered while running', 'async answered after the turn', 'async setting off'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);

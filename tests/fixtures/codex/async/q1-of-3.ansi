@@ -1,0 +1,40 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m[39m[49m (v0.177.4)[0m[39m[49m
+     [2m/home/user/project[0m[39m[49m
+
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mask async cx:aq3
+
+[39m[49m
+[38;2;99;168;248m? Pick a color?[39m
+
+  [38;2;148;226;213m• [39mred
+  [38;2;148;226;213m• [39mblue
+
+[38;2;99;168;248m? Any notes?[39m
+
+[38;2;99;168;248m? Pick a size?[39m
+
+  [38;2;148;226;213m• [39msmall
+  [38;2;148;226;213m• [39mlarge
+
+
+
+
+
+
+
+[1m[38;2;242;242;242m•[0m[39m[49m [2mWorking[0m[39m[49m [2m(0s • [0;1m[39m[49mesc[0;2m[39m[49m to interrupt)[0m[39m[49m
+
+[2m• [0m[39m[49mQueued follow-up inputs
+
+
+  [2m1 of 3[0m[39m[49m
+  [38;2;99;168;248mPick a color?[39m
+
+  [1;7m› 1. red                                                                                                            [0m[39m[49m
+    2. blue
+    3. Other
+
+  [1menter[0m[39m[49m submit   [1m^][0m[39m[49m skip   [1mshift+→[0m[39m[49m main prompt   [1mshift+←[0m[39m[49m next question
+

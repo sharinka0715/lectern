@@ -22,3 +22,18 @@
 }
 .answered-question-notes { margin-top: calc(2 * var(--ui-px)); padding-left: 12px; color: var(--secondary-text); font-size: var(--text-meta); white-space: pre-wrap; }
 .answered-question-raw { margin: calc(6 * var(--ui-px)) 0 0; color: var(--secondary-text); white-space: pre-wrap; }
+/* Codex CLI's non-blocking questions (AsyncQuestionCard.tsx): this card, its open questions answered in place with the
+   question card's answers, editor and links (question-card.css). An open one marks the card as the live card does. */
+.async-question[data-question-state="async-open"] { border-left-color: var(--warning); }
+.async-question > header .async-question-progress { margin-left: auto; color: var(--muted); font-weight: var(--fw-regular); }
+.async-question-note { margin: calc(4 * var(--ui-px)) 0 0; color: var(--muted); font-size: var(--text-meta); }
+.async-question-controls { margin-top: calc(4 * var(--ui-px)); }
+.async-question button { border: 0; }
+.async-question .question-option {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; text-align: start; padding: calc(6 * var(--ui-px)) 8px;
+  border-radius: var(--r-md); background: transparent; color: var(--text);
+}
+.async-question .question-editor { margin: calc(4 * var(--ui-px)) 0; }
+.async-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: calc(4 * var(--ui-px)) 8px; margin-top: calc(2 * var(--ui-px)); }
+.async-question-actions [role="status"] { color: var(--muted); font-size: var(--text-meta); }
+.async-question-waiting { margin-left: 8px; }

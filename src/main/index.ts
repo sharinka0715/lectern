@@ -831,6 +831,7 @@ async function boot() {
     releaseTaskOutputs: async (id, sid, view) => controllers.releaseTaskOutputs(id, sid, view),
     unwatchSession: view => controllers.release(view),
     answerQuestion: (id, sid, pane, pid, token, action) => controllers.forSession(id, sid).answerQuestion(id, sid, pane, pid, token, action),
+    answerAsyncQuestion: (id, sid, pane, pid, target, action) => controllers.forSession(id, sid).answerAsyncQuestion(id, sid, pane, pid, target, action),
     answerPermission: (id, sid, pane, pid, token, action) => controllers.forSession(id, sid).answerPermission(id, sid, pane, pid, token, action),
     turnAction: (id, sid, pane, pid, action) => controllers.forSession(id, sid).turnAction(id, sid, pane, pid, action),
     sendMessage: (id, sid, text) => controllers.forSession(id, sid).sendMessage(id, sid, text),
@@ -861,14 +862,14 @@ async function boot() {
     },
   };
   const sshInputMethods = new Set(['createSession', 'closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession',
-    'sendMessage', 'sendKey', 'answerQuestion', 'answerPermission', 'turnAction', 'setTerminalControl', 'sendTerminalInput',
+    'sendMessage', 'sendKey', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'setTerminalControl', 'sendTerminalInput',
     'setSessionSetting', 'respondDirectoryTrust', 'setUltracode']);
   for (const [name, handler] of Object.entries(methods)) {
     ipcMain.handle(`lectern:${name}`, (event, ...args) => {
       if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
       // Record method/context only. Argument bodies may contain prompts or credentials.
       if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return handler(...args);
-      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
       return diagnostic.operation(`ipc.${name}`, {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
         sessionId: sessionMethods.has(name) && typeof args[1] === 'string' ? args[1] : undefined,

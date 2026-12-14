@@ -2,7 +2,8 @@ import { mentionsShowImages, promptText } from './attachments';
 import type { JsonRecord } from '../core/jsonl';
 import { t } from '../shared/i18n';
 import { abortedCell, cellCommands, commandCardId, commandSessions, DEFAULT_YIELD_MS, sessionIdsOf, wallTimeMs, yieldedCell } from './activity';
-import { asyncQuestions, asyncReplyText } from './async-questions';
+import { asyncQuestions, asyncReplyText, parseAsyncReplies } from './async-questions';
+import { asyncQuestionKey } from '../shared/codex-async';
 
 /**
  * Codex CLI (0.177.3) writes one rollout JSONL per thread segment: `sessions/YYYY/MM/DD/rollout-<time>-<thread>[_<rollout>].jsonl`.
@@ -109,6 +110,10 @@ interface TurnState {
   ran: Map<string, number>;
   /** The background terminals' session ids this turn named so far (call outputs, Codex's command_sessions notes). */
   sessions: Set<string>;
+  /** Non-blocking questions asked in this turn (shared/codex-async.ts asyncQuestionKey), in order, and those answered
+   * by a reply read in it: Codex holds the rest in its view while the turn runs (CodexBackend's async answers). */
+  asked: string[];
+  answered: Set<string>;
 }
 /** A line whose drafts a later line changes. */
 interface ShownLine { ordinal: number; timestamp?: string; drafts: Draft[] }
@@ -140,7 +145,7 @@ export class CodexTopology {
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
     this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, userMessages: 0, steers: new Map(), ...(this.at?.timestamp && { startedAt: this.at.timestamp }),
       images: [], calls: new Map(), items: new Map(),
-      lines: new Map(), commands: [], sleeps: new Set(), ran: new Map(), sessions: new Set() };
+      lines: new Map(), commands: [], sleeps: new Set(), ran: new Map(), sessions: new Set(), asked: [], answered: new Set() };
   }
   /** `key`'s line again, its drafts changed by `change` (in place: a later change sees this one). */
   revise(key: string, change: (drafts: Draft[]) => void) {
@@ -473,14 +478,14 @@ export function agentMessage(item: JsonRecord): Draft[] {
     message: { content: [{ type: 'text', text: body }], stop_reason: step === 'process' ? 'tool_use' : 'end_turn' } }];
 }
 
-/** request_user_input_async's message (async-questions.ts) as a question card that only shows the questions: the user
- * answers in a later message (AnsweredQuestionCard reads `async` in its input). */
+/** request_user_input_async's message (async-questions.ts) as its card (AsyncQuestionCard.tsx: the call's input with
+ * `async: true`, each question's place in the call); the answers come in later prompts (asyncReplies). */
 function asyncQuestionDrafts(item: JsonRecord): Draft[] | undefined {
   const asked = asyncQuestions(item);
   if (!asked) return undefined;
   const id = text(item.id) ?? 'async-question';
   return [toolUse(id, 'AskUserQuestion', { async: true, questions: asked.map(question => ({ question: question.question, header: '', multiSelect: false,
-    options: question.options.map(label => ({ label, description: '' })) })) }), toolResult(id, asked.map(question => question.question).join('\n'), false)];
+    index: question.index, options: question.options.map(label => ({ label, description: '' })) })) }), toolResult(id, asked.map(question => question.question).join('\n'), false)];
 }
 
 /** An item_completed line's item as records (Codex's TurnItem, protocol/src/items.rs). */
@@ -503,12 +508,23 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
       if (turn) turn.images = [];
       // An answer to async questions from Codex's own editor: what it answered, as Codex shows it.
       const reply = asyncReplyText(words);
-      if (reply !== undefined) { if (turn) turn.prompted = true; return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, ...(steer && { steer: true }), message: { role: 'user', content: reply } }]; }
+      if (reply !== undefined) {
+        if (turn) turn.prompted = true;
+        // Which questions it answers (the cards show the answers: AnsweredQuestionCard.tsx).
+        const replies = parseAsyncReplies(words)?.map(({ call, index, answer }) => ({ call, index, answer }));
+        for (const reply of replies ?? []) turn?.answered.add(asyncQuestionKey(reply));
+        return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, ...(steer && { steer: true }), ...(replies && { asyncReplies: replies }),
+          message: { role: 'user', content: reply } }];
+      }
       if (isInjected(words) || !words.trim() && typeof content === 'string') return [hidden('injected-prompt')];
       if (turn) turn.prompted = true;
       return [{ type: 'user', promptSource: 'typed', origin: { kind: 'human' }, ...(steer && { steer: true }), message: { role: 'user', content } }];
     }
-    case 'AgentMessage': return work(asyncQuestionDrafts(item) ?? agentMessage(item));
+    case 'AgentMessage': {
+      const asked = asyncQuestionDrafts(item);
+      if (asked && turn && id) for (const question of asyncQuestions(item)!) if (!turn.asked.includes(asyncQuestionKey({ call: id, index: question.index }))) turn.asked.push(asyncQuestionKey({ call: id, index: question.index }));
+      return work(asked ?? agentMessage(item));
+    }
     case 'Reasoning': {
       const thinking = [...list(item.summary_text), ...list(item.raw_content)].filter((part): part is string => typeof part === 'string' && !!part.trim()).join('\n\n');
       return thinking ? work([{ type: 'assistant', agyStep: 'process', message: { content: [{ type: 'thinking', thinking, signature: '' }], stop_reason: null } }]) : [hidden('reasoning')];

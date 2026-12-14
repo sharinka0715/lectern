@@ -14,6 +14,7 @@ import { codexModels } from './codex-models';
 import { codexSettings } from './codex-settings';
 import { codexTranscript } from './codex-transcript';
 import { codexActivity } from './codex-activity';
+import { codexAsync } from './codex-async';
 import { composer } from './composer';
 import { conversationSettings } from './conversation-settings';
 import { controller } from './controller';
@@ -54,6 +55,7 @@ export const dictionaries = {
   codexSettings,
   codexTranscript,
   codexActivity,
+  codexAsync,
   composer,
   conversationSettings,
   controller,
