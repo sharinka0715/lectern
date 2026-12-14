@@ -1,7 +1,7 @@
 // A real Codex CLI's dialogs through CodexBackend (sandbox, loopback fake, its MCP server, private tmux), each answered
 // from its card and its result read back from the rollout: a declined command with guidance (sent as the next message),
 // a patch, a permissions request, an MCP tool's approval and form, three questions in Plan mode (notes, a skipped one,
-// the review), the plan's implement offer, Plan mode on and off, no async tool offered, an async question once allowed.
+// the review), the plan's implement offer, Plan mode on and off, async questions offered by default and not once turned off.
 // Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -101,11 +101,12 @@ test('codex dialogs: approvals, an MCP approval and form, questions, the impleme
     assert.equal(cliScreen(ready.cli)?.executionMode()?.mode, 'plan');
     await w.backend.turnAction(w.workspace, id, ready.session.paneId!, ready.panePid!, { kind: 'planMode', on: false });
     await until(async () => cliScreen((await w.read(id)).cli)?.executionMode()?.mode !== 'plan' || undefined, 'Default mode', w.timeout);
-    // 9. Lectern's sessions ask with blocking questions only (blocking-questions.ts): no async tool was offered.
-    assert.ok(!w.world.fake.requests.some(request => request.kind === 'main' && request.tools.includes('request_user_input_async')));
+    // 9. Lectern's sessions offer non-blocking questions by default, and blocking ones in Default mode too.
+    assert.ok(w.world.fake.requests.filter(request => request.kind === 'main').every(request => request.tools.includes('request_user_input_async')
+      && request.tools.includes('message_user.request_user_input')));
     // 10. A new hook at the next start: "Hooks need review" is a card; "Trust all and continue" gives the box. This start
-    // allows non-blocking questions (Settings → Session).
-    w.backend.setAsyncQuestions(true);
+    // has non-blocking questions turned off (Settings → Session): blocking ones only (blocking-questions.ts).
+    w.backend.setAsyncQuestions(false);
     writeFileSync(path.join(w.world.sandbox.codexHome, 'hooks.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'true', timeout: 5 }] }] } }));
     const second = await w.backend.createSession(w.workspace);
     w.display = new MessageDisplay(second.id);
@@ -114,11 +115,12 @@ test('codex dialogs: approvals, an MCP approval and form, questions, the impleme
     const trust = hooks.card.options.find(option => option.label === 'Trust all and continue')!;
     assert.equal(await w.backend.answerPermission(w.workspace, second.id, hooks.result.session.paneId!, hooks.result.panePid!, hooks.card, { kind: 'choose', number: trust.number }), true);
     await w.idle(second.id);
-    // 11. Async questions there: a read-only card in the conversation; Codex goes on.
-    await say(second.id, 'ask async cx:asyncq');
-    await reply(second.id, 'Asked: {"accepted":true}');
-    const later = w.tools().find(tool => tool.name === 'AskUserQuestion' && JSON.parse(tool.input).async === true)!;
-    assert.deepEqual(JSON.parse(later.input).questions.map((item: { question: string }) => item.question), ['Pick a color?', 'Any notes?']);
+    // 11. No async tool offered there, the blocking one still.
+    const from = w.world.fake.requests.length;
+    await say(second.id, 'hello without async questions');
+    await reply(second.id, 'REPLY to: hello without async questions');
+    const sent = w.world.fake.requests.slice(from).filter(request => request.kind === 'main');
+    assert.ok(sent.length && sent.every(request => !request.tools.includes('request_user_input_async') && request.tools.includes('message_user.request_user_input')));
   } finally {
     assert.deepEqual(await w.close(), []);
   }

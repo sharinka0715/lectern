@@ -66,6 +66,9 @@ export interface CliBackend {
   answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean>;
   /** A click on the question card (its adapter's `question`); true when the dialog closed. */
   answerQuestion?(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativeQuestionScreen, action: QuestionAction): Promise<boolean>;
+  /** Codex CLI: a click on a card of non-blocking questions (shared/codex-async.ts); what became of the question. */
+  answerAsyncQuestion?(workspace: Workspace, sessionId: string, paneId: string, panePid: number, target: import('../shared/codex-async').AsyncQuestionTarget,
+    action: import('../shared/codex-async').AsyncQuestionAction): Promise<import('../shared/codex-async').AsyncSettled>;
   /** Rewind to the first of `prompts` (the rest are the prompts after it); the prompt goes back into the CLI's box. */
   rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }>;
   /** A /btw side question and its answer's lines. */

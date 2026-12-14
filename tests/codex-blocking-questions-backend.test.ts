@@ -1,8 +1,9 @@
-// A real Codex CLI started by CodexBackend asks with blocking questions only (codex/blocking-questions.ts): the model is
-// offered request_user_input and not request_user_input_async, a question in Default mode is Lectern's question card,
-// its answer is in the rollout and reaches the model; the catalog copy goes with Codex; with non-blocking questions
-// allowed the async tool is back. With the ChatGPT sign-in (fake HTTPS backend) the catalog Codex fetched is the one
-// copied: the model list, levels, quota and a level switch as before. Skipped where codex is not installed.
+// A real Codex CLI started by CodexBackend with non-blocking questions turned off (Settings → Session) asks with blocking
+// questions only (codex/blocking-questions.ts): the model is offered request_user_input and not request_user_input_async,
+// a question in Default mode is Lectern's question card, its answer is in the rollout and reaches the model; the catalog
+// copy goes with Codex; by default (on) the async tool is there, and the blocking one still answers in Default mode. With
+// the ChatGPT sign-in (fake HTTPS backend) the catalog Codex fetched is the one copied: the model list, levels, quota and
+// a level switch as before. Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -21,8 +22,9 @@ import { dialogWorld } from './helpers/codex-dialogs';
 const questionTools = (tools: string[]) => tools.filter(tool => /request_user_input|send_user_message/u.test(tool)).sort();
 const copies = (tmp: string) => { const dir = path.join(tmp, `lectern-settings-${process.getuid!()}`); return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith('codex-catalog-')) : []; };
 
-test('codex: blocking questions only, a Default-mode question answered from its card; async back when allowed', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
+test('codex: blocking questions only when turned off, a Default-mode question answered from its card; async by default', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
   const w = await dialogWorld('cxblock');
+  w.backend.setAsyncQuestions(false);
   const reply = (id: string, text: string) => until(async () => { await w.read(id); return w.display.getMessages().some(message => message.role === 'assistant' && message.text.includes(text)) || undefined; }, text, w.timeout);
   try {
     const { id } = await w.backend.createSession(w.workspace);
@@ -44,7 +46,7 @@ test('codex: blocking questions only, a Default-mode question answered from its 
     ready = await w.idle(id);
     await w.backend.closeSession(w.workspace, id, ready.session.paneId!, ready.panePid!);
     await until(() => copies(w.world.sandbox.tmp).length === 0 || undefined, 'the copy removed', 15_000);
-    // Allowed: Codex as it is, its async tool offered and answered at once.
+    // On (the default): Codex as it is, its async tool offered and answered at once.
     w.backend.setAsyncQuestions(true);
     const second = await w.backend.createSession(w.workspace);
     w.display = new MessageDisplay(second.id);
@@ -54,6 +56,12 @@ test('codex: blocking questions only, a Default-mode question answered from its 
     await reply(second.id, 'Asked: {"accepted":true}');
     const offered = w.world.fake.requests.find(request => request.kind === 'main' && request.plan === 'asyncq')!;
     assert.deepEqual(questionTools(offered.tools), ['message_user.request_user_input', 'request_user_input_async']);
+    // The blocking one still answers in Default mode (Lectern starts every Codex with default_mode_request_user_input).
+    await w.backend.sendMessage(w.workspace, second.id, 'ask me again cx:ask1');
+    const again = await w.question(second.id, card => card.options.some(option => option.label === 'Blue'), 'the question card with async on');
+    const blue = again.card.options.find(option => option.label === 'Blue')!;
+    assert.equal(await w.backend.answerQuestion(w.workspace, second.id, again.result.session.paneId!, again.result.panePid!, again.card, { kind: 'activate', number: blue.number }), true);
+    await until(async () => { await w.read(second.id); return w.display.getMessages().some(message => message.role === 'assistant' && message.text.includes('"answers":["Blue"]')) || undefined; }, 'the answer', w.timeout);
   } finally {
     assert.deepEqual(await w.close(), []);
   }
@@ -63,6 +71,7 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
   const world = await codexWorld({ mode: 'chatgpt', tmux: 'cxblocksub', fake: { plans: DIALOG_PLANS, models: ASYNC_MODELS } });
   const transport = new Transport(undefined, {});
   const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', 'cxblocksub', ...args].map(q).join(' '), world.sandbox.binary);
+  backend.setAsyncQuestions(false);
   const workspace: Workspace = { id: 'codex-cxblocksub', name: 'work', kind: 'local', cwd: world.sandbox.work, agent: 'codex' };
   try {
     // Signed in and used before, as a user is: Codex has cached the account's catalog (models_cache.json), which the

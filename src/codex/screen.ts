@@ -1,6 +1,7 @@
 import { styledRows, type CellStyle, type StyledRow } from '../core/screen-styles';
 import { parseCodexStatusLine, type CodexStatusLine } from './status-line';
 import { readCodexDialog, readCodexPanel, type CodexDialog, type CodexPanel } from './dialogs';
+import { readAsyncSummary, readAsyncView, type CodexAsyncSummary, type CodexAsyncView } from './async-view';
 /**
  * Codex CLI's terminal (0.177.3, its default full-screen "owned" transcript), read from one tmux capture: with styles
  * (`capture-pane -e`, as Lectern polls) or plain text. Layout, bottom up: the hint row, the status line (one to three
@@ -120,6 +121,10 @@ export interface CodexScreen {
   statusLine?: CodexStatusLine;
   /** Background terminals still running ("2 background terminals running · /ps to view · /stop to close"). */
   backgroundTerminals?: number;
+  /** Questions request_user_input_async asked, waiting above the box (collapsed) or expanded in its place
+   * (async-view.ts). */
+  asyncSummary?: CodexAsyncSummary;
+  asyncView?: CodexAsyncView;
   /** Subagent threads waiting for an approval ("! Approval needed in Robie [explorer]"). */
   approvalsElsewhere?: string[];
   usageNotice?: CodexUsageNotice;
@@ -274,17 +279,20 @@ export const usageNoticeRow = (line: string) => /^ +⚠ /u.test(line) && USAGE_N
 const TURN_TIP = /^Tip: /u;
 
 interface AboveBox { top: number; busy?: CodexBusy; pending?: CodexPending; backgroundTerminals?: number; approvalsElsewhere?: string[];
-  usageNotice?: CodexUsageNotice; scrolledUp: boolean }
+  usageNotice?: CodexUsageNotice; scrolledUp: boolean; asyncSummary?: CodexAsyncSummary }
 /** A pending section ending at row `end`: its header row and items, or undefined. */
 function pendingSection(lines: string[], end: number) {
   let header = end;
-  while (header >= 0 && !SECTION.test(lines[header]) && header > end - 60 && lines[header]) header--;
+  // An answer to an async question shows as "↳ > question", a blank row, "    answer": a blank row inside an item.
+  const inside = (row: number) => !lines[row] && ITEM_MORE.test(lines[row + 1] ?? '') && !!lines[row - 1];
+  while (header >= 0 && !SECTION.test(lines[header]) && header > end - 60 && (lines[header] || inside(header))) header--;
   const match = SECTION.exec(lines[header] ?? '');
   if (!match) return undefined;
   const items: CodexPendingItem[] = [];
   for (let row = header + 1; row <= end; row++) {
     const item = ITEM.exec(lines[row]);
     if (item) { items.push({ text: item[1], truncated: false }); continue; }
+    if (items.length && inside(row)) { items[items.length - 1].text += '\n'; continue; }
     if (EDIT_HINT.test(lines[row]) && row === end) continue;
     if (ITEM_CUT.test(lines[row]) && items.length) { items[items.length - 1].truncated = true; continue; }
     const more = ITEM_MORE.exec(lines[row]);
@@ -307,6 +315,9 @@ function aboveBox(lines: string[], boxTop: number): AboveBox {
   if (row >= 0 && usageNoticeRow(lines[row])) { result.usageNotice = { text: lines[row].trim(), row }; result.top = row; row--; }
   skip();
   if (BACK_TO_BOTTOM.test(lines[row] ?? '')) { result.scrolledUp = true; result.top = row; row--; skip(); }
+  // Async questions waiting, collapsed (async-view.ts), under the pending inputs.
+  const summary = readAsyncSummary(lines, row);
+  if (summary) { result.asyncSummary = summary; result.top = summary.span.top; row = summary.span.top - 1; skip(); }
   // Sections bottom up: queued follow-ups, then end-of-turn steers, then steers waiting for a tool, blank rows between.
   const pending: CodexPending = { steer: [], endOfTurn: [], queued: [], span: { top: row, bottom: row } };
   for (let section = pendingSection(lines, row); section; section = pendingSection(lines, row)) {
@@ -454,11 +465,21 @@ export function parseCodexScreen(capture: string): CodexScreen {
       if (above.backgroundTerminals !== undefined) result.backgroundTerminals = above.backgroundTerminals;
       if (above.approvalsElsewhere) result.approvalsElsewhere = above.approvalsElsewhere;
       if (above.usageNotice) result.usageNotice = above.usageNotice;
+      if (above.asyncSummary) result.asyncSummary = above.asyncSummary;
       if (!result.busy && (result.hints?.interrupt || result.hints?.queueHint)) result.busy = { source: 'hint' };
       if (!result.busy && result.statusLine?.runState && RUNNING.has(result.statusLine.runState)) result.busy = { source: 'run-state' };
     }
   }
-  if (!result.composer) {
+  // The async question view in place of the box (its hints are no dialog's): the busy row and pending inputs above it.
+  const asyncView = result.composer ? undefined : readAsyncView(screen);
+  if (asyncView) {
+    result.asyncView = asyncView;
+    const above = aboveBox(lines, asyncView.span.top);
+    end = above.top;
+    if (above.busy) result.busy = above.busy;
+    if (above.pending) result.pending = above.pending;
+    if (above.backgroundTerminals !== undefined) result.backgroundTerminals = above.backgroundTerminals;
+  } else if (!result.composer) {
     const dialog = readCodexDialog(screen);
     if (dialog) { result.dialog = dialog; end = dialog.span.top; }
     else {

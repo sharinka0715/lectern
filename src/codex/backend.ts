@@ -58,6 +58,9 @@ import { spanDigest } from '../agy/backend';
 import type { CodexRead } from './adapter';
 import { CodexActivity } from './activity-backend';
 import { CODEX_DEFAULT_MODE_QUESTIONS, codexCatalogPrelude } from './blocking-questions';
+import { answerCodexAsync } from './async-answer';
+import { asyncWaiting } from './async-view';
+import { asyncQuestionKey, isAsyncAnswerText, type AsyncQuestionAction, type AsyncQuestionTarget, type AsyncSettled, type CodexAsyncSnapshot } from '../shared/codex-async';
 
 /** The status line Lectern starts Codex with (`-c tui.status_line=…`): what it reads of the running session, the
  * thread id last (36 characters: on a narrow pane it would push the others off). PLAN.md, research/tui.md §8. */
@@ -67,8 +70,9 @@ export const CODEX_STATUS_LINE = `tui.status_line=${JSON.stringify(CODEX_STATUS_
  * replies (app/turn_tips.rs). Only Lectern's own processes: `-c` overrides the user's config.toml and profiles there. */
 export const CODEX_NO_TIPS = 'tui.show_tooltips=false';
 /** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads, no tips;
- * `blocking`: blocking questions in Default mode too (blocking-questions.ts; the catalog copy comes from the pane's shell). */
-export const codexLaunchArgs = (blocking = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS, ...(blocking ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
+ * `questions`: blocking questions in Default mode too (blocking-questions.ts: every conversation Lectern starts; the
+ * catalog copy that leaves out the non-blocking ones comes from the pane's shell). */
+export const codexLaunchArgs = (questions = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS, ...(questions ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
 // eslint-disable-next-line no-control-regex
 const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -147,8 +151,12 @@ export class CodexBackend implements CliBackend {
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
   private readonly questionMemos = new Map<string, CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
-  /** Settings → Session's "Codex CLI: allow non-blocking questions" (off: blocking-questions.ts); for launches from now on. */
-  private asyncQuestions = false;
+  /** Settings → Session's "Codex CLI: allow non-blocking questions" (on by default since 2026-12-14; off: only blocking
+   * ones, blocking-questions.ts); for launches from now on. */
+  private asyncQuestions = true;
+  /** What became of non-blocking questions beyond the records, by pane (its process): Lectern's answers and skips, and
+   * those Codex dropped while their turn ran (shared/codex-async.ts AsyncSettled), by asyncQuestionKey. */
+  private readonly asyncMemos = new Map<string, { pid: number; settled: Map<string, AsyncSettled>; emptyReads: number }>();
   setAsyncQuestions(allowed: boolean): void { this.asyncQuestions = allowed; }
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly command = 'codex',
@@ -405,8 +413,10 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       }
       try {
         const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
+        // Blocking questions answer in Default mode too (Codex offers request_user_input there either way and answers it
+        // "unavailable" without the feature); the non-blocking ones go only when the user turned them off.
         const blocking = !this.asyncQuestions;
-        const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(blocking), ...(profile ? ['--profile', profile.name] : []), ...(model ? ['-m', model] : []),
+        const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(true), ...(profile ? ['--profile', profile.name] : []), ...(model ? ['-m', model] : []),
           ...(choices.effort ? ['-c', `model_reasoning_effort="${choices.effort}"`] : []), ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : [])];
         const watch = profile ? codexProfileWatch(profile, t('codexSettings.notStarted')) : '';
         // Blocking questions only: the catalog copy's `-c model_catalog_json=…` comes in "$@" (blocking-questions.ts).
@@ -648,6 +658,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const catalog = this.sessionCatalog(workspace, sessionId);
       const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog }) : undefined;
       const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
+      const asyncState = live ? this.asyncState(pane!, screen!, state?.topology.turn) : undefined;
       // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message
       // waits (the renderer sends it at an idle status only).
       const loading = live && nativeStatus === 'idle' && codexLoading(screen!, !!thread);
@@ -656,7 +667,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const boxless = live && shown === 'unknown' && nativeStatus !== 'busy';
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
         : loading || boxless ? 'unknown' : 'idle';
-      const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }),
+      const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
@@ -668,6 +679,21 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         ...(live && { terminalFrame: frame(pane!, capture) }), ...(nativeStartedAt !== undefined && { nativeStartedAt }), ...(subagents && { subagents }),
         screenCapturedAt: new Date().toISOString(), cli: { kind: 'codex', read } };
     });
+  }
+  /** The conversation's non-blocking questions as the screen and Lectern know them (CodexRead.async): how many Codex holds,
+   * what became of them beyond the records, the answers waiting on screen. Questions of the running turn Codex holds no
+   * more while it runs (two reads with the box and none held: skipped in the terminal, dropped by another message) are
+   * gone; a count short of them says nothing of which (the answer's keys look for each). */
+  private asyncState(pane: CodexPane, screen: CodexScreen, turn: CodexTopology['turn']): CodexAsyncSnapshot {
+    let memo = this.asyncMemos.get(pane.id);
+    if (!memo || memo.pid !== pane.pid) this.asyncMemos.set(pane.id, memo = { pid: pane.pid, settled: new Map(), emptyReads: 0 });
+    while (this.asyncMemos.size > 64) this.asyncMemos.delete(this.asyncMemos.keys().next().value!);
+    const held = screen.asyncView ? screen.asyncView.progress?.total ?? 1 : screen.asyncSummary ? screen.asyncSummary.count : screen.composer ? 0 : undefined;
+    const open = turn && !turn.ended ? turn.asked.filter(key => !turn.answered.has(key) && !memo!.settled.has(key)) : [];
+    memo.emptyReads = held === 0 && screen.busy && open.length ? memo.emptyReads + 1 : 0;
+    if (memo.emptyReads >= 2) for (const key of open) memo.settled.set(key, { state: 'gone' });
+    while (memo.settled.size > 256) memo.settled.delete(memo.settled.keys().next().value!);
+    return { ...(held !== undefined && { held }), settled: Object.fromEntries(memo.settled), waiting: asyncWaiting(screen.pending) };
   }
   /** The page before `cursor` (a position in the whole history, lineage.ts logicalOffset): in the same file while bytes are
    * left before it, then the file before it at its part's end; from a turn's start (read.ts codexOlderScript). */
@@ -1287,6 +1313,29 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     if (answer.closed) this.questionMemos.delete(paneId);
     return answer.closed;
   }
+  /**
+   * A click on a card of non-blocking questions (async-answer.ts): keys in Codex's async question view while the turn
+   * that asked it runs and Codex holds it, else the answer as a message (Enter: a steer while a turn runs). What became of
+   * it is remembered for the pane (asyncState). `target` is the question as the card's records ask it.
+   */
+  async answerAsyncQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, target: AsyncQuestionTarget, action: AsyncQuestionAction): Promise<AsyncSettled> {
+    if (typeof target?.call !== 'string' || !Number.isSafeInteger(target.index) || typeof target.title !== 'string' || !Array.isArray(target.options)
+      || !target.options.every(option => typeof option === 'string')) throw new Error(t('codexAsync.changed'));
+    if (action?.kind === 'option' ? !target.options.includes(action.label) : action?.kind === 'other' ? !isAsyncAnswerText(action.text) : action?.kind !== 'skip')
+      throw new Error(t('codexAsync.invalid'));
+    const started = Date.now(), key = asyncQuestionKey(target), turn = this.reads.get(this.key(workspace, sessionId))?.topology.turn;
+    const memo = this.asyncMemos.get(paneId), known = memo?.pid === panePid ? memo.settled : undefined;
+    // Where Codex should have it: the running turn's questions still open, in the order asked (Codex keeps that order).
+    const open = turn && !turn.ended ? turn.asked.filter(asked => asked === key || !turn.answered.has(asked) && !known?.has(asked)) : [];
+    const driver = { ...this.dialogDriver(workspace, sessionId, paneId, panePid),
+      send: (text: string) => this.sendMessage(workspace, sessionId, text, 'steer') };
+    const answer = await answerCodexAsync(driver, target, action, { inTurn: open.includes(key), ...(open.includes(key) && { expected: open.indexOf(key) + 1 }) });
+    const kept = this.asyncMemos.get(paneId);
+    if (kept?.pid === panePid) kept.settled.set(key, answer.settled);
+    else this.asyncMemos.set(paneId, { pid: panePid, settled: new Map([[key, answer.settled]]), emptyReads: 0 });
+    diagnostic.event('codex.async.answered', { workspaceId: workspace.id, sessionId, action: action.kind, via: answer.via, state: answer.settled.state, ms: Date.now() - started });
+    return answer.settled;
+  }
   /** Keys to a dialog of the session's pane (dialog-keys.ts): one round trip reads the pane (checked) and its screen,
    * then one a key or a paste, guarded on the dialog's rows. */
   private dialogDriver(workspace: Workspace, sessionId: string, paneId: string, panePid: number) {
@@ -1404,7 +1453,8 @@ function keptSample(previous: CodexTokenSample | undefined, sample: CodexTokenSa
 /** A queue operation's stop as said to the user (queue.ts CodexQueueStopped); other errors as they are. */
 function queueError(error: unknown): Error {
   if (!(error instanceof CodexQueueStopped)) return error instanceof Error ? error : new Error(String(error));
-  return new Error(t(error.reason === 'screen' ? 'codexCommands.queueScreen' : error.reason === 'unread' ? 'codexCommands.queueUnread' : 'codexCommands.queueUnconfirmed'));
+  return new Error(t(error.reason === 'screen' ? 'codexCommands.queueScreen' : error.reason === 'unread' ? 'codexCommands.queueUnread'
+    : error.reason === 'questions' ? 'codexCommands.queueQuestions' : 'codexCommands.queueUnconfirmed'));
 }
 /** A machine as the model lists are kept by (models.ts CodexCatalogs). */
 const machineKey = (workspace: Pick<Workspace, 'kind' | 'host' | 'port'>) => `${workspace.kind}|${workspace.host ?? ''}|${workspace.port ?? ''}`;

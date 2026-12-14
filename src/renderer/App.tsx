@@ -58,6 +58,8 @@ import { useComposerAttachments } from "./useComposerAttachments";
 import { messageFileNames } from "../shared/attachments";
 import { liveShells as foregroundShells, panelActivities, shellScreenLines } from "../shared/activity";
 import { LiveShells } from "./LiveShellCard";
+import { CodexAsyncContext, asyncRecords, sameScope, type CodexAsyncScope } from "./codex-async-scope";
+import type { AsyncQuestionAction, AsyncQuestionTarget } from "../shared/codex-async";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import { RightPanel, sideTargetOf, useRightPanelState } from "./RightPanel";
 import { RightPanelContext } from "./right-panel-api";
@@ -1771,6 +1773,25 @@ function ChatPane({ view, resumes, setResume }: {
   // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
   const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, CLI_DISPLAY[paneAgent].turnTasks, activeStatus === "working" || activeStatus === "waiting");
   const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
+  // Codex CLI's non-blocking question cards (AsyncQuestionCard.tsx): the answers the records hold, the live state, a way
+  // to answer. The same object while nothing in it changed: it is a context above every message.
+  const asyncAnswer = useRef<CodexAsyncScope['answer']>(async () => {});
+  asyncAnswer.current = async (target, action) => {
+    const live = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot : undefined;
+    if (!live?.paneId || !live.panePid || terminalLocked || sessionRequest.current !== selectionGeneration
+        || selected.current.workspaceId !== workspaceId || selected.current.sessionId !== sessionId) throw new Error(t('codexAsync.changed'));
+    keepShownChat();
+    await window.desktop.answerAsyncQuestion(workspaceId, sessionId, live.paneId, live.panePid, target, action);
+  };
+  const shownAsyncScope = useRef<CodexAsyncScope | undefined>(undefined);
+  const asyncScope = useMemo(() => {
+    if (paneAgent !== 'codex') return undefined;
+    const live = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot : undefined;
+    const next = { ...asyncRecords(shownMessages ?? []), live: live?.codexAsync, usable: !!live?.paneId && !!live.panePid && !terminalLocked,
+      running: activeStatus === "working", busy: !!live?.codexAsyncBusy || questionBusy || busy || sending || settingUIBusy || !!live?.settingBusy || !!live?.trustBusy,
+      answer: (target: AsyncQuestionTarget, action: AsyncQuestionAction) => asyncAnswer.current(target, action) };
+    return shownAsyncScope.current = sameScope(shownAsyncScope.current, next) ? shownAsyncScope.current : next;
+  }, [paneAgent, snapshot, workspaceId, sessionId, shownMessages, terminalLocked, activeStatus, questionBusy, busy, sending, settingUIBusy]);
   /** The connection state in the breadcrumbs: the sidebar's menu of the conversation's machine (connection, folders,
    * discovery). */
   function showMachineMenu(event: React.MouseEvent<HTMLElement>, target: Workspace) {
@@ -2314,6 +2335,7 @@ function ChatPane({ view, resumes, setResume }: {
         {/* The conversation scrolls the full height; the input area floats over its bottom. */}
         <div className="conversation-stage">
         <LiveShells.Provider value={liveShells}>
+        <CodexAsyncContext.Provider value={asyncScope}>
         <TurnClockProvider zone={prefs.quotaTimeZone}>
         <TranscriptSlotsView slots={slots.current} keep={snapshotShown}
           live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
@@ -2321,6 +2343,7 @@ function ChatPane({ view, resumes, setResume }: {
               loadEarlier: loadEarlierMessages, loadThroughTurn }) : transcriptElement }}
           kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
         </TurnClockProvider>
+        </CodexAsyncContext.Provider>
         </LiveShells.Provider>
 
         <div ref={setComposerDock} onWheel={event => transcript.current?.wheelFromDock(event.nativeEvent)}

@@ -24,6 +24,8 @@ interface Turn {
   user?: ChatMessage;
   /** Codex CLI: its prompt was a steer (TranscriptRow.steer). */
   steer?: boolean;
+  /** Codex CLI: its prompt answers non-blocking questions (TranscriptRow.asyncReplies). */
+  asyncReplies?: ChatMessage['asyncReplies'];
   userUuid?: string;
   archivedUser?: boolean;
   attachments?: MessageAttachment[];
@@ -762,6 +764,7 @@ export class MessageDisplay {
         ...(turn.shell && { shell: { command: turn.shell.command } }),
         ...(this.rewindable(turn) && !turn.optimistic && { rewindUuid: turn.userUuid }),
         ...(turn.steer && { steer: true }),
+        ...(turn.asyncReplies && { asyncReplies: turn.asyncReplies }),
         ...(turn.userUuid && !turn.optimistic && { recordUuid: turn.userUuid }),
       });
       const canonical = this.canonicalText(turn);
@@ -1138,6 +1141,7 @@ export class MessageDisplay {
     if (shell !== undefined) turn.shell = { command: shell };
     else delete turn.shell;
     if (row.steer) turn.steer = true; else delete turn.steer;
+    if (row.asyncReplies?.length) turn.asyncReplies = row.asyncReplies; else delete turn.asyncReplies;
     if (turn.user) {
       turn.user.source = 'jsonl'; turn.user.text = text; turn.user.timestamp = row.timestamp;
       // Claude Code reads the prompt's @-mentions from this directory.

@@ -156,6 +156,8 @@ export const defaultPreview = {
 const previewDefaultsBefore = { previewCodeFontSize: 13, previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 } as const;
 /** The revision of the layout defaults the preferences were saved under (none: before UI v3). */
 export const layoutRevision = 1;
+/** The revision of the default of Codex CLI's non-blocking questions (1: on). */
+export const codexQuestionsRevision = 1;
 export const previewRanges = [
   { key: "previewCodeFontSize", label: "prefs.previewCodeFontSize", min: 10, max: 18, step: 1, unit: " px" },
   { key: "previewCodeLineHeight", label: "prefs.previewCodeLineHeight", min: 120, max: 200, step: 5, unit: "%" },
@@ -196,8 +198,11 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   /** Recording-only Claude Code hooks for question and permission dialogs in the processes Lectern
    * starts (backend/dialog-hooks.ts); off by default. */
   dialogHooks: boolean;
-  /** Codex CLI's non-blocking questions in the sessions Lectern starts (codex/blocking-questions.ts); off by default. */
+  /** Codex CLI's non-blocking questions in the sessions Lectern starts; on by default since 2026-12-14 (off: blocking
+   * questions only, codex/blocking-questions.ts). */
   codexAsyncQuestions: boolean;
+  /** The default `codexAsyncQuestions` was saved under (codexQuestionsRevision; none: off by default then). */
+  codexQuestionsRev: number;
   warnSettingsOverrides: boolean;
   historyPageMiB: number;
   showCacheTtl: boolean;
@@ -250,7 +255,7 @@ export const defaultAppearance = {
   showSubscriptionQuota: true,
   quotaTimeZone: "",
 } as const;
-export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: false, warnSettingsOverrides: true } as const;
+export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true } as const;
 const defaults: DesktopState = {
   ...defaultAppearance,
   ...defaultSessionOptions,
@@ -275,6 +280,7 @@ const defaults: DesktopState = {
   previewTabs: true,
   previewTabsHinted: false,
   layoutRev: layoutRevision,
+  codexQuestionsRev: codexQuestionsRevision,
   side: defaultSidePanel,
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
@@ -438,7 +444,9 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       promptCacheTtlPreset: "promptCacheTtlPreset" in p ? promptCacheTtlPreset(p.promptCacheTtlPreset)
         : promptCacheTtlPresetOf(p.promptCacheTtl, p.subagentPromptCacheTtl),
       dialogHooks: p.dialogHooks === true,
-      codexAsyncQuestions: p.codexAsyncQuestions === true,
+      // Saved while off was the default (0.5.0-beta.1, beta.2 save every preference): nobody chose it, the new default holds.
+      codexAsyncQuestions: Number.isInteger(p.codexQuestionsRev) && p.codexQuestionsRev >= codexQuestionsRevision ? p.codexAsyncQuestions !== false : true,
+      codexQuestionsRev: codexQuestionsRevision,
       warnSettingsOverrides: p.warnSettingsOverrides !== false,
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,

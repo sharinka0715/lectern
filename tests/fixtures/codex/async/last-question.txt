@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.4)
+     /home/user/project
+
+
+› ask async cx:aq3
+
+
+? Pick a color?
+
+  • red
+  • blue
+
+? Any notes?
+
+? Pick a size?
+
+  • small
+  • large
+
+
+• Working (8s • esc to interrupt)
+
+• Messages to be submitted after next tool call (press esc to interrupt and send immediately)
+  ↳ > Pick a size?
+
+    large
+  ↳ > Pick a color?
+
+    blue
+
+• Queued follow-up inputs
+
+
+  Any notes?
+
+  a note
+
+  enter submit   ^] skip   shift+→ main prompt
+

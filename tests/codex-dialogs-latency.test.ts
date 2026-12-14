@@ -19,7 +19,7 @@ test('codex dialogs over a slow link: one round trip a key, each answer once', {
   try {
     const started = await answered(() => w.backend.createSession(w.workspace));
     const { id } = started.value;
-    // The catalog copy for blocking questions is made by the pane's own shell: no command of its own.
+    // One command starts Codex (a catalog copy, when the non-blocking questions are off, comes from the pane's own shell).
     assert.deepEqual(started.runs.filter(tag => /launch|catalog|stage/u.test(tag)), ['codex.launch']);
     w.display = new MessageDisplay(id);
     // "No, and tell Codex what to do differently" two rows down: Down, Down, Enter, then the guidance sent once.
@@ -53,7 +53,7 @@ test('codex dialogs over a slow link: one round trip a key, each answer once', {
     ready = await w.idle(id);
     await w.backend.turnAction(w.workspace, id, ready.session.paneId!, ready.panePid!, { kind: 'planMode', on: false });
     await until(async () => cliScreen((await w.read(id)).cli)?.executionMode()?.mode !== 'plan' || undefined, 'Default mode', w.timeout);
-    // A question in Default mode too (blocking questions only): Down to Blue, Enter.
+    // A question in Default mode too (blocking ones answer there with the non-blocking ones on): Down to Blue, Enter.
     await say(id, 'ask me in default mode cx:ask1');
     page = await w.question(id, card => !card.input && card.options.some(option => option.label === 'Blue'), 'the Default-mode question');
     const pick = await answered(() => w.backend.answerQuestion(w.workspace, id, page.result.session.paneId!, page.result.panePid!, page.card, { kind: 'activate', number: page.card.options.find(option => option.label === 'Blue')!.number }));

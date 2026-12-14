@@ -21,12 +21,15 @@ test('the prompt-cache setting is one of four presets; anything else is the defa
   assert.deepEqual(promptCacheTtls('both-1h'), { main: '1h', other: '1h' });
   assert.deepEqual(promptCacheTtls('main-1h-other-5m'), { main: '1h', other: '5m' });
   assert.equal(promptCacheTtls('main-5m-other-1h'), undefined);
-  assert.deepEqual(launchPreferences(undefined), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: false });
-  assert.deepEqual(launchPreferences({ enableWorkflows: false, promptCacheTtlPreset: 'both-1h' }), { enableWorkflows: false, promptCacheTtlPreset: 'both-1h', dialogHooks: false, codexAsyncQuestions: false });
-  assert.deepEqual(launchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'x' as never }), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: false });
+  assert.deepEqual(launchPreferences(undefined), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true });
+  assert.deepEqual(launchPreferences({ enableWorkflows: false, promptCacheTtlPreset: 'both-1h' }), { enableWorkflows: false, promptCacheTtlPreset: 'both-1h', dialogHooks: false, codexAsyncQuestions: true });
+  assert.deepEqual(launchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'x' as never }), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true });
   // The recording hooks are off unless turned on with exactly true.
   for (const value of [undefined, 'true', 1, null, {}]) assert.equal(launchPreferences({ enableWorkflows: true, dialogHooks: value as never }).dialogHooks, false);
   assert.equal(launchPreferences({ enableWorkflows: true, dialogHooks: true }).dialogHooks, true);
+  // Codex CLI's non-blocking questions: on unless turned off with exactly false (never saved: on).
+  for (const value of [undefined, true, 'false', 0, null]) assert.equal(launchPreferences({ enableWorkflows: true, codexAsyncQuestions: value as never }).codexAsyncQuestions, true);
+  assert.equal(launchPreferences({ enableWorkflows: true, codexAsyncQuestions: false }).codexAsyncQuestions, false);
 });
 
 test('the recording hooks are stored with the session options, off by default and after a reset', () => {

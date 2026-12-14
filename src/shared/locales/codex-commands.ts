@@ -22,6 +22,8 @@ export const codexCommands = {
   forkNote: ['从这里分叉出一段新对话，原对话留在历史里', 'Fork a new conversation from here; the original stays in the history'],
   forkBeforeFirstMessage: ['这段对话还没有发出第一条消息，Codex CLI 不能分叉。', "This conversation has no message yet, so Codex CLI can't fork it."],
   forkUnconfirmed: ['没有确认 Codex CLI 已分叉（状态栏的会话 id 没有变），请在终端里查看。', "Couldn't confirm that Codex CLI forked (its status line still names the same session). Check the terminal."],
+  queueQuestions: ['Codex CLI 有等着回答的提问，这时取回排队的按键会打开提问。请先回答或跳过它们，再取回排队。',
+    "Codex CLI has questions waiting for answers; the key that takes queued messages back would open them now. Answer or skip them first."],
   queueScreen: ['Codex CLI 的排队区或输入框已经变了（或输入框里有文字），没有取回。请查看当前对话后重试。',
     "Codex CLI's queue or input box changed (or its box holds text), so nothing was taken back. Check the conversation and try again."],
   queueUnconfirmed: ['还不能确认排队消息是否已从 Codex CLI 取回，请查看终端，避免重复发送。',

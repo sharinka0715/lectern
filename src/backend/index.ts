@@ -2036,6 +2036,15 @@ ${after}`;
     return this.withInput(workspace, sessionId, () =>
       performBtwStep(this.settingDriver(workspace, sessionId, { expected: { panePid }, turnControls: true }), paneId, panePid, step));
   }
+  /** Codex CLI's non-blocking questions (CodexBackend.answerAsyncQuestion). */
+  async answerAsyncQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, target: import('../shared/codex-async').AsyncQuestionTarget,
+    action: import('../shared/codex-async').AsyncQuestionAction) {
+    const cli = this.cli(workspace);
+    if (!cli?.answerAsyncQuestion) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
+    assertPaneId(paneId);
+    if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
+    return cli.answerAsyncQuestion(workspace, sessionId, paneId, panePid, target, action);
+  }
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativeQuestionScreen,
     action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<boolean | void> {
     const cli = this.cli(workspace);

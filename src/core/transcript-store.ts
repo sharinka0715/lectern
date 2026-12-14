@@ -51,6 +51,8 @@ export interface TranscriptRow {
   shell?: string;
   /** Codex CLI: a prompt sent while its turn ran (a steer, codex/transcript.ts), which Codex does not rewind to. */
   steer?: boolean;
+  /** Codex CLI: the answers to non-blocking questions this prompt carries (codex/transcript.ts). */
+  asyncReplies?: import('../shared/types').ChatMessage['asyncReplies'];
   /** What that command printed (kind shellOutput, with bodies). */
   shellOutput?: { stdout: string; stderr: string };
 }
@@ -68,6 +70,11 @@ function object(value: unknown): JsonRecord {
 }
 function string(value: unknown) { return typeof value === 'string' ? value : undefined; }
 function count(value: unknown) { return Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : 0; }
+/** A Codex prompt's answers to non-blocking questions (codex/transcript.ts writes them), checked. */
+function asyncRepliesOf(value: unknown[]): NonNullable<TranscriptRow['asyncReplies']> {
+  return value.flatMap(entry => { const { call, index, answer } = object(entry);
+    return typeof call === 'string' && Number.isSafeInteger(index) && typeof answer === 'string' ? [{ call, index: index as number, answer }] : []; });
+}
 
 /** Thinking a reply shows in its own place, folded like Claude Code's
  * "Thought for Ns" row. Narration (progress notes to the user) is reply text. */
@@ -309,6 +316,7 @@ function normalize(record: JsonRecord, key: string, order: number, parent: strin
         row.kind = 'user';
         row.text = bodies ? text : undefined;
         if (record.steer === true) row.steer = true;
+        if (Array.isArray(record.asyncReplies)) row.asyncReplies = asyncRepliesOf(record.asyncReplies);
       }
     }
   }

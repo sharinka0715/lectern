@@ -1,13 +1,15 @@
 /**
- * Codex CLI's questions in the sessions Lectern starts: blocking only (the user's decision, 2026-12-12), unless Settings →
- * Session allows the non-blocking ones. Codex 0.177.3 (core/src/tools/spec_plan.rs) offers
+ * Codex CLI's questions in the sessions Lectern starts: both kinds by default (the user's decision, 2026-12-14; blocking
+ * only from 2026-12-12), blocking only when Settings → Session turns the non-blocking ones off (this file's catalog copy).
+ * Codex 0.177.3 (core/src/tools/spec_plan.rs) offers
  * - request_user_input (blocking; Lectern's question card) while `[tools.experimental_request_user_input] enabled`
  *   (default true), answered in Default mode only with `features.default_mode_request_user_input` (UnderDevelopment,
  *   off by default; Plan mode always);
  * - request_user_input_async (non-blocking) under the same switch when the model's catalog entry lists
  *   `request_user_input_async` or its older name `send_user_message_async` in experimental_supported_tools.
  * No setting turns the second off alone, so Lectern starts Codex with `-c features.default_mode_request_user_input=true`
- * and `-c model_catalog_json=<copy>`: the catalog Codex would use there, those two entries renamed (codexCatalogPrelude).
+ * (always: the blocking one answers in Default mode too) and, the non-blocking ones off, `-c model_catalog_json=<copy>`:
+ * the catalog Codex would use there, those two entries renamed (codexCatalogPrelude).
  * Both keys are in -c's frozen list (utils/cli/src/legacy_fields.rs) and -c is above every file layer (a settings
  * file's profile included), so nothing of the user's changes. Sandbox-probed (scratch/codex/impl/async-probe/).
  */

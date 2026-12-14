@@ -35,6 +35,8 @@ test('codex settings file: checked by Codex, the model list with it, new chats a
     saveSettingsFile: async (target, session, file, inherit) => { const key = conversationSettingsKey(target, session); if (!inherit || !settings.has(key)) settings.set(key, file); } });
   const workspace: Workspace = { id: 'codex-settings', name: 'work', kind: 'local', cwd: sandbox.work, agent: 'codex' };
   const custom = path.join(sandbox.home, 'chat.toml');
+  // Blocking questions only (non-blocking ones turned off in Settings → Session): the catalog copy beside the profile.
+  backend.setAsyncQuestions(false);
   try {
     // The file's state first, then Codex's own check: an unknown key at its line and column, in the user's path.
     assert.equal((await backend.inspectSettings(workspace, '~/none.toml')).error, '配置文件不存在。');

@@ -295,6 +295,8 @@ export interface ChatMessage {
   rewindUuid?: string;
   /** Codex CLI: sent while its turn ran (a steer): listed among the prompts, but Codex rewinds to none of these. */
   steer?: boolean;
+  /** Codex CLI: this prompt answers non-blocking questions (shared/codex-async.ts): which ones, and what. */
+  asyncReplies?: { call: string; index: number; answer: string }[];
   /** A persisted prompt: the uuid of its record (TurnIndexEntry.uuid). */
   recordUuid?: string;
   /** A compaction comes after this message on the selected branch (the last message of the turn before it),
@@ -558,6 +560,10 @@ export interface SessionSnapshot {
   settingBusy?: boolean;
   question?: import('./question-action').QuestionSnapshot;
   questionBusy?: boolean;
+  /** Codex CLI's non-blocking questions: what their cards need beyond the records (shared/codex-async.ts). */
+  codexAsync?: import('./codex-async').CodexAsyncSnapshot;
+  /** A card of them is being answered (keys in Codex). */
+  codexAsyncBusy?: boolean;
   questionUnconfirmed?: boolean;
   /** Claude Code's tool permission dialog, when one is shown and owned by a pending tool call. */
   permission?: import('./native-permission').PermissionSnapshot;
@@ -849,6 +855,9 @@ export interface DesktopAPI {
   releaseTaskOutputs(workspaceId: string, sessionId: string, view?: ChatView): Promise<void>;
   unwatchSession(view?: ChatView): Promise<void>;
   answerQuestion(workspaceId: string, sessionId: string, paneId: string, panePid: number, token: string, action: import('./question-action').QuestionAction): Promise<void>;
+  /** Codex CLI: answer (or skip) one of its non-blocking questions (shared/codex-async.ts); what became of it. */
+  answerAsyncQuestion(workspaceId: string, sessionId: string, paneId: string, panePid: number, target: import('./codex-async').AsyncQuestionTarget,
+    action: import('./codex-async').AsyncQuestionAction): Promise<import('./codex-async').AsyncSettled>;
   answerPermission(workspaceId: string, sessionId: string, paneId: string, panePid: number, token: string, action: import('./native-permission').PermissionAction): Promise<void>;
   turnAction(workspaceId: string, sessionId: string, paneId: string, panePid: number, action: import('./turn-controls').TurnAction): Promise<import('./turn-controls').TurnActionResult | void>;
   sendMessage(workspaceId: string, sessionId: string, text: string): Promise<void>;

@@ -58,7 +58,7 @@ export interface CodexQueueKeys {
 }
 /** Why a queue operation stopped with nothing more done (said to the user): the screen is not as it must be, a key's
  * result is unknown, or a message came back that Lectern cannot read whole (it stays in Codex's box). */
-export class CodexQueueStopped extends Error { constructor(readonly reason: 'screen' | 'unconfirmed' | 'unread') { super(reason); } }
+export class CodexQueueStopped extends Error { constructor(readonly reason: 'screen' | 'unconfirmed' | 'unread' | 'questions') { super(reason); } }
 
 /**
  * Take every queued message back, the last first: Alt+↑ into the empty box (the key bound to the queue and box rows as
@@ -74,6 +74,8 @@ export async function withdrawCodexQueue(keys: CodexQueueKeys, recorded: readonl
   const stop = (reason: CodexQueueStopped['reason']) => { if (!taken.length) throw new CodexQueueStopped(reason); return { texts: taken, sent, stopped: reason }; };
   if (!screen.pending?.queued.length) return stop('screen');
   while (screen.pending?.queued.length) {
+    // Non-blocking questions waiting (async-view.ts): Alt+↑ would open them, not take a message back.
+    if (screen.asyncSummary || screen.asyncView) return stop('questions');
     const queued = screen.pending.queued, box = screen.composer;
     if (!box?.empty || box.popup || screen.dialog || screen.panel) return stop('screen');
     try { frame = await keys.key(frame, { top: screen.pending.span.top, footer: box.span.bottom }, ['M-Up']); }

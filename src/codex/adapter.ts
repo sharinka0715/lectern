@@ -9,12 +9,15 @@ import { codexQuestionScreen, type CodexQuestionMemo } from './questions';
 import { codexPreview, type CodexTurnOnScreen } from './preview';
 import { codexExecutionMode } from './observation';
 import { codexGoalIndicator } from './goal';
+import type { CodexAsyncSnapshot } from '../shared/codex-async';
 
 /** What CodexBackend.readSession read of Codex's screen. `title`: the pane's title (Codex's activity there); `display`:
  * the pane's rows as plain text for the read-only terminal view; `bypass`: Lectern started it with full access. */
 export interface CodexRead { screen: CodexScreen; title?: string; lastTurn?: CodexTurnOnScreen; threadId?: string; display?: string; bypass?: boolean;
   /** The question set on screen as Lectern knows it (questions.ts): what its own keys answered. */
-  questions?: CodexQuestionMemo }
+  questions?: CodexQuestionMemo;
+  /** Non-blocking questions: how many Codex holds, what became of them beyond the records (CodexBackend.asyncState). */
+  async?: CodexAsyncSnapshot }
 
 const flat = (text: string) => text.replace(/\s+/gu, '');
 /** Every message waiting to go in (Lectern sends with Tab while a reply runs; Enter is a steer): steers waiting for a
@@ -41,6 +44,7 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   tasks: read => read.screen.busy ? undefined : read.screen.backgroundTerminals ?? 0,
   display: read => read.display,
   goal: read => codexGoalIndicator(read.screen),
+  asyncQuestions: read => read.async,
   // A prompt a rewind put back while Codex's box still holds it; other text there keeps Lectern from sending over it.
   turnControls: (read, memory, controls) => {
     const box = read.screen.composer;
