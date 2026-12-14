@@ -42,6 +42,8 @@ export const releaseNotes: ReleaseNote[] = [
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
       ['回答完提问卡后立刻发下一条消息，偶尔会被拒绝并提示「请先在提问卡中回答」，而界面上已经没有提问卡；现在已回答的卡片不再拦住发送和按键。',
         'Sending right after answering a question card could be refused with "Answer the question card first" while no card was shown; an answered card no longer holds back sending or keys.'],
+      ['Antigravity CLI 用 Google 账号登录时，新建对话选的推理强度和模型不生效，仍按保存的默认运行；现在作为本次启动的设置交给 agy。',
+        "With Antigravity CLI signed in to a Google account, a new chat's chosen reasoning effort and model were ignored and it ran the saved default; the choice now goes to agy as this launch's own setting."],
     ],
   },
   {

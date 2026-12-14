@@ -50,13 +50,17 @@ function withSubagent(calls, contents) {
 }
 
 /** `extraModels`: more models after the two (Model Number 1…n), for a model list long enough to scroll. `modelIds`:
- * models agy knows by id (gemini-4-carbon: it lists "Gemini 4 Carbon (Medium)" and sends it a thinking level), first. */
-export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels = 0, modelIds = [], tls } = {}) {
+ * models agy knows by id (gemini-4-carbon: it lists "Gemini 4 Carbon (Medium)" and sends it a thinking level), first.
+ * `catalogDelay` (ms, with `tls`): the sign-in's model catalog answered that much later, as a Google account's comes
+ * from the network after agy has started; `setCatalogDelay` changes it. */
+export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels = 0, modelIds = [], tls, catalogDelay = 0 } = {}) {
   const models = [...modelIds.map(id => model(id, id)), MODEL, OTHER_MODEL, ...Array.from({ length: extraModels }, (_, index) => model(`gemini-m${index + 1}`, `Model Number ${index + 1}`))];
   const requests = [];
+  let delay = catalogDelay;
   const server = createServer(async (req, res) => {
     // Decoded as a whole: a character split between two chunks would read as two replacement characters.
     const body = await new Promise(resolve => { const parts = []; req.on('data', part => parts.push(part)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
+    if (delay && req.headers.host?.split(':')[0] === BAIC) await sleep(delay);
     if (req.headers.host?.split(':')[0] === BAIC) { res.writeHead(403, { 'content-type': 'application/json' }); res.end(JSON.stringify(BAIC_DISABLED)); return; }
     if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models })); return; }
     if (req.method === 'POST' && req.url === '/token') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ access_token: 'fake-access-token', token_type: 'Bearer', expires_in: 3600 })); return; }
@@ -88,5 +92,5 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     if (!tls || !['aiplatform.googleapis.com:443', `${BAIC}:443`].includes(req.url)) { log(`proxy refused ${req.url}`); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n', () => server.emit('connection', new TLSSocket(socket, { isServer: true, key: tls.key, cert: tls.cert })));
   });
-  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, close: () => new Promise(done => server.close(done)) })));
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, setCatalogDelay: ms => { delay = ms; }, close: () => new Promise(done => server.close(done)) })));
 }

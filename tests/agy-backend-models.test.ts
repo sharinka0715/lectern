@@ -5,13 +5,14 @@ import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
 import { ROUND_TRIP_MS, slowLink } from './helpers/slow-link';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
+import { decodeAgyStatus, readAgyStatusSample } from '../src/agy/status-line';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer, vertexCertificates } from '../scripts/agy-matrix/sandbox.mjs';
@@ -52,12 +53,25 @@ for (const latency of [0, ROUND_TRIP_MS]) test(`agy models and efforts: a signed
     const neon = catalog.models.find(row => row.value === 'gemini-4-neon');
     assert.deepEqual(neon && [neon.label, neon.efforts], ['Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh']]);
     assert.ok(catalog.defaults.settingModel && catalog.defaults.effort, JSON.stringify(catalog.defaults));
-    // A new chat on a chosen model and effort: agy starts on that variant.
+    // A new chat on a chosen model and effort: agy starts on that variant, before anything is sent. agy 1.5.30 refuses
+    // --model and --effort while it starts ("failed to apply model override", its models not read yet; on a Google
+    // account it then runs the saved default): the launch names the variant as its own `model` setting instead. The
+    // sign-in's model catalog arrives after agy has started, as a Google account's does.
+    gateway.setCatalogDelay(3000);
     const created = await backend.createSession(workspace, undefined, { model: 'gemini-4-neon', effort: 'high' });
     const id = created.id;
+    const sample = async () => decodeAgyStatus((await transport.run(workspace, readAgyStatusSample(created.paneId!, socket))).stdout.toString('ascii').replace(/\0$/, ''));
+    assert.equal((await until(async () => (await sample())?.modelName, 'the model agy reports')), 'Gemini 4 Neon (High)');
+    const refused = () => readdirSync(join(sandbox.state, 'log')).filter(name => readFileSync(join(sandbox.state, 'log', name), 'utf8').includes('failed to apply model override'));
+    assert.deepEqual(refused(), []);
+    gateway.setCatalogDelay(0);
+    // Only this conversation's: agy's default for new sessions is as it was.
+    assert.deepEqual((await backend.modelCatalog(workspace)).defaults, catalog.defaults);
     await until(async () => agyRead(await backend.readSession(workspace, id))?.screen.composer?.empty || undefined, 'an idle box');
     await backend.sendMessage(workspace, id, 'hello adc');
     await until(async () => { const line = await status(id); return line?.modelFamily === 'Gemini 4 Neon' && line.effort === 'high' ? line : undefined; }, 'Gemini 4 Neon at high');
+    const asked = gateway.requests.filter(item => !item.title && item.request === 'hello adc').at(-1);
+    assert.deepEqual([asked?.url.split('/').pop()?.split(':')[0], asked?.thinking?.thinkingLevel], ['gemini-4-neon', 'HIGH']);
     const started = await backend.readSession(workspace, id);
     assert.deepEqual(agyRead(started)?.launch, { model: 'gemini-4-neon', effort: 'high', bypass: false, gateway: false });
     assert.equal(started.statusLine?.agyGateway, undefined);

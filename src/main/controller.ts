@@ -28,7 +28,7 @@ import { classifySessionScreen } from '../core/screen';
 import { cliScreen } from '../backend/cli-screen';
 import { agentField, cliOf, type CliKind } from '../shared/cli-kinds';
 import { CLI_COMMANDS, sendableCommand } from '../shared/cli-commands';
-import { agyGatewayLaunch } from '../agy/models';
+import { agyGatewayLaunch, agyLaunchChoices } from '../agy/models';
 import type { AgyLaunch } from '../agy/discovery';
 import { btwMainWorking, readBtw, type BtwPanel } from '../core/btw-screen';
 import { addBtw, btwFor, btwPending, btwState, observeBtw, type BtwMemory } from './btw-memory';
@@ -433,9 +433,10 @@ export class Controller extends EventEmitter {
       if (options.effort !== undefined) choices.effort = options.effort;
     }
     // Antigravity CLI through an enterprise model gateway: the model and effort are given at launch, defaults too,
-    // so the conversation's pane says what it runs at and a restart or resume keeps it.
+    // so the conversation's pane says what it runs at and a restart or resume keeps it. Signed in: a chosen model or
+    // level names one variant (a level alone the default model's, a model alone the level its draft shows).
     const catalog = workspace.agent === 'agy' ? this.catalogs.get(workspace, file)?.catalog : undefined;
-    const launch = catalog?.gateway ? agyGatewayLaunch(catalog, choices) : choices;
+    const launch = catalog ? agyLaunchChoices(catalog, choices) : choices;
     const session = await this.backend.createSession(workspace, launch, file, options.launch);
     if (catalog?.gateway) await this.backend.saveLaunchChoices?.(workspace, session.id, launch);
     return session;

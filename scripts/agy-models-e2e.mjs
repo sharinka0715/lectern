@@ -5,7 +5,7 @@
 // defaults a later new chat starts with. No real model request; nothing reads the real ~/.gemini.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
@@ -29,6 +29,12 @@ const settingsFile = path.join(sandbox.state, 'settings.json');
 const roles = 'Planner：Gemini 4 Neon (High)；Executor：Gemini 3.5 Flash (Low)';
 let app;
 const step = name => console.log(`STEP ${name}`);
+/** The model and thinking level agy sent Vertex AI for a prompt (not the title generator's request). */
+const sent = text => { const item = gateway.requests.filter(item => !item.title && item.request === text).at(-1);
+  return item && [item.url.split('/').pop().split(':')[0], item.thinking?.thinkingLevel]; };
+/** agy 1.5.30 refuses --model and --effort while it starts ("failed to apply model override"): its logs that say so. */
+const refusedLaunches = async () => { const dir = path.join(sandbox.state, 'log');
+  return (await Promise.all((await readdir(dir).catch(() => [])).map(async name => (await readFile(path.join(dir, name), 'utf8')).includes('failed to apply model override') ? [name] : []))).flat(); };
 try {
   await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(await readFile(settingsFile, 'utf8')),
     orchestrator: { planner: 'Gemini 4 Neon (High)', executor: 'Gemini 3.5 Flash (Low)' } }, null, 2));
@@ -83,6 +89,9 @@ try {
     await shows('effort', 'high');
     // agy reports "Gemini 4 Neon (High)": the model button names the row, the effort shows once, on its own button.
     assert.equal(await text('model'), 'Gemini 4 Neon');
+    // What agy ran: the chosen variant from the first request on, taken when it started (no refused launch flags).
+    assert.deepEqual(sent('hello models'), ['gemini-4-neon', 'HIGH']);
+    assert.deepEqual(await refusedLaunches(), []);
     assert.match(await detail('model'), /状态栏上报的模型 · Gemini 4 Neon。/);
     assert.doesNotMatch(await detail('model'), /\(High\)/);
 
@@ -167,11 +176,24 @@ try {
     assert.equal(await text('model'), 'Gemini 4 Hydrogen');
     assert.ok(!(await page.locator('article.message-user').allInnerTexts()).some(text => /\/(model|effort)\b/.test(text)), 'no /model or /effort prompt');
 
-    step('a later new chat starts on the defaults agy saved');
+    step('a later new chat starts on the defaults agy saved; a level chosen alone runs that model at it');
     await newChat();
     await shows('model', '默认 · Gemini 4 Hydrogen');
+    await pickExact('effort', 'low');
+    await shows('effort', 'low');
+    await ready();
+    await input.fill('hello default low');
+    await page.locator('form.composer .send-button').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].some(el => el.innerText.includes('REPLY to: hello default low')), null, { timeout: 40000 });
+    await live();
+    await shows('model', 'Gemini 4 Hydrogen');
+    await shows('effort', 'low');
+    assert.deepEqual(sent('hello default low'), ['gemini-4-hydrogen', 'LOW']);
+    assert.deepEqual(await refusedLaunches(), []);
 
     step('a new chat on the Orchestrator: no effort to choose, then it runs on it');
+    await newChat();
+    await shows('model', '默认 · Gemini 4 Hydrogen');
     await pickExact('model', 'Orchestrator');
     await shows('model', 'Orchestrator');
     assert.equal(await trigger('effort').isDisabled(), true);
@@ -183,12 +205,13 @@ try {
     await live();
     await page.waitForFunction(() => document.querySelector('.session-settings button[data-setting-kind="model"]')?.getAttribute('data-tip-detail')?.includes('状态栏上报的模型 · Orchestrator'), null, { timeout: 30000 });
     assert.equal(await text('model'), 'Orchestrator');
+    assert.deepEqual(await refusedLaunches(), []);
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;
   }
-  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'mode and no cache', 'switch', 'orchestrator', 'new defaults', 'new chat on orchestrator'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['new chat lists', 'chosen model and effort', 'mode and no cache', 'switch', 'orchestrator', 'new defaults, a level alone', 'new chat on orchestrator'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

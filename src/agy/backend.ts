@@ -12,7 +12,7 @@ import type { CompletionItem, HistoryScan, ReplyBaselines, SessionInfo, Subagent
 import { agentWords, t } from '../shared/i18n';
 import type { HostTool } from '../shared/host-tools';
 import { type LaunchChoices, type ModelCatalog } from '../shared/model-catalog';
-import { agyModelCatalog, agyModelFamily, agyModelName, agyOrchestratorSettings, parseAgyModelList } from './models';
+import { agyModelCatalog, agyModelFamily, agyModelName, agyOrchestratorSettings, agyVariant, parseAgyModelList } from './models';
 import { agySkillItems } from '../shared/agy-commands';
 import { agyImageMentions, agyPastedPath } from './attachments';
 import { diagnostic } from '../diagnostics';
@@ -105,6 +105,10 @@ export class AgyBackend implements CliBackend {
   private readonly provisional = new Set<string>();
   /** Model ids → the names agy reports them by (its model lists as read): what a `/model <id>` switch is confirmed by. */
   private readonly modelNames = new Map<string, string>();
+  /** Each machine's model list as last read (Lectern reads one list per machine), signed in (none through an enterprise
+   * model gateway): the variant a launch's model and effort name (launch). */
+  private readonly variantLists = new Map<string, { id: string; label: string }[]>();
+  private machine(workspace: Workspace) { return JSON.stringify([workspace.kind, workspace.kind === 'ssh' ? workspace.host : null, workspace.kind === 'ssh' ? workspace.port ?? null : null]); }
   /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
   /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
   private readonly reads = new Map<string, { inode: string; offset: number; pending: Buffer; conversation: string; topology: AgyTopology; commands?: Map<string, string>;
@@ -336,15 +340,20 @@ export class AgyBackend implements CliBackend {
       const nonce = randomUUID().replace(/-/g, '');
       const { register, settings } = agyStatusLineLaunch(nonce, location.tmuxVersion);
       const custom = normalizeSettingsPath(file);
+      const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
+      // Signed in (Google account, ADC), the chosen model and level go as this launch's `model` setting, the variant's
+      // name: agy 1.5.30 refuses --model and --effort while it starts ("failed to apply model override", its models not
+      // read yet), and on a Google account then runs the saved default. Through a gateway the names carry no level: flags.
+      const variant = model ? agyVariant(this.variantLists.get(this.machine(workspace)) ?? [], model, choices.effort) : undefined;
+      const own = variant ? JSON.stringify({ ...JSON.parse(settings), model: variant.label }) : settings;
       let staged: PrivateSettingsFile | undefined;
       if (custom) {
-        try { staged = await writePrivateSettings(this.transport, workspace, mergeSettings(await readSettingsFile(this.transport, workspace, custom), JSON.parse(settings))); }
+        try { staged = await writePrivateSettings(this.transport, workspace, mergeSettings(await readSettingsFile(this.transport, workspace, custom), JSON.parse(own))); }
         catch (error) { throw new Error(t('conversationSettings.launchFile', { file: custom, reason: error instanceof Error ? error.message : t('conversationSettings.unreadable') })); }
       }
       try {
-        const model = choices.model && choices.model !== 'default' ? choices.model : undefined;
-        const argv = [this.command, '--settings', staged?.path ?? settings, ...(conversation ? [`--conversation=${conversation}`] : []),
-          ...(model ? ['--model', model] : []), ...(choices.effort ? ['--effort', choices.effort] : []),
+        const argv = [this.command, '--settings', staged?.path ?? own, ...(conversation ? [`--conversation=${conversation}`] : []),
+          ...(model && !variant ? ['--model', model] : []), ...(choices.effort && !variant ? ['--effort', choices.effort] : []),
           ...(bypass ? ['--dangerously-skip-permissions'] : [])];
         // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
         // whether its environment, which agy gets, names an enterprise model gateway.
@@ -360,6 +369,7 @@ export class AgyBackend implements CliBackend {
         if (!/^%\d+$/.test(paneId)) throw new Error(t('agy.startFailed', { reason: 'tmux' }));
         if (conversation && conversation !== sessionId) this.alias(sessionId, conversation);
         await this.waitForStartup(workspace, paneId);
+        if (variant) await this.confirmVariant(workspace, sessionId, paneId, variant);
         diagnostic.event('agy.launch.bound', { workspaceId: workspace.id, sessionId, paneId, conversation, settingsFile: !!custom });
         return { id: sessionId, title: title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }), paneId, mapping: 'exact', status: 'idle' };
       } finally { await staged?.remove().catch(() => {}); }
@@ -408,6 +418,21 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
       await new Promise(resolve => setTimeout(resolve, 200));
     }
     throw new Error(t('agy.startFailed', { reason: 'timeout' }));
+  }
+  /** A launch that named a variant as its `model` setting: agy reports the model it runs with its first frames. Another
+   * one (a sign-in that did not take the setting) is switched with `/model <variant id>`, model and level in one step,
+   * before anything is sent and confirmed by the status line (switchSetting); none reported in 3 s is left as it is,
+   * and a refused switch too: the conversation shows what agy runs (its status line). */
+  private async confirmVariant(workspace: Workspace, sessionId: string, paneId: string, variant: { id: string; label: string }) {
+    let reported: string | undefined;
+    for (let attempt = 0; attempt < 15 && !reported; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 200));
+      const { stdout } = await this.transport.run(workspace, readAgyStatusSample(paneId, this.socket), { tag: 'agy.launch.model' });
+      reported = decodeAgyStatus(stdout.toString('ascii').replace(/\0$/, ''))?.modelName;
+    }
+    diagnostic.event('agy.launch.variant', { workspaceId: workspace.id, sessionId, reported: !!reported, taken: reported === variant.label });
+    if (reported && reported !== variant.label) await this.switchSetting(workspace, sessionId, undefined, 'model', variant.id, variant.label)
+      .catch(error => diagnostic.event('agy.launch.variant_failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
   }
   /** One target command: the panes, the session's status sample and screen, the tails of running background tasks'
    * logs (`extra` before them), and the transcript from the cursor (with step times and, for `steps`, the foreground
@@ -1204,6 +1229,7 @@ ${settings ? `head -c ${SAVED_LIMIT} ${settingsPathExpression(settings)} 2>/dev/
       agyOrchestratorSettings(own, custom));
     if (!catalog.models.length) throw new Error(t('conversationSettings.cliFailed', agentWords('agy')));
     for (const row of parseAgyModelList(list)) this.modelNames.set(row.id, row.label);
+    this.variantLists.set(this.machine(workspace), catalog.gateway ? [] : parseAgyModelList(list));
     return catalog;
   }
   /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
