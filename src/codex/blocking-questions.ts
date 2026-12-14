@@ -13,6 +13,7 @@
  */
 import { quoteShell as q } from '../backend/transport';
 import { CODEX_CONFIG_AWK, CODEX_CONFIG_KEYS } from './models';
+import { SHELL_ALIVE } from '../shared/shell-alive';
 
 /** The catalog entries that offer request_user_input_async. */
 export const CODEX_ASYNC_QUESTION_TOOLS = ['request_user_input_async', 'send_user_message_async'] as const;
@@ -80,7 +81,8 @@ export function codexCatalogPrelude({ command, profileFile }: CodexCatalogOption
 lectern_key() { v=$(printf '%s\\n' "$k" | sed -n "s/^k\t$1\t//p" | tail -n 1); case $v in (\\"*\\") v=\${v#\\"}; v=\${v%\\"} ;; ("'"*"'") v=\${v#"'"}; v=\${v%"'"} ;; esac; printf '%s' "$v"; }
 f=$(lectern_key model_catalog_json); case $f in ("~/"*) f=$HOME/\${f#"~/"} ;; (/*) ;; (*) f= ;; esac
 p=$(lectern_key model_provider)` : 'f= p=';
-  return `lectern_bounded() { if command -v timeout >/dev/null 2>&1; then timeout 20 "$@"; else "$@"; fi; }
+  return `${SHELL_ALIVE}
+lectern_bounded() { if command -v timeout >/dev/null 2>&1; then timeout 20 "$@"; else "$@"; fi; }
 c= root=\${TMPDIR:-/tmp}
 case $root in (/*) ;; (*) root=/tmp ;; esac
 pdir=\${root%/}/lectern-settings-$(id -u)
@@ -90,7 +92,7 @@ if [ -d "$pdir" ] && [ -O "$pdir" ] && [ ! -L "$pdir" ] && chmod 700 "$pdir" 2>/
     [ -f "$y" ] || continue
     n=\${y##*/codex-catalog-}; n=\${n%.json}
     case $n in (''|*[!0-9]*) continue ;; esac
-    kill -0 "$n" 2>/dev/null || rm -f "$y"
+    lectern_alive "$n" || rm -f "$y"
   done
   t=$(cd -P "$pdir" && umask 077 && mktemp .catalog.XXXXXX) && t=$pdir/$t || t=
   if [ -n "$t" ]; then
@@ -113,7 +115,7 @@ if [ -d "$pdir" ] && [ -O "$pdir" ] && [ ! -L "$pdir" ] && chmod 700 "$pdir" 2>/
   fi
 fi
 if [ -n "$c" ]; then
-  ( trap '' HUP INT TERM; while kill -0 $$ 2>/dev/null; do sleep 3; done; rm -f "$c" ) </dev/null >/dev/null 2>&1 &
+  ( trap '' HUP INT TERM; while lectern_alive $$; do sleep 3; done; rm -f "$c" ) </dev/null >/dev/null 2>&1 &
   set -- -c "model_catalog_json=$c"
 else set --; fi
 `;
