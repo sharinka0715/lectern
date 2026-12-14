@@ -51,6 +51,8 @@ export function FileTree({ workspaceId, root = ROOT, expanded, onExpanded, onOpe
     const current = (previous: ReadonlyMap<string, Listing>): Listing => previous.get(path) ?? { entries: [] };
     setListings(previous => new Map(previous).set(path, { ...current(previous), loading: true, error: undefined }));
     try {
+      // Pages come sorted (artifacts.ts, shared/file-order's compareFileEntries: the order of @ completion, the folder
+      // picker and the changed files too), each following on from the one before: appended as they are.
       const next = await window.desktop.listArtifactDirectory(workspaceId, path === ROOT ? undefined : path, offset || undefined);
       if (requested.current.get(path) !== id) return;
       setListings(previous => {

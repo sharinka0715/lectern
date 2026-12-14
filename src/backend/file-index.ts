@@ -171,7 +171,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 interface Candidate { value: string; dir: boolean; score: number }
-// Equally good matches in the file panel's order (folders first, then by name; shared/file-order).
+// Equally good matches in the file tree's order (folders first, then by name; shared/file-order).
 const order = (a: Candidate, b: Candidate) => a.score - b.score || compareFilePaths(a.value, b.value, a.dir, b.dir);
 /** Keeps the best `limit` candidates in order without sorting every match. */
 function keep(top: Candidate[], candidate: Candidate, limit: number) {

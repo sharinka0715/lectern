@@ -146,7 +146,7 @@ try {
   for (const [name, file] of Object.entries(files)) await writeFile(file, JSON.stringify({ env: { [`EXAMPLE_${name.toUpperCase()}`]: name } }));
   await draft();
   const editor = page.locator('[data-setting-menu="file"]');
-  const field = editor.getByRole('textbox', { name: '自定义Claude配置文件路径（JSON格式）' });
+  const field = editor.getByRole('textbox', { name: '自定义 Claude 配置文件路径（JSON 格式）' });
   const recent = editor.locator('.settings-file-recent');
   const listed = () => recent.locator('[data-recent-file]').evaluateAll(rows => rows.map(row => row.getAttribute('data-recent-file')));
   const open = async () => {

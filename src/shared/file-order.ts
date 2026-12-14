@@ -1,7 +1,7 @@
 import { localeTag } from './i18n';
 
 /*
- * One order for every file list Lectern shows (the file panel's folder listing, `@` completion, the folder picker,
+ * One order for every file list Lectern shows (the side panel's file tree, `@` completion, the folder picker,
  * the changed-files list), local or SSH alike. It is VS Code's explorer default (explorer.sortOrder "default" and
  * explorer.sortOrderLexicographicOptions "default": FileSorter in workbench/contrib/files/browser/views/explorerViewer.ts
  * with compareFileNamesDefault in base/common/comparers.ts): folders first, then

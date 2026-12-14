@@ -1789,17 +1789,25 @@ button.session-execution-mode:hover { background: var(--hover); }
 /* A new chat can move to another folder on the same machine before it starts. */
 .welcome-folder-switch { flex-shrink: 0; max-width: 200px; margin-left: auto; padding: calc(4 * var(--ui-px)) 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-label); }
 
-/* The settings file's path with the files applied before: a toggle at its right end, the list under it. */
+/* The settings file's path with the files applied before (UI v3): a quiet toggle at the field's right end, its arrow
+   turning as the list opens (as a picker's); the list a block of paper set into the dialog or menu, no outline, its
+   rows the app's menu rows. */
 .settings-file-combo { position: relative; display: block; }
-.settings-file-combo:has(.settings-file-recent-toggle) input { padding-right: 38px; }
-.settings-file-recent-toggle { position: absolute; top: 50%; right: 4px; color: var(--muted); transform: translateY(-50%); }
-.settings-file-recent { display: grid; gap: 2px; margin: calc(-10 * var(--ui-px)) 0 calc(14 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 4px;
-  border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); }
-.settings-file-recent-item { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-xs); }
-.settings-file-recent-item[aria-selected="true"] { background: var(--selected); }
-.settings-file-recent-pick { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: calc(6 * var(--ui-px)) 8px; border: 0;
-  border-radius: var(--r-xs); background: transparent; color: var(--text); text-align: left; white-space: nowrap; }
-.settings-file-recent-pick:hover, .settings-file-recent-pick:focus-visible { background: var(--hover); }
+.settings-file-combo:has(.settings-file-recent-toggle) input { padding-right: 40px; }
+.settings-file-recent-toggle { position: absolute; top: 50%; right: 5px; border-radius: var(--r-sm); color: var(--muted); transform: translateY(-50%); }
+.settings-file-recent-toggle:hover:not(:disabled) { background: var(--fill-quiet-hover); }
+.settings-file-recent-toggle > svg { transition: rotate var(--spring-snappy-dur) var(--spring-snappy); }
+.settings-file-recent-toggle[aria-expanded="true"] > svg { rotate: 180deg; }
+.settings-file-recent { display: grid; gap: 2px; margin: calc(-10 * var(--ui-px)) 0 calc(14 * var(--ui-px)); padding: calc(6 * var(--ui-px)) 6px;
+  border: 0; border-radius: var(--r-lg); background: var(--page-surface); }
+.settings-file-recent-item { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-md); transition: background-color var(--dur-1) ease; }
+.settings-file-recent-item[aria-selected="true"] { background: var(--page-selected); }
+.settings-file-recent-item:hover { background: var(--page-hover); }
+.settings-file-recent-item .icon-button { border-radius: var(--r-sm); color: var(--muted); }
+.settings-file-recent-item .icon-button:hover:not(:disabled) { background: var(--fill-quiet-hover); color: var(--text); }
+.settings-file-recent-pick { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: calc(7 * var(--ui-px)) 10px; border: 0;
+  border-radius: var(--r-md); background: transparent; color: var(--text); text-align: left; white-space: nowrap; }
+.settings-file-recent-pick:focus-visible { outline: none; box-shadow: var(--field-ring-focus); }
 .settings-file-recent-pick code { font-size: var(--text-meta); }
 .settings-file-recent-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .settings-file-recent-dir { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
