@@ -163,8 +163,10 @@ test('codex screen: status from screen and pane title', () => {
   assert.deepEqual(parseCodexTitle('[ ! ] Action Required | Fake title | work'), { spinner: false, actionRequired: true, text: 'Fake title | work' });
   assert.deepEqual(parseCodexTitle('[ . ] Action Required'), { spinner: false, actionRequired: true, text: '' });
   assert.deepEqual(parseCodexTitle('Fake title | work'), { spinner: false, actionRequired: false, text: 'Fake title | work' });
-  // The spinner shows a turn the screen does not (streamed text hides the busy row; a panel hides the box).
-  assert.equal(codexScreenStatus(screen('idle-after-reply'), '⠴ Fake title | work'), 'working');
+  // The spinner shows a turn the screen does not (streamed text hides the busy row; a panel hides the box), where the
+  // status line says nothing of it; Lectern's says "Ready" when no task runs, which a spinner left up does not undo.
+  assert.equal(codexScreenStatus(screen('dlg-async-question'), '⠴ Fake title | work'), 'working');
+  assert.equal(codexScreenStatus(screen('idle-after-reply'), '⠴ Fake title | work'), 'idle');
   assert.equal(codexScreenStatus(screen('approval-exec')), 'waiting');
   assert.equal(codexScreenStatus(screen('permissions-panel')), 'unknown');
   assert.equal(codexScreenStatus(screen('real-status'), '[ ! ] Action Required | x'), 'waiting');
@@ -191,4 +193,15 @@ test('codex screen: rows from the source the sandbox did not show (subagent appr
   assert.deepEqual(parsed.pending?.endOfTurn, [{ text: 'review this later', truncated: false }]);
   assert.deepEqual(parsed.pending?.queued, [{ text: 'then this', truncated: false }]);
   assert.equal(parsed.busy?.title, 'Working');
+});
+
+test("codex status: a title's spinner over an idle box works, unless the status line says Ready (a spinner not taken down yet)", () => {
+  const ready = parseCodexScreen(readFileSync(new URL('./fixtures/codex/async/turn-ended.ansi', import.meta.url), 'utf8'));
+  assert.equal(ready.statusLine?.runState, 'Ready');
+  // 0.177.4 leaves "⠸ work" up some 250 ms after a start has loaded, the box idle and Ready (scratch/codex/impl/050-probe).
+  assert.deepEqual([codexScreenStatus(ready, '⠸ work'), codexScreenStatus(ready, 'work')], ['idle', 'idle']);
+  // No run state on the status line (not Lectern's, or none drawn): the spinner says it works.
+  const plain = screen('dlg-async-question');
+  assert.equal(plain.statusLine?.runState, undefined);
+  assert.deepEqual([codexScreenStatus(plain, '⠸ project'), codexScreenStatus(plain, 'project')], ['working', 'idle']);
 });

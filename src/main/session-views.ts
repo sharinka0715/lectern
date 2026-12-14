@@ -91,9 +91,12 @@ export class SessionViews {
     if (this.readers.get(reader.key) !== reader) return;
     const { workspaceId, sessionId, paneId, status, navigationStatus, navigationStatusDetail, background, error } = snapshot;
     if (reader.key !== key(workspaceId, sessionId)) return;
+    // When its screen was read: the sidebar weighs it against discovery's own reading of the screen (sidebar-status.ts).
+    // A CLI whose screen is read through its adapter (Codex CLI) leaves screenCapturedAt out: now, just after that read.
+    const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
     const observation = paneId && status !== 'connecting' && status !== 'offline'
       ? { paneId, status, navigationStatus, navigationStatusDetail, background,
-        ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }), error } : undefined;
+        ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }), error, at } : undefined;
     const previous = reader.sidebarStatus?.observation;
     const before = previous?.backgroundWork, after = observation?.backgroundWork;
     if (previous?.paneId === observation?.paneId && previous?.status === observation?.status &&

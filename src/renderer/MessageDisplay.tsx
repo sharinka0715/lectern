@@ -12,6 +12,7 @@ import { confirmFile, isAttachedPath, isChipPath } from './attachment-registry';
 import { confirmsMention, messageFileLayout, samePath } from '../shared/attachments';
 import { mentionCandidates } from './composer-chips';
 import { AnsweredQuestionCard } from './AnsweredQuestionCard';
+import { CodexAsyncContext, asyncAsked, asyncQuestionState, type CodexAsyncScope } from './codex-async-scope';
 import { ReviewCard } from './ReviewCard';
 import { activityExcerpt, processSummary, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity } from './reply-activities';
 import './reply-activities.css';
@@ -181,6 +182,11 @@ function ProcessFold({ part, open, onToggle, children }: { part: ProcessPart; op
 }
 
 type ReplyProps = { message: ChatMessage; onOpenPath: OpenPath; onOpenAttachment: (attachment: MessageAttachment) => void };
+/** The fold holds a card of Codex's non-blocking questions with one still open to answer (AsyncQuestionCard.tsx). */
+function waitsForAnswer(part: ProcessPart, scope: CodexAsyncScope | undefined): boolean {
+  return !!scope && part.parts.some(inner => inner.kind === 'question' && (asyncAsked(inner.tool) ?? [])
+    .some(question => asyncQuestionState(scope, inner.tool.id, question).state === 'open'));
+}
 
 function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean }) {
   const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
@@ -193,6 +199,7 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   // The processes opened (by index): each starts folded; what the reader (or a search) opened stays open while the
   // conversation is shown.
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const asyncScope = useContext(CodexAsyncContext);
   const toggle = useCallback((index: number, open: boolean) => setOpened(current => {
     if (current.has(index) === open) return current;
     const next = new Set(current);
@@ -225,7 +232,8 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   if (!parts.length && message.status === 'streaming' && !shell) return <div className="markdown" data-fade-placeholder>{t('chat.waitingClaude', words)}</div>;
   let offset = 0;
   const render = (part: ReplyPart): ReactNode => {
-    if (part.kind === 'process') return <ProcessFold key={part.key} part={part} open={opened.has(part.index)} onToggle={toggle}>{part.parts.map(render)}</ProcessFold>;
+    // A Codex question still open to answer keeps its fold open (its card would wait there unseen once the answer came).
+    if (part.kind === 'process') return <ProcessFold key={part.key} part={part} open={opened.has(part.index) || waitsForAnswer(part, asyncScope)} onToggle={toggle}>{part.parts.map(render)}</ProcessFold>;
     if (part.kind === 'image') return <AttachmentImage key={part.key} attachment={part.attachment} onOpen={onOpenAttachment} />;
     if (part.kind === 'question') return <AnsweredQuestionCard key={part.key} tool={part.tool} />;
     if (part.kind === 'review') return <ReviewCard key={part.key} tool={part.tool} />;

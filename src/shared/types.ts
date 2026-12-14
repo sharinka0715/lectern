@@ -116,6 +116,9 @@ export interface SessionInfo {
   statusDetail?: string;
   /** The reply is done but background shells, subagents, monitors or workflows still run. */
   background?: string;
+  /** When discovery read the screen `status` comes from (ms, this machine's clock; Codex CLI): the sidebar takes it over
+   * an open reader's status observed before it (sidebar-status.ts). */
+  statusAt?: number;
 }
 export interface ResumeOptions {
   /** Start Claude Code with --dangerously-skip-permissions ("full access"). */
@@ -602,7 +605,9 @@ export interface SessionSnapshot {
 }
 /** The sidebar can use a live reader without sending an off-screen transcript. */
 export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId' |
-  'navigationStatus' | 'navigationStatusDetail' | 'background' | 'backgroundWork' | 'error'>;
+  'navigationStatus' | 'navigationStatusDetail' | 'background' | 'backgroundWork' | 'error'> & {
+  /** When the reader read the screen that gave this status (ms; it is sent again only when the status changes). */
+  at?: number };
 export interface SidebarStatusUpdate {
   workspaceId: string;
   sessionId: string;

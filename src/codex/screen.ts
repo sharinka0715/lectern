@@ -520,11 +520,14 @@ export function codexLoading(screen: CodexScreen, threadKnown = false): boolean 
 
 /** What the screen says Codex is doing: a dialog that asks (or "Action Required" in the title) waits; the busy row,
  * "esc to interrupt" / "tab to queue message" in the hint row, or the title's spinner works; the box alone is idle.
- * A panel or full-screen view leaves it unknown (nothing can be sent until it closes). */
+ * A panel or full-screen view leaves it unknown (nothing can be sent until it closes). The status line Lectern starts
+ * Codex with says "Ready" when no task runs (statusline_state.rs, from the state the title's spinner comes from): then a
+ * spinner in the title is one Codex has not taken down yet (0.177.4 leaves one up for some 250 ms after a start has
+ * loaded, the box idle under it), no work. */
 export function codexScreenStatus(screen: CodexScreen, title?: string): 'waiting' | 'working' | 'idle' | 'unknown' {
   const pane = title === undefined ? undefined : parseCodexTitle(title);
   if (screen.dialog?.asks || pane?.actionRequired && !screen.composer) return 'waiting';
-  if (screen.busy || pane?.spinner) return 'working';
+  if (screen.busy || pane?.spinner && !(screen.composer && screen.statusLine?.runState === 'Ready')) return 'working';
   return screen.composer ? 'idle' : 'unknown';
 }
 

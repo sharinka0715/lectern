@@ -23,12 +23,16 @@ export const asyncReplies = (body, fresh = false) => (body?.input ?? [])
   .map(entry => textOf(entry.content)).filter(text => text.includes('<send_user_message_question_reply>'))
   .flatMap(text => { try { return JSON.parse(text.slice(text.indexOf('['), text.lastIndexOf(']') + 1)); } catch { return []; } })
   .map(reply => [JSON.parse(reply.questionItemId)[2], reply.answer]);
-/** The four questions, the turn held at gate `gate` until released, then the answers the model got. */
-const heldAsync = gate => [{ calls: [call.fn('request_user_input_async', { questions: ASYNC_QUESTIONS })] },
+/** The four questions (`count`: the first ones), the turn held at gate `gate` until released, then the answers the model got. */
+const heldAsync = (gate, count = 4) => [{ calls: [call.fn('request_user_input_async', { questions: ASYNC_QUESTIONS.slice(0, count) })] },
   context => asyncReplies(context.body, true).length ? { text: `Replies: ${JSON.stringify(asyncReplies(context.body, true))}` } : { gate, text: 'Waited.' }];
 /** The first two questions, the turn ending at once (Codex drops them), then the answers the model got. */
 const endedAsync = () => [{ calls: [call.fn('request_user_input_async', { questions: ASYNC_QUESTIONS.slice(0, 2) })] },
   context => ({ text: asyncReplies(context.body, true).length ? `Replies: ${JSON.stringify(asyncReplies(context.body, true))}` : 'Asked and done.' })];
+/** The first two questions, then two commands that print (a second apart), then the answer: the turn never waits. */
+const workedAsync = () => [{ calls: [call.fn('request_user_input_async', { questions: ASYNC_QUESTIONS.slice(0, 2) })] },
+  { calls: [call.shell('echo step-one; sleep 1')] }, { calls: [call.shell('echo step-two; sleep 1')] },
+  context => ({ text: asyncReplies(context.body, true).length ? `Replies: ${JSON.stringify(asyncReplies(context.body, true))}` : 'Worked on without answers.', phase: 'final_answer' })];
 export const DIALOG_PLANS = {
   // A command that asks to leave the sandbox: "Would you like to run the following command?".
   escalate: [
@@ -58,6 +62,10 @@ export const DIALOG_PLANS = {
   // two that the turn leaves unanswered (it ends at once), answered after it.
   aqrun: heldAsync('aqrun'), aqterm: heldAsync('aqterm'), aqe2e: heldAsync('aqe2e'),
   aqend: endedAsync(), aqskip: endedAsync(),
+  // Two questions while the turn waits at the gate (answered in their countdown, or after it ran out); two the turn works
+  // on past (two commands with output), never waiting for them, then ends (aqwork; aqwork2 for a second run).
+  aqcount: heldAsync('aqcount', 2), aqexpire: heldAsync('aqexpire', 2), aqcountlat: heldAsync('aqcountlat', 2), aqexpirelat: heldAsync('aqexpirelat', 2),
+  aqwork: workedAsync(), aqwork2: workedAsync(), aqworke2e: workedAsync(),
   // request_user_input_async (ASYNC_MODELS): answered {"accepted":true} at once.
   asyncq: [{ calls: [call.fn('request_user_input_async', { questions: [{ title: 'Pick a color?', options: ['red', 'blue'] }, { title: 'Any notes?' }] })] },
     context => ({ text: `Asked: ${lastOutput(context.body).slice(0, 120)}` })],

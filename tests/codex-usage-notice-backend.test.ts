@@ -51,7 +51,8 @@ test('codex usage notice backend: no tips; the usage notice is no reply text and
     let pane = await h.read(id);
     await h.backend.turnAction(h.workspace, id, pane.session.paneId!, pane.panePid!, { kind: 'stop' });
     const idle = codexRead(await h.idle(id, 'idle after the stop'))!;
-    assert.match(idle.screen.usageNotice?.text ?? '', /^⚠ 5h limit: 9% left · resets at \S+(?: [AP]M)?$/u, 'a provider\'s quota: no "/status"');
+    // A reset past midnight is said with its day (" on 15 Dec", usage_notice.rs): a run late in the evening sees one.
+    assert.match(idle.screen.usageNotice?.text ?? '', /^⚠ 5h limit: 9% left · resets at \S+(?: [AP]M)?(?: on \d{1,2} [A-Z][a-z]{2})?$/u, 'a provider\'s quota: no "/status"');
     assert.equal(idle.screen.conversationEnd, idle.screen.usageNotice!.row);
     // The busy row and a queued message over the notice; the queue taken back (its key's guard spans the notice row).
     await h.backend.sendMessage(h.workspace, id, 'hold again cx:hold2');

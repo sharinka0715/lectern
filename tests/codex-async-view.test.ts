@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCodexScreen } from '../src/codex/screen';
 import { asyncWaiting } from '../src/codex/async-view';
-import { emptyDraft, hintKey, pasteShown, showsQuestion } from '../src/codex/async-answer';
+import { TMUX_KEYS, emptyDraft, hintKey, pasteShown, showsQuestion } from '../src/codex/async-answer';
 import { codexScreenStatus } from '../src/codex/screen';
 
 const screen = (name: string, styled = true) => parseCodexScreen(readFileSync(new URL(`./fixtures/codex/async/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8'));
@@ -86,4 +86,20 @@ test('codex async view: after an answer the next question takes its place and th
   const long = asyncWaiting(screen('long-answer-waiting').pending);
   assert.equal(long[0].question, 'Second call B?');
   assert.match(long[0].answer, /^L{100,}$/u, 'cut to its rows');
+});
+
+// Codex names modifier keys by its platform (tui/src/key_hint.rs): a Codex on a Mac says "⇧← to answer", "⌃] skip"
+// (0.5.0's macOS CI: Lectern knew only Linux's names, found no key to open the view and answered nothing).
+const mac = (name: string) => parseCodexScreen(readFileSync(new URL(`./fixtures/codex/async/${name}.ansi`, import.meta.url), 'utf8')
+  .replaceAll('shift+', '⇧').replaceAll('^]', '⌃]'));
+test("codex async view: a Mac's key names (⇧←, ⌃]) open, move, skip and close as Linux's do", () => {
+  const collapsed = mac('collapsed-3');
+  assert.equal(collapsed.asyncSummary?.key, '⇧←');
+  assert.equal(TMUX_KEYS[collapsed.asyncSummary!.key!.toLowerCase()], 'S-Left');
+  const first = mac('q1-of-3').asyncView!;
+  assert.deepEqual(first.hints, ['enter submit', '⌃] skip', '⇧→ main prompt', '⇧← next question']);
+  assert.deepEqual([hintKey(first.hints, 'skip'), hintKey(first.hints, 'main prompt'), hintKey(first.hints, 'next question')], ['C-]', 'S-Right', 'S-Left']);
+  assert.equal(hintKey(mac('q2-field-empty').asyncView!.hints, 'prev question'), 'S-Right');
+  // Alt and ctrl+ as other platforms name them.
+  assert.deepEqual(['⌥↑', 'alt+↑', '⌥↓', 'ctrl+]'].map(key => TMUX_KEYS[key]), ['M-Up', 'M-Up', 'M-Down', 'C-]']);
 });

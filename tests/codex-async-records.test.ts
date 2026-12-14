@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import { asyncQuestionKey, asyncReplyEnvelope, asyncReplyText, isAsyncAnswerText, parseAsyncReplies } from '../src/shared/codex-async';
 import { asyncQuestionState, asyncRecords, type CodexAsyncScope } from '../src/renderer/codex-async-scope';
 import type { ChatMessage } from '../src/shared/types';
+import { spawnSync } from 'node:child_process';
+import { REPLY_AWK } from '../src/codex/backend';
+import { quoteShell as q } from '../src/backend/transport';
 
 const WRITTEN = '<send_user_message_question_reply>\n[{"answer":"large","question":"Pick a size?","questionItemId":"[\\"request_user_input_async\\",\\"cx_aq3_0_0\\",2]"}]\n</send_user_message_question_reply>';
 
@@ -44,4 +47,14 @@ test('codex async records: each question of a card, from the records, Lectern an
   assert.deepEqual(shown('three', 1, 'Notes?'), { state: 'handled' });
   assert.deepEqual(asyncQuestionState({ ...scope, live: undefined }, 'three', { question: 'Notes?', index: 1 }), { state: 'open' });
   assert.deepEqual(asyncQuestionState({ ...scope, usable: false, live: undefined }, 'three', { question: 'Notes?', index: 1 }), { state: 'unanswered' });
+});
+
+// The sidebar's unread mark (CodexBackend replyProgress, REPLY_AWK): the questions' async final answer is no reply (the
+// turn works on, the card is in it); the turn's end is. Lines of a real 0.177.4 rollout (sandbox).
+const ASKED = "{\"timestamp\":\"2026-12-14T13:08:33.018Z\",\"ordinal\":11,\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"thread_id\":\"01a274ab-4af5-7373-94d5-f94d148926ac\",\"turn_id\":\"01a274ab-4c2f-7ef1-9f1e-fc105ad6c76a\",\"item\":{\"type\":\"AgentMessage\",\"id\":\"cx_aq3_0_0\",\"content\":[{\"type\":\"Text\",\"text\":\"Pick a color?\\n- red\\n- blue\\n\\nAny notes?\\n\\nPick a size?\\n- small\\n- large\"}],\"phase\":\"final_answer\",\"delivery\":\"async\",\"questions\":[{\"title\":\"Pick a color?\",\"options\":[\"red\",\"blue\"]},{\"title\":\"Any notes?\",\"options\":null},{\"title\":\"Pick a size?\",\"options\":[\"small\",\"large\"]}]},\"started_at_ms\":1797253713018,\"completed_at_ms\":1797253713018}}";
+const ENDED = "{\"timestamp\":\"2026-12-14T13:08:42.149Z\",\"ordinal\":22,\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"root_turn_id\":\"01a274ab-4c2f-7ef1-9f1e-fc105ad6c76a\",\"turn_id\":\"01a274ab-4c2f-7ef1-9f1e-fc105ad6c76a\",\"last_agent_message\":\"Got 2 replies\",\"started_at\":1797253712,\"completed_at\":1797253722,\"duration_ms\":9204,\"time_to_first_token_ms\":70}}";
+test('codex async records: the questions mark no reply done for the sidebar; the turn\'s end does', { skip: process.platform === 'win32' }, () => {
+  const ends = (text: string) => spawnSync('/bin/sh', ['-c', `LC_ALL=C awk -v o=0 -v skip=0 ${q(REPLY_AWK)}`], { input: text, encoding: 'utf8' }).stdout.trim();
+  assert.equal(ends(`${ASKED}\n`), '-');
+  assert.equal(Number(ends(`${ASKED}\n${ENDED}\n`)), Buffer.byteLength(`${ASKED}\n${ENDED}\n`));
 });

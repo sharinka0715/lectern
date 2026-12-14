@@ -51,8 +51,11 @@ const placeOf = (view: CodexAsyncView) => ({ index: view.progress?.index ?? 1, t
 export const emptyDraft = (view: CodexAsyncView) => view.field ? !view.field.text : !!view.options.at(-1) && (view.options.at(-1)!.dim || ASYNC_OTHER_LABELS.includes(view.options.at(-1)!.label));
 /** What the Other row (or the field) shows of its draft. */
 const draftOf = (view: CodexAsyncView) => view.field ? view.field.text : view.options.at(-1)?.label ?? '';
-/** Codex's key names in its hints, as tmux's (only the defaults and their usual alternatives: other keys stop). */
-const TMUX_KEYS: Record<string, string> = { 'shift+←': 'S-Left', 'shift+→': 'S-Right', 'alt+↑': 'M-Up', 'alt+↓': 'M-Down', '^]': 'C-]', 'ctrl+]': 'C-]', enter: 'Enter' };
+/** Codex's key names in its hints, as tmux's (only the defaults and their usual alternatives: other keys stop). Codex
+ * names modifiers by platform (tui/src/key_hint.rs): macOS "⇧←", "⌥↑", "⌃]"; Linux "shift+←", "alt+↑", "^]"; others
+ * "ctrl+]". A Codex on a Mac shows the Mac's names whatever machine Lectern runs on. */
+export const TMUX_KEYS: Record<string, string> = { 'shift+←': 'S-Left', 'shift+→': 'S-Right', 'alt+↑': 'M-Up', 'alt+↓': 'M-Down', '^]': 'C-]', 'ctrl+]': 'C-]',
+  '⇧←': 'S-Left', '⇧→': 'S-Right', '⌥↑': 'M-Up', '⌥↓': 'M-Down', '⌃]': 'C-]', enter: 'Enter' };
 /** The key a hint ("shift+← next question") names for `label`; undefined when none (or one Lectern does not know). */
 export const hintKey = (hints: string[], label: string) => {
   const hint = hints.find(tip => tip.endsWith(` ${label}`));

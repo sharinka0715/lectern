@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { codexRead } from '../../src/codex/adapter';
-import { asyncAsked, asyncRecords } from '../../src/renderer/codex-async-scope';
+import { asyncAsked, asyncQuestionState, asyncRecords } from '../../src/renderer/codex-async-scope';
 import { asyncQuestionKey, asyncReplyEnvelope, type AsyncQuestionAction, type AsyncQuestionTarget } from '../../src/shared/codex-async';
 import { asyncReplies } from '../../scripts/codex-matrix/dialog-plans.mjs';
 import { until } from './codex-sandbox';
@@ -33,8 +33,9 @@ export async function answer(w: World, id: string, target: AsyncQuestionTarget, 
 }
 /** The answers the records hold (the cards' answered state), by question key. */
 export const recordedAnswers = (w: World) => Object.fromEntries(asyncRecords(w.display.getMessages()).answers);
-/** The model's requests for plan `plan`, each with the answers its reply envelopes carried. */
-export const modelGot = (w: World, plan: string) => w.world.fake.requests.filter(request => request.kind === 'main' && request.plan === plan).map(request => asyncReplies(request.body));
+/** The model's requests for plan `plan`, each with the answers its reply envelopes carried (`fresh`: after its own prompt only). */
+export const modelGot = (w: World, plan: string, fresh = false) => w.world.fake.requests.filter(request => request.kind === 'main' && request.plan === plan)
+  .map(request => asyncReplies(request.body, fresh));
 /** The rollout's reply prompts, as Codex wrote them. */
 export function rolloutReplies(w: World): string[] {
   const file = w.world.sandbox.rollouts().at(-1)!;
@@ -104,3 +105,63 @@ export async function answerAfterTurn(w: World, id: string) {
   await w.idle(id);
 }
 
+
+/** Two questions left collapsed while the turn waits at the gate: answered in their countdown (Codex redraws "· Ns" every
+ * second from 10 s after asking) or after it ran out (30 s: no countdown, the questions still there); keys in Codex's view. */
+export async function answerAfterWaiting(w: World, id: string, plan: string, wait: 'countdown' | 'expired') {
+  await w.backend.sendMessage(w.workspace, id, `ask and wait cx:${plan}`);
+  const { card } = await newestCard(w, id, 2, 2, asyncTargets(w).map(asked => asked[0].call));
+  const asked = Date.now(), [color, notes] = card;
+  const summary = async () => codexRead(await w.read(id))!.screen.asyncSummary;
+  if (wait === 'countdown') {
+    const counting = await until(async () => { const shown = await summary(); return shown?.countdown !== undefined ? shown : undefined; }, 'the countdown', 30_000 + w.timeout);
+    assert.ok(counting.countdown! <= 20 && counting.count === 2, JSON.stringify(counting));
+  } else {
+    await until(async () => { const shown = await summary(); return Date.now() - asked > 31_000 && shown && shown.countdown === undefined ? shown : undefined; }, 'the countdown run out', 40_000 + w.timeout);
+  }
+  const text = `Written ${Math.round((Date.now() - asked) / 1000)} s after`;
+  assert.deepEqual(await answer(w, id, color, { kind: 'option', label: 'red' }), { state: 'answered', answer: 'red' });
+  assert.deepEqual(await answer(w, id, notes, { kind: 'other', text }), { state: 'answered', answer: text });
+  await assertBoxBack(w, id);
+  w.world.fake.release(plan);
+  await reply(w, id, `Replies: [[0,"red"],[1,"${text}"]]`);
+  assert.deepEqual(rolloutReplies(w).slice(-2), [envelope(color, 'red'), envelope(notes, text)]);
+  assert.deepEqual(card.map(question => recordedAnswers(w)[asyncQuestionKey(question)]), ['red', text]);
+  await w.idle(id);
+}
+
+/** Two questions the turn never waits for: it runs two commands that print, then ends. The sidebar's data meanwhile
+ * (CodexBackend.discover against where it stood before): at work and no reply done while it runs (the questions are none),
+ * idle with its reply done once it ends; the card open through it, then answered after it (a message) and skipped. */
+export async function unansweredThroughTurn(w: World, id: string, plan: string) {
+  const before = await w.read(id), baselines = { [id]: before.transcriptPosition! };
+  await w.backend.sendMessage(w.workspace, id, `ask and keep working cx:${plan}`);
+  const states: string[] = [];
+  let held = 0;
+  for (const end = Date.now() + 60_000 + w.timeout; ; await new Promise(resolve => setTimeout(resolve, 100))) {
+    const session = (await w.backend.discover(w.workspace, baselines)).sessions.find(item => item.id === id);
+    const state = `${session?.status}${session?.replyProgress?.completedThrough !== undefined ? ' unread' : ''}`;
+    if (states.at(-1) !== state) states.push(state);
+    if (state === 'idle unread') break;
+    if (state === 'working') held = Math.max(held, codexRead(await w.read(id))?.async?.held ?? 0);
+    if (Date.now() > end) throw new Error(`the turn's end in the sidebar: ${states.join(' → ')}`);
+  }
+  assert.ok(states.includes('working') && !states.includes('working unread') && states.indexOf('idle unread') === states.length - 1, states.join(' → '));
+  assert.equal(held, 2, 'Codex held both while it worked');
+  await reply(w, id, 'Worked on without answers.');
+  await w.idle(id);
+  const card = asyncTargets(w).at(-1)!, [color, notes] = card;
+  assert.equal(card[0].call, `cx_${plan}_0_0`);
+  // Open after the turn: answered as a message (a turn of its own), the other skipped (nothing sent).
+  const shown = async () => { const live = codexRead(await w.read(id))?.async;
+    const scope = { ...asyncRecords(w.display.getMessages()), live, usable: true, running: false, busy: false, answer: async () => {} };
+    return card.map(question => asyncQuestionState(scope, question.call, { question: question.title, index: question.index }).state); };
+  assert.deepEqual(await shown(), ['open', 'open']);
+  assert.deepEqual(await answer(w, id, color, { kind: 'option', label: 'blue' }), { state: 'answered', answer: 'blue' });
+  await reply(w, id, 'Replies: [[0,"blue"]]');
+  assert.deepEqual(modelGot(w, plan, true).at(-1), [[0, 'blue']], 'the model got the answer');
+  assert.equal(rolloutReplies(w).at(-1), envelope(color, 'blue'));
+  assert.deepEqual(await answer(w, id, notes, { kind: 'skip' }), { state: 'skipped' });
+  assert.deepEqual(await shown(), ['answered', 'skipped'], 'answered from the records; skipped as Lectern remembers it');
+  await w.idle(id);
+}

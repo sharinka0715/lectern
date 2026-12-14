@@ -291,6 +291,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
   /** `baselines`: where the sidebar last saw each conversation (sidebar-receipts.ts), for its unread markers. */
   async discover(workspace: Workspace, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery> {
     const location = await this.locate(workspace);
+    // The screens are read in the survey's command, after this (the sidebar weighs the status by it: statusAt).
+    const surveyed = Date.now();
     const found = await this.survey(workspace, location.aliases);
     const panes = found.panes.filter(pane => this.belongs(pane, location));
     const rows = new Map((found.threads ?? []).map(row => [row.id, row]));
@@ -305,7 +307,7 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       if (thread) listed.add(thread);
       sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), ...(row?.titleSource && { titleSource: row.titleSource }),
         ...(thread && { path: `codex:${thread}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
-        paneId: pane.id, mapping: 'exact', ...this.paneState(pane, capture) });
+        paneId: pane.id, mapping: 'exact', ...this.paneState(pane, capture), ...(codexAlive(pane) && capture?.trim() && { statusAt: surveyed }) });
     }
     // Saved threads of the folder; one a new chat became stays under the chat's id. A folder whose saved conversations are
     // not scanned (historyScan: false) lists only what runs or Lectern started; their titles still come from the list.
@@ -319,7 +321,10 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       sessions.push({ id, title: row.title || t('backend.newConversation'), ...(row.titleSource && { titleSource: row.titleSource }),
         path: `codex:${row.id}`, ...(row.updatedAt && { updatedAt: row.updatedAt }), mapping: 'unbound', status: 'history' });
     }
-    await this.replyProgress(workspace, sessions, rows, baselines);
+    // The screens were read before the records: a pane at work then is read again after them (replyProgress).
+    const working = sessions.flatMap(session => { const pane = session.status === 'working' ? panes.find(item => item.id === session.paneId) : undefined;
+      return pane ? [{ session, pane }] : []; });
+    await this.replyProgress(workspace, sessions, rows, baselines, working);
     await this.subagentsAfterReply(workspace, sessions, panes, found.screens);
     const paneInfos: PaneInfo[] = panes.map(pane => ({ id: pane.id, sessionName: pane.sessionName, cwd: pane.cwd, command: pane.command,
       title: '', ...(pane.sessionId && { sessionId: pane.sessionId }), managed: true, active: codexAlive(pane) }));
@@ -332,7 +337,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
    * a /compact's has none). Read again only for a thread the list says changed, at most 64 a time; a `.zst` (a week
    * idle) is left out.
    */
-  private async replyProgress(workspace: Workspace, sessions: SessionInfo[], rows: Map<string, CodexThread>, baselines?: ReplyBaselines) {
+  private async replyProgress(workspace: Workspace, sessions: SessionInfo[], rows: Map<string, CodexThread>, baselines?: ReplyBaselines,
+    working: { session: SessionInfo; pane: CodexPane }[] = []) {
     const entries = sessions.flatMap(session => {
       const thread = session.path?.startsWith('codex:') ? session.path.slice(6) : undefined, file = thread && rows.get(thread)?.rollout;
       return thread && file && /^\/[^\n\0]*\.jsonl$/.test(file) ? [{ session, thread, file }] : [];
@@ -350,8 +356,20 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
           const after = baselines?.[session.id]?.offset;
           return `lectern_progress ${thread} ${q(file)} ${after !== undefined && Number.isSafeInteger(after) && after >= 0 ? after : -1}`;
         });
-        const { stdout } = await this.transport.run(workspace, `${REPLY_PROGRESS}\n${lines.join('\n')}`, { tag: 'codex.reply_progress', maxBytes: 1024 * 1024 });
-        for (const line of stdout.toString('utf8').split('\n')) {
+        // Panes read at work by the survey, read again (title, screen) after their records in the same command: the survey's
+        // screen is older than the records, and a reply that ended in between showed as at work with its reply done (unread
+        // while it still ran, as the sidebar showed it on a slow machine).
+        const part = `__LECTERN_CODEX_PANE_${randomUUID()}__`, again = working.filter(({ session }) => stale.some(entry => entry.session === session));
+        const panesAgain = again.map(({ pane }) => `printf '%s%s\\n' ${q(part)} ${q(pane.id)}; ${this.tmux('display-message', '-p', '-t', pane.id, '#{pane_title}')} 2>/dev/null; `
+          + `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`);
+        const progressed = Date.now();
+        const { stdout } = await this.transport.run(workspace, `${REPLY_PROGRESS}\n${[...lines, ...panesAgain].join('\n')}`, { tag: 'codex.reply_progress', maxBytes: 4 * 1024 * 1024 });
+        const [progress = '', ...shown] = stdout.toString('utf8').split(part);
+        for (const block of shown) {
+          const [paneId = '', title = '', ...screen] = block.split('\n'), entry = again.find(({ pane }) => pane.id === paneId);
+          if (entry) Object.assign(entry.session, this.paneState({ ...entry.pane, title }, screen.join('\n')), { statusAt: progressed });
+        }
+        for (const line of progress.split('\n')) {
           const [id, inode, size, done] = line.trim().split(' ');
           if (!id || !UUID.test(id) || !/^\d+$/.test(inode ?? '') || !/^\d+$/.test(size ?? '')) continue;
           const value = { inode: inode!, size: +size!, ...(/^\d+$/.test(done ?? '') && { completedThrough: Math.min(+done!, +size!) }) };
@@ -1505,12 +1523,14 @@ printf idle`;
 /** Each line "<thread> <inode> <size> <end of the newest finished reply after the offset, or ->" (replyProgress). A
  * reply is a turn's end with a message, or one of the turn's answers to the user before it ends: a final answer the
  * turn goes on after (a Persistent turn sampled again, or sleeping) or an async message (send_message_to_user_async,
- * "needs the user's attention during ongoing work"); a Persistent turn may run for hours, or be stopped, past them. */
+ * "needs the user's attention during ongoing work"); a Persistent turn may run for hours, or be stopped, past them. Not
+ * the non-blocking questions request_user_input_async writes as an async final answer (`questions`): the turn works on,
+ * its card is in it, its end marks it. */
 export const REPLY_AWK = `NR == 1 && skip { o += length($0) + 1; next }
 { e = o + length($0) + 1
   if (index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"task_complete\\"") && !index($0, "\\"last_agent_message\\":null")) last = e
   else if (index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"item_completed\\"") && index($0, "\\"item\\":{\\"type\\":\\"AgentMessage\\"") \\
-    && (index($0, "\\"phase\\":\\"final_answer\\"") || index($0, "\\"delivery\\":\\"async\\""))) last = e
+    && (index($0, "\\"phase\\":\\"final_answer\\"") || index($0, "\\"delivery\\":\\"async\\"")) && !index($0, "\\"questions\\":[{")) last = e
   o = e }
 END { if (last) print last; else print "-" }`;
 const REPLY_PROGRESS = `lectern_progress() {

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { MessageDisplay } from '../src/core/message-display';
 import { skipWithoutCodex } from './helpers/codex-sandbox';
 import { dialogWorld } from './helpers/codex-dialogs';
-import { answerAfterTurn, answerWhileRunning } from './helpers/codex-async';
+import { answerAfterTurn, answerAfterWaiting, answerWhileRunning, unansweredThroughTurn } from './helpers/codex-async';
 
 test('codex async questions over a slow link: answered while the turn runs and after it', { skip: skipWithoutCodex, timeout: 900_000 }, async () => {
   const w = await dialogWorld('cxasynclat', 250);
@@ -21,6 +21,20 @@ test('codex async questions over a slow link: answered while the turn runs and a
     const keys = w.runs.filter(tag => tag === 'codex.keys').length - keysBefore;
     assert.ok(keys >= 14 && keys <= 24, `${keys} key commands`);
     await answerAfterTurn(w, id);
+  } finally {
+    assert.deepEqual(await w.close(), []);
+  }
+});
+
+test('codex async questions over a slow link and over time: in the countdown, after it, through a turn', { skip: skipWithoutCodex, timeout: 900_000 }, async () => {
+  const w = await dialogWorld('cxasynclat2', 250);
+  try {
+    const { id } = await w.backend.createSession(w.workspace);
+    w.display = new MessageDisplay(id);
+    await w.idle(id);
+    await answerAfterWaiting(w, id, 'aqcountlat', 'countdown');
+    await answerAfterWaiting(w, id, 'aqexpirelat', 'expired');
+    await unansweredThroughTurn(w, id, 'aqwork2');
   } finally {
     assert.deepEqual(await w.close(), []);
   }

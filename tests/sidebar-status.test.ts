@@ -228,3 +228,15 @@ test('while a chat is being read the state stays on show and only a loading flag
   assert.equal(sessionSidebarState(working, { selected: true, snapshot: { ...snapshot, paneId: '%1', status: 'working' } }).loading, undefined);
   assert.equal(sessionSidebarState(session, { selected: true }).label, '历史');
 });
+
+test('an open reader\'s observation gives way to discovery\'s reading of the screen made after it (Codex CLI: statusAt)', () => {
+  const live = { ...session, paneId: '%1', status: 'idle' as const, statusAt: 2000 };
+  const observation = { paneId: '%1', status: 'working' as const, navigationStatus: 'working' as const, at: 1000 };
+  // The reader saw the turn at work before discovery saw it end (and the reply done: unread): idle, unread.
+  const ended = sessionSidebarState(live, { observation, unread: true });
+  assert.deepEqual([ended.kind, ended.dot, ended.unread], ['idle', 'unread', true]);
+  // The reader read later, or no time to weigh by (Claude Code's discovery): the reader's.
+  assert.equal(sessionSidebarState(live, { observation: { ...observation, at: 3000 }, unread: true }).kind, 'working');
+  assert.equal(sessionSidebarState({ ...live, statusAt: undefined }, { observation, unread: true }).kind, 'working');
+  assert.equal(sessionSidebarState(live, { observation: { ...observation, at: undefined } }).kind, 'working');
+});

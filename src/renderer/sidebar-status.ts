@@ -134,8 +134,12 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
   const loading = options.snapshot?.status === 'connecting' || (!options.snapshot && options.selected);
   // While the transcript loads, show the latest matched pane state and keep the loading indicator.
   if (options.snapshot?.status === 'connecting') options.snapshot = undefined;
-  // A compact observation applies only to the pane still bound in discovery.
-  if (!options.snapshot && !options.scanError && observation?.paneId && observation.paneId === session.paneId && observation.status !== 'connecting') {
+  // A compact observation applies only to the pane still bound in discovery, and not when discovery read the screen after
+  // it and saw otherwise (an open reader polls a running conversation every 1.5 s: its "working" outlived the reply that
+  // discovery already found done, which read as unread while still at work; Codex CLI's discovery says when, statusAt).
+  const superseded = session.statusAt !== undefined && observation?.at !== undefined && session.statusAt > observation.at
+    && !!session.status && session.status !== observation.status;
+  if (!options.snapshot && !options.scanError && observation?.paneId && observation.paneId === session.paneId && observation.status !== 'connecting' && !superseded) {
     options.snapshot = observation;
   }
   const state = { ...observedState(session, options), ...(loading && { loading: true }), ...(options.unread && { unread: true }) };

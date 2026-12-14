@@ -87,6 +87,7 @@ try {
     console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-24).join('\n'));
     console.error('UI', JSON.stringify(await page.evaluate(() => ({ status: document.querySelector('.session-row.active')?.getAttribute('data-status'),
       cards: [...document.querySelectorAll('section.question-card')].map(el => el.textContent?.slice(0, 300)),
+      asyncCards: [...document.querySelectorAll('section.async-question')].map(card => [...card.querySelectorAll('li[data-async-question]')].map(li => li.getAttribute('data-async-state')).join(',')),
       errors: [...document.querySelectorAll('.question-error, .error-banner, [role="alert"]')].map(el => el.textContent?.slice(0, 200)) })).catch(() => ({}))));
     console.error('FAKE', JSON.stringify(fake.requests.slice(-6).map(({ kind, plan, step }) => ({ kind, plan, step }))));
   };
@@ -238,6 +239,29 @@ try {
     await ended.locator('li[data-async-question="0"][data-async-state="answered"]').waitFor({ timeout: 30000 });
     await rowStatus('idle');
 
+    step('questions the turn never waits for (two commands, then its answer): the sidebar replying, unread only at its end; answered after it');
+    const chat = await page.locator('.session-row.active').getAttribute('data-session-id');
+    await send('ask and keep working cx:aqworke2e');
+    await page.locator('section.async-question').last().locator('li[data-async-question="1"][data-async-state="open"]').waitFor({ timeout: 30000 });
+    await page.locator('.new-chat-button').click();
+    await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.classList.contains('active'), chat);
+    const rows = [];
+    for (const end = Date.now() + 40000; Date.now() < end; await page.waitForTimeout(150)) {
+      const state = await page.evaluate(id => { const row = document.querySelector(`.session-row[data-session-id="${id}"]`);
+        return row ? `${row.getAttribute('data-status')}${row.hasAttribute('data-unread') ? ' unread' : ''}` : 'gone'; }, chat);
+      if (rows.at(-1) !== state) rows.push(state);
+      if (state === 'idle unread') break;
+    }
+    assert.ok(rows.includes('working') && !rows.includes('working unread') && rows.at(-1) === 'idle unread', `unread only at its end: ${rows.join(' → ')}`);
+    await page.locator(`.session-row[data-session-id="${chat}"]`).click();
+    await waitReply('Worked on without answers.', 20000);
+    const worked = page.locator('section.async-question').last();
+    await worked.locator('li[data-async-question="0"][data-async-state="open"]').waitFor({ timeout: 15000 });
+    await worked.locator('li[data-async-question="0"] button[data-async-option="2"]').click();
+    await waitReply('Replies: [[0,"blue"]]', 40000);
+    await worked.locator('li[data-async-question="0"][data-async-state="answered"]').waitFor({ timeout: 30000 });
+    await rowStatus('idle');
+
     step('Settings → Session: non-blocking questions on by default, turned off (help says it applies to later chats), a new chat');
     const settings = page.getByRole('dialog', { name: '设置' });
     await page.getByRole('button', { name: '界面与连接设置' }).click();
@@ -261,7 +285,7 @@ try {
     assert.ok(offered.length && offered.every(request => !request.tools.includes('request_user_input_async') && request.tools.includes('message_user.request_user_input')));
     await rowStatus('idle');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'default-mode question', 'async answered while running', 'async answered after the turn', 'async setting off'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['approval with guidance', 'plan mode', 'questions and review', 'answered card', 'implement offer', 'mcp approval', 'default-mode question', 'async answered while running', 'async answered after the turn', 'async through a turn', 'async setting off'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);
