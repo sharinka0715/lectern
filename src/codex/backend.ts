@@ -651,7 +651,11 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message
       // waits (the renderer sends it at an idle status only).
       const loading = live && nativeStatus === 'idle' && codexLoading(screen!, !!thread);
-      const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : loading ? 'unknown' : 'idle';
+      // No box and no dialog (a full-screen view such as the Agent Command Center a declined folder trust goes back to, a
+      // panel, a frame between two of them): nothing can be sent until the box is back, as discovery reads it (paneState).
+      const boxless = live && shown === 'unknown' && nativeStatus !== 'busy';
+      const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
+        : loading || boxless ? 'unknown' : 'idle';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };

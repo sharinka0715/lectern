@@ -87,6 +87,8 @@ export const releaseNotes: ReleaseNote[] = [
         "The file tree, @ completion, the folder picker and repository changes sorted like raw bytes; they now sort as VS Code's Explorer does: folders and dot names first, case ignored, numbers by value."],
       ['Codex 新对话会在 Codex 未加载完时（信任框前后）发首条消息，被拒后放回输入框，确认信任后也不再发出；现在等就绪后自动发一次，拒绝信任则放回输入框。',
         'A new Codex chat sent its first message before Codex had loaded (around the folder trust dialog) and put the refused message back; it now goes once Codex is ready, and declining trust puts it back.'],
+      ['Codex 停在没有输入框的界面（如拒绝信任后的 Agent Command Center）时被当成空闲，新对话首条消息会发给已结束的 Codex；现在不会。',
+        "Codex showing no input box (such as the Agent Command Center after declining trust) read as idle, so a new chat's first message could go to a Codex being ended; it no longer does."],
       ['从 ~/.ssh/config 导入主机的弹窗开着时按 Esc，下面的设置也会一起关掉；现在只关闭导入弹窗。',
         'Pressing Esc in the dialog importing hosts from ~/.ssh/config also closed Settings beneath it; now only the import dialog closes.'],
     ],

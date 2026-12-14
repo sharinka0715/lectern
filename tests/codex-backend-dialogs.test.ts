@@ -111,6 +111,29 @@ test('codex new chat: the first message waits for Codex to load after the trust 
     assert.equal(await backend.answerPermission(declined, other.id, asking.session.paneId!, asking.panePid!, card(asking)!, { kind: 'choose', number: back.number }), true);
     const gone = await backend.readSession(declined, other.id);
     assert.deepEqual([gone.active, gone.session.paneId, gone.session.status], [false, undefined, 'history']);
+
+    // Codex in its Agent Command Center (declined in the terminal here, so it stays): no box, nothing can be sent. It read
+    // as idle: a read while the card's decline was ending Codex made the new chat send its first message into a Codex that
+    // was gone a moment later (codex-ui-e2e on CI: "not running", the message stuck in that chat's box).
+    const center = folder('center');
+    const third = await backend.createSession(center);
+    const dialog = await until(async () => { const result = await backend.readSession(center, third.id); return card(result) ? result : undefined; }, 'the trust dialog', 30_000);
+    const paneId = dialog.session.paneId!;
+    const key = (name: string) => transport.run(center, ['tmux', '-L', 'cxtrustslow', 'send-keys', '-t', paneId, name].map(q).join(' '));
+    // Down until "Back to Agent Command Center" has the focus (a key Codex gets before it reads keys is lost).
+    await until(async () => {
+      const options = codexRead(await backend.readSession(center, third.id))?.screen.dialog?.options;
+      if (options?.[1]?.focused) return true;
+      if (options?.[0]?.focused) await key('Down');
+      return undefined;
+    }, 'the focus on Back to Agent Command Center', 30_000);
+    await key('Enter');
+    const inCenter = await until(async () => { const result = await backend.readSession(center, third.id); return codexRead(result)?.screen.view === 'agents-center' ? result : undefined; },
+      'the Agent Command Center', 30_000);
+    assert.deepEqual([inCenter.active, inCenter.session.paneId, inCenter.session.status], [true, paneId, 'unknown']);
+    assert.equal(cliScreen(inCenter.cli)?.settingsReady(), false);
+    await assert.rejects(backend.sendMessage(center, third.id, 'not now'), /Codex CLI|输入/);
+    await backend.closeSession(center, third.id, paneId, inCenter.panePid!);
   } finally {
     await transport.dispose();
     assert.deepEqual(await world.cleanup(), []);
