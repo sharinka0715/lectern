@@ -1,8 +1,8 @@
 // agy's models as Lectern's model and effort menus. `agy models` lists one row per variant ("id<TAB>label"); a
 // signed-in account's models come in reasoning-effort variants ("gemini-4-neon-high<TAB>Gemini 4 Neon (High)"),
 // which agy's own /model picker shows as one row with an effort gauge. Lectern does the same: one row per base
-// model (`--model gemini-4-neon`, which agy accepts with `--effort`), its variants' levels as the efforts.
-import { EFFORT_LEVELS, defaultModelChoice, isAgyOrchestratorName, isEffortLevel, type AgyOrchestrator, type EffortLevel, type LaunchChoices, type ModelCatalog,
+// model (`/model gemini-4-neon`), its variants' levels as the efforts; a launch names the variant (agyVariant).
+import { EFFORT_LEVELS, defaultEffortFor, defaultModelChoice, isAgyOrchestratorName, isEffortLevel, type AgyOrchestrator, type EffortLevel, type LaunchChoices, type ModelCatalog,
   type ModelChoice } from '../shared/model-catalog';
 
 const SUFFIX = /^(.*\S)\s+\((low|medium|high|xhigh|max)\)$/i;
@@ -64,6 +64,18 @@ export function agyModelChoices(list: { id: string; label: string }[], saved: Ag
     if (!grouped) return rows.map(row => ({ value: row.id, label: row.label, efforts: [] }));
     const efforts = EFFORT_LEVELS.filter(level => rows.some(row => row.effort === level));
     return [{ value, label: agyModelName(rows[0].label).base, efforts }];
+  });
+}
+
+/** The row of agy's list a launch runs: a model row's variant at a level ("gemini-4-neon-high", "Gemini 4 Neon (High)" for
+ * gemini-4-neon at high, the row as agyModelChoices groups it: `gemini-3.5-flash` is its own High variant), or without
+ * a level a model whose name has none ("Orchestrator (Neon)"). None for anything else: agy resolves a name without
+ * its level to its default model, not to that model (1.5.30). */
+export function agyVariant(list: { id: string; label: string }[], model: string, effort?: EffortLevel): { id: string; label: string } | undefined {
+  return list.find(row => {
+    const level = agyModelName(row.label).effort;
+    if (!effort) return !level && row.id === model;
+    return level === effort && (row.id.toLowerCase().endsWith(`-${level}`) ? row.id.slice(0, -level.length - 1) : row.id) === model;
   });
 }
 
@@ -141,6 +153,20 @@ export function agyGatewayLaunch(catalog: ModelCatalog, choices: LaunchChoices, 
   const row = chosen ?? (remembered && choices.model !== undefined ? undefined : defaultModelChoice(catalog));
   if (!row) return {};
   const effort = choices.effort && row.efforts.includes(choices.effort) ? choices.effort : row.defaultEffort;
+  return { model: row.value, ...(effort && { effort }) };
+}
+
+/** A new chat's model and effort as agy is started with them: through a gateway agyGatewayLaunch. Signed in, a chosen
+ * model or level names one variant (AgyBackend launch): a level alone is the default model's, a model with levels
+ * alone runs at the level the draft shows as its default (defaultEffortFor), else agy's own rule (medium, else the
+ * lowest). Nothing chosen: agy's saved default, no flags. */
+export function agyLaunchChoices(catalog: ModelCatalog, choices: LaunchChoices): LaunchChoices {
+  if (catalog.gateway) return agyGatewayLaunch(catalog, choices);
+  if (choices.model === undefined && choices.effort === undefined) return choices;
+  const row = choices.model !== undefined ? catalog.models.find(item => item.value === choices.model) : defaultModelChoice(catalog);
+  if (!row) return choices;
+  const effort = !row.efforts.length ? undefined
+    : choices.effort ?? defaultEffortFor(catalog, row.value) ?? (row.efforts.includes('medium') ? 'medium' : row.efforts[0]);
   return { model: row.value, ...(effort && { effort }) };
 }
 

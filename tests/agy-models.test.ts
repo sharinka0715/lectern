@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agyModelCatalog, agyModelChoices, agyModelFamily, agyModelName, agyOrchestratorSettings, parseAgyModelList } from '../src/agy/models';
+import { agyLaunchChoices, agyModelCatalog, agyModelChoices, agyModelFamily, agyModelName, agyOrchestratorSettings, agyVariant, parseAgyModelList } from '../src/agy/models';
 import { switchEchoes, switchRefusal } from '../src/agy/backend';
 import { agyStatusObservation, decodeAgyStatus, type AgyStatus } from '../src/agy/status-line';
 import { SessionSettingsCache, currentModelIndex } from '../src/main/session-settings-cache';
@@ -53,6 +53,38 @@ test('the default a new chat starts with: agy -p /model, its row and effort', ()
   assert.deepEqual(gateway.defaults, { settingModel: 'gemini-fake', model: 'gemini-fake' });
   // An unreadable answer leaves the defaults unknown, the list still usable.
   assert.deepEqual(agyModelCatalog(fixture('subscription.tsv'), 'Error: not signed in').defaults, {});
+});
+
+test('a signed-in launch names the chosen variant: agy 1.5.30 refuses --effort while it starts', () => {
+  const subscription = parseAgyModelList(fixture('subscription.tsv')), adc = parseAgyModelList(fixture('adc-part.tsv'));
+  assert.deepEqual(agyVariant(subscription, 'gemini-4-neon', 'xhigh'), { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' });
+  assert.deepEqual(agyVariant(subscription, 'claude-opus-5-5', 'low'), { id: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' });
+  // A base id that is itself a variant (ADC: gemini-3.5-flash is "Gemini 3.5 Flash (High)").
+  assert.deepEqual(agyVariant(adc, 'gemini-3.5-flash', 'high'), { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (High)' });
+  assert.deepEqual(agyVariant(adc, 'gemini-3.5-flash', 'low'), { id: 'gemini-3.5-flash-low', label: 'Gemini 3.5 Flash (Low)' });
+  // Without a level: a model whose name has none (the Orchestrator's); a name without its level agy would take for
+  // its default model. No such level, another model's: none (the launch keeps its flags).
+  assert.deepEqual(agyVariant(subscription, 'gemini-pro-orchestrator-neon'), { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' });
+  assert.equal(agyVariant(subscription, 'gemini-4-neon'), undefined);
+  assert.equal(agyVariant(subscription, 'gemini-4-carbon', 'xhigh'), undefined);
+  assert.equal(agyVariant(subscription, 'gemini-4-neo', 'high'), undefined);
+  assert.equal(agyVariant(subscription, 'gemini-pro-orchestrator-neon', 'high'), undefined);
+  // A level chosen alone is the default model's (agy -p /model); a model alone runs at the level the draft shows as
+  // its default (the saved one where it has it, else medium): either way the launch names one variant.
+  const catalog = agyModelCatalog(fixture('subscription.tsv'), fixture('current-adc.json'), '1.5.30');
+  assert.deepEqual(agyLaunchChoices(catalog, { effort: 'high' }), { model: 'gemini-4-carbon', effort: 'high' });
+  assert.deepEqual(agyLaunchChoices(catalog, { model: 'gemini-4-neon', effort: 'low' }), { model: 'gemini-4-neon', effort: 'low' });
+  assert.deepEqual(agyLaunchChoices(catalog, { model: 'gemini-4-neon' }), { model: 'gemini-4-neon', effort: 'medium' });
+  assert.deepEqual(agyLaunchChoices(catalog, { model: 'gemini-pro-orchestrator-neon' }), { model: 'gemini-pro-orchestrator-neon' });
+  assert.deepEqual(agyLaunchChoices(catalog, {}), {});
+  const xhigh = '{"command":{"name":"model","data":{"id":"gemini-4-neon-xhigh","label":"Gemini 4 Neon (XHigh)","effort":"xhigh"}}}';
+  const saved = agyModelCatalog(fixture('subscription.tsv'), xhigh, '1.5.30');
+  assert.deepEqual([agyLaunchChoices(saved, { model: 'gemini-4-hydrogen' }), agyLaunchChoices(saved, { model: 'gemini-4-carbon' })],
+    [{ model: 'gemini-4-hydrogen', effort: 'xhigh' }, { model: 'gemini-4-carbon', effort: 'medium' }]);
+  // Through a gateway: as before, the model and level as flags, defaults included.
+  const gateway = agyModelCatalog(fixture('gateway.tsv'), fixture('current-gateway-carbon.json'), '1.5.30', true);
+  assert.deepEqual(agyLaunchChoices(gateway, { effort: 'high' }), { model: 'gemini-4-carbon', effort: 'high' });
+  assert.deepEqual(agyLaunchChoices(gateway, {}), { model: 'gemini-4-carbon', effort: 'medium' });
 });
 
 test('the status line reports the variant ("Gemini 4 Neon (High)", effort high): the menus mark its model and effort', () => {
