@@ -183,6 +183,9 @@ const listsFolder = (watch: Watch, now: number) =>
 /** The poll follows the background shells of the session's subagents (at most once a second), every version. */
 const scansShells = (watch: Watch, now: number) => watch.shellsAt === undefined || now - watch.shellsAt >= 900;
 /** The subagents' shells as the last snapshot shows them (their output is sampled with the session's own). */
+/** The question card that holds input back: not one answered and seen closed, kept only until a poll reads the screen
+ * afresh (no snapshot shows it; refusing a send for it left "answer the card first" with no card, question-early-e2e). */
+const pendingQuestion = (watch: Watch | undefined) => watch?.question?.closed ? undefined : watch?.question;
 const shownSubagentShells = (watch: Watch) => (watch.snapshot.activity ?? []).filter(item => item.kind === 'shell' && item.subagent);
 /** With the listing, look for a process of the session outside Lectern's panes (a terminal of its own) when
  * no pane ran it at the last read and a subagent's state depends on it (one not finished, or none listed yet). */
@@ -1518,7 +1521,7 @@ export class Controller extends EventEmitter {
     if (!action || typeof action !== 'object') throw new Error(t('controller.invalidTurnAction'));
     // Showing or hiding Lectern's side panel needs no input (closing Claude Code's waits for its turn).
     if (action.kind === 'btwOpen' || action.kind === 'btwClose') return this.btwAction(watch, pane, pid, action);
-    if (this.sending || this.trustOperation || this.settingOperation || watch.snapshot.terminalControl || watch.snapshot.directoryTrust || watch.question) throw new Error(t('controller.nativeInputBusyWait'));
+    if (this.sending || this.trustOperation || this.settingOperation || watch.snapshot.terminalControl || watch.snapshot.directoryTrust || pendingQuestion(watch)) throw new Error(t('controller.nativeInputBusyWait'));
     if (action.kind === 'btw' || action.kind === 'btwFork' || action.kind === 'btwClear') return this.btwAction(watch, pane, pid, action);
     // Claude Code's /btw panel holds its input box while it answers; a stop closes it first.
     if (action.kind !== 'stop' && btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, sessionId)))) throw new Error(t('controller.btwAnswering', agentWords(watch.workspace.agent)));
@@ -1760,7 +1763,7 @@ export class Controller extends EventEmitter {
   async sendMessage(workspaceId: string, sessionId: string, text: string): Promise<void> {
     if (this.watch?.snapshot.terminalControl) throw new Error(t('controller.endTakeoverFirst'));
     await this.assertSendable(workspaceId, text);
-    if (this.watch?.question) throw new Error(t('controller.answerQuestionFirst'));
+    if (pendingQuestion(this.watch)) throw new Error(t('controller.answerQuestionFirst'));
     if (this.sending) throw new Error(t('controller.previousInputSending'));
     const watch = this.watch;
     if (watch?.workspace.id === workspaceId && watch.sessionId === sessionId && btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, sessionId))))
@@ -1826,7 +1829,7 @@ export class Controller extends EventEmitter {
     });
   }
   async sendKey(workspaceId: string, sessionId: string, key: TerminalKey) {
-    if (this.watch?.question) throw new Error(t('controller.useQuestionCard'));
+    if (pendingQuestion(this.watch)) throw new Error(t('controller.useQuestionCard'));
     if (this.watch?.snapshot.terminalControl) throw new Error(t('controller.takeoverFocusTerminal'));
     const words = agentWords(this.store.get(workspaceId).agent);
     if (this.settingOperation || this.trustOperation) throw new Error(t('controller.settingOrTrustBusy', words));

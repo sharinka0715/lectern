@@ -96,6 +96,24 @@ test('a dialog seen closed takes its card away at once, and a poll read during t
   } finally {await t.controller.dispose();}
 });
 
+test('an answered card kept until a poll reads the screen afresh holds no input back', async()=>{
+  const t=setup();
+  try {
+    const s=await t.open(); assert.ok(s.question);
+    let finish!:(closed:boolean)=>void;
+    t.setAnswer(()=>new Promise<boolean>(resolve=>{finish=resolve;}));
+    const sending=t.click(s);
+    // No poll reads the screen afresh yet: the answered card is still known (closed), and none shows.
+    const release=t.holdReads();
+    finish(true); await sending;
+    assert.equal(t.controller.currentSnapshot?.question,undefined);
+    const refusal=(promise:Promise<unknown>)=>promise.then(()=>'',error=>String(error));
+    assert.doesNotMatch(await refusal(t.controller.sendMessage(workspace.id,session,'下一条')),/提问卡/,'a send is not refused for it');
+    assert.doesNotMatch(await refusal(t.controller.sendKey(workspace.id,session,'Enter')),/提问卡/,'nor a key');
+    release();
+  } finally {await t.controller.dispose();}
+});
+
 test('输入送达后未能核实后继，同一原屏不会重新开放提交', async()=>{
   const t=setup();
   try {
