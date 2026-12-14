@@ -18,19 +18,20 @@ import { WorkspaceImage } from './ChatImage';
 import { t } from '../shared/i18n';
 
 export function FileLink({ path, lines, onOpen, children, prose = false, inline = false }: { path: string; lines?: LineRange; onOpen: OpenPath; children: ReactNode; explicit?: boolean; prose?: boolean; inline?: boolean }) {
-  const { ref, match } = useArtifactResolution(path);
+  const { ref, match, pending } = useArtifactResolution(path);
   const spacePressed = useRef(false);
-  // Links need a verified target, inside the folder or outside it. 'outside' is an explicit
-  // path in a macOS privacy folder: not checked in the background, opened on request.
+  // A path shows as a link at once, as written, while the machine is asked whether it is there (the
+  // checks go in batches and may wait seconds behind a long transcript's); one not there goes back to text.
+  // 'outside' is an explicit path in a macOS privacy folder: not checked in the background, opened on request.
   if (match === 'missing' && prose && typeof children === 'string') {
     return split<ReactNode>(children, adjacentFileNames(children), value => value, (r, value) =>
       <FileLink key={r.start} path={r.path} onOpen={onOpen} inline={inline}>{value}</FileLink>);
   }
-  const target = match === 'outside' ? ref : match && typeof match === 'object' ? match.path : undefined;
+  const target = match === 'outside' || pending ? ref : match && typeof match === 'object' ? match.path : undefined;
   if (!target) return <>{children}</>;
   const cited = lines && (lines.end > lines.start ? `${lines.start}-${lines.end}` : String(lines.start));
   const props = { className: 'artifact-link', title: t('files.open', { name: cited ? `${target}:${cited}` : target }), 'data-file-path': target,
-    'data-file-lines': cited, onClick: () => onOpen(target, lines) };
+    'data-file-lines': cited, 'data-file-pending': pending || undefined, onClick: () => onOpen(target, lines) };
   // Chromium lays out native buttons as atomic boxes even with display: inline.
   // A non-atomic inline lets code around or inside the link paint on every line.
   if (inline) return <span {...props} role="button" tabIndex={0}

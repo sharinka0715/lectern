@@ -63,9 +63,11 @@ test('a new transcript or drawer uses cached links on its first render', async t
   const reply = createElement(ReplyCwd, { cwd: '/project/sub', children: link });
   for (const sessionId of ['chat-a', 'chat-b']) {
     assert.match(render({ sessionId }, reply), /data-file-path="sub\/note.md"/);
+    assert.doesNotMatch(render({ sessionId }, reply), /data-file-pending/, 'answered: not pending');
   }
   assert.match(render({ file: 'sub/guide.md' }, link), /data-file-path="sub\/note.md"/);
-  assert.doesNotMatch(render({ file: 'other/guide.md' }, link), /data-file-path=/);
+  // Not checked yet: a link at once, as written, marked as waiting for its answer.
+  assert.match(render({ file: 'other/guide.md' }, link), /data-file-path="other\/note.md" data-file-pending="true"/);
   function Mentions() {
     const matches = useArtifactResolutions(['sub/note.md']);
     return createElement('span', null, JSON.stringify([...matches ?? []]));
@@ -149,20 +151,22 @@ test('a link whose first check got no answer is checked again while it shows, fu
   const updates: ArtifactResolution[] = [];
   const stop = lookup.watch('plan.md', undefined, match => updates.push(match));
   await tick();
-  assert.deepEqual([calls, updates], [1, [null]], 'no link while unanswered');
+  assert.deepEqual([calls, updates], [1, []], 'unanswered and asked again: still unknown (its link shows it as written)');
   await wait(35);
   assert.equal(calls, 2, 'asked again (the search was cut short this time)');
   await wait(60);
-  assert.deepEqual([calls, updates], [3, [null, hit('docs/plan.md')]], 'the link appears once it is answered');
+  assert.deepEqual([calls, updates], [3, [hit('docs/plan.md')]], 'the link has its file once it is answered');
   assert.deepEqual(reports, [{ workspaceId: 'fixture', references: 1, unanswered: 1, error: 'SSH command timed out', retry: 0 },
     { workspaceId: 'fixture', references: 1, unanswered: 1, retry: 1 }]);
   stop?.();
   // Unanswered every time: three more tries, then it stops; nothing more once the link is gone.
   let more = 0;
   const silent = lookupFor(new ArtifactReferenceCache(async () => { more++; return [undefined]; }, Date.now, 2048, [10, 10, 10]));
-  const off = silent.watch('notes.md', undefined, () => {});
+  const silentUpdates: ArtifactResolution[] = [];
+  const off = silent.watch('notes.md', undefined, match => silentUpdates.push(match));
   await wait(120);
   assert.equal(more, 4);
+  assert.deepEqual(silentUpdates, [null], 'no tries left: not found (its link goes back to text)');
   off?.();
   let gone = 0;
   const unmounted = lookupFor(new ArtifactReferenceCache(async () => { gone++; return [undefined]; }, Date.now, 2048, [10, 10]));

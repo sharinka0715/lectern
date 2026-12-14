@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.3',
     features: [],
+    changes: [
+      ['对话里的文件路径立即显示为链接，目标机确认文件不存在后才变回普通文字。',
+        'File paths in a conversation are links at once; one the machine does not have goes back to text once it answers.'],
+    ],
     fixes: [
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],

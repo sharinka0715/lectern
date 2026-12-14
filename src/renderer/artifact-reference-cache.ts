@@ -86,14 +86,17 @@ export class ArtifactReferenceCache {
       if (!running) { running = true; queueMicrotask(() => void drain()); }
     };
     // Asked again later while a link still shows it, a few times, further apart each time.
-    const retryLater = (entry: Entry) => {
+    /** Whether it is asked again (false: no tries left). */
+    const retryLater = (entry: Entry): boolean => {
       const delay = this.retryDelays[entry.retries++];
-      if (delay === undefined || entry.retry) return;
+      if (delay === undefined) return false;
+      if (entry.retry) return true;
       entry.retry = setTimeout(() => {
         entry.retry = undefined;
         if (allowed() && entries.get(entry.key) === entry && entry.listeners.size && !entry.pending) enqueue(entry);
       }, delay);
       (entry.retry as { unref?: () => void }).unref?.();
+      return true;
     };
 
     // Batch the visible transcript(s) and keep requests deduplicated even if
@@ -121,7 +124,8 @@ export class ArtifactReferenceCache {
           pending--;
           entry.expires = this.now() + (result && result !== 'missing' ? HIT_TTL : RETRY_TTL);
           this.touch(entry);
-          if (result === undefined) retryLater(entry); else entry.retries = 0;
+          // Never answered and asked again: still unknown (a link shows it as written meanwhile); no tries left, not found.
+          if (result === undefined) { if (retryLater(entry) && previous === undefined) return; } else entry.retries = 0;
           if (previous === match || previous && match && typeof previous === 'object' && typeof match === 'object' && previous.path === match.path) return;
           entry.match = match;
           for (const listener of entry.listeners) listener(match);
