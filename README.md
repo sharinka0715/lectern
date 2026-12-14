@@ -30,13 +30,14 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 - **This computer and SSH machines.** The sidebar groups conversations by machine and project folder. SSH uses your `~/.ssh/config`, keys, agent and jump hosts, and on macOS and Linux you can enter passwords or one-time codes right in the app.
 - **A chat view of the real Claude Code.** Replies appear while Claude writes them, with Markdown, code, tables, edit diffs and a one-line summary of each run of tool calls. The raw terminal is one click away, and you can take it over when you need to.
 - **Antigravity CLI.** Tabs at the top of the sidebar switch between Claude Code and Antigravity. Antigravity CLI conversations start, resume, show live, answer permissions and questions, and switch model and effort too, each CLI with its own machines and folders.
-- **Codex CLI.** Codex has its own tab too, with its own machines and folders. Codex CLI conversations start, resume, show live, stop and queue, answer approvals and questions, switch model and reasoning effort and show context and quota; mentioned images are attached as images.
-- **Tabs and split view.** Open conversations show as tabs at the top of each pane. Drag a conversation to an edge of the window to work on two side by side, each with its own input box, file preview and activity card; the two sides can be conversations of different CLIs (Claude Code, Antigravity, Codex).
+- **Codex CLI.** Codex has its own tab too, with its own machines and folders. Codex CLI conversations start, resume, show live, stop and queue, answer approvals and questions (also those Codex asks while it keeps working, right on their cards), switch model and reasoning effort and show context and quota; mentioned images are attached as images.
+- **Tabs and split view.** Open conversations show as tabs at the top of each pane. As in VS Code, a single click opens a preview tab (its title in italics) that the next single click replaces; double-click or work in it to keep it. Drag a conversation to an edge of the window to work on two side by side, each with its own input box, file preview and activity card; the two sides can be conversations of different CLIs (Claude Code, Antigravity, Codex).
 - **History and resume.** Browse past conversations, scroll back through long ones and resume any of them on the machine where it ran. Rename, archive, rewind to an earlier message, `/compact` and `/fork` work as they do in Claude Code.
-- **Background tasks.** An activity card shows repository changes, subagents, background shells and monitors. Any of them opens in the background tasks column beside the chat, grouped by kind: a subagent shows its own conversation, a shell or monitor its full command and live output (or the file it redirected its output to).
-- **File preview.** File names in replies become links. Preview code with syntax highlighting, Markdown, images, PDFs, audio, video and Office documents, or browse folders, locally or over SSH.
+- **Background tasks and the side panel.** An activity card shows repository changes, subagents, background shells and monitors. Any of them opens as a tab in the side panel on the right, which holds the tabs of several conversations and splits into two groups: a subagent shows its own conversation, a shell or monitor its full command and live output (or the file it redirected its output to).
+- **File preview.** File paths in replies are links at once, and go back to text if the machine has no such file. Browse the project in a file tree in the side panel. Preview code with syntax highlighting, Markdown, images, PDFs, audio, video and Office documents, or browse folders, locally or over SSH.
 - **Comfortable input.** Type `@` to mention project files and `/` for commands and skills. Drag in, paste or pick files and screenshots; they show as cards in the input box and in the sent message, and are uploaded to the SSH machine when needed. Queue a message or steer a reply that is still running.
 - **Permission and question cards.** Allow or deny tool calls, trust a folder and answer Claude's questions without leaving the chat.
+- **Full access when you want it.** A new chat can start, and a saved one resume, with full access (each CLI's own bypass of permission prompts); Lectern says so when the CLI or a managed setting refuses it.
 - **Auto mode by default.** New and resumed conversations start in Claude Code's auto mode, without changing your settings files. If you turn auto mode off with `permissions.disableAutoMode`, tools are confirmed on permission cards instead.
 - **Per-conversation Claude settings.** Choose an optional JSON file on the target when starting or first resuming a conversation, and edit the path by right-clicking the conversation. Lectern warns when it overrides explicit settings at launch. Folders use Claude Code's usual configuration directory, typically `~/.claude`.
 - **Model, effort and usage at a glance.** Switch model and effort from the input box. Below it you see the permission mode, context use, prompt cache time and subscription usage.
@@ -56,9 +57,9 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 
 ![Two conversations in a split view](docs/images/split-en.png)
 
-**Background tasks**: the activity card, and the background tasks column with a shell's command and output.
+**Background tasks**: the activity card, and a shell's command and output in a side panel tab.
 
-![The activity card and the background tasks column](docs/images/tasks-en.png)
+![The activity card and a background shell in the side panel](docs/images/tasks-en.png)
 
 **File preview**: open a file named in a reply.
 
