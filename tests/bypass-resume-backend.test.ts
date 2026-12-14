@@ -144,3 +144,75 @@ test('resuming with full access: the flag, a refusal as root, the mode turned of
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// A new chat with full access (the draft's 「完全放行启动」): the same start as a resume's, with --session-id, and its
+// refusal and other mode told as a new chat's.
+test('a new chat with full access: the flag with the model, a refusal as root, the mode turned off, the consent', { skip: process.platform === 'win32', timeout: 60_000 }, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'lectern-bypass-new-')));
+  const config = join(dir, 'config'), fixtures = join(dir, 'fixtures');
+  const target: Workspace = { id: 'bypass-new-test', name: 'Bypass new', kind: 'local', cwd: dir };
+  fixtureClaudeConfig(config);
+  process.env.BYPASS_FIXTURE_DIR = fixtures;
+  const sandboxed = process.env.IS_SANDBOX;
+  delete process.env.IS_SANDBOX;
+  const script = join(dir, 'cli.mjs'), socket = 'bypass-new-' + randomUUID().slice(0, 8);
+  const privateServer = isolateTmux(socket);
+  const backend = new Backend({ tmuxSocket: socket, claudeCommand: process.execPath, claudeArgs: [script] });
+  const tmux = async (...args: string[]) => (await runCommand(target, ['tmux', ...privateServer.args(...args)].map(quoteShell).join(' '))).stdout.toString().trim();
+  const panes = () => tmux('list-panes', '-a', '-F', '#{pane_id}').catch(() => '');
+  const mode = (name: string) => writeFile(join(fixtures, 'mode'), name);
+  const starts = async () => (await readFile(join(fixtures, 'argv'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]);
+  const close = async (paneId?: string) => { if (paneId) await tmux('kill-pane', '-t', paneId); };
+  try {
+    try { await runCommand(target, 'command -v tmux'); } catch { t.skip('tmux unavailable'); return; }
+    // Claude Code's config folder exists (the trust driver reads its keybindings.json there, or its absence).
+    await mkdir(config, { recursive: true });
+    await mkdir(fixtures, { recursive: true });
+    for (const name of ['consent', 'root', 'disabled', 'bypass-mode']) await writeFile(join(fixtures, `${name}.txt`), await fixture(name));
+    await writeFile(script, cli);
+
+    // As root: refused, the error a new chat's (nothing started), no pane left.
+    await mode('root');
+    const refused = randomUUID();
+    await assert.rejects(backend.createSession(target, { effort: 'high' }, null, { id: refused, nonce: 'a'.repeat(32) }, true),
+      error => (error as Error).message === translate('backend.bypassRootNew'));
+    const first = (await starts()).at(-1)!;
+    assert.deepEqual(first.slice(-5), ['--effort', 'high', '--dangerously-skip-permissions', '--session-id', refused], 'the model and effort, then full access');
+    assert.equal(await panes(), '', 'no pane is left behind');
+
+    // Turned off by settings: another mode, told.
+    await mode('disabled');
+    const disabled = await backend.createSession(target, {}, null, { id: randomUUID(), nonce: 'b'.repeat(32) }, true);
+    assert.deepEqual(disabled.bypassUnavailable, { mode: 'auto', notice: 'Bypass permissions mode was disabled by settings' });
+    assert.equal(await tmux('show-options', '-wv', '-t', disabled.paneId!, 'remain-on-exit'), 'off');
+    await close(disabled.paneId);
+
+    // On: nothing to tell; a usual new chat passes no flag.
+    await mode('bypass-mode');
+    const on = await backend.createSession(target, {}, null, { id: randomUUID(), nonce: 'c'.repeat(32) }, true);
+    assert.equal(on.bypassUnavailable, undefined);
+    assert.ok((await starts()).at(-1)!.includes('--dangerously-skip-permissions'));
+    await close(on.paneId);
+    const usual = await backend.createSession(target, {}, null, { id: randomUUID(), nonce: 'd'.repeat(32) });
+    for (let n = 0; n < 100 && (await starts()).length < 4; n++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(!(await starts()).at(-1)!.includes('--dangerously-skip-permissions'));
+    await close(usual.paneId);
+
+    // The first use asks for consent: the start returns with it on the screen, a prompt for the card.
+    await mode('consent');
+    const id = randomUUID();
+    const asked = await backend.createSession(target, {}, null, { id, nonce: 'e'.repeat(32) }, true);
+    assert.equal(asked.bypassUnavailable, undefined);
+    let prompt;
+    for (let n = 0; n < 40 && !prompt; n++) { prompt = (await backend.readSession(target, id)).directoryTrust; if (!prompt) await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.equal(prompt?.kind, 'bypass');
+    assert.deepEqual(await backend.respondDirectoryTrust(target, id, prompt!.token, 'exit'), { decision: 'exit', sessionId: id, paneId: asked.paneId, closed: true });
+    assert.equal(await panes(), '');
+  } finally {
+    await backend.dispose();
+    privateServer.cleanup();
+    delete process.env.BYPASS_FIXTURE_DIR;
+    if (sandboxed !== undefined) process.env.IS_SANDBOX = sandboxed;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

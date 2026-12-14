@@ -85,6 +85,8 @@ export const cards = {
     'In Bypass Permissions mode Claude Code no longer asks before running potentially dangerous commands. Use it only in a sandboxed container or VM with restricted internet access that can easily be restored. Going on, you accept all responsibility for what it does in this mode.'],
   bypassRemembered: ['接受后，Claude Code 会把这个选择记在这台机器的用户设置里（skipDangerousModePermissionPrompt），以后再用完全放行不再询问。不接受则 Claude Code 退出，会话不会续接。',
     "Once you accept, Claude Code records it in this machine's user settings (skipDangerousModePermissionPrompt) and does not ask again. Declining ends Claude Code without resuming the conversation."],
+  bypassRememberedNew: ['接受后，Claude Code 会把这个选择记在这台机器的用户设置里（skipDangerousModePermissionPrompt），以后再用完全放行不再询问。不接受则 Claude Code 退出，新对话不会启动，消息回到输入框。',
+    "Once you accept, Claude Code records it in this machine's user settings (skipDangerousModePermissionPrompt) and does not ask again. Declining ends Claude Code before the new chat starts, its message back in the input box."],
   bypassAccept: ['接受并继续', 'Accept and continue'],
   bypassDecline: ['不接受，退出', 'Decline and exit'],
   bypassAccepted: ['已接受，Claude Code 正以完全放行模式运行。', 'Accepted: Claude Code runs with full access.'],

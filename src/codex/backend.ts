@@ -33,7 +33,7 @@ import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
 import { codexBoxHolds, codexGuardGap, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
 import { codexLastTurn } from './preview';
-import { codexEndpointBilling, codexObservation } from './observation';
+import { codexEndpointBilling, codexExecutionMode, codexObservation } from './observation';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
 import { codexSwitchCommand, codexSwitchOutcome } from './settings';
 import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
@@ -362,16 +362,18 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         ...(baseline?.inode === value.inode && value.completedThrough !== undefined && { completedThrough: value.completedThrough }) };
     }
   }
-  /** `file`: the conversation's own settings file (settings-file.ts), kept for it (resumes start with it again). */
-  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null): Promise<SessionInfo> {
+  /** `file`: the conversation's own settings file (settings-file.ts), kept for it (resumes start with it again).
+   * `bypass`: with full access, as resumeSession's. */
+  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null, bypass = false): Promise<ResumedSession> {
     const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
     this.provisional.add(id);
-    const session = await this.launch(workspace, id, undefined, undefined, choices, false, file);
+    const session = await this.launch(workspace, id, undefined, undefined, choices, bypass, file);
     await this.memory?.saveSettingsFile?.(workspace, id, normalizeSettingsPath(file));
     return session;
   }
-  /** `bypass`: Codex's --dangerously-bypass-approvals-and-sandbox (no approvals, no sandbox). `file`: the conversation's
-   * settings file (settings-file.ts). */
+  /** `bypass`: Codex's --dangerously-bypass-approvals-and-sandbox (no approvals, no sandbox; no consent asked, 0.177.4). A
+   * machine whose requirements.toml leaves out danger-full-access (allowed_sandbox_modes) starts it in another mode instead,
+   * with a warning in its footer: told as `bypassUnavailable`. `file`: the conversation's settings file (settings-file.ts). */
   async resumeSession(workspace: Workspace, sessionId: string, bypass = false, file: string | null = null, choices: LaunchChoices = {}): Promise<ResumedSession> {
     const existing = (await this.discover(workspace)).sessions.find(session => session.id === sessionId);
     if (existing?.paneId && existing.status !== 'history') return existing;
@@ -386,7 +388,7 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
    * which the screen reader goes by (screen.ts). `file`: the conversation's settings file, as a profile (settings-file.ts:
    * staged before the pane starts, its copy and link removed when Codex exits, or here when it did not start). */
   private async launch(workspace: Workspace, sessionId: string, thread?: string, title?: string, choices: LaunchChoices = {}, bypass = false,
-    file: string | null = null): Promise<SessionInfo> {
+    file: string | null = null): Promise<ResumedSession> {
     return diagnostic.operation('codex.launch', { workspaceId: workspace.id, sessionId, action: thread ? 'resume' : 'create', bypass: bypass ? 1 : 0 }, async () => {
       await this.requireTools(workspace, ['tmux', 'codex']);
       const location = await this.locate(workspace);
@@ -421,13 +423,14 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         // From here the pane's watcher removes the profile when Codex exits.
         if (profile) diagnostic.event('codex.settings.started', { workspaceId: workspace.id, sessionId, paneId, copy: !!profile.link });
         if (thread && thread !== sessionId) this.alias(sessionId, thread);
-        const named = await this.waitForStartup(workspace, paneId, !thread);
+        const { named, mode } = await this.waitForStartup(workspace, paneId, !thread, bypass);
         if (!thread && named) { await this.rebind(workspace, paneId, sessionId, named); this.alias(sessionId, named); }
         diagnostic.event('codex.launch.bound', { workspaceId: workspace.id, sessionId, paneId, thread: thread ?? named, settingsFile: !!custom, ownProfile: !!profile && !profile.link,
           blockingQuestions: blocking ? 1 : 0 });
         const known = thread ?? named;
         failed = false;
-        return { id: sessionId, title: title ?? t('backend.newConversation'), ...(known && { path: `codex:${known}` }), paneId, mapping: 'exact', status: 'idle' };
+        return { id: sessionId, title: title ?? t('backend.newConversation'), ...(known && { path: `codex:${known}` }), paneId, mapping: 'exact', status: 'idle',
+          ...(mode && mode !== 'bypassPermissions' && { bypassUnavailable: { mode } }) };
       } finally {
         // Not started, or started and failed: gone unless that Codex still runs (its watcher has it then).
         if (profile && failed) await this.transport.run(workspace, codexUnstageScript(profile), { tag: 'codex.settings.unstage', maxBytes: 0 }).catch(() => {});
@@ -437,8 +440,9 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
   /** Until Codex shows its input box or a dialog that asks (folder trust, hooks review: the card answers it); the pane
    * gone is a failed start. A box Codex draws while it still loads (screen.ts codexLoading: before its folder trust
    * check, or until it has the model list) is not taken, up to LOADING_BOX_MS: a trust dialog may still take its place.
-   * With `thread`: the status line names the new thread (shown before any message; looked for up to 3 s more), returned. */
-  private async waitForStartup(workspace: Workspace, paneId: string, thread: boolean): Promise<string | undefined> {
+   * With `thread`: the status line names the new thread (shown before any message; looked for up to 3 s more), returned
+   * as `named`. With `bypass`: the mode its status line shows (`mode`, looked for as long). */
+  private async waitForStartup(workspace: Workspace, paneId: string, thread: boolean, bypass = false): Promise<{ named?: string; mode?: string }> {
     let boxSince: number | undefined, loadedSince: number | undefined, shown = '';
     for (let attempt = 0; attempt < 200; attempt++) {
       const { stdout } = await this.transport.run(workspace, `${this.tmux('display-message', '-p', '-t', paneId, '#{pane_dead}|#{pane_current_command}')} 2>/dev/null || echo gone
@@ -454,14 +458,14 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
         await this.transport.run(workspace, `${this.tmux('kill-pane', '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.startup.locked' });
         throw new Error(t('codexCommands.threadLocked'));
       }
-      if (screen.dialog?.asks) return undefined;
+      if (screen.dialog?.asks) return {};
       if (screen.composer) {
-        const id = screen.statusLine?.threadId?.toLowerCase();
-        if (id && UUID.test(id)) return id;
+        const id = screen.statusLine?.threadId?.toLowerCase(), named = id && UUID.test(id) ? id : undefined;
+        const mode = bypass ? codexExecutionMode(screen.statusLine)?.mode : undefined;
         const now = Date.now();
         boxSince ??= now;
         if (!codexLoading(screen)) loadedSince ??= now;
-        if (loadedSince !== undefined && (!thread || now - loadedSince > 3000) || now - boxSince > LOADING_BOX_MS) return undefined;
+        if (loadedSince !== undefined && ((!thread || named) && (!bypass || mode) || now - loadedSince > 3000) || now - boxSince > LOADING_BOX_MS) return { named, mode };
       }
       await delay(150);
     }

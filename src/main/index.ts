@@ -761,6 +761,8 @@ async function boot() {
     inspectConversationSettings: (id, file, options) => controller.inspectConversationSettings(id, file, options),
     validateConversationSettings: (id, file) => controller.validateConversationSettings(id, file),
     saveConversationSettings: (id, sid, file) => controllers.saveConversationSettings(id, sid, file),
+    recentSettingsFiles: id => controller.recentSettingsFiles(id),
+    rememberSettingsFile: (id, file, remove) => controller.rememberSettingsFile(id, file, remove === true),
     revealWorkspace: async id => {
       const workspace = controller.store.get(id);
       if (workspace.kind !== 'local' || demo) throw new Error(t('main.revealLocalOnly'));

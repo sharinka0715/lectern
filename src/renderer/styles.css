@@ -1417,6 +1417,9 @@ button.session-execution-mode:hover { background: var(--hover); }
 .session-setting-trigger:hover:not(:disabled), .session-setting-trigger.selected { background: var(--hover); color: var(--text); }
 .session-setting-trigger:disabled { opacity: .55; }
 .session-setting-trigger .mini-claude { font-size: 16px; line-height: 16px; }
+/* A new chat to start with full access says so in warning colours, as its menu row does. */
+.launch-mode-trigger[data-launch-mode="bypass"] { background: var(--warning-bg); color: var(--warning); }
+.launch-mode-trigger[data-launch-mode="bypass"] > svg, .launch-mode-menu .setting-option[data-option-value="bypass"] > svg:first-child { color: var(--warning); }
 .session-setting-menu {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -1493,6 +1496,8 @@ button.session-execution-mode:hover { background: var(--hover); }
   /* Narrow chats keep the figures and reset times, not the captions. */
   .session-context-usage > span:first-child, .telemetry-billing { display: none; }
   .telemetry-item { padding: 0 5px; }
+  /* A new chat's launch mode keeps its shield (warning colours with full access); its tip names it. */
+  .launch-mode-trigger > span { display: none; }
 }
 /* Too narrow for one line: the groups stack, right-aligned, without hairlines. */
 @container conversation (max-width: 600px) {
@@ -1574,6 +1579,21 @@ button.session-execution-mode:hover { background: var(--hover); }
 /* A new chat can move to another folder on the same machine before it starts. */
 .welcome-folder-switch { flex-shrink: 0; max-width: 200px; margin-left: auto; padding: calc(4 * var(--ui-px)) 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-label); }
 
+/* The settings file's path with the files applied before: a toggle at its right end, the list under it. */
+.settings-file-combo { position: relative; display: block; }
+.settings-file-combo:has(.settings-file-recent-toggle) input { padding-right: 38px; }
+.settings-file-recent-toggle { position: absolute; top: 50%; right: 4px; color: var(--muted); transform: translateY(-50%); }
+.settings-file-recent { display: grid; gap: 2px; margin: calc(-10 * var(--ui-px)) 0 calc(14 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 4px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); }
+.settings-file-recent-item { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-xs); }
+.settings-file-recent-item[aria-selected="true"] { background: var(--selected); }
+.settings-file-recent-pick { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: calc(6 * var(--ui-px)) 8px; border: 0;
+  border-radius: var(--r-xs); background: transparent; color: var(--text); text-align: left; white-space: nowrap; }
+.settings-file-recent-pick:hover, .settings-file-recent-pick:focus-visible { background: var(--hover); }
+.settings-file-recent-pick code { font-size: var(--text-meta); }
+.settings-file-recent-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.settings-file-recent-dir { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
+.settings-file-recent .field-hint { margin: calc(4 * var(--ui-px)) 8px calc(2 * var(--ui-px)); }
 .settings-file-menu { max-height: calc(var(--settings-file-space, 80vh) - 12 * var(--ui-px)); overflow: hidden; }
 .settings-file-menu .settings-file-form { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; padding: calc(12 * var(--ui-px)) 14px; }
 .settings-file-menu .settings-file-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

@@ -31,8 +31,8 @@ export interface CliBackend {
   runningSessions(workspace: Workspace): Promise<(SessionInfo & { paneId: string; panePid: number })[]>;
   /** The live pane of a conversation (checked against `pid` when given); throws when it runs nowhere. */
   paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }>;
-  /** A new conversation (`launch.id`: Lectern's id for it), started with `choices` and the settings `file`. */
-  createSession(workspace: Workspace, launch?: { id: string }, choices?: LaunchChoices, file?: string | null): Promise<SessionInfo>;
+  /** A new conversation (`launch.id`: Lectern's id for it), started with `choices` and the settings `file`; `bypass`: with full access. */
+  createSession(workspace: Workspace, launch?: { id: string }, choices?: LaunchChoices, file?: string | null, bypass?: boolean): Promise<ResumedSession>;
   /** A saved conversation started again; `bypass`: with full access. */
   resumeSession(workspace: Workspace, sessionId: string, bypass?: boolean, file?: string | null, choices?: LaunchChoices): Promise<ResumedSession>;
   /** The running conversation restarted with other launch `choices` (a CLI that takes them only at launch). */

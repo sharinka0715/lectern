@@ -20,7 +20,11 @@ export const codex = {
     'Codex CLI {version} on {where, select, local {this computer} other {{machine}}} is older than {tested}, the version Lectern is tested with, so some features may not work. To update:'],
   newer: ['{where, select, local {本机} other {{machine} 上}}的 Codex CLI {version} 比 Lectern 测试过的 {tested} 新，部分功能可能不正常，建议把 Lectern 更新到最新版。',
     'Codex CLI {version} on {where, select, local {this computer} other {{machine}}} is newer than {tested}, the version Lectern is tested with, so some features may not work; updating Lectern is advised.'],
-  resumeBypassTip: ['以 --dangerously-bypass-approvals-and-sandbox 启动 Codex CLI：命令不经沙箱直接运行，运行命令、修改文件都不再请求批准。只应在可以随时恢复的隔离环境中使用。',
-    'Starts Codex CLI with --dangerously-bypass-approvals-and-sandbox: commands run outside its sandbox, and nothing asks for approval before running commands or changing files. Use it only in an isolated environment you can restore at any time.'],
+  resumeBypassTip: ['以 --dangerously-bypass-approvals-and-sandbox 启动 Codex CLI：命令不经沙箱直接运行，运行命令、修改文件都不再请求批准。只应在可以随时恢复的隔离环境中使用。\n没有确认框；还没信任过的文件夹仍会先问是否信任，目标机的 requirements.toml 不允许时会以别的模式启动。',
+    'Starts Codex CLI with --dangerously-bypass-approvals-and-sandbox: commands run outside its sandbox, and nothing asks for approval before running commands or changing files. Use it only in an isolated environment you can restore at any time.\nNothing asks to confirm it; a folder not trusted yet is still asked about first, and where the machine\'s requirements.toml does not allow it Codex starts in another mode.'],
+  bypassNotApplied: ['Codex CLI 没有以完全放行模式启动（目标机的 requirements.toml 可能不允许，可在终端里按 F2 查看它的警告），这次以「{mode}」模式续接。',
+    "Codex CLI did not start with full access (the machine's requirements.toml may not allow it; press F2 in the terminal to see its warnings): resumed in {mode} mode instead."],
+  bypassNotAppliedNew: ['Codex CLI 没有以完全放行模式启动（目标机的 requirements.toml 可能不允许，可在终端里按 F2 查看它的警告），这次以「{mode}」模式启动。',
+    "Codex CLI did not start with full access (the machine's requirements.toml may not allow it; press F2 in the terminal to see its warnings): started in {mode} mode instead."],
   commandInTerminal: ['Lectern 还不能从输入框向 Codex CLI 发送 {name}，可以在终端里输入。', "Lectern can't send {name} to Codex CLI from its box yet; type it in the terminal."],
 };

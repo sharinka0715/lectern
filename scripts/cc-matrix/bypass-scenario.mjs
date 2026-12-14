@@ -17,7 +17,8 @@ export function bypassScenario({ startChat, waitMode }) {
   return {
     id: 'bypass',
     sandboxPhase: 'bypass',
-    features: ['bypass-decline', 'bypass-accept', 'bypass-permission', 'bypass-again', 'bypass-disabled', 'bypass-root'],
+    features: ['bypass-decline', 'bypass-new-decline', 'bypass-accept', 'bypass-permission', 'bypass-again', 'bypass-new', 'bypass-disabled', 'bypass-new-disabled',
+      'bypass-root', 'bypass-new-root'],
     timeoutMs: 480_000,
     async run(ctx) {
       const { ui, page, api, folders, check, note, sandbox, dir } = ctx;
@@ -42,6 +43,16 @@ export function bypassScenario({ startChat, waitMode }) {
         if (button) await shown.getByRole('button', { name: button, exact: true }).click();
       };
       api.script('bypass-seed', () => ({ text: 'Seeded (ccm-bypass-seed-done).' }));
+      // A new chat's draft: its launch mode (DraftSettings.tsx), normal unless full access is chosen.
+      const launchMode = () => page.locator('[data-setting-kind="launch"]').getAttribute('data-launch-mode');
+      const newChatWithFullAccess = async prompt => {
+        await ui.openDraft(folders.main.name);
+        assert.equal(await launchMode(), 'normal', 'every new chat starts normally by default');
+        await page.locator('[data-setting-kind="launch"]').click();
+        await page.locator('[data-setting-menu="launch"] [data-option-value="bypass"]').click();
+        assert.equal(await launchMode(), 'bypass');
+        await ui.send(prompt);
+      };
       // A plain command, then a dangerous rm (its target is a command's output: it still asks; it names
       // a file that does not exist).
       api.script('bypass-run', ({ step }) => step === 0 ? { blocks: [{ type: 'tool_use', name: 'Bash', input: { command: 'echo probe > bypass-probe.txt', description: 'Write a probe file' } }] }
@@ -65,6 +76,21 @@ export function bypassScenario({ startChat, waitMode }) {
           // Claude Code ended: the conversation is saved as before, a usual resume the way on.
           await banner('没有接受完全放行模式', '普通续接');
           await ui.ready(60_000);
+          await waitMode(page, 'auto');
+          assert.ok(!(await ui.claudeArgv()).includes(FLAG));
+          await close();
+        });
+        await check('bypass-new-decline', async () => {
+          // A new chat with full access, the consent declined: the message back in the draft, a usual start the way on.
+          await newChatWithFullAccess('New chat declined ccm:bypass-seed');
+          const card = page.locator(consentCard);
+          await card.waitFor({ timeout: 60_000 });
+          await card.locator('[data-trust-decision="exit"]').click();
+          await card.waitFor({ state: 'detached', timeout: 30_000 });
+          await page.locator('.error-banner', { hasText: '没有接受完全放行模式' }).waitFor({ timeout: 30_000 });
+          assert.equal(await page.locator(sel.composer).inputValue(), 'New chat declined ccm:bypass-seed');
+          await banner('没有接受完全放行模式', '普通启动');
+          await ui.waitUser('New chat declined ccm:bypass-seed', 90_000);
           await waitMode(page, 'auto');
           assert.ok(!(await ui.claudeArgv()).includes(FLAG));
           await close();
@@ -110,6 +136,23 @@ export function bypassScenario({ startChat, waitMode }) {
           assert.equal(await page.locator(consentCard).count(), 0);
           await close();
         });
+        await check('bypass-new', async () => {
+          // A new chat with full access, consented before: the mode from its first message on, then a usual draft again.
+          await newChatWithFullAccess('New chat in full access ccm:bypass-seed');
+          await ui.waitUser('New chat in full access ccm:bypass-seed', 90_000);
+          await page.waitForFunction(() => [...document.querySelectorAll('article.message-assistant')].filter(el => el.textContent.includes('ccm-bypass-seed-done')).length > 0, null, { timeout: 60_000 });
+          await waitMode(page, 'bypassPermissions');
+          assert.ok((await ui.claudeArgv()).includes(FLAG));
+          assert.equal(await page.locator(consentCard).count(), 0);
+          await shot('new-mode');
+          const started = await ui.activeSessionId();
+          await close();
+          await ui.openDraft(folders.main.name);
+          assert.equal(await launchMode(), 'normal', 'not kept as a default');
+          // Back to that chat, closed: the next checks resume it from its bar.
+          await page.locator(sel.row(started)).click();
+          await page.locator(`${bar} button.resume-bypass`).waitFor({ timeout: 30_000 });
+        });
         await check('bypass-disabled', async () => {
           // Turned off in the user's settings: Claude Code takes auto mode instead, and the resume says so.
           const before = await readFile(settingsFile, 'utf8');
@@ -127,6 +170,22 @@ export function bypassScenario({ startChat, waitMode }) {
           } finally { await writeFile(settingsFile, before); }
           await close();
         });
+        await check('bypass-new-disabled', async () => {
+          // The same for a new chat: it starts in auto mode, and says so.
+          const before = await readFile(settingsFile, 'utf8');
+          await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(before), permissions: { ...JSON.parse(before).permissions, disableBypassPermissionsMode: 'disable' } }));
+          try {
+            await newChatWithFullAccess('New chat turned off ccm:bypass-seed');
+            await ui.waitUser('New chat turned off ccm:bypass-seed', 90_000);
+            const notice = page.locator('.notice-banner.bypass-notice');
+            await notice.waitFor({ timeout: 60_000 });
+            note('new-disabled-notice', await notice.innerText());
+            assert.match(await notice.innerText(), /完全放行已被 Claude Code 的设置关闭.*这次以「自动」模式启动/u);
+            await waitMode(page, 'auto');
+            await notice.getByRole('button').click();
+          } finally { await writeFile(settingsFile, before); }
+          await close();
+        });
         await check('bypass-root', async () => {
           if (!root) return { skip: 'not root: Claude Code refuses full access only as root' };
           // Refused as root: the error says why, and the way on is a usual resume.
@@ -138,6 +197,20 @@ export function bypassScenario({ startChat, waitMode }) {
           await banner('不允许以 root 身份使用完全放行', '普通续接');
           await ui.ready(60_000);
           await waitMode(page, 'auto');
+        });
+        await check('bypass-new-root', async () => {
+          if (!root) return { skip: 'not root: Claude Code refuses full access only as root' };
+          // A new chat refused as root: the message back in the draft, no pane, a usual start the way on.
+          sandboxed(false);
+          await newChatWithFullAccess('New chat as root ccm:bypass-seed');
+          await banner('不允许以 root 身份使用完全放行', undefined);
+          assert.match(await page.locator('.error-banner').innerText(), /新对话没有启动/);
+          assert.equal(await page.locator(sel.composer).inputValue(), 'New chat as root ccm:bypass-seed');
+          await shot('new-root');
+          await banner('不允许以 root 身份使用完全放行', '普通启动');
+          await ui.waitUser('New chat as root ccm:bypass-seed', 90_000);
+          await waitMode(page, 'auto');
+          assert.ok(!(await ui.claudeArgv()).includes(FLAG));
         });
       } finally { sandbox.tmux('kill-session', '-t', 'ccm-bypass-keep'); }
     },

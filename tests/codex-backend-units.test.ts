@@ -13,6 +13,7 @@ import { codexScreenAdapter, type CodexRead } from '../src/codex/adapter';
 import { codexCommandPolicy } from '../src/shared/codex-commands';
 import { cliScreen } from '../src/backend/cli-screen';
 import { CODEX_STATUS_LINE, codexLaunchArgs } from '../src/codex/backend';
+import { codexExecutionMode } from '../src/codex/observation';
 
 const SCREENS = path.join(import.meta.dirname, 'fixtures/codex/screens');
 const screen = (name: string) => readFileSync(path.join(SCREENS, `${name}.ansi`), "utf8");
@@ -109,6 +110,10 @@ test('codex screen adapter: status, dialogs that ask as cards, the queue, settin
 test('codex permission mode through the adapter: the status line Lectern starts Codex with, Plan mode from the hint row', () => {
   const mode = (name: string) => cliScreen({ kind: 'codex', read: { screen: parseCodexScreen(screen(name)) } })!.executionMode()?.mode;
   assert.deepEqual(['idle-empty', 'plan-mode', 'mode-full-access', 'mode-read-only', 'mode-approve-for-me'].map(mode), ['default', 'plan', 'bypassPermissions', 'readOnly', 'auto']);
+  // Started with full access on a machine whose /etc/codex/requirements.toml leaves out danger-full-access (0.177.4, a
+  // private mount namespace): Read Only and a warning in the footer. Its start tells it (bypassUnavailable: readOnly).
+  assert.equal(mode('mode-requirements'), 'readOnly');
+  assert.equal(codexExecutionMode(parseCodexScreen(screen('mode-requirements')).statusLine)?.mode, 'readOnly');
 });
 
 test('codex commands: a path is a prompt; a panel command is said where to type it (tests/codex-commands.test.ts has the rest)', () => {

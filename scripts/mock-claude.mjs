@@ -115,6 +115,23 @@ if (args.includes('--effort')) {
   if (index < 0) { process.stderr.write(`error: option '--effort <level>' argument '${arg('--effort')}' is invalid\n`); process.exit(1); }
   selectedEffort = index;
 }
+// `--dangerously-skip-permissions` (full access, src/backend/bypass-launch.ts): <config>/bypass.json scripts what
+// Claude Code does then (tests/fixtures/bypass-2.1.337/): `refuse`, its refusal as root (one line, exit 1); `consent`,
+// its first-use consent (Down then Enter accepts, noted in <config>/bypass-accepted so later starts skip it; Enter on
+// "No, exit" or Esc ends it); `disabled`, the mode turned off by settings (manual mode, with its notice).
+const bypassAsked = args.includes('--dangerously-skip-permissions');
+const bypassBehavior = bypassAsked ? (() => { try { return JSON.parse(readFileSync(path.join(config, 'bypass.json'), 'utf8')); } catch { return {}; } })() : {};
+if (bypassBehavior.refuse) {
+  process.stdout.write('--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons\r\n');
+  process.exit(1);
+}
+let bypassConsent = bypassBehavior.consent && !existsSync(path.join(config, 'bypass-accepted')) ? { accept: false } : undefined;
+const bypassOn = bypassAsked && !bypassBehavior.disabled;
+const BYPASS_CONSENT = ['', '─'.repeat(64), '  WARNING: Claude Code running in Bypass Permissions mode', '',
+  '  In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially dangerous', '  commands.',
+  '  This mode should only be used in a sandboxed container/VM that has restricted internet access and can easily be', '  restored if damaged.', '',
+  '  By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.', '',
+  '  https://code.claude.com/docs/en/security', ''];
 // "<state> agents" also lists background work below the footer, as Claude Code 2.1.329+ does.
 // "<state> agents:N" lists N subagents as 2.1.330 does: "● main", at most five of them with
 // timers that tick, "↓ N more", and "↓ to manage" in the idle footer. "agents:N@ms" ticks
@@ -178,6 +195,11 @@ function writeFrame(frame, indicator = '', splitAt = 0) {
   }
 }
 const draw = () => {
+  if (bypassConsent) {
+    writeFrame('\x1b[2J\x1b[H' + [...BYPASS_CONSENT, `  ${bypassConsent.accept ? ' ' : '❯'} No, exit`, `  ${bypassConsent.accept ? '❯' : ' '} Yes, I accept`, '',
+      '  Enter to confirm · Esc to cancel'].join('\r\n'));
+    return;
+  }
   const lines = ['╭─ Claude Code · offline fixture ─╮', '  Local simulation · no model requests', ''];
   // The last four messages, with the goal's own rows among them (notes).
   let from = history.length;
@@ -214,11 +236,13 @@ const draw = () => {
     // The goal indicator (or a busy clear's notice) right-aligned on the row on top of the input box.
     goalIndicatorShown = goalIndicator();
     if (goalIndicatorShown) lines.push(goalIndicatorShown.padStart(64));
+    else if (bypassAsked && !bypassOn) lines.push('Bypass permissions mode was disabled by settings'.padStart(64));
     // A draft that starts with `!` is in bash mode: `!` in place of ❯ (Claude Code takes the `!` as the mode).
     const shellDraft = draft.startsWith('!');
     lines.push('────────────────────────────────────────────────────────────────', shellDraft ? `! ${draft.slice(1).replace(/\n/g, '\n  ')}` : `❯ ${entry}`,
       '────────────────────────────────────────────────────────────────',
       shellDraft && !busy ? '  ! for shell mode'
+        : bypassOn ? `  ⏵⏵ bypass permissions on (shift+tab to cycle)${['progress', 'compacting'].includes(fixtureState) ? ' · esc to interrupt' : ''}`
         : ['progress', 'compacting'].includes(fixtureState) ? '  ⏸ manual mode on · esc to interrupt' : '  ⏸ manual mode on · ? for shortcuts'
         + (typeof fixtureAgents === 'number' && !draft ? ' · ↓ to manage' : ''));
     if (fixtureAgents) lines.push(...agentRows());
@@ -574,6 +598,17 @@ process.stdin.on('data', chunk => {
     }
     if (chunk.startsWith('\x1b[200~', i)) { pasted = true; i += 6; continue; }
     if (chunk.startsWith('\x1b[201~', i)) { pasted = false; i += 6; continue; }
+    if (bypassConsent && !pasted) {
+      const arrow = ['\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB'].find(key => chunk.startsWith(key, i));
+      if (arrow) { bypassConsent.accept = arrow.endsWith('B'); i += arrow.length; draw(); continue; }
+      const key = chunk[i++];
+      if ((key === '\r' || key === '\n') && bypassConsent.accept) {
+        writeFileSync(path.join(config, 'bypass-accepted'), '');
+        bypassConsent = undefined;
+        draw();
+      } else if (key === '\r' || key === '\n' || key === '\x1b') process.exit(key === '\x1b' ? 0 : 1);
+      continue;
+    }
     if (permission && !pasted) {
       const arrow = ['\x1b[A', '\x1b[B'].find(key => chunk.startsWith(key, i));
       if (arrow) { permission.focus = Math.max(0, Math.min(2, permission.focus + (arrow.endsWith('A') ? -1 : 1))); i += arrow.length; continue; }

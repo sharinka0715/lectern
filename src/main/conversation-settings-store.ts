@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agyLaunchChoices, conversationSettingsKey, type AgyLaunchChoices, type ConversationSettingsRecord } from '../shared/conversation-settings';
+import { RECENT_SETTINGS_FILES_MAX, agyLaunchChoices, conversationSettingsKey, recentSettingsFiles, recentSettingsFilesKey, type AgyLaunchChoices, type ConversationSettingsRecord } from '../shared/conversation-settings';
 import type { WorkspaceEndpoint } from '../shared/types';
 
 /** The file's key for Antigravity CLI gateway launches (record keys are JSON arrays; older versions skip it). */
@@ -9,6 +9,8 @@ const AGY_LAUNCH = 'agyLaunch';
 const AGY_CONVERSATIONS = 'agyConversations', AGY_CONVERSATIONS_MAX = 4096;
 /** And Codex CLI's: Lectern's id of a new chat → the thread Codex started for it (the newest AGY_CONVERSATIONS_MAX). */
 const CODEX_CONVERSATIONS = 'codexConversations';
+/** And the settings files applied on each machine for each CLI (recentSettingsFilesKey → paths, newest first; no contents). */
+const RECENT_FILES = 'recentSettingsFiles';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class ConversationSettingsStore {
@@ -21,6 +23,8 @@ export class ConversationSettingsStore {
   private conversations = new Map<string, string>();
   /** Codex CLI: the same for the threads Codex started for Lectern's new chats (its status line names them). */
   private threads = new Map<string, string>();
+  /** The settings files applied before, per machine and CLI: the settings dialog offers them again. */
+  private recent = new Map<string, string[]>();
   private writes = Promise.resolve();
   constructor(private readonly directory: string) {}
 
@@ -43,6 +47,10 @@ export class ConversationSettingsStore {
     const conversations = entries[AGY_CONVERSATIONS];
     if (conversations && typeof conversations === 'object') for (const [session, conversation] of Object.entries(conversations)) {
       if (UUID.test(session) && typeof conversation === 'string' && UUID.test(conversation)) this.conversations.set(session, conversation);
+    }
+    const recent = entries[RECENT_FILES];
+    if (recent && typeof recent === 'object') for (const [key, files] of Object.entries(recent)) {
+      if (Array.isArray(files)) this.recent.set(key, [...new Set(files.filter((file): file is string => typeof file === 'string' && !!file))].slice(0, RECENT_SETTINGS_FILES_MAX));
     }
     const threads = entries[CODEX_CONVERSATIONS];
     if (threads && typeof threads === 'object') for (const [session, thread] of Object.entries(threads)) {
@@ -81,6 +89,21 @@ export class ConversationSettingsStore {
     });
   }
 
+  /** The settings files applied before on `target`'s machine for `cli`, newest first. */
+  recentFiles(target: WorkspaceEndpoint, cli: string): string[] { return [...this.recent.get(recentSettingsFilesKey(target, cli)) ?? []]; }
+  /** `file` applied (newest first), or (`remove`) taken off the list; the list after it. */
+  async rememberFile(target: WorkspaceEndpoint, cli: string, file: string, remove = false): Promise<string[]> {
+    const key = recentSettingsFilesKey(target, cli);
+    await this.write(() => {
+      const before = this.recent.get(key) ?? [], files = recentSettingsFiles(before, file, remove);
+      if (files.length === before.length && files.every((item, index) => item === before[index])) return;
+      const recent = new Map(this.recent);
+      if (files.length) recent.set(key, files); else recent.delete(key);
+      return { recent };
+    });
+    return this.recentFiles(target, cli);
+  }
+
   agyConversations(): [string, string][] { return [...this.conversations]; }
   /** `conversation` undefined: the id names its own conversation again (forgotten). */
   saveAgyConversation(sessionId: string, conversation: string | undefined): Promise<void> {
@@ -107,22 +130,24 @@ export class ConversationSettingsStore {
   }
   /** `change`: the maps to write (any may stay), or undefined to write nothing; kept once on disk. */
   private write(change: () => { records?: Map<string, ConversationSettingsRecord>; launches?: Map<string, AgyLaunchChoices>;
-    conversations?: Map<string, string>; threads?: Map<string, string> } | undefined): Promise<void> {
+    conversations?: Map<string, string>; threads?: Map<string, string>; recent?: Map<string, string[]> } | undefined): Promise<void> {
     const save = this.writes.catch(() => {}).then(async () => {
       const next = change();
       if (!next) return;
       const records = next.records ?? this.records, launches = next.launches ?? this.launches, conversations = next.conversations ?? this.conversations;
-      const threads = next.threads ?? this.threads;
+      const threads = next.threads ?? this.threads, recent = next.recent ?? this.recent;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       const file = path.join(this.directory, 'conversation-settings.json');
       await writeFile(file + '.tmp', JSON.stringify({ ...Object.fromEntries(records), ...(launches.size && { [AGY_LAUNCH]: Object.fromEntries(launches) }),
         ...(conversations.size && { [AGY_CONVERSATIONS]: Object.fromEntries(conversations) }),
-        ...(threads.size && { [CODEX_CONVERSATIONS]: Object.fromEntries(threads) }) }, null, 2), { mode: 0o600 });
+        ...(threads.size && { [CODEX_CONVERSATIONS]: Object.fromEntries(threads) }),
+        ...(recent.size && { [RECENT_FILES]: Object.fromEntries(recent) }) }, null, 2), { mode: 0o600 });
       await rename(file + '.tmp', file);
       this.records = records;
       this.launches = launches;
       this.conversations = conversations;
       this.threads = threads;
+      this.recent = recent;
     });
     this.writes = save;
     return save;

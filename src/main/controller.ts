@@ -288,6 +288,12 @@ export class Controller extends EventEmitter {
     if (catalog) this.catalogs.remember(workspace, validation.settingsFile, catalog);
     return { ...validation, catalog };
   }
+  recentSettingsFiles(workspaceId: string) {
+    return this.backend.recentSettingsFiles(this.store.get(workspaceId));
+  }
+  rememberSettingsFile(workspaceId: string, file: string, remove = false) {
+    return this.backend.rememberSettingsFile(this.store.get(workspaceId), file, remove);
+  }
   async saveConversationSettings(workspaceId: string, sessionId: string, file: string | null) {
     await this.backend.saveConversationSettings(this.store.get(workspaceId), sessionId, file);
     if (this.watch?.workspace.id === workspaceId && this.watch.sessionId === sessionId) this.hydrateSettings(this.watch);
@@ -412,7 +418,7 @@ export class Controller extends EventEmitter {
    * before anything starts so a refused message leaves no running Claude behind. */
   async createSession(id: string, options: NewConversationOptions = {}) {
     const workspace = this.store.get(id);
-    if (!options || typeof options !== 'object') throw new Error(t('controller.invalidNewChatOptions'));
+    if (!options || typeof options !== 'object' || options.bypass !== undefined && typeof options.bypass !== 'boolean') throw new Error(t('controller.invalidNewChatOptions'));
     if (options.validateMessage !== undefined) {
       if (typeof options.validateMessage !== 'string') throw new Error(t('controller.invalidMessage'));
       await this.assertSendable(id, options.validateMessage);
@@ -437,7 +443,8 @@ export class Controller extends EventEmitter {
     // level names one variant (a level alone the default model's, a model alone the level its draft shows).
     const catalog = workspace.agent === 'agy' ? this.catalogs.get(workspace, file)?.catalog : undefined;
     const launch = catalog ? agyLaunchChoices(catalog, choices) : choices;
-    const session = await this.backend.createSession(workspace, launch, file, options.launch);
+    // Full access: as a resume with it (a refusal throws; another mode taken comes back as bypassUnavailable).
+    const session = await this.backend.createSession(workspace, launch, file, options.launch, options.bypass === true);
     if (catalog?.gateway) await this.backend.saveLaunchChoices?.(workspace, session.id, launch);
     return session;
   }

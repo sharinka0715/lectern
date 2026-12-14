@@ -45,6 +45,10 @@ test('what a start with full access left on the screen: the refusal as root, ano
   const cleared = '\n\nPane is dead (status 1, Mon Dec  7 02:20:33 2026)\n';
   assert.equal(bypassRefusal(cleared), t('backend.bypassExited', { detail: '' }).trimEnd());
   assert.equal(bypassRefusal(cleared, true), t('backend.bypassRoot'));
+  // A new chat's start: the same reasons, said of a chat that did not start.
+  assert.equal(bypassRefusal(screen('root'), false, true), t('backend.bypassRootNew'));
+  assert.equal(bypassRefusal(cleared, true, true), t('backend.bypassRootNew'));
+  assert.equal(bypassRefusal('Error: something else\nexiting', false, true), t('backend.bypassExitedNew', { detail: 'Error: something else exiting' }));
   assert.deepEqual(bypassStartMode(screen('disabled')), { started: false, mode: 'auto', notice: 'Bypass permissions mode was disabled by settings' });
   assert.deepEqual(bypassStartMode(screen('bypass-mode')), { started: true });
   assert.deepEqual(bypassStartMode(screen('disabled').replace('Bypass permissions mode was disabled by settings', '')), { started: false, mode: 'auto' });

@@ -36,7 +36,12 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
-    features: [],
+    features: [
+      ['新建对话时可在模型旁选「完全放行启动」，三种 CLI 都支持，被拒或未确认时消息回到输入框并可改用普通启动。',
+        'A new chat can start with full access, chosen next to its model, for all three CLIs; when refused or not confirmed, its message returns with a usual start offered.'],
+      ['自定义配置文件可从下拉列表选这台机器上该 CLI 用过的文件，最近的在前，可删除，也可照常输入新路径。',
+        'The custom settings file can be picked from those used before on that machine with that CLI, newest first and removable, or typed as before.'],
+    ],
     changes: [
       ['Codex 的标志换成 ChatGPT 的图标（官网图标原样，浅色主题是黑色、深色主题是白色）。',
         "Codex's mark is now ChatGPT's icon (as published: black on light themes, white on dark)."],

@@ -124,8 +124,9 @@ export interface ResumeOptions {
    * with (Antigravity CLI through a gateway). */
   launchChoices?: import('./model-catalog').LaunchChoices;
 }
-/** A resumed conversation, and what its start said beyond that: with full access asked for, Claude Code
- * started in another mode (the mode turned off by settings: `notice`, Claude Code's own words). */
+/** A resumed (or new) conversation, and what its start said beyond that: with full access asked for, its CLI
+ * started in another mode (Claude Code's mode turned off by settings: `notice`, its own words; Codex CLI's sandbox
+ * limited by the machine's requirements). */
 export type ResumedSession = SessionInfo & { bypassUnavailable?: { mode?: string; notice?: string } };
 export type NavigationSessionStatus = 'history' | 'idle' | 'working' | 'waiting' | 'error' | 'unknown';
 export interface ToolBlock {
@@ -806,7 +807,7 @@ export interface DesktopAPI {
   /** Undefined means the scan was superseded by a change to this folder or its bindings. */
   discover(workspaceId: string, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery | undefined>;
   /** A new conversation. Model and effort apply to this session only; validateMessage is checked, never sent. */
-  createSession(workspaceId: string, options?: import("./conversation-settings").NewConversationOptions): Promise<SessionInfo>;
+  createSession(workspaceId: string, options?: import("./conversation-settings").NewConversationOptions): Promise<ResumedSession>;
   /** The models and effort levels Claude Code offers on this folder's machine (read once per run). */
   modelCatalog(workspaceId: string, retry?: boolean, file?: string | null): Promise<import('./model-catalog').ModelCatalogState>;
   renameSession(workspaceId: string, sessionId: string, title: string): Promise<SessionInfo>;
@@ -816,6 +817,10 @@ export interface DesktopAPI {
   inspectConversationSettings(workspaceId: string, file: string | null, options?: import('./conversation-settings').SettingsInspection): Promise<import('./conversation-settings').SettingsFileValidation>;
   validateConversationSettings(workspaceId: string, file: string | null): Promise<import('./conversation-settings').SettingsFileValidation>;
   saveConversationSettings(workspaceId: string, sessionId: string, file: string | null): Promise<void>;
+  /** The settings files applied before on the folder's machine for its CLI, newest first (paths only). */
+  recentSettingsFiles(workspaceId: string): Promise<string[]>;
+  /** `file` applied from the settings dialog: first in that list (at most 12); `remove`: taken off it. The list after it. */
+  rememberSettingsFile(workspaceId: string, file: string, remove?: boolean): Promise<string[]>;
   /** `bypass`: start Claude Code with --dangerously-skip-permissions ("full access"). */
   resumeSession(workspaceId: string, sessionId: string, nonce?: string, options?: ResumeOptions): Promise<ResumedSession>;
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;

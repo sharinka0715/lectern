@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2 } from 'lucide-react';
+import { ChevronDown, Loader2, X } from 'lucide-react';
 import type { SettingsFileValidation, SettingsOverrideSource } from '../shared/conversation-settings';
 import type { ModelCatalog } from '../shared/model-catalog';
 import { t, type MessageKey } from '../shared/i18n';
@@ -48,6 +48,42 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
   const active = useRef(true);
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  // The files applied before on this machine for this CLI (newest first): picked from a list, or a new path typed.
+  const [recent, setRecent] = useState<string[]>([]);
+  const [listOpen, setListOpen] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    window.desktop.recentSettingsFiles?.(workspaceId).then(files => { if (live) setRecent(files); }, () => {});
+    return () => { live = false; };
+  }, [workspaceId]);
+  const pickRecent = (file: string) => {
+    ++request.current;
+    setValue(file);
+    setValidation(undefined);
+    setListOpen(false);
+    input.current?.focus();
+  };
+  async function forget(file: string) {
+    try {
+      const files = await window.desktop.rememberSettingsFile(workspaceId, file, true);
+      if (!active.current) return;
+      setRecent(files);
+      if (!files.length) { setListOpen(false); input.current?.focus(); }
+    } catch (error) { setValidation({ settingsFile: null, overrides: [], error: errorText(error) }); }
+  }
+  // Arrows move between the list's files; Esc goes back to the path (and keeps the dialog or menu open).
+  const listKey = (event: React.KeyboardEvent) => {
+    const picks = [...list.current?.querySelectorAll<HTMLButtonElement>('.settings-file-recent-pick') ?? []];
+    const at = picks.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      picks[Math.max(0, Math.min(picks.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation();
+      setListOpen(false); input.current?.focus();
+    }
+  };
 
   useLayoutEffect(() => {
     active.current = true;
@@ -86,6 +122,8 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
       setValidation(result);
       if (result.error || result.issues?.length) return;
       await onApply(result.settingsFile, result.catalog);
+      // Applied: first in this machine's list for next time (the path only).
+      if (result.settingsFile) void window.desktop.rememberSettingsFile?.(workspaceId, result.settingsFile).catch(() => {});
       onClose?.();
     } catch (error) {
       setValidation({ settingsFile: null, overrides: [], error: errorText(error) });
@@ -109,19 +147,41 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
     <div className="settings-file-content">
       <label className="field-label">
         {!draft && mode === 'resume' && settingsText('conversationSettings.title', agent)}
-        <input ref={input} value={value} readOnly={working} aria-label={settingsText('conversationSettings.title', agent)}
-          autoComplete="off" spellCheck={false} placeholder={settingsText('conversationSettings.placeholder', agent)}
-          onChange={event => { ++request.current; setValue(event.currentTarget.value); setValidation(undefined); }}
-          onCompositionStart={() => { composing.current = true; }}
-          onCompositionEnd={() => { composing.current = false; }}
-          onKeyDown={event => {
-            if ((isEnterKey(event) || event.key === 'Escape') && imeOwnsKey(event.nativeEvent, composing.current)) event.preventDefault();
-            else if (event.code === 'NumpadEnter' && event.nativeEvent.keyCode === 229) {
-              event.preventDefault();
-              if (draft) void apply(); else event.currentTarget.form?.requestSubmit();
-            }
-          }} />
+        <span className="settings-file-combo">
+          <input ref={input} value={value} readOnly={working} aria-label={settingsText('conversationSettings.title', agent)}
+            autoComplete="off" spellCheck={false} placeholder={settingsText('conversationSettings.placeholder', agent)}
+            onChange={event => { ++request.current; setValue(event.currentTarget.value); setValidation(undefined); }}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            onKeyDown={event => {
+              if ((isEnterKey(event) || event.key === 'Escape') && imeOwnsKey(event.nativeEvent, composing.current)) event.preventDefault();
+              else if (event.code === 'NumpadEnter' && event.nativeEvent.keyCode === 229) {
+                event.preventDefault();
+                if (draft) void apply(); else event.currentTarget.form?.requestSubmit();
+              } else if (event.key === 'ArrowDown' && recent.length && !working) {
+                event.preventDefault();
+                setListOpen(true);
+                requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('.settings-file-recent-pick')?.focus());
+              } else if (event.key === 'Escape' && listOpen) { event.preventDefault(); event.stopPropagation(); setListOpen(false); }
+            }} />
+          {recent.length > 0 && <button type="button" className="icon-button settings-file-recent-toggle" disabled={working}
+            aria-label={t('conversationSettings.recentToggle')} title={t('conversationSettings.recentToggle')} aria-expanded={listOpen} aria-controls={`settings-recent-${workspaceId}`}
+            onClick={() => setListOpen(open => !open)}><ChevronDown size={15} /></button>}
+        </span>
       </label>
+      {listOpen && recent.length > 0 && <div ref={list} id={`settings-recent-${workspaceId}`} className="settings-file-recent" role="listbox"
+        aria-label={t('conversationSettings.recentList')} onKeyDown={listKey}>
+        {recent.map(file => <div key={file} className="settings-file-recent-item" role="option" aria-selected={file === value.trim()} data-recent-file={file}>
+          {/* The name first, then its folder (cut short): long paths still tell apart. */}
+          <button type="button" className="settings-file-recent-pick" title={file} onClick={() => pickRecent(file)}>
+            <code className="settings-file-recent-name">{file.slice(file.lastIndexOf('/') + 1)}</code>
+            <code className="settings-file-recent-dir">{file.slice(0, file.lastIndexOf('/') + 1)}</code>
+          </button>
+          <button type="button" className="icon-button" aria-label={t('conversationSettings.recentRemove', { file })} title={t('conversationSettings.recentRemove', { file })}
+            onClick={() => void forget(file)}><X size={13} /></button>
+        </div>)}
+        <p className="field-hint">{t('conversationSettings.recentHint')}</p>
+      </div>}
       <p className="field-hint">{settingsText('conversationSettings.help', agent)}</p>
       <p className="field-hint">{settingsText('conversationSettings.authorization', agent)}</p>
       {running && <p className="field-hint">{t('conversationSettings.runningHint')}</p>}
