@@ -37,6 +37,7 @@ import { CLI_AGENTS, CLI_INFO, cliOf, isCliAgent, type CliAgent } from '../share
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { missingCwdNotice, projectSlug, scanHistoryProjects } from './history';
 import { normalizeSessionTitle } from '../shared/session-title';
+import { compareFileNames, LISTING_BYTES, LISTING_CHUNK, listingChunk, listingPage } from '../shared/file-order';
 import { readRecentCustomTitle } from './session-title';
 import { renameInactiveSession } from './history-rename';
 import { SESSION_UUID, decodePresence, matchPresence, presenceReadScript, presenceUnchangedGuard, sessionPresenceScript, sessionProcess, tornPresence, type NativePresence, type NativeStatus } from './native-presence';
@@ -557,8 +558,9 @@ ${presenceReadScript(location.claudeDir)}`;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > Number.MAX_SAFE_INTEGER - DIRECTORY_PAGE_SIZE) throw new Error(t('backend.invalidFolderPage'));
     const { kind, host, port } = target;
     const workspace = validateWorkspace({ id: 'directory-browser', name: 'Directory browser', cwd: path === '' ? '~' : path, kind, host, port });
-    // Shell globbing in a fixed locale gives each page the same order. Emit one
-    // extra directory to distinguish a full final page from a continuation.
+    // Shell globbing in a fixed locale gives each read the same entries; one read holds the
+    // whole chunk the page is in, sorted here, and one extra directory tells there are more.
+    const start = listingChunk(offset);
     const script = `export LC_ALL=C
 cd -L ${expandPath(workspace.cwd)} || exit 1
 [ -r . ] && [ -x . ] || { printf '%s\\n' ${q(t('backend.noFolderPermission'))} >&2; exit 1; }
@@ -569,17 +571,18 @@ for item in ./* ./.*; do
   case "$name" in (.|..|*[[:cntrl:]]*|*'${SEP}'*) continue;; esac
   [ -d "$item" ] && [ -r "$item" ] && [ -x "$item" ] || continue
   count=$((count + 1))
-  [ "$count" -gt ${offset} ] || continue
+  [ "$count" -gt ${start} ] || continue
   printf '%s\\0' "$name"
-  [ "$count" -le ${offset + DIRECTORY_PAGE_SIZE} ] || break
+  [ "$count" -le ${start + LISTING_CHUNK} ] || break
 done
 exit 0`;
-    const { stdout } = await this.transport.run(workspace, script, { tag: 'workspace.directories', maxBytes: 1024 * 1024 });
+    const { stdout } = await this.transport.run(workspace, script, { tag: 'workspace.directories', maxBytes: LISTING_BYTES });
     const [resolvedPath, ...directories] = stdout.toString('utf8').split('\0');
     if (!resolvedPath.startsWith('/') || directories.pop() !== '') throw new Error(t('backend.cannotReadFolder'));
     validateWorkspace({ ...workspace, cwd: resolvedPath });
-    const nextOffset = directories.length > DIRECTORY_PAGE_SIZE ? offset + DIRECTORY_PAGE_SIZE : undefined;
-    return { path: resolvedPath, directories: directories.slice(0, DIRECTORY_PAGE_SIZE), ...(nextOffset !== undefined ? { nextOffset } : {}) };
+    const { items, nextOffset } = listingPage(directories.slice(0, LISTING_CHUNK).sort((a, b) => compareFileNames(a, b)), offset, DIRECTORY_PAGE_SIZE,
+      directories.length > LISTING_CHUNK);
+    return { path: resolvedPath, directories: items, ...(nextOffset !== undefined ? { nextOffset } : {}) };
   }
   async createWorkspaceDirectory(target: WorkspaceEndpoint, parentPath: string, name: string): Promise<string> {
     if (!target || typeof target !== 'object') throw new Error('Invalid workspace endpoint');

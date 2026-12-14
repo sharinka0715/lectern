@@ -42,6 +42,8 @@ export const releaseNotes: ReleaseNote[] = [
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
       ['回答完提问卡后立刻发下一条消息，偶尔会被拒绝并提示「请先在提问卡中回答」，而界面上已经没有提问卡；现在已回答的卡片不再拦住发送和按键。',
         'Sending right after answering a question card could be refused with "Answer the question card first" while no card was shown; an answered card no longer holds back sending or keys.'],
+      ['文件栏目录、@ 补全、目录选择器和仓库变更原先像按字节排序，现在按 VS Code 资源管理器排：文件夹和 . 开头的在前，不分大小写，数字按数值，中文按语言。',
+        "The file panel, @ completion, the folder picker and repository changes sorted like raw bytes; they now sort as VS Code's Explorer does: folders and dot names first, case ignored, numbers by value."],
     ],
   },
   {

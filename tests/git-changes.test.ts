@@ -13,12 +13,13 @@ test('status and numstat records merge into one list, renames and binaries inclu
     'LECTERN_GIT_NUMSTAT', '3\t1\tsrc/a.ts', '0\t0\t', 'src/old.ts', 'src/new name.ts', '-\t-\timg.png', '2\t2\tmerge.txt', ''].join('\0');
   const parsed = parseGitChanges(out)!;
   assert.equal(parsed.repo, 'repo'); assert.equal(parsed.branch, 'main');
+  // The explorer tree's order (shared/file-order): folders first, then by name.
   assert.deepEqual(parsed.files, [
-    { path: 'img.png', status: 'added', binary: true },
-    { path: 'merge.txt', status: 'conflict', added: 2, removed: 2 },
     { path: 'notes/', status: 'untracked' },
     { path: 'src/a.ts', status: 'modified', added: 3, removed: 1 },
     { path: 'src/new name.ts', status: 'renamed', from: 'src/old.ts', added: 0, removed: 0 },
+    { path: 'img.png', status: 'added', binary: true },
+    { path: 'merge.txt', status: 'conflict', added: 2, removed: 2 },
   ]);
   assert.deepEqual([parsed.total, parsed.added, parsed.removed], [5, 5, 3]);
   assert.equal(parseGitChanges(''), undefined, 'outside a repository');
@@ -46,7 +47,7 @@ test('a real repository: changes against HEAD from a subfolder, nothing outside 
     const changes = await gitChanges(transport, { id: 'g', name: 'g', kind: 'local', cwd: join(repo, 'docs') });
     assert.equal(changes?.root, repo); assert.equal(changes?.repo, 'my repo'); assert.equal(changes?.branch, 'trunk');
     assert.deepEqual(changes?.files.map(f => [f.path, f.status, f.added, f.removed]), [
-      ['a.txt', 'modified', 2, 1], ['sub/b.txt', 'deleted', 0, 1], ['新文件.md', 'untracked', undefined, undefined]]);
+      ['sub/b.txt', 'deleted', 0, 1], ['新文件.md', 'untracked', undefined, undefined], ['a.txt', 'modified', 2, 1]], 'zh-CN puts Han (by pinyin) before Latin');
     assert.equal(await gitChanges(transport, { id: 'n', name: 'n', kind: 'local', cwd: root }), undefined);
   } finally { await transport.dispose(); await rm(root, { recursive: true, force: true }); }
 });

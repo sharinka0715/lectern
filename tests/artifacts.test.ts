@@ -189,7 +189,7 @@ test('an incomplete search leaves only its unresolved candidates undecided', asy
   assert.deepEqual(await artifacts.resolveReferences(workspace, references), [{ path: 'found.md' }, null, 'missing', null]);
 });
 
-test('paged directory browsing reaches all children including a file named more', posix, async t => {
+test('paged directory browsing reaches all children including a file named more, in file-name order across pages', posix, async t => {
   const { cwd, workspace, artifacts } = await fixture(t);
   await mkdir(join(cwd, 'dir'));
   await writeFile(join(cwd, 'dir/more'), '');
@@ -197,13 +197,15 @@ test('paged directory browsing reaches all children including a file named more'
   for (let start = 0; start < 252; start += 32) {
     await Promise.all(Array.from({ length: Math.min(32, 252 - start) }, (_, i) => writeFile(join(cwd, 'dir', 'item-' + (start + i)), '')));
   }
+  await mkdir(join(cwd, 'dir/Sub')); await writeFile(join(cwd, 'dir/.dot'), '');
   const first = await artifacts.preview(workspace, 'dir');
   assert.equal(first.kind, 'directory');
   if (first.kind !== 'directory') throw new Error('expected directory');
   assert.equal(first.nextOffset, 250);
   const second = await artifacts.list(workspace, 'dir', first.nextOffset);
   assert.equal(second.nextOffset, undefined);
-  assert.equal(new Set([...first.entries, ...second.entries].map(entry => entry.name)).size, 253);
+  // The shell lists in byte order (.dot, Sub, item-0, item-1, item-10, item-100, …); pages are sorted as one listing.
+  assert.deepEqual([...first.entries, ...second.entries].map(entry => entry.name), ['Sub', '.dot', ...Array.from({ length: 252 }, (_, i) => 'item-' + i), 'more']);
 });
 
 test('text and media previews have separate bounds and full downloads preserve arbitrary bytes', posix, async t => {

@@ -56,14 +56,14 @@ test('workspace directory browsing preserves logical paths and lists only access
   }
 });
 
-test('workspace directory pages list visible directories before hidden ones and detect an exact final page', { skip: process.platform === 'win32' }, async () => {
+test('workspace directory pages are in file-name order across pages (hidden first, numbers by value) and detect an exact final page', { skip: process.platform === 'win32' }, async () => {
   const backend = new Backend(), target = { kind: 'local' } as const;
   const root = await mkdtemp(join(tmpdir(), 'lectern-directory-page-'));
-  const visible = Array.from({ length: 249 }, (_, i) => `dir-${String(i).padStart(3, '0')}`);
-  const names = [...visible, '..hidden-a', '.hidden-b'];
+  // Byte order (the shell's) would give dir-0, dir-1, dir-10, dir-100, … and the hidden ones last.
+  const names = ['..hidden-a', '.hidden-b', ...Array.from({ length: 249 }, (_, i) => `${i === 7 ? 'Dir' : 'dir'}-${i}`)];
   try {
-    await Promise.all(names.map(name => mkdir(join(root, name))));
-    await writeFile(join(root, 'dir-010-file'), '');
+    await Promise.all([...names].reverse().map(name => mkdir(join(root, name))));
+    await writeFile(join(root, 'dir-10-file'), '');
     const first = await backend.listWorkspaceDirectories(target, root);
     assert.deepEqual(first, { path: root, directories: names.slice(0, 250), nextOffset: 250 });
     assert.deepEqual(await backend.listWorkspaceDirectories(target, root, first.nextOffset), { path: root, directories: names.slice(250) });
