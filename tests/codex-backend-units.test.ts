@@ -78,8 +78,8 @@ test('codex panes: Lectern options, the title last (it may hold anything), Codex
   assert.equal(codexAlive({ ...pane, command: 'node' }), true);
   assert.equal(codexAlive({ ...pane, command: 'sh' }), false);
   assert.equal(codexAlive({ ...pane, dead: true }), false);
-  // Lectern's launch: its own process and the status line it reads, thread id last.
-  assert.deepEqual(codexLaunchArgs(), ['--no-daemon', '-c', CODEX_STATUS_LINE]);
+  // Lectern's launch: its own process, the status line it reads (thread id last), no tips over the box.
+  assert.deepEqual(codexLaunchArgs(), ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', 'tui.show_tooltips=false']);
   assert.match(CODEX_STATUS_LINE, /"fast-mode","thread-id"\]$/);
 });
 

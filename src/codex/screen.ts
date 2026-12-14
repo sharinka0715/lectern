@@ -4,10 +4,11 @@ import { readCodexDialog, readCodexPanel, type CodexDialog, type CodexPanel } fr
 /**
  * Codex CLI's terminal (0.177.3, its default full-screen "owned" transcript), read from one tmux capture: with styles
  * (`capture-pane -e`, as Lectern polls) or plain text. Layout, bottom up: the hint row, the status line (one to three
- * rows), the input box between two full-width rules, then above the box the row of background terminals, the pending
- * inputs (steers waiting for a tool, queued follow-ups), the busy row ("• Working (3s • esc to interrupt)") and the
- * conversation. Codex draws the rules only when it does not know the terminal's background and has more than 16
- * colours (COLORTERM=truecolor or a 256-colour TERM): otherwise the box is a filled band or has blank rows around it.
+ * rows), the input box between two full-width rules, then above the box the usage notice (right above it, at the right),
+ * the row of background terminals, the pending inputs (steers waiting for a tool, queued follow-ups), the busy row
+ * ("• Working (3s • esc to interrupt)") and the conversation. Codex draws the rules only when it does not know the
+ * terminal's background and has more than 16 colours (COLORTERM=truecolor or a 256-colour TERM): otherwise the box is a
+ * filled band or has blank rows around it.
  * A dialog (approvals, questions, trust, hooks review, Task is still running, …) or a panel (/model, /permissions)
  * replaces box, status line and hint row. See research/tui.md §2–§8, §10, §12 and tests/fixtures/codex/screens/.
  */
@@ -91,6 +92,14 @@ export interface CodexHintRow {
   warnings?: number;
   ideContext: boolean;
 }
+/** Codex's usage notice, right-aligned on the row right above the box (the "composer gap", which also holds
+ * "↓ Back to bottom"): a quota window past its warning threshold (75% used; 50% for the 5h window of Plus and Team),
+ * shown until it resets, with no setting to turn it off. No conversation: Lectern reads the quota off the status line. */
+export interface CodexUsageNotice {
+  /** As shown: "⚠ 5h limit: 9% left · resets at 7:37 PM · /status", "⚠ weekly 4% left", … */
+  text: string;
+  row: number;
+}
 export interface CodexExit {
   /** The session to resume ("codex resume <id>", or "Session ID: <id>" when nothing was said). */
   sessionId?: string;
@@ -113,6 +122,7 @@ export interface CodexScreen {
   backgroundTerminals?: number;
   /** Subagent threads waiting for an approval ("! Approval needed in Robie [explorer]"). */
   approvalsElsewhere?: string[];
+  usageNotice?: CodexUsageNotice;
   /** "↓ Back to bottom · esc": the transcript is scrolled away from its end. */
   scrolledUp: boolean;
   /** The last turn on screen ended "■ Conversation interrupted". */
@@ -250,7 +260,21 @@ const SECTION = /^• (Messages to be submitted after next tool call|Messages to
 const ITEM = /^ {2}↳ (.*)$/u, ITEM_MORE = /^ {4}(\S.*)$/u, ITEM_CUT = /^ {4}…$/u, EDIT_HINT = /^ {4}\S+ edit last queued message$/u;
 const SECTION_KEYS = { 'Messages to be submitted after next tool call': 'steer', 'Messages to be submitted at end of turn': 'endOfTurn', 'Queued follow-up inputs': 'queued' } as const;
 
-interface AboveBox { top: number; busy?: CodexBusy; pending?: CodexPending; backgroundTerminals?: number; approvalsElsewhere?: string[]; scrolledUp: boolean }
+/** The usage notice (chatwidget/usage_notice.rs UsageNoticeState::line): "⚠ {label} limit: {only }{N%|<1%} left", then
+ * maybe " · resets at {7:37 PM|19:37}[ on {14 Dec}]" and " · /status" (left out for a provider's own quota): the first of
+ * those that fits half the row, else "⚠ {label} {N%|<1%} left". Labels (chatwidget/rate_limits.rs limit_label_for_window):
+ * 5h, daily, weekly, monthly, annual, else "usage" / "secondary usage". Codex never wraps or cuts it (it leaves it out when
+ * even the short form does not fit), but a capture while the pane narrows may cut its end: its start is enough. */
+const USAGE_NOTICE = /^⚠ (?:5h|daily|weekly|monthly|annual|usage|secondary usage) (?:limit(?::|$)|(?:<1%|\d{1,3}%)(?: left\b|$))/u;
+/** The row right above the box (transcript_view/composer_gap.rs) holds the notice right-aligned, one column in from the
+ * conversation's right edge. */
+export const usageNoticeRow = (line: string) => /^ +⚠ /u.test(line) && USAGE_NOTICE.test(line.trimStart());
+/** Codex's tip under the busy row once a turn has run 30 s (app/turn_tips.rs, "  └ Tip: …", one row; Lectern starts Codex
+ * with tui.show_tooltips=false), not one of the busy row's own rows ("└ Connection failed: …"). */
+const TURN_TIP = /^Tip: /u;
+
+interface AboveBox { top: number; busy?: CodexBusy; pending?: CodexPending; backgroundTerminals?: number; approvalsElsewhere?: string[];
+  usageNotice?: CodexUsageNotice; scrolledUp: boolean }
 /** A pending section ending at row `end`: its header row and items, or undefined. */
 function pendingSection(lines: string[], end: number) {
   let header = end;
@@ -279,6 +303,8 @@ function aboveBox(lines: string[], boxTop: number): AboveBox {
   const result: AboveBox = { top: boxTop, scrolledUp: false };
   let row = boxTop - 1;
   const skip = () => { while (row >= 0 && !lines[row]) row--; };
+  // The usage notice on the row right above the box (no "↓ Back to bottom" then: Codex shows it only at the end).
+  if (row >= 0 && usageNoticeRow(lines[row])) { result.usageNotice = { text: lines[row].trim(), row }; result.top = row; row--; }
   skip();
   if (BACK_TO_BOTTOM.test(lines[row] ?? '')) { result.scrolledUp = true; result.top = row; row--; skip(); }
   // Sections bottom up: queued follow-ups, then end-of-turn steers, then steers waiting for a tool, blank rows between.
@@ -303,7 +329,7 @@ function aboveBox(lines: string[], boxTop: number): AboveBox {
   while (detailTop >= 0 && BUSY_DETAIL.test(lines[detailTop])) detailTop--;
   const busy = BUSY.exec(lines[detailTop] ?? '');
   if (busy) {
-    const detail = lines.slice(detailTop + 1, row + 1).map(line => BUSY_DETAIL.exec(line)![1]).join('\n');
+    const detail = lines.slice(detailTop + 1, row + 1).map(line => BUSY_DETAIL.exec(line)![1]).filter(text => !TURN_TIP.test(text)).join('\n');
     const terminals = BACKGROUND_TAIL.exec(busy[3] ?? '');
     result.busy = { title: busy[1], elapsed: seconds(busy[2]), source: 'status', row: detailTop, ...(detail && { detail }) };
     if (terminals && result.backgroundTerminals === undefined) result.backgroundTerminals = Number(terminals[1]);
@@ -427,6 +453,7 @@ export function parseCodexScreen(capture: string): CodexScreen {
       if (above.pending) result.pending = above.pending;
       if (above.backgroundTerminals !== undefined) result.backgroundTerminals = above.backgroundTerminals;
       if (above.approvalsElsewhere) result.approvalsElsewhere = above.approvalsElsewhere;
+      if (above.usageNotice) result.usageNotice = above.usageNotice;
       if (!result.busy && (result.hints?.interrupt || result.hints?.queueHint)) result.busy = { source: 'hint' };
       if (!result.busy && result.statusLine?.runState && RUNNING.has(result.statusLine.runState)) result.busy = { source: 'run-state' };
     }
@@ -474,6 +501,14 @@ export function codexScreenStatus(screen: CodexScreen, title?: string): 'waiting
 export function codexComposerSpan(capture: string): { top: number; footer: number } | undefined {
   const box = parseCodexScreen(capture).composer;
   return box && { top: box.span.top, footer: box.span.bottom };
+}
+/** The row a guarded key's check over rows `span` leaves out on both ends (CodexBackend.keyCommand): the row right above
+ * the box, when the span takes it in (the queue's rows down to the box: Alt+↑). Codex's usage notice there changes with
+ * the quota, and comes and goes; it says nothing of what the key does. */
+export function codexGuardGap(capture: string, span: { top: number; footer: number }): number | undefined {
+  const box = parseCodexScreen(capture).composer;
+  const gap = box ? box.span.top - 1 : -1;
+  return gap >= 0 && gap >= span.top && gap <= span.footer ? gap : undefined;
 }
 /** The box shows `text` whole: same characters once whitespace is ignored (Codex wraps long lines onto further rows
  * and Lectern cannot tell a wrap from a newline), nothing folded or scrolled away. */

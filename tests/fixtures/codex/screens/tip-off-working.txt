@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.4)
+     /home/user/project
+
+
+› slow one cx:slow
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (34s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fake Model · medium · Working · Context 0% used · 5h 90% left · weekly 90% left · Ask for approval · Workspace ·
+  Standard · 01a273ad-9ac0-7423-a758-4383033d28ce
+  ← for agents · ? for shortcuts

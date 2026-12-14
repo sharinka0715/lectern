@@ -31,7 +31,7 @@ import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
-import { codexBoxHolds, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
+import { codexBoxHolds, codexGuardGap, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexObservation } from './observation';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
@@ -63,9 +63,12 @@ import { CODEX_DEFAULT_MODE_QUESTIONS, codexCatalogPrelude } from './blocking-qu
  * thread id last (36 characters: on a narrow pane it would push the others off). PLAN.md, research/tui.md §8. */
 export const CODEX_STATUS_ITEMS = ['model', 'reasoning', 'run-state', 'context-used', 'five-hour-limit', 'weekly-limit', 'approval-mode', 'permissions', 'fast-mode', 'thread-id'];
 export const CODEX_STATUS_LINE = `tui.status_line=${JSON.stringify(CODEX_STATUS_ITEMS)}`;
-/** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads; `blocking`:
- * blocking questions in Default mode too (blocking-questions.ts; the catalog copy comes from the pane's shell). */
-export const codexLaunchArgs = (blocking = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, ...(blocking ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
+/** No tips: the startup help and tips, and the turn tips Codex draws under the busy row after 30 s and under some
+ * replies (app/turn_tips.rs). Only Lectern's own processes: `-c` overrides the user's config.toml and profiles there. */
+export const CODEX_NO_TIPS = 'tui.show_tooltips=false';
+/** Its own process (no shared app-server daemon: user's choice, 2026-12-12), the status line Lectern reads, no tips;
+ * `blocking`: blocking questions in Default mode too (blocking-questions.ts; the catalog copy comes from the pane's shell). */
+export const codexLaunchArgs = (blocking = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS, ...(blocking ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
 // eslint-disable-next-line no-control-regex
 const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -946,8 +949,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       : `${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)}${keys.length ? ` && ${this.tmux('send-keys', '-t', pane.id, ...keys)}` : ''}`;
     const refuse = `{ ${input === undefined ? '' : `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null; `}printf '%s' ${q(refused)}; exit 0; }`;
     const { stdout } = await this.transport.run(workspace, `${input === undefined ? '' : `${this.tmux('load-buffer', '-b', buffer, '-')} || { printf '%s' ${q(refused)}; exit 0; }\n`}[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || ${refuse}
-lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
-[ "\${lectern_digest%% *}" = ${q(spanDigest(frame.replace(SGR, ''), span))} ] || ${refuse}
+${codexSpanGuard(capture, frame, span, refuse)}
 lectern_before=$(${capture})
 ${send}
 lectern_wait=0
@@ -1399,6 +1401,16 @@ function checkedPane(panes: CodexPane[], sessionId: string, expected?: { paneId:
 function turnEnded(records: JsonRecord[]): boolean {
   return records.some(record => (record.type === 'system' && (record.subtype === 'turn_duration' || record.codexLine === 'task_complete'))
     || record.isApiErrorMessage === true || (record.type === 'user' && JSON.stringify((record.message as { content?: unknown } | undefined)?.content ?? '').includes('[Request interrupted by user]')));
+}
+/** The guard of a key on rows `span` of `frame` (keyCommand), as target shell lines: those rows now (`capture`, trailing
+ * blanks off) against the ones read, by digest; `refuse` when they differ. The row codexGuardGap names (Codex's usage
+ * notice above the box) is blanked on both ends: the notice changing with the quota refuses no key. */
+export function codexSpanGuard(capture: string, frame: string, span: { top: number; footer: number }, refuse: string): string {
+  const gap = codexGuardGap(frame, span), rows = frame.replace(SGR, '').replace(/\n$/, '').split('\n');
+  if (gap !== undefined && gap < rows.length) rows[gap] = '';
+  const blank = gap === undefined ? '' : `-e '${gap + 1}s/.*//' `;
+  return `lectern_digest=$(${capture} | sed -n ${blank}-e '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+[ "\${lectern_digest%% *}" = ${q(spanDigest(rows.join('\n'), span))} ] || ${refuse}`;
 }
 /** Esc for a stop, in one target command, only while the screen says a turn runs and no dialog is open: the busy row
  * ("• Working (3s • esc to interrupt)") or, while text streams, the hint row's "esc to interrupt" (a question's footer

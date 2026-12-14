@@ -50,6 +50,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Sending right after answering a question card could be refused with "Answer the question card first" while no card was shown; an answered card no longer holds back sending or keys.'],
       ['Antigravity CLI 用 Google 账号登录时，新建对话的第一条消息按保存的默认模型和推理强度运行，现在从第一条起就用所选的。',
         "Signed in to a Google account, Antigravity CLI ran a new chat's first message on the saved default; the chosen model and effort now apply from the start."],
+      ['Codex 额度快用完时，它在输入框上方的额度提醒会混进回复的实时预览，像一个代码块；现在不再混入。',
+        'When the Codex quota ran low, its usage notice above the input box showed in the live reply preview like a code block; it no longer does.'],
     ],
   },
   {

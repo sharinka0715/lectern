@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.177.4)
+     /home/user/project
+
+⚠ Heads up, you have less than 10% of your 5h limit left. Run /status for a breakdown.
+
+
+› hello cx:demo
+
+
+• Hello from the fake model.
+
+  Worked for <1s • 08:30
+
+
+› stream please cx:stream
+
+
+• Streaming the first line of the reply.
+  A second line arrives.
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                        ⚠ 5h limit: 9% left · resets at 10:00 · /status
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-fake · medium · Working · Context 0% used · 5h 9% left · weekly 60% left · Ask for approval · Workspace · Standard
+  · 01a273ac-4b01-7633-bbfc-94fb763434d0
+  ← for agents · esc to interrupt                                                             ⚠ 2 warnings · f2 to view
