@@ -1,14 +1,15 @@
 // When a reply's turn ended and how long it took, under the reply. The clock uses the
-// subscription refill time zone (Preferences; default: this computer's), like the quota times;
-// the zone and its offset are on hover, with the full date.
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+// conversation's time zone (the setting, and with "each machine's own" the conversation's
+// machine: conversation-zone.tsx), like the quota times; which zone and its offset are on
+// hover, with the full date.
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { t } from "../shared/i18n";
 import { CLI_DISPLAY, useAgent, useAgentWords } from "./agents";
 import type { TurnTiming as Timing } from "../shared/types";
-import { fullResetTime, zonedPastTime } from "./quota-time";
+import { fullResetTime, LOCAL_ZONE, zonedPastTime, type ShownZone } from "./quota-time";
 
-interface Clock { zone: string; now: number }
-const ClockContext = createContext<Clock>({ zone: "", now: Date.now() });
+interface Clock { zone: ShownZone; now: number }
+const ClockContext = createContext<Clock>({ zone: LOCAL_ZONE, now: Date.now() });
 
 /** The zone's calendar day: "昨天" and dates move on at midnight, with one timer for all replies. */
 function dayKey(zone: string, at = Date.now()) {
@@ -16,14 +17,18 @@ function dayKey(zone: string, at = Date.now()) {
   catch { return new Date(at).toDateString(); }
 }
 
-export function TurnClockProvider({ zone, children }: { zone: string; children: ReactNode }) {
-  const [clock, setClock] = useState<Clock>(() => ({ zone, now: Date.now() }));
+/** `zone`: compared by value, so a caller may build it on every render; a new one shows in the same render. */
+export function TurnClockProvider({ zone, children }: { zone: ShownZone; children: ReactNode }) {
+  const key = JSON.stringify(zone);
+  const [day, setDay] = useState(() => ({ key, now: Date.now() }));
   useEffect(() => {
-    setClock(current => current.zone === zone ? current : { zone, now: Date.now() });
-    const timer = window.setInterval(() => setClock(current =>
-      dayKey(zone) === dayKey(zone, current.now) ? current : { zone, now: Date.now() }), 60_000);
+    setDay(current => current.key === key ? current : { key, now: Date.now() });
+    const timer = window.setInterval(() => setDay(current =>
+      dayKey(zone.zone) === dayKey(zone.zone, current.now) ? current : { key, now: Date.now() }), 60_000);
     return () => window.clearInterval(timer);
-  }, [zone]);
+  }, [key]);
+  // A stable value while neither changes: every reply's label reads it.
+  const clock = useMemo<Clock>(() => ({ zone, now: day.now }), [key, day.now]);
   return <ClockContext.Provider value={clock}>{children}</ClockContext.Provider>;
 }
 

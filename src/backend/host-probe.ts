@@ -14,9 +14,26 @@ const HEADER = 'lectern-host-probe 1';
 const elsewhere = ['$HOME/bin', '$HOME/.npm-global/bin', '$HOME/.bun/bin', '$HOME/.volta/bin', '$HOME/.linuxbrew/bin',
   '/home/linuxbrew/.linuxbrew/bin', '/opt/local/bin', '/snap/bin', '/usr/local/sbin'];
 
+/** The machine's time zone (`timeZone`; SSH machines only). $TZ, when set, is what `date` and sessions go by, so the files
+ * are read only without it; timedatectl may wait on D-Bus, so it is asked (with a time limit) only when neither
+ * /etc/timezone nor a linked /etc/localtime is there (Linux without them, e.g. a container with a copied file). */
+const zoneScript = `if [ -n "\${TZ:-}" ]; then lectern_field tz_env "$TZ"
+else
+ [ -r /etc/timezone ] && lectern_field tz_file "$(head -n 1 /etc/timezone 2>/dev/null)"
+ [ -L /etc/localtime ] && lectern_field tz_link "$(readlink /etc/localtime 2>/dev/null)"
+ if [ ! -r /etc/timezone ] && [ ! -L /etc/localtime ] && command -v timedatectl >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then lectern_tz=$(timeout 5 timedatectl show -p Timezone --value </dev/null 2>/dev/null | head -n 1)
+  else lectern_tz=$(timedatectl show -p Timezone --value </dev/null 2>/dev/null | head -n 1); fi
+  lectern_field tz_timedatectl "$lectern_tz"
+ fi
+fi
+lectern_field tz_offset "$(date +%z 2>/dev/null)"
+`;
+
 /** The probe script. `claude`, `agy`: the executables sessions launch (a test double may stand in), each CLI's own
- * name by default; `version: false` skips running them (a double may not understand --version). */
-export function hostProbeScript({ version = true, ...commands }: Partial<Record<CliKind, string>> & { version?: boolean } = {}): string {
+ * name by default; `version: false` skips running them (a double may not understand --version); `timeZone` also reads
+ * the machine's time zone (an SSH machine's: this computer's own is the window's). */
+export function hostProbeScript({ version = true, timeZone = false, ...commands }: Partial<Record<CliKind, string>> & { version?: boolean; timeZone?: boolean } = {}): string {
   const claude = commands.claude ?? 'claude';
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
   return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
@@ -51,8 +68,21 @@ ${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? k
 if [ -z "$(command -v ${quoteShell(claude)} 2>/dev/null)" ] && [ -n "$lectern_claude_path_error" ]; then
  for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do [ -x "$lectern_cli" ] && lectern_field claude.ambiguous "$lectern_cli"; done
 fi
-printf 'end\\n'
+${timeZone ? zoneScript : ''}printf 'end\\n'
 `;
+}
+
+/** The IANA name in what the machine gave for its zone: $TZ (":Asia/Tokyo", or a zoneinfo path), /etc/timezone, or
+ * where /etc/localtime links ("/usr/share/zoneinfo/Asia/Shanghai", "../usr/share/zoneinfo/posix/Europe/Berlin",
+ * macOS "/var/db/timezone/zoneinfo/America/New_York"). Undefined for a file elsewhere or anything not shaped like a name
+ * (a POSIX rule such as "CST-8" is name-shaped: the window's Intl turns it down and uses the offset). */
+export function zoneName(raw: string | undefined): string | undefined {
+  let name = raw?.trim().replace(/^:/, '');
+  if (!name) return undefined;
+  const at = name.lastIndexOf('zoneinfo/');
+  if (at >= 0) name = name.slice(at + 'zoneinfo/'.length).replace(/^(?:posix|right)\//, '');
+  else if (/^[./]/.test(name)) return undefined;
+  return /^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/.test(name) ? name : undefined;
 }
 
 /** The probe's reply, or an Error when it is not a complete reply. */
@@ -79,11 +109,14 @@ export function parseHostProbe(output: string): HostTools {
   const distro = [unquote(one('os_ID')), ...(unquote(one('os_ID_LIKE'))?.split(/\s+/) ?? [])]
     .filter((id): id is string => !!id).map(id => id.toLowerCase());
   const osVersion = one('os_version') ?? unquote(one('os_VERSION_ID')), distroName = unquote(one('os_PRETTY_NAME'));
+  const zoneNames = [...new Set(['tz_env', 'tz_file', 'tz_link', 'tz_timedatectl'].flatMap(key => zoneName(one(key)) ?? []))];
+  const zoneOffset = /^[+-]\d{4}$/.test(one('tz_offset') ?? '') ? one('tz_offset') : undefined;
   return {
     system: one('system') ?? '', ...(one('arch') && { arch: one('arch') }), ...(osVersion && { osVersion }),
     distro, ...(distroName && { distroName }), managers: values.get('manager') ?? [], root: one('uid') === '0',
     tmux: tool('tmux'), claude: tool('claude'),
     ...Object.fromEntries(PROBED_CLIS.filter(kind => kind !== 'claude').map(kind => [kind, tool(kind)])),
+    ...(zoneNames.length > 0 || !!zoneOffset) && { timeZone: { names: zoneNames, ...zoneOffset && { offset: zoneOffset } } },
   };
 }
 

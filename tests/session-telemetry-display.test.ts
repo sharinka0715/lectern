@@ -374,7 +374,7 @@ test('a quota card shows its window over a bar, when it resets, how long until t
   const card = cardOf(html, five), clock = new Date(recent * 1000).toISOString().slice(11, 16);
   assert.deepEqual([card.title, card.value, card.level], ['5 小时订阅额度', '71%', 'warn']);
   // How recent, and the zone every time on the card is in.
-  assert.match(card.subtitle!, new RegExp(`^截至 (昨天 )?${clock} · UTC（GMT\\+0）$`));
+  assert.match(card.subtitle!, new RegExp(`^截至 (昨天 )?${clock} · UTC±0$`));
   const [meter] = meters(card);
   assert.deepEqual([meter.label, meter.percent, meter.level, meter.name], ['', 71, 'warn', '订阅 5h 窗口已用比例']);
   assert.equal(meter.foot!.length, 1);
@@ -387,7 +387,7 @@ test('a quota card shows its window over a bar, when it resets, how long until t
   // No reset reported; figures from before the conversation was opened.
   const unknown = cardOf(native({ sevenDay: { usedPercentage: 46 } }), seven);
   assert.deepEqual(meters(unknown)[0].foot, [{ icon: 'reset', end: '剩余 54%', text: '重置时间未上报' }]);
-  assert.match(unknown.subtitle!, /^截至时间未知 · 本机时区（GMT[+-]\d+(:\d\d)?）$/);
+  assert.match(unknown.subtitle!, /^截至时间未知 · 本机时区，GMT[+-]\d+(:\d\d)?$/);
   assert.equal(unknown.notes, undefined);
   // The reset passed: pending, no bar, and why.
   const passed = cardOf(native({ fiveHour: { usedPercentage: 90, resetsAt: 1 } }), five);
@@ -401,7 +401,7 @@ test('a quota card shows its window over a bar, when it resets, how long until t
     assert.equal(english.title, '5-hour subscription usage');
     assert.match(meters(english)[0].foot![0].text, /^Resets (tomorrow )?\d\d:\d\d$/);
     assert.equal(meters(english)[0].foot![0].end, '29% left');
-    assert.equal(english.subtitle, 'As of: unknown · UTC (GMT+0)');
+    assert.equal(english.subtitle, 'As of: unknown · UTC±0');
   } finally { setLocale('zh-CN'); }
 });
 

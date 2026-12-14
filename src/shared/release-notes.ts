@@ -36,7 +36,10 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.3',
-    features: [],
+    features: [
+      ['7d 额度和回复结束时间的时区可选本机时区、每台机器各自的时区或 UTC 整点偏移；选各自时区时，SSH 机器上的对话按那台机器的系统时区显示。',
+        "The 7d reset and reply end times can use your time zone, each machine's own, or a whole-hour UTC offset; with each machine's own, SSH conversations use that machine's system time zone."],
+    ],
     fixes: [
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],

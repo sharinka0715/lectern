@@ -28,7 +28,7 @@ export function hostMissing(status: HostToolsStatus | undefined, agents?: readon
   return status && "tools" in status && status.tools ? missingTools(status.tools, agents) : [];
 }
 export function useHostTools() {
-  useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => version);
+  useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => version, () => version);
   return hostToolsStatus;
 }
 

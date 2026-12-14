@@ -52,6 +52,17 @@ export interface HostTools {
   agy?: HostToolState;
   /** Absent in a reply from before Codex CLI was probed. */
   codex?: HostToolState;
+  /** The machine's time zone, read with the check on SSH machines only (absent for this computer). */
+  timeZone?: HostTimeZone;
+}
+/** What an SSH machine says its time zone is. The window takes the first name its own Intl knows, else the offset
+ * (renderer/quota-time.ts machineZone). */
+export interface HostTimeZone {
+  /** IANA names, most trusted first: $TZ when set (alone: it overrides the files), else /etc/timezone, the link
+   * /etc/localtime points at, and timedatectl (asked only without either file). */
+  names: string[];
+  /** `date +%z` at the check: "+0800", "-0330". */
+  offset?: string;
 }
 /** A probe that ran (`tools`), or why it could not run: never read as a missing tool. */
 export type HostCheck = { ok: true; tools: HostTools } | { ok: false; message: string };

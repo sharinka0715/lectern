@@ -84,7 +84,7 @@ import { TranscriptLoadView } from "./TranscriptLoad";
 import { transcriptLoad } from "./transcript-load";
 import { commandKey } from "./conversation-search";
 import { executionModeLabel } from "../shared/execution-mode";
-import { TurnClockProvider } from "./TurnTiming";
+import { useConversationZone } from "./conversation-zone";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { TerminalPanel, type TerminalPanelHandle } from "./TerminalPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -614,6 +614,8 @@ function ChatPane({ view, resumes, setResume }: {
   const hostStatus = workspace ? hostOf(workspace) : undefined;
   const hostLacks = hostMissing(hostStatus, workspace ? [cliOf(workspace)] : undefined);
   const hostName = workspace?.kind === "ssh" ? machineLabel(workspace) : undefined;
+  // The status row's times in this conversation's zone (its machine's, when so chosen); its transcript has its own clock.
+  const timeZone = useConversationZone(workspace);
   const hostBlocked = !!workspace && hostLacks.length > 0 && !paneId;
   const canType = canSend || (isDraft && !launch && !busy && (!hostBlocked || disconnected)) || !!(disconnected && paneId && !busy);
   const [reconnectSend, setReconnectSend] = useState<{ request: number; revision: number; text: string; mode: "queue" | "steer" }>();
@@ -2314,13 +2316,11 @@ function ChatPane({ view, resumes, setResume }: {
         {/* The conversation scrolls the full height; the input area floats over its bottom. */}
         <div className="conversation-stage">
         <LiveShells.Provider value={liveShells}>
-        <TurnClockProvider zone={prefs.quotaTimeZone}>
         <TranscriptSlotsView slots={slots.current} keep={snapshotShown}
           live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
             element: keptTranscript ? cloneElement(keptTranscript, { resume: resumedSelection.current === selectionGeneration,
               loadEarlier: loadEarlierMessages, loadThroughTurn }) : transcriptElement }}
           kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
-        </TurnClockProvider>
         </LiveShells.Provider>
 
         <div ref={setComposerDock} onWheel={event => transcript.current?.wheelFromDock(event.nativeEvent)}
@@ -2576,7 +2576,7 @@ function ChatPane({ view, resumes, setResume }: {
               <SessionTelemetryDisplay executionMode={snapshot?.executionMode} executionModeLastObserved={snapshot?.executionModeLastObserved}
                 contextUsage={snapshot?.contextUsage} statusLineManaged={statusLineManaged} statusLine={statusLine}
                 endpointBilling={snapshot?.endpointBilling} showCacheTtl={prefs.showCacheTtl} showSubscriptionQuota={prefs.showSubscriptionQuota}
-                timeZone={prefs.quotaTimeZone} onTogglePlanMode={workspace?.agent === 'codex' && snapshot?.settingsInputReady && !sending && !question && !permission
+                timeZone={timeZone} onTogglePlanMode={workspace?.agent === 'codex' && snapshot?.settingsInputReady && !sending && !question && !permission
                   ? () => void actOnTurn({ kind: 'planMode', on: snapshot.executionMode?.mode !== 'plan' }) : undefined}/>
             </div>}
           </div>

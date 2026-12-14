@@ -230,18 +230,18 @@ try {
     await shot('turn-timing-light');
     // The same zone as the 7d reset: another one moves the clock and its offset.
     await openSettings();
-    await settings.getByLabel('时间显示的时区').selectOption('Asia/Tokyo');
+    await settings.getByLabel('时间显示的时区').selectOption('Etc/GMT-9');
     await closeSettings();
-    const tokyo = clock(timing.ends[1], 'Asia/Tokyo');
-    await page.waitForFunction(() => document.querySelectorAll('.message-assistant .turn-timing')[1]?.getAttribute('title')?.includes('Asia/Tokyo'));
+    const tokyo = clock(timing.ends[1], 'Etc/GMT-9');
+    await page.waitForFunction(() => document.querySelectorAll('.message-assistant .turn-timing')[1]?.getAttribute('title')?.includes('UTC+9'));
     assert.match(await labels.nth(1).innerText(), new RegExp(`^(?:昨天 |\\d+/\\d+ )?${escape(tokyo.time)} · 用时 3分12秒$`));
-    assert.match(await labels.nth(1).getAttribute('title'), /（Asia\/Tokyo，GMT\+9）/u);
+    assert.match(await labels.nth(1).getAttribute('title'), /（UTC\+9）/u);
     await openSettings();
     await settings.getByLabel('时间显示的时区').selectOption('');
     await settings.getByLabel('界面主题').selectOption('dark');
     await closeSettings();
     await shot('turn-timing-dark');
-    console.log('PASS timing: ' + JSON.stringify({ labels: texts, zones: ['local', 'Asia/Tokyo'], screenshots: ['turn-timing-light', 'turn-timing-dark'] }));
+    console.log('PASS timing: ' + JSON.stringify({ labels: texts, zones: ['local', 'UTC+9'], screenshots: ['turn-timing-light', 'turn-timing-dark'] }));
   });
 
   await part('render', async () => {
