@@ -80,8 +80,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   /** The drop position among all of the pane's tabs, from the one among those shown. */
   const indexOf = (at: number) => at < tabs.length ? tabIndex(all, tabs[at]) : all.length;
   const menu = (event: React.MouseEvent, tab: ChatTarget, at: number) => showContextMenu(event, [
-    // A preview tab: Keep Open first, as in VS Code (also Ctrl/⌘+K Enter).
-    ...tab.preview ? [{ label: t('workbench.keepTabOpen'), hint: `${mac ? "⌘K" : "Ctrl+K"} Enter`, onSelect: () => keepChatTab(view, tab) }, "separator" as const] : [],
+    // A preview tab: Keep Open first, as in VS Code.
+    ...tab.preview ? [{ label: t('workbench.keepTabOpen'), onSelect: () => keepChatTab(view, tab) }, "separator" as const] : [],
     { label: t('workbench.closeTab'), onSelect: () => closeChatTab(view, tab) },
     { label: t('workbench.closeOtherTabs'), disabled: tabs.length <= 1, onSelect: () => closeOtherChatTabs(view, tab, "others") },
     { label: t('workbench.closeTabsRight'), disabled: at >= tabs.length - 1, onSelect: () => closeOtherChatTabs(view, tab, "right") },

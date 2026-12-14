@@ -39,8 +39,8 @@ export const releaseNotes: ReleaseNote[] = [
     features: [
       ['页签像 VS Code 一样有预览页签：单击侧栏里的对话是临时打开，标题为斜体，再单击别的对话会替换它。',
         'Tabs have VS Code\'s preview tab: a single click in the sidebar opens a conversation in an italic preview tab, which the next single click replaces.'],
-      ['双击对话或页签标题、在对话里输入或作答、拖动页签，或按 Ctrl+K 再按 Enter，预览页签就会保留下来。',
-        'A preview tab stays once you double-click the conversation or its title, type or answer in it, drag the tab, or press Ctrl+K then Enter.'],
+      ['双击对话或页签标题、在对话里输入或作答、拖动页签，或在页签的右键菜单选「保持打开」，预览页签就会保留下来。',
+        'A preview tab stays once you double-click the conversation or its title, type or answer in it, drag the tab, or choose Keep Open in its menu.'],
       ['设置 › 聊天排版里可以关闭预览页签，关掉后单击就是正式打开；升级前已打开的页签都保持原样。',
         'Preview tabs can be turned off in Settings › Chat layout, where a single click then opens to stay; tabs open before the update stay as they were.'],
     ],

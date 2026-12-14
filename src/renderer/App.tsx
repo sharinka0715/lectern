@@ -1016,33 +1016,10 @@ function ChatPane({ view, resumes, setResume }: {
     }
   }
 
-  // Ctrl/⌘+K focuses the sidebar's filter. Followed by Enter, the filter still empty, it is VS Code's Keep Open instead
-  // (workbench.action.keepEditor, T02): the focused pane's preview tab stays, and the focus and the sidebar go back.
-  const keepChord = useRef<{ at: number; from: Element | null; sidebarOpen: boolean }>(undefined);
-  useEffect(() => {
-    if (!primary) return;
-    const chord = (event: KeyboardEvent) => {
-      const pending = keepChord.current;
-      if (!pending || ["Control", "Meta", "Shift", "Alt"].includes(event.key)) return;
-      keepChord.current = undefined;
-      if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing
-        || Date.now() - pending.at > 2000 || filterRef.current?.value) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const active = desktopState().active, chat = desktopState().panes[active];
-      if (chat) keepChatTab(active, chat);
-      if (!pending.sidebarOpen) setDesktop({ sidebarOpen: false });
-      if (pending.from instanceof HTMLElement && pending.from.isConnected && pending.from !== filterRef.current) pending.from.focus({ preventScroll: true });
-      else filterRef.current?.blur();
-    };
-    window.addEventListener("keydown", chord, true);
-    return () => window.removeEventListener("keydown", chord, true);
-  }, [primary]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (primary && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        keepChord.current = { at: Date.now(), from: document.activeElement, sidebarOpen: desktopState().sidebarOpen };
         event.preventDefault();setSidebarOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());return;
       }
       if (desktopState().active !== view) return;

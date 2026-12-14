@@ -4,7 +4,7 @@
 // drags reorder them and move them to the other pane, the last tab of a pane closes it, and
 // the tabs come back after a restart. Preview tabs (UI v3 T02): a single click opens the pane's
 // one preview tab, replaced by the next; a double click, Enter, the middle button, the command
-// center, a drag, typing or Ctrl+K Enter keep it; it stays a preview across a restart; the
+// center, a drag, typing or Keep Open in its menu keep it; it stays a preview across a restart; the
 // setting turns it off; preferences from before it come back kept. Screenshots in
 // test-results/chat-tabs/.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
@@ -230,16 +230,27 @@ try {
   await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['05', '02', '03', '04', '01'], '02');
   results.previewTyped = true;
-  // Ctrl+K Enter keeps the preview tab, and leaves the sidebar's filter and the focus as they were.
+  // Keep Open, first in a preview tab's menu (only there), keeps it.
   await tab('primary', '04').click({ button: 'middle' });
   await row('04').click();
   await expectPreview(page, 'primary', chatTitle('04'));
+  // Ctrl+K only focuses the sidebar's filter (no Ctrl+K Enter chord: the user's choice); Enter there keeps nothing.
   await page.keyboard.press('Control+K');
   await page.waitForFunction(() => document.activeElement?.matches('.project-filter input'));
   await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  await expectPreview(page, 'primary', chatTitle('04'));
+  await page.keyboard.press('Escape');
+  await tab('primary', '04').click({ button: 'right' });
+  const keepOpen = page.getByRole('menuitem', { name: '保持打开' });
+  assert.equal(await page.getByRole('menuitem').first().textContent(), '保持打开', 'first in the menu');
+  await keepOpen.click();
   await expectPreview(page, 'primary', null);
-  assert.equal(await row('04').evaluate(el => document.activeElement === el), true, 'the focus back where it was');
-  results.previewKeepKeys = true;
+  await tab('primary', '04').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '关闭页签' }).waitFor();
+  assert.equal(await page.getByRole('menuitem', { name: '保持打开' }).count(), 0, 'not on a kept tab');
+  await page.keyboard.press('Escape');
+  results.previewKeepOpen = true;
   // A preview tab is one again after a restart; the tabs come back.
   await tab('primary', '03').click({ button: 'middle' });
   await row('03').click();
