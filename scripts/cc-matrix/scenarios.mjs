@@ -8,8 +8,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { sel } from './app.mjs';
-import { besideTaskList, closeSide } from '../fixtures/side-panel.mjs';
+import { openTaskBeside, sel } from './app.mjs';
+import { closeSide } from '../fixtures/side-panel.mjs';
 import { API_KEY, descendants, readJsonl, reap } from './sandbox.mjs';
 import { textOf } from './fake-api.mjs';
 import { compareVersions } from './versions.mjs';
@@ -91,18 +91,18 @@ export const FEATURES = [
   { id: 'background-banner', title: 'The banner after a reply counts the background subagents the activity card shows running; once the waiting one has reported for good and the other ended, both say nothing runs' },
   { id: 'background-banner-stopped', title: 'A reply stopped while background subagents run (no turn_duration) still shows the banner' },
   { id: 'preview-rows', title: "Live preview while background work runs: the reply's prose only, never the rows around it (waiting for agents, a subagent's message, folded and running commands, notifications)" },
-  { id: 'subagent-column', title: "Subagent column: the subagent's own JSONL found, its turns shown live" },
-  { id: 'subagent-resume', title: 'Subagent column: a SendMessage resume runs again with its new messages' },
+  { id: 'subagent-column', title: "Subagent tab: the subagent's own JSONL found, its turns shown live" },
+  { id: 'subagent-resume', title: 'Subagent tab: a SendMessage resume runs again with its new messages' },
   { id: 'subagent-listed', title: 'Subagents listed from their meta files on opening, their launches on a page not loaded (2.1.310+)' },
   { id: 'subagent-process-gone', title: 'A running subagent is no longer shown running once its conversation\'s process is gone (2.1.310+)' },
   { id: 'subagent-elsewhere', title: 'A subagent of the session resumed outside Lectern\'s panes shows running while that process lives (2.1.310+)' },
   { id: 'subagent-stopped', title: 'A subagent the main agent stops mid-run with TaskStop shows stopped while the session runs, also once its launch is on a page not loaded (2.1.310+)' },
-  { id: 'subagent-shells', title: 'Background shells a subagent started: in the activity card and the task column with that subagent, one still running after it reported, its output; counted in the sidebar as a background task' },
+  { id: 'subagent-shells', title: 'Background shells a subagent started: in the activity card and the side panel (活动 list and task tab) with that subagent, one still running after it reported, its output; counted in the sidebar as a background task' },
   { id: 'subagent-shell-restart', title: 'Lectern quit and opened again while a subagent\'s background shell runs: still listed running from the subagent\'s transcript' },
   { id: 'subagent-shell-ended', title: 'A subagent\'s background shell ends: finished with its exit code and full output, no background work shown' },
-  { id: 'task-shell-output', title: "Task column: a background shell's command and its output file, appended while it runs" },
-  { id: 'task-redirect-output', title: 'Task column: a background shell that redirected into a file shows that file' },
-  { id: 'task-monitor-output', title: "Task column: a monitor's output file (where Monitor is offered)" },
+  { id: 'task-shell-output', title: "Task tab: a background shell's command and its output file, appended while it runs" },
+  { id: 'task-redirect-output', title: 'Task tab: a background shell that redirected into a file shows that file' },
+  { id: 'task-monitor-output', title: "Task tab: a monitor's output file (where Monitor is offered)" },
   { id: 'close-in-place', title: 'Close conversation: the transcript stays mounted and turns into history' },
   { id: 'history-paging', title: 'Reopen a closed session: first page, then older history' },
   { id: 'resume', title: 'Resume a closed session (--resume) and continue' },
@@ -1755,7 +1755,7 @@ export const SCENARIOS = [
     async run(ctx) {
       const { ui, page, api, sandbox, folders, check, note } = ctx;
       // The main loop launches one subagent; the subagent's own turns are scripted
-      // too (its prompt carries `ccm:sa-child`) and held at gates, so the column is
+      // too (its prompt carries `ccm:sa-child`) and held at gates, so its tab is
       // checked while it runs. Then SendMessage resumes it (`ccm:sa-child2`).
       let agentId;
       api.script('sa-main', ({ step }) => step === 0
@@ -1798,13 +1798,11 @@ export const SCENARIOS = [
         const meta = await poll(() => readFile(file.replace(/\.jsonl$/, '.meta.json'), 'utf8').then(JSON.parse).catch(() => null), Boolean, 5_000);
         note('layout', { transcript: `<project>/<session>/subagents/agent-<agentId>.jsonl`, meta: meta && Object.keys(meta).sort(),
           launch: { status: launched.toolUseResult.status, async: launched.toolUseResult.isAsync } });
-        // The activity card opens the column on it.
+        // The activity card opens its tab in the side panel, the conversation's 活动 list below it.
         if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
         const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
         await section.locator('.activity-float-toggle').click();
-        await section.locator(sel.openSubagent).first().click();
-        await page.locator(sel.subagentColumn).waitFor();
-        await besideTaskList(page);
+        await openTaskBeside(page, section.locator(sel.openSubagent).first());
         const row = page.locator(sel.subagentRow(agentId)), detail = page.locator(sel.subagentDetail(agentId));
         assert.equal(await row.getAttribute('data-state'), 'running');
         await detail.locator(`${sel.user}:has-text("Inspect the folder")`).waitFor({ timeout: 20_000 });
@@ -1891,9 +1889,7 @@ export const SCENARIOS = [
         const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
         await section.waitFor({ timeout: 20_000 });
         await section.locator('.activity-float-toggle').click();
-        await section.locator(sel.openSubagent).first().click();
-        await page.locator(sel.subagentColumn).waitFor();
-        await besideTaskList(page);
+        await openTaskBeside(page, section.locator(sel.openSubagent).first());
         const rows = () => page.locator(`${sel.subagentColumn} .task-column-list button[data-kind="agent"]`).evaluateAll(buttons => buttons.map(row => [row.dataset.agentId, row.dataset.state, row.querySelector('.task-state')?.textContent]));
         await page.waitForFunction(selector => document.querySelectorAll(selector).length >= 3, `${sel.subagentColumn} .task-column-list button[data-kind="agent"]`, { timeout: 20_000 });
         const listed = await rows();
@@ -1913,8 +1909,7 @@ export const SCENARIOS = [
           if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
           const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
           if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
-          await section.locator(sel.openSubagent).first().click();
-          await besideTaskList(page);
+          await openTaskBeside(page, section.locator(sel.openSubagent).first());
         }
         await page.waitForFunction(selector => { const state = document.querySelector(selector)?.dataset.state; return !!state && state !== 'running'; }, sel.subagentRow(more.held), { timeout: 30_000 });
         const meta = JSON.parse(await readFile(await metaPath(more.held), 'utf8'));
@@ -2010,8 +2005,7 @@ export const SCENARIOS = [
         const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
         await section.waitFor({ timeout: 20_000 });
         if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
-        await section.locator(sel.openSubagent).first().click();
-        await besideTaskList(page);
+        await openTaskBeside(page, section.locator(sel.openSubagent).first());
         await page.locator(sel.subagentRow(agentId)).waitFor({ timeout: 20_000 });
       };
       // Its states over 4 s once it is no longer running: the folder is listed about once a second,
@@ -2109,9 +2103,7 @@ export const SCENARIOS = [
       if (!await page.locator('.activity-float').isVisible()) await page.locator(sel.activityPill).click();
       const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: /^终端$/ }) });
       await section.locator('.activity-float-toggle').click();
-      await page.locator(`article.activity-card[data-activity-id="${plain}"] ${sel.openSubagent}`).click();
-      await page.locator(sel.taskColumn).waitFor();
-      await besideTaskList(page);
+      await openTaskBeside(page, page.locator(`article.activity-card[data-activity-id="${plain}"] ${sel.openSubagent}`));
       const detail = page.locator(sel.taskDetail(plain));
       await check('task-shell-output', async () => {
         await detail.locator('.task-output', { hasText: 'ccm-task-plain-1' }).waitFor({ timeout: 30_000 });
@@ -2169,8 +2161,7 @@ export const SCENARIOS = [
         const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '子代理' }) });
         await section.waitFor({ timeout: 20_000 });
         if (!await section.locator(sel.openSubagent).count()) await section.locator('.activity-float-toggle').click();
-        await section.locator(sel.openSubagent).first().click();
-        await besideTaskList(page);
+        await openTaskBeside(page, section.locator(sel.openSubagent).first());
         const row = page.locator(`${sel.taskColumn} .task-column-list button[data-kind="agent"][data-state="running"]`);
         await row.waitFor({ timeout: 20_000 });
         await row.locator('[data-task-progress]', { hasText: label }).waitFor({ timeout: 80_000 });
