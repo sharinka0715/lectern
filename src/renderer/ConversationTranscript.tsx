@@ -15,6 +15,7 @@ import type { ReplyDetail } from "./desktop-state";
 import { DOCK_ITEMS, FADE_LEAVE_MS, FadeController, dockFades, prefersReducedMotion, transcriptFades, type PinnedBox } from "./content-fade";
 import { anchorIndex, keepReading, readingAnchor, takeReading, type ReadingPosition } from "./reading-position";
 import { reportDiagnostic } from "./diagnostics";
+import { ConversationClock } from "./conversation-zone";
 import "./content-fade.css";
 import { t } from '../shared/i18n';
 
@@ -719,7 +720,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const { workspace, messages, historyPage, children } = this.props;
     const cwd = workspace?.cwd ?? "";
     const error = this.state.error?.cursor === historyPage?.cursor ? this.state.error?.message : undefined;
-    return (
+    // Replies' end times and the turn rail's card in this conversation's zone (its machine's, when so chosen).
+    return (<ConversationClock workspace={workspace}>
       <div className="transcript-area" ref={this.area}>
         <div className="conversation-scroll" ref={this.viewport} onScroll={this.onScroll}
           role="region" aria-label={t('composer.messages')} tabIndex={0}
@@ -776,6 +778,6 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
         {this.state.readingEarlier && !!messages?.length && <button type="button" className="scroll-latest" aria-label={t('composer.scrollLatest')}
           onClick={this.scrollToLatest}><ArrowDown size={16} />{t('composer.latest')}</button>}
       </div>
-    );
+    </ConversationClock>);
   }
 }

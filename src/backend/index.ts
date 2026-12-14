@@ -525,8 +525,10 @@ ${presenceReadScript(location.claudeDir)}`;
   private probeHost(machine: Workspace): Promise<HostCheck> {
     return diagnostic.operation('backend.host_check', { kind: machine.kind, host: machine.host, port: machine.port }, async (): Promise<HostCheck> => {
       try {
-        // A test double for claude may not answer --version; only the real CLI is asked.
-        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', codex: this.options.codexCommand ?? 'codex', version: !this.options.claudeCommand });
+        // A test double for claude may not answer --version; only the real CLI is asked. An SSH machine's time zone is
+        // read here, once per machine (the window shows its conversations' times in it); this computer's is the window's own.
+        const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', codex: this.options.codexCommand ?? 'codex',
+          version: !this.options.claudeCommand, timeZone: machine.kind === 'ssh' });
         const { stdout } = await this.transport.run(machine, script, { tag: 'host.tools', timeoutMs: 20_000, maxBytes: 64 * 1024 });
         const tools = parseHostProbe(stdout.toString('utf8'));
         diagnostic.event('backend.host_check.result', { kind: machine.kind, host: machine.host, system: tools.system, distro: tools.distro, managers: tools.managers,

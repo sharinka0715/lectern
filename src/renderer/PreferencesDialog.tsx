@@ -33,7 +33,7 @@ import { SshConnectionSetting } from "./SshConnectionSetting";
 import { PetSettings } from "./PetSettings";
 import { defaultQuitPreferences } from "../shared/quit";
 import { updateText } from "../shared/update-strings";
-import { timeZoneChoices, zoneOffset } from "./quota-time";
+import { timeZoneChoices } from "./quota-time";
 import {
   chatLayoutRanges,
   composerLineRange,
@@ -108,7 +108,7 @@ export function PreferencesDialog({
   hookStatus?: DialogHookStatus;
 }) {
   const settings = useDesktopState();
-  // About 400 zones with their offsets, listed once per opening of the dialog.
+  // This computer's zone (its offset now), each machine's own, and UTC−12 to UTC+12: listed once per opening of the dialog.
   const [zoneChoices] = useState(() => timeZoneChoices());
   const connectionOf = useMachineConnections();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -323,8 +323,7 @@ export function PreferencesDialog({
                 {t('prefs.quotaZone')}
                 <select className="picker" aria-label={t('prefs.quotaZoneLabel')} value={settings.quotaTimeZone}
                   onChange={e => setDesktop({ quotaTimeZone: e.target.value })}>
-                  <option value="">{t('prefs.localZone', { offset: zoneOffset() })}</option>
-                  {zoneChoices.map(({ zone, offset }) => <option key={zone} value={zone}>{t('prefs.zoneOption', { zone, offset })}</option>)}
+                  {zoneChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </label>
               <p>{t('prefs.quotaHelp')}</p>

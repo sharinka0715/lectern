@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BellOff, CircleHelp, Clock, Eye, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
 import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, QuotaWindow, SessionSnapshot, SubscriptionWindow } from "../shared/types";
-import { fullResetTime, quotaCountdown, zoneOffset, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime } from "./quota-time";
+import { fullResetTime, quotaCountdown, zoneTitle, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime, type Zone } from "./quota-time";
 import { tip } from "./Tooltip";
 import type { TipCardData, TipItem, TipLevel, TipMeter } from "./TipCard";
 import { agyCompactThreshold, claudeCompactThreshold } from "../shared/compact-threshold";
@@ -142,8 +142,8 @@ function contextDisplay({
 
 type Props = Pick<SessionSnapshot, 'executionMode' | 'executionModeLastObserved' | 'contextUsage' | 'statusLineManaged' | 'statusLine' | 'endpointBilling'> & {
   showCacheTtl?: boolean; showSubscriptionQuota?: boolean;
-  /** The zone for the 7d refill time; empty or absent: this computer's. */
-  timeZone?: string;
+  /** The zone for the 7d refill time and the cache's expiry: the conversation's (useConversationZone); absent: this computer's. */
+  timeZone?: Zone;
   /** Codex CLI: the mode badge switches Plan mode (Shift+Tab in its idle box); absent while it cannot. */
   onTogglePlanMode?: () => void;
 };
@@ -175,7 +175,7 @@ function cacheState(line: NativeStatusLineObservation | undefined, context: Sess
 
 /** The prompt cache's card: the time left over a bar that drains as the lifetime runs out (its colour turning as the
  * expiry nears), when it expires, the lifetime, and where the figures come from. */
-function cacheCard(cache: ReturnType<typeof cacheState>, ttl: '5m' | '1h' | undefined, now: number, zone?: string): TipCardData {
+function cacheCard(cache: ReturnType<typeof cacheState>, ttl: '5m' | '1h' | undefined, now: number, zone?: Zone): TipCardData {
   const lifetime = ttl === '5m' ? 300 : ttl === '1h' ? 3600 : undefined;
   const left = cache.expires !== undefined && cache.expires > now ? cache.expires - now : undefined;
   const share = left !== undefined && lifetime ? Math.min(100, left / lifetime * 100) : undefined;
@@ -242,7 +242,7 @@ function UsageRing({ percent, tone }: { percent?: number; tone?: string }) {
 }
 
 /** When a window refills: the 5h window (any shorter than a day) counts down, the 7d window shows the time in the chosen zone. */
-function resetTime(slot: QuotaSlot, seconds: number, now: number, zone?: string) {
+function resetTime(slot: QuotaSlot, seconds: number, now: number, zone?: Zone) {
   return slot.countdown ? quotaCountdown(seconds - now) : zonedReset(seconds, now, zone);
 }
 
@@ -273,7 +273,7 @@ function windowShares(window: SubscriptionWindow, precise: boolean) {
 }
 
 /** A window's lines of its hover card: what is used and when it resets. */
-function windowDetail(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: string) {
+function windowDetail(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: Zone) {
   if (window.resetsAt !== undefined && now >= window.resetsAt) return [t('telemetry.resetPassed')];
   const { used, remaining } = windowShares(window, precise);
   return [t('telemetry.windowUsage', { label, used, remaining }),
@@ -285,7 +285,7 @@ const resetIn = (seconds: number) => seconds >= 3600 ? countdown(seconds) : t('t
 
 /** A window on its card: the used share over a bar, then when it resets, how long until then and what is left. A group's
  * (Antigravity CLI) carries the group's name, and a badge when the current model is in it. */
-function windowItems(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: string,
+function windowItems(label: string, window: SubscriptionWindow, now: number, precise: boolean, zone?: Zone,
   group?: { name: string; current: boolean }): TipItem[] {
   const meter = { kind: "meter", label: group?.name ?? "", badge: group?.current ? t('telemetry.cardCurrent') : undefined,
     name: group ? `${group.name} · ${t('telemetry.windowUsedLabel', { label })}` : t('telemetry.windowUsedLabel', { label }) } as const;
@@ -303,7 +303,7 @@ function windowItems(label: string, window: SubscriptionWindow, now: number, pre
 /** `asOf`: the figures are at least this recent (seconds); absent: not known, and the card says so. `agy`: an Antigravity
  * CLI conversation (whole shares on the bar), with its quota groups when signed in with a Google account (every group's
  * window on the card). */
-function quotaMeter(slot: QuotaSlot, window: SubscriptionWindow, now: number, zone?: string, asOf?: number,
+function quotaMeter(slot: QuotaSlot, window: SubscriptionWindow, now: number, zone?: Zone, asOf?: number,
   agy?: { quota?: NativeStatusLineObservation['agyQuota'] }, plan?: string) {
   const label = slot.label;
   const expired = window.resetsAt !== undefined && now >= window.resetsAt;
@@ -329,7 +329,7 @@ function quotaMeter(slot: QuotaSlot, window: SubscriptionWindow, now: number, zo
     ...!sections.length && { value: expired ? t('telemetry.pendingUpdate') : shown, level: expired ? undefined : usageLevel(agy ? Math.round(percent) : percent) },
     // How recent, and the zone of that time and of every reset time on the card.
     subtitle: `${asOf === undefined ? t('telemetry.cardAsOfUnknown') : t('telemetry.cardAsOf', { time: zonedPastTime(asOf, now, zone) })} · ${
-      t('telemetry.cardZoneValue', { zone: zone || t('telemetry.localTimeZone'), offset: zoneOffset(zone) })}`,
+      zoneTitle(zone, now)}`,
     sections: sections.length ? sections : [{ items: windowItems(label, window, now, !!agy, zone) }],
     ...plan && { notes: [t('codexModels.quotaPlan', { plan })] },
   };

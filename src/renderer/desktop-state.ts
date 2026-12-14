@@ -3,7 +3,7 @@ import type { ChatView } from "../shared/types";
 import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
 import { markNavigated } from "./ssh-machines";
-import { validTimeZone } from "./quota-time";
+import { zonePreference } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
 import { fontChoiceOf, type FontSource } from "../shared/theme/fonts";
 import { glassPreferenceOf, type GlassPreference } from "../shared/glass";
@@ -207,7 +207,9 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   historyPageMiB: number;
   showCacheTtl: boolean;
   showSubscriptionQuota: boolean;
-  /** IANA zone for the 7d refill time ("Asia/Shanghai"); "" is this computer's zone. */
+  /** The zone of the 7d refill time and replies' end times: "" this computer's, "machine" each conversation's machine's
+   * own (quota-time.ts MACHINE_ZONE), or a whole-hour UTC offset as IANA's Etc/GMT zone ("Etc/GMT-8" is UTC+8). A
+   * region's zone saved before ("Asia/Shanghai") is read as its offset now (zonePreference). */
   quotaTimeZone: string;
   sidebarOpen: boolean;
   sidebarSort: SidebarSortMode;
@@ -451,7 +453,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,
       showSubscriptionQuota: p.showSubscriptionQuota !== false,
-      quotaTimeZone: typeof p.quotaTimeZone === "string" && validTimeZone(p.quotaTimeZone) ? p.quotaTimeZone : "",
+      quotaTimeZone: zonePreference(p.quotaTimeZone),
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,
       sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
