@@ -64,3 +64,32 @@ test('codex dialogs: folder trust and a command approval answered from cards; fu
     assert.deepEqual(await world.cleanup(), []);
   }
 });
+
+test('codex: a new chat with full access: no consent; where the folder is not trusted yet, its trust dialog first', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
+  const world = await codexWorld({ tmux: 'cxbypassnew', fake: { plans: DEMO_PLANS } });
+  const transport = new Transport(undefined, {});
+  const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', 'cxbypassnew', ...args].map(q).join(' '), world.sandbox.binary);
+  const folder = (id: string, cwd: string): Workspace => ({ id, name: id, kind: 'local', cwd, agent: 'codex' });
+  const fullAccess = async (workspace: Workspace, id: string) => {
+    const result = await until(async () => { const read = await backend.readSession(workspace, id); return codexRead(read)?.screen.composer?.empty && codexRead(read)?.screen.statusLine?.permissions ? read : undefined; }, 'the box with its status line');
+    assert.deepEqual([codexRead(result)?.bypass, cliScreen(result.cli)?.executionMode()?.mode, codexRead(result)?.screen.statusLine?.permissions], [true, 'bypassPermissions', 'Full Access']);
+  };
+  try {
+    // A trusted folder: nothing asks; the start saw Full Access (nothing to tell).
+    const work = folder('codex-bypass-work', world.sandbox.work);
+    const started = await backend.createSession(work, undefined, {}, null, true);
+    assert.equal(started.bypassUnavailable, undefined);
+    await fullAccess(work, started.id);
+    // Not trusted yet: Codex asks about the folder first (a card, the user's to answer), then runs with full access.
+    const untrusted = folder('codex-bypass-untrusted', world.sandbox.untrusted);
+    const asked = await backend.createSession(untrusted, undefined, {}, null, true);
+    assert.equal(asked.bypassUnavailable, undefined, 'nothing told before the trust is answered');
+    const dialog = await until(async () => { const read = await backend.readSession(untrusted, asked.id); return cliScreen(read.cli)?.dialog() ? read : undefined; }, 'the trust dialog');
+    assert.equal(codexRead(dialog)?.screen.dialog?.kind, 'trust');
+    assert.equal(await backend.answerPermission(untrusted, asked.id, dialog.session.paneId!, dialog.panePid!, cliScreen(dialog.cli)!.dialog()!, { kind: 'choose', number: 1 }), true);
+    await fullAccess(untrusted, asked.id);
+  } finally {
+    await transport.dispose();
+    assert.deepEqual(await world.cleanup(), []);
+  }
+});

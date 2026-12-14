@@ -68,7 +68,7 @@ async function harness(t: TestContext) {
     },
     async verifyTerminalPane() {}, async sendMessage() { writes.push('message'); }, async sendKey() { writes.push('key'); },
     async readSession(ws: Workspace, id: string) { return hooks.read(ws, id); },
-    async createSession(_ws: Workspace, choices: unknown) { launches.push(choices); return idle('new').session; }, async resumeSession(_ws: Workspace, id: string) { return idle(id).session; },
+    async createSession(_ws: Workspace, choices: unknown, _file: unknown, _launch: unknown, bypass?: boolean) { launches.push(bypass ? { ...choices as object, bypass } : choices); return idle('new').session; }, async resumeSession(_ws: Workspace, id: string) { return idle(id).session; },
     async discover(ws: Workspace) { return { workspace: ws, sessions: [], panes: [{ active: true, managed: true }] }; },
     invalidateWorkspace() {}, resetRead() {}, async dispose() {},
   } as unknown as Backend;
@@ -367,13 +367,15 @@ test('a new chat starts with chosen rows of the machine list only; nothing inval
   await h.controller.createSession(workspace.id, { model: 'default' });
   await h.controller.createSession(workspace.id, { effort: 'low' });
   await h.controller.createSession(workspace.id);
-  assert.deepEqual(h.launches, [{ model: 'business-model', effort: 'high' }, {}, { effort: 'low' }, {}], '"default" starts without --model');
+  // Full access, chosen in the draft: passed on with the model and effort (backend/bypass-launch.ts).
+  await h.controller.createSession(workspace.id, { effort: 'low', bypass: true });
+  assert.deepEqual(h.launches, [{ model: 'business-model', effort: 'high' }, {}, { effort: 'low' }, {}, { effort: 'low', bypass: true }], '"default" starts without --model');
   for (const [options, error] of [
     [{ model: 'unknown-model' }, /不在这台机器的列表/], [{ model: 'business-model', effort: 'max' }, /不支持这个推理强度/],
     [{ model: '--dangerously-skip-permissions' }, /无效的模型/], [{ effort: 'ultracode' }, /无效的推理强度/],
-    [{ validateMessage: '/doctor' }, /\/doctor/], [{ validateMessage: '/model' }, /模型/],
+    [{ validateMessage: '/doctor' }, /\/doctor/], [{ validateMessage: '/model' }, /模型/], [{ bypass: 'yes' as unknown as boolean }, /无效的新对话选项/],
   ] as const) await assert.rejects(h.controller.createSession(workspace.id, options), error);
-  assert.equal(h.launches.length, 4, 'a refused choice or first message starts nothing');
+  assert.equal(h.launches.length, 5, 'a refused choice or first message starts nothing');
   assert.deepEqual(h.writes, [], 'nothing is switched or saved in the session afterwards');
 });
 

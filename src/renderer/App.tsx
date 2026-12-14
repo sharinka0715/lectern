@@ -16,7 +16,7 @@ import type { PickAction } from "./command-center";
 import { agentMarks } from "./agent-marks";
 import { machineMenu } from "./sidebar-menus";
 import "./workbench-layout.css";
-import type { ChatView } from "../shared/types";
+import type { ChatView, ResumedSession } from "../shared/types";
 import "./workbench.css";
 import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
@@ -77,7 +77,6 @@ const policyFor = (workspace: Workspace, text: string) => CLI_COMMANDS[cliOf(wor
 /** The first message waits for the CLI to start (Antigravity CLI's own wording; the others' named with `{cli}`). */
 const FIRST_QUEUED: Record<CliKind, MessageKey> = { claude: 'app.firstQueued', agy: 'app.firstQueuedAgy', codex: 'app.firstQueued' };
 /** The full-access resume, said for each CLI; none: not offered. */
-const BYPASS_TIP: Record<CliKind, MessageKey | undefined> = { claude: 'app.resumeBypassTip', agy: 'agy.resumeBypassTip', codex: 'codex.resumeBypassTip' };
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
@@ -121,8 +120,7 @@ import { RewindPicker } from "./RewindPicker";
 import { useComposerCompletion } from "./useComposerCompletion";
 import { useComposerFocus } from "./useComposerFocus";
 import { composerPlaceholder, isMessageInputReady } from "./composer-state";
-import { DraftSettings } from "./DraftSettings";
-import type { LaunchChoices } from "../shared/model-catalog";
+import { BYPASS_TIP, DraftSettings, type DraftChoices } from "./DraftSettings";
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
 import { HistoryImportDialog } from "./HistoryImportDialog";
@@ -160,15 +158,16 @@ function errorText(e: unknown) {
 }
 
 const unsentDrafts = new Map<string,string>();
-// A new chat's model and effort, per folder, in memory only: never a default.
-const launchChoicesByFolder = new Map<string, LaunchChoices>();
+// A new chat's model, effort and launch mode (full access or not), per folder, in memory only: never a default.
+const launchChoicesByFolder = new Map<string, DraftChoices>();
+const chosen = (choices: DraftChoices) => choices.model !== undefined || choices.effort !== undefined || !!choices.bypass;
 /** The choices of a first message that did not go out are the folder's again
  * (sending consumed them); nothing chosen keeps whatever the folder has. */
-function keepLaunchChoices(workspaceId: string, choices: LaunchChoices) {
-  if (choices.model !== undefined || choices.effort !== undefined) launchChoicesByFolder.set(workspaceId, choices);
+function keepLaunchChoices(workspaceId: string, choices: DraftChoices) {
+  if (chosen(choices)) launchChoicesByFolder.set(workspaceId, choices);
 }
 /** The first message of a new chat, from its send until Claude Code receives it. */
-interface DraftLaunch { id: string; workspaceId: string; text: string; choices: LaunchChoices; phase: "creating" | "waiting" | "sending"; sessionId?: string; startedAt: number }
+interface DraftLaunch { id: string; workspaceId: string; text: string; choices: DraftChoices; phase: "creating" | "waiting" | "sending"; sessionId?: string; startedAt: number }
 const draftKey = (ws:string,sid:string) => JSON.stringify([ws,sid]);
 /** Text coming back to an input box that may already hold other text: both kept. */
 function mergeDraft(existing: string, text: string) {
@@ -181,6 +180,13 @@ function mergeDraft(existing: string, text: string) {
 type ResumeState = { pending: true; bypass?: boolean } | { error: string; bypass?: boolean } | { notice: string };
 
 const launchNonce = () => crypto.randomUUID().replace(/-/g, '');
+/** Full access asked for, another mode taken (`created`: a new chat's start, else a resume's): what the banner says. */
+function bypassNotice(unavailable: NonNullable<ResumedSession['bypassUnavailable']>, agent: CliKind | undefined, created: boolean) {
+  const mode = executionModeLabel(unavailable.mode) ?? t('telemetry.modeUnknown');
+  const key: MessageKey = unavailable.notice ? created ? 'app.bypassDisabledNew' : 'app.bypassDisabled'
+    : agent === 'codex' ? created ? 'codex.bypassNotAppliedNew' : 'codex.bypassNotApplied' : created ? 'app.bypassNotAppliedNew' : 'app.bypassNotApplied';
+  return t(key, { ...agentWords(agent), mode });
+}
 
 export default function App() {
   // A split can promote a conversation to the other pane during its resume.
@@ -324,6 +330,9 @@ function ChatPane({ view, resumes, setResume }: {
     if (artifactOpener.current?.isConnected) artifactOpener.current.focus({ preventScroll: true });
   }, []);
   const [actionBusy, setBusy] = useState(false);
+  /** The folder whose new chat failed to start with full access (refused as root, consent declined): its error
+   * banner offers a usual start, as a resume's offers a usual resume. */
+  const [bypassStartFailed, setBypassStartFailed] = useState<{ workspaceId: string; error: string }>();
   const resumeState = resumes.get(activityScope);
   const resuming = !!resumeState && 'pending' in resumeState;
   const resumingBypass = resuming && 'bypass' in resumeState && !!resumeState.bypass;
@@ -630,10 +639,10 @@ function ChatPane({ view, resumes, setResume }: {
     onApply(file: string | null): void | Promise<void>; onClose(): void;
   }>();
   const [overrides, setOverrides] = useState<{ sources: SettingsOverrideSource[]; decide(decision: OverrideDecision): void }>();
-  const [draftChoices, setDraftChoicesState] = useState<LaunchChoices>({});
+  const [draftChoices, setDraftChoicesState] = useState<DraftChoices>({});
   useEffect(() => { setDraftChoicesState(launchChoicesByFolder.get(workspaceId) ?? {}); }, [workspaceId]);
-  const setDraftChoices = useCallback((next: LaunchChoices) => {
-    if (next.model !== undefined || next.effort !== undefined) launchChoicesByFolder.set(workspaceId, next);
+  const setDraftChoices = useCallback((next: DraftChoices) => {
+    if (chosen(next)) launchChoicesByFolder.set(workspaceId, next);
     else launchChoicesByFolder.delete(workspaceId);
     setDraftChoicesState(next);
   }, [workspaceId]);
@@ -659,6 +668,7 @@ function ChatPane({ view, resumes, setResume }: {
         patchWorkspace(ws.id, value => ({ ...(value ?? { workspace: ws, panes: [] }), sessions: (value?.sessions ?? []).filter(item => item.id !== sid) }));
         backToDraft(ws, current.text, current.choices);
         setError(t('app.chatStartFailed'), ws);
+        if (current.choices.bypass) setBypassStartFailed({ workspaceId: ws.id, error: t('app.chatStartFailed') });
       }
       return;
     }
@@ -818,7 +828,7 @@ function ChatPane({ view, resumes, setResume }: {
   }, [expandWorkspace, view]);
   /** A first message that did not go out: back to its folder's new chat with the
    * text and the model and effort it was sent with. */
-  function backToDraft(ws: Workspace, text: string, choices: LaunchChoices) {
+  function backToDraft(ws: Workspace, text: string, choices: DraftChoices) {
     keepLaunchChoices(ws.id, choices);
     enterDraft(ws);
     setDraft(d => mergeDraft(d, text));
@@ -1167,8 +1177,7 @@ function ChatPane({ view, resumes, setResume }: {
         if (!shown && sessionRequest.current === selectionRequest) await openSession(workspace.id, sessionId);
       }
       // Full access asked for, another mode taken (turned off by settings): said until dismissed.
-      const mode = bypassUnavailable && (executionModeLabel(bypassUnavailable.mode) ?? t('telemetry.modeUnknown'));
-      setResume(activityScope, mode ? { notice: t(bypassUnavailable.notice ? 'app.bypassDisabled' : 'app.bypassNotApplied', { mode }) } : undefined);
+      setResume(activityScope, bypassUnavailable ? { notice: bypassNotice(bypassUnavailable, workspace.agent, false) } : undefined);
     } catch (e) {
       setResume(activityScope, { error: errorText(e), bypass });
     }
@@ -1242,9 +1251,13 @@ function ChatPane({ view, resumes, setResume }: {
   /** The first message of a new chat: start Claude Code in this folder (with the
    * draft's model and effort for this session only), then hand the message over
    * once its input box is ready (the effect below). Nothing runs before this. */
-  async function sendFromDraft() {
+  async function sendFromDraft(override?: { bypass: false }) {
     const target = workspace;
     if (!target || sessionId || launch || busy || (hostBlocked && !disconnected) || !draft.trim()) return;
+    // The error banner's 「普通启动」 after full access failed: this start and the draft's choice from now on.
+    const draftNow: DraftChoices = override ? { model: draftChoices.model, effort: draftChoices.effort } : draftChoices;
+    if (override) setDraftChoices(draftNow);
+    setBypassStartFailed(undefined);
     const text = draft, command = text.trim(), policy = policyFor(target, command);
     if (policy.kind === 'block') { setError(policy.message, target); return; }
     if (policy.kind === 'route' && (policy.target === 'model' || policy.target === 'effort')) {
@@ -1254,7 +1267,7 @@ function ChatPane({ view, resumes, setResume }: {
     if (policy.kind === 'route' && policy.target === 'goal') { setDraft(''); showToast(t('app.goalNone')); return; }
     if (policy.kind === 'route' && policy.target === 'btw') { setError(t('composer.btwDraft'), target); return; }
     if (policy.kind === 'route') { setError(t('app.draftNoRewind'), target); return; }
-    const id = `outgoing:${Date.now()}`, choices = draftChoices, request = sessionRequest.current;
+    const id = `outgoing:${Date.now()}`, choices = draftNow, request = sessionRequest.current;
     if (disconnected && target.host) {
       if (!await reconnectToSend(target) ||
           sessionRequest.current !== request || unsentDrafts.get(draftKey(target.id, "")) !== text) return;
@@ -1294,7 +1307,9 @@ function ChatPane({ view, resumes, setResume }: {
     setBusy(true);
     setLaunch({ id, workspaceId: target.id, text, choices, phase: 'creating', startedAt: Date.now() });
     try {
-      const next = await window.desktop.createSession(target.id, { ...choices, validateMessage: text, settingsFile: draftFile, launch: newLaunch });
+      const { bypassUnavailable, ...next } = await window.desktop.createSession(target.id, { ...choices, validateMessage: text, settingsFile: draftFile, launch: newLaunch });
+      // Full access asked for, another mode taken: said in the new chat until dismissed, as after a resume.
+      if (bypassUnavailable) setResume(JSON.stringify([target.id, next.id]), { notice: bypassNotice(bypassUnavailable, target.agent, true) });
       patchWorkspace(target.id, current => ({ ...(current ?? { workspace: target, panes: [] }),
         sessions: [next, ...(current?.sessions ?? []).filter(item => item.id !== next.id)] }));
       if (!mounted.current || sessionRequest.current !== request || selected.current.workspaceId !== target.id || selected.current.sessionId) {
@@ -1322,6 +1337,8 @@ function ChatPane({ view, resumes, setResume }: {
       setOutgoing(current => current?.id === id ? undefined : current);
       setLaunch(undefined);
       keepLaunchChoices(target.id, choices);
+      // A start with full access that failed (refused as root, …): the way on is a usual start, as for a resume.
+      if (choices.bypass) setBypassStartFailed({ workspaceId: target.id, error: errorText(e) });
       // Still (or again) in this folder's new chat, even if it was reopened meanwhile:
       // the text and choices come back where the user sees them.
       if (mounted.current && selected.current.workspaceId === target.id && !selected.current.sessionId) {
@@ -1879,6 +1896,8 @@ function ChatPane({ view, resumes, setResume }: {
   const resumeError = savedSessionReady && !currentError && resumeState && 'error' in resumeState ? resumeState.error : '';
   // After a refusal of full access (as root) or a declined consent, the way on is a usual resume.
   const bypassFallback = !!resumeError && !!resumeState && 'error' in resumeState && !!resumeState.bypass;
+  // A new chat that failed to start with full access: its message is back in the box, a usual start the way on.
+  const startFallback = !sessionId && !!workspaceId && bypassStartFailed?.workspaceId === workspaceId && !!error && bypassStartFailed.error === error;
   const resumeNotice = !!paneId && resumeState && 'notice' in resumeState ? resumeState.notice : '';
   const bannerText = currentError || resumeError;
   const bannerOrigin = error ? errorState.origin ?? workspace : workspace;
@@ -2148,9 +2167,14 @@ function ChatPane({ view, resumes, setResume }: {
             {bannerOrigin?.kind === "ssh" && bannerOrigin.host && needsSshLogin(bannerText) && <button
               onClick={() => loginTo({ host: bannerOrigin.host!, port: bannerOrigin.port })}>{t('app.login', { machine: machineLabel(bannerOrigin) })}</button>}
             <button
-              disabled={!!resumeError && (busy || hostBlocked)}
+              disabled={(!!resumeError || startFallback) && (busy || hostBlocked)}
               onClick={() => {
-                if (resumeError) {
+                if (startFallback) {
+                  // As 「普通续接」 for a resume: the draft starts normally now, its full access choice dropped.
+                  setDraftChoices({ model: draftChoices.model, effort: draftChoices.effort });
+                  setError("");
+                  void sendFromDraft({ bypass: false });
+                } else if (resumeError) {
                   // A refused or declined full access falls back to a usual resume.
                   void resume(false);
                 } else if (error && errorState.origin && errorState.origin.id !== workspace?.id) {
@@ -2166,7 +2190,7 @@ function ChatPane({ view, resumes, setResume }: {
                 }
               }}
             >
-              {t(bypassFallback ? 'app.resumeNormally' : 'app.retry')}
+              {t(bypassFallback ? 'app.resumeNormally' : startFallback ? 'app.startNormally' : 'app.retry')}
             </button>
             <button
               className="icon-button"
@@ -2305,13 +2329,18 @@ function ChatPane({ view, resumes, setResume }: {
                   void openSession(workspace.id, sessionId);
                   return;
                 }
-                // "No, exit" before a new chat's first message: back to that new chat, message intact.
+                // "No, exit" before a new chat's first message: back to that new chat, message intact. Full access
+                // declined there: said so, a usual start the way on (as a resume's usual resume).
                 if (launch?.sessionId === sessionId) {
                   const { text, choices } = launch;
                   setOutgoing(o => o?.id === launch.id ? undefined : o);
                   setLaunch(undefined);
                   patchWorkspace(workspace.id, current => ({ ...(current ?? { workspace, panes: [] }), sessions: (current?.sessions ?? []).filter(item => item.id !== sessionId) }));
                   backToDraft(workspace, text, choices);
+                  if (directoryTrust.kind === "bypass") {
+                    setError(t('app.bypassDeclinedNew'), workspace);
+                    setBypassStartFailed({ workspaceId: workspace.id, error: t('app.bypassDeclinedNew') });
+                  }
                 } else selectWorkspace(workspace);
               }}
             />

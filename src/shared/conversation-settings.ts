@@ -3,7 +3,9 @@ import { isEffortLevel, isModelValue, type EffortLevel, type ModelCatalog } from
 
 export interface SettingsLaunch { id: string; nonce: string }
 export interface SettingsInspection { launch?: boolean; sessionId?: string; nonce?: string }
-export interface NewConversationOptions { model?: string; effort?: string; validateMessage?: string; settingsFile?: string | null; launch?: SettingsLaunch }
+/** A new chat's first send: `bypass` starts its CLI with full access (Claude Code's and Antigravity CLI's
+ * --dangerously-skip-permissions, Codex CLI's --dangerously-bypass-approvals-and-sandbox), as a resume with full access does. */
+export interface NewConversationOptions { model?: string; effort?: string; validateMessage?: string; settingsFile?: string | null; launch?: SettingsLaunch; bypass?: boolean }
 /** Antigravity CLI through an enterprise model gateway: the model and effort a conversation runs with, given at launch
  * (agy can't change the effort mid-conversation, and resumes on its default model unless told). */
 export interface AgyLaunchChoices { model?: string; effort?: EffortLevel }

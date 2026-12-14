@@ -816,7 +816,8 @@ exit 1`;
   }
   private async launchCommand(workspace: Workspace, location: Location, sessionId: string, resume: boolean,
     title: string | undefined, choices: LaunchChoices, settingsFile: string | null, nonce?: string, bypass = false) {
-    const flags = resume || title !== undefined ? bypass && title === undefined ? [BYPASS_FLAG] : [] : launchChoiceArgs(choices);
+    // A temporary rename (`title`) never runs with full access; a new chat may (its model and effort too).
+    const flags = [...(resume || title !== undefined ? [] : launchChoiceArgs(choices)), ...(bypass && title === undefined ? [BYPASS_FLAG] : [])];
     const invocation = await this.claudeInvocation(workspace, location, { statusLineFor: title === undefined ? sessionId : undefined, nonce, settingsFile, fileId: sessionId });
     const command = [...invocation.argv, ...invocation.settingsArgs, ...flags, resume ? '--resume' : '--session-id', sessionId, ...(title === undefined ? [] : ['--name', title])].map(q).join(' ');
     // The live preview uses Claude Code's 256-colour markers when available.
@@ -870,7 +871,7 @@ exit 1`;
   }
   private async launch(workspace: Workspace, sessionId: string, resume: boolean, name?: string, choices: LaunchChoices = {}, selectedFile?: string | null, nonce?: string,
     bypass = false): Promise<ResumedSession> {
-    return diagnostic.operation('backend.launch', { workspaceId: workspace.id, sessionId, action: resume ? bypass ? 'resume-bypass' : 'resume' : 'create' }, async () => {
+    return diagnostic.operation('backend.launch', { workspaceId: workspace.id, sessionId, action: `${resume ? 'resume' : 'create'}${bypass ? '-bypass' : ''}` }, async () => {
     // A new or resumed conversation needs both: refuse with what to install, not a shell error.
     await this.requireTools(workspace, ['tmux', 'claude']);
     const location = await this.locate(workspace);
@@ -910,7 +911,7 @@ exit 1`;
     const created = stdout.toString('utf8').trim(); assertPaneId(created);
     paneId = created;
     await this.writeBinding(workspace, location, sessionId, paneId, 'exact', file);
-    const bypassUnavailable = bypass ? await this.startBypass(workspace, paneId) : undefined;
+    const bypassUnavailable = bypass ? await this.startBypass(workspace, paneId, !resume) : undefined;
     if (staged) await this.waitForSettingsStartup(workspace, paneId);
     if (!resume) await this.options.conversationSettings?.save(workspace, sessionId, file);
     this.assertCurrentWorkspace(workspace, revision);
@@ -944,7 +945,7 @@ exit 1`, { tag: 'settings.launch.ready', timeoutMs: 35_000, maxBytes: 0 }).catch
    * Code draws its consent (a card answers it) or the conversation, and from then on the pane goes with
    * its process as usual. Without the consent, the footer then tells the mode it took: settings can turn
    * full access off (bypass-launch.ts). A failed read leaves the pane as it is. */
-  private async startBypass(workspace: Workspace, paneId: string): Promise<ResumedSession['bypassUnavailable']> {
+  private async startBypass(workspace: Workspace, paneId: string, created = false): Promise<ResumedSession['bypassUnavailable']> {
     const capture = this.tmux('capture-pane', '-p', '-t', paneId), usual = this.tmux('set-option', '-w', '-t', paneId, 'remain-on-exit', 'off');
     let output: string;
     try {
@@ -972,7 +973,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
     // Exited: who ran it and the pane's IS_SANDBOX (session, else global), then its screen and history.
     const root = state === 'exited' && rest[0] === 'uid=0' && rest[1] !== 'sandbox=IS_SANDBOX=1';
     diagnostic.event('backend.bypass.start', { workspaceId: workspace.id, paneId, state, ...(state === 'exited' && { root }) });
-    if (state === 'exited' || state === 'gone') throw new Error(bypassRefusal(rest.slice(state === 'exited' ? 2 : 0).join('\n'), root));
+    if (state === 'exited' || state === 'gone') throw new Error(bypassRefusal(rest.slice(state === 'exited' ? 2 : 0).join('\n'), root, created));
     if (state !== 'started') return;
     for (const end = Date.now() + 10_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 300))) {
       const screen = await this.transport.run(workspace, capture, { tag: 'bypass.launch.mode', maxBytes: 256 * 1024 }).then(result => result.stdout.toString('utf8'), () => '');
@@ -993,11 +994,12 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   uploadAttachment(workspace: Workspace, name: string, data: Buffer): Promise<string> {
     return uploadAttachment(this.transport, validateWorkspace(workspace), name, data);
   }
-  async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }): Promise<SessionInfo> {
+  /** `bypass`: with full access, as resumeSession's (a refusal throws, another mode is told). */
+  async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }, bypass = false): Promise<ResumedSession> {
     const cli = this.cli(workspace);
-    if (cli) return cli.createSession(workspace, launch, choices, file);
+    if (cli) return cli.createSession(workspace, launch, choices, file, bypass);
     if (launch) assertSessionId(launch.id);
-    return this.launch(workspace, launch?.id ?? randomUUID(), false, undefined, choices, file, launch?.nonce);
+    return this.launch(workspace, launch?.id ?? randomUUID(), false, undefined, choices, file, launch?.nonce, bypass);
   }
   async renameSession(workspace: Workspace, sessionId: string, value: string): Promise<SessionInfo> {
     const cli = this.cli(workspace);

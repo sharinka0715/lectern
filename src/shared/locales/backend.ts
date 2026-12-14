@@ -149,4 +149,7 @@ export const backend = {
   bypassRoot: ['Claude Code 不允许以 root 身份使用完全放行（--dangerously-skip-permissions），会话没有续接。除非目标机是隔离的沙箱（这时可以在那里设置 IS_SANDBOX=1），请改用普通续接。',
     'Claude Code refuses full access (--dangerously-skip-permissions) as root, so the conversation was not resumed. Unless the machine is an isolated sandbox (there you can set IS_SANDBOX=1), resume it normally.'],
   bypassExited: ['以完全放行方式启动后，Claude Code 立即退出了，会话没有续接。{detail}', 'Claude Code exited right after starting with full access, so the conversation was not resumed. {detail}'],
+  bypassRootNew: ['Claude Code 不允许以 root 身份使用完全放行（--dangerously-skip-permissions），新对话没有启动。除非目标机是隔离的沙箱（这时可以在那里设置 IS_SANDBOX=1），请改用普通启动。',
+    'Claude Code refuses full access (--dangerously-skip-permissions) as root, so the new chat did not start. Unless the machine is an isolated sandbox (there you can set IS_SANDBOX=1), start it normally.'],
+  bypassExitedNew: ['以完全放行方式启动后，Claude Code 立即退出了，新对话没有启动。{detail}', 'Claude Code exited right after starting with full access, so the new chat did not start. {detail}'],
 } as const satisfies Namespace;

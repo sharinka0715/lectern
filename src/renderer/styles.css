@@ -1417,6 +1417,9 @@ button.session-execution-mode:hover { background: var(--hover); }
 .session-setting-trigger:hover:not(:disabled), .session-setting-trigger.selected { background: var(--hover); color: var(--text); }
 .session-setting-trigger:disabled { opacity: .55; }
 .session-setting-trigger .mini-claude { font-size: 16px; line-height: 16px; }
+/* A new chat to start with full access says so in warning colours, as its menu row does. */
+.launch-mode-trigger[data-launch-mode="bypass"] { background: var(--warning-bg); color: var(--warning); }
+.launch-mode-trigger[data-launch-mode="bypass"] > svg, .launch-mode-menu .setting-option[data-option-value="bypass"] > svg:first-child { color: var(--warning); }
 .session-setting-menu {
   position: absolute;
   bottom: calc(100% + 10px);

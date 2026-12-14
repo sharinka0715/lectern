@@ -29,6 +29,8 @@ const allVariants = [
   { id: 'accept', answer: ['Down', 'Enter'], turn: true, again: true },
   ...(root ? [{ id: 'root', root: true }] : []),
   { id: 'disabled', userSettings: { permissions: { disableBypassPermissionsMode: 'disable' } } },
+  // A new conversation (Lectern's new chat with full access) in a folder not trusted yet: which dialog comes first.
+  { id: 'new-untrusted', fresh: true, answer: ['Down', 'Enter'] },
 ];
 const only = (option('--variants') ?? '').split(',').filter(Boolean);
 const variants = only.length ? allVariants.filter(variant => only.includes(variant.id)) : allVariants;
@@ -37,6 +39,7 @@ const footerMode = screen => screen.split('\n').map(row => row.trim()).filter(Bo
 const composerReady = screen => /^❯\s*$/m.test(screen) && /^\s*─{20,}/m.test(screen);
 const consent = screen => /WARNING: Claude Code running in Bypass Permissions mode/.test(screen);
 const prompt = screen => /Do you want to (?:proceed|make this edit|create)/.test(screen);
+const trustPrompt = screen => /Yes, I trust this (?:folder|directory)/.test(screen);
 
 /** Distinct screens of one pane until `until(screen)`, the pane's process exits or the time runs out. */
 async function sample(sandbox, pane, ms, until) {
@@ -110,8 +113,16 @@ for (const version of versions) {
       await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(userSettings), ...variant.userSettings }));
       const env = { ...sandbox.env, ...(root && !variant.root && { IS_SANDBOX: '1' }) };
       const record = { userSettings: variant.userSettings, answer: variant.answer };
-      pane = launch(sandbox, env, [BYPASS, '--resume', sessionId], cwd);
-      record.startup = await sample(sandbox, pane, 15_000, screen => composerReady(screen) || consent(screen));
+      const fresh = variant.fresh ? path.join(sandbox.work, `bypass-new-${Date.now() % 100000}`) : undefined;
+      if (fresh) await mkdir(fresh, { recursive: true });
+      pane = launch(sandbox, env, [BYPASS, ...(fresh ? ['--session-id', crypto.randomUUID()] : ['--resume', sessionId])], fresh ?? cwd);
+      record.startup = await sample(sandbox, pane, 15_000, screen => composerReady(screen) || consent(screen) || trustPrompt(screen));
+      if (fresh && trustPrompt(record.startup.at(-1) ?? '')) {
+        // Trusted from its first choice; then what follows.
+        record.trustFirst = true;
+        await keys(sandbox, pane, ['Enter']);
+        record.startup.push(...await sample(sandbox, pane, 15_000, screen => composerReady(screen) || consent(screen)));
+      }
       record.consent = consent(record.startup.at(-1) ?? '');
       if (record.consent && variant.answer) {
         await keys(sandbox, pane, variant.answer);
@@ -164,5 +175,5 @@ for (const version of versions) {
     await writeFile(path.join(dir, 'probe.json'), JSON.stringify(result, null, 2));
   }
   for (const [id, r] of Object.entries(result.variants))
-    console.log(`${version} ${id}: consent=${r.consent} dead=${r.dead} exit=${r.exitStatus ?? ''} mode="${r.mode}" prompts=${r.prompts?.length ?? ''} probe=${r.probeFile ?? ''} settings=${r.settingsWritten ?? ''} again=${JSON.stringify(r.again && { consent: r.again.consent, mode: r.again.mode })} cycle=${JSON.stringify(r.cycle ?? '')}`);
+    console.log(`${version} ${id}: trustFirst=${!!r.trustFirst} consent=${r.consent} dead=${r.dead} exit=${r.exitStatus ?? ''} mode="${r.mode}" prompts=${r.prompts?.length ?? ''} probe=${r.probeFile ?? ''} settings=${r.settingsWritten ?? ''} again=${JSON.stringify(r.again && { consent: r.again.consent, mode: r.again.mode })} cycle=${JSON.stringify(r.cycle ?? '')}`);
 }

@@ -275,11 +275,12 @@ export class AgyBackend implements CliBackend {
     });
     return states;
   }
-  /** `file`: the conversation's own settings file, kept for it (its resumes start with it again, as Claude Code's do). */
-  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null): Promise<SessionInfo> {
+  /** `file`: the conversation's own settings file, kept for it (its resumes start with it again, as Claude Code's do).
+   * `bypass`: with agy's --dangerously-skip-permissions, as resumeSession's. */
+  async createSession(workspace: Workspace, launch?: { id: string }, choices: LaunchChoices = {}, file: string | null = null, bypass = false): Promise<SessionInfo> {
     const id = launch?.id && UUID.test(launch.id) ? launch.id.toLowerCase() : randomUUID();
     this.provisional.add(id);
-    const session = await this.launch(workspace, id, undefined, undefined, choices, false, file);
+    const session = await this.launch(workspace, id, undefined, undefined, choices, bypass, file);
     await this.memory?.saveSettingsFile?.(workspace, id, normalizeSettingsPath(file));
     return session;
   }
