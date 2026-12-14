@@ -63,8 +63,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Buttons are rounded rectangles without outlines, and fields, tick boxes, progress bars, segmented controls and the missing-tmux notice have a new look.'],
       ['使用说明按「做什么 → 怎么做」重写并加了目录；使用说明、更新说明、诊断日志和绑定会话可以点外面关闭。',
         'The user guide is rewritten as what you want to do and how, with contents, and the guide, what\'s new, the diagnostic logs and binding a session close with a click outside.'],
-      ['新对话页签的标题改为灰色（斜体留给预览页签）；文件预览的默认行高和正文字号调小一点，自己调过的不变。',
-        'A new chat\'s tab title is grey rather than italic (italics mark the preview tab); file previews default to tighter lines and smaller text, unless you changed them.'],
+      ['新对话页签的标题改为灰色（斜体留给预览页签）；文件预览的代码和正文默认 12 px、行距更紧，自己调过的不变。',
+        'A new chat\'s tab title is grey rather than italic (italics mark the preview tab); file previews default to 12 px code and text with tighter lines, unless you changed them.'],
     ],
     fixes: [
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',

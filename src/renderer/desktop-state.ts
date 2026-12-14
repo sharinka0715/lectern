@@ -139,18 +139,19 @@ export const chatLayoutRanges = [
 ] as const;
 type ChatLayout = typeof defaultChatLayout;
 /** The right-hand file preview. Sizes are absolute, like the tool summary size. UI v3 (layoutRev 1) made the panel
- * denser, as VS Code's editor: code lines 130% (was 140), text 14 px (was 15) at 135% (was 140). */
+ * denser, as VS Code's editor: code and text 12 px (the user's choice; were 13 and 15), code lines 130% (was 140), text
+ * lines 135% (was 140). */
 export const defaultPreview = {
-  previewCodeFontSize: 13,
+  previewCodeFontSize: 12,
   previewCodeLineHeight: 130,
-  previewTextFontSize: 14,
+  previewTextFontSize: 12,
   previewTextLineHeight: 135,
   previewWrap: true,
   previewLineNumbers: true,
   previewHighlight: true,
 };
 /** The defaults before layoutRev 1: a saved value equal to one of them was most likely never chosen, and moves on. */
-const previewDefaultsBefore = { previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 } as const;
+const previewDefaultsBefore = { previewCodeFontSize: 13, previewCodeLineHeight: 140, previewTextFontSize: 15, previewTextLineHeight: 140 } as const;
 /** The revision of the layout defaults the preferences were saved under (none: before UI v3). */
 export const layoutRevision = 1;
 export const previewRanges = [
