@@ -6,10 +6,10 @@
 .task-column-list { flex: 1 1 0; min-height: 0; margin: 0; padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); overflow-y: auto; }
 .task-group ul { list-style: none; margin: 0; padding: 0; }
 .task-group h3 { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr); align-items: center; gap: 6px;
-  min-height: var(--tree-row-h); margin: 0; padding: 0 12px; color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); letter-spacing: .04em; text-transform: uppercase; }
+  min-height: var(--tree-row-h); margin: 0; padding: 0 var(--side-list-pad); color: var(--muted); font-size: var(--side-list-small); font-weight: var(--fw-semibold); letter-spacing: .04em; text-transform: uppercase; }
 .task-group h3 .activity-tally { font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; line-height: 1.4; }
-.task-column-list button { width: 100%; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 12px 0 20px; border-radius: 0;
-  background: transparent; color: var(--text); text-align: left; font-size: var(--text-meta); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.task-column-list button { width: 100%; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 var(--side-list-pad) 0 calc(var(--side-list-pad) + 10px); border-radius: 0;
+  background: transparent; color: var(--text); text-align: left; font-size: var(--side-list-font); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .task-column-list button:has(.task-progress) { min-height: calc(38 * var(--ui-px)); }
 .task-column-list button:hover { background: var(--hover); }
 .task-column-list button[aria-current="true"] { background: var(--selected, var(--hover)); }
@@ -22,14 +22,14 @@
 .task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(1 * var(--ui-px)); }
 .task-name { min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; }
 /* Claude Code's progress label of a running subagent, under its description. */
-.task-progress { min-width: 0; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.task-progress { min-width: 0; color: var(--muted); font-size: var(--side-list-small); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .task-name, .task-name small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.task-name small { flex-shrink: 1; color: var(--muted); font-size: var(--text-caption); }
-.task-state { flex: none; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; text-align: right; }
+.task-name small { flex-shrink: 1; color: var(--muted); font-size: var(--side-list-small); }
+.task-state { flex: none; color: var(--muted); font-size: var(--side-list-small); font-variant-numeric: tabular-nums; text-align: right; }
 .task-column-list button[data-state="running"] .task-state { color: var(--accent); }
 
 .subagent-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.subagent-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: calc(4 * var(--ui-px)) 12px; }
+.subagent-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: calc(4 * var(--ui-px)) var(--side-list-pad); }
 .subagent-detail-head strong { flex: 1 1 60%; min-width: 0; font-size: var(--text-meta); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .subagent-detail-head small { flex-basis: 100%; color: var(--muted); font-size: var(--text-caption); }
 .subagent-progress { flex-basis: 100%; min-width: 0; margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-caption); }
@@ -47,7 +47,8 @@
    main conversation's (its bubbles and cards keep the paper's colours, the same as the conversation's). */
 .subagent-detail { --chat-line-height: 1.4; }
 .subagent-detail .transcript-area { min-width: 0; container-type: inline-size; }
-.subagent-detail .conversation { width: calc(100% - 20px); padding-top: calc(6 * var(--ui-px)); }
+/* As wide as the lists beside it leave: the same sides (--side-list-pad) left and right. */
+.subagent-detail .conversation { width: auto; margin-inline: var(--side-list-pad); padding-top: calc(6 * var(--ui-px)); }
 .subagent-detail .conversation-intro { display: none; }
 .subagent-detail .message { margin-bottom: calc(10 * var(--ui-px)); }
 .subagent-detail :is(.message-content, .markdown, .user-text) { font-size: var(--text-label); }
@@ -61,7 +62,7 @@ button.task-subagent { justify-content: flex-start; color: var(--accent); cursor
 button.task-subagent:hover { text-decoration: underline; }
 .task-subagent svg { flex: none; }
 /* A shell: its command in a light block, its output straight on the paper like a terminal panel's (UI v3, V03). */
-.task-detail-command { flex-shrink: 0; padding: calc(2 * var(--ui-px)) 12px calc(4 * var(--ui-px)); }
+.task-detail-command { flex-shrink: 0; padding: calc(2 * var(--ui-px)) var(--side-list-pad) calc(4 * var(--ui-px)); }
 .task-detail-label { display: flex; align-items: center; gap: 8px; min-height: var(--tree-row-h); margin-bottom: 0; color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
 .task-detail-label small { font-weight: var(--fw-medium); }
 .task-detail-label > span:first-child { flex: 1; }

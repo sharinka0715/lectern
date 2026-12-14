@@ -18,7 +18,7 @@
 .side-panel:has(:is(.side-resize, .side-sash)[data-dragging]) :is(iframe, video, audio) { pointer-events: none; }
 
 /* A group: its strip, its path row, maybe a note, its content. */
-.side-group { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side-bg); }
+.side-group { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--side-bg); container-type: inline-size; }
 /* Between two groups: a hairline, 4 each side to grab, the grabber in its middle. */
 .side-sash { position: relative; flex: none; z-index: 7; height: 1px; margin: calc(-4 * var(--ui-px)) 0; padding: calc(4 * var(--ui-px)) 0; background: var(--side-line) content-box;
   cursor: row-resize; touch-action: none; user-select: none; outline: none; }
@@ -70,7 +70,7 @@
 
 /* Under the strip, one 22-high row for the shown tab (VS Code's breadcrumbs): where it is (its conversation first,
    when it has one), then its facts, then its own tools as 20-square icon keys. */
-.side-crumbs { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--tree-row-h); padding: 0 6px 0 12px; background: var(--side-bg);
+.side-crumbs { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--tree-row-h); padding: 0 8px 0 var(--side-list-pad); background: var(--side-bg);
   color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
 .side-path { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; overflow: hidden; }
 .side-path > :is(span, button) { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
@@ -94,7 +94,7 @@
 .side-state { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary-text); }
 .side-state .side-tab-dot { width: 6px; height: 6px; }
 /* A note under the path row: a conversation not on screen (its content stopped there), a task gone from its list. */
-.side-note { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 12px; background: var(--page-surface-muted);
+.side-note { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 var(--side-list-pad); background: var(--page-surface-muted);
   color: var(--secondary-text); font-size: var(--text-caption); }
 /* The content: each kept tab's own (hidden ones are not laid out), filling the group and scrolling by itself. */
 .side-body { position: relative; flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -113,7 +113,7 @@
 /* The contents in a tab: the file preview, the lists and the task details fill it (their own sheets size the rest). */
 .side-body .artifact-drawer { position: static; width: auto; max-width: none; border-left: 0; box-shadow: none; background: var(--side-bg); }
 .side-body :is(.subagent-detail, .task-detail) { flex: 1 1 0; }
-.side-body .subagent-detail > .subagent-progress { flex: none; min-height: var(--tree-row-h); padding: 0 12px; }
+.side-body .subagent-detail > .subagent-progress { flex: none; min-height: var(--tree-row-h); padding: 0 var(--side-list-pad); }
 .side-body .subagent-detail-head:empty, .side-body .subagent-detail-head[hidden] { display: none; }
 /* A file's icon on its tab and in its path row, coloured by kind like the tree's. */
 .side-tab-icon[data-kind="script"] { color: var(--file-icon-script); }

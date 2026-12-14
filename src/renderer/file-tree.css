@@ -2,8 +2,8 @@
    a 16 icon, 6 to the name; the name at the meta size; hover and selection as plain tints, the keyboard's row with a 1px
    accent outline inside; guide lines at each level while the pointer or the focus is in the tree, the selection's
    folder's stronger. On the panel's paper, like the file it opens. */
-.file-tree { flex: 1 1 0; min-height: 0; overflow: hidden auto; padding-bottom: var(--tree-row-h); background: var(--side-bg); color: var(--text); font-size: var(--text-meta); outline: none; }
-.tree-row { position: relative; display: flex; align-items: center; height: var(--tree-row-h); padding: 0 10px 0 calc(4px + var(--depth, 0) * var(--tree-indent)); color: var(--text);
+.file-tree { flex: 1 1 0; min-height: 0; overflow: hidden auto; padding: calc(4 * var(--ui-px)) 0 var(--tree-row-h); background: var(--side-bg); color: var(--text); font-size: var(--side-list-font); outline: none; }
+.tree-row { position: relative; display: flex; align-items: center; height: var(--tree-row-h); padding: 0 var(--side-list-pad) 0 calc(var(--side-list-pad) - 2px + var(--depth, 0) * var(--tree-indent)); color: var(--text);
   white-space: nowrap; cursor: default; outline: none; user-select: none; }
 .tree-row[role="treeitem"]:hover { background: var(--hover); }
 .tree-row[aria-selected="true"] { background: var(--selected); }
@@ -18,7 +18,7 @@
 .tree-icon[data-kind="style"] { color: var(--file-icon-style); }
 .tree-icon[data-kind="media"] { color: var(--file-icon-media); }
 .tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tree-badge { flex: none; margin-left: auto; padding-left: 8px; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.tree-badge { flex: none; margin-left: auto; padding-left: 8px; color: var(--muted); font-size: var(--side-list-small); font-variant-numeric: tabular-nums; }
 /* Files this conversation changed: the name and a letter at the end in the changed colour (VS Code's git marks). */
 .tree-row[data-change="M"] :is(.tree-name, .tree-badge) { color: var(--file-icon-data); }
 .tree-row[data-change="A"] :is(.tree-name, .tree-badge) { color: var(--file-icon-media); }
@@ -27,8 +27,8 @@
 .tree-note[data-error] { color: var(--danger); }
 .tree-more { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .tree-more:hover { text-decoration: underline; }
-/* Guides on each level's arrow (12 + 8 a level), shown while the pointer or the focus is in the tree. */
-.tree-guide { position: absolute; top: 0; bottom: 0; left: calc(12px + var(--level, 0) * var(--tree-indent)); width: 1px; background: var(--tree-guide); opacity: 0;
+/* Guides on each level's arrow (the side's 12 + 8, + 8 a level), shown while the pointer or the focus is in the tree. */
+.tree-guide { position: absolute; top: 0; bottom: 0; left: calc(var(--side-list-pad) + 6px + var(--level, 0) * var(--tree-indent)); width: 1px; background: var(--tree-guide); opacity: 0;
   transition: opacity 100ms linear; pointer-events: none; }
 .tree-guide[data-active] { background: var(--tree-guide-active); }
 .file-tree:is(:hover, :focus-within) .tree-guide { opacity: 1; }
