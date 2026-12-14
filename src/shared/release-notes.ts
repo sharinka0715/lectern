@@ -89,6 +89,8 @@ export const releaseNotes: ReleaseNote[] = [
         'A new Codex chat sent its first message before Codex had loaded (around the folder trust dialog) and put the refused message back; it now goes once Codex is ready, and declining trust puts it back.'],
       ['Codex 停在没有输入框的界面（如拒绝信任后的 Agent Command Center）时被当成空闲，新对话首条消息会发给已结束的 Codex；现在不会。',
         "Codex showing no input box (such as the Agent Command Center after declining trust) read as idle, so a new chat's first message could go to a Codex being ended; it no longer does."],
+      ['用 /side 旁问后，较慢的机器上 Codex 的旁问归档确认可能没关掉，之后发消息或改名会提示「原生输入正在使用」；现在每一步生效后才继续。',
+        "After a /side question, a slow machine could leave Codex's archive confirmation for it open, and the next message or rename was refused as input busy; each step now waits until it shows."],
       ['从 ~/.ssh/config 导入主机的弹窗开着时按 Esc，下面的设置也会一起关掉；现在只关闭导入弹窗。',
         'Pressing Esc in the dialog importing hosts from ~/.ssh/config also closed Settings beneath it; now only the import dialog closes.'],
     ],

@@ -69,7 +69,8 @@ try {
   const dump = async error => {
     console.error('FAILED', error?.message ?? error);
     const id = pane();
-    console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).slice(-24).join('\n'));
+    // The whole pane (40 rows): a dialog of Codex's may be at its top (the side's archive question).
+    console.error('PANE\n' + (id ? tmux('capture-pane', '-p', '-t', id) : '(none)').split('\n').filter(l => l.trim()).join('\n'));
     console.error('UI', JSON.stringify({ errors: await errors().catch(() => []), status: await page.evaluate(() => document.querySelector('.session-row.active')?.getAttribute('data-status')).catch(() => ''),
       prompts: await users().catch(() => []), toasts: await page.evaluate(() => [...document.querySelectorAll('.toast, [role="alert"], [role="status"]')].map(el => el.textContent?.trim()).filter(Boolean)).catch(() => []) }));
     console.error('FAKE', JSON.stringify(fake.requests.slice(-6).map(({ kind, plan, step }) => ({ kind, plan, step }))));
@@ -169,6 +170,10 @@ try {
     assert.match(await panel.innerText(), /side answer line 1[\s\S]*side answer line 2/);
     await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-status') === 'idle', null, { timeout: 30000 });
     await ownWords('the side panel');
+    // Codex's own side closed (archived): the main box is back whole, nothing of the side or its question left.
+    const mainBack = screen => !/Ask a follow-up question|This will remove it from Side chats/u.test(screen) && /^─{60,}/mu.test(screen);
+    for (const end = Date.now() + 15000; !mainBack(tmux('capture-pane', '-p', '-t', pane())); await page.waitForTimeout(250))
+      if (Date.now() > end) throw new Error('Codex\'s side is still open in its pane');
     await panel.locator('button.btw-close').click();
 
     step('rename, close, reopen: the title stays');

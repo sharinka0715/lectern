@@ -51,7 +51,7 @@ import { codexStartsTurn } from '../shared/codex-commands';
 import { codexSendsCommand, commandReady, longCommandLanded, longCommandParts, threadLocked } from './commands';
 import { codexTitleScript, namedAs, parseCodexTitle, renameSavedThread } from './rename';
 import { normalizeSessionTitle } from '../shared/session-title';
-import { SIDE_MARK, codexSideView, otherThreadView, parseSideAnswer, sideAnswerScript } from './side';
+import { SIDE_MARK, closeCodexSide, codexSideView, otherThreadView, parseSideAnswer, sideAnswerScript } from './side';
 import { codexRewindable, promptRestored, selectedPrompt, selectionIs, steerRefused } from './rewind';
 import { CodexQueueMemory, CodexQueueStopped, holdsStoppedQueue, queuedOriginal, withdrawCodexQueue, type CodexQueueKeys } from './queue';
 import { spanDigest } from '../agy/backend';
@@ -897,19 +897,18 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       await this.transport.run(workspace, `rm -f ${q(mark)}`, { tag: 'codex.side.unmark' }).catch(() => undefined);
     }
   }
-  /** Close Codex's side conversation (side.ts codexSideView): Ctrl+C only in its empty, focused box (bound to its rows),
-   * then "Archive" in Codex's question (→, checked focused, Enter). A side Lectern cannot close so stays for the user. */
+  /** Close Codex's side conversation (side.ts closeCodexSide): Ctrl+C in its box, "Archive" in Codex's question, each key
+   * guarded and waited for, until the main box is back. A side Lectern cannot close so stays for the user. */
   private async closeSide(workspace: Workspace, pane: CodexPane): Promise<void> {
-    for (let step = 0; step < 6; step++) {
-      const frame = await this.capture(workspace, pane.id, true), view = codexSideView(frame);
-      if (!view.open) return;
-      const span = view.archive ? { top: view.archive.top, footer: view.archive.bottom } : view.box !== undefined ? { top: Math.max(0, view.box - 1), footer: view.box + 1 } : undefined;
-      if (!span) break;
-      const keys = view.archive ? [view.archive.focused ? 'Enter' : 'Right'] : ['C-c'];
-      await this.keyCommand(workspace, pane, frame, span, keys).catch(error => { if (!(error instanceof CodexKeyNotSent)) throw error; });
-      await delay(150);
-    }
-    diagnostic.event('codex.side.left_open', { workspaceId: workspace.id, paneId: pane.id }, 'warn');
+    const result = await closeCodexSide({
+      capture: () => this.capture(workspace, pane.id, true),
+      key: (frame, span, key) => this.keyCommand(workspace, pane, frame, span, [key]).then(() => true, error => {
+        if (error instanceof CodexKeyNotSent) return false;
+        throw error;
+      }),
+      now: () => Date.now(), sleep: async ms => { await delay(ms); },
+    });
+    if (!result.closed) diagnostic.event('codex.side.left_open', { workspaceId: workspace.id, paneId: pane.id, ...result }, 'warn');
   }
   /** The folder's skills as Codex lists them to its model (skills.ts: `codex debug prompt-input`, no request). */
   async skillCatalog(workspace: Workspace): Promise<CompletionItem[]> {

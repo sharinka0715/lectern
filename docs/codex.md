@@ -61,7 +61,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 | 只用阻塞式提问（默认模式也可提问），可在设置里恢复非阻塞提问 | 有 | 目录副本去掉 `request_user_input_async`；`codex-blocking-questions`、`codex-blocking-questions-backend`、`codex-dialogs-e2e` |
 | SSH 下对话框每键一趟往返 | 有 | `dialog-keys.ts`；`codex-latency` |
 | 「/」补全：内置命令和技能 | 有 | 技能来自 `codex debug prompt-input`，按 `$名字` 插入，`$` 也能补全；不认识的命令不发；`codex-commands` |
-| 压缩、回退、分叉、改名、`/clear`、旁问 `/side`、`/goal`、`/review` | 有 | 压缩结果行含前后上下文与用量；回退经两下 Esc 浏览；`codex-commands-backend`、`codex-commands-latency`、`codex-commands-e2e` |
+| 压缩、回退、分叉、改名、`/clear`、旁问 `/side`、`/goal`、`/review` | 有 | 压缩结果行含前后上下文与用量；回退经两下 Esc 浏览；旁问读到答案后关掉 Codex 的 side（Ctrl+C →「Archive」回车，每键等画面显示出来再决定下一键，直到主输入框回来，`codex-side-close.test.ts`）；`codex-commands-backend`、`codex-commands-latency`、`codex-commands-e2e` |
 | 子代理列表、状态、对话 | 有（V1、V2） | 列表来自 `state_5.sqlite` 的 `thread_spawn_edges`（读不到时扫 rollout 首行），状态看子 rollout 最后的轮次事件；子 rollout 对 interrupt_agent 和会话关闭都写 `turn_aborted` "interrupted"，所以列表同时按偏移增量扫本对话 rollout 里的 SubAgentActivity `interrupted`，会话关闭后仍判已停止；下一轮才送达的 FINAL_ANSWER 按列表里的路径带上线程 id；`codex-subagents`、`codex-backend-activity`、`codex-reads-backend` |
 | 子代理进度标签 | — | Codex 不给子代理写进度标签 |
 | 后台命令、前台命令卡 | 有（前台卡无输出行数） | 超过 `yield_time_ms` 转后台，运行中的最后几行读 `/ps`，结束后读结束通知里的完整输出；脚本没打印会话 id 的，取同一轮里 Codex 的 `<command_sessions>` 提示中唯一的新 id；`codex-activity`、`codex-activity-e2e`、`codex-reads-e2e` |

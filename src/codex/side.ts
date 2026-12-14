@@ -10,7 +10,7 @@
 import { quoteShell as q } from '../backend/transport';
 import { styledRows } from '../core/screen-styles';
 import { CODEX_HOME, UUID } from './discovery';
-import type { CodexScreen } from './screen';
+import { parseCodexScreen, type CodexScreen } from './screen';
 
 // eslint-disable-next-line no-control-regex
 const plain = (capture: string) => capture.replace(/\x1b\[[0-9;:]*m/g, '').split('\n');
@@ -38,6 +38,56 @@ export function codexSideView(capture: string): CodexSideView {
   }
   view.open = view.box !== undefined || !!view.archive || rows.some(row => /Side from main thread/u.test(row) || /│.* × .*\+ {2}›\s*$/u.test(row));
   return view;
+}
+
+export type SideKey = 'C-c' | 'Right' | 'Enter';
+/** Keys to the pane for closeCodexSide (CodexBackend: capture, the guarded keyCommand, the clock). */
+export interface SideCloseDriver {
+  capture(): Promise<string>;
+  /** `key` bound to rows `span` of `frame`; false when refused (nothing sent: those rows changed). */
+  key(frame: string, span: { top: number; footer: number }, key: SideKey): Promise<boolean>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+/** How long a key may take to show before it counts as lost; how long closing may take; at most this many keys. */
+export const SIDE_KEY_MS = 2000, SIDE_CLOSE_MS = 12_000, SIDE_KEYS = 8;
+/**
+ * Close Codex's side conversation: Ctrl+C only in its empty, focused box (bound to its rows), then "Archive" in Codex's
+ * question (→, checked focused, Enter). Done only once the main box is back whole (or a dialog of the main thread's). A
+ * frame between two steps (the side's box gone and its question not drawn yet; the question answered and the main box
+ * not back yet) is waited out, and so is a key until it shows: → toggles the focus between "Cancel" and "Archive", and
+ * pressed again on a frame Codex had not redrawn yet it went back to "Cancel" (as a slow machine may: the question left
+ * open hides the main box, and the next send or rename is refused). A side Lectern cannot close so stays for the user.
+ */
+export async function closeCodexSide(driver: SideCloseDriver) {
+  const started = driver.now();
+  let last: { key: SideKey; at: number; focused?: boolean } | undefined, keys = 0, refused = 0, seen = 'none';
+  for (;; await driver.sleep(150)) {
+    const frame = await driver.capture(), view = codexSideView(frame), now = driver.now();
+    const main = !view.open ? parseCodexScreen(frame) : undefined;
+    // The main box back (or a dialog of the main thread's in its place: an approval that came meanwhile).
+    if (main?.composer || main?.dialog) return { closed: true, keys, refused };
+    // What was on screen last (for the diagnostic of a side left open): `open` a side with nothing to press, `none` no side
+    // and no main box (a frame in between).
+    seen = view.archive ? `archive${view.archive.focused ? ':focused' : ''}` : view.box !== undefined ? 'box' : view.open ? 'open' : 'none';
+    if (now - started > SIDE_CLOSE_MS || keys >= SIDE_KEYS) break;
+    // Nothing of the side to act on, nothing pressed yet (its box not empty, not focused): the user's.
+    if (!last && view.open && !view.archive && view.box === undefined && now - started > 3000) break;
+    const fresh = !!last && now - last.at < SIDE_KEY_MS;
+    let key: SideKey | undefined, span: { top: number; footer: number } | undefined;
+    if (view.archive) {
+      span = { top: view.archive.top, footer: view.archive.bottom };
+      const waiting = fresh && (last!.key === 'Enter' || last!.key === 'Right' && last!.focused === view.archive.focused);
+      if (!waiting) key = view.archive.focused ? 'Enter' : 'Right';
+    } else if (view.box !== undefined && !(fresh && last!.key === 'C-c')) {
+      span = { top: Math.max(0, view.box - 1), footer: view.box + 1 };
+      key = 'C-c';
+    }
+    if (!key || !span) continue;
+    if (await driver.key(frame, span, key)) { keys++; last = { key, at: driver.now(), focused: view.archive?.focused }; }
+    else refused++;
+  }
+  return { closed: false, seen, keys, refused };
 }
 /** The target command, before the side opens: a marker file (its time is when Lectern asked). Prints its path. */
 export const SIDE_MARK = `mktemp "\${TMPDIR:-/tmp}/lectern-codex-side.XXXXXX"`;
