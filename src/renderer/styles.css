@@ -1496,6 +1496,8 @@ button.session-execution-mode:hover { background: var(--hover); }
   /* Narrow chats keep the figures and reset times, not the captions. */
   .session-context-usage > span:first-child, .telemetry-billing { display: none; }
   .telemetry-item { padding: 0 5px; }
+  /* A new chat's launch mode keeps its shield (warning colours with full access); its tip names it. */
+  .launch-mode-trigger > span { display: none; }
 }
 /* Too narrow for one line: the groups stack, right-aligned, without hairlines. */
 @container conversation (max-width: 600px) {
