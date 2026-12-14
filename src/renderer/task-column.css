@@ -4,28 +4,32 @@
    Opening, its width is there at once and its content enters from the right
    (panel-entrance.ts, TaskColumn.tsx). */
 .task-column { position: relative; width: clamp(340px, 34cqw, 520px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex;
-  flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--line); color: var(--text); }
+  flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side-bg); border-left: 1px solid var(--side-line); color: var(--text); }
 @container chatpane (max-width: 899px) {
   .task-column { position: absolute; inset: 0 0 0 auto; width: min(440px, 86cqw); z-index: 44; box-shadow: var(--shadow-float); }
 }
 /* Icon, name, tally, close button: the tally's widest part always fits, the name gets
    its full width next, and the tally takes the rest, its parts wrapping whole (Tally). */
 .task-column-bar { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr) auto; align-items: center; gap: 7px;
-  height: calc(48 * var(--ui-px)); flex-shrink: 0; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: var(--fw-semibold); }
-.task-column-bar > svg { color: var(--secondary-text); }
+  height: calc(36 * var(--ui-px)); flex-shrink: 0; padding: 0 6px 0 12px; border-bottom: 1px solid var(--side-line); background: var(--side-tabbar-bg); color: var(--secondary-text);
+  font-size: var(--text-meta); font-weight: var(--fw-medium); }
+.task-column-bar > svg { color: var(--muted); }
 .task-column-title, .task-group-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .task-column-bar .activity-tally { grid-column: 3; color: var(--muted); font-size: var(--text-meta); font-weight: var(--fw-medium); line-height: 1.4; }
 .task-column-bar button { grid-column: 4; -webkit-app-region: no-drag; }
 
-.task-column-list { margin: 0; padding: calc(4 * var(--ui-px)) 6px calc(6 * var(--ui-px)); max-height: min(34%, 280px); overflow-y: auto; flex-shrink: 0; border-bottom: 1px solid var(--line); }
+/* The list: tree rows (22 high, full width, square) under group titles like VS Code's pane headers (UI v3, V03). */
+.task-column-list { margin: 0; padding: 0 0 calc(4 * var(--ui-px)); max-height: min(34%, 280px); overflow-y: auto; flex-shrink: 0; border-bottom: 1px solid var(--side-line); }
 .task-group ul { list-style: none; margin: 0; padding: 0; }
 .task-group h3 { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr); align-items: center; gap: 6px;
-  margin: calc(6 * var(--ui-px)) 9px calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
-.task-group h3 .activity-tally { font-weight: var(--fw-medium); line-height: 1.4; }
-.task-column-list button { width: 100%; display: flex; align-items: center; gap: 9px; min-height: calc(34 * var(--ui-px)); padding: calc(5 * var(--ui-px)) 9px; border-radius: var(--r-sm);
-  background: transparent; color: var(--text); text-align: left; font-size: var(--text-label); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+  min-height: var(--tree-row-h); margin: 0; padding: 0 12px; color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); letter-spacing: .04em; text-transform: uppercase; }
+.task-group h3 .activity-tally { font-weight: var(--fw-regular); letter-spacing: 0; text-transform: none; line-height: 1.4; }
+.task-column-list button { width: 100%; display: flex; align-items: center; gap: 6px; min-height: var(--tree-row-h); padding: 0 12px 0 20px; border-radius: 0;
+  background: transparent; color: var(--text); text-align: left; font-size: var(--text-meta); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.task-column-list button:has(.task-progress) { min-height: calc(38 * var(--ui-px)); }
 .task-column-list button:hover { background: var(--hover); }
-.task-column-list button[aria-current="true"] { background: var(--selected, var(--hover)); box-shadow: inset 2px 0 var(--accent); }
+.task-column-list button[aria-current="true"] { background: var(--selected, var(--hover)); }
+.task-column-list button[aria-current="true"] .task-name { font-weight: var(--fw-medium); }
 .task-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
 .task-dot[data-state="running"] { background: var(--accent); animation: activity-dot-pulse 1.6s ease-in-out infinite; }
 .task-dot[data-state="completed"] { background: var(--live); }
@@ -37,29 +41,32 @@
 .task-progress { min-width: 0; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .task-name, .task-name small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .task-name small { flex-shrink: 1; color: var(--muted); font-size: var(--text-caption); }
-.task-state { flex: none; color: var(--muted); font-size: var(--text-caption); }
+.task-state { flex: none; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; text-align: right; }
 .task-column-list button[data-state="running"] .task-state { color: var(--accent); }
 
 .subagent-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.subagent-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(4 * var(--ui-px)) 9px; padding: calc(10 * var(--ui-px)) 16px calc(9 * var(--ui-px)); border-bottom: 1px solid var(--line); }
-.subagent-detail-head strong { flex: 1 1 60%; min-width: 0; font-size: var(--text-ui); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
-.subagent-detail-head small { flex-basis: 100%; color: var(--muted); font-size: var(--text-meta); }
-.subagent-progress { flex-basis: 100%; min-width: 0; margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); }
+.subagent-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: calc(4 * var(--ui-px)) 12px; }
+.subagent-detail-head strong { flex: 1 1 60%; min-width: 0; font-size: var(--text-meta); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.subagent-detail-head small { flex-basis: 100%; color: var(--muted); font-size: var(--text-caption); }
+.subagent-progress { flex-basis: 100%; min-width: 0; margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-caption); }
 .subagent-progress span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-progress svg { flex: none; color: var(--accent); }
-.subagent-detail-state { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
+.subagent-detail-state { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .subagent-detail-state i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .subagent-detail-state[data-state="running"] { color: var(--accent); }
 .subagent-detail-state[data-state="completed"] { color: var(--success); }
 .subagent-detail-state[data-state="failed"] { color: var(--danger); }
-.subagent-notice { margin: calc(8 * var(--ui-px)) 16px 0; color: var(--secondary-text); font-size: var(--text-meta); }
-.subagent-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: calc(18 * var(--ui-px)) 16px; color: var(--muted); font-size: var(--text-label); }
+.subagent-notice { margin: calc(6 * var(--ui-px)) 12px 0; color: var(--secondary-text); font-size: var(--text-meta); }
+.subagent-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: calc(8 * var(--ui-px)) 12px; color: var(--muted); font-size: var(--text-meta); }
 
-/* The main transcript's components, sized for the narrower column. */
+/* The main transcript's components, sized for the narrower column: the label size and a tighter rhythm than the
+   main conversation's (its bubbles and cards keep the paper's colours, the same as the conversation's). */
+.subagent-detail { --chat-line-height: 1.4; }
 .subagent-detail .transcript-area { min-width: 0; container-type: inline-size; }
-.subagent-detail .conversation { width: calc(100% - 28px); padding-top: calc(14 * var(--ui-px)); }
+.subagent-detail .conversation { width: calc(100% - 20px); padding-top: calc(6 * var(--ui-px)); }
 .subagent-detail .conversation-intro { display: none; }
-.subagent-detail .message { margin-bottom: calc(20 * var(--ui-px)); }
+.subagent-detail .message { margin-bottom: calc(10 * var(--ui-px)); }
+.subagent-detail :is(.message-content, .markdown, .user-text) { font-size: var(--text-label); }
 
 /* A background shell or monitor: its command, where its output comes from, and the output. */
 .task-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -69,25 +76,26 @@
 button.task-subagent { justify-content: flex-start; color: var(--accent); cursor: pointer; }
 button.task-subagent:hover { text-decoration: underline; }
 .task-subagent svg { flex: none; }
-.task-detail-command { flex-shrink: 0; padding: calc(10 * var(--ui-px)) 16px calc(8 * var(--ui-px)); border-bottom: 1px solid var(--line); }
-.task-detail-label { display: flex; align-items: center; gap: 8px; min-height: calc(22 * var(--ui-px)); margin-bottom: calc(4 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
+/* A shell: its command in a light block, its output straight on the paper like a terminal panel's (UI v3, V03). */
+.task-detail-command { flex-shrink: 0; padding: calc(2 * var(--ui-px)) 12px calc(4 * var(--ui-px)); }
+.task-detail-label { display: flex; align-items: center; gap: 8px; min-height: var(--tree-row-h); margin-bottom: 0; color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
 .task-detail-label small { font-weight: var(--fw-medium); }
 .task-detail-label > span:first-child { flex: 1; }
 .task-detail-label .icon-button { width: calc(22 * var(--ui-px)); height: calc(22 * var(--ui-px)); }
-.task-command { margin: 0; max-height: min(30vh, 220px); overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
-  background: var(--surface-sunken); font: var(--text-meta)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-cwd { margin: calc(6 * var(--ui-px)) 0 0; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task-sources { display: flex; flex-wrap: wrap; gap: 6px; padding: calc(8 * var(--ui-px)) 16px 0; flex-shrink: 0; }
-.task-sources button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: calc(24 * var(--ui-px)); padding: 0 9px; border-radius: var(--r-full); border: 1px solid var(--line);
+.task-command { margin: 0; max-height: min(30vh, 220px); overflow: auto; padding: calc(4 * var(--ui-px)) 8px; border: 0; border-radius: var(--r-xs);
+  background: var(--page-surface-muted); font: var(--text-caption)/1.35 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-cwd { margin: calc(2 * var(--ui-px)) 0 0; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-sources { display: flex; flex-wrap: wrap; gap: 4px; padding: calc(4 * var(--ui-px)) 12px 0; flex-shrink: 0; }
+.task-sources button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: calc(20 * var(--ui-px)); padding: 0 8px; border-radius: var(--r-xs); border: 0;
   background: transparent; color: var(--secondary-text); font-size: var(--text-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .task-sources button:hover { background: var(--hover); color: var(--text); }
-.task-sources button[aria-pressed="true"] { border-color: var(--accent); background: var(--selected, var(--hover)); color: var(--text); }
-.task-source-note { display: flex; flex-wrap: wrap; align-items: center; gap: calc(4 * var(--ui-px)) 6px; margin: calc(8 * var(--ui-px)) 16px 0; color: var(--secondary-text); font-size: var(--text-meta); flex-shrink: 0; }
+.task-sources button[aria-pressed="true"] { background: var(--selected, var(--hover)); color: var(--text); }
+.task-source-note { display: flex; flex-wrap: wrap; align-items: center; gap: calc(4 * var(--ui-px)) 6px; margin: calc(4 * var(--ui-px)) 12px 0; color: var(--secondary-text); font-size: var(--text-meta); flex-shrink: 0; }
 .task-source-note .secondary-button { margin-left: auto; }
 .task-path { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: var(--font-mono); font-size: .95em; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .task-path:hover { text-decoration: underline; }
-.task-output-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: calc(10 * var(--ui-px)) 16px calc(14 * var(--ui-px)); }
-.task-output { flex: 1; min-height: 80px; margin: 0; overflow: auto; padding: calc(8 * var(--ui-px)) 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-sunken);
-  color: var(--text); font: var(--text-meta)/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; }
+.task-output-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 0 calc(4 * var(--ui-px)) 12px; }
+.task-output { flex: 1; min-height: 80px; margin: 0; overflow: auto; padding: calc(2 * var(--ui-px)) 12px calc(8 * var(--ui-px)) 0; border: 0; border-radius: 0; background: transparent;
+  color: var(--text); font: var(--text-caption)/1.35 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; }
 .task-output[data-empty] { color: var(--muted); }
 .task-output:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 1px; }

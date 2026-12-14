@@ -14,12 +14,10 @@
 .chat-image-failed { display: grid; justify-items: center; gap: 10px; max-width: 560px; text-align: center; }
 .chat-image-failed > svg { color: var(--muted); }
 .chat-image-open img { display: block; width: auto; height: 100%; max-width: 100%; min-height: 0; object-fit: contain; }
-.chat-image-menu { position: fixed; inset: auto; margin: 0; padding: calc(5 * var(--ui-px)) 5px; border: 1px solid var(--line); background: var(--surface-raised); color: var(--text); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
-.chat-image-menu button { display: flex; align-items: center; gap: 9px; padding: calc(7 * var(--ui-px)) 12px; width: 100%; background: transparent; color: inherit; border-radius: var(--r-xs); font: inherit; font-size: var(--text-ui); }
-.chat-image-menu button:hover, .chat-image-menu button:focus-visible { background: var(--hover); }
-.chat-image-dialog[open] { display: flex; flex-direction: column; width: min(1100px, 94vw); height: 88vh; max-width: 96vw; max-height: 94vh; padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-modal); overflow: hidden; }
-.chat-image-dialog::backdrop { background: rgb(30 24 16 / 55%); }
-.chat-image-dialog-bar { flex: none; display: flex; align-items: center; padding: calc(8 * var(--ui-px)) 12px; gap: 6px; border-bottom: 1px solid var(--line); }
+.chat-image-dialog[open] { display: flex; flex-direction: column; width: min(1100px, 94vw); height: 88vh; max-width: 96vw; max-height: 94vh; padding: 0; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-2xl);
+  box-shadow: var(--shadow-modal), var(--glass-ring); overflow: hidden; }
+.chat-image-dialog::backdrop { background: var(--backdrop); }
+.chat-image-dialog-bar { flex: none; display: flex; align-items: center; padding: calc(8 * var(--ui-px)) 12px; gap: 6px; }
 .chat-image-dialog-bar > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-image-canvas { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .chat-image-canvas > button { width: 100%; height: 100%; padding: 0; margin: auto; background: transparent; cursor: zoom-in; }
@@ -29,47 +27,58 @@
 .chat-image-canvas[data-actual-size="true"] button { width: max-content; height: max-content; flex-shrink: 0; cursor: zoom-out; }
 .chat-image-canvas[data-actual-size="true"] img { width: auto; height: auto; max-width: none; }
 .chat-image-error { display: block; padding: calc(4 * var(--ui-px)) 4px; color: var(--danger); font-size: var(--text-label); }
-.artifact-drawer { position: relative; width: clamp(340px, 40cqw, 590px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); color: var(--text); min-width: 0; overflow: hidden; }
+.artifact-drawer { position: relative; width: clamp(340px, 40cqw, 590px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex; flex-direction: column; background: var(--side-bg); border-left: 1px solid var(--side-line); color: var(--text); min-width: 0; overflow: hidden; }
 .artifact-separator { position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 6; cursor: col-resize; touch-action: none; user-select: none; -webkit-app-region: no-drag; outline: none; }
-.artifact-separator::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity var(--dur-1) ease; }
-.artifact-separator:hover::after, .artifact-separator:focus-visible::after, .artifact-separator[data-dragging]::after { opacity: .7; }
+/* A grabber on the hairline (UI v3, V04): shown under the pointer, with the focus and while dragged (then accent). */
+.artifact-separator::after { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 40px; translate: 0 -50%; border-radius: var(--r-full); background: var(--line-strong);
+  opacity: 0; transition: opacity var(--dur-1) ease; }
+.artifact-separator:hover::after, .artifact-separator:focus-visible::after, .artifact-separator[data-dragging]::after { opacity: 1; }
+.artifact-separator[data-dragging]::after { background: var(--accent); }
 /* Embedded viewers would swallow the pointer while the edge is dragged. */
 .artifact-drawer:has(.artifact-separator[data-dragging]) { user-select: none; }
 .artifact-drawer:has(.artifact-separator[data-dragging]) :is(iframe, video, audio) { pointer-events: none; }
-.artifact-bar { display: flex; align-items: center; gap: 8px; height: calc(48 * var(--ui-px)); padding: 0 12px 0 18px; flex-shrink: 0; border-bottom: 1px solid var(--line); font-size: var(--text-ui); font-weight: var(--fw-semibold); }
+.artifact-bar { display: flex; align-items: center; gap: 6px; height: calc(36 * var(--ui-px)); padding: 0 6px; flex-shrink: 0; border-bottom: 1px solid var(--side-line); background: var(--side-tabbar-bg);
+  color: var(--secondary-text); font-size: var(--text-meta); font-weight: var(--fw-medium); }
 .artifact-bar button { -webkit-app-region: no-drag; }
 .artifact-bar button:last-child { margin-left: auto; }
 .artifact-drawer button:disabled { opacity: .45; }
-.artifact-heading { padding: calc(18 * var(--ui-px)) 20px calc(13 * var(--ui-px)); }
-.artifact-location { display: flex; align-items: baseline; gap: 9px; font-size: var(--text-meta); color: var(--secondary-text); overflow-wrap: anywhere; }
-.artifact-location button { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: inherit; font: inherit; padding: 0; }
-.artifact-heading h2 { margin: calc(7 * var(--ui-px)) 0 calc(4 * var(--ui-px)); font-size: var(--text-title); font-weight: var(--fw-bold); line-height: 1.35; overflow-wrap: anywhere; }
-.artifact-path { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.artifact-path code { font: var(--text-meta)/1.5 var(--font-mono); overflow-wrap: anywhere; color: var(--secondary-text); max-height: 48px; overflow: auto; }
+/* Where the file is: one 22-high path row (VS Code's breadcrumbs), the file's name its last part; then one more quiet
+   row of facts and tools (UI v3, V04). */
+.artifact-heading { display: flex; align-items: center; gap: 5px; min-height: var(--tree-row-h); padding: 0 8px 0 12px; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: var(--text-meta); }
+.artifact-location { display: flex; flex: none; align-items: center; gap: 5px; color: inherit; }
+.artifact-location::after { content: "›"; }
+.artifact-location button { display: inline-flex; align-items: center; gap: 4px; background: transparent; color: inherit; font: inherit; padding: 0; }
+.artifact-location button svg { width: 14px; height: 14px; }
+.artifact-heading h2 { display: none; }
+.artifact-path { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.artifact-path code { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--secondary-text); font: inherit; }
 .artifact-path button { flex-shrink: 0; }
-.artifact-meta { display: flex; align-items: center; min-height: calc(36 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 20px; gap: 7px; color: var(--secondary-text); font-size: var(--text-label); border-block: 1px solid var(--line); }
-.artifact-save { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: calc(28 * var(--ui-px)); color: var(--text); background: var(--surface-raised); border: 1px solid var(--line-strong); padding: 0 10px; font-size: var(--text-meta); font-weight: var(--fw-semibold); border-radius: var(--r-sm);
-  transition: background-color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy); }
+.artifact-meta { display: flex; align-items: center; min-height: var(--tree-row-h); padding: 0 6px 0 12px; gap: 6px; color: var(--muted); font-size: var(--text-caption); }
+.artifact-save { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: calc(20 * var(--ui-px)); color: var(--secondary-text); background: transparent; border: 0; padding: 0 6px;
+  font-size: var(--text-caption); font-weight: var(--fw-regular); border-radius: var(--r-xs); transition: background-color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy); }
 .artifact-save:hover:not(:disabled) { background: var(--hover); }
 .artifact-save:active:not(:disabled) { scale: .96; transition: scale var(--dur-1) var(--ease-out); }
 .artifact-content { overflow: auto; min-height: 0; flex: 1; }
-.artifact-directory { padding: calc(7 * var(--ui-px)) 10px; }
-.artifact-entry { width: 100%; min-height: calc(36 * var(--ui-px)); display: flex; align-items: center; gap: 10px; padding: calc(7 * var(--ui-px)) 10px; color: var(--text); text-align: left; background: transparent; border-radius: var(--r-sm); transition: background-color var(--dur-1) ease; }
+/* A folder's listing as the explorer's rows: 22 high, full width, square, a 16 icon and 6 to the name; a folder's
+   arrow in front of it, as a tree has it (UI v3, V04; the tree itself replaces this in T03). */
+.artifact-directory { padding: 0 0 var(--tree-row-h); }
+.artifact-entry { width: 100%; height: var(--tree-row-h); min-height: var(--tree-row-h); display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--text); text-align: left; background: transparent;
+  border-radius: 0; transition: background-color var(--dur-1) ease; }
 .artifact-entry:hover { background: var(--hover); }
-.artifact-entry span { flex: 1; font-size: var(--text-ui); overflow-wrap: anywhere; }
-.artifact-entry svg { flex-shrink: 0; color: var(--secondary-text); }
-.artifact-entry .artifact-folder-icon { color: var(--accent); }
-.artifact-entry svg:last-child { color: var(--muted); }
+.artifact-entry span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-meta); }
+.artifact-entry svg { flex-shrink: 0; width: 16px; height: 16px; color: var(--muted); }
+.artifact-entry svg:last-child { order: -1; margin-right: -2px; }
+.artifact-entry:not(:has(.artifact-folder-icon)) svg:last-child { visibility: hidden; }
 /* Preview type sizes come from Settings → 文件预览 (absolute px, like the tool summary). */
-.artifact-text { margin: 0; padding: 14px 18px; font: var(--preview-code-font-size, 13px)/var(--preview-code-line-height, 1.6) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; tab-size: 4; }
-.artifact-document { font-family: inherit; font-size: var(--preview-text-font-size, 15px); line-height: var(--preview-text-line-height, 1.65); }
-.markdown.artifact-markdown { padding: 16px 20px; font-size: var(--preview-text-font-size, 15px); line-height: var(--preview-text-line-height, 1.65); }
+.artifact-text { margin: 0; padding: 4px 12px 12px; font: var(--preview-code-font-size, 12px)/var(--preview-code-line-height, 1.35) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; tab-size: 4; }
+.artifact-document { font-family: inherit; font-size: var(--preview-text-font-size, 12px); line-height: var(--preview-text-line-height, 1.5); }
+.markdown.artifact-markdown { padding: 8px 16px 16px; font-size: var(--preview-text-font-size, 12px); line-height: var(--preview-text-line-height, 1.5); }
 .artifact-markdown > :first-child { margin-top: 0; }
 .artifact-markdown h1 { font-size: 1.45em; }
 .artifact-markdown h2 { font-size: 1.25em; }
 .artifact-markdown h3 { font-size: 1.1em; }
 .artifact-markdown h4 { font-size: 1em; }
-.artifact-markdown pre { font-size: var(--preview-code-font-size, 13px); line-height: var(--preview-code-line-height, 1.6); }
+.artifact-markdown pre { font-size: var(--preview-code-font-size, 12px); line-height: var(--preview-code-line-height, 1.35); }
 .artifact-markdown table { font-size: .93em; }
 .artifact-image { padding: 14px; display: grid; place-items: center; }
 .artifact-image img { max-width: 100%; height: auto; }
@@ -77,10 +86,10 @@
 .artifact-video video { display: block; max-width: 100%; max-height: calc(100vh - 250px); border-radius: var(--r-sm); background: #000; }
 .artifact-audio { padding: 26px 20px; }
 .artifact-audio audio { display: block; width: 100%; }
-.artifact-view-switch { display: inline-flex; margin-left: auto; padding: calc(2 * var(--ui-px)) 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-muted); }
-.artifact-view-switch button { height: calc(22 * var(--ui-px)); padding: 0 9px; border-radius: var(--r-xs); background: transparent; color: var(--secondary-text); font-size: var(--text-meta); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
+.artifact-view-switch { display: inline-flex; margin-left: auto; padding: 0; gap: 2px; border: 0; background: transparent; }
+.artifact-view-switch button { height: calc(20 * var(--ui-px)); padding: 0 8px; border-radius: var(--r-xs); background: transparent; color: var(--secondary-text); font-size: var(--text-caption); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .artifact-view-switch button:hover { color: var(--text); }
-.artifact-view-switch button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
+.artifact-view-switch button[aria-pressed="true"] { background: var(--selected); color: var(--text); }
 .artifact-view-switch + .artifact-save { margin-left: 6px; }
 
 /* Source view. Each line is its own box so a wrapped line keeps one number. */
@@ -91,20 +100,23 @@
 .code-line { display: block; }
 /* Lines a citation names (a.ts:12-20), the number column included. */
 .code-line[data-focus] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.code-preview[data-line-numbers="true"] .code-line { display: grid; grid-template-columns: calc(var(--line-digits, 2) * 1ch + 14px) minmax(0, 1fr); }
+/* The line numbers (UI v3, V04): right-aligned in at least three figures, 12 before and 16 after them, a shade lighter
+   than muted text; no rule beside them (VS Code has none). */
+.code-preview[data-line-numbers="true"] .code-line { display: grid; grid-template-columns: calc(max(var(--line-digits, 2), 3) * 1ch + 28px) minmax(0, 1fr); }
 .code-preview[data-line-numbers="true"] .code-line::before {
   counter-increment: line;
   content: counter(line);
   position: sticky;
   left: 0;
-  padding-right: 14px;
+  padding: 0 16px 0 12px;
   text-align: right;
-  color: var(--muted);
-  background: var(--surface);
+  color: var(--gutter-text);
+  font-variant-numeric: tabular-nums;
+  background: var(--side-bg);
   user-select: none;
 }
-.code-preview[data-line-numbers="true"] .code-line[data-focus]::before { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
-.code-preview[data-line-numbers="true"] { padding-left: 8px; }
+.code-preview[data-line-numbers="true"] .code-line[data-focus]::before { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--side-bg)); }
+.code-preview[data-line-numbers="true"] { padding-left: 0; }
 .code-preview .hljs-comment, .code-preview .hljs-quote { color: var(--code-comment); font-style: italic; }
 .code-preview .hljs-keyword, .code-preview .hljs-selector-tag, .code-preview .hljs-literal, .code-preview .hljs-doctag, .code-preview .hljs-section { color: var(--code-keyword); }
 .code-preview .hljs-string, .code-preview .hljs-regexp, .code-preview .hljs-char, .code-preview .hljs-subst, .code-preview .hljs-symbol, .code-preview .hljs-link { color: var(--code-string); }

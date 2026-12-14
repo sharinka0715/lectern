@@ -52,6 +52,9 @@ const PILL_GAP = 6;
 function Section({ icon, title, summary, open, onToggle, children, action }: {
   icon: ReactNode; title: string; summary?: ReactNode; open: boolean; onToggle?: () => void; children?: ReactNode; action?: ReactNode;
 }) {
+  // Opening, the body fades in once (activity-float.css); the card is in the conversation's slot, so not by a selector.
+  const body = useRef<HTMLDivElement>(null);
+  useEntrance(body, open && !!children, false, "data-section-enter");
   return <section className="activity-float-section" data-open={open || undefined}>
     <div className="activity-float-row">
       <button type="button" className="activity-float-toggle" aria-expanded={onToggle ? open : undefined} disabled={!onToggle} onClick={onToggle}>
@@ -61,7 +64,7 @@ function Section({ icon, title, summary, open, onToggle, children, action }: {
       </button>
       {action}
     </div>
-    {open && children && <div className="activity-float-body">{children}</div>}
+    {open && children && <div ref={body} className="activity-float-body">{children}</div>}
   </section>;
 }
 
