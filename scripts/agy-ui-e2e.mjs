@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { claudeMentions } from './fixtures/agent-wording.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
@@ -335,7 +336,7 @@ try {
     console.log(`the first part showed ${shownAfter} ms after sending`);
     assert.equal(await page.locator(`.session-row[data-session-id="${forked}"]`).getAttribute('data-status'), 'working',
       `still replying when another conversation shows (first part after ${shownAfter} ms)`);
-    await page.locator(`.session-row[data-session-id="${original}"]`).click();
+    await openKept(page, original);
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') === 'true', forked, { timeout: 60000 });
     await page.locator(`.session-row[data-session-id="${forked}"]`).click();
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-unread') !== 'true', forked, { timeout: 30000 });

@@ -13,6 +13,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startLoopback } from './fixtures/loopback-ssh.mjs';
 
@@ -184,7 +185,8 @@ async function openFromSidebar(sessionId, filter) {
   const row = page.locator(`.session-row[data-session-id="${sessionId}"]`).first();
   await row.waitFor();
   const from = Date.now();
-  await row.click();
+  // To stay, so the tabs opened before keep their readers (a single click would replace the preview tab).
+  await openKept(page, row);
   await page.locator('.conversation-scroll article.message', { hasText: filter }).last().waitFor({ timeout: 60_000 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const ms = Date.now() - from;

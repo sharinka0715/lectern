@@ -1,6 +1,7 @@
 import type { ChatView, SessionInfo, Workspace } from "../shared/types";
 import { t } from "../shared/i18n";
 import type { AgentKind, ChatTarget, SplitEdge } from "./desktop-state";
+import { applyOpen, planOpen } from "./tabs/preview-rule";
 
 /**
  * Each pane keeps the conversations opened in it as tabs, in order; `panes[view]` is the
@@ -19,8 +20,15 @@ const same = (a: ChatTarget | null | undefined, b: ChatTarget | null | undefined
   !!a && !!b && a.workspaceId === b.workspaceId && a.sessionId === b.sessionId;
 export const tabIndex = (tabs: readonly ChatTarget[], chat: ChatTarget | null | undefined) =>
   chat ? tabs.findIndex(tab => same(tab, chat)) : -1;
-/** The newer target, keeping the known title while the newer one has none yet. */
-const merged = (old: ChatTarget, chat: ChatTarget): ChatTarget => ({ ...chat, title: chat.title || old.title });
+/** `chat` as a kept tab, or as a preview tab. */
+export function asPreview(chat: ChatTarget, preview: boolean | undefined): ChatTarget {
+  if (!!chat.preview === !!preview) return chat;
+  if (preview) return { ...chat, preview: true };
+  const { preview: _, ...kept } = chat;
+  return kept;
+}
+/** The newer target, keeping the known title while the newer one has none yet, and the tab's preview state (T02). */
+const merged = (old: ChatTarget, chat: ChatTarget): ChatTarget => asPreview({ ...chat, title: chat.title || old.title }, old.preview);
 const views = (layout: Pick<PaneLayout, "split">): ChatView[] => layout.split ? ["primary", "secondary"] : ["primary"];
 
 /** The pane with a tab of this conversation (the secondary one only while split). */
@@ -41,6 +49,9 @@ export function normalizedTabs(layout: PaneLayout): Record<ChatView, ChatTarget[
     const at = tabIndex(list, shown);
     if (shown && at < 0) list.push(shown);
     else if (shown && list[at] !== shown) list[at] = merged(list[at], shown);
+    // One preview tab per pane, as VS Code has one per editor group: any other one stays.
+    let preview = false;
+    for (const [i, tab] of list.entries()) if (tab.preview) { if (preview) list[i] = asPreview(tab, false); preview = true; }
     return list;
   };
   const primary = pane("primary", []), secondary = pane("secondary", primary);
@@ -49,18 +60,27 @@ export function normalizedTabs(layout: PaneLayout): Record<ChatView, ChatTarget[
   return unchanged("primary", primary) && unchanged("secondary", secondary) ? layout.tabs : { primary, secondary };
 }
 
-/** Shows `chat` in `view`: its tab there, or a new one right of the shown tab. */
-export function openedTab(layout: PaneLayout, view: ChatView, chat: ChatTarget): LayoutPatch {
+/**
+ * Shows `chat` in `view`: its tab there (kept now when `keep`, else as it was), or a new one right of the shown tab
+ * (tabs/preview-rule.ts). Not `keep`: the new tab is the pane's preview tab, replacing the one there (T02).
+ */
+export function openedTab(layout: PaneLayout, view: ChatView, chat: ChatTarget, { keep = true }: { keep?: boolean } = {}): LayoutPatch {
   const list = layout.tabs[view], at = tabIndex(list, chat);
   let tabs: ChatTarget[];
-  if (at >= 0) tabs = list.map((tab, i) => i === at ? merged(tab, chat) : tab);
+  if (at >= 0) tabs = list.map((tab, i) => i === at ? asPreview(merged(tab, chat), !keep && tab.preview) : tab);
   else {
-    const shown = tabIndex(list, layout.panes[view]);
-    tabs = [...list];
-    tabs.splice(shown >= 0 ? shown + 1 : list.length, 0, chat);
+    const plan = planOpen({ count: list.length, shown: tabIndex(list, layout.panes[view]), preview: list.findIndex(tab => tab.preview) }, keep);
+    tabs = applyOpen(list, plan, asPreview(chat, plan.preview));
   }
-  const shown = tabs[at >= 0 ? at : tabIndex(tabs, chat)];
+  const shown = tabs[tabIndex(tabs, chat)];
   return { panes: { ...layout.panes, [view]: shown }, tabs: { ...layout.tabs, [view]: tabs } };
+}
+/** The preview tab of `chat` in `view` kept (a double click on its title, Keep Open, worked in); undefined: no change. */
+export function keptTab(layout: PaneLayout, view: ChatView, chat: ChatTarget): LayoutPatch | undefined {
+  const list = layout.tabs[view], at = tabIndex(list, chat);
+  if (at < 0 || !list[at].preview) return undefined;
+  const tabs = list.map((tab, i) => i === at ? asPreview(tab, false) : tab);
+  return { tabs: { ...layout.tabs, [view]: tabs }, panes: { ...layout.panes, [view]: same(layout.panes[view], chat) ? tabs[at] : layout.panes[view] } };
 }
 /**
  * What the pane shows instead of its shown tab, in that tab: a new session id after /clear, a
@@ -74,7 +94,8 @@ export function replacedTab(layout: PaneLayout, view: ChatView, chat: ChatTarget
   const at = tabIndex(list, chat);
   let tabs: ChatTarget[];
   if (at >= 0) tabs = list.flatMap((tab, i) => i === at ? [merged(tab, chat)] : i === current ? [] : [tab]);
-  else if (current >= 0) tabs = list.map((tab, i) => i === current ? chat : tab);
+  // In place: the tab stays a preview tab or a kept one (the callers keep it when that comes of working in it).
+  else if (current >= 0) tabs = list.map((tab, i) => i === current ? asPreview(chat, tab.preview) : tab);
   else tabs = [...list, chat];
   return { panes: { ...layout.panes, [view]: tabs[tabIndex(tabs, chat)] }, tabs: { ...layout.tabs, [view]: tabs } };
 }
@@ -114,10 +135,11 @@ export function placedTab(layout: PaneLayout, chat: ChatTarget, view: ChatView, 
   const from = tabIn(layout, chat);
   if (from === view && index === undefined) return { ...openedTab(layout, view, chat), active: view };
   const tabs = { ...layout.tabs }, panes = { ...layout.panes };
-  let moved = chat, at = index;
+  // A moved tab always stays, as in VS Code (appendix E).
+  let moved = asPreview(chat, false), at = index;
   if (from) {
     const i = tabIndex(tabs[from], chat);
-    moved = merged(tabs[from][i], chat);
+    moved = asPreview(merged(tabs[from][i], chat), false);
     tabs[from] = tabs[from].filter((_, j) => j !== i);
     if (from === view && at !== undefined && i < at) at -= 1;
     if (from !== view && same(panes[from], chat)) panes[from] = tabs[from][i] ?? tabs[from][i - 1] ?? null;
@@ -143,7 +165,7 @@ export function splitLayout(layout: PaneLayout, chat: ChatTarget | null, edge: S
   if (shown && list.length <= 1) return { active: "primary" };
   const rest = at >= 0 ? list.filter((_, i) => i !== at) : list;
   const kept = shown ? rest[at] ?? rest[at - 1] ?? null : layout.panes.primary;
-  const fresh = chat ? [at >= 0 ? merged(list[at], chat) : chat] : [];
+  const fresh = chat ? [asPreview(at >= 0 ? merged(list[at], chat) : chat, false)] : [];
   return {
     split: true, active: first ? "primary" : "secondary",
     panes: first ? { primary: fresh[0] ?? null, secondary: kept } : { primary: kept, secondary: fresh[0] ?? null },

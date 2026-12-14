@@ -53,13 +53,14 @@ import type {
   Workspace,
 } from "../shared/types";
 import { ActivityFloat } from "./ActivityFloat";
-import { TaskColumn } from "./TaskColumn";
 import { imeOwnsKey, isEnterKey } from "./enter-key";
 import { useComposerAttachments } from "./useComposerAttachments";
 import { messageFileNames } from "../shared/attachments";
-import { liveShells as foregroundShells, panelActivities, shellScreenLines, type ActivityKind, type SessionActivity } from "../shared/activity";
+import { liveShells as foregroundShells, panelActivities, shellScreenLines } from "../shared/activity";
 import { LiveShells } from "./LiveShellCard";
-import { ArtifactDrawer, type ArtifactTarget } from "./ArtifactDrawer";
+import type { ArtifactTarget } from "./ArtifactDrawer";
+import { RightPanel, sideTargetOf, useRightPanelState } from "./RightPanel";
+import { RightPanelContext } from "./right-panel-api";
 import { artifactReferences } from "./artifact-reference-cache";
 import { SshLoginHost } from "./SshLoginDialog";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
@@ -267,9 +268,6 @@ function ChatPane({ view, resumes, setResume }: {
   const [sessionId, setSessionId] = useState("");
   const [snapshot, setSnapshot] = useState<SessionSnapshot>();
   const [otherSnapshot, setOtherSnapshot] = useState<SessionSnapshot>();
-  const [artifact, setArtifact] = useState<{ workspaceId: string; sessionId: string; trail: ArtifactTarget[] }>();
-  const artifactOpener = useRef<HTMLElement | null>(null);
-  const drawer = artifact?.workspaceId === workspaceId && artifact.sessionId === sessionId ? artifact : undefined;
   const activityScope = JSON.stringify([workspaceId, sessionId]);
   const [activityChoice, setActivityChoice] = useState<{ scope: string; open: boolean }>();
   const sessionActivity = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.activity ?? [] : [];
@@ -289,16 +287,6 @@ function ChatPane({ view, resumes, setResume }: {
   const activeCount = items.filter(item => item.status === "running").length;
   // The floating activity card opens by itself where it fits; the user's choice wins for this chat.
   const activityAsked = activityChoice?.scope === activityScope ? activityChoice.open : undefined;
-  // The task column of this chat: which subagent, shell or monitor it shows, the kind the card
-  // asked for without naming one, and a counter that focuses it.
-  const [taskColumn, setTaskColumn] = useState<{ scope: string; key?: string; kind?: ActivityKind; focus: number }>();
-  const taskShown = taskColumn?.scope === activityScope && sessionId ? taskColumn : undefined;
-  const openTask = (item?: SessionActivity, kind?: ActivityKind) => setTaskColumn(previous => {
-    const same = previous?.scope === activityScope;
-    // A kind without an entry keeps the one shown when it is of that kind.
-    const keep = same && previous.key && (!kind || items.find(entry => entry.id === previous.key)?.kind === kind || kind === 'agent' && previous.key.startsWith('agent:'));
-    return { scope: activityScope, focus: (previous?.focus ?? 0) + 1, kind: item?.kind ?? kind, key: item?.id ?? (keep ? previous.key : undefined) };
-  });
   const [activityShown, setActivityShown] = useState(false);
   const activityAttachments = useMemo(() => {
     const seen = new Set<string>();
@@ -307,23 +295,6 @@ function ChatPane({ view, resumes, setResume }: {
   }, [snapshot?.messages, snapshot?.workspaceId, snapshot?.sessionId, workspaceId, sessionId]);
   // A finished turn may have changed the repository.
   const activityRefresh = `${snapshot?.status === 'working' ? 'working' : 'idle'}:${snapshot?.messages.at(-1)?.id ?? ''}`;
-  function openArtifact(target: ArtifactTarget) {
-    if (!drawer && document.activeElement instanceof HTMLElement) artifactOpener.current = document.activeElement;
-    setArtifact(previous => {
-      const trail = previous?.workspaceId === workspaceId && previous.sessionId === sessionId ? previous.trail : [];
-      const last = trail.at(-1);
-      // The file already shown: a citation moves it to those lines, otherwise nothing changes.
-      if (last && 'path' in last && 'path' in target && last.path === target.path) {
-        return target.lines && JSON.stringify(target.lines) !== JSON.stringify(last.lines) ? { workspaceId, sessionId, trail: [...trail.slice(0, -1), target] } : previous;
-      }
-      if (last && 'attachment' in last && 'attachment' in target && last.attachment.id === target.attachment.id) return previous;
-      return { workspaceId, sessionId, trail: [...trail, target] };
-    });
-  }
-  const closeArtifact = useCallback(() => {
-    setArtifact(undefined);
-    if (artifactOpener.current?.isConnected) artifactOpener.current.focus({ preventScroll: true });
-  }, []);
   const [actionBusy, setBusy] = useState(false);
   const resumeState = resumes.get(activityScope);
   const resuming = !!resumeState && 'pending' in resumeState;
@@ -358,6 +329,12 @@ function ChatPane({ view, resumes, setResume }: {
       setTerminalActivityOverrides(previous => new Set(previous).add(activityScope));
     }
   };
+  // The file preview and the task column beside the conversation (RightPanel.tsx); what the conversation opens goes
+  // through panel.api (RightPanelContext).
+  const panel = useRightPanelState({ workspaceId, sessionId, items, activity: { shown: activityShown, choose: chooseActivity } });
+  const openInPanel = panel.api.open;
+  const openArtifact = useCallback((target: ArtifactTarget) => openInPanel(sideTargetOf(target)), [openInPanel]);
+  const resetPanel = panel.reset;
   const [bindingOpen, setBindingOpen] = useState(false);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const sidebarOpen = primary && prefs.sidebarOpen;
@@ -732,7 +709,7 @@ function ChatPane({ view, resumes, setResume }: {
       );
       if (targetWorkspace) expandWorkspace(targetWorkspace, reveal);
       setSessionId(id);
-      setArtifact(undefined);
+      resetPanel();
       // While retrying this chat, keep its goal visible but wait for fresh data before enabling actions.
       setSnapshot(current => !workspaceChanged && current?.workspaceId === wsId && current.sessionId === id && current.goal
         ? { workspaceId: wsId, sessionId: id, messages: [], screen: "", status: "connecting", goal: current.goal }
@@ -777,7 +754,7 @@ function ChatPane({ view, resumes, setResume }: {
       setDiagnosticContext(ws.id);
       setWorkspaceId(ws.id);
       setSessionId("");
-      setArtifact(undefined);
+      resetPanel();
       setSnapshot(undefined);
       setDraft(unsentDrafts.get(draftKey(ws.id, "")) || "");
     setDraftFile(null);
@@ -807,7 +784,7 @@ function ChatPane({ view, resumes, setResume }: {
     setDiagnosticContext(ws.id);
     setWorkspaceId(ws.id);
     setSessionId("");
-    setArtifact(undefined);
+    resetPanel();
     setSnapshot(undefined);
     setError("");
     setTerminalOpen(false);
@@ -918,7 +895,7 @@ function ChatPane({ view, resumes, setResume }: {
     } else if (selected.current.workspaceId) {
       ++sessionRequest.current;
       selected.current = {workspaceId:"",sessionId:""};
-      setWorkspaceId("");setSessionId("");setSnapshot(undefined);setArtifact(undefined);setTerminalOpen(false);setDraft("");setError("");
+      setWorkspaceId("");setSessionId("");setSnapshot(undefined);resetPanel();setTerminalOpen(false);setDraft("");setError("");
       void window.desktop.unwatchSession(view).catch(error=>reportActionError(error,"释放分屏失败"));
     }
   }, [target,view,loaded,openSession,selectWorkspace,enterDraft]);
@@ -1843,7 +1820,7 @@ function ChatPane({ view, resumes, setResume }: {
   });
   useEffect(() => {
     const returnToChat = (event: Event) => {
-      if ((event as CustomEvent<ChatView>).detail === view) setArtifact(undefined);
+      if ((event as CustomEvent<ChatView>).detail === view) resetPanel();
     };
     window.addEventListener("lectern-return-to-chat", returnToChat);
     return () => window.removeEventListener("lectern-return-to-chat", returnToChat);
@@ -1911,7 +1888,7 @@ function ChatPane({ view, resumes, setResume }: {
         machine={{ name: machineName(workspace, info.platform, prefs.connections), remote: workspace.kind === "ssh" }}
         terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
         onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
-        onOpenTask={openTask} /> : undefined}>
+        onOpenTask={(item, group) => openInPanel({ kind: "task", item, group })} /> : undefined}>
         {load ? <TranscriptLoadView key={`${load.state}\n${transcriptKey}`} load={load} onRetry={retryOpen}
           login={load.state === "failed" && workspace?.kind === "ssh" && workspace.host && needsSshLogin(load.message)
             ? { label: t('app.login', { machine: machineLabel(workspace) }), run: () => loginTo({ host: workspace.host!, port: workspace.port }) } : undefined} />
@@ -2072,7 +2049,7 @@ function ChatPane({ view, resumes, setResume }: {
 
       <SplitWorkspace view={view} second={primary && prefs.split
         ? <ChatPane view="secondary" resumes={resumes} setResume={setResume} /> : null}>
-      <main className={`main-area${drawer || taskShown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
+      <main className={`main-area${panel.shown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
         {/* VS Code's editor title: the pane's tabs, its actions at the right end. */}
         <div className="editor-tabbar">
         <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
@@ -2080,11 +2057,11 @@ function ChatPane({ view, resumes, setResume }: {
           <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
             {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
               onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /><span>{t('app.handoff')}</span></button>}
-            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={activityShown}
-              onClick={() => chooseActivity(!activityShown)}>
+            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={panel.api.listShown("activity")}
+              onClick={() => panel.api.toggleList("activity")}>
               <Activity size={16} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
-            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={!!drawer}
-              onClick={() => drawer ? closeArtifact() : openArtifact({ path: "." })}><Folder size={16} /><span>{t('app.files')}</span></button>}
+            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={panel.api.listShown("files")}
+              onClick={() => panel.api.toggleList("files")}><Folder size={16} /><span>{t('app.files')}</span></button>}
             {sessionId && (
               <>
                 <button type="button" className="editor-action" aria-label={t('app.terminal')} title={t('app.terminalTitle')} aria-pressed={terminalOpen}
@@ -2498,16 +2475,8 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
         </div>
       </main>
-      {taskShown && workspace && <TaskColumn key={activityScope} workspace={workspace} sessionId={sessionId} view={view} items={items}
-        listed={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed}
-        selected={taskShown.key} kind={taskShown.kind} focusToken={taskShown.focus} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}
-        sizeMiB={prefs.historyPageMiB} openArtifact={openArtifact}
-        onSelect={key => setTaskColumn(previous => previous && { ...previous, key })} onClose={() => setTaskColumn(undefined)} />}
-      {/* Each split pane keeps its own file panel beside its chat (the activity card floats inside it). */}
-      {drawer && workspace && <ArtifactDrawer key={JSON.stringify([workspace.id, sessionId, drawer.trail.length, drawer.trail.at(-1)])}
-        workspace={workspace} sessionId={sessionId} target={drawer.trail.at(-1)!} canGoBack={drawer.trail.length > 1}
-        onClose={closeArtifact} onOpen={(path, lines) => openArtifact({ path, lines })}
-        onBack={() => setArtifact(previous => previous && previous.trail.length > 1 ? { ...previous, trail: previous.trail.slice(0, -1) } : previous)} />}
+      <RightPanel panel={panel} workspace={workspace} sessionId={sessionId} view={view} items={items}
+        listed={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed} />
       </SplitWorkspace>
       </div>
       {handoffOpen && workspace && session?.historySourceIds?.length ? <HandoffHistoryDialog key={activityScope} workspace={workspace} tipId={sessionId} view={view}
@@ -2575,7 +2544,8 @@ function ChatPane({ view, resumes, setResume }: {
     </div>
   );
   // Messages in this pane name its conversation's CLI (agents.ts AgentContext).
-  const provided = <AgentContext.Provider value={paneAgent}>{content}</AgentContext.Provider>;
+  // What this pane's conversation opens beside it goes through its side panel interface (right-panel-api.ts).
+  const provided = <AgentContext.Provider value={paneAgent}><RightPanelContext.Provider value={panel.api}>{content}</RightPanelContext.Provider></AgentContext.Provider>;
   if (!primary) return provided;
   return (
     <div className="desktop-window">
