@@ -198,7 +198,7 @@ try {
     const clock = (ms, zone) => {
       const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' }).formatToParts(ms);
       const get = type => parts.find(part => part.type === type)?.value ?? '';
-      return { time: `${get('hour')}:${get('minute')}`, offset: /^(?:GMT|UTC)?$/u.test(get('timeZoneName')) ? 'GMT+0' : get('timeZoneName').replace(/^UTC/u, 'GMT') };
+      return { time: `${get('hour')}:${get('minute')}`, offset: (o => !o || /^[+-]0(?::00)?$/u.test(o) ? 'UTC±0' : 'UTC' + o.replace('-', '−'))(get('timeZoneName').replace(/^(?:GMT|UTC)/u, '')) };
     };
     const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const [yesterday, today, stopped] = timing.ends.map(ms => clock(ms));
@@ -209,7 +209,7 @@ try {
     assert.match(texts[2], new RegExp(`^(?:昨天 )?${escape(stopped.time)} · 用时 30秒$`));
     const titles = await labels.evaluateAll(nodes => nodes.map(node => node.getAttribute('title')));
     assert.ok(titles[1].includes(`（本机时区，${today.offset}）`), titles[1]);
-    assert.match(titles[1], /^结束于 \d{4}\/\d{1,2}\/\d{1,2} 周.+（本机时区，GMT[^）]*）\n用时取自 Claude Code 的记录，不含等你确认权限或回答问题的时间\n从提问到结束共 3分40秒$/u);
+    assert.match(titles[1], /^结束于 \d{4}\/\d{1,2}\/\d{1,2} 周.+（本机时区，UTC[^）]*）\n用时取自 Claude Code 的记录，不含等你确认权限或回答问题的时间\n从提问到结束共 3分40秒$/u);
     assert.match(titles[2], /^中断于 .+\n从提问到中断共 30秒，含等你操作的时间$/u);
     assert.doesNotMatch(titles[0], /从提问到结束/u, 'no second duration when the two agree');
     assert.equal(await page.locator('.message-assistant').nth(2).locator('.message-interrupted').innerText(), '已中断');

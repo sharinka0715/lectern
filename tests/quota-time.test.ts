@@ -15,40 +15,40 @@ test('the 5h window counts down in hours and minutes', () => {
   assert.equal(quotaCountdown(-30), '1分后');
 });
 
-test('the 7d refill time is shown in the chosen zone with its GMT offset', () => {
+test('the 7d refill time is shown in the chosen zone with its UTC offset', () => {
   // Monday 2026-11-23 11:00 UTC.
   const monday = Date.UTC(2026, 10, 23, 11, 0) / 1000;
-  assert.equal(zonedReset(monday, noon, 'UTC'), '周一 11:00 GMT+0');
-  assert.equal(zonedReset(monday, noon, 'Asia/Shanghai'), '周一 19:00 GMT+8');
-  assert.equal(zonedReset(monday, noon, 'Asia/Kolkata'), '周一 16:30 GMT+5:30');
-  assert.equal(zonedReset(monday, noon, 'America/Los_Angeles'), '周一 03:00 GMT-8');
+  assert.equal(zonedReset(monday, noon, 'UTC'), '周一 11:00 UTC±0');
+  assert.equal(zonedReset(monday, noon, 'Asia/Shanghai'), '周一 19:00 UTC+8');
+  assert.equal(zonedReset(monday, noon, 'Asia/Kolkata'), '周一 16:30 UTC+5:30');
+  assert.equal(zonedReset(monday, noon, 'America/Los_Angeles'), '周一 03:00 UTC−8');
   // Today and tomorrow are counted in that zone: 20:00 UTC is already Saturday in Shanghai.
   const evening = Date.UTC(2026, 10, 20, 20, 0) / 1000;
-  assert.equal(zonedReset(evening, noon, 'UTC'), '20:00 GMT+0');
-  assert.equal(zonedReset(evening, noon, 'Asia/Shanghai'), '明天 04:00 GMT+8');
-  assert.equal(zonedReset(noon + 10 * 86400, noon, 'UTC'), '11/30 12:00 GMT+0');
-  assert.match(fullResetTime(monday, 'Asia/Shanghai'), /^2026\/11\/23 周一 19:00（Asia\/Shanghai，GMT\+8）$/);
-  assert.match(fullResetTime(monday), /（本机时区，GMT/);
+  assert.equal(zonedReset(evening, noon, 'UTC'), '20:00 UTC±0');
+  assert.equal(zonedReset(evening, noon, 'Asia/Shanghai'), '明天 04:00 UTC+8');
+  assert.equal(zonedReset(noon + 10 * 86400, noon, 'UTC'), '11/30 12:00 UTC±0');
+  assert.match(fullResetTime(monday, 'Asia/Shanghai'), /^2026\/11\/23 周一 19:00（Asia\/Shanghai，UTC\+8）$/);
+  assert.match(fullResetTime(monday), /（本机时区，UTC/);
 });
 
 test('how recent the figures are: the time today, yesterday or the date, in the chosen zone', () => {
   // 2026-11-20 12:00 UTC is 20:00 in Shanghai, 04:00 in Los Angeles.
-  assert.equal(zonedAsOf(noon - 2 * 3600, noon, 'UTC'), '10:00 GMT+0');
-  assert.equal(zonedAsOf(noon - 2 * 3600, noon, 'Asia/Shanghai'), '18:00 GMT+8');
+  assert.equal(zonedAsOf(noon - 2 * 3600, noon, 'UTC'), '10:00 UTC±0');
+  assert.equal(zonedAsOf(noon - 2 * 3600, noon, 'Asia/Shanghai'), '18:00 UTC+8');
   // The day is counted in that zone: 03:00 UTC is still the day before in Los Angeles, the same day in Shanghai.
   const early = Date.UTC(2026, 10, 20, 3, 0) / 1000;
-  assert.equal(zonedAsOf(early, noon, 'Asia/Shanghai'), '11:00 GMT+8');
-  assert.equal(zonedAsOf(early, noon, 'America/Los_Angeles'), '昨天 19:00 GMT-8');
-  assert.equal(zonedAsOf(noon - 3 * 86400, noon, 'UTC'), '11/17 12:00 GMT+0');
-  assert.equal(zonedAsOf(Date.UTC(2025, 11, 31, 23, 30) / 1000, noon, 'UTC'), '2025/12/31 23:30 GMT+0');
-  assert.match(zonedAsOf(noon - 60, noon), /\d\d:\d\d GMT[+-]\d+(?::\d\d)?$/, "this computer's zone when none is chosen");
+  assert.equal(zonedAsOf(early, noon, 'Asia/Shanghai'), '11:00 UTC+8');
+  assert.equal(zonedAsOf(early, noon, 'America/Los_Angeles'), '昨天 19:00 UTC−8');
+  assert.equal(zonedAsOf(noon - 3 * 86400, noon, 'UTC'), '11/17 12:00 UTC±0');
+  assert.equal(zonedAsOf(Date.UTC(2025, 11, 31, 23, 30) / 1000, noon, 'UTC'), '2025/12/31 23:30 UTC±0');
+  assert.match(zonedAsOf(noon - 60, noon), /\d\d:\d\d UTC[+−±]\d+(?::\d\d)?$/, "this computer's zone when none is chosen");
   // A reply's end time: the same day words in the same zone, without the offset.
   assert.equal(zonedPastTime(early, noon, 'America/Los_Angeles'), '昨天 19:00');
   assert.equal(zonedPastTime(noon - 3 * 86400, noon, 'UTC'), '11/17 12:00');
   setLocale('en');
   try {
-    assert.equal(zonedAsOf(early, noon, 'America/Los_Angeles'), 'yesterday 19:00 GMT-8');
-    assert.equal(zonedAsOf(noon - 3 * 86400, noon, 'UTC'), '11/17 12:00 GMT+0');
+    assert.equal(zonedAsOf(early, noon, 'America/Los_Angeles'), 'yesterday 19:00 UTC−8');
+    assert.equal(zonedAsOf(noon - 3 * 86400, noon, 'UTC'), '11/17 12:00 UTC±0');
   } finally { setLocale('zh-CN'); }
 });
 
@@ -56,11 +56,11 @@ test('zones are checked; the menu offers this computer\'s zone, each machine\'s 
   assert.equal(validTimeZone(''), true);
   assert.equal(validTimeZone('Asia/Tokyo'), true);
   assert.equal(validTimeZone('Mars/Olympus'), false);
-  assert.equal(zoneOffset('Asia/Tokyo', noon), 'GMT+9');
+  assert.equal(zoneOffset('Asia/Tokyo', noon), 'UTC+9');
   const choices = timeZoneChoices(noon);
   assert.equal(choices.length, 27);
   assert.deepEqual(choices.slice(0, 2).map(choice => choice.value), ['', MACHINE_ZONE]);
-  assert.match(choices[0].label, /^本机时区（GMT[+-]\d+(?::\d\d)?）$/u);
+  assert.match(choices[0].label, /^本机时区（UTC[+−±]\d+(?::\d\d)?）$/u);
   assert.equal(choices[1].label, '每台机器各自的时区');
   const hours = Array.from({ length: 25 }, (_, index) => index - 12);
   assert.deepEqual(choices.slice(2).map(choice => choice.label), hours.map(hour => hour === 0 ? 'UTC±0' : `UTC${hour > 0 ? '+' : '\u2212'}${Math.abs(hour)}`));
@@ -68,11 +68,11 @@ test('zones are checked; the menu offers this computer\'s zone, each machine\'s 
   assert.equal(choices.find(choice => choice.label === 'UTC+8')?.value, 'Etc/GMT-8');
   assert.equal(choices.find(choice => choice.label === 'UTC\u22125')?.value, 'Etc/GMT+5');
   assert.equal(choices.find(choice => choice.label === 'UTC±0')?.value, 'Etc/GMT');
-  assert.deepEqual(choices.slice(2).map(choice => zoneOffset(choice.value, noon)), hours.map(hour => `GMT${hour < 0 ? '-' : '+'}${Math.abs(hour)}`));
+  assert.deepEqual(choices.slice(2).map(choice => zoneOffset(choice.value, noon)), hours.map(hour => hour === 0 ? 'UTC±0' : `UTC${hour < 0 ? '−' : '+'}${Math.abs(hour)}`));
   setLocale('en');
   try {
     const english = timeZoneChoices(noon);
-    assert.match(english[0].label, /^Local time zone \(GMT[+-]\d+(?::\d\d)?\)$/u);
+    assert.match(english[0].label, /^Local time zone \(UTC[+−±]\d+(?::\d\d)?\)$/u);
     assert.equal(english[1].label, "Each machine's own time zone");
     assert.equal(english[10].label, 'UTC\u22124');
   } finally { setLocale('zh-CN'); }
@@ -136,19 +136,19 @@ test("each conversation's zone: the setting's, or with each machine's own the zo
   // Monday 2026-11-23 11:00 UTC: the time, and on hover which zone it is in and its offset.
   const monday = Date.UTC(2026, 10, 23, 11, 0) / 1000;
   const nepal = conversationZone(MACHINE_ZONE, { name: 'nepal-box', zone: { names: [], offset: '+0545' } });
-  assert.equal(zonedReset(monday, noon, conversationZone(MACHINE_ZONE, kolkata)), '周一 16:30 GMT+5:30');
-  assert.equal(fullResetTime(monday, conversationZone(MACHINE_ZONE, kolkata)), '2026/11/23 周一 16:30（dev-box 的系统时区 Asia/Kolkata，GMT+5:30）');
-  assert.equal(fullResetTime(monday, nepal), '2026/11/23 周一 16:45（nepal-box 的系统时区，GMT+5:45）');
-  assert.match(fullResetTime(monday, conversationZone(MACHINE_ZONE, { name: 'lab' })), /（本机时区，GMT[+-][\d:]+；未读到 lab 的时区）$/u);
+  assert.equal(zonedReset(monday, noon, conversationZone(MACHINE_ZONE, kolkata)), '周一 16:30 UTC+5:30');
+  assert.equal(fullResetTime(monday, conversationZone(MACHINE_ZONE, kolkata)), '2026/11/23 周一 16:30（dev-box 的系统时区 Asia/Kolkata，UTC+5:30）');
+  assert.equal(fullResetTime(monday, nepal), '2026/11/23 周一 16:45（nepal-box 的系统时区，UTC+5:45）');
+  assert.match(fullResetTime(monday, conversationZone(MACHINE_ZONE, { name: 'lab' })), /（本机时区，UTC[+−±][\d:]+；未读到 lab 的时区）$/u);
   assert.equal(fullResetTime(monday, conversationZone('Etc/GMT-8')), '2026/11/23 周一 19:00（UTC+8）');
   assert.equal(fullResetTime(monday, 'Etc/GMT+5'), '2026/11/23 周一 06:00（UTC−5）');
   assert.equal(zonedPastTime(monday, monday, conversationZone('Etc/GMT')), '11:00');
-  assert.match(zoneTitle(LOCAL_ZONE, monday), /^本机时区，GMT[+-][\d:]+$/u);
+  assert.match(zoneTitle(LOCAL_ZONE, monday), /^本机时区，UTC[+−±][\d:]+$/u);
   setLocale('en');
   try {
-    assert.equal(fullResetTime(monday, conversationZone(MACHINE_ZONE, kolkata)), "2026/11/23 Mon 16:30 (dev-box's system time zone Asia/Kolkata, GMT+5:30)");
-    assert.equal(zoneTitle(nepal, monday), "nepal-box's system time zone, GMT+5:45");
-    assert.match(zoneTitle(conversationZone(MACHINE_ZONE, { name: 'lab' }), monday), /^local time, GMT[+-][\d:]+; lab's time zone could not be read$/u);
+    assert.equal(fullResetTime(monday, conversationZone(MACHINE_ZONE, kolkata)), "2026/11/23 Mon 16:30 (dev-box's system time zone Asia/Kolkata, UTC+5:30)");
+    assert.equal(zoneTitle(nepal, monday), "nepal-box's system time zone, UTC+5:45");
+    assert.match(zoneTitle(conversationZone(MACHINE_ZONE, { name: 'lab' }), monday), /^local time, UTC[+−±][\d:]+; lab's time zone could not be read$/u);
     assert.equal(zoneTitle(conversationZone('Etc/GMT+12'), monday), 'UTC−12');
   } finally { setLocale('zh-CN'); }
 });

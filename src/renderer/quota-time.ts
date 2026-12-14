@@ -36,11 +36,15 @@ function parts(seconds: number, shown?: Zone) {
   }
   const list = format.formatToParts(seconds * 1000), get = (type: Intl.DateTimeFormatPartTypes) => list.find(part => part.type === type)?.value ?? "";
   return { year: Number(get("year")), month: Number(get("month")), day: Number(get("day")), time: `${get("hour")}:${get("minute")}`,
-    // Runtimes write UTC as "GMT" or "GMT+0"; always show the number.
-    weekday: t('telemetry.weekday', { day: get("weekday") }), offset: /^(?:GMT|UTC)?$/u.test(get("timeZoneName")) ? "GMT+0" : get("timeZoneName").replace(/^UTC/u, "GMT") };
+    // As the setting's menu writes offsets (utcLabel): "UTC+8", "UTC−5", "UTC+5:30", "UTC±0" (runtimes write "GMT", "GMT+0").
+    weekday: t('telemetry.weekday', { day: get("weekday") }), offset: utcOffsetText(get("timeZoneName")) };
+}
+function utcOffsetText(name: string) {
+  const offset = name.replace(/^(?:GMT|UTC)/u, "");
+  return !offset || /^[+-]0(?::00)?$/u.test(offset) ? "UTC±0" : `UTC${offset.replace("-", "−")}`;
 }
 
-/** "GMT+8", "GMT+5:30", "GMT+0" for a zone ("" or undefined: this computer's) at a moment. */
+/** "UTC+8", "UTC+5:30", "UTC−5", "UTC±0" for a zone ("" or undefined: this computer's) at a moment. */
 export function zoneOffset(zone?: Zone, seconds = Date.now() / 1000) {
   return parts(seconds, zone).offset;
 }
@@ -159,8 +163,8 @@ export function conversationZone(preference: string, ssh?: { name: string; zone?
 
 /** The offset of a zone at a moment, in minutes east of UTC. */
 const offsetAt = (zone: string, seconds: number) => {
-  const match = /^GMT([+-])(\d+)(?::(\d\d))?$/.exec(zoneOffset(zone, seconds));
-  return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3] ?? 0)) : 0;
+  const match = /^UTC([+−])(\d+)(?::(\d\d))?$/u.exec(zoneOffset(zone, seconds));
+  return match ? (match[1] === "−" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3] ?? 0)) : 0;
 };
 
 /** A saved setting as one of the menu's. "", MACHINE_ZONE and the UTC offsets stay. A region's zone saved by an earlier

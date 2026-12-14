@@ -40,10 +40,10 @@ test('the zone lines of a check reply: IANA names in the order given and the off
 test('from the reply to what the window shows: a known name, else the offset, else this computer\'s zone said so', () => {
   const monday = Date.UTC(2026, 10, 23, 11, 0) / 1000;
   const shown = (...extra: string[]) => fullResetTime(monday, conversationZone(MACHINE_ZONE, { name: 'lab', zone: read(...extra) }));
-  assert.equal(shown('tz_link=/var/db/timezone/zoneinfo/Asia/Kolkata', 'tz_offset=+0530'), '2026/11/23 周一 16:30（lab 的系统时区 Asia/Kolkata，GMT+5:30）');
-  assert.equal(shown('tz_env=CST-8', 'tz_offset=+0800'), '2026/11/23 周一 19:00（lab 的系统时区，GMT+8）');
-  assert.equal(shown('tz_link=localtime-copy', 'tz_offset=-0330'), '2026/11/23 周一 07:30（lab 的系统时区，GMT-3:30）');
-  assert.match(shown(), /（本机时区，GMT[+-][\d:]+；未读到 lab 的时区）$/u);
+  assert.equal(shown('tz_link=/var/db/timezone/zoneinfo/Asia/Kolkata', 'tz_offset=+0530'), '2026/11/23 周一 16:30（lab 的系统时区 Asia/Kolkata，UTC+5:30）');
+  assert.equal(shown('tz_env=CST-8', 'tz_offset=+0800'), '2026/11/23 周一 19:00（lab 的系统时区，UTC+8）');
+  assert.equal(shown('tz_link=localtime-copy', 'tz_offset=-0330'), '2026/11/23 周一 07:30（lab 的系统时区，UTC−3:30）');
+  assert.match(shown(), /（本机时区，UTC[+−±][\d:]+；未读到 lab 的时区）$/u);
   assert.equal(machineZone(read('tz_link=/usr/share/zoneinfo/posix/Europe/Berlin', 'tz_offset=+0100')), 'Europe/Berlin');
 });
 

@@ -112,12 +112,12 @@ test('subscription windows show when they refill, and rings turn from green to b
   const html = native({ fiveHour: { usedPercentage: 72, resetsAt: soon }, sevenDay: { usedPercentage: 30, resetsAt: later } });
   // The hover card's text spans lines (data-tip-detail).
   const five = /data-quota-window="5h".*?<\/span><\/span>/s.exec(html)![0], seven = /data-quota-window="7d".*?<\/span><\/span>/s.exec(html)![0];
-  // The 5h window counts down; the 7d window shows its weekday and time with the GMT offset (here: this computer's zone).
+  // The 5h window counts down; the 7d window shows its weekday and time with the UTC offset (here: this computer's zone).
   assert.match(five, /class="quota-reset"[^>]*>.*?2时[01]分后</);
-  assert.match(seven, new RegExp(`class="quota-reset"[^>]*>.*?周[日一二三四五六] ${clock(later)} GMT[^<]*<`));
+  assert.match(seven, new RegExp(`class="quota-reset"[^>]*>.*?周[日一二三四五六] ${clock(later)} UTC[^<]*<`));
   const shanghai = renderToStaticMarkup(createElement(SessionTelemetryDisplay, { statusLineManaged: true, timeZone: 'Asia/Shanghai',
     statusLine: { ...statusLine, fiveHour: { usedPercentage: 72, resetsAt: soon }, sevenDay: { usedPercentage: 30, resetsAt: later } } }));
-  assert.match(shanghai, /data-quota-window="7d".*?GMT\+8</s);
+  assert.match(shanghai, /data-quota-window="7d".*?UTC\+8</s);
   assert.match(five, /data-level="warn"/);
   assert.match(seven, /data-level="low"/);
   assert.match(native({ fiveHour: { usedPercentage: 95 } }), /data-level="high"/);
@@ -144,14 +144,14 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
   const clock = new Date(recent * 1000).toISOString().slice(11, 16);
   for (const label of ['5h', '7d']) {
     // The as-of line ends the text: the help that followed it is gone.
-    assert.match(detail(html, label), new RegExp(`\\n截至 (昨天 )?${clock} GMT\\+0。$`));
+    assert.match(detail(html, label), new RegExp(`\\n截至 (昨天 )?${clock} UTC±0。$`));
     assert.match(html, new RegExp(`data-quota-window="${label}" data-quota-as-of="${recent}"`));
   }
   // Two days ago in Shanghai: the date.
   const older = Math.floor(now) - 2 * 86400;
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(older * 1000);
   const get = (type: string) => parts.find(part => part.type === type)!.value;
-  assert.match(detail(shown(older, 'Asia/Shanghai'), '7d'), new RegExp(`截至 ${get('month')}/${get('day')} ${get('hour')}:${get('minute')} GMT\\+8。`));
+  assert.match(detail(shown(older, 'Asia/Shanghai'), '7d'), new RegExp(`截至 ${get('month')}/${get('day')} ${get('hour')}:${get('minute')} UTC\\+8。`));
   // Not known: said so, never the time of the read.
   const unknown = detail(shown(undefined), '5h');
   assert.match(unknown, /截至时间未知：打开这个对话之前就已有。/);
@@ -162,7 +162,7 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
   setLocale('en');
   try {
     const english = shown(recent, 'UTC');
-    assert.match(detail(english, '5h'), new RegExp(`\\nAs of (yesterday )?${clock} GMT\\+0\\.$`));
+    assert.match(detail(english, '5h'), new RegExp(`\\nAs of (yesterday )?${clock} UTC±0\\.$`));
     assert.match(detail(shown(undefined), '7d'), /As of: unknown, from before this conversation was opened\./);
   } finally { setLocale('zh-CN'); }
 });
@@ -387,7 +387,7 @@ test('a quota card shows its window over a bar, when it resets, how long until t
   // No reset reported; figures from before the conversation was opened.
   const unknown = cardOf(native({ sevenDay: { usedPercentage: 46 } }), seven);
   assert.deepEqual(meters(unknown)[0].foot, [{ icon: 'reset', end: '剩余 54%', text: '重置时间未上报' }]);
-  assert.match(unknown.subtitle!, /^截至时间未知 · 本机时区，GMT[+-]\d+(:\d\d)?$/);
+  assert.match(unknown.subtitle!, /^截至时间未知 · 本机时区，UTC[+−±]\d+(:\d\d)?$/);
   assert.equal(unknown.notes, undefined);
   // The reset passed: pending, no bar, and why.
   const passed = cardOf(native({ fiveHour: { usedPercentage: 90, resetsAt: 1 } }), five);
@@ -449,7 +449,7 @@ test('the cache card drains a bar over the prefix lifetime; mode and billing car
   assert.match(live.value!, /^[45]:\d\d$/);
   const [meter] = meters(live);
   assert.ok(meter.percent! > 8 && meter.percent! < 8.4, String(meter.percent));
-  assert.match(meter.foot![0].text, /^(明天 )?\d\d:\d\d GMT[+-]\d+(:\d\d)? 到期$/);
+  assert.match(meter.foot![0].text, /^(明天 )?\d\d:\d\d UTC[+−±]\d+(:\d\d)? 到期$/);
   assert.deepEqual(facts(live), { '前缀有效期': '1h' });
   assert.match(live.notes![0], /^来源：Claude Code 状态栏；前缀有效期 1h。/);
   // Estimated from the transcript: said on the title row, as on the status bar.

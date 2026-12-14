@@ -28,11 +28,11 @@ const folders = [
   { id: 'dark', kind: 'ssh', host: 'tz-unread', cwd: '/srv/dark' },
 ].map(folder => ({ ...folder, session: randomUUID() }));
 const now = Date.now(), ended = new Date(now - 10 * 60_000).toISOString(), resetsAt = Math.floor(now / 1000) + 3 * 86400 + 3600;
-/** "HH:MM" and "GMT+5:30" in a zone (undefined: this computer's), as the app writes them. */
+/** "HH:MM" and "UTC+5:30" in a zone (undefined: this computer's), as the app writes them. */
 function clock(ms, zone) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset' }).formatToParts(ms);
   const get = type => parts.find(part => part.type === type)?.value ?? '';
-  return { time: `${get('hour')}:${get('minute')}`, offset: /^(?:GMT|UTC)?$/u.test(get('timeZoneName')) ? 'GMT+0' : get('timeZoneName').replace(/^UTC/u, 'GMT') };
+  return { time: `${get('hour')}:${get('minute')}`, offset: (o => !o || /^[+-]0(?::00)?$/u.test(o) ? 'UTC±0' : 'UTC' + o.replace('-', '−'))(get('timeZoneName').replace(/^(?:GMT|UTC)/u, '')) };
 }
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const local = clock(Date.parse(ended));
@@ -134,7 +134,7 @@ try {
 
   // Each machine's own: this computer's conversation keeps this computer's zone, the SSH one takes its machine's.
   await choose('machine');
-  const kolkata = 'tz-kolkata 的系统时区 Asia/Kolkata，GMT+5:30';
+  const kolkata = 'tz-kolkata 的系统时区 Asia/Kolkata，UTC+5:30';
   await expect('primary', undefined, `本机时区，${local.offset}`);
   await expect('secondary', 'Asia/Kolkata', kolkata);
   assert.ok((await app.evaluate(() => globalThis.__timeZone.checks)).includes('tz-kolkata'), 'the machine was checked');
@@ -155,7 +155,7 @@ try {
     await pane('secondary').locator('.message-assistant', { hasText: `${id} 的回复` }).waitFor();
   };
   await show('nepal');
-  await expect('secondary', '+05:45', 'tz-offset 的系统时区，GMT+5:45');
+  await expect('secondary', '+05:45', 'tz-offset 的系统时区，UTC+5:45');
   await show('dark');
   await expect('secondary', undefined, `本机时区，${local.offset}；未读到 tz-unread 的时区`);
   await expect('primary', undefined, `本机时区，${local.offset}`);

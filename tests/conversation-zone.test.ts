@@ -27,17 +27,17 @@ test("a reply's end time and the turn rail's clock follow the conversation's mac
     const label = (workspace?: { kind: 'local' | 'ssh'; host?: string }) => decode(renderToStaticMarkup(createElement(ConversationClock, { workspace,
       children: createElement(TurnTimingLabel, { timing: { at: '2026-11-23T11:00:00Z', workMs: 5000 } }) })));
     const ssh = label({ kind: 'ssh', host: 'gpu-box' });
-    assert.match(ssh, /title="结束于 2026\/11\/23 周一 16:30（GPU 机器 的系统时区 Asia\/Kolkata，GMT\+5:30）/u);
+    assert.match(ssh, /title="结束于 2026\/11\/23 周一 16:30（GPU 机器 的系统时区 Asia\/Kolkata，UTC\+5:30）/u);
     assert.match(ssh, /16:30<\/time>/u);
-    assert.match(label({ kind: 'local' }), /（本机时区，GMT[+-][\d:]+）/u);
-    assert.match(label(), /（本机时区，GMT[+-][\d:]+）/u);
+    assert.match(label({ kind: 'local' }), /（本机时区，UTC[+−±][\d:]+）/u);
+    assert.match(label(), /（本机时区，UTC[+−±][\d:]+）/u);
     // A machine whose zone is not known (never checked, or its check failed): this computer's, said so.
-    assert.match(label({ kind: 'ssh', host: 'lab' }), /（本机时区，GMT[+-][\d:]+；未读到 lab 的时区）/u);
+    assert.match(label({ kind: 'ssh', host: 'lab' }), /（本机时区，UTC[+−±][\d:]+；未读到 lab 的时区）/u);
     // Another choice applies to every conversation alike.
     setDesktop({ quotaTimeZone: 'Etc/GMT-8' });
     assert.match(label({ kind: 'ssh', host: 'gpu-box' }), /周一 19:00（UTC\+8）[^]*19:00<\/time>/u);
     setDesktop({ quotaTimeZone: '' });
-    assert.match(label({ kind: 'ssh', host: 'gpu-box' }), /（本机时区，GMT[+-][\d:]+）/u);
+    assert.match(label({ kind: 'ssh', host: 'gpu-box' }), /（本机时区，UTC[+−±][\d:]+）/u);
   } finally {
     setDesktop({ quotaTimeZone: '', connections: [] });
     delete (globalThis as any).window;
@@ -51,7 +51,7 @@ test("the status row's 7d reset and prompt cache expiry are in the conversation'
   const html = decode(renderToStaticMarkup(createElement(SessionTelemetryDisplay, { statusLineManaged: true, showCacheTtl: true, timeZone: zone, statusLine: {
     sessionId: 's', modelId: 'claude-opus-5-5', quotaAsOf: now - 60, promptCache: { ttl: '1h', expiresAt: expires, warm: true },
     sevenDay: { usedPercentage: 46, resetsAt } } })));
-  assert.ok(html.includes(`${clock(resetsAt)} GMT+5:30`), 'the 7d reset in the machine\'s zone');
-  assert.ok(html.includes('GPU 机器 的系统时区 Asia/Kolkata，GMT+5:30'), 'its card says which zone');
-  assert.ok(html.includes(`${clock(expires)} GMT+5:30`), 'the cache expiry in the same zone');
+  assert.ok(html.includes(`${clock(resetsAt)} UTC+5:30`), 'the 7d reset in the machine\'s zone');
+  assert.ok(html.includes('GPU 机器 的系统时区 Asia/Kolkata，UTC+5:30'), 'its card says which zone');
+  assert.ok(html.includes(`${clock(expires)} UTC+5:30`), 'the cache expiry in the same zone');
 });
