@@ -14,6 +14,7 @@ import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 import { installMockClaude, mockClaudeLaunches, releaseMockClaude } from './fixtures/mock-claude-bin.mjs';
@@ -242,7 +243,7 @@ try {
       // Claude Code's conversation as a tab beside Codex's again (the new chat took its tab's place), opened from the
       // side bar into the pane in front.
       await showAgentView(page, 'Claude Code');
-      await page.locator(`.session-row[data-session-id="${claudeChat}"]`).click();
+      await openKept(page, claudeChat);
       await pane('secondary').locator('.chat-tab[data-shown] .chat-tab-agent[data-agent="claude"]').waitFor();
       assert.equal(await pane('secondary').locator('.chat-tab').count(), 2);
     }

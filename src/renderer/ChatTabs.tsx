@@ -1,13 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
 import { workspaceAgent } from "./agents";
 import { mixedAgents, otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
-  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, openChat, placeChatTab,
-  readDraggedChat, sameChat, splitChat, useDesktopState, type ChatTarget,
+  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, keepChatTab, openChat, placeChatTab,
+  draggedChatOf, sameChat, splitChat, useDesktopState, type ChatTarget,
 } from "./desktop-state";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
@@ -15,6 +14,7 @@ import { markNavigated } from "./ssh-machines";
 import { tip } from "./Tooltip";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
 import { agentMarks } from "./agent-marks";
+import { TabStrip, type StripTab } from "./tabs/TabStrip";
 import "./chat-tabs.css";
 
 
@@ -34,13 +34,6 @@ function useObservations() {
   return observations;
 }
 
-/** Where a conversation dragged over the strip would go: before the tab under the pointer's left half. */
-function dropIndex(strip: HTMLElement, x: number) {
-  const tabs = [...strip.querySelectorAll<HTMLElement>(".chat-tab")];
-  const at = tabs.findIndex(tab => { const box = tab.getBoundingClientRect(); return x < box.left + box.width / 2; });
-  return at < 0 ? tabs.length : at;
-}
-
 interface Props {
   view: ChatView;
   workspaces: Workspace[];
@@ -57,8 +50,6 @@ interface Props {
 export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Props) {
   const prefs = useDesktopState();
   const observations = useObservations();
-  const strip = useRef<HTMLDivElement>(null);
-  const [dropAt, setDropAt] = useState<number>();
   const byId = new Map(workspaces.map(item => [item.id, item]));
   // Tabs of folders this window does not list (the demo shares the user's preferences) stay unshown.
   const all = prefs.tabs[view], tabs = all.filter(tab => byId.has(tab.workspaceId));
@@ -67,45 +58,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const agentOf = (tab: ChatTarget) => { const workspace = byId.get(tab.workspaceId); return workspace && workspaceAgent(workspace); };
   // Claude Code and Antigravity conversations open side by side (either pane): each tab names its CLI.
   const mixed = mixedAgents(prefs, agentOf);
-  // The shown tab stays in sight when the strip scrolls.
-  useEffect(() => {
-    const box = strip.current, tab = box?.querySelectorAll<HTMLElement>(".chat-tab")[shownAt];
-    if (!box || !tab) return;
-    if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
-    else if (tab.offsetLeft + tab.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = tab.offsetLeft + tab.offsetWidth - box.clientWidth;
-  }, [shownAt, tabs.length]);
-  // The selected tint is one block sliding from tab to tab (chat-tabs.css). It slides when another tab is shown (and
-  // follows that tab's own changes for as long as the slide lasts); otherwise, as tabs resize or get new titles, it
-  // jumps with them so it never trails behind.
-  const indicator = useRef<HTMLSpanElement>(null);
-  const placed = useRef<{ key?: string; geometry: string; slideUntil: number }>({ geometry: "", slideUntil: 0 });
   const tabKey = (tab: ChatTarget) => tab.workspaceId + "\n" + tab.sessionId;
-  const shownKey = shownAt >= 0 ? tabKey(tabs[shownAt]) : undefined, tabKeys = tabs.map(tabKey).join("\t");
-  useLayoutEffect(() => {
-    const box = strip.current, mark = indicator.current;
-    if (!box || !mark) return;
-    const place = () => {
-      const tab = shownAt < 0 ? undefined : box.querySelectorAll<HTMLElement>(".chat-tab")[shownAt];
-      const geometry = tab?.offsetWidth ? [tab.offsetLeft, tab.offsetTop, tab.offsetWidth, tab.offsetHeight].join(" ") : "";
-      const last = placed.current, now = performance.now();
-      if (geometry === last.geometry && shownKey === last.key) return;
-      const moved = shownKey !== last.key;
-      const slide = !!geometry && !!last.geometry && (moved || now < last.slideUntil);
-      placed.current = { key: shownKey, geometry, slideUntil: moved ? now + 450 : last.slideUntil };
-      mark.toggleAttribute("data-slide", slide);
-      mark.hidden = !geometry;
-      if (!geometry) return;
-      const [x, y, width, height] = geometry.split(" ");
-      for (const [name, value] of [["--indicator-x", x], ["--indicator-y", y], ["--indicator-w", width], ["--indicator-h", height]])
-        mark.style.setProperty(name, value + "px");
-    };
-    place();
-    // A tab's size changes with its title, the strip's with the pane; either moves the shown tab.
-    const observer = new ResizeObserver(place);
-    observer.observe(box);
-    for (const tab of box.querySelectorAll(".chat-tab")) observer.observe(tab);
-    return () => observer.disconnect();
-  }, [shownAt, shownKey, tabKeys]);
+  const byKey = new Map(tabs.map(tab => [tabKey(tab), tab]));
   const show = (tab: ChatTarget) => { markNavigated(); openChat(view, tab); focusChat(view); };
   // Keyboard: the focused pane steps through its tabs.
   const step = useRef<(by: 1 | -1) => void>(undefined);
@@ -139,61 +93,33 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
     scanError: states[tab.workspaceId]?.error,
     unread: states[tab.workspaceId]?.unreadSessionIds?.has(tab.sessionId),
   });
-  const moveFocus = (event: React.KeyboardEvent, at: number) => {
-    const to = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1
-      : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
-    if (to < 0 || to >= tabs.length || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    strip.current?.querySelectorAll<HTMLElement>(".chat-tab-main")[to]?.focus();
-  };
-  const dragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes(chatDragType)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-    setDropAt(dropIndex(event.currentTarget, event.clientX));
-  };
-  const drop = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes(chatDragType)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const at = dropIndex(event.currentTarget, event.clientX);
-    setDropAt(undefined);
-    const chat = readDraggedChat(event.dataTransfer);
-    window.dispatchEvent(new Event(chatDroppedEvent));
-    if (chat) placeChatTab(chat, view, indexOf(at));
-  };
-  return (
-    <div ref={strip} className="chat-tabs" role="tablist" aria-label={t('workbench.tabs')} data-focused={focused || undefined}
-      onDragOver={dragOver} onDrop={drop}
-      onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropAt(undefined); }}
-      onWheel={event => { if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY; }}>
-      <span ref={indicator} className="chat-tabs-indicator" aria-hidden="true" />
-      {tabs.map((tab, at) => {
-        const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
-        const label = tabLabel(tab, workspace, session), state = status(tab, session), selected = at === shownAt;
-        const agent = mixed ? agentOf(tab) : undefined;
-        const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
-        return (
-          <div key={tabKey(tab)} className="chat-tab" data-shown={selected || undefined}
-            data-drop={dropAt === at || undefined} draggable
-            onDragStart={event => beginChatDrag(event.dataTransfer, { ...tab, title: label })}
-            onDragEnd={() => { endChatDrag(); setDropAt(undefined); }}
-            onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
-            onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeChatTab(view, tab); } }}
-            onContextMenu={event => menu(event, tab, at)}>
-            <button type="button" className="chat-tab-main" role="tab" aria-selected={selected} tabIndex={selected || shownAt < 0 && !at ? 0 : -1}
-              title={note ? `${label}\n${note}` : label} onClick={() => show(tab)} onKeyDown={event => moveFocus(event, at)}>
-              {state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />}
-              <span className={`chat-tab-title${!tab.sessionId && tab.draft ? " draft" : ""}`}>{label}</span>
-            </button>
-            {agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt={cliName(agent)} {...tip(cliName(agent))}
-              draggable={false} onClick={() => show(tab)} />}
-            <button type="button" className="chat-tab-close" aria-label={t('workbench.closeTab')} title={t('workbench.closeTab')} tabIndex={-1}
-              onClick={() => closeChatTab(view, tab)}><X size={13} /></button>
-          </div>
-        );
-      })}
-      {dropAt !== undefined && dropAt >= tabs.length && <span className="chat-tab-end-drop" aria-hidden="true" />}
-    </div>
-  );
+  const stripTabs: StripTab[] = tabs.map(tab => {
+    const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
+    const label = tabLabel(tab, workspace, session), state = status(tab, session);
+    const agent = mixed ? agentOf(tab) : undefined;
+    const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
+    return {
+      key: tabKey(tab), title: label, tooltip: note ? `${label}\n${note}` : label, preview: tab.preview, muted: !tab.sessionId && tab.draft,
+      lead: state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />,
+      trail: agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt={cliName(agent)} {...tip(cliName(agent))}
+        draggable={false} onClick={() => show(tab)} />,
+    };
+  });
+  // A key the strip reports is one of its tabs.
+  const of = (key: string, act: (tab: ChatTarget) => void) => { const tab = byKey.get(key); if (tab) act(tab); };
+  return <TabStrip tabs={stripTabs} shown={shownAt >= 0 ? tabKey(tabs[shownAt]) : undefined} label={t('workbench.tabs')} focused={focused}
+    onShow={key => of(key, show)} onKeep={key => of(key, tab => keepChatTab(view, tab))} onClose={key => of(key, tab => closeChatTab(view, tab))}
+    onMenu={(event, key, at) => of(key, tab => menu(event, tab, at))}
+    drag={{
+      type: chatDragType,
+      begin: (data, key) => of(key, tab => beginChatDrag(data, { ...tab, title: stripTabs[tabIndex(tabs, tab)]?.title ?? tab.title })),
+      end: endChatDrag,
+      // The dragged conversation, read when dropped (it may come from the sidebar or the other pane).
+      read: data => data.getData(chatDragType),
+      drop: (text, at) => {
+        window.dispatchEvent(new Event(chatDroppedEvent));
+        const chat = draggedChatOf(text);
+        if (chat) placeChatTab(chat, view, indexOf(at));
+      },
+    }} />;
 }

@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 
 const output = path.resolve('test-results', 'chat-tabs');
 await rm(output, { recursive: true, force: true });
@@ -97,9 +98,9 @@ try {
   await launch();
   // The folder's newest conversation opens by itself at launch, in a tab.
   await expectTabs('primary', ['05'], '05', 'launch');
-  await row('01').click();
+  await openKept(page, row('01'));
   await expectTabs('primary', ['05', '01'], '01', 'a click in the sidebar opens a tab right of the shown one');
-  await row('02').click();
+  await openKept(page, row('02'));
   await expectTabs('primary', ['05', '01', '02'], '02');
   await tab('primary', '01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'a tab shows its conversation');
@@ -113,8 +114,8 @@ try {
   await tab('primary', '05').click({ button: 'middle' });
   await expectTabs('primary', ['02'], '02', 'the middle button closes a tab');
   results.close = true;
-  await row('01').click();
-  await row('03').click();
+  await openKept(page, row('01'));
+  await openKept(page, row('03'));
   await expectTabs('primary', ['02', '01', '03'], '03');
   await pane('primary').getByText(reply(chatTitle('03')), { exact: true }).click();
   await page.keyboard.press('Control+Tab');

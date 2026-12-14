@@ -13,6 +13,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { openKept } from './fixtures/tabs.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 
 const output = path.resolve('test-results', 'chat-tabs-reading');
@@ -134,7 +135,7 @@ try {
   await resizeWindow(app, page, 1440, 900);
   // The second folder starts folded.
   await page.locator('.workspace-row[data-workspace-id="other"] .workspace-toggle[aria-expanded="false"]').click();
-  for (const chat of [long, other, live]) { await row(chat).click(); await tab(chat).waitFor(); }
+  for (const chat of [long, other, live]) { await openKept(page, row(chat)); await tab(chat).waitFor(); }
   // The reading checks first; the marks below run (and take their screenshots) even when one of them failed.
   let readingError;
   try {
