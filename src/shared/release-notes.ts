@@ -97,6 +97,8 @@ export const releaseNotes: ReleaseNote[] = [
         'The user guide is rewritten task by task with a table of contents and a Codex CLI section, and a new chat\'s tab title is gray.'],
     ],
     fixes: [
+      ['超过约 1.5 MB 的 PDF 在文件预览里不再显示为空白。',
+        'A PDF over about 1.5 MB no longer shows blank in the file preview.'],
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],
       ['Antigravity CLI 用 Google 账号登录时，新建对话的第一条消息就用所选的模型和推理强度。',

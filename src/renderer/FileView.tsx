@@ -39,8 +39,9 @@ function MediaPreview({ preview }: { preview: ArtifactPreview }) {
   useEffect(() => {
     if (!preview.data) return;
     const blob = new Blob([new Uint8Array(preview.data)], { type: preview.kind === 'pdf' ? 'application/pdf' : preview.mime });
-    // Players seek inside a blob URL; a data URL would copy the whole file into a string.
-    if (playable) {
+    // Players seek inside a blob URL; a data URL would copy the whole file into a string. A PDF too: Chromium navigates no
+    // URL over 2 MiB, so a data URL left a PDF over about 1.5 MiB blank.
+    if (playable || preview.kind === 'pdf') {
       const value = URL.createObjectURL(blob);
       setUrl(value);
       return () => URL.revokeObjectURL(value);

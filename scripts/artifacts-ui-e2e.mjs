@@ -17,12 +17,13 @@ const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profil
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LECTERN_DEV_URL;
 
-function redPage() {
+/** One red page; `padding` bytes of comment lines after the header make it as large as a real paper's PDF. */
+function redPage(padding = 0) {
   const stream = '1 0 0 rg 8 8 184 184 re f\n';
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << >> >>',
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`];
-  let file = '%PDF-1.4\n';
+  let file = '%PDF-1.4\n' + ('%' + 'x'.repeat(126) + '\n').repeat(Math.ceil(padding / 128));
   const offsets = objects.map((value, index) => {
     const at = file.length;
     file += `${index + 1} 0 obj\n${value}\nendobj\n`;
@@ -504,7 +505,8 @@ try {
     writeFile(path.join(folder, 'guide.md'), '# Lectern 手册\n\n[源文件](demo.ts) ![外链图片](https://example.invalid/no-network.png)'),
     writeFile(path.join(folder, 'demo.ts'), 'export const answer = 42;\n'),
     writeFile(path.join(folder, 'pixel.gif'), image),
-    writeFile(path.join(folder, 'sample.pdf'), redPage()),
+    // Over 1.5 MiB: as a data URL it is over Chromium's 2 MiB for a URL and the frame stayed blank.
+    writeFile(path.join(folder, 'sample.pdf'), redPage(2 * 1024 * 1024)),
     ...['tiny.webm', 'tiny.mp4', 'tiny.mp3'].map(name => copyFile(path.resolve('tests/fixtures/media', name), path.join(folder, name))),
     writeFile(path.join(folder, 'sample.docx'), docx.outputStream),
     writeFile(path.join(folder, 'unknown.blob'), bytes),
