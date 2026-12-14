@@ -261,6 +261,8 @@ const TOOL_KINDS = new Set<CodexDialogKind>(['exec', 'patch', 'network', 'permis
 /** The choice that refuses and lets the user say what to do instead (exec, patch, network approvals): Codex cancels the
  * call and ends the turn, its box then takes the guidance as the next message. */
 export const TELL_CODEX = 'No, and tell Codex what to do differently';
+/** Folder trust's accepting choice ("› 1. Trust and continue"); the other, "Back to Agent Command Center", and Esc decline. */
+export const CODEX_TRUST_CHOICE = 'Trust and continue';
 /** An MCP server's tool approval (mcp_server_elicitation.rs: a one-field form "Allow the … MCP server to run tool …?",
  * Allow / Allow for this session / Always allow / Cancel or Deny). */
 export const isMcpApproval = (dialog: CodexDialog) => dialog.kind === 'mcp' && /^Field 1\/1\b/u.test(dialog.title)

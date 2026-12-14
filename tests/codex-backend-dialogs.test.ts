@@ -64,3 +64,55 @@ test('codex dialogs: folder trust and a command approval answered from cards; fu
     assert.deepEqual(await world.cleanup(), []);
   }
 });
+
+// Codex 0.177.4 draws its box while it still loads: before its folder trust check, and after it until it has the model
+// list (seconds on a slow network; the fake answers /models late here). A first message sent into that box was refused
+// or held there ("Waiting for startup"): it must wait until Codex is ready. Declining trust ends that Codex.
+test('codex new chat: the first message waits for Codex to load after the trust card; declining trust ends Codex', { skip: skipWithoutCodex, timeout: 300_000 }, async () => {
+  const world = await codexWorld({ tmux: 'cxtrustslow', mode: 'chatgpt', fake: { modelsDelayMs: 6000 } });
+  const transport = new Transport(undefined, {});
+  const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', 'cxtrustslow', ...args].map(q).join(' '), world.sandbox.binary);
+  // Codex then fetches the model list itself (no catalog copy at launch): its load after the trust card lasts as long as
+  // the fake makes it (with the copy it is shorter, and the race was won or lost by timing).
+  backend.setAsyncQuestions(true);
+  const folder = (name: string): Workspace => ({ id: `codex-${name}`, name, kind: 'local', cwd: world.sandbox.folder(name, { trusted: false }), agent: 'codex' });
+  const card = (result: ReadResult) => cliScreen(result.cli)?.dialog();
+  try {
+    const slow = folder('slow');
+    const { id } = await backend.createSession(slow);
+    // As the app does (App's launch effect): the first message goes as soon as the conversation reads idle with its box
+    // ready; the trust card is answered when it shows. Before the fix the box Codex drew while loading read as ready.
+    let trusted = false;
+    const statuses = new Set<string>();
+    const ready = await until(async () => {
+      const result = await backend.readSession(slow, id);
+      statuses.add(result.session.status ?? '-');
+      const dialog = card(result);
+      if (dialog) {
+        assert.equal(codexRead(result)?.screen.dialog?.kind, 'trust');
+        assert.equal(await backend.answerPermission(slow, id, result.session.paneId!, result.panePid!, dialog, { kind: 'choose', number: 1 }), true);
+        trusted = true;
+        return undefined;
+      }
+      return result.session.status === 'idle' && cliScreen(result.cli)?.settingsReady() ? result : undefined;
+    }, 'Codex ready for the first message', 60_000);
+    assert.ok(trusted, 'nothing goes before the trust card');
+    await backend.sendMessage(slow, id, 'first after trust');
+    await world.fake.waitFor(request => request.kind === 'main' && JSON.stringify(request.body?.input ?? '').includes('first after trust'), { timeout: 30_000 });
+    assert.ok(statuses.has('unknown'), `Codex loading after the trust card reads as not ready: ${[...statuses]}`);
+    assert.notEqual(codexRead(ready)?.screen.statusLine?.approval, 'Approval mode unknown');
+    assert.equal(world.fake.requests.filter(request => request.kind === 'main').length, 1, 'sent once');
+
+    // Declined ("Back to Agent Command Center"): Codex goes, nothing of the chat is left running.
+    const declined = folder('declined');
+    const other = await backend.createSession(declined);
+    const asking = await until(async () => { const result = await backend.readSession(declined, other.id); return card(result) ? result : undefined; }, 'the trust dialog', 30_000);
+    const back = card(asking)!.options.find(option => option.label === 'Back to Agent Command Center')!;
+    assert.equal(await backend.answerPermission(declined, other.id, asking.session.paneId!, asking.panePid!, card(asking)!, { kind: 'choose', number: back.number }), true);
+    const gone = await backend.readSession(declined, other.id);
+    assert.deepEqual([gone.active, gone.session.paneId, gone.session.status], [false, undefined, 'history']);
+  } finally {
+    await transport.dispose();
+    assert.deepEqual(await world.cleanup(), []);
+  }
+});

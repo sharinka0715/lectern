@@ -487,6 +487,16 @@ export function parseCodexTitle(title: string): CodexTitle {
   return { spinner: !!spinner, actionRequired: !!action, text: title.slice(lead.length).trim() };
 }
 
+/** Codex draws its box while it still loads (0.177.4: before its folder trust check, and after it until it has the model
+ * list, seconds on a slow network): no status line yet, then one with "Approval mode unknown" and no thread id. A message
+ * submitted then stays in the box ("Waiting for startup") until Codex is ready, long after Lectern's send gave up on it.
+ * `threadKnown`: the conversation's thread is known (a status line not drawn for a moment then is no start). */
+export function codexLoading(screen: CodexScreen, threadKnown = false): boolean {
+  if (!screen.composer || screen.dialog) return false;
+  const line = screen.statusLine;
+  return line ? !line.threadId && (line.approval === 'Approval mode unknown' || line.permissions === 'Permissions unknown') : !threadKnown;
+}
+
 /** What the screen says Codex is doing: a dialog that asks (or "Action Required" in the title) waits; the busy row,
  * "esc to interrupt" / "tab to queue message" in the hint row, or the title's spinner works; the box alone is idle.
  * A panel or full-screen view leaves it unknown (nothing can be sent until it closes). */

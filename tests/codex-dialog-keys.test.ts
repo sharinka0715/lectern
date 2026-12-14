@@ -117,7 +117,7 @@ test('codex dialog keys: "No, and tell Codex what to do differently" with guidan
   const start = frame('dlg-exec-late'), screen = codexPermissionScreen(parseCodexScreen(start).dialog!);
   const pane = scripted(start, [{ keys: ['Down'], then: focus(start, 2) }, { keys: ['Down'], then: focus(start, 3) }, { keys: ['Enter'], then: BOX }]);
   const answer = await answerCodexDialog(pane.driver, screen, { kind: 'write', number: 3, text: 'Do it in the workspace' }, 300);
-  assert.deepEqual(answer, { closed: true, choice: 'No, and tell Codex what to do differently (esc)', guidance: 'Do it in the workspace' });
+  assert.deepEqual(answer, { closed: true, kind: 'exec', choice: 'No, and tell Codex what to do differently (esc)', guidance: 'Do it in the workspace' });
   await assert.rejects(answerCodexDialog(scripted(start, []).driver, screen, { kind: 'write', number: 1, text: 'x' }, 300));
   await assert.rejects(answerCodexDialog(scripted(start, []).driver, screen, { kind: 'write', number: 3, text: ' ' }, 300));
   // Sent once the box is back and idle.
@@ -126,6 +126,17 @@ test('codex dialog keys: "No, and tell Codex what to do differently" with guidan
   await sendGuidance(async () => { sent++; }, async () => frames.length > 1 ? frames.shift()! : frames[0], 'Do it in the workspace', 2000);
   assert.equal(sent, 1);
   await assert.rejects(sendGuidance(async () => { throw new Error('box busy'); }, async () => BOX, 'Do it in the workspace', 500), /box busy.*Do it in the workspace/su);
+});
+
+test('codex dialog keys: folder trust declined, by its second choice or Esc, closes into the Agent Command Center', async () => {
+  const start = frame('trust'), screen = codexPermissionScreen(parseCodexScreen(start).dialog!), center = frame('agents-center');
+  assert.equal(parseCodexScreen(center).view, 'agents-center');
+  let pane = scripted(start, [{ keys: ['Down'], then: focus(start, 2) }, { keys: ['Enter'], then: center }]);
+  assert.deepEqual(await answerCodexDialog(pane.driver, screen, { kind: 'choose', number: 2 }, 300), { closed: true, kind: 'trust', choice: 'Back to Agent Command Center' });
+  pane = scripted(start, [{ keys: ['Escape'], then: center }]);
+  assert.deepEqual(await answerCodexDialog(pane.driver, screen, { kind: 'cancel' }, 300), { closed: true, kind: 'trust' });
+  pane = scripted(start, [{ keys: ['Enter'], then: BOX }]);
+  assert.deepEqual(await answerCodexDialog(pane.driver, screen, { kind: 'choose', number: 1 }, 300), { closed: true, kind: 'trust', choice: 'Trust and continue' });
 });
 
 test('codex plan mode: Shift+Tab in the idle box, confirmed by the hint row; refused while busy; nothing when already so', async () => {

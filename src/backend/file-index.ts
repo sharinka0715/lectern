@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import type { CompletionItem, Workspace } from '../shared/types';
 import { quoteShell as q, validateWorkspace, type Transport } from './transport';
 import { diagnostic } from '../diagnostics';
+import { compareFilePaths } from '../shared/file-order';
 
 /** What the endpoint's artifact policy lets `@` completion list. */
 export interface FileScope {
@@ -170,8 +171,8 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 interface Candidate { value: string; dir: boolean; score: number }
-const collator = new Intl.Collator();
-const order = (a: Candidate, b: Candidate) => a.score - b.score || Number(b.dir) - Number(a.dir) || collator.compare(a.value, b.value);
+// Equally good matches in the file panel's order (folders first, then by name; shared/file-order).
+const order = (a: Candidate, b: Candidate) => a.score - b.score || compareFilePaths(a.value, b.value, a.dir, b.dir);
 /** Keeps the best `limit` candidates in order without sorting every match. */
 function keep(top: Candidate[], candidate: Candidate, limit: number) {
   if (top.length >= limit && order(candidate, top[limit - 1]) >= 0) return;

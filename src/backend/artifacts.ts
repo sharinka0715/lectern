@@ -8,11 +8,12 @@ import { extractOfficeText } from './office-preview';
 import { THUMB_BYTES, THUMB_INPUT_BYTES, ThumbnailCache, thumbnailPreview, thumbnailShell } from './image-thumbnail';
 import { FileIndex, type FileIndexLimits, type FileScope } from './file-index';
 import { artifactMediaType, AV_BYTES, avExtensions, avMediaType, isStaticSvg, LARGE_TEXT_BYTES, MEDIA_BYTES, mediaExtensions, officeExtensions, SNIFF_BYTES, TEXT_BYTES, TEXT_OPEN_BYTES } from './artifact-media';
-import { localeTag, t } from '../shared/i18n';
+import { t } from '../shared/i18n';
+import { compareFileEntries, LISTING_BYTES, LISTING_CHUNK, listingChunk, listingPage } from '../shared/file-order';
 
 const PAGE_SIZE = 250;
 const MAX_WIRE_HEADER = 512;
-const MAX_LIST_BYTES = 1024 * 1024;
+const MAX_LIST_BYTES = LISTING_BYTES;
 const codeExtensions = new Set('.c .cc .cpp .cs .css .go .h .hpp .html .htm .java .js .jsx .json .jsonl .kt .lua .m .mjs .cjs .php .pl .ps1 .py .rb .rs .sh .bash .zsh .sql .swift .toml .ts .tsx .vue .xml .yaml .yml .svg .diff .patch .ini .conf .proto .scala .svelte .ipynb .cu .cuh .r .tex .less .scss .graphql .cmake .gradle .dart .ex .exs .hs .jl .nim .zig'.split(' '));
 const asciiControl = /[\x00-\x1f\x7f]/;
 // Match individual components. Name searches and `@` completion never walk into these (credentials,
@@ -96,7 +97,7 @@ for item in ./.[!.]* ./..?* ./*; do
   case "$name" in (*[[:cntrl:]]*) continue;; esac
   count=$((count+1))
   [ "$count" -gt ${offset} ] || continue
-  if [ "$count" -gt ${offset + PAGE_SIZE} ]; then printf 'more\\0'; break; fi
+  if [ "$count" -gt ${offset + LISTING_CHUNK} ]; then printf 'more\\0'; break; fi
   printf '%s\\0%s\\0' "$type" "$name"
 done
 exit 0`;
@@ -165,8 +166,9 @@ function readDirectory(path: string, bytes: Buffer, offset: number): ArtifactDir
     if ((kind !== 'directory' && kind !== 'file') || !name || name === '.' || name === '..' || name.includes('/') || asciiControl.test(name)) throw new Error(t('artifacts.invalidFolderEntry'));
     if (!name.includes('\ufffd')) entries.push({ kind, name, path: posix.join(path, name) });
   }
-  entries.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'directory' ? -1 : 1) || a.name.localeCompare(b.name, localeTag(), { numeric: true }));
-  return { path, entries, truncated, ...(truncated ? { nextOffset: offset + PAGE_SIZE } : {}) };
+  // The read holds the whole chunk this page is in (listingChunk): sorted together, its pages follow on from each other.
+  const { items, nextOffset } = listingPage(entries.sort(compareFileEntries), offset, PAGE_SIZE, truncated);
+  return { path, entries: items, truncated: nextOffset !== undefined, ...(nextOffset !== undefined ? { nextOffset } : {}) };
 }
 
 // Only bare-name discovery omits dependency and build trees. An explicit path into
@@ -370,7 +372,7 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
   async list(workspace: Workspace, reference = '.', offset = 0, authorize?: AuthorizeArtifact): Promise<ArtifactDirectory> {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > Number.MAX_SAFE_INTEGER - PAGE_SIZE) throw new Error(t('artifacts.invalidFolderPage'));
     const target = await this.target(workspace, reference, authorize);
-    const result = await this.transport.run(workspace, readScript(target, 'list', 0, offset), { tag: 'artifact.list', maxBytes: MAX_LIST_BYTES });
+    const result = await this.transport.run(workspace, readScript(target, 'list', 0, listingChunk(offset)), { tag: 'artifact.list', maxBytes: MAX_LIST_BYTES });
     return readDirectory(target.path, result.stdout, offset);
   }
 

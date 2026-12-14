@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import type { GitChange, GitChanges, Workspace } from '../shared/types';
 import { quoteShell as q, type Transport } from './transport';
+import { compareFilePaths } from '../shared/file-order';
 
 const fileLimit = 300;
 const marker = 'LECTERN_GIT';
@@ -65,7 +66,7 @@ export function parseGitChanges(output: Buffer | string): GitChanges | undefined
     if (match[1] === '-') change.binary = true;
     else { change.added = Number(match[1]); change.removed = Number(match[2]); }
   }
-  const all = [...files.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const all = [...files.values()].sort((a, b) => compareFilePaths(a.path, b.path));
   return { root, repo: root.split('/').filter(Boolean).at(-1) ?? root, ...(branch && { branch }),
     files: all.slice(0, fileLimit), total: all.length, added: all.reduce((n, f) => n + (f.added ?? 0), 0),
     removed: all.reduce((n, f) => n + (f.removed ?? 0), 0) };

@@ -302,7 +302,7 @@ const MODEL_PATH = /\/models$/, RESPONSES_PATH = /\/responses$/, USAGE_PATH = /\
 const ABSENT_PATH = /\/(?:ps\/plugins\/suggested\/[^/]+|wham\/settings\/user|wham\/security-setup|wham\/rate-limit-reset-credits)$/;
 /** Start the fake on 127.0.0.1 (see fake-codex.d.mts for the options and what it records). `tls: true` makes a
  * throwaway CA (codexCertificates) for the 'chatgpt' sign-in: `fake.ca`, removed by close(). */
-export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = DEFAULT_QUOTA, usage, chunkMs = 0, tls, logFile, log = () => {} } = {}) {
+export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = DEFAULT_QUOTA, usage, chunkMs = 0, tls, logFile, log = () => {}, modelsDelayMs = 0 } = {}) {
   const certs = tls === true ? codexCertificates() : tls || undefined;
   const requests = [], unknown = [], external = [], others = [];
   const gates = new Map(), sockets = new Set();
@@ -357,7 +357,11 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
         await answer(res, step, { id, callPrefix: `cx_${plan ?? 'echo'}_${index}`, chunkMs, headers, gates: name => gate(name).promise });
         return;
       }
-      if (req.method === 'GET' && MODEL_PATH.test(path)) { others.push(record({ path, host, auth })); json(res, 200, { models }, { etag: '"fake-models-1"' }); return; }
+      if (req.method === 'GET' && MODEL_PATH.test(path)) {
+        others.push(record({ path, host, auth }));
+        if (modelsDelayMs) await new Promise(resolve => setTimeout(resolve, modelsDelayMs));
+        json(res, 200, { models }, { etag: '"fake-models-1"' }); return;
+      }
       if (req.method === 'GET' && USAGE_PATH.test(path)) {
         others.push(record({ path, host, auth }));
         if (quota) json(res, 200, usagePayload(quota)); else json(res, 404, { detail: 'no quota' });

@@ -272,3 +272,11 @@ test('scan output: entered folders count as complete only up to the reported lim
   assert.deepEqual([...parseScan('D./a\n').listed], [], 'no end marker: nothing is known to be complete');
   assert.deepEqual(parseScan('f./ok\nf./bad"name\nf./../up\nf.//x\nD./�\nf./�/c\nT9\n').paths, ['ok']);
 });
+
+test('equally good matches come in the file panel order: folders first, "." first, case together, numbers by value', posixOnly, async t => {
+  const { cwd, values } = await fixture(t);
+  for (const path of ['Docs/guide.md', '.github/ci.yml', 'apple.md', 'Banana.md', 'file10.txt', 'file2.txt', '中文.md', '_notes.md', '.prettierrc']) await write(join(cwd, path));
+  assert.deepEqual(await values(''), ['.github/', 'big/', 'deep/', 'Docs/', 'node_modules/', 'src/',
+    '.prettierrc', '_notes.md', '中文.md', 'apple.md', 'Banana.md', 'file2.txt', 'file10.txt', 'README.md']);
+  assert.deepEqual(await values('file'), ['file2.txt', 'file10.txt']);
+});

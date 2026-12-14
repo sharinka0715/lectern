@@ -52,6 +52,10 @@ export const releaseNotes: ReleaseNote[] = [
         "Signed in to a Google account, Antigravity CLI ran a new chat's first message on the saved default; the chosen model and effort now apply from the start."],
       ['Codex 额度快用完时，它在输入框上方的额度提醒会混进回复的实时预览，像一个代码块；现在不再混入。',
         'When the Codex quota ran low, its usage notice above the input box showed in the live reply preview like a code block; it no longer does.'],
+      ['文件栏目录、@ 补全、目录选择器和仓库变更原先像按字节排序，现在按 VS Code 资源管理器排：文件夹和 . 开头的在前，不分大小写，数字按数值，中文按语言。',
+        "The file panel, @ completion, the folder picker and repository changes sorted like raw bytes; they now sort as VS Code's Explorer does: folders and dot names first, case ignored, numbers by value."],
+      ['Codex 新对话会在 Codex 未加载完时（信任框前后）发首条消息，被拒后放回输入框，确认信任后也不再发出；现在等就绪后自动发一次，拒绝信任则放回输入框。',
+        'A new Codex chat sent its first message before Codex had loaded (around the folder trust dialog) and put the refused message back; it now goes once Codex is ready, and declining trust puts it back.'],
     ],
   },
   {
