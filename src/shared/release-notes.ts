@@ -91,6 +91,8 @@ export const releaseNotes: ReleaseNote[] = [
         "Codex showing no input box (such as the Agent Command Center after declining trust) read as idle, so a new chat's first message could go to a Codex being ended; it no longer does."],
       ['用 /side 旁问后，较慢的机器上 Codex 的旁问归档确认可能没关掉，之后发消息或改名会提示「原生输入正在使用」；现在每一步生效后才继续。',
         "After a /side question, a slow machine could leave Codex's archive confirmation for it open, and the next message or rename was refused as input busy; each step now waits until it shows."],
+      ['回退 Codex CLI 或 Antigravity CLI 对话时，提问偶尔只放回了 CLI 的输入框，Lectern 的输入框却是空的；现在都会放回。',
+        "Rewinding a Codex CLI or Antigravity CLI conversation sometimes put the prompt back in the CLI's box but left Lectern's empty; it now comes back to both."],
       ['从 ~/.ssh/config 导入主机的弹窗开着时按 Esc，下面的设置也会一起关掉；现在只关闭导入弹窗。',
         'Pressing Esc in the dialog importing hosts from ~/.ssh/config also closed Settings beneath it; now only the import dialog closes.'],
     ],

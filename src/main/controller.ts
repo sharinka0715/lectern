@@ -1129,8 +1129,9 @@ export class Controller extends EventEmitter {
       // A stop that kept the prompt still waits a moment for Claude Code to put one back; a summary, until written.
       const awaitingTakeBack = !memory?.restoredDraft && (!!stopped && Date.now() - stopped.at < 5000 || !!summary && Date.now() - summary.at < SUMMARY_TAKE_BACK_MS);
       if (memory && !this.turnBusy && !settingsOverlap && !rewind && !restoredDraft && editor?.empty && !awaitingTakeBack) this.turnMemory.delete(turnKey);
-      // Another CLI: a prompt a rewind put back is gone from its box once sent or cleared.
-      if (memory && cli && !this.turnBusy && cli.composerEmpty()) this.turnMemory.delete(turnKey);
+      // Another CLI: a prompt a rewind put back is gone from its box once sent or cleared. Not by a read begun during the
+      // rewind (the box still empty then): applied after it, it dropped what the rewind had put back.
+      if (memory && cli && !this.turnBusy && !settingsOverlap && cli.composerEmpty()) this.turnMemory.delete(turnKey);
       watch.inactiveHistory = inactiveFilter = !result.active && !result.hasMore;
       watch.nativeTasks = result.active && !result.hasMore ? result.nativeTasks : undefined;
       const messages = presentedMessages(watch);
