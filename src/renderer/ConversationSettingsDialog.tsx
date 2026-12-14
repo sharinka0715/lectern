@@ -150,7 +150,6 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
         <span className="settings-file-combo">
           <input ref={input} value={value} readOnly={working} aria-label={settingsText('conversationSettings.title', agent)}
             autoComplete="off" spellCheck={false} placeholder={settingsText('conversationSettings.placeholder', agent)}
-            {...(recent.length > 0 && { role: 'combobox', 'aria-expanded': listOpen, 'aria-controls': `settings-recent-${workspaceId}` })}
             onChange={event => { ++request.current; setValue(event.currentTarget.value); setValidation(undefined); }}
             onCompositionStart={() => { composing.current = true; }}
             onCompositionEnd={() => { composing.current = false; }}
@@ -166,14 +165,18 @@ export function SettingsFileEditor({ workspaceId, agent, initial, mode, running,
               } else if (event.key === 'Escape' && listOpen) { event.preventDefault(); event.stopPropagation(); setListOpen(false); }
             }} />
           {recent.length > 0 && <button type="button" className="icon-button settings-file-recent-toggle" disabled={working}
-            aria-label={t('conversationSettings.recentToggle')} title={t('conversationSettings.recentToggle')} aria-expanded={listOpen}
+            aria-label={t('conversationSettings.recentToggle')} title={t('conversationSettings.recentToggle')} aria-expanded={listOpen} aria-controls={`settings-recent-${workspaceId}`}
             onClick={() => setListOpen(open => !open)}><ChevronDown size={15} /></button>}
         </span>
       </label>
       {listOpen && recent.length > 0 && <div ref={list} id={`settings-recent-${workspaceId}`} className="settings-file-recent" role="listbox"
         aria-label={t('conversationSettings.recentList')} onKeyDown={listKey}>
         {recent.map(file => <div key={file} className="settings-file-recent-item" role="option" aria-selected={file === value.trim()} data-recent-file={file}>
-          <button type="button" className="settings-file-recent-pick" title={file} onClick={() => pickRecent(file)}><code>{file}</code></button>
+          {/* The name first, then its folder (cut short): long paths still tell apart. */}
+          <button type="button" className="settings-file-recent-pick" title={file} onClick={() => pickRecent(file)}>
+            <code className="settings-file-recent-name">{file.slice(file.lastIndexOf('/') + 1)}</code>
+            <code className="settings-file-recent-dir">{file.slice(0, file.lastIndexOf('/') + 1)}</code>
+          </button>
           <button type="button" className="icon-button" aria-label={t('conversationSettings.recentRemove', { file })} title={t('conversationSettings.recentRemove', { file })}
             onClick={() => void forget(file)}><X size={13} /></button>
         </div>)}

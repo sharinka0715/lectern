@@ -76,7 +76,6 @@ import { SHOWN_CLIS, cliOf, type CliKind } from "../shared/cli-kinds";
 const policyFor = (workspace: Workspace, text: string) => CLI_COMMANDS[cliOf(workspace)].policy(text);
 /** The first message waits for the CLI to start (Antigravity CLI's own wording; the others' named with `{cli}`). */
 const FIRST_QUEUED: Record<CliKind, MessageKey> = { claude: 'app.firstQueued', agy: 'app.firstQueuedAgy', codex: 'app.firstQueued' };
-/** The full-access resume, said for each CLI; none: not offered. */
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";

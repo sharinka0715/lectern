@@ -1579,16 +1579,18 @@ button.session-execution-mode:hover { background: var(--hover); }
 
 /* The settings file's path with the files applied before: a toggle at its right end, the list under it. */
 .settings-file-combo { position: relative; display: block; }
-.settings-file-combo input[role="combobox"] { padding-right: 38px; }
+.settings-file-combo:has(.settings-file-recent-toggle) input { padding-right: 38px; }
 .settings-file-recent-toggle { position: absolute; top: 50%; right: 4px; color: var(--muted); transform: translateY(-50%); }
 .settings-file-recent { display: grid; gap: 2px; margin: calc(-10 * var(--ui-px)) 0 calc(14 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 4px;
   border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); }
 .settings-file-recent-item { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-xs); }
 .settings-file-recent-item[aria-selected="true"] { background: var(--selected); }
-.settings-file-recent-pick { flex: 1; min-width: 0; overflow: hidden; padding: calc(6 * var(--ui-px)) 8px; border: 0; border-radius: var(--r-xs);
-  background: transparent; color: var(--text); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.settings-file-recent-pick { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; padding: calc(6 * var(--ui-px)) 8px; border: 0;
+  border-radius: var(--r-xs); background: transparent; color: var(--text); text-align: left; white-space: nowrap; }
 .settings-file-recent-pick:hover, .settings-file-recent-pick:focus-visible { background: var(--hover); }
 .settings-file-recent-pick code { font-size: var(--text-meta); }
+.settings-file-recent-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.settings-file-recent-dir { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
 .settings-file-recent .field-hint { margin: calc(4 * var(--ui-px)) 8px calc(2 * var(--ui-px)); }
 .settings-file-menu { max-height: calc(var(--settings-file-space, 80vh) - 12 * var(--ui-px)); overflow: hidden; }
 .settings-file-menu .settings-file-form { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; padding: calc(12 * var(--ui-px)) 14px; }

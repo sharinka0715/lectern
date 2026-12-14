@@ -145,7 +145,7 @@ try {
   for (const [name, file] of Object.entries(files)) await writeFile(file, JSON.stringify({ env: { [`EXAMPLE_${name.toUpperCase()}`]: name } }));
   await draft();
   const editor = page.locator('[data-setting-menu="file"]');
-  const field = editor.getByRole('combobox').or(editor.getByRole('textbox'));
+  const field = editor.getByRole('textbox', { name: '自定义Claude配置文件路径（JSON格式）' });
   const recent = editor.locator('.settings-file-recent');
   const listed = () => recent.locator('[data-recent-file]').evaluateAll(rows => rows.map(row => row.getAttribute('data-recent-file')));
   const open = async () => {
@@ -163,12 +163,13 @@ try {
   assert.equal(await editor.locator('.settings-file-recent-toggle').count(), 0, 'nothing applied before: no list');
   await editor.getByRole('button', { name: '关闭设置菜单' }).click();
   for (const file of [files.a, files.b, files.gone]) await applyFile(file);
-  await rm(files.gone);
   await open();
   await editor.locator('.settings-file-recent-toggle').click();
   await recent.waitFor();
   assert.deepEqual(await listed(), [files.gone, files.b, files.a], 'newest first');
   await screenshot('zh-05-settings-recent');
+  // Gone from the machine since it was applied: still listed, its pick checked as usual (below).
+  await rm(files.gone);
   await recent.locator(`[data-recent-file="${files.a}"] .settings-file-recent-pick`).click();
   assert.equal(await field.inputValue(), files.a);
   await editor.getByText('配置文件格式有效。', { exact: true }).waitFor();
