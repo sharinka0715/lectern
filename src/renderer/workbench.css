@@ -358,7 +358,7 @@
 .pref-section input:where(:not([type="range"], [type="checkbox"], [type="color"])):focus-visible { outline: none; box-shadow: var(--field-ring-focus); }
 /* A value that cannot be saved (a theme's name or color): a danger outline, focused or not. */
 .pref-section input:where(:not([type="range"], [type="checkbox"], [type="color"]))[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
-.pref-section select.picker { flex: none; max-width: 60%; }
+.pref-section select.picker { flex: none; max-width: 100%; }
 /* A select another package has not made a picker yet keeps its old outlined look. */
 .pref-section select:not(.picker) {
   min-width: 0; padding: calc(6 * var(--ui-px)) 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
@@ -471,8 +471,11 @@
 /* SSH config import */
 .pref-connection-actions { justify-content: flex-start; flex-wrap: wrap; }
 .pref-ssh-connection { margin-top: calc(18 * var(--ui-px)); }
-/* A machine's connect button is a row's button too: the quiet one, 32 high (the outline goes with V07). */
-.pref-project .pref-ssh-machine-button { flex-shrink: 0; min-height: var(--ctl-h); padding: 0 12px; border-radius: var(--r-sm); }
+/* A machine's connect button is a row's button too: the quiet one without an outline, 32 high. */
+.pref-project .pref-ssh-machine-button {
+  flex-shrink: 0; min-height: var(--ctl-h); padding: 0 12px; border: 0; border-radius: var(--r-sm); background: var(--fill-quiet);
+}
+.pref-project .pref-ssh-machine-button:hover:not(:disabled) { background: var(--fill-quiet-hover); }
 .pref-actions .pref-import-link { margin-right: auto; }
 .ssh-import-modal .history-scan-summary { gap: 12px; }
 /* The import's filter is a text field like the others (V07, V13); hosts it cannot use are faint rows, not dashed boxes. */

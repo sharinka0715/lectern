@@ -1,6 +1,9 @@
+/* Group headings like the other pages' (workbench.css, .pref-section h3). */
 .pet-settings h4 {
-  margin: calc(14 * var(--ui-px)) 0 calc(8 * var(--ui-px));
+  margin: calc(22 * var(--ui-px)) 0 calc(10 * var(--ui-px));
+  color: var(--secondary-text);
   font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
 }
 .pet-settings-grid {
   display: grid;
@@ -43,12 +46,11 @@
   text-overflow: ellipsis;
 }
 .pet-settings-source { color: var(--muted); font-size: var(--text-caption); }
-/* The card's options: the small round key of the theme cards. */
-.pet-settings-options {
+/* The card's options: the small round key of the theme cards (two classes: .icon-button comes later in the bundle). */
+.pet-settings-card .pet-settings-options {
   position: absolute;
   top: calc(4 * var(--ui-px));
   right: 4px;
-  padding: 2px;
   border-radius: var(--r-full);
   background: var(--surface-raised);
   box-shadow: var(--shadow-soft), var(--glass-ring);

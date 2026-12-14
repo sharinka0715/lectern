@@ -569,7 +569,7 @@ try {
   // vertical padding grow or shrink with it, its text line and every font size stay.
   await savePrefs({ fontSize: 18, rowSpacing: 100 });
   const spacing = await measureSpacing();
-  assert.deepEqual([spacing.root, spacing.slider, spacing.session, spacing.setting, spacing.menuPad], [18, 100, 30, 48, 12],
+  assert.deepEqual([spacing.root, spacing.slider, spacing.session, spacing.setting, spacing.menuPad], [18, 100, 30, 46, 12],
     "100% keeps the rows' pixels");
   assert.equal(spacing.session, defaultRows.session);
   for (const [percent, font] of [[80, 20], [80, 18], [150, 18], [150, 15]]) {

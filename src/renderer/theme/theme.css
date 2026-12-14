@@ -40,12 +40,12 @@
 .theme-card-accent { inset: 48% 29% 46% 28%; border-radius: var(--r-xs); }
 .theme-card-action { top: 67%; left: 29%; width: 8px; aspect-ratio: 1; border-radius: 50%; }
 .theme-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* A small round key on the card's corner, lifted off the preview. */
-.theme-card-menu {
+/* A small round key on the card's corner, lifted off the preview. Two classes: styles.css (.icon-button) comes later
+   in the bundle. */
+.theme-card .theme-card-menu {
   position: absolute;
   top: calc(8 * var(--ui-px));
   right: 8px;
-  padding: 2px;
   border-radius: var(--r-full);
   background: var(--surface-raised);
   box-shadow: var(--shadow-soft), var(--glass-ring);
