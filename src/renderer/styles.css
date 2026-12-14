@@ -218,8 +218,13 @@
   --side-tab-text: var(--page-muted);
   --side-tab-accent: var(--accent);
   /* Trees and lists (the file tree, the activity list): VS Code's explorer rows, 8 a level, guides at each level. */
-  --tree-row-h: calc(22 * var(--ui-px));
+  /* 22 for the 12 of their text (VS Code's explorer), with the line spacing setting; not with the interface's font size. */
+  --tree-row-h: calc(var(--side-list-font) * 11 / 6 * var(--ui-spacing, 1));
   --tree-indent: 8px;
+  /* Their text at the file preview's code size (12 by default, Settings), the small text one less; their sides 14. */
+  --side-list-font: var(--preview-code-font-size, 12px);
+  --side-list-small: calc(var(--side-list-font) - 1px);
+  --side-list-pad: 14px;
   --tree-guide: color-mix(in srgb, var(--page-muted) 26%, transparent);
   --tree-guide-active: color-mix(in srgb, var(--page-muted) 64%, transparent);
   /* File content: the line numbers' colour (editorLineNumber.foreground). */

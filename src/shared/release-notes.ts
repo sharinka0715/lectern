@@ -37,6 +37,10 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.3',
     features: [],
+    changes: [
+      ['右侧栏的文件树和活动列表改用文件预览的代码字号（默认 12px），左右边距加大。',
+        'The side panel\'s file tree and activity list use the file preview\'s code size (12 px by default), with wider margins.'],
+    ],
     fixes: [
       ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
         'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],
