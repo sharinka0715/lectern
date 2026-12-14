@@ -51,7 +51,7 @@ export const releaseNotes: ReleaseNote[] = [
         'The file list is an expandable tree with icons coloured by kind, moved through with the arrow keys and first letters.'],
       ['不同对话的页签可以同时留在右侧栏，页签上写明属于哪个对话；重启后页签、分组和宽度都会恢复。',
         'Tabs of different conversations stay in the side panel together, each naming its conversation; tabs, groups and widths come back after a restart.'],
-      ['新建对话时可在模型旁选「完全放行启动」，三种 CLI 都支持，被拒或未确认时消息回到输入框并可改用普通启动。',
+      ['新建对话时可在「启动方式」里选完全放行，三种 CLI 都支持，被拒或未确认时消息回到输入框并可改用普通启动。',
         'A new chat can start with full access, chosen next to its model, for all three CLIs; when refused or not confirmed, its message returns with a usual start offered.'],
       ['自定义配置文件可从下拉列表选这台机器上该 CLI 用过的文件，最近的在前，可删除，也可照常输入新路径。',
         'The custom settings file can be picked from those used before on that machine with that CLI, newest first and removable, or typed as before.'],
