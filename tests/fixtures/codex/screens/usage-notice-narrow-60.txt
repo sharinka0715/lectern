@@ -1,0 +1,40 @@
+› stream please cx:stream
+  A second line arrives.
+  The last line.
+
+  Worked for 20s • 08:30
+
+
+› wait at the gate cx:gate
+
+
+• Released after the gate.
+
+  Worked for 2s • 08:30
+
+
+› queued while busy
+
+
+• Released after the gate.
+
+  Worked for <1s • 08:30
+
+
+› weekly now cx:wk
+
+
+• Weekly reply.
+
+⚠ Heads up, you have less than 5% of your weekly limit left.
+  Run /status for a breakdown.
+
+  Worked for <1s • 08:30
+                               ⚠ weekly limit: only 4% left
+────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────
+  gpt-fake · medium · Ready · Context 0% used · 5h 70% left
+  · weekly 4% left · Ask for approval · Workspace · Standard
+  · 01a273ac-4b01-7633-bbfc-94fb763434d0
+  ← for agents · ? for shortcuts  ⚠ 3 warnings · f2 to view

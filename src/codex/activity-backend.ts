@@ -284,7 +284,8 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
     }
     for (let attempt = 0; attempt < 15; attempt++) {
       const plain = after.replace(SGR, ''), shown = parseCodexScreen(plain);
-      const entries = shown.composer?.empty ? parsePsView(plain) : undefined;
+      // The conversation's rows only: Codex's usage notice right above the box would read as a further output row.
+      const entries = shown.composer?.empty ? parsePsView(plain.split('\n').slice(0, shown.conversationEnd).join('\n')) : undefined;
       if (entries) { this.ps.set(pane.id, { at: Date.now(), entries }); diagnostic.event('codex.ps', { sessionId, paneId: pane.id, terminals: entries.length }); return entries; }
       await delay(100); after = await this.access.capture(workspace, pane.id, true);
     }

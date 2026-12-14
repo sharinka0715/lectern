@@ -42,6 +42,8 @@ export const releaseNotes: ReleaseNote[] = [
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
       ['回答完提问卡后立刻发下一条消息，偶尔会被拒绝并提示「请先在提问卡中回答」，而界面上已经没有提问卡；现在已回答的卡片不再拦住发送和按键。',
         'Sending right after answering a question card could be refused with "Answer the question card first" while no card was shown; an answered card no longer holds back sending or keys.'],
+      ['Codex 额度快用完时，它在输入框上方的额度提醒会混进回复的实时预览，像一个代码块；现在不再混入。',
+        'When the Codex quota ran low, its usage notice above the input box showed in the live reply preview like a code block; it no longer does.'],
     ],
   },
   {

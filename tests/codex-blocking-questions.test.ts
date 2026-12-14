@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CODEX_ASYNC_QUESTION_TOOLS, CODEX_CATALOG_FILTER_AWK, CODEX_DEFAULT_MODE_QUESTIONS, CODEX_TOOL_OFF, codexCatalogPrelude } from '../src/codex/blocking-questions';
-import { CODEX_STATUS_LINE, codexLaunchArgs } from '../src/codex/backend';
+import { CODEX_NO_TIPS, CODEX_STATUS_LINE, codexLaunchArgs } from '../src/codex/backend';
 import { quoteShell as q } from '../src/backend/transport';
 import { codexBinary } from './helpers/codex-sandbox';
 
@@ -53,8 +53,8 @@ test('the built-in catalog keeps everything but the two entries', { skip: !codex
 });
 
 test('blocking launches ask for Default-mode questions', { skip: posix }, () => {
-  assert.deepEqual(codexLaunchArgs(), ['--no-daemon', '-c', CODEX_STATUS_LINE]);
-  assert.deepEqual(codexLaunchArgs(true), ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_DEFAULT_MODE_QUESTIONS]);
+  assert.deepEqual(codexLaunchArgs(), ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS]);
+  assert.deepEqual(codexLaunchArgs(true), ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS, '-c', CODEX_DEFAULT_MODE_QUESTIONS]);
   assert.equal(CODEX_DEFAULT_MODE_QUESTIONS, 'features.default_mode_request_user_input=true');
 });
 

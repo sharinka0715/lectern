@@ -1,0 +1,40 @@
+[1;2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mstream please cx:stream
+[39m[49m  A second line arrives.
+  The last line.
+
+[2m  Worked for 20s • 08:30
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mwait at the gate cx:gate
+
+[39m[49m
+[2m• [0m[39m[49mReleased after the gate.
+
+[2m  Worked for 2s • 08:30
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mqueued while busy
+
+[39m[49m
+[2m• [0m[39m[49mReleased after the gate.
+
+[2m  Worked for <1s • 08:30
+[0m[39m[49m
+[38;2;238;238;238m[48;2;68;68;68m
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68mweekly now cx:wk
+
+[39m[49m
+[2m• [0m[39m[49mWeekly reply.
+
+[1m⚠ Heads up, you have less than 5% of your weekly limit left.
+[0m[39m[49m  [1mRun /status for a breakdown.[0m[39m[49m
+
+[2m  Worked for <1s • 08:30
+[0m[39m[49m                               [1m[38;2;196;167;103m⚠ weekly limit: only 4% left[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[1m[39m›[0m[39m[49m [2mAsk Codex to do anything[0m[39m[49m
+[38;2;128;128;128m────────────────────────────────────────────────────────────
+[39m  [38;2;246;226;183mgpt-fake[39m · [38;2;246;226;183mmedium[39m · [38;2;200;169;238mReady[39m · [38;2;242;181;144mContext 0% used[39m · [38;2;233;144;169m5h 70% left[39m
+  · [38;2;233;144;169mweekly 4% left[39m · [38;2;200;169;238mAsk for approval[39m · [38;2;200;169;238mWorkspace[39m · [38;2;200;169;238mStandard
+[39m  · [38;2;148;153;174m01a273ac-4b01-7633-bbfc-94fb763434d0[39m
+  [1m←[0m[39m[49m for agents · [1m?[0m[39m[49m for shortcuts  ⚠ [38;2;196;167;103m3 warnings[39m · [1mf2[0m[39m[49m to view
