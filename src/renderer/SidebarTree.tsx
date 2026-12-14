@@ -125,6 +125,10 @@ function repeatedTitles(sessions: readonly SessionInfo[]) {
   return duplicates;
 }
 
+/** How a conversation opens from the sidebar (T02): `keep`, to stay rather than in the pane's preview tab; `focus`, with
+ * the keyboard going to its input box. */
+export interface ChatOpen { keep?: boolean; focus?: boolean }
+
 function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, pinLimitReached, onSelect, onRename, menuActions }: {
   workspace: Workspace;
   session: SessionInfo;
@@ -137,7 +141,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   origin?: string;
   pinned?: boolean;
   pinLimitReached: boolean;
-  onSelect(workspace: Workspace, id: string): void;
+  onSelect(workspace: Workspace, id: string, options?: ChatOpen): void;
   onRename(target: { workspaceId: string; session: SessionInfo }): void;
   menuActions?: SidebarMenuActions;
 }) {
@@ -147,6 +151,11 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   const identity = [session.historySegmentCount && t('sidebar.segments', { count: session.historySegmentCount }),
     session.forkParentId && t('sidebar.branch'), duplicate && session.id.slice(0, 8)].filter(Boolean).join(' ');
   const rename = () => onRename({ workspaceId: workspace.id, session });
+  const open = (options?: ChatOpen) => {
+    hoverPrefetch.leave();
+    revisitTreeSession(workspace, session.id);
+    onSelect(workspace, session.id, options);
+  };
   const titleText = `${session.titleSource === "prompt" ? t('sidebar.firstMessage') : ""}${title}`;
   const branch = session.forkParentId && t('sidebar.branchFrom', { id: session.forkParentId });
   const waitingFirstRecord = session.paneId && !session.path && t('sidebar.waitingFirstRecord');
@@ -170,11 +179,13 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         draggable
         onDragStart={event => beginChatDrag(event.dataTransfer, { workspaceId: workspace.id, sessionId: session.id, title })}
         onDragEnd={endChatDrag}
-        onClick={() => {
-          hoverPrefetch.leave();
-          revisitTreeSession(workspace, session.id);
-          onSelect(workspace, session.id);
-        }}
+        // VS Code's explorer (T02): a click opens it in the pane's preview tab and leaves the focus here; a double click,
+        // the middle button or Enter opens it to stay (Enter and the double click then go to its input box); Space
+        // previews, the focus staying.
+        onClick={() => open()}
+        onDoubleClick={() => open({ keep: true, focus: true })}
+        onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+        onAuxClick={event => { if (event.button === 1) { event.preventDefault(); open({ keep: true }); } }}
         onMouseEnter={() => { if (!selected) hoverPrefetch.point(workspace.id, session.id); }}
         onFocus={() => { if (!selected) hoverPrefetch.point(workspace.id, session.id); }}
         onMouseLeave={() => hoverPrefetch.leave()}
@@ -185,6 +196,9 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
           if (event.key === "F2") {
             event.preventDefault();
             rename();
+          } else if ((event.key === "Enter" || event.key === " ") && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault();
+            open(event.key === "Enter" ? { keep: true, focus: true } : undefined);
           }
         }}
         aria-current={selected ? "page" : undefined}
@@ -331,7 +345,7 @@ export function SidebarTree({
   busy: boolean;
   demo: boolean;
   onToggle(workspace: Workspace): void;
-  onSelect(workspace: Workspace, sessionId: string): void;
+  onSelect(workspace: Workspace, sessionId: string, options?: ChatOpen): void;
   onRename(workspaceId: string, sessionId: string, title: string): Promise<void>;
   onRefresh(workspaceId: string): void;
   onNew(workspace: Workspace): void;

@@ -81,11 +81,11 @@ export function promptText(options: { title: string; label: string; value: strin
 }
 
 /** A short message near the bottom of the window, e.g. "已复制". */
-export function showToast(text: string) {
+export function showToast(text: string, ms = 2600) {
   const id = (toast?.id ?? 0) + 1;
   toast = { id, text };
   emit();
-  setTimeout(() => { if (toast?.id === id) { toast = undefined; emit(); } }, 2600);
+  setTimeout(() => { if (toast?.id === id) { toast = undefined; emit(); } }, ms);
 }
 
 /** Copy text through the main process clipboard and confirm with a toast. */

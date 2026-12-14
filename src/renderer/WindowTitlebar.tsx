@@ -94,8 +94,8 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
       ...previous,
       [state.active]: { ...trail, index },
     }));
-    // Its tab shows, or it opens in a new one.
-    openChat(state.active, trail.entries[index]);
+    // Its tab shows, or it opens again in the pane's preview tab (VS Code's history navigation, T02).
+    openChat(state.active, trail.entries[index], { keep: false });
   }
   /** A folder from the command center: what the old folder switcher did, its conversation in the focused pane. */
   function openFolder(item: Workspace) {

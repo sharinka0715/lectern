@@ -60,7 +60,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const mixed = mixedAgents(prefs, agentOf);
   const tabKey = (tab: ChatTarget) => tab.workspaceId + "\n" + tab.sessionId;
   const byKey = new Map(tabs.map(tab => [tabKey(tab), tab]));
-  const show = (tab: ChatTarget) => { markNavigated(); openChat(view, tab); focusChat(view); };
+  // Showing a tab (a click, Ctrl+Tab) leaves it a preview tab or a kept one.
+  const show = (tab: ChatTarget) => { markNavigated(); openChat(view, tab, { keep: false }); focusChat(view); };
   // Keyboard: the focused pane steps through its tabs.
   const step = useRef<(by: 1 | -1) => void>(undefined);
   step.current = by => { if (tabs.length > 1) show(tabs[(Math.max(shownAt, 0) + by + tabs.length) % tabs.length]); };
@@ -79,6 +80,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   /** The drop position among all of the pane's tabs, from the one among those shown. */
   const indexOf = (at: number) => at < tabs.length ? tabIndex(all, tabs[at]) : all.length;
   const menu = (event: React.MouseEvent, tab: ChatTarget, at: number) => showContextMenu(event, [
+    // A preview tab: Keep Open first, as in VS Code.
+    ...tab.preview ? [{ label: t('workbench.keepTabOpen'), onSelect: () => keepChatTab(view, tab) }, "separator" as const] : [],
     { label: t('workbench.closeTab'), onSelect: () => closeChatTab(view, tab) },
     { label: t('workbench.closeOtherTabs'), disabled: tabs.length <= 1, onSelect: () => closeOtherChatTabs(view, tab, "others") },
     { label: t('workbench.closeTabsRight'), disabled: at >= tabs.length - 1, onSelect: () => closeOtherChatTabs(view, tab, "right") },
@@ -98,8 +101,9 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
     const label = tabLabel(tab, workspace, session), state = status(tab, session);
     const agent = mixed ? agentOf(tab) : undefined;
     const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
+    const lines = [label, note, tab.preview && t('workbench.previewTab')].filter(Boolean).join("\n");
     return {
-      key: tabKey(tab), title: label, tooltip: note ? `${label}\n${note}` : label, preview: tab.preview, muted: !tab.sessionId && tab.draft,
+      key: tabKey(tab), title: label, tooltip: lines, preview: tab.preview, muted: !tab.sessionId && tab.draft,
       lead: state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />,
       trail: agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt={cliName(agent)} {...tip(cliName(agent))}
         draggable={false} onClick={() => show(tab)} />,
