@@ -387,7 +387,7 @@ async function verifyRetriedLinks(app, page, workspace, project) {
   const records = [
     { type: 'user', uuid: prompt, parentUuid: null, sessionId, cwd: workspace.cwd, timestamp, message: { role: 'user', content: '离线测试提问' } },
     { type: 'assistant', uuid: answer, parentUuid: prompt, sessionId, cwd: workspace.cwd, timestamp,
-      message: { id: answer, role: 'assistant', content: [{ type: 'text', text: marker + '：`' + file + '`' }], stop_reason: 'end_turn' } },
+      message: { id: answer, role: 'assistant', content: [{ type: 'text', text: marker + '：`' + file + '`，以及 `gone/absent-example.md`' }], stop_reason: 'end_turn' } },
   ];
   await writeFile(path.join(project, sessionId + '.jsonl'), records.map(record => JSON.stringify(record)).join('\n') + '\n');
   const row = page.locator(`.session-row[data-session-id="${sessionId}"]`);
@@ -405,8 +405,13 @@ async function verifyRetriedLinks(app, page, workspace, project) {
   await row.click();
   const message = page.locator('.message-assistant:not([data-leaving])').filter({ hasText: marker });
   await message.waitFor();
-  assert.equal(await message.locator(`[data-file-path="${file}"]`).count(), 0, 'no link while unanswered');
-  await message.locator(`[data-file-path="${file}"]`).waitFor({ timeout: 20_000 });
+  // A link at once, as written, while the machine has not answered (asked again after each timeout)…
+  // (as written: from the reply's folder until the machine names the file)
+  await message.locator('[data-file-pending]', { hasText: file }).waitFor();
+  await message.locator(`[data-file-path="${file}"]:not([data-file-pending])`).waitFor({ timeout: 20_000 });
+  // …and a path the machine does not have goes back to text.
+  await message.locator('[data-file-path$="gone/absent-example.md"]').waitFor({ state: 'detached', timeout: 20_000 });
+  assert.match(await message.innerText(), /gone\/absent-example\.md/);
   const calls = await app.evaluate(() => globalThis.retriedCalls);
   assert.equal(calls.length, 3, 'asked again twice, then answered');
   assert.ok(calls[1] - calls[0] >= 1500 && calls[2] - calls[1] >= 4000, `further apart each time: ${calls.map(at => at - calls[0])}`);

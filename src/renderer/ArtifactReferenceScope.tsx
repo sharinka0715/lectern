@@ -19,15 +19,18 @@ export function ReplyCwd({ cwd, children }: { cwd?: string; children: ReactNode 
   return <Cwd.Provider value={cwd?.startsWith('/') ? cwd : undefined}>{children}</Cwd.Provider>;
 }
 
-/** `ref`: what to open when the match is 'outside' (not checked): the path as written, from its directory. */
+/** `ref`: what to open when the match is 'outside' (not checked): the path as written, from its directory. `pending`: not
+ * answered yet (a link shows it as written meanwhile). */
 export function useArtifactResolution(path: string) {
   const scope = useContext(Scope), written = useContext(Cwd), lookup = scope?.lookup;
   const ref = scope?.file ? relativeToFile(scope.file, path) : path;
   const cwd = !scope?.file && written && isRelativePath(path) ? written : undefined;
   const [answer, setAnswer] = useState<{ lookup: Lookup; ref: string; cwd?: string; match: ArtifactResolution }>();
   useEffect(() => lookup?.watch(ref, cwd, match => setAnswer({ lookup, ref, cwd, match })), [lookup, ref, cwd]);
-  const match = answer && answer.lookup === lookup && answer.ref === ref && answer.cwd === cwd ? answer.match : lookup?.peek(ref, cwd) ?? null;
-  return { ref: cwd ? pathFromCwd(cwd, ref) : ref, match };
+  const answered = answer && answer.lookup === lookup && answer.ref === ref && answer.cwd === cwd;
+  const peeked = answered ? undefined : lookup?.peek(ref, cwd);
+  const match = answered ? answer.match : peeked ?? null;
+  return { ref: cwd ? pathFromCwd(cwd, ref) : ref, match, pending: !!lookup && !answered && peeked === undefined };
 }
 
 /** Several references checked at once (one batch with the rest of the transcript); undefined until all are answered. */
