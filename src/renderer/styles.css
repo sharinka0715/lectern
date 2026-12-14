@@ -1126,6 +1126,8 @@ details.tool-block[open]::details-content { opacity: 1; transition: opacity 160m
   /* An inner half-pixel outline and a top highlight instead of a border: the edge reads in dark mode too. */
   box-shadow: var(--shadow-modal), var(--glass-ring);
 }
+/* scrollbar-color is inherited and turns the app's ::-webkit-scrollbar look off: the lists inside a dialog get it back. */
+.modal > * { scrollbar-color: auto; }
 /* Keep the conversation covered from the first frame of any modal entrance: it moves and scales, opaque throughout. */
 dialog:modal { animation: dialog-in var(--spring-snappy-dur) var(--spring-snappy); }
 /* The backdrop is tinted only: a blur of the whole window costs the compositor about twelve times its usual CPU time
@@ -1386,8 +1388,9 @@ select.picker option:not(:checked)::checkmark { visibility: hidden; }
 .help-toc small { margin: calc(8 * var(--ui-px)) 10px calc(2 * var(--ui-px)); color: var(--muted); font-size: var(--text-caption); }
 .help-toc-group:first-child small { margin-top: 0; }
 .help-toc button {
-  display: flex; align-items: center; height: calc(28 * var(--ui-px)); padding: 0 10px; border-radius: var(--r-sm); background: none;
-  color: var(--secondary-text); font-size: var(--text-label); text-align: left; transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
+  display: flex; align-items: center; min-height: calc(28 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 10px; border-radius: var(--r-sm); background: none;
+  color: var(--secondary-text); font-size: var(--text-label); line-height: 1.35; text-align: left;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .help-toc button:hover { background: var(--fill-quiet); color: var(--text); }
 .help-toc button[aria-current] { background: var(--fill-quiet-hover); color: var(--text); font-weight: var(--fw-semibold); }

@@ -176,7 +176,7 @@ export function QuitPreferenceSetting({ resetKey }: { resetKey: number }) {
   };
   return <>
     <label>{t('quit.settingLabel')}
-      <select aria-label={t('quit.settingLabel')} value={value ?? defaultQuitPreferences.whenRunning} disabled={!value}
+      <select className="picker" aria-label={t('quit.settingLabel')} value={value ?? defaultQuitPreferences.whenRunning} disabled={!value}
         onChange={event => change(event.target.value === 'leave' ? 'leave' : 'ask')}>
         <option value="ask">{t('quit.settingAsk')}</option>
         <option value="leave">{t('quit.settingLeave')}</option>
