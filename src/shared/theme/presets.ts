@@ -60,7 +60,7 @@ const PAPER = {
   'on-accent': ['#ffffff', '#1c1916'],
   'action-hover': ['#a24d2e', '#eb9a74'],
   'on-action': ['#fffaf3', '#24190f'],
-  'on-danger': ['#ffffff', '#ffffff'],
+  'on-danger': ['#ffffff', '#2a1410'],
   'unread-dot': ['#3d6fd8', '#7aa5f5'],
   'success': ['#23744c', '#7fd3a3'],
   'success-bg': ['#e5f1e6', '#22322a'],

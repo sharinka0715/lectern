@@ -42,10 +42,11 @@ test('Codex CLI\'s own messages name no other CLI; texts a Codex chat shows that
   }
   assert.equal(translate('en', 'chat.shellCommandLabel'), 'Shell command (starts with !, run by Claude Code itself)');
   assert.equal(translate('zh-CN', 'telemetry.goalClearMessage', { condition: 'c' }), 'Lectern 会发送 /goal clear，Claude Code 不再检查这个条件：\nc');
-  // The help names all three CLIs; its Codex section names no other.
+  // The user guide names all three CLIs; its Codex rows name no other.
   for (const locale of locales) {
-    assert.match(translate(locale, 'app.helpAgy'), /Claude Code.*Antigravity.*Codex/s);
-    assert.doesNotMatch(translate(locale, 'app.helpCodex'), /Claude|Antigravity/);
+    assert.match(translate(locale, 'help.window1How'), /Claude Code.*Antigravity.*Codex/s);
+    for (const key of ['help.clis4How', 'help.clis5How', 'help.clis6How'] as const)
+      assert.doesNotMatch(translate(locale, key), /Claude|Antigravity/, key);
   }
 });
 

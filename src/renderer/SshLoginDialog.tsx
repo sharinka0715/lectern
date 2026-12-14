@@ -91,7 +91,7 @@ function SshLoginDialog({ request }: { request: SshLoginRequest }) {
       <div><h2 id="ssh-login-title">{t('dialogs.sshLoginTitle')}</h2>
         <div className="ssh-login-host"><Server size={14} aria-hidden="true" />{title}</div>
       </div>
-      <button type="button" className="icon-button" aria-label={t('dialogs.closeSshLogin')} onClick={close}><X size={18} /></button>
+      <button type="button" className="icon-button" aria-label={t('dialogs.closeSshLogin')} onClick={close}><X size={15} /></button>
     </div>
     <div className="ssh-login-body">
       {prompt?.context && phase === 'prompt' && <pre className="ssh-login-context" aria-label={t('dialogs.serverMessage')}>{prompt.context}</pre>}

@@ -1,6 +1,6 @@
-.ssh-login.modal { width: min(500px, calc(100vw - 32px)); }
-.ssh-login-host { display: flex; align-items: center; gap: 6px; margin-top: calc(7 * var(--ui-px)); color: var(--muted); font-size: var(--text-label); overflow-wrap: anywhere; }
-.ssh-login-body { display: grid; gap: calc(12 * var(--ui-px)); margin-top: calc(18 * var(--ui-px)); min-height: calc(64 * var(--ui-px)); }
+.ssh-login.modal { width: min(var(--dialog-m), calc(100vw - 32px)); }
+.ssh-login-host { display: flex; align-items: center; gap: 6px; margin-top: calc(4 * var(--ui-px)); color: var(--muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
+.ssh-login-body { display: grid; gap: calc(12 * var(--ui-px)); margin-top: calc(8 * var(--ui-px)); min-height: calc(64 * var(--ui-px)); }
 .ssh-login-status { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--secondary-text); font-size: var(--text-ui); }
 .ssh-login-success { color: var(--live); }
 .ssh-login-error { margin: 0; padding: calc(10 * var(--ui-px)) 12px; border-radius: var(--r-sm); background: var(--danger-bg); color: var(--danger); font-size: var(--text-label); line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -9,9 +9,9 @@
   max-height: 150px;
   overflow: auto;
   padding: calc(10 * var(--ui-px)) 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--surface-sunken);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--page-surface);
   color: var(--secondary-text);
   font: var(--text-meta)/1.6 var(--font-mono);
   white-space: pre-wrap;
@@ -23,8 +23,9 @@
 .ssh-login-warning svg { flex: none; margin-top: calc(2 * var(--ui-px)); color: var(--signal); }
 .ssh-login-form { display: grid; gap: calc(7 * var(--ui-px)); }
 .ssh-login-form label { color: var(--text); font-size: var(--text-ui); font-weight: var(--fw-semibold); overflow-wrap: anywhere; white-space: pre-wrap; }
-.ssh-login-field { display: flex; align-items: center; gap: 8px; height: calc(38 * var(--ui-px)); padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-raised); }
-.ssh-login-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+/* The dialogs' text field (styles.css) with an icon inside: the same paper, outline and focus halo. */
+.ssh-login-field { display: flex; align-items: center; gap: 8px; height: var(--ctl-h-lg); padding: 0 12px; border: 0; border-radius: var(--r-sm); background: var(--page-surface); box-shadow: var(--field-ring); transition: box-shadow var(--dur-1) ease; }
+.ssh-login-field:focus-within { box-shadow: var(--field-ring-focus); }
 .ssh-login-field svg { flex: none; color: var(--muted); }
 .ssh-login-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: var(--text-ui); font-family: var(--font-mono); }
 .ssh-login-hint { margin: 0; color: var(--muted); font-size: var(--text-meta); }

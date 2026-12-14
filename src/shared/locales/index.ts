@@ -21,6 +21,7 @@ import { core } from './core';
 import { demo } from './demo';
 import { dialogs } from './dialogs';
 import { files } from './files';
+import { help } from './help';
 import { hostTools } from './host-tools';
 import { main } from './main';
 import { menu } from './menu';
@@ -60,6 +61,7 @@ export const dictionaries = {
   demo,
   dialogs,
   files,
+  help,
   hostTools,
   main,
   menu,

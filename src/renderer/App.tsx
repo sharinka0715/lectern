@@ -51,7 +51,6 @@ import type {
   SessionSnapshot,
 
   Workspace,
-  WorkspaceDiscovery,
 } from "../shared/types";
 import { ActivityFloat } from "./ActivityFloat";
 import { TaskColumn } from "./TaskColumn";
@@ -90,6 +89,8 @@ import { TurnClockProvider } from "./TurnTiming";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { TerminalPanel, type TerminalPanelHandle } from "./TerminalPanel";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
+import { BindingDialog } from "./BindingDialog";
+import { HelpDialog } from "./HelpDialog";
 import { SidebarSortButton, SidebarTree } from "./SidebarTree";
 import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
@@ -2609,130 +2610,4 @@ function ConnectionState({ className, state, title, tip: hover, onClick, childre
   tip?: ReturnType<typeof tip>; onClick?(event: React.MouseEvent<HTMLElement>): void; children: React.ReactNode }) {
   if (!onClick) return <span className={className} data-state={state} title={title}>{children}</span>;
   return <button type="button" className={className} data-state={state} title={title} aria-haspopup="menu" {...hover} onClick={onClick}>{children}</button>;
-}
-
-function BindingDialog({
-  discovery,
-  current,
-  busy,
-  onClose,
-  onBind,
-}: {
-  discovery?: WorkspaceDiscovery;
-  current: string;
-  busy: boolean;
-  onClose(): void;
-  onBind(id: string): Promise<void>;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const words = useAgentWords();
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      onCancel={onClose}
-      className="modal"
-      aria-labelledby="binding-title"
-    >
-      <div className="modal-header">
-        <div>
-          <h2 id="binding-title">{t('app.bindTitle')}</h2>
-        </div>
-        <button className="icon-button" onClick={onClose} aria-label={t('app.close')}>
-          <X size={19} />
-        </button>
-      </div>
-      <p className="modal-description">
-        {t('app.bindIntro', words)}
-      </p>
-      <div className="binding-list">
-        {discovery?.panes
-          .filter((pane) => pane.active)
-          .map((pane) => (
-            <button
-              disabled={busy || !current}
-              key={pane.id}
-              onClick={() => void onBind(pane.id)}
-            >
-              <Terminal size={18} />
-              <span>
-                <strong>
-                  {pane.sessionName}
-                  <code>{pane.id}</code>
-                </strong>
-                <small>{pane.cwd}</small>
-                <small>
-                  {pane.command}
-                  {pane.sessionId ? ` · ${pane.sessionId.slice(0, 8)}` : ""}
-                </small>
-              </span>
-              <Link2 size={16} />
-            </button>
-          ))}
-        {!discovery?.panes.some((pane) => pane.active) && (
-          <p className="empty-binding">
-            {rich('app.noPanes', { command: <code>{t('app.bindCommand')}</code> }, words)}
-          </p>
-        )}
-      </div>
-      <div className="modal-footer">
-        <div className="spacer" />
-        <button className="secondary-button" onClick={onClose}>
-          {t('app.close')}
-        </button>
-      </div>
-    </dialog>
-  );
-}
-
-function HelpDialog({ onClose }: { onClose(): void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      onCancel={onClose}
-      className="modal help-modal"
-      aria-labelledby="help-title"
-    >
-      <div className="modal-header">
-        <div>
-          <h2 id="help-title">{t('app.guide')}</h2>
-        </div>
-        <button className="icon-button" onClick={onClose} aria-label={t('app.close')}>
-          <X size={19} />
-        </button>
-      </div>
-      <div className="help-content">
-        <h3>{t('app.helpStartTitle')}</h3>
-        <p>{t('app.helpStart')}</p>
-        <h3>{t('app.helpTabsTitle')}</h3>
-        <p>{t('app.helpTabs')}</p>
-        <h3>{t('app.helpRemoteTitle')}</h3>
-        <p>{t('app.helpRemote')}</p>
-        <h3>{t('app.helpPromptsTitle')}</h3>
-        <p>{t('app.helpPrompts')}</p>
-        <h3>{t('app.helpInputTitle')}</h3>
-        <p>{t('app.helpInput')}</p>
-        <h3>{t('app.helpRepliesTitle')}</h3>
-        <p>{t('app.helpReplies')}</p>
-        <h3>{t('app.helpAgyTitle')}</h3>
-        <p>{t('app.helpAgy')}</p>
-        <h3>{t('app.helpCodexTitle')}</h3>
-        <p>{t('app.helpCodex')}</p>
-        <h3>{t('app.helpQuitTitle')}</h3>
-        <p>{t('app.helpQuit')}</p>
-      </div>
-      <div className="modal-footer">
-        <div className="spacer" />
-        <button className="primary-button" onClick={onClose}>
-          {t('app.gotIt')}
-        </button>
-      </div>
-    </dialog>
-  );
 }
