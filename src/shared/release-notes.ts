@@ -42,6 +42,8 @@ export const releaseNotes: ReleaseNote[] = [
         "Codex's mark is now ChatGPT's icon (as published: black on light themes, white on dark)."],
     ],
     fixes: [
+      ['Codex 退出后若一直没被回收，Lectern 留下的清理进程会永远等下去；现在已退出未回收的进程也算结束。',
+        'If an exited Codex was never reaped, the cleanup process Lectern leaves behind waited forever; such a process now counts as ended.'],
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
       ['回答完提问卡后立刻发下一条消息，偶尔会被拒绝并提示「请先在提问卡中回答」，而界面上已经没有提问卡；现在已回答的卡片不再拦住发送和按键。',

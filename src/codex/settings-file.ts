@@ -27,6 +27,7 @@ import { SETTINGS_LIMIT, settingsOverrides, settingsPathExpression } from '../ba
 import { quoteShell as q } from '../backend/transport';
 import type { SettingsOverrideSource, SettingsValidationIssue } from '../shared/conversation-settings';
 import { t, type MessageKey } from '../shared/i18n';
+import { SHELL_ALIVE } from '../shared/shell-alive';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Codex's own rule for a profile's name (protocol/src/config_types.rs ProfileV2Name). */
@@ -136,7 +137,8 @@ export function codexInspection(output: string, file: string | null, items: read
 /** `lectern_stage <file> <uuid>` (after HOME, PRIVATE, FILE_STATE): the chosen file as a profile Codex can read. Prints
  * `p:<name>` for a profile of CODEX_HOME's own, `l:<name>\n<link>\n<copy>` for Lectern's copy linked into CODEX_HOME,
  * or `e:<what>` (a FILE_STATE letter, `home`, `stage`, `link`). Sweeps Lectern's links whose Codex is gone first. */
-const STAGE = `lectern_stage() {
+const STAGE = `${SHELL_ALIVE}
+lectern_stage() {
   p=$1 id=$2
   s=$(lectern_state "$p")
   [ "$s" = o ] || { printf 'e:%s' "$s"; return 1; }
@@ -153,12 +155,12 @@ const STAGE = `lectern_stage() {
     y=$(readlink "$x") || continue
     case $y in ("$pdir"/codex-*.config.toml) ;; (*) continue ;; esac
     if [ ! -f "$y" ]; then rm -f "$x"
-    elif [ -f "$y.pid" ]; then kill -0 "$(cat "$y.pid" 2>/dev/null)" 2>/dev/null || rm -f "$x" "$y" "$y.pid"
+    elif [ -f "$y.pid" ]; then lectern_alive "$(cat "$y.pid" 2>/dev/null)" || rm -f "$x" "$y" "$y.pid"
     elif [ -n "$(find "$y" -mmin +1440 2>/dev/null)" ]; then rm -f "$x" "$y"; fi
   done
   for y in "$pdir"/codex-*.config.toml; do
     [ -f "$y" ] || continue
-    if [ -f "$y.pid" ] && kill -0 "$(cat "$y.pid" 2>/dev/null)" 2>/dev/null; then continue; fi
+    if [ -f "$y.pid" ] && lectern_alive "$(cat "$y.pid" 2>/dev/null)"; then continue; fi
     x=\${y##*/codex-}
     [ -L "$home/lectern-$x" ] || [ -z "$(find "$y" -mmin +60 2>/dev/null)" ] || rm -f "$y" "$y.pid"
   done
@@ -193,7 +195,8 @@ export function parseCodexStage(output: string, id: string): CodexProfile {
 export function codexUnstageScript(profile: CodexProfile): string {
   if (!profile.link || !profile.copy) return ':';
   const pid = q(`${profile.copy}.pid`);
-  return `if [ -f ${pid} ] && kill -0 "$(cat ${pid} 2>/dev/null)" 2>/dev/null; then :; else rm -f ${q(profile.link)} ${q(profile.copy)} ${pid} 2>/dev/null; fi; :`;
+  return `${SHELL_ALIVE}
+if [ -f ${pid} ] && lectern_alive "$(cat ${pid} 2>/dev/null)"; then :; else rm -f ${q(profile.link)} ${q(profile.copy)} ${pid} 2>/dev/null; fi; :`;
 }
 /**
  * The pane's shell before `exec codex`, for Lectern's copy: the link must be in the CODEX_HOME Codex will read (the
@@ -206,7 +209,8 @@ export function codexProfileWatch(profile: CodexProfile, missing: string): strin
   const link = q(profile.link), copy = q(profile.copy), pid = q(`${profile.copy}.pid`);
   return `[ -L "\${CODEX_HOME:-$HOME/.codex}/${profile.name}.config.toml" ] || { printf '%s\\n' ${q(missing)} >&2; sleep 3; exit 1; }
 printf '%s\\n' "$$" > ${pid}
-( trap '' HUP INT TERM; while kill -0 $$ 2>/dev/null; do sleep 3; done; rm -f ${link} ${copy} ${pid} ) </dev/null >/dev/null 2>&1 &
+${SHELL_ALIVE}
+( trap '' HUP INT TERM; while lectern_alive $$; do sleep 3; done; rm -f ${link} ${copy} ${pid} ) </dev/null >/dev/null 2>&1 &
 `;
 }
 
