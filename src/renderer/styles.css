@@ -206,6 +206,30 @@
   --ctl-h-lg: calc(36 * var(--ui-px));
   /* A list row: the side bar's, which the right panel's lists follow. */
   --row-h: calc(30 * var(--ui-px));
+  /* UI v3.2, V01 addendum: the right panel as an editor group (VS Code's relations), in each preset's own colours;
+     every value is an existing token or a mix of one. The content is the conversation's paper (editor.background).
+     The tab strip is on paper too (the user's choice over the rail's tone): the shown tab is a tint with an accent
+     line on top, and a hairline parts the strip from the content. */
+  --side-bg: var(--page-surface);
+  --side-line: var(--page-line);
+  --side-tabbar-bg: var(--page-surface);
+  --side-tab-bg-selected: var(--page-selected);
+  --side-tab-bg-hover: var(--page-hover);
+  --side-tab-text: var(--page-muted);
+  --side-tab-accent: var(--accent);
+  /* Trees and lists (the file tree, the activity list): VS Code's explorer rows, 8 a level, guides at each level. */
+  --tree-row-h: calc(22 * var(--ui-px));
+  --tree-indent: 8px;
+  --tree-guide: color-mix(in srgb, var(--page-muted) 26%, transparent);
+  --tree-guide-active: color-mix(in srgb, var(--page-muted) 64%, transparent);
+  /* File content: the line numbers' colour (editorLineNumber.foreground). */
+  --gutter-text: color-mix(in srgb, var(--page-muted) 80%, transparent);
+  /* File icons by kind: the syntax colours the preview already uses. */
+  --file-icon-script: var(--code-type);
+  --file-icon-data: var(--code-number);
+  --file-icon-doc: var(--code-title);
+  --file-icon-style: var(--code-attr);
+  --file-icon-media: var(--code-string);
   color: var(--text);
   background: var(--surface);
 }
