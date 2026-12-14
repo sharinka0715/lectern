@@ -36,7 +36,12 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
-    features: [],
+    features: [
+      ['新建对话时可以在模型、推理强度旁边选「完全放行启动」，Claude Code、Antigravity CLI、Codex CLI 都支持，和完全放行续接一样：以 root 运行被拒或没有接受确认时消息回到输入框，可改用普通启动；每次新建都默认普通启动。',
+        'A new chat can start with full access, chosen next to its model and effort, for Claude Code, Antigravity CLI and Codex CLI alike, as a resume with full access does: when it is refused as root or its confirmation is declined, the message goes back to the input box with a usual start offered; every new chat starts normally by default.'],
+      ['自定义配置文件可以从下拉列表里选这台机器上这个 CLI 用过的文件（最近的在前，最多 12 个，可以删除），也可以照常输入新路径。',
+        'The custom settings file can be picked from a list of the files used before on that machine with that CLI (newest first, up to 12, each removable), or a new path typed as before.'],
+    ],
     fixes: [
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],

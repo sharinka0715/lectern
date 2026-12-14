@@ -68,7 +68,7 @@
 - **对话框**：命令权限（4 个选项）、新建文件、修改文件（带差异）、提问（编号选项 + Write-in）、信任文件夹；页脚 `↑/↓ Navigate · …`。回退列表和 Switch Model 面板的页脚是 `Keyboard: ↑/↓ Navigate …`，长列表下方有 `[a-b of n items]`。
 - **按键**：Ctrl+J 换行；括号粘贴保留多行、空行、制表符（长粘贴在框里折叠，发出全文）；Esc 中断回复；两下 Esc（间隔约 60–250 毫秒，0 或 300 毫秒都不算）清空有字的框，框空且有历史时打开回退列表；回退列表（1.5.29）把多行提问合成一行、长的用 `...` 截断；回退到第一条后，新会话 id 要等下一条消息发出才出现；超长单行粘贴折叠成 `[Pasted text #1 N chars]`；**Ctrl+C 两次退出 agy**（不用）；alt+m 立即发送排队消息。
 - **/btw**：答案出现在输入框上方带竖线的块里，Tab 展开，Enter/Esc 收起，主回合不受影响。
-- **完全放行**：`--dangerously-skip-permissions` 没有确认框。
+- **完全放行**：`--dangerously-skip-permissions` 没有确认框；新建对话也可以带它启动（草稿的「启动方式」，pane 选项 `@lectern_agy_bypass`，`agy-backend-bypass-new`、`agy-ui-e2e`）。
 - **子代理**：类型有 `self`、`research`、`image-generator`；状态栏 `subagents` 只有名称和状态，`role` 字段运行中常是别的文字，不可靠；被 `manage_subagents kill` 的子代理收不到消息，`send_message` 会报错。
 - **/goal 与 /rename**：见上面第 9 项；`/rename` 不写会话记录，`/goal 条件` 记成一条普通输入。
 - **--settings**：只接受 settings.json 里的键（`model`、`trustedWorkspaces`、`statusLine` 等），未知键报错退出，从不写回 settings.json。

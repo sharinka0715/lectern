@@ -474,8 +474,34 @@ try {
     await fileEditor.waitFor({ state: 'hidden', timeout: 30000 });
     await noClaude('resumed with its settings file');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-trust.png') }).catch(() => {}); throw error; }
+  try {
+    step('a new chat with full access from the draft: agy with --dangerously-skip-permissions and its badge; the next new chat starts normally');
+    const launchMode = () => page.locator('[data-setting-kind="launch"]').getAttribute('data-launch-mode');
+    const draftReady = () => page.waitForFunction(() => document.querySelector('[data-draft-settings]')?.dataset.draftSettings === 'ready', null, { timeout: 60000 });
+    await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
+    await draftReady();
+    assert.equal(await launchMode(), 'normal');
+    await page.locator('[data-setting-kind="launch"]').click();
+    const option = page.locator('[data-setting-menu="launch"] [data-option-value="bypass"]');
+    assert.match(await option.innerText(), /Antigravity CLI/);
+    await option.click();
+    assert.equal(await launchMode(), 'bypass');
+    await send('hello full access');
+    await waitReply('REPLY to: hello full access', 40000);
+    const started = await page.locator('.session-row.active').getAttribute('data-session-id');
+    const [paneId, pid] = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid} #{session_name}').split('\n')
+      .find(line => line.split(' ')[2]?.startsWith(`lectern-agy-${started.slice(0, 8)}-`))?.split(' ') ?? [];
+    assert.ok(pid, 'the new chat has a pane');
+    assert.match(execFileSync('ps', ['-o', 'args=', '-p', pid], { encoding: 'utf8' }), /(^|\s)--dangerously-skip-permissions(\s|$)/);
+    assert.equal(tmux('show-options', '-p', '-v', '-t', paneId, '@lectern_agy_bypass').trim(), '1');
+    await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'bypassPermissions', null, { timeout: 30000 });
+    await noClaude('a new chat with full access');
+    await page.getByRole('button', { name: '在 agy 项目 新建对话' }).click();
+    await draftReady();
+    assert.equal(await launchMode(), 'normal', 'the next new chat starts normally');
+  } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-new-bypass.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'back to the box', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust', 'settings file kept'] }));
+    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'settings file', 'trust', 'settings file kept', 'new chat with full access'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

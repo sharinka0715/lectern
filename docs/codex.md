@@ -44,6 +44,7 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 |---|---|---|
 | 发现会话、运行中 pane 合并、未读 | 有 | `state_5.sqlite`（sqlite3 → Python → 扫 rollout 首行），未读按最后一个带消息的 `task_complete`；`codex-read`、`codex-backend` |
 | 新建、续接、完全放行续接、关闭 | 有 | 完全放行不弹确认；`codex-backend`、`codex-backend-dialogs`、`codex-ui-e2e` |
+| 新建时完全放行启动 | 有 | 草稿的「启动方式」；不弹确认，未信任的文件夹先问信任；`requirements.toml` 不允许时以别的模式启动并提示；`codex-backend-dialogs`、`codex-ui-e2e` |
 | 重启和断线后标题、页签、id 对应 | 有 | `codexConversations`；`codex-ui-e2e` 的重启 |
 | 读取、流式预览、往上翻页、长记录分块 | 有 | 对齐轮次起点、跨文件、`.zst`；`codex-read`、`codex-big-history` |
 | 长字段截断补读 | — | 命令输出 64 KiB 截断，别处没有完整内容，显示说明 |
@@ -156,7 +157,8 @@ Lectern 除 Claude Code、Antigravity CLI 外也能驱动 OpenAI 的 Codex CLI�
 - 强度：`none, minimal, low, medium, high, xhigh, max, ultra, persistent`，各模型支持的不同；`persistent` 只有少数模型有（长时间运行的任务，发给 API 时是 `disabled` 加持久模式指令和回合时间预算）。
 - 切换：`/model` 面板里 Enter 改本会话并写回 `config.toml`（新会话默认跟着变），`s` 只改本会话；`/model <slug> --reasoning=<档>` 只改本会话，历史区回显 `• Model changed to … for this session only`，不支持的档位回 `■ Reasoning level '…' is unavailable for …`。Lectern 用后者，所以不需要重读机器的模型列表。
 - 上下文：报告的窗口 = 目录窗口 × 95%；当前用量 = 最近一次 `last_token_usage.total_tokens`（不是累计）；自动压缩阈值 = min(`model_auto_compact_token_limit` 或目录值, 窗口 × 90%)。
-- 权限：`approval-mode`（Ask for approval、Approve for me……）和 `permissions`（Read Only、Workspace、Full Access）在状态栏；Shift+Tab 进出计划模式；完全放行（`--dangerously-bypass-approvals-and-sandbox`）启动不弹确认，状态栏显示 `Full Access`。
+- 权限：`approval-mode`（Ask for approval、Approve for me……）和 `permissions`（Read Only、Workspace、Full Access）在状态栏；Shift+Tab 进出计划模式；完全放行（`--dangerously-bypass-approvals-and-sandbox`，别名 `--yolo`）启动不弹确认，状态栏显示 `Full Access`。
+- 完全放行（0.177.4 沙箱实测，新建与续接一样）：Codex 自己没有确认框；还没信任的文件夹照常先问「Trust this folder?」（`tui/src/onboarding/directory_trust.rs` 不看这个参数），信任后 `Full Access`；`CODEX_HOME/managed_config.toml` 里的 `sandbox_mode` 挡不住命令行参数；只有目标机 `/etc/codex/requirements.toml` 的 `allowed_sandbox_modes` 不含 `danger-full-access` 时，Codex 以 `Ask for approval · Read Only` 启动、页脚出现「⚠ N warnings · f2 to view」，不报错也不退出（私有挂载命名空间里实测，样本 `tests/fixtures/codex/screens/mode-requirements.*`）。Lectern 启动时等状态栏给出模式，不是 `Full Access` 就返回 `bypassUnavailable`，界面提示改用了哪个模式。
 
 ### 回复与技能
 

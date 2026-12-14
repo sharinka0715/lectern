@@ -4,6 +4,7 @@
 // nothing reads the real ~/.codex. The folder is added on the Codex tab; a new chat, its reply and the sidebar's state,
 // a stop, a message queued during a reply, closing, restarting the app and resuming.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -136,8 +137,33 @@ try {
     await page.waitForFunction(() => { const all = [...document.querySelectorAll('article.message-user:not([data-leaving]), article.message-assistant:not([data-leaving])')];
       const at = all.findIndex(el => el.classList.contains('message-user') && el.innerText.includes('after resume')); return at >= 0 && all.slice(at + 1).some(el => el.classList.contains('message-assistant')); }, null, { timeout: 30000 });
     await ownWords('resumed');
+
+    step('a new chat with full access from the draft: Codex with --dangerously-bypass-approvals-and-sandbox, no confirmation, Full Access; the next starts normally');
+    const launchMode = () => page.locator('[data-setting-kind="launch"]').getAttribute('data-launch-mode');
+    const draftReady = () => page.waitForFunction(() => document.querySelector('[data-draft-settings]')?.dataset.draftSettings === 'ready', null, { timeout: 60000 });
+    await page.locator('.new-chat-button').click();
+    await draftReady();
+    assert.equal(await launchMode(), 'normal');
+    await page.locator('[data-setting-kind="launch"]').click();
+    const option = page.locator('[data-setting-menu="launch"] [data-option-value="bypass"]');
+    assert.match(await option.innerText(), /Codex CLI/);
+    await option.click();
+    await ownWords('the draft\'s launch menu');
+    await send('hello full access');
+    await waitReply('REPLY to: hello full access', 40000);
+    const started = await page.locator('.session-row.active').getAttribute('data-session-id');
+    const [, pid] = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid} #{session_name}').split('\n')
+      .find(line => line.split(' ')[2]?.startsWith(`lectern-codex-${started.slice(0, 8)}-`))?.split(' ') ?? [];
+    assert.ok(pid, 'the new chat has a pane');
+    // The pane execs Codex (its launcher, then the binary, both with Lectern's arguments).
+    assert.match(execFileSync('ps', ['-ww', '-o', 'args=', '-p', pid], { encoding: 'utf8' }), /--dangerously-bypass-approvals-and-sandbox/);
+    await page.waitForFunction(() => document.querySelector('.session-execution-mode')?.getAttribute('data-execution-mode') === 'bypassPermissions', null, { timeout: 30000 });
+    assert.equal(await page.locator('.notice-banner.bypass-notice').count(), 0, 'nothing to tell: it runs with full access');
+    await page.locator('.new-chat-button').click();
+    await draftReady();
+    assert.equal(await launchMode(), 'normal', 'the next new chat starts normally');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['add folder', 'first reply', 'sidebar status', 'stop', 'queue', 'close, restart and resume'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['add folder', 'first reply', 'sidebar status', 'stop', 'queue', 'close, restart and resume', 'new chat with full access'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);
