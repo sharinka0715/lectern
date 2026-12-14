@@ -1,14 +1,13 @@
 /* The quit dialog (QuitDialog.tsx): running conversations by machine. */
-.quit-dialog.modal { width: min(720px, calc(100vw - 32px)); flex-direction: column; }
+.quit-dialog.modal { width: min(var(--dialog-l), calc(100vw - 32px)); flex-direction: column; }
 .quit-dialog[open] { display: flex; }
-.quit-dialog h2 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-bold); line-height: 1.4; }
-.quit-dialog .modal-description { margin: calc(8 * var(--ui-px)) 0 calc(14 * var(--ui-px)); }
+.quit-dialog .modal-description { margin: calc(2 * var(--ui-px)) 0 calc(14 * var(--ui-px)); }
 
 /* Fixed height, scrolls: every conversation stays listed, none folded away. */
-.quit-list { flex: 0 1 auto; min-height: 0; max-height: min(340px, 42vh); overflow-y: auto; padding: calc(2 * var(--ui-px)) 10px calc(6 * var(--ui-px)); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-sunken); overscroll-behavior: contain; }
+.quit-list { flex: 0 1 auto; min-height: 0; max-height: min(340px, 42vh); overflow-y: auto; padding: calc(2 * var(--ui-px)) 10px calc(6 * var(--ui-px)); border: 0; border-radius: var(--r-lg); background: var(--page-surface); overscroll-behavior: contain; }
 .quit-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .quit-machine + .quit-machine { border-top: 1px solid var(--line); }
-.quit-machine h3 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 7px; margin: 0; padding: calc(10 * var(--ui-px)) 2px calc(6 * var(--ui-px)); background: var(--surface-sunken); color: var(--secondary-text); font-size: var(--text-meta); font-weight: var(--fw-semibold); }
+.quit-machine h3 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 7px; margin: 0; padding: calc(10 * var(--ui-px)) 2px calc(6 * var(--ui-px)); background: var(--page-surface); color: var(--secondary-text); font-size: var(--text-meta); font-weight: var(--fw-semibold); }
 .quit-machine h3 svg { flex: none; color: var(--muted); }
 .quit-machine-name { min-width: 0; overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
 .quit-machine-count { flex: none; color: var(--muted); font-weight: var(--fw-medium); }
@@ -48,11 +47,14 @@
 .quit-unreachable strong { margin-right: 6px; font-weight: var(--fw-semibold); }
 
 .quit-remember { display: flex; align-items: flex-start; gap: 8px; margin-top: calc(14 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-label); line-height: 1.5; cursor: pointer; }
-.quit-remember input { flex: none; margin: calc(3 * var(--ui-px)) 0 0; accent-color: var(--action); }
+/* Outranks the shared tick box's margin (styles.css comes after this file). */
+.quit-remember input[type="checkbox"].check { margin: calc(2 * var(--ui-px)) 0 0; }
 .quit-remember small { display: block; color: var(--muted); font-size: var(--text-meta); }
 
-.quit-dialog .modal-footer { flex-wrap: wrap; justify-content: flex-end; padding-top: calc(18 * var(--ui-px)); }
-.quit-dialog :is(.quit-leave, .quit-idle) { flex-direction: column; gap: 0; min-height: calc(40 * var(--ui-px)); padding: calc(4 * var(--ui-px)) 15px; line-height: 1.25; }
+.quit-dialog .modal-footer { flex-wrap: wrap; justify-content: flex-end; }
+/* Four rounded rectangles of one height in one row (quit-dialog-e2e): a little narrower than elsewhere. */
+.quit-dialog .modal-footer :is(.primary-button, .secondary-button, .danger-button) { min-height: calc(42 * var(--ui-px)); padding-inline: 14px; }
+.quit-dialog :is(.quit-leave, .quit-idle) { flex-direction: column; gap: 0; padding-block: calc(4 * var(--ui-px)); line-height: 1.25; }
 .quit-dialog :is(.quit-leave, .quit-idle) small { font-size: var(--text-caption); font-weight: var(--fw-regular); opacity: .85; }
 /* Closing only the idle ones: the two lists, what closes and what keeps running. */
 .quit-list-title { margin: calc(4 * var(--ui-px)) 2px calc(6 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-meta); font-weight: var(--fw-semibold); }
@@ -60,10 +62,6 @@
 .quit-list[data-list="close"], .quit-list[data-list="keep"] { max-height: min(200px, 26vh); }
 .quit-session[data-keep="true"] { opacity: .7; }
 .quit-close[data-close="keep"] { color: var(--muted); }
-.quit-dialog .danger-button { min-height: calc(40 * var(--ui-px)); }
-.quit-dialog .secondary-button { min-height: calc(40 * var(--ui-px)); }
 .quit-waiting { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); }
 .quit-progress { display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); padding-top: calc(16 * var(--ui-px)); color: var(--secondary-text); font-size: var(--text-label); }
-.quit-progress progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: var(--r-full); overflow: hidden; background: var(--surface-muted); }
-.quit-progress progress::-webkit-progress-bar { background: var(--surface-muted); }
-.quit-progress progress::-webkit-progress-value { background: var(--action); border-radius: var(--r-full); transition: width .2s ease; }
+/* Its bar is the shared .progress (styles.css), as the update prompt's. */

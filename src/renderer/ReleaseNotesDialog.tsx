@@ -10,13 +10,16 @@ export function ReleaseNotesDialog({ current, onClose }: { current?: string; onC
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    // The dialog itself takes the focus, not its close button (no ring); Tab reaches the first control.
+    element.focus();
     return () => element.close();
   }, []);
-  return <dialog ref={dialog} className="modal release-notes" aria-labelledby="release-notes-title"
+  // Read-only: a click outside closes it like Esc.
+  return <dialog ref={dialog} className="modal release-notes" aria-labelledby="release-notes-title" closedby="any" tabIndex={-1}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <div className="modal-header">
       <h2 id="release-notes-title">{t('misc.releaseNotes')}</h2>
-      <button type="button" className="icon-button" aria-label={t('misc.closeReleaseNotes')} onClick={onClose}><X size={18} /></button>
+      <button type="button" className="icon-button" aria-label={t('misc.closeReleaseNotes')} onClick={onClose}><X size={15} /></button>
     </div>
     <div className="release-notes-body">
       {releaseNotes.map(note => <section key={note.version} className="release-note" aria-labelledby={`release-${note.version}`}

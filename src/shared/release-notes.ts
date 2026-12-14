@@ -37,11 +37,21 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
     features: [],
+    changes: [
+      ['弹窗统一成标题、正文、操作三段：标题和按钮固定，只有正文滚动，关闭键是右上角的圆形键，宽度收成三档。',
+        'Dialogs share one layout: the title and buttons stay put while only the body scrolls, the close button is a circle at the top right, and widths come in three sizes.'],
+      ['按钮改成去掉描边的圆角矩形，输入框、勾选框、进度条、分段控件和缺少 tmux 的提示条换成新样式。',
+        'Buttons are rounded rectangles without outlines, and fields, tick boxes, progress bars, segmented controls and the missing-tmux notice have a new look.'],
+      ['使用说明按「做什么 → 怎么做」重写并加了目录；使用说明、更新说明、诊断日志和绑定会话可以点外面关闭。',
+        'The user guide is rewritten as what you want to do and how, with contents, and the guide, what\'s new, the diagnostic logs and binding a session close with a click outside.'],
+    ],
     fixes: [
       ['目标机繁忙时，@ 补全第一次遍历项目可能在时限内没走完，较深的文件按名字搜不到，要等十几秒后重新输入才出现；现在这种情况会立即再遍历一次，结果到了列表自动更新。',
         'On a busy target, @ completion could miss deeper files when its first walk of the project ran out of time; such a miss now walks the project again at once and the list updates.'],
       ['回答完提问卡后立刻发下一条消息，偶尔会被拒绝并提示「请先在提问卡中回答」，而界面上已经没有提问卡；现在已回答的卡片不再拦住发送和按键。',
         'Sending right after answering a question card could be refused with "Answer the question card first" while no card was shown; an answered card no longer holds back sending or keys.'],
+      ['从 ~/.ssh/config 导入主机的弹窗开着时按 Esc，下面的设置也会一起关掉；现在只关闭导入弹窗。',
+        'Pressing Esc in the dialog importing hosts from ~/.ssh/config also closed Settings beneath it; now only the import dialog closes.'],
     ],
   },
   {

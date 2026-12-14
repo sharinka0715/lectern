@@ -129,7 +129,7 @@ export function WorkspaceDialog({
             onClick={onClose}
             aria-label={t('dialogs.close')}
           >
-            <X size={19} />
+            <X size={15} />
           </button>
         </div>
         <p className="modal-description">

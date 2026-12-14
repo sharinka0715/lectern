@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { History, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { SessionSnapshot } from '../shared/types';
 import './turn-controls.css';
 import { t } from '../shared/i18n';
@@ -21,8 +21,9 @@ export function RewindPicker({snapshot, busy, onClose, onLoadEarlier, onSelect}:
     try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
   };
-  return <dialog className="rewind-picker rewind-panel" ref={dialog} aria-label={t('composer.rewindPicker')} onCancel={e => {e.preventDefault(); onClose();}}>
-    <header><History size={16}/><strong>{t('composer.rewindPicker')}</strong><button type="button" onClick={onClose} aria-label={t('composer.closeRewindPicker')}><X size={16}/></button></header>
+  return <dialog className="modal rewind-picker rewind-panel" ref={dialog} aria-label={t('composer.rewindPicker')} onCancel={e => {e.preventDefault(); onClose();}}>
+    <div className="modal-header"><h2>{t('composer.rewindPicker')}</h2>
+      <button type="button" className="icon-button" onClick={onClose} aria-label={t('composer.closeRewindPicker')}><X size={15}/></button></div>
     <p>{t('composer.rewindPickerHelp')}</p>
     {/* A steer (Codex CLI) is listed where Codex lists it, but cannot be chosen: why, under its text. */}
     <div className="rewind-choices">{prompts.map(m => <button type="button" disabled={busy || loading || m.steer} key={m.rewindUuid} data-rewind-uuid={m.rewindUuid}

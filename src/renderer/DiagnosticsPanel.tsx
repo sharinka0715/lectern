@@ -36,6 +36,8 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
   useEffect(() => {
     mounted.current = true;
     dialog.current?.showModal();
+    // The dialog itself takes the focus, not its close button (no ring); Tab reaches the first control.
+    dialog.current?.focus();
     void refresh();
     const timer = setInterval(() => void refresh(), 5000);
     return () => {
@@ -98,18 +100,18 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
       onCancel={onClose}
       className="modal diagnostics-modal"
       aria-labelledby="diagnostics-title"
+      // Nothing to lose here: a click outside closes it like Esc.
+      closedby="any"
+      tabIndex={-1}
     >
       <div className="modal-header">
-        <div>
-
-          <h2 id="diagnostics-title">{t('misc.diagnosticsTitle')}</h2>
-        </div>
+        <h2 id="diagnostics-title">{t('misc.diagnosticsTitle')}</h2>
         <button
           className="icon-button"
           onClick={onClose}
           aria-label={t('misc.closeDiagnostics')}
         >
-          <X size={19} />
+          <X size={15} />
         </button>
       </div>
       <p className="modal-description">
@@ -129,6 +131,7 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
             </div>
             <input
               type="checkbox"
+              className="switch"
               role="switch"
               aria-label={t('misc.captureContent')}
               checked={info.captureContent}
@@ -202,24 +205,27 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
             className="diagnostics-incident"
             onSubmit={(event) => void mark(event)}
           >
-            <label className="field-label" htmlFor="diagnostic-note">
-              {t('misc.markIncident')}
-              <input
-                id="diagnostic-note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                maxLength={240}
-                placeholder={t('misc.incidentPlaceholder')}
-              />
-            </label>
-            <button
-              className="primary-button"
-              type="submit"
-              disabled={busy || !info.enabled}
-            >
-              {busy ? <Loader2 className="rotating" size={14} /> : null}
-              {t('misc.markTime')}
-            </button>
+            {/* The dialog's main action, beside its note rather than in an action bar of its own. */}
+            <div className="field-label">
+              <label htmlFor="diagnostic-note">{t('misc.markIncident')}</label>
+              <div className="diagnostics-incident-row">
+                <input
+                  id="diagnostic-note"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  maxLength={240}
+                  placeholder={t('misc.incidentPlaceholder')}
+                />
+                <button
+                  className="primary-button"
+                  type="submit"
+                  disabled={busy || !info.enabled}
+                >
+                  {busy ? <Loader2 className="rotating" size={14} /> : null}
+                  {t('misc.markTime')}
+                </button>
+              </div>
+            </div>
             {incident && (
               <div className="incident-result" role="status">
                 <span>
@@ -244,12 +250,6 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
           {error}
         </div>
       )}
-      <div className="modal-footer">
-        <div className="spacer" />
-        <button className="secondary-button" onClick={onClose}>
-          {t('misc.close')}
-        </button>
-      </div>
     </dialog>
   );
 }

@@ -44,10 +44,12 @@ export function SshConfigImportDialog({ agent = "claude", onClose, onImported }:
     onClose();
   }
   return (
-    <dialog ref={dialog} className="modal history-import-modal ssh-import-modal" aria-labelledby="ssh-import-title" onCancel={onClose}>
+    <dialog ref={dialog} className="modal history-import-modal ssh-import-modal" aria-labelledby="ssh-import-title"
+      // It opens from Settings: React passes a dialog's cancel up its own tree, and Esc closed Settings too.
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
       <div className="modal-header">
         <h2 id="ssh-import-title">{t('dialogs.sshImportTitle')}</h2>
-        <button className="icon-button" aria-label={t('dialogs.closeSshImport')} onClick={onClose}><X size={19} /></button>
+        <button className="icon-button" aria-label={t('dialogs.closeSshImport')} onClick={onClose}><X size={15} /></button>
       </div>
       <p className="modal-description">
         {t('dialogs.sshImportIntro')}
@@ -67,7 +69,7 @@ export function SshConfigImportDialog({ agent = "claude", onClose, onImported }:
           <div className="history-project-list" aria-label={t('dialogs.configHosts')}>
             {visible.map(({ host, status }) => (
               <label className="history-project-row" key={host.alias} data-ssh-alias={host.alias} data-status={status}>
-                <input type="checkbox" aria-label={t('dialogs.selectHost', { alias: host.alias })} disabled={status !== "available"}
+                <input type="checkbox" className="check" aria-label={t('dialogs.selectHost', { alias: host.alias })} disabled={status !== "available"}
                   checked={status === "available" && chosen.has(host.alias)} onChange={() => toggle(host.alias)} />
                 <Server size={17} />
                 <div className="history-project-description">
