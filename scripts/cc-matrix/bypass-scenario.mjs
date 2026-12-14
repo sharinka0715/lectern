@@ -145,9 +145,13 @@ export function bypassScenario({ startChat, waitMode }) {
           assert.ok((await ui.claudeArgv()).includes(FLAG));
           assert.equal(await page.locator(consentCard).count(), 0);
           await shot('new-mode');
+          const started = await ui.activeSessionId();
           await close();
           await ui.openDraft(folders.main.name);
           assert.equal(await launchMode(), 'normal', 'not kept as a default');
+          // Back to that chat, closed: the next checks resume it from its bar.
+          await page.locator(sel.row(started)).click();
+          await page.locator(`${bar} button.resume-bypass`).waitFor({ timeout: 30_000 });
         });
         await check('bypass-disabled', async () => {
           // Turned off in the user's settings: Claude Code takes auto mode instead, and the resume says so.
