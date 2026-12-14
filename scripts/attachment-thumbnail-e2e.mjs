@@ -109,7 +109,7 @@ try {
   const total = 4 + EXTRAS;
 
   const panel = page.locator('.activity-float');
-  if (!await panel.count()) await page.getByRole('button', { name: '查看会话活动' }).click();
+  if (!await panel.count()) await page.locator('.activity-float-pill').first().click();
   await panel.waitFor();
   const section = panel.getByRole('button', { name: /^附件/ });
   await section.locator('.activity-float-summary', { hasText: `${total} 个` }).waitFor();

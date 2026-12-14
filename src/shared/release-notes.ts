@@ -36,8 +36,21 @@ export function isLaterVersion(a: string, b: string): boolean {
 export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.0-beta.2',
-    features: [],
+    features: [
+      ['右侧栏改成一排页签：文件、文件树、活动清单、子代理和后台终端各占一个页签，单击是预览，双击保持打开。',
+        'The side panel is a row of tabs: files, the file tree, the activity list, subagents and background shells each get one; a click previews, a double click keeps it.'],
+      ['右侧栏可以分成上下或左右两组：把页签拖到下方或右侧即可拆分，关掉一组的最后一个页签即合并。',
+        'The side panel splits into two groups, stacked or side by side: drag a tab to the lower or right part; closing a group\'s last tab joins them again.'],
+      ['文件列表改成可展开的文件树，图标按类型着色，可以用方向键和首字母移动。',
+        'The file list is an expandable tree with icons coloured by kind, moved through with the arrow keys and first letters.'],
+      ['不同对话的页签可以同时留在右侧栏，页签上写明属于哪个对话；重启后页签、分组和宽度都会恢复。',
+        'Tabs of different conversations stay in the side panel together, each naming its conversation; tabs, groups and widths come back after a restart.'],
+    ],
     changes: [
+      ['对话顶部的「活动」「文件」按钮改为打开或关闭右侧栏里这个对话的页签；活动卡片只由对话右上角的小标开合。',
+        "A conversation's Activity and Files buttons now open or close its tabs in the side panel; the activity card opens and folds only from its pill at the top right."],
+      ['右侧栏与对话同底色，行高、路径行、页签和行号栏按 VS Code 的紧凑尺寸重排；活动卡片内部去掉了分隔线和描边。',
+        "The side panel shares the conversation's paper, with VS Code's compact rows, path row, tabs and line numbers; the activity card drops its inner rules and outlines."],
       ['弹窗统一成标题、正文、操作三段：标题和按钮固定，只有正文滚动，关闭键是右上角的圆形键，宽度收成三档。',
         'Dialogs share one layout: the title and buttons stay put while only the body scrolls, the close button is a circle at the top right, and widths come in three sizes.'],
       ['按钮改成去掉描边的圆角矩形，输入框、勾选框、进度条、分段控件和缺少 tmux 的提示条换成新样式。',

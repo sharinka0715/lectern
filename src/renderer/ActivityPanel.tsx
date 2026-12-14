@@ -19,8 +19,10 @@ function elapsed(ms: number) {
   return seconds >= 60 ? t('activity.minutesSeconds', { m: Math.floor(seconds / 60), s: seconds % 60 }) : t('activity.seconds', { s: seconds });
 }
 /** One subagent, shell or monitor; the floating activity card lists them per kind.
- * `onOpen` shows it in the pane's task column: a subagent's conversation, a shell's or monitor's output. */
-export function ActivityCard({ item, now, expand = item.status === 'running', onOpen }: { item: SessionActivity; now: number; expand?: boolean; onOpen?: () => void }) {
+ * `onOpen` shows it in a side panel tab: a subagent's conversation, a shell's or monitor's output (a click previews it,
+ * a double click keeps it, Ctrl/⌘ + click puts it in the other group). */
+export function ActivityCard({ item, now, expand = item.status === 'running', onOpen }: { item: SessionActivity; now: number; expand?: boolean;
+  onOpen?: (how: { keep?: boolean; beside?: boolean }) => void }) {
   const words = useAgentWords();
   const [expanded, setExpanded] = useState(expand);
   const Icon = icons[item.kind];
@@ -38,7 +40,7 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
       const selected = selectionWithin(event.currentTarget).trim();
       showContextMenu(event, [
         !!selected && { label: t('activity.copySelection'), icon: <TextSelect size={14} />, onSelect: () => copyWithToast(selected) },
-        !!onOpen && { label: t(item.kind === 'agent' ? 'activity.viewConversation' : 'activity.viewDetails'), icon: item.kind === 'agent' ? <MessagesSquare size={14} /> : <PanelRight size={14} />, onSelect: onOpen },
+        !!onOpen && { label: t(item.kind === 'agent' ? 'activity.viewConversation' : 'activity.viewDetails'), icon: item.kind === 'agent' ? <MessagesSquare size={14} /> : <PanelRight size={14} />, onSelect: () => onOpen({ keep: true }) },
         { label: t(expanded ? 'activity.collapseDetails' : 'activity.expandDetails'), icon: <ChevronsDownUp size={14} />, onSelect: () => setExpanded(!expanded) },
         'separator',
         { label: t('activity.copyTitle'), icon: <Copy size={14} />, onSelect: () => copyWithToast(item.title) },
@@ -58,7 +60,8 @@ export function ActivityCard({ item, now, expand = item.status === 'running', on
     <div className="activity-card-subhead"><span className="activity-state" data-awaiting={item.awaitingOwnWork || undefined}>{statusIcon}{t(item.awaitingOwnWork && item.status === 'running' ? 'activity.stateAwaiting' : states[item.status])}</span><span>{description}
       {owner && <>{description && ' · '}<span className="activity-card-subagent" data-activity-subagent={item.subagent!.id}>{t('activity.fromSubagent', { title: owner })}</span></>}</span>
       {onOpen && <button type="button" className="activity-open-conversation" data-open-task={item.id}
-        title={t(item.kind === 'agent' ? 'activity.viewConversationTitle' : 'activity.viewDetailsTitle', { title: item.title })} onClick={onOpen}>
+        title={t(item.kind === 'agent' ? 'activity.viewConversationTitle' : 'activity.viewDetailsTitle', { title: item.title })}
+        onClick={event => onOpen({ beside: event.ctrlKey || event.metaKey })} onDoubleClick={() => onOpen({ keep: true })}>
         {item.kind === 'agent' ? <MessagesSquare size={12} aria-hidden="true" /> : <PanelRight size={12} aria-hidden="true" />}
         {t(item.kind === 'agent' ? 'activity.viewConversation' : 'activity.viewDetails')}</button>}</div>
     {expanded && <div className="activity-detail">

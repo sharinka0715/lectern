@@ -329,9 +329,10 @@ function ChatPane({ view, resumes, setResume }: {
       setTerminalActivityOverrides(previous => new Set(previous).add(activityScope));
     }
   };
-  // The file preview and the task column beside the conversation (RightPanel.tsx); what the conversation opens goes
-  // through panel.api (RightPanelContext).
-  const panel = useRightPanelState({ workspaceId, sessionId, items, activity: { shown: activityShown, choose: chooseActivity } });
+  // The window's side panel (RightPanel.tsx): what the conversation opens goes there through panel.api
+  // (RightPanelContext), as tabs of this conversation; the pane feeds it the conversation's activity.
+  const panel = useRightPanelState({ workspace: workspaces.find(item => item.id === workspaceId), workspaceId, sessionId, view, items,
+    listed: snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed });
   const openInPanel = panel.api.open;
   const openArtifact = useCallback((target: ArtifactTarget) => openInPanel(sideTargetOf(target)), [openInPanel]);
   const resetPanel = panel.reset;
@@ -2057,10 +2058,10 @@ function ChatPane({ view, resumes, setResume }: {
           <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
             {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
               onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /><span>{t('app.handoff')}</span></button>}
-            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-expanded={panel.api.listShown("activity")}
+            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-pressed={panel.api.listShown("activity")}
               onClick={() => panel.api.toggleList("activity")}>
               <Activity size={16} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
-            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-expanded={panel.api.listShown("files")}
+            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-pressed={panel.api.listShown("files")}
               onClick={() => panel.api.toggleList("files")}><Folder size={16} /><span>{t('app.files')}</span></button>}
             {sessionId && (
               <>
@@ -2475,9 +2476,9 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
         </div>
       </main>
-      <RightPanel panel={panel} workspace={workspace} sessionId={sessionId} view={view} items={items}
-        listed={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed} />
       </SplitWorkspace>
+      {/* The window's side panel, right of the conversations (one for both panes). */}
+      {primary && <RightPanel workspaces={workspaces} />}
       </div>
       {handoffOpen && workspace && session?.historySourceIds?.length ? <HandoffHistoryDialog key={activityScope} workspace={workspace} tipId={sessionId} view={view}
         sources={session.historySourceIds} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}

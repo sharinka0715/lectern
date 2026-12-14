@@ -113,17 +113,24 @@ try {
   await section.locator('.activity-float-toggle').click();
   const liveCard = page.locator(`article.activity-card[data-activity-id="toolu_e2e_live"]`);
   assert.equal(await liveCard.getAttribute('data-activity-state'), 'running');
+  // 查看对话 opens its tab in the window's side panel (UI v3); the conversation's 活动 tab, split off below, lists the
+  // tasks beside it (with two groups a list opens what it lists in the other group).
   await liveCard.locator('.activity-open-conversation').click();
-  const column = page.locator('[data-task-column]');
+  const side = page.locator('aside.side-panel');
+  await side.locator(`[data-subagent-detail="${live}"]`).waitFor();
+  await page.getByRole('button', { name: '查看会话活动', exact: true }).click();
+  await side.locator('.side-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: /^活动$/ }) }).click({ button: 'right' });
+  await page.locator('.context-menu').getByRole('menuitem', { name: '拆到下方', exact: true }).click();
+  const column = side.locator('.task-column-list');
   await column.waitFor();
-  assert.equal(await column.locator('.task-column-list button[aria-current="true"]').getAttribute('data-agent-id'), live);
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-agent-id')), live, 'the column takes the focus on its subagent');
+  await side.locator(`[data-subagent-detail="${live}"]`).waitFor();
+  assert.equal(await column.locator('button[aria-current="true"]').getAttribute('data-agent-id'), live);
   // Running first, then ended, then the earlier one; each newest first by its latest start.
-  const rows = () => column.locator('.task-column-list button[data-kind="agent"]').evaluateAll(rows => rows.map(row => [row.dataset.agentId, row.dataset.state]));
+  const rows = () => column.locator('button[data-kind="agent"]').evaluateAll(rows => rows.map(row => [row.dataset.agentId, row.dataset.state]));
   await page.waitForFunction(id => document.querySelector(`.task-column-list button[data-agent-id="${id}"]`), earlier);
   assert.deepEqual(await rows(), [[live, 'running'], [done, 'completed'], [earlier, 'unobserved']]);
-  assert.equal(await column.locator(`.task-column-list button[data-agent-id="${earlier}"] .task-state`).innerText(), '较早');
-  const detail = column.locator(`[data-subagent-detail="${live}"]`);
+  assert.equal(await column.locator(`button[data-agent-id="${earlier}"] .task-state`).innerText(), '较早');
+  const detail = side.locator(`[data-subagent-detail="${live}"]`);
   await detail.locator('article.message-user', { hasText: '检查构建脚本是否可用。' }).waitFor();
   await detail.locator('article.message-assistant', { hasText: '先看看构建脚本。' }).waitFor();
   assert.equal(await detail.locator('details.tool-block[data-tool-name="Read"]').getAttribute('data-tool-state'), 'pending');
@@ -145,7 +152,7 @@ try {
   // label; a row back to the description takes it away (mock-claude.mjs draws agent-rows.json).
   const config = await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR);
   const taskRows = text => writeFile(path.join(config, 'agent-rows.json'), JSON.stringify([{ type: 'Explore', text, startedAt: launchedAt }]));
-  const progressOf = () => column.locator(`.task-column-list button[data-agent-id="${live}"] [data-task-progress]`);
+  const progressOf = () => column.locator(`button[data-agent-id="${live}"] [data-task-progress]`);
   await writeFile(path.join(config, 'screen-state'), 'ready agents');
   await taskRows('检查构建脚本');
   await page.waitForTimeout(1500);
@@ -153,8 +160,8 @@ try {
   await taskRows('正在读取 build.sh 并核对依赖');
   await progressOf().filter({ hasText: '正在读取 build.sh 并核对依赖' }).waitFor({ timeout: 15_000 });
   assert.equal(await detail.locator('[data-subagent-progress]').innerText(), '正在读取 build.sh 并核对依赖');
-  assert.match(await column.locator(`.task-column-list button[data-agent-id="${live}"]`).getAttribute('title'), /现在在做：正在读取 build\.sh 并核对依赖/);
-  assert.equal(await column.locator(`.task-column-list button[data-agent-id="${done}"] [data-task-progress]`).count(), 0, 'an ended one has none');
+  assert.match(await column.locator(`button[data-agent-id="${live}"]`).getAttribute('title'), /现在在做：正在读取 build\.sh 并核对依赖/);
+  assert.equal(await column.locator(`button[data-agent-id="${done}"] [data-task-progress]`).count(), 0, 'an ended one has none');
   if (!await card.isVisible()) await page.locator('.activity-float-pill').click();
   await liveCard.locator('[data-activity-progress]', { hasText: '正在读取 build.sh 并核对依赖' }).waitFor();
   await page.waitForTimeout(400);
@@ -174,8 +181,8 @@ try {
   await writeFile(path.join(config, 'screen-state'), 'ready');
 
   // The finished one: folded thinking, the tool with its result and the report.
-  await column.locator(`.task-column-list button[data-agent-id="${done}"]`).click();
-  const finished = column.locator(`[data-subagent-detail="${done}"]`);
+  await column.locator(`button[data-agent-id="${done}"]`).click();
+  const finished = side.locator(`[data-subagent-detail="${done}"]`);
   await finished.locator('article.message-assistant', { hasText: '测试清单：e2e.mjs 与 test-all.mjs。' }).waitFor();
   assert.equal(await finished.getAttribute('data-state'), 'completed');
   await finished.locator('details.thought-row[data-thought]').waitFor({ state: 'attached' });
@@ -200,7 +207,7 @@ try {
   await page.waitForFunction(id => document.querySelector(`.task-column-list button[data-agent-id="${id}"]`)?.dataset.state === 'running', done);
   // Its latest run began after the other one's launch: it moves to the top, still shown.
   assert.deepEqual(await rows(), [[done, 'running'], [live, 'running'], [earlier, 'unobserved']]);
-  const current = () => column.locator('.task-column-list button[aria-current="true"]').getAttribute('data-agent-id');
+  const current = () => column.locator('button[aria-current="true"]').getAttribute('data-agent-id');
   assert.equal(await current(), done, 'the one shown stays shown when it moves');
   // The activity card lists its subagents in the same order.
   const cardRows = async () => {
@@ -232,15 +239,15 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(results, 'subagent-column-order.png') });
   await collapseCard();
-  const facts = await finished.locator('.subagent-detail-head small').innerText();
+  const facts = await finished.locator('.side-crumbs .side-facts').innerText();
   assert.match(facts, /已续接 1 次/);
   await page.waitForTimeout(1500);
-  assert.equal(await finished.locator('.subagent-detail-head small').innerText(), facts, 'an ended run no longer counts time');
-  assert.match(await column.locator('.task-column-bar .activity-tally').innerText(), /1 运行中 · 1 完成/);
+  assert.equal(await finished.locator('.side-crumbs .side-facts').innerText(), facts, 'an ended run no longer counts time');
+  assert.match(await side.locator('.side-activity .side-crumbs .activity-tally').innerText(), /1 运行中 · 1 完成/);
 
   // Closing the column leaves the chat as it was.
-  await column.locator('.task-column-bar button').click();
-  await column.waitFor({ state: 'detached' });
+  await side.getByRole('button', { name: '收起右侧栏', exact: true }).click();
+  await side.waitFor({ state: 'detached' });
 
   // Claude Code 2.1.310+ (records carry the version; meta files have isBuiltIn and `finished`):
   // twelve more subagents, launched in a turn that more than a page of later turns pushes out
@@ -285,7 +292,7 @@ try {
   await section.locator('.activity-open-conversation').first().click();
   await column.waitFor();
   assert.deepEqual(await rows(), expected, 'the column lists the same');
-  assert.deepEqual(await column.locator('.task-column-list .task-state').allInnerTexts(), expected.map(([, state]) => ({ running: '运行中', stopped: '已停止', completed: '已完成' })[state]));
+  assert.deepEqual(await column.locator('.task-state').allInnerTexts(), expected.map(([, state]) => ({ running: '运行中', stopped: '已停止', completed: '已完成' })[state]));
   assert.equal(await page.locator('.message-user', { hasText: '请十二个子代理分头检查各个目录' }).count(), 0, 'still not loaded');
   await collapseCard();
   await page.waitForTimeout(500);
@@ -314,13 +321,13 @@ try {
   assert.deepEqual(interrupted, [live, many[0], ...many.slice(8)].sort(), 'those that ran are interrupted');
   assert.match(await column.locator('.task-group[data-kind="agent"] .activity-tally').innerText(), /^15 结束（6 中断）$/);
   assert.equal(await page.locator('.connection-status').getAttribute('title'), null, 'no longer running in the background');
-  await column.locator(`.task-column-list button[data-agent-id="${live}"]`).click();
-  assert.equal(await column.locator(`[data-subagent-detail="${live}"] .subagent-detail-state`).innerText(), '已中断');
+  await column.locator(`button[data-agent-id="${live}"]`).click();
+  assert.equal(await side.locator(`[data-subagent-detail="${live}"] .subagent-detail-state`).innerText(), '已中断');
   // Its last call never got a result and never will: interrupted, not in progress.
-  const leftOver = column.locator(`[data-subagent-detail="${live}"] details.tool-block[data-tool-name="Grep"]`);
+  const leftOver = side.locator(`[data-subagent-detail="${live}"] details.tool-block[data-tool-name="Grep"]`);
   await page.waitForFunction(id => document.querySelector(`[data-subagent-detail="${id}"] details.tool-block[data-tool-name="Grep"]`)?.dataset.toolState === 'interrupted', live);
   assert.equal(await leftOver.locator('summary .tool-state').innerText(), '已中断');
-  assert.equal(await column.locator(`[data-subagent-detail="${live}"] [data-tool-state="pending"]`).count(), 0);
+  assert.equal(await side.locator(`[data-subagent-detail="${live}"] [data-tool-state="pending"]`).count(), 0);
   await collapseCard();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(results, 'subagent-column-interrupted.png') });

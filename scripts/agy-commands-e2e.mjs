@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closeSide, sidePanel } from './fixtures/side-panel.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, askBeforeTools, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
@@ -168,7 +169,7 @@ try {
     if (await shells.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await shells.locator('.activity-float-toggle').click();
     await running.waitFor({ timeout: 15000 });
     await running.locator('.activity-open-conversation').click();
-    const column = page.locator('[data-task-column]');
+    const column = sidePanel(page);
     await column.waitFor();
     const detail = column.locator('[data-task-detail]').first();
     await detail.locator('.task-output', { hasText: 'bg 2' }).waitFor({ timeout: 20000 });
@@ -178,12 +179,12 @@ try {
     await send('while it runs');
     await waitReply('REPLY to: while it runs');
     // agy's notification when it ends: finished in the column, and in the chat in Claude Code's words.
-    await column.locator('.task-column-list button[data-kind="shell"][data-state="completed"]').waitFor({ timeout: 30000 });
+    await column.locator('[data-task-detail][data-state="completed"]').waitFor({ timeout: 30000 });
     await backgroundRow.waitFor({ state: 'detached', timeout: 15000 });
     await detail.locator('.task-output', { hasText: 'bg 10' }).waitFor({ timeout: 15000 });
     await page.locator('details.task-notice', { hasText: 'Background command "Bg counter" completed (exit code 0)' }).first().waitFor({ timeout: 15000 })
       .catch(async error => { console.error('CHAT', (await page.locator('article.message-assistant').last().innerText()).slice(0, 600)); throw error; });
-    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+    await closeSide(page);
 
     step('/compact: the receipt says what started it, how long it took and the tokens it used');
     await send('/compact');

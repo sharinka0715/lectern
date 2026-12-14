@@ -83,21 +83,26 @@ try {
   assert.deepEqual(await items(), ['添加项目文件夹 [disabled]', '发现这台机器上的会话 [disabled]']);
   await page.keyboard.press('Escape');
 
-  // File preview: directory entries and the panel itself.
+  // The side panel: the file tree's entries and a file's tab.
   await writeFile(path.join(workspace.cwd, 'menu-note.txt'), 'right-click fixture\n');
   await page.getByRole('button', { name: '浏览工作目录' }).click();
-  const entry = page.locator('.artifact-entry').first();
+  const entry = page.locator('aside.side-panel .tree-row[role="treeitem"]').first();
   await entry.waitFor();
   const entryPath = await entry.getAttribute('data-entry-path');
   await entry.click({ button: 'right' });
   assert.ok((await items()).includes('复制路径'));
   await choose('复制路径');
   assert.equal(await clipboard(), entryPath);
-  await page.locator('.artifact-heading h2').click({ button: 'right' });
+  await page.locator('aside.side-panel .tree-row[data-entry-path="menu-note.txt"]').click();
+  const file = page.locator('aside.side-panel .artifact-drawer[data-artifact-path="menu-note.txt"]');
+  await file.getByText('right-click fixture').waitFor();
+  await file.locator('.side-crumbs').click({ button: 'right' });
   const panelItems = await items();
-  for (const label of ['复制路径', '复制名称', '重新读取', '关闭预览']) assert.ok(panelItems.includes(label), `${label} in ${panelItems}`);
-  await choose('关闭预览');
-  await page.locator('.artifact-drawer').waitFor({ state: 'detached' });
+  for (const label of ['复制路径', '复制名称', '重新读取', '关闭']) assert.ok(panelItems.includes(label), `${label} in ${panelItems}`);
+  await choose('关闭');
+  await file.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '浏览工作目录' }).click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
 
   // Right-clicking empty space shows nothing. A real right-click on macOS
   // also selects the word under the pointer and opens the native Copy menu,

@@ -9,6 +9,7 @@ import { fontChoiceOf, type FontSource } from "../shared/theme/fonts";
 import { glassPreferenceOf, type GlassPreference } from "../shared/glass";
 import { isCustomThemeId, isPreset } from "../shared/theme/presets";
 import { defaultPetPreferences, petPreferencesOf, type PetPreferences } from "../shared/pet";
+import { normalizedSide } from "./tabs/side-layout";
 import { closedOtherTabs, closedPane, closedTab, keptTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
   tabIn, type LayoutPatch } from "./chat-tabs";
 
@@ -331,37 +332,6 @@ export function sidePanelOf(value: unknown, legacyWidth?: string | null): SidePa
     ...(width && { width }),
     ...(widthColumns && { widthColumns }),
   });
-}
-const sameSideGroup = (a: SideGroup, b: SideGroup) => a.shown === b.shown && a.tabs.length === b.tabs.length && a.tabs.every((tab, i) => tab === b.tabs[i]);
-/**
- * The side panel made whole (a first, minimal version: B's tabs/side-layout.ts completes it): a key once in the panel,
- * one preview tab per group (the others kept), each group showing one of its tabs, an empty second group gone (the
- * active group then the first), the ratio within 0.2–0.8, and the panel closed with no tab left. The same object when
- * nothing changes.
- */
-export function normalizedSide(panel: SidePanel): SidePanel {
-  const seen = new Set<string>();
-  const groups = panel.groups.map(group => {
-    let preview = false;
-    const tabs = group.tabs.flatMap(tab => {
-      if (seen.has(tab.key)) return [];
-      seen.add(tab.key);
-      if (!tab.preview) return [tab];
-      if (!preview) { preview = true; return [tab]; }
-      const { preview: _, ...kept } = tab;
-      return [kept];
-    });
-    const shown = tabs.some(tab => tab.key === group.shown) ? group.shown : tabs[0]?.key ?? null;
-    const next = { tabs, shown };
-    return sameSideGroup(next, group) ? group : next;
-  });
-  const kept = groups.length > 1 && !groups[1].tabs.length ? [groups[0]] : groups.length > 1 && !groups[0].tabs.length ? [groups[1]] : groups;
-  const active: 0 | 1 = kept.length > 1 && panel.active === 1 ? 1 : 0;
-  const ratio = Math.min(0.8, Math.max(0.2, Number.isFinite(panel.ratio) ? panel.ratio : 0.5));
-  const open = panel.open && kept.some(group => group.tabs.length > 0);
-  const same = kept.length === panel.groups.length && kept.every((group, i) => group === panel.groups[i]);
-  if (same && active === panel.active && ratio === panel.ratio && open === panel.open) return panel;
-  return { ...panel, groups: kept as SidePanel["groups"], active, ratio, open };
 }
 /** The side panel without the tabs of conversations `open` says are no longer open in either pane (a file's tab has no
  * owner and stays). The same object when none goes. */

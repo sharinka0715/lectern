@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from './fixtures/electron.mjs';
+import { besideTaskList, closeSide } from './fixtures/side-panel.mjs';
 import { closePane } from './fixtures/split.mjs';
 
 const args = process.argv.slice(2);
@@ -495,10 +496,10 @@ async function splitShot(demo, s, locale) {
 async function previewShot(demo, s, locale) {
   const { page } = demo;
   await primary(page).locator('[data-file-path="src/settings/useTheme.ts"]').filter({ visible: true }).first().click();
-  const drawer = page.getByRole('complementary', { name: tr(locale, '文件预览', 'File preview') });
+  const drawer = page.locator('aside.side-panel .artifact-drawer:visible');
   await drawer.getByText("const key = 'notes.theme';").waitFor();
-  // A wider preview, so the code wraps less.
-  const edge = await page.getByRole('separator', { name: tr(locale, '调整文件预览宽度', 'Resize file preview') }).boundingBox();
+  // A wider side panel, so the code wraps less.
+  const edge = await page.getByRole('separator', { name: tr(locale, '调整右侧栏宽度', 'Resize side panel') }).boundingBox();
   await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
   await page.mouse.down();
   await page.mouse.move(edge.x - 170, edge.y + edge.height / 2, { steps: 10 });
@@ -510,11 +511,12 @@ async function previewShot(demo, s, locale) {
   if (await latest.isVisible()) await latest.click();
   await settle(page);
   await shoot(page, 'preview', locale);
-  await drawer.getByRole('button', { name: tr(locale, '关闭文件预览', 'Close file preview'), exact: true }).click();
+  await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
 }
 
-// The activity card lists the subagents, shells and monitors; "View details" opens
-// the background task column beside the chat, here on the test watcher's command and output.
+// The activity card lists the subagents, shells and monitors; "View details" opens the task in a tab of the side panel,
+// here the test watcher's command and output, with the conversation's 活动 list in a group below it.
 async function tasksShot(demo, s, locale) {
   const { page } = demo;
   await primary(page).locator('.message-assistant').filter({ hasText: s.reviewStarted }).waitFor();
@@ -527,16 +529,16 @@ async function tasksShot(demo, s, locale) {
   await section(tr(locale, '监控', 'Monitors')).waitFor();
   await section(tr(locale, '终端', 'Background shells')).locator('.activity-float-toggle').click();
   await page.locator('article.activity-card[data-activity-id="t-shell"] .activity-open-conversation').click();
-  const column = page.locator('[data-task-column]');
+  const column = page.locator('aside.side-panel');
   await column.waitFor();
+  await besideTaskList(page);
   await column.locator('.task-column-list button[data-task-key="t-agent-1"]').waitFor();
   const detail = column.locator('[data-task-detail="t-shell"]');
   await detail.locator('.task-output', { hasText: 'Waiting for file changes' }).waitFor();
   await settle(page);
   await shoot(page, 'tasks', locale);
   await page.getByRole('button', { name: tr(locale, '收起会话活动', 'Hide conversation activity'), exact: true }).first().click();
-  await column.locator('.task-column-bar button').first().click();
-  await column.waitFor({ state: 'detached' });
+  await closeSide(page);
   await toggleSidebar(page, locale, true);
 }
 

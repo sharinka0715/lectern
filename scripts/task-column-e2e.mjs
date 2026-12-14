@@ -34,8 +34,8 @@ const ids = { build: 'bbuild0001', train: 'btrain0001', watch: 'bwatch0001', lon
  * shown unless it lies wholly outside that box. */
 function layoutOfTallies(tallies) {
   return tallies.map(tally => {
-    const clip = tally.getBoundingClientRect(), frame = tally.closest('.activity-float, .task-column').getBoundingClientRect();
-    const name = tally.parentElement.closest('.activity-float-toggle, h3, .task-column-bar').querySelector('.activity-float-title, .task-group-label, .task-column-title');
+    const clip = tally.getBoundingClientRect(), frame = tally.closest('.activity-float, .side-panel').getBoundingClientRect();
+    const name = tally.parentElement.closest('.activity-float-toggle, h3, .side-crumbs').querySelector('.activity-float-title, .task-group-label, .side-path > :last-child');
     const parts = [...tally.querySelectorAll('.activity-tally-part')].map(part => {
       const text = [...part.childNodes].find(node => node.nodeType === Node.TEXT_NODE), range = document.createRange();
       range.selectNodeContents(text);
@@ -168,12 +168,14 @@ try {
     assert.equal(state.room >= state.width, roomy, `at ${width} px the card ${roomy ? 'fits' : 'does not fit'} beside the column: ${JSON.stringify(state)}`);
     if (!roomy) continue;
     assert.ok(state.card.left >= state.columnRight - 1 && Math.abs(state.card.width - state.width) < 1, `the card opens beside the column: ${JSON.stringify(state)}`);
-    // The file preview takes the room: the card folds, and opens again when the preview closes.
-    await page.getByRole('button', { name: '浏览工作目录', exact: true }).first().click();
-    await page.locator('.artifact-drawer').waitFor();
+    // The side panel takes the room (its 文件 tab): the card folds, and opens again when the panel closes.
+    const files = page.getByRole('button', { name: '浏览工作目录', exact: true }).first();
+    await files.click();
+    await page.locator('aside.side-panel .file-tree').waitFor();
     await page.locator('.activity-float-pill').waitFor();
-    assert.ok((await fit()).room < 336, 'with the preview open the card has no room');
-    await page.getByRole('button', { name: '关闭文件预览', exact: true }).click();
+    assert.ok((await fit()).room < 336, 'with the side panel open the card has no room');
+    await files.click();
+    await page.locator('aside.side-panel').waitFor({ state: 'detached' });
     await page.locator('.activity-float').waitFor();
   }
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
@@ -209,8 +211,6 @@ try {
   };
   const activityIs = async open => {
     await (open ? card : pill).waitFor();
-    // The pane's activity button shows its state through aria-expanded (and its style follows it).
-    await activityButton.and(page.locator(`[aria-expanded="${open}"]`)).waitFor();
     assert.equal(await (open ? pill : card).count(), 0);
   };
   // Fails at once when the card goes (it folded) or keeps moving, instead of waiting for frames that never settle.
@@ -272,7 +272,7 @@ try {
 
   await openTerminal(420);
   await activityIs(false);
-  await activityButton.click();
+  await pill.click();
   await activityIs(true);
   checkScroll(await activityLayout());
   await card.getByRole('button', { name: '收起会话活动', exact: true }).click();
@@ -296,26 +296,40 @@ try {
       if (event.animationName === 'panel-enter') window.panelEntrances.push(event.target.parentElement?.classList[0]);
     }, true);
   });
+  // 查看详情 opens the build in a tab of the window's side panel (UI v3), as its preview tab.
   await buildCard.locator('.activity-open-conversation').click();
-  const column = page.locator('[data-task-column]');
+  const side = page.locator('aside.side-panel');
+  const detail = side.locator('[data-task-detail="toolu_build"]');
+  await detail.waitFor();
+  // Opening, the panel's content enters from the right (panel-entrance.ts), and only the panel's.
+  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('aside.side-panel').hasAttribute('data-panel-enter'));
+  assert.ok((await page.evaluate(() => window.panelEntrances)).every(parent => parent === 'side-panel'), 'only the side panel enters');
+  const shownTab = side.locator('.side-tabs .chat-tab[data-shown]');
+  assert.notEqual(await shownTab.getAttribute('data-preview'), null, 'a click opens the task as the preview tab');
+  assert.equal(await shownTab.locator('.chat-tab-title').innerText(), '构建前端');
+  // The conversation's tasks: its 活动 tab, from the pane's 活动 button; each row opens its task's tab.
+  await activityButton.click();
+  const column = side.locator('.task-column-list[data-task-column]');
   await column.waitFor();
-  // Opening, the column's content enters from the right (panel-entrance.ts), and only the column's.
-  await page.waitForFunction(() => window.panelEntrances.length > 0 && !document.querySelector('[data-task-column]').hasAttribute('data-panel-enter'));
-  assert.ok((await page.evaluate(() => window.panelEntrances)).every(parent => parent === 'task-column'), 'only the column enters');
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-task-key')), 'toolu_build', 'the column takes the focus on its entry');
+  const activityTab = side.locator('.side-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: /^活动$/ }) });
+  const showTask = async key => {
+    if (!await column.isVisible()) await activityTab.locator('.chat-tab-main').click();
+    await column.locator(`button[data-task-key="${key}"]`).click();
+    await side.locator(`[data-task-detail="${key}"], [data-subagent-detail]`).first().waitFor();
+  };
   assert.deepEqual(await column.locator('.task-group').evaluateAll(groups => groups.map(group => [group.dataset.kind, group.querySelector('h3')?.firstChild?.nextSibling?.textContent])),
     [['agent', '子代理'], ['shell', '终端'], ['monitor', '监控']]);
   // Rows of a group as [key, state], top to bottom. All launched by one message (one start
   // time) and all running: card order, the last launched first.
-  const rows = kind => column.locator(`.task-column-list button[data-kind="${kind}"]`).evaluateAll(buttons => buttons.map(row => [row.dataset.taskKey, row.dataset.state]));
+  const rows = kind => column.locator(`button[data-kind="${kind}"]`).evaluateAll(buttons => buttons.map(row => [row.dataset.taskKey, row.dataset.state]));
   assert.deepEqual(await rows('shell'), [['toolu_long', 'running'], ['toolu_train', 'running'], ['toolu_build', 'running']]);
   // All three subagents, without loading older history, with their meta files' states.
   assert.deepEqual(await rows('agent'), [['toolu_review', 'running'], ['toolu_lint', 'stopped'], ['toolu_docs', 'completed']]);
-  const detail = column.locator('[data-task-detail="toolu_build"]');
+  await showTask('toolu_build');
   await detail.locator('.task-output', { hasText: 'step 2: bundle' }).waitFor();
   assert.equal(await detail.locator('.task-command').innerText(), buildCommand, 'the whole command, line breaks kept');
   assert.ok(await detail.locator('.task-command .sh-command').count() > 0, 'the command is coloured');
-  assert.match(await detail.locator('.subagent-detail-head small').innerText(), /终端 · 开始于 .* · 耗时 /);
+  assert.match(await detail.locator('.side-crumbs .side-facts').innerText(), /终端 · 开始于 .* · 耗时 /);
   assert.equal(await detail.getAttribute('data-source'), 'task');
   // It keeps running: new output is appended without reopening the column.
   await appendFile(output('build'), 'step 3: \x1b[32mminify\x1b[0m\n');
@@ -323,8 +337,8 @@ try {
 
   // The training shell printed nothing itself: the file its command wrote to is the output,
   // relative to the cd before it, and followed while it grows.
-  await column.locator('.task-column-list button[data-task-key="toolu_train"]').click();
-  const train = column.locator('[data-task-detail="toolu_train"]');
+  await showTask('toolu_train');
+  const train = side.locator('[data-task-detail="toolu_train"]');
   await train.locator('.task-output', { hasText: 'epoch 1 loss 0.91' }).waitFor();
   assert.equal(await train.getAttribute('data-source'), 'file:0');
   assert.equal(await train.locator('[data-redirect-path]').getAttribute('data-redirect-path'), trainLog);
@@ -339,14 +353,14 @@ try {
   await train.locator('.task-output', { hasText: 'epoch 2' }).waitFor();
 
   // The monitor: its own output file.
-  await column.locator('.task-column-list button[data-task-key="toolu_watch"]').click();
-  const watch = column.locator('[data-task-detail="toolu_watch"]');
+  await showTask('toolu_watch');
+  const watch = side.locator('[data-task-detail="toolu_watch"]');
   await watch.locator('.task-output', { hasText: 'server ready on :3000' }).waitFor();
-  assert.match(await watch.locator('.subagent-detail-head small').innerText(), /监控 · .* · 时限 5 分 0 秒/);
+  assert.match(await watch.locator('.side-crumbs .side-facts').innerText(), /监控 · .* · 时限 5 分 0 秒/);
 
   // A long output: its end first, the omitted part named; earlier output on request.
-  await column.locator('.task-column-list button[data-task-key="toolu_long"]').click();
-  const long = column.locator('[data-task-detail="toolu_long"]');
+  await showTask('toolu_long');
+  const long = side.locator('[data-task-detail="toolu_long"]');
   await long.locator('.task-output', { hasText: 'line 100000' }).waitFor();
   const omitted = long.locator('.task-output-frame .task-detail-label small');
   assert.match(await omitted.innerText(), /^已省略前面 \d+ KB$/);
@@ -366,7 +380,7 @@ try {
 
   // The build ends: Claude Code appends "[exited with code 0]" and notifies; the state and
   // exit code show in the header, not in the output.
-  await column.locator('.task-column-list button[data-task-key="toolu_build"]').click();
+  await showTask('toolu_build');
   await appendFile(output('build'), 'done\n\n[exited with code 0]\n');
   const done = notice(ids.build, 'toolu_build', 'completed', 'Background command "构建前端" completed (exit code 0)');
   await appendFile(main, lines([{ type: 'queue-operation', operation: 'enqueue', sessionId: sid, timestamp: at(30), content: done },
@@ -377,29 +391,32 @@ try {
   assert.ok(!(await detail.locator('.task-output').innerText()).includes('[exited'), 'the native trailer is not output');
   // The long one fails: the shells' tally is now the longest, "1 running · 2 ended (1 failed)".
   // It is shown when it fails: it moves below the running one and stays shown.
-  await column.locator('.task-column-list button[data-task-key="toolu_long"]').click();
+  await showTask('toolu_long');
   await long.locator('.task-output', { hasText: 'line 100000' }).waitFor();
   const failed = notice(ids.long, 'toolu_long', 'failed', 'Background command "打印长输出" failed with exit code 1');
   await appendFile(main, lines([{ type: 'queue-operation', operation: 'enqueue', sessionId: sid, timestamp: at(31), content: failed },
     record('user', { origin: { kind: 'task-notification' }, promptSource: 'system', message: { role: 'user', content: failed } }, 31)]));
-  await column.locator('.task-column-list button[data-task-key="toolu_long"][data-state="failed"]').waitFor();
-  assert.deepEqual(await rows('shell'), [['toolu_train', 'running'], ['toolu_long', 'failed'], ['toolu_build', 'completed']], 'running before ended');
-  assert.equal(await column.locator('.task-column-list button[aria-current="true"]').getAttribute('data-task-key'), 'toolu_long', 'the one shown stays shown when it moves');
+  // Its tab, shown, follows it; the list moves it below the running one.
   await page.waitForFunction(() => document.querySelector('[data-task-detail="toolu_long"]')?.dataset.state === 'failed');
-  await column.locator('.task-column-list button[data-task-key="toolu_build"]').click();
+  await activityTab.locator('.chat-tab-main').click();
+  await column.locator('button[data-task-key="toolu_long"][data-state="failed"]').waitFor();
+  assert.deepEqual(await rows('shell'), [['toolu_train', 'running'], ['toolu_long', 'failed'], ['toolu_build', 'completed']], 'running before ended');
+  assert.equal(await side.locator('.side-tabs .chat-tab-title', { hasText: '打印长输出' }).count(), 1, 'its tab stays open');
+  await showTask('toolu_build');
   await detail.locator('.task-output', { hasText: /done\s*$/ }).waitFor();
   const tallies = {
     zh: { '子代理': ['1 运行中', '2 完成'], '终端': ['1 运行中', '2 结束（1 失败）'], '监控': ['1 运行中'] },
     en: { Subagents: ['1 running', '2 done'], 'Background shells': ['1 running', '2 ended (1 failed)'], Monitors: ['1 running'] },
   };
   await card.waitFor();
-  console.log(`tallies, zh, column open: card ${await checkTallies(card, tallies.zh, 'card, zh')}; column ${
-    await checkTallies(column, { '后台任务': ['3 运行中', '4 结束（1 失败）'], ...tallies.zh }, 'column, zh')}`);
+  await activityTab.locator('.chat-tab-main').click();
+  console.log(`tallies, zh, side panel open: card ${await checkTallies(card, tallies.zh, 'card, zh')}; activity tab ${
+    await checkTallies(side.locator('.side-activity'), { '活动': ['3 运行中', '4 结束（1 失败）'], ...tallies.zh }, 'activity tab, zh')}`);
   await page.locator('.activity-float-anchor button[aria-label="收起会话活动"]').click().catch(() => {});
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(results, 'task-column-light.png') });
   // Playwright pins the page's colour scheme: the dark theme is emulated (the default theme follows the system).
-  await column.locator('.task-column-list button[data-task-key="toolu_train"]').click();
+  await showTask('toolu_train');
   await train.locator('.task-output', { hasText: 'epoch 2' }).waitFor();
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(400);
@@ -408,23 +425,25 @@ try {
 
   // English: shell and monitor keep their names (the language switches in place).
   await page.evaluate(() => window.desktop.setLocalePreference('en'));
-  await column.locator('.task-column-bar span', { hasText: 'Background tasks' }).waitFor();
-  assert.deepEqual(await column.locator('.task-group h3').evaluateAll(heads => heads.map(head => head.firstChild?.nextSibling?.textContent)), ['Subagents', 'Background shells', 'Monitors']);
   await train.locator('.task-detail-label span', { hasText: 'Command' }).waitFor();
   assert.match(await train.locator('.task-source-note').first().innerText(), /The task printed nothing itself\. Output from/);
+  // The list tab's own title follows the language.
+  const activityTabEn = side.locator('.side-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: /^Activity$/ }) });
+  await activityTabEn.locator('.chat-tab-main').click();
+  assert.deepEqual(await column.locator('.task-group h3').evaluateAll(heads => heads.map(head => head.firstChild?.nextSibling?.textContent)), ['Subagents', 'Background shells', 'Monitors']);
   if (!await card.isVisible()) await page.locator('.activity-float-pill').click();
   await section('Background shells').waitFor();
   await section('Monitors').waitFor();
   assert.equal(await page.locator('article.activity-card[data-activity-id="toolu_build"] .activity-title small').innerText(), 'Shell');
-  console.log(`tallies, en, column open: card ${await checkTallies(card, tallies.en, 'card, en')}; column ${
-    await checkTallies(column, { 'Background tasks': ['3 running', '4 ended (1 failed)'], ...tallies.en }, 'column, en')}`);
+  console.log(`tallies, en, side panel open: card ${await checkTallies(card, tallies.en, 'card, en')}; activity tab ${
+    await checkTallies(side.locator('.side-activity'), { Activity: ['3 running', '4 ended (1 failed)'], ...tallies.en }, 'activity tab, en')}`);
   await page.screenshot({ path: path.join(results, 'task-column-en.png') });
   await page.evaluate(() => window.desktop.setLocalePreference('zh-CN'));
-  await column.locator('.task-column-bar span', { hasText: '后台任务' }).waitFor();
+  await activityTab.waitFor();
 
-  // Closing the column leaves the chat as it was.
-  await column.locator('.task-column-bar button').click();
-  await column.waitFor({ state: 'detached' });
+  // Hiding the side panel leaves the chat as it was.
+  await side.getByRole('button', { name: '收起右侧栏', exact: true }).click();
+  await side.waitFor({ state: 'detached' });
 
   // The card by itself, in one pane, in a split and in the narrowest split (a narrower card),
   // in both languages: every section header shows its whole tally. Screenshots in both themes.
@@ -470,7 +489,7 @@ try {
   assert.equal(await card.evaluate(node => Math.round(node.getBoundingClientRect().width)), 312, 'a pane under 520 px has the narrower card');
   await layouts('narrow-split', ['light']);
   assert.deepEqual(errors, []);
-  console.log('PASS: "查看详情" opens the task column; a running shell shows its full command and appended output, a shell that redirected into a file shows that file, a monitor its output; the exit code comes from the native trailer; Chinese 终端/监控 and English Shell/Monitor labels.');
+  console.log('PASS: "查看详情" opens the task in a side panel tab, the 活动 tab lists the tasks; a running shell shows its full command and appended output, a shell that redirected into a file shows that file, a monitor its output; the exit code comes from the native trailer; Chinese 终端/监控 and English Shell/Monitor labels.');
   console.log(`Screenshots: ${['light', 'dark', 'en'].map(name => path.join(results, `task-column-${name}.png`)).concat(shots).join(', ')}`);
 } catch (error) {
   const page = app?.windows()[0];

@@ -14,6 +14,7 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "./fixtures/electron.mjs";
+import { closeSide, sideFile } from "./fixtures/side-panel.mjs";
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "tcc-")));
 const privateServer = createPrivateTmux(root);
@@ -342,9 +343,9 @@ try {
   await input.press("End");
   await page.locator(".composer").screenshot({ path: path.join(output, "picked.png") });
   await cards.first().getByRole("button", { name: `打开 ${path.join(cwd, "notes.md")}` }).click();
-  const drawer = page.getByRole("complementary", { name: "文件预览" });
+  const drawer = sideFile(page);
   await drawer.getByText("补全选中的文件").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   await cards.nth(2).getByRole("button", { name: "查看大图：diagram.png" }).click();
   const diagram = page.getByRole("dialog", { name: "图片预览 · diagram.png" });
   assert.equal(await diagram.getByRole("img", { name: "diagram.png", exact: true }).evaluate(async img => { await img.decode(); return img.naturalWidth; }), 640);
@@ -353,7 +354,7 @@ try {
   // A double click on a file's chip opens it too.
   await chips.nth(1).dblclick();
   await drawer.getByText("计划").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
 
   step("typed mentions stay text; shown again, the files they name become chips");
   await input.fill("");
@@ -409,7 +410,7 @@ try {
   await typed.locator(".message-content").screenshot({ path: path.join(output, "bubble.png") });
   await typed.locator('[data-attachment-chip="plan v2.md"]').click();
   await drawer.getByText("计划").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
 
   step("after Claude Code cd's into a subfolder, a file picked from the @ list is sent as its absolute path");
   const finished = start => text => text.endsWith("\n") && text.split("\n").some(line => line.includes("已收到你的消息：" + start) && line.includes('"stop_reason"'));
@@ -436,7 +437,7 @@ try {
   assert.deepEqual(await bubbleChips(moved), [["todo.txt", mention(path.join(launch, "todo.txt"))]]);
   await moved.locator('[data-attachment-chip="todo.txt"]').click();
   await drawer.getByText("待办").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   await moved.locator(".message-content").screenshot({ path: path.join(output, "after-cd.png") });
 
   step("a prompt's mentions are the files Claude Code read from where it was");
@@ -450,10 +451,10 @@ try {
   assert.deepEqual(await bubbleChips(compared), [["notes.md", "@notes.md"], ["notes.md", "@../notes.md"]]);
   await compared.locator("[data-attachment-chip]").first().click();
   await drawer.getByText("子目录里的笔记").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   await compared.locator("[data-attachment-chip]").nth(1).click();
   await drawer.getByText("补全选中的文件").waitFor();
-  await drawer.getByRole("button", { name: "关闭文件预览" }).click();
+  await closeSide(page);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, output }));
 } catch (error) {

@@ -9,7 +9,7 @@ import test from 'node:test';
 const renderer = new URL('../src/renderer/', import.meta.url);
 const files = ['activity-bar.css', 'machine-tree.css', 'workbench.css', 'context-menu.css', 'task-column.css', 'artifacts.css',
   'theme/theme.css', 'quit-dialog.css', 'ssh-login.css', 'host-tools.css', 'pet-settings.css', 'workspace-directory-picker.css',
-  'panel-entrance.css', 'tooltip.css'];
+  'panel-entrance.css', 'tooltip.css', 'side-panel.css', 'file-tree.css'];
 /** Corners only: the hover card keeps its look, weights included (spec 4.4). */
 const radiusOnly = new Set(['tooltip.css']);
 /** The package's sections of styles.css, by their ───────── headings, and the rules after .machine-prompt. */

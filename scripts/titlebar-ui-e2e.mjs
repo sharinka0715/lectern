@@ -95,7 +95,7 @@ async function checkLayout() {
     const surface = bounds(bar);
     const controls = [...bar.querySelectorAll('button')].filter(el => el.getClientRects().length)
       .map(el => ({ label: el.getAttribute('aria-label') || el.textContent, region: region(el), box: bounds(el) }));
-    const content = [...document.querySelectorAll('.activity-bar, .sidebar, .main-area, .artifact-drawer, .activity-float')]
+    const content = [...document.querySelectorAll('.activity-bar, .sidebar, .main-area, .side-panel, .activity-float')]
       .filter(el => el.getClientRects().length).map(el => ({ name: el.className, box: bounds(el) }));
     const overlay = navigator.windowControlsOverlay;
     const safe = overlay?.visible ? overlay.getTitlebarAreaRect().toJSON() : null;
@@ -182,17 +182,24 @@ try {
   await activeProject('primary', development);
   assert.ok(await forward.isDisabled(), 'At the most recent chat, the forward button is disabled');
 
+  // The pane's 文件 and 活动 buttons open and close the conversation's tabs in the window's side panel (UI v3).
   await button(pane('primary'), '浏览工作目录').click();
-  await page.locator('.artifact-drawer[data-artifact-kind="directory"]').waitFor();
+  await page.locator('aside.side-panel .file-tree').waitFor();
   await checkLayout();
   await page.screenshot({ path: path.join(output, 'wide-file-drawer.png') });
-  await button(page, '关闭文件预览').click();
+  await button(pane('primary'), '浏览工作目录').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   await button(pane('primary'), '查看会话活动').click();
-  await page.locator('.activity-float').waitFor();
-  // The machine is named beside the folder, as in the sidebar.
-  assert.equal(await page.locator('.activity-float .activity-float-machine').innerText(), '本地');
+  await page.locator('aside.side-panel .side-activity').waitFor();
   await checkLayout();
   await button(pane('primary'), '查看会话活动').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
+  // The activity card opens from its pill. The machine is named beside the folder, as in the sidebar.
+  await pane('primary').locator('.activity-float-pill').click();
+  await page.locator('.activity-float').waitFor();
+  assert.equal(await page.locator('.activity-float .activity-float-machine').innerText(), '本地');
+  await checkLayout();
+  await button(pane('primary'), '收起会话活动').click();
   await page.locator('.activity-float').waitFor({ state: 'detached' });
 
   await button(titlebar(), '收起侧栏').click();
@@ -218,20 +225,20 @@ try {
   await activeProject('secondary', collaboration);
   await checkLayout();
   await page.screenshot({ path: path.join(output, 'split-projects.png') });
-  // Each split pane has its own side panel, placed inside that pane.
+  // The side panel is the window's, right of both panes; each pane's activity card stays inside that pane.
   await button(pane('primary'), '浏览工作目录').click();
-  await button(pane('secondary'), '查看会话活动').click();
-  await pane('primary').locator('.artifact-drawer[data-artifact-kind="directory"]').waitFor();
+  await pane('secondary').locator('.activity-float-pill').click();
+  await page.locator('aside.side-panel .file-tree').waitFor();
   await pane('secondary').locator('.activity-float').waitFor();
-  assert.equal(await page.locator('.artifact-drawer').count(), 1, 'The secondary pane keeps its own preview closed');
   assert.equal(await page.locator('.activity-float').count(), 1, 'The primary pane keeps its own activity closed');
-  for (const [view, selector] of [['primary', '.artifact-drawer'], ['secondary', '.activity-float']]) {
-    const [outer, inner] = await Promise.all([pane(view).boundingBox(), pane(view).locator(selector).boundingBox()]);
-    assert.ok(inner.x >= outer.x - 1 && inner.x + inner.width <= outer.x + outer.width + 1, `${selector} stays within the ${view} pane`);
-  }
+  const [split, panel] = await Promise.all([page.locator('.split-workspace').boundingBox(), page.locator('aside.side-panel').boundingBox()]);
+  assert.ok(panel.x >= split.x + split.width - 1, 'the side panel is right of both panes');
+  const [outer, inner] = await Promise.all([pane('secondary').boundingBox(), pane('secondary').locator('.activity-float').boundingBox()]);
+  assert.ok(inner.x >= outer.x - 1 && inner.x + inner.width <= outer.x + outer.width + 1, 'the card stays within the secondary pane');
   await checkLayout();
   await page.screenshot({ path: path.join(output, 'split-side-panels.png') });
-  await button(pane('primary'), '关闭文件预览').click();
+  await button(pane('primary'), '浏览工作目录').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   // The activity card floats over its own chat; it folds from its own button.
   await button(pane('secondary'), '收起会话活动').click();
   await page.locator('.activity-float').waitFor({ state: 'detached' });
@@ -240,10 +247,11 @@ try {
   await page.locator('.split-workspace.divided[data-direction="rows"]').waitFor();
   await activeProject('secondary', collaboration);
   await button(pane('secondary'), '浏览工作目录').click();
-  await pane('secondary').locator('.artifact-drawer[data-artifact-kind="directory"]').waitFor();
+  await page.locator('aside.side-panel .file-tree').waitFor();
   const minimum = await checkLayout();
   await page.screenshot({ path: path.join(output, 'minimum-split-drawer.png') });
-  await button(pane('secondary'), '关闭文件预览').click();
+  await button(pane('secondary'), '浏览工作目录').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   // Folders are added on a machine in the sidebar; the command center's folder rows only switch between them.
   await commandCenter().click();
   assert.deepEqual(await quickPick().locator('[role="option"][data-kind="folder"] .quick-pick-label').allTextContents(),
@@ -276,13 +284,14 @@ try {
   await closePane(page, 'secondary');
   await activeProject('primary', development);
   await button(pane('primary'), '浏览工作目录').click();
-  await page.locator('.artifact-drawer').waitFor();
+  await page.locator('aside.side-panel .file-tree').waitFor();
   await checkLayout();
   await button(titlebar(), '收起侧栏').click();
   await page.locator('.sidebar').waitFor({ state: 'hidden' });
   await checkLayout();
   await button(titlebar(), '展开侧栏').click();
-  await button(page, '关闭文件预览').click();
+  await button(pane('primary'), '浏览工作目录').click();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
   await chooseProject(empty);
   await commandCenter().getByText(empty.name, { exact: true }).waitFor();
   // The card's title, not the same name among the draft's folder options (shown once the draft settles).

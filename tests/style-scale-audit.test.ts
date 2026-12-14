@@ -10,7 +10,9 @@ const scope = {
   // B package (the conversation and the input area).
   files: ['activity-float.css', 'activity.css', 'question-card.css', 'turn-progress.css', 'turn-controls.css', 'conversation-search.css',
     'composer-completion.css', 'reply-activities.css', 'conversation-tasks.css', 'transcript-load.css', 'turn-rail.css', 'attachment-cards.css',
-    'btw-panel.css', 'goal-status.css', 'shell-run.css', 'edit-diff.css', 'answered-question.css', 'entrance.css'],
+    'btw-panel.css', 'goal-status.css', 'shell-run.css', 'edit-diff.css', 'answered-question.css', 'entrance.css',
+    // UI v3: the right panel (B).
+    'side-panel.css', 'file-tree.css'],
   sections: ['Transcript', 'Messages', 'Markdown', 'Tool calls', 'Composer', 'Terminal', 'Directory trust', 'Session settings & telemetry', 'Responsive',
     // UI v3, V01: the dialogs, fields, buttons and banners (Shell, Main pane and Motion are left for V24).
     'Dialogs', 'Forms', 'Buttons', 'Banners'],

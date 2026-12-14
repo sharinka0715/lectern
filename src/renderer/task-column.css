@@ -1,25 +1,9 @@
-/* The task column: on the right of its pane, beside the chat (and left of the
-   file preview). A narrow pane shows it over the chat, like the preview. It lists
-   subagents, background shells and monitors; below, the selected one in detail.
-   Opening, its width is there at once and its content enters from the right
-   (panel-entrance.ts, TaskColumn.tsx). */
-.task-column { position: relative; width: clamp(340px, 34cqw, 520px); max-width: max(300px, calc(100% - 500px)); flex-shrink: 0; display: flex;
-  flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--side-bg); border-left: 1px solid var(--side-line); color: var(--text); }
-@container chatpane (max-width: 899px) {
-  .task-column { position: absolute; inset: 0 0 0 auto; width: min(440px, 86cqw); z-index: 44; box-shadow: var(--shadow-float); }
-}
-/* Icon, name, tally, close button: the tally's widest part always fits, the name gets
-   its full width next, and the tally takes the rest, its parts wrapping whole (Tally). */
-.task-column-bar { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr) auto; align-items: center; gap: 7px;
-  height: calc(36 * var(--ui-px)); flex-shrink: 0; padding: 0 6px 0 12px; border-bottom: 1px solid var(--side-line); background: var(--side-tabbar-bg); color: var(--secondary-text);
-  font-size: var(--text-meta); font-weight: var(--fw-medium); }
-.task-column-bar > svg { color: var(--muted); }
-.task-column-title, .task-group-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.task-column-bar .activity-tally { grid-column: 3; color: var(--muted); font-size: var(--text-meta); font-weight: var(--fw-medium); line-height: 1.4; }
-.task-column-bar button { grid-column: 4; -webkit-app-region: no-drag; }
+/* A conversation's tasks in the side panel (UI v3, T03): its 活动 tab lists them (ActivityList.tsx) and each opens in a
+   tab of its own (SubagentDetail.tsx, TaskOutputDetail.tsx); the panel itself is side-panel.css. */
+.task-group-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* The list: tree rows (22 high, full width, square) under group titles like VS Code's pane headers (UI v3, V03). */
-.task-column-list { margin: 0; padding: 0 0 calc(4 * var(--ui-px)); max-height: min(34%, 280px); overflow-y: auto; flex-shrink: 0; border-bottom: 1px solid var(--side-line); }
+.task-column-list { flex: 1 1 0; min-height: 0; margin: 0; padding: calc(2 * var(--ui-px)) 0 calc(4 * var(--ui-px)); overflow-y: auto; }
 .task-group ul { list-style: none; margin: 0; padding: 0; }
 .task-group h3 { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr); align-items: center; gap: 6px;
   min-height: var(--tree-row-h); margin: 0; padding: 0 12px; color: var(--muted); font-size: var(--text-caption); font-weight: var(--fw-semibold); letter-spacing: .04em; text-transform: uppercase; }

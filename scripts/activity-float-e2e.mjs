@@ -130,7 +130,8 @@ try {
   const read = await bottomMessage();
   assert.ok(read, 'a message at the bottom edge');
   await watchEntrances();
-  await activityButton().click();
+  // The card opens from its own pill (the pane's 活动 button is the side panel's 活动 tab, UI v3).
+  await pill().click();
   await card().waitFor();
   const opened = await layout();
   results.opened = opened;
@@ -209,12 +210,21 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   assert.equal(await card().count(), 1, 'the card stays until folded');
-  assert.equal(await activityButton().getAttribute('aria-expanded'), 'true');
-  // The pane's activity button folds it, and opens it again.
+  // The pane's 活动 button opens and closes the conversation's 活动 tab in the side panel; the card stays as it is.
+  const side = page.locator('aside.side-panel');
+  assert.equal(await activityButton().getAttribute('aria-pressed'), 'false');
   await activityButton().click();
+  await side.locator('.side-tabs .chat-tab[data-shown] .chat-tab-title', { hasText: '活动' }).waitFor();
+  assert.equal(await activityButton().getAttribute('aria-pressed'), 'true');
+  assert.equal(await card().count(), 1, 'the side panel leaves the card open');
+  await activityButton().click();
+  await side.waitFor({ state: 'detached' });
+  assert.equal(await activityButton().getAttribute('aria-pressed'), 'false', 'a second press closes the 活动 tab');
+  assert.equal(await card().count(), 1, 'and the card is still there');
+  // Only its own keys fold and open the card.
+  await card().getByRole('button', { name: '收起会话活动', exact: true }).click();
   await pill().waitFor();
-  assert.equal(await activityButton().getAttribute('aria-expanded'), 'false', 'the activity button folds the card');
-  await activityButton().click();
+  await pill().click();
   await card().waitFor();
   assert.deepEqual((await layout()).column, narrow.column);
   assert.deepEqual(errors, []);

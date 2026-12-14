@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { closeSide, sidePanel } from './fixtures/side-panel.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { cliMentions } from './fixtures/agent-wording.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
@@ -120,17 +121,17 @@ try {
     if (await shells.locator('.activity-float-toggle').getAttribute('aria-expanded') === 'false') await shells.locator('.activity-float-toggle').click();
     await running.waitFor({ timeout: 15000 });
     await running.locator('.activity-open-conversation').click();
-    const column = page.locator('[data-task-column]');
+    const column = sidePanel(page);
     await column.waitFor();
     const detail = column.locator('[data-task-detail]').first();
     await detail.locator('.task-output', { hasText: /tick-\d+/ }).waitFor({ timeout: 20000 });
-    await column.locator('.task-column-list button[data-kind="shell"][data-state="completed"]').waitFor({ timeout: 40000 });
+    await column.locator('[data-task-detail][data-state="completed"]').waitFor({ timeout: 40000 });
     await detail.locator('.task-output', { hasText: 'tick-12' }).waitFor({ timeout: 15000 });
     assert.match(await detail.locator('.task-output').innerText(), /tick-1\n[\s\S]*tick-12/, 'the whole output once it ended');
     await backgroundRow.waitFor({ state: 'detached', timeout: 15000 });
     // Its row's headline is cut in the middle (activityExcerpt): its start and its end.
     await page.locator('details.task-notice', { hasText: /Background command "for i in[\s\S]*completed \(exit code 0\)/ }).first().waitFor({ timeout: 15000 });
-    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+    await closeSide(page);
     await ownWords('a background terminal');
 
     // Before any subagent: a subagent's answer, coming in with the next turn, ends a wait at once ("Sleep interrupted
@@ -176,11 +177,11 @@ try {
     await column.locator('article.message-assistant', { hasText: 'Child looking around.' }).waitFor({ timeout: 20000 });
     await ownWords('a subagent in the task column');
     fake.release('child');
-    await column.locator('.task-column-list button[data-kind="agent"][data-state="completed"]').waitFor({ timeout: 40000 });
+    await column.locator('[data-subagent-detail][data-state="completed"]').waitFor({ timeout: 40000 });
     await page.locator('.notice-banner').waitFor({ state: 'detached', timeout: 20000 });
     await backgroundRow.waitFor({ state: 'detached', timeout: 15000 });
     await page.locator('details.task-notice', { hasText: 'Agent "/root/helper" completed' }).first().waitFor({ timeout: 15000 });
-    await column.getByRole('button', { name: '关闭后台任务栏' }).click();
+    await closeSide(page);
 
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['front command', '! command', 'background terminal', 'subagent', 'sleep and unread'] }));

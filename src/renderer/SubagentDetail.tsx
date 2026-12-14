@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Activity, Check, CircleAlert, Loader2, Square, Unplug } from 'lucide-react';
 import { runningMs, type ActivityState } from '../shared/activity';
 import type { ChatView, SubagentFile, SubagentTranscript, Workspace } from '../shared/types';
@@ -42,11 +42,12 @@ export function useSubagentFiles(workspaceId: string, sessionId: string, agentsK
 
 interface Reading { agentId: string; data?: SubagentTranscript; error?: string }
 /** One subagent's conversation: read every second while it runs, once more when its state changes. */
-function useSubagentTranscript(workspaceId: string, sessionId: string, view: ChatView, agentId: string | undefined, toolUseId: string | undefined, status: ActivityState | undefined, attempt: number) {
+function useSubagentTranscript(workspaceId: string, sessionId: string, view: ChatView, agentId: string | undefined, toolUseId: string | undefined, status: ActivityState | undefined, attempt: number, live = true) {
   const [reading, setReading] = useState<Reading>();
   const pollState = status === 'running' ? 'running' : status === 'unobserved' ? 'unknown' : status ?? 'none';
   useEffect(() => {
-    if (!agentId) return;
+    // Not on screen, its conversation's readers are gone: what was read stays.
+    if (!agentId || !live) return;
     let stopped = false, timer = 0, revision: number | undefined;
     const tick = async () => {
       try {
@@ -63,19 +64,25 @@ function useSubagentTranscript(workspaceId: string, sessionId: string, view: Cha
     };
     void tick();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [workspaceId, sessionId, view, agentId, toolUseId, pollState, attempt]);
+  }, [workspaceId, sessionId, view, agentId, toolUseId, pollState, attempt, live]);
   return [reading?.agentId === agentId ? reading : undefined, setReading] as const;
 }
 
 /** The selected subagent's own conversation (prompt, replies, tool calls with results, folded
  * thinking), rendered by the main transcript's components and read while it runs. */
-export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDetail, showThinkingAsText, sizeMiB, openArtifact }: {
+export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDetail, showThinkingAsText, sizeMiB, openArtifact, live = true, path, note }: {
   entry: SubagentEntry; now: number; workspace: Workspace; sessionId: string; view: ChatView; replyDetail: ReplyDetail; showThinkingAsText: boolean; sizeMiB: number;
   openArtifact(target: ArtifactTarget): void;
+  /** Its conversation is on a screen: read while it runs (otherwise what was read stays). */
+  live?: boolean;
+  /** In a side panel tab: the path row's start (its conversation); its state and facts follow in that one row. */
+  path?: ReactNode;
+  /** A note under that row (its conversation not on screen). */
+  note?: ReactNode;
 }) {
   const words = agentWords(workspace.agent);
   const [attempt, setAttempt] = useState(0);
-  const [reading, setReading] = useSubagentTranscript(workspace.id, sessionId, view, entry.agentId, entry.item?.id, entry.status, attempt);
+  const [reading, setReading] = useSubagentTranscript(workspace.id, sessionId, view, entry.agentId, entry.item?.id, entry.status, attempt, live);
   const retry = () => setAttempt(n => n + 1);
   async function loadEarlier(cursor: string) {
     if (!entry.agentId) return;
@@ -87,6 +94,7 @@ export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDe
   const facts = [entry.agentType, item?.model, elapsed(item && runningMs(item, now)),
     item?.resumes ? t('activity.resumedCount', { count: item.resumes }) : ''].filter(Boolean).join(' · ');
   const data = reading?.data;
+  const stateText = t(item?.awaitingOwnWork && entry.status === 'running' ? 'activity.stateAwaiting' : states[entry.status]);
   let placeholder;
   if (!entry.agentId) placeholder = <p className="subagent-note">{t('activity.subagentNoId', words)}</p>;
   else if (reading?.error && !data?.messages) placeholder = <div className="subagent-note" role="alert">{t('activity.subagentFailed', { error: reading.error })}
@@ -95,14 +103,19 @@ export function SubagentDetail({ entry, now, workspace, sessionId, view, replyDe
   else if (data.missing) placeholder = <p className="subagent-note">{t('activity.subagentMissing', words)}</p>;
   else placeholder = <p className="subagent-note">{t('activity.subagentEmpty')}</p>;
   return <section className="subagent-detail" data-subagent-detail={entry.agentId} data-state={entry.status}>
-    <div className="subagent-detail-head">
+    {path ? <div className="side-crumbs" title={entry.title}>
+      <div className="side-path">{path}<span className="side-state subagent-detail-state" data-state={entry.status} data-awaiting={item?.awaitingOwnWork || undefined}>
+        <i className="side-tab-dot" data-state={entry.status} />{stateText}</span></div>
+      {facts && <span className="side-facts">{facts}</span>}
+    </div> : null}
+    {path && note}
+    {!path && <div className="subagent-detail-head">
       <strong title={entry.title}>{entry.title}</strong>
-      <span className="subagent-detail-state" data-state={entry.status} data-awaiting={item?.awaitingOwnWork || undefined}><StateIcon status={entry.status} />
-        {t(item?.awaitingOwnWork && entry.status === 'running' ? 'activity.stateAwaiting' : states[entry.status])}</span>
+      <span className="subagent-detail-state" data-state={entry.status} data-awaiting={item?.awaitingOwnWork || undefined}><StateIcon status={entry.status} />{stateText}</span>
       {facts && <small>{facts}</small>}
-      {item?.progress && entry.status === 'running' && <p className="subagent-progress" data-subagent-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
-        <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
-    </div>
+    </div>}
+    {item?.progress && entry.status === 'running' && <p className="subagent-progress" data-subagent-progress title={t('activity.progressNow', { ...words, label: item.progress })}>
+      <Activity size={12} aria-hidden="true" /><span>{item.progress}</span></p>}
     {data?.notice && <p className="subagent-notice" role="status">{data.notice}</p>}
     {reading?.error && data?.messages && <p className="subagent-notice" role="alert">{t('activity.subagentFailed', { error: reading.error })}</p>}
     <ConversationTranscript key={entry.agentId ?? entry.key} workspace={workspace} sessionId={sessionId} replyDetail={replyDetail} showThinkingAsText={showThinkingAsText}

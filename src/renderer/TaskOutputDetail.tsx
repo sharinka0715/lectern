@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Bot, Copy, FileText, Loader2 } from 'lucide-react';
 import { runningMs, scheduleRule, type ActivityState, type SessionActivity } from '../shared/activity';
 import type { ChatView, TaskOutput, Workspace } from '../shared/types';
@@ -17,11 +17,13 @@ const baseName = (path: string) => path.replace(/\/+$/, '').slice(path.replace(/
 
 /** A shell's or monitor's output: read every second while it runs (the main process sends
  * text only when it changed), every 5 seconds while its state is unknown, once when it ends. */
-function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, toolId: string, status: ActivityState, source: string | undefined, attempt: number) {
+function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, toolId: string, status: ActivityState, source: string | undefined, attempt: number, live = true) {
   const [reading, setReading] = useState<Reading>();
   const revision = useRef<number | undefined>(undefined);
   const pollState = status === 'running' ? 'running' : status === 'unobserved' ? 'unknown' : status;
   useEffect(() => {
+    // Not on screen, its conversation's readers are gone: what was read stays.
+    if (!live) return;
     let stopped = false, timer = 0;
     const tick = async () => {
       try {
@@ -37,7 +39,7 @@ function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, t
     };
     void tick();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [workspaceId, sessionId, view, toolId, pollState, source, attempt]);
+  }, [workspaceId, sessionId, view, toolId, pollState, source, attempt, live]);
   /** One more read now: an older page, or the redirect file the user asked to read. */
   const request = async (extra: { older?: boolean; explicit?: boolean }) => {
     const result = await window.desktop.readTaskOutput(workspaceId, sessionId, toolId, { revision: revision.current, source, ...extra }, view);
@@ -53,15 +55,21 @@ function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, t
  * task printed nothing and its command wrote to a file, that file is the output (the main
  * process decides, task-output-reader.ts); the other sources stay one click away.
  */
-export function TaskOutputDetail({ item, now, workspace, sessionId, view, openArtifact, onOpenSubagent }: {
+export function TaskOutputDetail({ item, now, workspace, sessionId, view, openArtifact, onOpenSubagent, live = true, path, note: pathNote }: {
   item: SessionActivity; now: number; workspace: Workspace; sessionId: string; view: ChatView; openArtifact(target: ArtifactTarget): void;
+  /** Its conversation is on a screen: read while it runs (otherwise what was read stays). */
+  live?: boolean;
+  /** In a side panel tab: the path row's start (its conversation); its state and facts follow in that one row. */
+  path?: ReactNode;
+  /** A note under that row (its conversation not on screen). */
+  note?: ReactNode;
   /** A shell a subagent started: shows that subagent in the column. */
   onOpenSubagent?(): void;
 }) {
   const words = agentWords(workspace.agent);
   const [choice, setChoice] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const [reading, request] = useTaskOutput(workspace.id, sessionId, view, item.id, item.status, choice, attempt);
+  const [reading, request] = useTaskOutput(workspace.id, sessionId, view, item.id, item.status, choice, attempt, live);
   const [busy, setBusy] = useState(false);
   const data = reading?.data;
   // The file's trailer can arrive a moment before the notification that ends the run.
@@ -73,6 +81,9 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
     item.schedule && scheduleRule(item.schedule), item.startedAt && t('activity.startedAt', { time: time(item.startedAt)! }),
     ran !== undefined && t('activity.elapsedFor', { time: elapsed(ran) }),
     item.timeoutMs !== undefined && (item.timeoutMs ? t('activity.timeoutFor', { time: elapsed(item.timeoutMs) }) : t('activity.keepsWatching'))].filter(Boolean).join(' · ');
+  const state = <>{t(states[item.status])}
+    {exitCode !== undefined && <em data-exit-code={exitCode}>{t('activity.exitCodeShort', { code: exitCode })}</em>}
+    {ended && exitCode === undefined && data?.killed && <em>{t('activity.killed')}</em>}</>;
   const source = data?.sources.find(entry => entry.key === data.source);
   const output = useRef<HTMLPreElement>(null);
   // Follow the end while the reader is there; elsewhere new output below leaves the view
@@ -104,12 +115,15 @@ export function TaskOutputDetail({ item, now, workspace, sessionId, view, openAr
   else if (!data) note = <p className="subagent-note" role="status"><Loader2 size={14} className="rotating" />{t('activity.outputLoading')}</p>;
   const text = data?.text ?? '';
   return <section className="task-detail" data-task-detail={item.id} data-kind={item.kind} data-state={item.status} data-source={data?.source} data-output-state={data?.state}>
-    <div className="subagent-detail-head">
-      <strong title={item.title}>{item.title}</strong>
-      <span className="subagent-detail-state" data-state={item.status}><StateIcon status={item.status} />{t(states[item.status])}
-        {exitCode !== undefined && <em data-exit-code={exitCode}>{t('activity.exitCodeShort', { code: exitCode })}</em>}
-        {ended && exitCode === undefined && data?.killed && <em>{t('activity.killed')}</em>}</span>
-      {facts && <small>{facts}</small>}
+    {path ? <div className="side-crumbs" title={item.title}>
+      <div className="side-path">{path}<span className="side-state subagent-detail-state" data-state={item.status}><i className="side-tab-dot" data-state={item.status} />{state}</span></div>
+      {facts && <span className="side-facts">{facts}</span>}
+    </div> : null}
+    {path && pathNote}
+    <div className="subagent-detail-head" hidden={!!path && !owner}>
+      {!path && <><strong title={item.title}>{item.title}</strong>
+      <span className="subagent-detail-state" data-state={item.status}><StateIcon status={item.status} />{state}</span>
+      {facts && <small>{facts}</small>}</>}
       {owner && (onOpenSubagent
         ? <button type="button" className="task-subagent" data-task-subagent={item.subagent!.id} title={t('activity.showStartingSubagent', { title: owner })}
           onClick={onOpenSubagent}><Bot size={12} aria-hidden="true" />{t('activity.startedBySubagent', { title: owner })}</button>

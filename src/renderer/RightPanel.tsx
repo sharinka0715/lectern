@@ -1,137 +1,102 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { ActivityKind, SessionActivity } from "../shared/activity";
-import type { ChatView, Workspace } from "../shared/types";
-import { ArtifactDrawer, type ArtifactTarget } from "./ArtifactDrawer";
-import { useDesktopState } from "./desktop-state";
-import type { RightPanelApi, SideTarget } from "./right-panel-api";
-import { TaskColumn } from "./TaskColumn";
-
-/** A side panel target as the file preview takes it. */
-const previewOf = (target: SideTarget): ArtifactTarget | undefined => target.kind === "file" ? { path: target.path, lines: target.lines }
-  : target.kind === "attachment" ? { attachment: target.file } : target.kind === "files" ? { path: target.folder ?? "." } : undefined;
+import type { ChatView, MessageAttachment, Workspace } from "../shared/types";
+import type { ArtifactTarget } from "./ArtifactDrawer";
+import { pathBasename } from "./artifact-paths";
+import { desktopState, sidePanel, updateSidePanel, useDesktopState, type SideOwner, type SideTab } from "./desktop-state";
+import type { OpenOptions, RightPanelApi, SideTarget } from "./right-panel-api";
+import { noteOpened, revealTasks, useFeedChat } from "./side-feed";
+import { openedSide, sideKeys, sideShows, toggledList, type SideOpenOptions } from "./tabs/side-layout";
+import { tabTitle } from "./chat-tabs";
+import { t } from "../shared/i18n";
+export { RightPanel } from "./SidePanelView";
 
 /** What the transcript and the task details ask to preview, as a side panel target. */
 export const sideTargetOf = (target: ArtifactTarget): SideTarget => "path" in target ? { kind: "file", path: target.path, lines: target.lines }
   : { kind: "attachment", file: target.attachment };
 
+const linesLabel = (lines?: { start: number; end: number }) => lines ? lines.start === lines.end ? `:${lines.start}` : `:${lines.start}-${lines.end}` : "";
+/** A conversation's list tab: its 活动 or 文件. */
+export const listTab = (kind: "activity" | "files", owner: SideOwner): SideTab =>
+  ({ key: sideKeys.list(kind, owner), kind, title: t(kind === "activity" ? "files.activity" : "files.files"), owner });
+/** A file's tab: the same from whichever conversation, by its folder and path. */
+export const fileTab = (workspaceId: string, path: string, lines?: { start: number; end: number }): SideTab =>
+  ({ key: sideKeys.file(workspaceId, path), kind: "file", title: pathBasename(path) + linesLabel(lines), path, ...(lines && { lines: [lines.start, lines.end] }) });
+export const attachmentTab = (owner: SideOwner, file: Pick<MessageAttachment, "id" | "name">): SideTab =>
+  ({ key: sideKeys.attachment(owner, file.id), kind: "attachment", title: file.name, owner, path: file.id });
+/** A subagent's, background shell's, monitor's or schedule's tab, by the task column's key of it. */
+export const taskTab = (owner: SideOwner, kind: SessionActivity["kind"], id: string, title: string): SideTab =>
+  ({ key: sideKeys.task(kind, owner, id), kind, title, owner, path: id });
+/** The folder a file tab reads through (its key names it). */
+export const fileWorkspace = (tab: SideTab) => tab.key.slice("file:".length, tab.key.indexOf(":", "file:".length));
+
+/** Opens in the side panel: a preview unless kept, or the preview setting is off (every open keeps). */
+export function openSide(tab: SideTab, options: SideOpenOptions = {}) {
+  const keep = options.keep || !desktopState().previewTabs;
+  noteOpened(tab.key);
+  updateSidePanel(panel => openedSide(panel, tab, { ...options, keep }));
+}
+
 interface PanelOptions {
+  workspace?: Workspace;
   workspaceId: string;
   sessionId: string;
-  /** The conversation's subagents, background shells and monitors (the task column's entries). */
-  items: SessionActivity[];
-  /** The floating activity card: whether it is shown, and opening or closing it (the 「活动」 button, for now). */
-  activity: { shown: boolean; choose(open: boolean): void };
-}
-/** One pane's side panel: what it shows and how it opens (RightPanelApi), with what the pane itself needs. */
-export interface PanelState {
-  api: RightPanelApi;
-  /** A file or folder preview, or the task column, is shown beside the conversation. */
-  shown: boolean;
-  /** Forgets the file preview (the pane switching conversation, or 「返回对话」). */
-  reset(): void;
-  /** For RightPanel. */
-  preview?: { trail: ArtifactTarget[] };
-  tasks?: { key?: string; kind?: ActivityKind; focus: number };
-  select(key: string): void;
-  closeTasks(): void;
-  closePreview(): void;
-  back(): void;
-}
-
-/**
- * The side panel of a pane (UI v3 T01, D-0: the file preview and the task column as they were, moved out of App.tsx; B
- * turns it into the window's side panel with tabs). `open`'s `keep` and `beside` are not used yet.
- */
-export function useRightPanelState({ workspaceId, sessionId, items, activity }: PanelOptions): PanelState {
-  const [artifact, setArtifact] = useState<{ workspaceId: string; sessionId: string; trail: ArtifactTarget[] }>();
-  const opener = useRef<HTMLElement | null>(null);
-  const drawer = artifact?.workspaceId === workspaceId && artifact.sessionId === sessionId ? artifact : undefined;
-  const scope = JSON.stringify([workspaceId, sessionId]);
-  // The task column of this chat: which subagent, shell or monitor it shows, the kind the card
-  // asked for without naming one, and a counter that focuses it.
-  const [taskColumn, setTaskColumn] = useState<{ scope: string; key?: string; kind?: ActivityKind; focus: number }>();
-  const taskShown = taskColumn?.scope === scope && sessionId ? taskColumn : undefined;
-  const latest = useRef({ workspaceId, sessionId, items, activity, scope, drawer: !!drawer });
-  latest.current = { workspaceId, sessionId, items, activity, scope, drawer: !!drawer };
-  const openArtifact = useCallback((target: ArtifactTarget) => {
-    const { workspaceId, sessionId, drawer } = latest.current;
-    if (!drawer && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
-    setArtifact(previous => {
-      const trail = previous?.workspaceId === workspaceId && previous.sessionId === sessionId ? previous.trail : [];
-      const last = trail.at(-1);
-      // The file already shown: a citation moves it to those lines, otherwise nothing changes.
-      if (last && 'path' in last && 'path' in target && last.path === target.path) {
-        return target.lines && JSON.stringify(target.lines) !== JSON.stringify(last.lines) ? { workspaceId, sessionId, trail: [...trail.slice(0, -1), target] } : previous;
-      }
-      if (last && 'attachment' in last && 'attachment' in target && last.attachment.id === target.attachment.id) return previous;
-      return { workspaceId, sessionId, trail: [...trail, target] };
-    });
-  }, []);
-  const openTask = useCallback((item?: SessionActivity, kind?: ActivityKind) => {
-    const { scope, items } = latest.current;
-    setTaskColumn(previous => {
-      const same = previous?.scope === scope;
-      // A kind without an entry keeps the one shown when it is of that kind.
-      const keep = same && previous.key && (!kind || items.find(entry => entry.id === previous.key)?.kind === kind || kind === 'agent' && previous.key.startsWith('agent:'));
-      return { scope, focus: (previous?.focus ?? 0) + 1, kind: item?.kind ?? kind, key: item?.id ?? (keep ? previous.key : undefined) };
-    });
-  }, []);
-  const closePreview = useCallback(() => {
-    setArtifact(undefined);
-    if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
-  }, []);
-  const reset = useCallback(() => setArtifact(undefined), []);
-  const close = useCallback(() => { setArtifact(undefined); setTaskColumn(undefined); }, []);
-  const open = useCallback((target: SideTarget) => {
-    if (target.kind === "task") openTask(target.item, target.group);
-    else if (target.kind === "activity") latest.current.activity.choose(true);
-    else { const preview = previewOf(target); if (preview) openArtifact(preview); }
-  }, [openTask, openArtifact]);
-  const toggleList = useCallback((kind: "activity" | "files") => {
-    const { drawer, activity } = latest.current;
-    if (kind === "activity") activity.choose(!activity.shown);
-    else if (drawer) closePreview();
-    else openArtifact({ path: "." });
-  }, [closePreview, openArtifact]);
-  const filesShown = !!drawer, activityShown = activity.shown, shown = !!drawer || !!taskShown;
-  const owner = useMemo(() => workspaceId && sessionId ? { workspaceId, sessionId } : undefined, [workspaceId, sessionId]);
-  const api = useMemo<RightPanelApi>(() => ({
-    owner, open, toggleList, close, shown,
-    listShown: kind => kind === "files" ? filesShown : activityShown,
-    toggle: () => { if (shown) close(); else open({ kind: "files" }); },
-  }), [owner, open, toggleList, close, shown, filesShown, activityShown]);
-  return {
-    api, shown, reset, closePreview,
-    preview: drawer && { trail: drawer.trail },
-    tasks: taskShown,
-    select: useCallback((key: string) => setTaskColumn(previous => previous && { ...previous, key }), []),
-    closeTasks: useCallback(() => setTaskColumn(undefined), []),
-    back: useCallback(() => setArtifact(previous => previous && previous.trail.length > 1 ? { ...previous, trail: previous.trail.slice(0, -1) } : previous), []),
-  };
-}
-
-/** What a pane shows beside its conversation: the task column, then the file preview (the activity card floats inside
- * the conversation). */
-export function RightPanel({ panel, workspace, sessionId, view, items, listed }: {
-  panel: PanelState;
-  workspace?: Workspace;
-  sessionId: string;
   view: ChatView;
+  /** The conversation's subagents, background shells and monitors. */
   items: SessionActivity[];
   /** Claude Code 2.1.310+: `items` has every subagent of the session. */
   listed: boolean;
-}) {
-  const prefs = useDesktopState();
-  const { tasks, preview } = panel;
-  const scope = JSON.stringify([workspace?.id ?? "", sessionId]);
-  const openArtifact = (target: ArtifactTarget) => panel.api.open(sideTargetOf(target));
-  return <>
-    {tasks && workspace && <TaskColumn key={scope} workspace={workspace} sessionId={sessionId} view={view} items={items} listed={listed}
-      selected={tasks.key} kind={tasks.kind} focusToken={tasks.focus} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}
-      sizeMiB={prefs.historyPageMiB} openArtifact={openArtifact} onSelect={panel.select} onClose={panel.closeTasks} />}
-    {/* Each split pane keeps its own file panel beside its chat (the activity card floats inside it). */}
-    {preview && workspace && <ArtifactDrawer key={JSON.stringify([workspace.id, sessionId, preview.trail.length, preview.trail.at(-1)])}
-      workspace={workspace} sessionId={sessionId} target={preview.trail.at(-1)!} canGoBack={preview.trail.length > 1}
-      onClose={panel.closePreview} onOpen={(path, lines) => panel.api.open({ kind: "file", path, lines })} onBack={panel.back} />}
-  </>;
+}
+/** One pane's way into the window's side panel. */
+export interface PanelState {
+  api: RightPanelApi;
+  /** The side panel shows (the window's; for the pane's layout). */
+  shown: boolean;
+  /** Nothing to forget: the side panel is the window's (kept for the pane's conversation switches). */
+  reset(): void;
+}
+
+/**
+ * A pane's side panel interface (UI v3, T03): what its conversation opens goes into the window's side panel, as tabs of
+ * that conversation (files are nobody's). The pane also feeds its conversation's activity to the panel (side-feed.ts)
+ * while it shows it.
+ */
+export function useRightPanelState({ workspace, workspaceId, sessionId, view, items, listed }: PanelOptions): PanelState {
+  const state = useDesktopState(), panel = sidePanel(state);
+  // A new chat not started yet has its folder's list too (its tab's session is "" until the first message).
+  const owner = useMemo(() => workspaceId ? { workspaceId, sessionId } : undefined, [workspaceId, sessionId]);
+  const title = owner ? tabTitle(state, { ...owner, title: "" }) : "";
+  const fed = useMemo(() => owner && workspace?.id === owner.workspaceId ? { owner, workspace, title, items, listed } : undefined,
+    [owner, workspace, title, items, listed]);
+  useFeedChat(view, fed);
+  const latest = useRef({ owner, workspaceId });
+  latest.current = { owner, workspaceId };
+  const open = useCallback((target: SideTarget, options: OpenOptions = {}) => {
+    const { owner, workspaceId } = latest.current;
+    if (target.kind === "file") { if (workspaceId) openSide(fileTab(workspaceId, target.path, target.lines), options); return; }
+    if (!owner) return;
+    if (target.kind === "attachment") openSide(attachmentTab(owner, target.file), options);
+    else if (target.kind === "files") openSide(listTab("files", owner), options);
+    else if (target.kind === "activity") openSide(listTab("activity", owner), options);
+    else if (target.item) openSide(taskTab(owner, target.item.kind, target.item.id, target.item.title), options);
+    else {
+      // The card's 在侧栏打开 for a kind: the conversation's 活动 tab, at that kind.
+      openSide(listTab("activity", owner), options);
+      if (target.group) revealTasks(owner, target.group as ActivityKind);
+    }
+  }, []);
+  const toggleList = useCallback((kind: "activity" | "files") => {
+    const { owner } = latest.current;
+    if (owner) updateSidePanel(panel => toggledList(panel, listTab(kind, owner)));
+  }, []);
+  const toggle = useCallback(() => updateSidePanel(panel => panel.groups.some(group => group.tabs.length) ? { ...panel, open: !panel.open } : panel), []);
+  const close = useCallback(() => updateSidePanel(panel => panel.open ? { ...panel, open: false } : panel), []);
+  const shown = panel.open;
+  const activityKey = owner && sideKeys.list("activity", owner), filesKey = owner && sideKeys.list("files", owner);
+  const activityShown = !!activityKey && sideShows(panel, activityKey), filesShown = !!filesKey && sideShows(panel, filesKey);
+  const api = useMemo<RightPanelApi>(() => ({
+    owner, open, toggleList, toggle, close, shown,
+    listShown: kind => kind === "files" ? filesShown : activityShown,
+  }), [owner, open, toggleList, toggle, close, shown, filesShown, activityShown]);
+  return { api, shown, reset: useCallback(() => {}, []) };
 }
