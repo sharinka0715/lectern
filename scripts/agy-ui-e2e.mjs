@@ -30,6 +30,12 @@ const plans = {
   PICK: [{ calls: [{ name: 'ask_question', args: { questions: [{ question: 'Pick a color?', options: ['Blue', 'Green', 'Red'] }] } }] }, { text: 'Picked.' }],
   SUBAGENT: [{ text: 'Delegating.', calls: [{ name: 'invoke_subagent', args: { TypeName: 'self', Role: 'Greeting Helper', Prompt: 'CHILDJOB say hi' } }] }, { text: 'Main agent done.' }],
   CHILDJOB: [{ text: 'Hi from the subagent.' }],
+  // A subagent that reports to its parent with send_message, then ends (agy's image-generator does): agy sends no
+  // "has gone idle" after it, only its own index says it is idle.
+  DELEGATE: [{ text: 'Delegating.', calls: [{ name: 'invoke_subagent', args: { TypeName: 'self', Role: 'Image Generator', Prompt: 'CHILDREPORT draw it' } }] },
+    { text: 'Waiting for the image.' }],
+  CHILDREPORT: [{ text: 'Drawing.', calls: [{ name: 'send_message', args: { Recipient: '$PARENT', Message: 'Generated image: /tmp/fake.png' } }] },
+    { text: 'Report sent to the parent.' }],
   GOALX: [{ chunks: [{ text: 'working on it\n' }, { text: 'still going', delay: 5000 }] }, { text: 'all done <!-- GOAL_COMPLETE -->' }],
   // A turn of several steps (update_steps between them): "send queue now" puts the queue in before its next step.
   FLUSH: [{ text: 'Flush turn starts.', calls: [{ name: 'update_steps', args: { steps: [{ title: 'Wait', status: 'in_progress' }] } }] },
@@ -247,6 +253,14 @@ try {
     // Fold the activity card back so it covers nothing later.
     const fold = page.locator('.activity-float-anchor button[aria-label="收起会话活动"]');
     if (await fold.count()) await fold.click();
+
+    step('a subagent that reports back with a message and ends: no "gone idle" from agy, done as agy lists it');
+    await send('DELEGATE go');
+    await waitReply('[DELEGATE done]', 40000);
+    // The sidebar row, the notice over the chat and the activity pill: nothing still running once agy lists it idle.
+    await page.waitForFunction(() => !/子代理/.test(document.querySelector('.session-row.active')?.textContent ?? '')
+      && !document.querySelector('.desk-pane[data-active="true"]')?.textContent?.includes('后台代理仍在运行'), null, { timeout: 15000 })
+      .catch(async error => { console.error('ROW', await page.locator('.session-row.active').innerText()); throw error; });
 
     step('a goal: agy\'s way to end it while it runs, then met');
     await send('/goal GOALX finish');
@@ -515,7 +529,7 @@ try {
     assert.equal(await launchMode(), 'normal', 'the next new chat starts normally');
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure-new-bypass.png') }).catch(() => {}); throw error; }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'streaming preview', 'permission', 'stop', 'queue', 'send queue now', 'back to the box', 'model', 'terminal', 'btw', 'question', 'write-in',
-    'subagent', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'trust declined', 'settings file', 'trust', 'settings file kept', 'new chat with full access'] }));
+    'subagent', 'subagent reporting back', 'goal', 'rename', 'close, restart and resume', 'rewind', 'fork', 'unread', 'reload', 'full access', 'trust declined', 'settings file', 'trust', 'settings file kept', 'new chat with full access'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

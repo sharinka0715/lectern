@@ -43,10 +43,16 @@ function request(contents) {
   const media = (contents[last.index].parts ?? []).flatMap(part => part.inlineData ? [part.inlineData.mimeType] : part.fileData ? [part.fileData.mimeType] : []);
   return { text, step: contents.slice(last.index + 1).filter(content => content.role === 'model').length, media };
 }
-/** "$SUBAGENT" in a call's arguments: the conversation of the subagent launched last in this conversation. */
+/** "$SUBAGENT" in a call's arguments: the conversation of the subagent launched last in this conversation; "$PARENT" (in a
+ * subagent's conversation): the conversation whose message launched or woke it. */
 function withSubagent(calls, contents) {
-  const launched = [...JSON.stringify(contents).matchAll(/conversationId\\?"?:\s*\\?"([0-9a-f-]{36})/g)].at(-1)?.[1];
-  return launched ? JSON.parse(JSON.stringify(calls).replaceAll('$SUBAGENT', launched)) : calls;
+  const all = JSON.stringify(contents);
+  const launched = [...all.matchAll(/conversationId\\?"?:\s*\\?"([0-9a-f-]{36})/g)].at(-1)?.[1];
+  const parent = [...all.matchAll(/\[Message\] timestamp=\S* sender=([0-9a-f-]{36}) /g)].at(-1)?.[1];
+  let text = JSON.stringify(calls);
+  if (launched) text = text.replaceAll('$SUBAGENT', launched);
+  if (parent) text = text.replaceAll('$PARENT', parent);
+  return JSON.parse(text);
 }
 
 /** `extraModels`: more models after the two (Model Number 1…n), for a model list long enough to scroll. `modelIds`:

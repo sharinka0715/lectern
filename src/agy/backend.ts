@@ -533,7 +533,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     if (conversation && !window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation, topology, commands, unended: ends.waiting });
     const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')), ...foregroundSamples(parseStepPayloads(outputRows), running)];
     const olderCursor: HistoryCursor | undefined = reset && !window.missing && window.start + skipped > 0 ? { before: window.start + skipped, inode: window.inode, size: window.size } : undefined;
-    const listed = conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
+    // Only when asked for: unasked, its field is empty, and an empty listing taken for a fresh one kept the controller
+    // from asking again (it lists about once a second), so a subagent agy never said had gone idle stayed running.
+    const listed = listSubagents && conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
     const subagents = listed && this.subagentListing(key, listed);
     const screen = parseAgyScreen(capture.replace(SGR, ''));
     // agy's feedback survey over the box goes at once (dismissSurvey); a later read shows the box.

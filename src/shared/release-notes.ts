@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.0-beta.3',
+    features: [],
+    fixes: [
+      ['Antigravity 的子代理用消息回报结果后结束时，不再一直显示为运行中。',
+        'An Antigravity subagent that reports back with a message and then ends no longer shows as still running.'],
+    ],
+  },
+  {
     version: '0.5.0-beta.2',
     features: [
       ['页签像 VS Code 一样有预览页签：单击侧栏里的对话是临时打开，标题为斜体，再单击别的对话会替换它。',
