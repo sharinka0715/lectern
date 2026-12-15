@@ -67,7 +67,10 @@ exit 0`;
 
 /** What codexWindowScript read. `same`: the `.zst` the cursor read, unchanged. `meta`: the file's first line (a first read). */
 export interface CodexWindow { missing: boolean; same?: boolean; file: string; inode: string; size: number; start: number; data: Buffer;
-  aligned: boolean; meta?: string }
+  aligned: boolean; meta?: string;
+  /** A first read: whether the file's first line was whole (its newline read, or META_BYTES of it); false while Codex is
+   * still writing it (a new rollout's session_meta, with its history_base, is some 20 KB). */
+  firstLineDone?: boolean }
 const MISSING: CodexWindow = { missing: true, file: '', inode: '', size: 0, start: 0, data: Buffer.alloc(0), aligned: true };
 
 /** Where the lines after each turn's end start in `data` (CODEX_TURN_STARTS_AWK, here), with 0 first. */
@@ -110,7 +113,9 @@ export function decodeCodexWindow(output: Buffer): CodexWindow {
   if (header[0] !== 'ok' || ![inode, size, start, count, meta].every(value => /^\d+$/.test(value ?? ''))) throw new Error('Unreadable Codex CLI rollout window');
   if (body.length < +meta + +count) throw new Error('Incomplete Codex CLI rollout window');
   return { missing: false, file, inode, size: +size, start: +start, aligned: aligned !== '0', data: body.subarray(+meta, +meta + +count),
-    ...(+meta > 0 && { meta: body.subarray(0, +meta).toString('utf8').replace(/\n$/, '') }) };
+    ...(+meta > 0 && { meta: body.subarray(0, +meta).toString('utf8').replace(/\n$/, '') }),
+    // `meta` is sent on a first read only (0 too when the file is empty: its first line not written yet).
+    ...(+meta === 0 && +start === 0 && +size === 0 || +meta > 0 ? { firstLineDone: +meta >= META_BYTES || body[+meta - 1] === 10 } : {}) };
 }
 
 /** The page of `file` (a rollout of the thread's history) before its offset `before`: from the first turn start in the

@@ -131,6 +131,35 @@ test('codex read: saved threads listed without a database, read from the end and
   }
 });
 
+test('codex read: a rewind\'s new file read while its first line is being written waits for it, keeping the history before', { skip: process.platform === 'win32' && 'POSIX only', timeout: 60_000 }, async () => {
+  // A loaded macOS CI runner read the rewind's rollout before Codex had written its session_meta (with history_base):
+  // taken as having no history before it, the prompts above the rewind were gone from Lectern for good.
+  const { root, work, home, day } = codexHome();
+  const saved = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  const transport = new Transport(undefined, {});
+  const backend = new CodexBackend(transport, (...args) => ['tmux', '-L', `lcx-none-${process.pid}`, ...args].map(q).join(' '), 'codex');
+  const workspace: Workspace = { id: 'codex-first-line', name: 'pj', kind: 'local', cwd: work, agent: 'codex' };
+  try {
+    const current = path.join(day, readdirSync(day).filter(name => name.includes(ORIGINAL) && name.includes(REWIND)).sort().at(-1)!);
+    const text = readFileSync(current), first = text.indexOf(10);
+    for (const partial of [Buffer.alloc(0), text.subarray(0, Math.floor(first / 2))]) {
+      writeFileSync(current, partial);
+      const early = await backend.readSession(workspace, ORIGINAL);
+      assert.equal(early.jsonl.length, 0, `${partial.length} bytes: nothing read yet`);
+      writeFileSync(current, text); // the same file (inode), now whole
+      const display = new MessageDisplay(ORIGINAL), read = await backend.readSession(workspace, ORIGINAL);
+      display.ingestJsonl(read.jsonl, true, !!read.olderCursor);
+      assert.deepEqual(shown(display), shown(wholeHistory(day, ORIGINAL, ORIGINAL)), `${partial.length} bytes first: the history before the rewind too`);
+      backend.resetRead(workspace.id, ORIGINAL);
+    }
+  } finally {
+    await transport.dispose();
+    if (saved === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('codex read: the first window starts at a turn on the target as here; a .zst reads the same, with or without zstd there', { skip: process.platform === 'win32' && 'POSIX only', timeout: 60_000 }, async () => {
   const { root, work, home, day } = codexHome();
   const saved = process.env.CODEX_HOME;
@@ -147,6 +176,7 @@ test('codex read: the first window starts at a turn on the target as here; a .zs
       assert.ok(turnStarts(whole).includes(window.start), `${tail}: starts at a turn`);
       assert.equal(window.start + window.data.length, whole.length);
       assert.equal(window.meta, whole.subarray(0, whole.indexOf(10)).toString('utf8'));
+      assert.equal(window.firstLineDone, true);
       rmSync(copy);
     }
     // A cold file: zstd on the target decompresses it; without, the compressed bytes come over and are decompressed here.

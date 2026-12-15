@@ -642,7 +642,14 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       // The process's start (its background terminals end with it) and, asked for, the subagents (activity-backend.ts):
       // before the records, which name a subagent's thread by the listing's paths.
       const { nativeStartedAt, subagents } = this.activity.observe(key, part.join('\0'), live, thread, state?.file);
-      const window = decodeCodexWindow(stdout.subarray(at + separator.length));
+      let window = decodeCodexWindow(stdout.subarray(at + separator.length));
+      // A file read from the start whose first line Codex is still writing (a rewind's or a fork's new rollout: its
+      // session_meta names the history before it): read again next time. Taken as having no history before it, the
+      // history above a rewind was gone for good (a loaded macOS CI runner read the file that early).
+      if (!window.missing && !window.same && window.firstLineDone === false) {
+        diagnostic.event('codex.read.first_line_pending', { workspaceId: workspace.id, sessionId, size: window.size });
+        window = { ...window, same: true, data: Buffer.alloc(0) };
+      }
       const reset = !window.same && (!state || window.missing || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
       let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0;
       if (!window.missing && !window.same) {
