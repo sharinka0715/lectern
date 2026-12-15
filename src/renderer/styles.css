@@ -560,17 +560,21 @@ code, pre, kbd { font-family: var(--font-mono); }
 .message-user:hover .message-rewind, .message-user:focus-within .message-rewind { opacity: 1; }
 @media (hover: none) { .message-rewind { opacity: 1; } }
 .message-heading { display: flex; align-items: center; gap: 9px; margin-bottom: calc(10 * var(--ui-px)); }
+/* The tile and its mark are both whole even pixels, so the mark's margins are whole pixels at every font size: a
+   15 px mark in a 24 px tile sat half a pixel off and blurred on a 1x display. */
 .assistant-symbol {
+  --mark-tile: round(calc(24 * var(--ui-px)), 2px);
+  --mark-size: round(calc(16 * var(--ui-px)), 2px);
   display: grid;
   place-items: center;
-  width: calc(24 * var(--ui-px));
-  height: calc(24 * var(--ui-px));
+  width: var(--mark-tile);
+  height: var(--mark-tile);
   border-radius: var(--r-sm);
   background: var(--tile);
   box-shadow: inset 0 0 0 1px var(--tile-line), 0 1px 2px rgb(var(--shadow-rgb) / 8%);
   color: var(--tile-ink);
 }
-.assistant-symbol > img { width: calc(15 * var(--ui-px)); height: calc(15 * var(--ui-px)); }
+.assistant-symbol > :is(img, svg) { width: var(--mark-size); height: var(--mark-size); }
 .message-heading strong { font-size: var(--text-label); font-weight: var(--fw-bold); color: var(--secondary-text); }
 .preview-label {
   display: inline-flex;
