@@ -85,6 +85,8 @@ const api: DesktopAPI = {
   sshMasterState: target => ipcRenderer.invoke('lectern:sshMasterState', target),
   disconnectSsh: (target, confirmed) => ipcRenderer.invoke('lectern:disconnectSsh', target, confirmed === true),
   checkHost: (target, force) => ipcRenderer.invoke('lectern:checkHost', target, force === true),
+  cliPaths: () => ipcRenderer.invoke('lectern:cliPaths'),
+  setCliPaths: (target, paths) => ipcRenderer.invoke('lectern:setCliPaths', target, paths),
   cancelSshLogin: loginId => ipcRenderer.invoke('lectern:cancelSshLogin', loginId),
   onSshLoginPrompt: callback => {
     const listener = (_: Electron.IpcRendererEvent, prompt: SshLoginPrompt) => callback(prompt);

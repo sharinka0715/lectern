@@ -6,6 +6,7 @@ import { artifacts } from './artifacts';
 import { backend } from './backend';
 import { cards } from './cards';
 import { chat } from './chat';
+import { cliPaths } from './cli-paths';
 import { codex } from './codex';
 import { codexCommands } from './codex-commands';
 import { codexComposer } from './codex-composer';
@@ -48,6 +49,7 @@ export const dictionaries = {
   backend,
   cards,
   chat,
+  cliPaths,
   codex,
   codexCommands,
   codexComposer,

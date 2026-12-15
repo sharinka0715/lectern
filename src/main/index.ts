@@ -32,6 +32,7 @@ import { isAppUrl, rendererPermission } from './renderer-permissions';
 import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDeadline, type FolderCheck, type QuitReason } from './quit-guard';
 import { QuitSettings } from './quit-settings';
 import { SshSettings } from './ssh-settings';
+import { CliPathsStore } from './cli-paths-store';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace } from '../shared/types';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
@@ -82,6 +83,7 @@ let stopUpdates: (() => Promise<void>) | undefined;
 let quitFlow: QuitFlow | undefined;
 let quitSettings: QuitSettings | undefined;
 let sshSettings: SshSettings | undefined;
+let cliPathsStore: CliPathsStore | undefined;
 let shutdownState: ShutdownState = 'running';
 // Logging out or shutting down: never ask, never hold a window open.
 let systemEnding = false;
@@ -372,7 +374,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await petWrites;
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -437,7 +439,11 @@ async function boot() {
     await conversationSettings.load();
     const cache = new SessionSettingsCache(new SessionSettingsDiskStore(app.getPath('userData')));
     const userData = app.getPath('userData');
+    const paths = cliPathsStore = new CliPathsStore(userData);
+    await paths.load();
     controller = new Controller(store, new Backend({ conversationSettings, historyIndexStore: new HistoryIndexDiskStore(userData),
+      // LECTERN_SHELL_LOOKUP=0: desktop tests (scripts/fixtures/electron.mjs) never run this machine's own shell profile.
+      shellLookup: process.env.LECTERN_SHELL_LOOKUP !== '0', cliPaths: machine => paths.get(machine),
       reuseSshConnections: sshPreferences.reuseConnections, sshUserData: userData, sshKeepAliveSeconds: sshPreferences.keepAliveSeconds,
       sshControlRoot: !app.isPackaged && app.commandLine.hasSwitch('remote-debugging-port') ? process.env.LECTERN_TEST_SSH_CONTROL_ROOT : undefined }), cache);
     await controller.backend.initializeSsh();
@@ -749,6 +755,17 @@ async function boot() {
     checkHost: (target, force) => {
       if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
       return controller.backend.checkHost({ kind: target.kind, host: target.host, port: target.port }, force === true);
+    },
+    cliPaths: () => cliPathsStore?.list() ?? [],
+    setCliPaths: async (target, paths) => {
+      if (demo || !cliPathsStore) throw new Error(t('cliPaths.demo'));
+      if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
+      const machine = { kind: target.kind, host: target.host, port: target.port };
+      const saved = await cliPathsStore.set(machine, paths);
+      controller.backend.cliPathsChanged(machine);
+      // A model list read before may have failed for the CLI not found, or come from another one.
+      controller.refreshModelCatalogs();
+      return saved;
     },
     listSshConfigHosts: () => readSshConfigHosts(process.env.LECTERN_SSH_CONFIG_HOME || undefined),
     setLaunchPreferences: preferences => {

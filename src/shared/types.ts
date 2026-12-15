@@ -804,6 +804,11 @@ export interface DesktopAPI {
   disconnectSsh(target: SshLoginTarget, confirmed?: boolean): Promise<import('./ssh-connections').SshDisconnectResult>;
   /** Whether tmux and Claude Code are usable on the machine (one probe, kept until `force`): the tools found, or why the check could not run. */
   checkHost(target: WorkspaceEndpoint, force?: boolean): Promise<HostCheck>;
+  /** Settings → CLI locations: each machine's paths as saved (none in the demo). */
+  cliPaths(): Promise<import('./cli-paths').CliPathsEntry[]>;
+  /** Saves a machine's paths (an empty one: back to what is found) and uses them from now on; a check with `force`
+   * then verifies them. Invalid paths are refused. */
+  setCliPaths(target: WorkspaceEndpoint, paths: import('./cli-paths').CliPaths): Promise<import('./cli-paths').CliPaths>;
   /** Reply to a prompt; null cancels the login. */
   answerSshLogin(loginId: string, promptId: string, answer: string | null): Promise<void>;
   cancelSshLogin(loginId: string): Promise<void>;

@@ -140,11 +140,21 @@ export function withSidebarLayout(options = {}) {
   return { ...options, env: { ...env, LECTERN_SIDEBAR_LAYOUT: SIDEBAR_LAYOUT } };
 }
 
+/**
+ * The app asks each machine's login shell where the CLIs are (backend/login-shell.ts): a test's app does not, so it
+ * never runs this machine's own shell profile, unless the test's env names LECTERN_SHELL_LOOKUP (with a HOME and SHELL
+ * of its own).
+ */
+export function withoutShellLookup(options = {}) {
+  const env = options.env ?? process.env;
+  return Object.hasOwn(env, 'LECTERN_SHELL_LOOKUP') ? options : { ...options, env: { ...env, LECTERN_SHELL_LOOKUP: '0' } };
+}
+
 /** Playwright's `_electron`, with screenshots guarded in every window of the launched app. */
 export const _electron = {
   async launch(options) {
     const started = Date.now();
-    const app = await playwrightElectron.launch(withSidebarLayout(options));
+    const app = await playwrightElectron.launch(withoutShellLookup(withSidebarLayout(options)));
     const log = { started, lines: [] };
     app.process().stderr?.on('data', chunk => {
       for (const line of String(chunk).split('\n')) if (line.trim()) log.lines.push(`  +${Date.now() - started}ms ${line.slice(0, 300)}`);

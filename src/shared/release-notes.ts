@@ -49,6 +49,8 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['适配 Claude Code 2.1.347 的目录信任提示：仓库内的目录写明按「是」会信任整个仓库，终端窗口过矮时不提供信任。',
         'Folder trust cards follow Claude Code 2.1.347: inside a git repository they say that Yes trusts the whole repository, and a terminal too short for the prompt offers no trust.'],
+      ['用 nvm、fnm 等在终端配置里装的 CLI 不再被误报缺少：Lectern 先用机器的默认 shell 查找，也可在设置的「CLI 位置」里手动填写。',
+        'CLIs that a shell profile puts on the PATH, as nvm or fnm do, are no longer reported missing: Lectern looks them up with the machine\'s default shell, and Settings › CLI locations can name them.'],
     ],
   },
   {

@@ -58,6 +58,8 @@ export interface CommandOptions {
   onSessionEnd?: (confirmed: boolean) => void;
   /** How long a cancelled SSH command gets to end on the target before its client is killed. */
   hangUpGraceMs?: number;
+  /** Directories first on the command's PATH (shellEnvironment); Transport.run gives the machine's own. */
+  searchPath?: readonly string[];
 }
 export interface CommandResult { stdout: Buffer; stderr: string }
 
@@ -66,12 +68,15 @@ export interface CommandResult { stdout: Buffer; stderr: string }
  * version's bin on the PATH (with its node, which the npm-installed CLIs run on). Found in several, nvm's default
  * version (alias/default) decides when it names a version ("22", "22.17", "v22.17.0") with exactly one match, as a
  * new terminal's nvm would; otherwise nothing is picked (for Claude Code `lectern_claude_path_error` says so).
- * LECTERN_LOCAL_PATH replaces the PATH of commands on this computer outright (no additions, no nvm lookup): tests use
- * it to run with tmux or claude out of reach. */
-export function shellEnvironment(kind: Workspace['kind'] = 'ssh'): string {
+ * `directories` go first: where the machine's login shell found the CLIs, or where Settings says they are
+ * (login-shell.ts searchDirectories, Transport.setSearchPath).
+ * LECTERN_LOCAL_PATH replaces the PATH of commands on this computer outright (no additions but `directories`, no nvm
+ * lookup): tests use it to run with tmux or claude out of reach. */
+export function shellEnvironment(kind: Workspace['kind'] = 'ssh', directories: readonly string[] = []): string {
+  const first = directories.filter(searchDirectory).map(directory => `${quoteShell(directory)}:`).join('');
   const fixed = kind === 'local' ? process.env.LECTERN_LOCAL_PATH : undefined;
-  if (fixed) return `export PATH=${quoteShell(fixed)}\nlectern_claude_path_error=''\n`;
-  return `export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"
+  if (fixed) return `export PATH=${first}${quoteShell(fixed)}\nlectern_claude_path_error=''\n`;
+  return `export PATH=${first}"$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"
 lectern_claude_path_error=''
 lectern_nvm() {
  command -v "$1" >/dev/null 2>&1 && return 0
@@ -101,6 +106,9 @@ lectern_nvm claude
 lectern_nvm codex
 `;
 }
+
+/** A directory a PATH can hold: absolute, without a colon or a control character. */
+export const searchDirectory = (directory: string) => directory.startsWith('/') && !/[:\x00-\x1f\x7f]/.test(directory);
 
 /**
  * The text `exec sh -s` reads for one command; also one request on a command
@@ -132,12 +140,12 @@ export function remoteRequest(command: string, input?: string | Buffer, statusMa
     + (statusMarker ? `(exit "$lectern_status")\n${report}exit 0\n` : 'exit "$lectern_status"\n') + '}\n';
 }
 
-export function commandInvocation(workspace: Workspace, script: string, controlPath?: string, sshConfigPath?: string, reuseExistingMaster = false, input?: string | Buffer, statusMarker?: string, privateContent = false, controlPersist = 0): { file: string; args: string[]; input?: string | Buffer; closeInput?: boolean } {
+export function commandInvocation(workspace: Workspace, script: string, controlPath?: string, sshConfigPath?: string, reuseExistingMaster = false, input?: string | Buffer, statusMarker?: string, privateContent = false, controlPersist = 0, searchPath: readonly string[] = []): { file: string; args: string[]; input?: string | Buffer; closeInput?: boolean } {
   validateWorkspace(workspace);
   // Windows has no tmux: Lectern runs Claude Code on macOS and Linux machines over SSH only.
   if (sshOnly(process.platform) && workspace.kind !== 'ssh') throw new Error(sshOnlyMessage());
   // GUI launch PATHs are often minimal. Do not source interactive shell startup files.
-  const command = shellEnvironment(workspace.kind) + script;
+  const command = shellEnvironment(workspace.kind, searchPath) + script;
   if (workspace.kind === 'ssh') {
     const args = ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2'];
     if (sshConfigPath) args.push('-F', sshConfigPath);
@@ -172,7 +180,7 @@ export async function runCommand(workspace: Workspace, script: string, options: 
   // A one-off SSH session reports its command's status itself (see remoteRequest);
   // streamed downloads keep their bytes untouched.
   const marker = workspace.kind === 'ssh' && !options.output ? `__LECTERN_STATUS_${randomUUID()}__:` : undefined;
-  const invocation = commandInvocation(workspace, script, options.controlPath, options.sshConfigPath, options.reuseExistingMaster, options.input, marker, options.privateContent, options.controlPersist);
+  const invocation = commandInvocation(workspace, script, options.controlPath, options.sshConfigPath, options.reuseExistingMaster, options.input, marker, options.privateContent, options.controlPersist, options.searchPath);
   const started = performance.now();
   diagnostic.event('transport.command.request', { script: options.privateContent ? undefined : summarize(script), input: options.input === undefined || options.privateContent ? undefined : summarize(options.input),
     sshCommandBytes: workspace.kind === 'ssh' ? Buffer.byteLength(invocation.args.at(-1)!) : undefined,
@@ -404,6 +412,8 @@ export class Transport {
   private generation = 0;
   private sweeper?: ReturnType<typeof setInterval>;
   private readonly platforms = new Map<string, Promise<void>>();
+  /** Per machine (channelKey): the directories first on its PATH (setSearchPath). */
+  private readonly searchPaths = new Map<string, readonly string[]>();
   private readonly rehearsal: TransportOptions['rehearsal'];
   private readonly userData?: string;
   private readonly controlRoot: string;
@@ -461,6 +471,18 @@ export class Transport {
     return Promise.allSettled(state.clients);
   }
   setKeepAliveSeconds(seconds: number): void { this.keepAliveSeconds = seconds; }
+  /** The directories that go first on the PATH of this machine's commands from now on (where its CLIs are: the login
+   * shell's lookup, Settings → CLI locations). A command already sent keeps its PATH; an open channel's next request
+   * gets the new one (each request sets its PATH). */
+  setSearchPath(workspace: Workspace, directories: readonly string[]): void {
+    const usable = [...new Set(directories.filter(searchDirectory))];
+    if (usable.length) this.searchPaths.set(channelKey(workspace), usable);
+    else this.searchPaths.delete(channelKey(workspace));
+  }
+  searchPath(workspace: Workspace): readonly string[] { return this.searchPaths.get(channelKey(workspace)) ?? []; }
+  /** What sets up a command's PATH on this machine (shellEnvironment): also for what runs elsewhere, a tmux pane's
+   * shell, whose PATH is the tmux server's own otherwise. */
+  environment(workspace: Workspace): string { return shellEnvironment(workspace.kind, this.searchPath(workspace)); }
   withSshInput<T>(workspace: Workspace, input: () => Promise<T>): Promise<T> {
     this.assertActive(workspace);
     return this.inputScope.run({ key: masterKey(workspace), signal: this.host(workspace).abort.signal }, input);
@@ -771,7 +793,7 @@ export class Transport {
     return this.spawnStream(workspace, script, route, state, place!);
   }
   private spawnStream(workspace: Workspace, script: string, route: Route, state: HostState, place: SessionPlace): ChildProcessWithoutNullStreams {
-    const invocation = commandInvocation(workspace, script, route.controlPath, this.sshConfigPath, route.reuseExistingMaster, undefined, undefined, false, route.controlPersist);
+    const invocation = commandInvocation(workspace, script, route.controlPath, this.sshConfigPath, route.reuseExistingMaster, undefined, undefined, false, route.controlPersist, this.searchPath(workspace));
     let child: ChildProcessWithoutNullStreams;
     try { child = spawn(invocation.file, invocation.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (error) { place.release(); throw error; }
@@ -786,7 +808,7 @@ export class Transport {
     // The remote `exec sh -s` reads exactly this first command and is replaced by
     // the loop, which then owns the rest of stdin. Nothing else is written until
     // the loop reports that it is ready, so no later line is consumed early.
-    if (workspace.kind === 'ssh') child.stdin.write(`exec /bin/sh -c ${quoteShell(shellEnvironment() + script)}\n`);
+    if (workspace.kind === 'ssh') child.stdin.write(`exec /bin/sh -c ${quoteShell(shellEnvironment('ssh', this.searchPath(workspace)) + script)}\n`);
     return child;
   }
   /**
@@ -857,7 +879,7 @@ export class Transport {
         const release = this.releaseWhenEnded(place!, workspace, state, route);
         let end!: () => void;
         if (workspace.kind === 'ssh') void this.trackClient(state, new Promise<void>(resolve => { end = resolve; }));
-        const result = await runCommand(workspace, script, { ...options, signal, controlPath: route.controlPath, controlPersist: route.controlPersist, reuseExistingMaster: route.reuseExistingMaster,
+        const result = await runCommand(workspace, script, { ...options, signal, controlPath: route.controlPath, controlPersist: route.controlPersist, reuseExistingMaster: route.reuseExistingMaster, searchPath: this.searchPath(workspace),
           sshConfigPath: this.sshConfigPath, hangUpGraceMs: this.hangUpGraceMs, onSessionEnd: confirmed => { release(confirmed); end?.(); } });
         state.connected = true;
         this.answered(state, place);
@@ -966,7 +988,7 @@ export class Transport {
   }
   private runOnChannel(workspace: Workspace, state: HostState, channel: CommandChannel, script: string, options: CommandOptions): Promise<CommandResult> {
     return diagnostic.operation('transport.command', { workspaceId: workspace.id, transport: workspace.kind, commandTag: options.tag ?? commandTag(script), route: 'channel' }, async () => {
-      const request = remoteRequest(shellEnvironment(workspace.kind) + script, options.input);
+      const request = remoteRequest(this.environment(workspace) + script, options.input);
       const started = performance.now();
       const timeoutMs = options.timeoutMs ?? 20_000, maxBytes = options.maxBytes ?? 20 * 1024 * 1024;
       diagnostic.event('transport.command.request', { script: summarize(script), input: options.input === undefined ? undefined : summarize(options.input),

@@ -17,7 +17,7 @@ import type { EndpointBilling, GitChangesResult, SubagentFile, SubagentListing, 
 import { applySubagentPoll, decodeSubagentList, subagentListScript, subagentPaths, subagentPollScript, subagentPollState, type SubagentPollState } from './subagent-files';
 import { applySubagentShells, subagentShellListing, subagentShellScript, subagentShellState, type SubagentShellState } from './subagent-shells';
 import { decodeTaskOutput, taskOutputScript, type TaskOutputRead, type TaskOutputWindow } from './task-output-files';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { basename, posix } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, TurnIndexEntry, TurnScan, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
@@ -25,6 +25,8 @@ import { TERMINAL_KEYS } from '../shared/types';
 import type { SshConnectionPreferences, SshDisconnectResult } from '../shared/ssh-connections';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { Transport, quoteShell as q, validateWorkspace, type TransportOptions } from './transport';
+import { loginShellScript, parseLoginShell, searchDirectories, type LoginShellLookup } from './login-shell';
+import type { CliPaths } from '../shared/cli-paths';
 import { uploadAttachment } from './attachment-upload';
 import { gitChanges, privacyGuarded } from './git-changes';
 import type { AnswerPrompt } from './ssh-login';
@@ -74,7 +76,7 @@ import { focusedSettingCommandHistory, hasPendingSettingCommand, isIdleEmptyComp
 import { NativeDirectoryTrust, DirectoryTrustError, TrustKeyNotSent, type TrustDriver, type TrustObservation } from './native-trust';
 import { agentWords, t } from '../shared/i18n';
 import { hostProbeScript, HostToolsError, parseHostProbe } from './host-probe';
-import { missingTools, missingToolsMessage, type HostCheck, type HostTool } from '../shared/host-tools';
+import { missingTools, missingToolsMessage, PROBED_CLIS, type HostCheck, type HostTool } from '../shared/host-tools';
 import { launchPreferences, type LaunchPreferences } from '../shared/prompt-cache';
 export { quoteShell, validateWorkspace, runCommand, commandInvocation } from './transport';
 export { HostToolsError } from './host-probe';
@@ -109,7 +111,12 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
 export type { LaunchPreferences } from '../shared/prompt-cache';
 export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
-  reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string }
+  reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string;
+  /** Ask each machine's login shell where the CLIs are, with its host check (login-shell.ts). Off unless the app turns
+   * it on (tests and the demo never run a real profile). */
+  shellLookup?: boolean;
+  /** Where Settings → CLI locations says a machine's CLIs are (main/cli-paths-store.ts): those win over any lookup. */
+  cliPaths?: (machine: WorkspaceEndpoint) => CliPaths }
 export interface SubagentRead { jsonl: Buffer; reset: boolean; missing: boolean; hasMore: boolean; cursor: LiveCursor; olderCursor?: HistoryCursor; skippedHistoryRecords?: number }
 export interface ReadResult { /** Asked for with `listSubagents`: every subagent of the session (subagent-files.ts). */ subagents?: SubagentListing;
   /** What this launch's recording hooks delivered, when it has them (dialog-hooks.ts). */
@@ -142,6 +149,8 @@ export class SessionGoneError extends Error {
 }
 
 export { projectSlug };
+/** One machine for host checks: this computer, or an SSH host and port. */
+const hostKey = (machine: WorkspaceEndpoint) => JSON.stringify([machine.kind, machine.kind === 'ssh' ? machine.host : null, machine.kind === 'ssh' ? machine.port ?? null : null]);
 function assertSessionId(value: string): void { if (!UUID.test(value)) throw new Error('Invalid Claude session UUID'); }
 function assertPaneId(value: string): void { if (!/^%\d+$/.test(value)) throw new Error('Invalid tmux pane ID'); }
 function expandPath(value: string): string { return value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value); }
@@ -234,6 +243,8 @@ export class Backend {
   private readonly loggedRuntimes = new Set<string>();
   // One host check per machine (kind, host, port); a definite answer stays until a recheck.
   private readonly hostChecks = new Map<string, Promise<HostCheck>>();
+  /** Each machine's last login shell lookup (hostKey), for its PATH when Settings change before the next check. */
+  private readonly shellLookups = new Map<string, LoginShellLookup>();
   // When each folder's discovery last succeeded or failed: quitting trusts a failure
   // instead of waiting on the machine again (knownRunning).
   private readonly discoveries = new Map<string, { okAt?: number; failedAt?: number; error?: string }>();
@@ -247,7 +258,12 @@ export class Backend {
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
     if (!options.claudeCommand) this.endpointBilling = new EndpointBillingCache(this.transport);
     this.artifacts = new WorkspaceArtifacts(this.transport);
-    this.completions = new ComposerCompletions(this.transport, this.artifacts, async workspace => this.cli(workspace)?.skillCatalog(workspace) ?? []);
+    this.completions = new ComposerCompletions(this.transport, this.artifacts, async workspace => {
+      const cli = this.cli(workspace);
+      if (!cli) return [];
+      await this.pathSettled(workspace);
+      return cli.skillCatalog(workspace);
+    });
     if (options.tmuxSocket && !/^[A-Za-z0-9_.-]{1,80}$/.test(options.tmuxSocket)) throw new Error('Invalid tmux socket name');
     const memory = options.conversationSettings;
     const agy = new AgyBackend(this.transport, (...args) => this.tmux(...args), options.tmuxSocket, options.agyCommand,
@@ -512,7 +528,7 @@ ${presenceReadScript(location.claudeDir)}`;
     let machine: Workspace;
     try { machine = validateWorkspace({ id: 'host-check', name: 'Host check', kind: target?.kind, host: target?.host, port: target?.port, cwd: '~' }); }
     catch (error) { return Promise.reject(error); }
-    const key = JSON.stringify([machine.kind, machine.kind === 'ssh' ? machine.host : null, machine.kind === 'ssh' ? machine.port ?? null : null]);
+    const key = hostKey(machine);
     let check = force ? undefined : this.hostChecks.get(key);
     if (!check) {
       const started = this.probeHost(machine);
@@ -525,12 +541,29 @@ ${presenceReadScript(location.claudeDir)}`;
   private probeHost(machine: Workspace): Promise<HostCheck> {
     return diagnostic.operation('backend.host_check', { kind: machine.kind, host: machine.host, port: machine.port }, async (): Promise<HostCheck> => {
       try {
+        // First where the CLIs are: the paths set in Settings, then the login shell's finds for the rest. Their
+        // directories lead this machine's PATH from now on, and each CLI found that way must run with it (verify).
+        const configured = this.configuredPaths(machine);
+        const asked = this.shellLookupFor(machine) && PROBED_CLIS.some(kind => !configured[kind]) ? await this.lookUpLoginShell(machine) : undefined;
+        // A shell that did not answer this time (slow, or the connection dropped) keeps what it found before.
+        const before = this.shellLookups.get(hostKey(machine));
+        const lookup = asked && (asked.state === 'timeout' || asked.state === 'failed') && before && Object.keys(before.paths).length
+          ? { ...before, state: asked.state } : asked;
+        if (lookup) this.shellLookups.set(hostKey(machine), lookup); else this.shellLookups.delete(hostKey(machine));
+        this.transport.setSearchPath(machine, searchDirectories(configured, lookup));
+        const verify = PROBED_CLIS.filter(kind => configured[kind] || lookup?.paths[kind]);
         // A test double for claude may not answer --version; only the real CLI is asked. An SSH machine's time zone is
         // read here, once per machine (the window shows its conversations' times in it); this computer's is the window's own.
         const script = hostProbeScript({ claude: this.options.claudeCommand ?? 'claude', agy: this.options.agyCommand ?? 'agy', codex: this.options.codexCommand ?? 'codex',
-          version: !this.options.claudeCommand, timeZone: machine.kind === 'ssh' });
+          version: !this.options.claudeCommand, timeZone: machine.kind === 'ssh', configured, verify });
         const { stdout } = await this.transport.run(machine, script, { tag: 'host.tools', timeoutMs: 20_000, maxBytes: 64 * 1024 });
         const tools = parseHostProbe(stdout.toString('utf8'));
+        if (lookup) {
+          tools.shell = { ...(lookup.shell && { path: lookup.shell }), state: lookup.state };
+          for (const kind of PROBED_CLIS) { const found = lookup.paths[kind], state = tools[kind]; if (found && state) state.shellPath = found; }
+          diagnostic.event('backend.host_check.shell', { kind: machine.kind, host: machine.host, shell: lookup.shell?.split('/').pop(), state: lookup.state,
+            found: Object.keys(lookup.paths), directories: this.transport.searchPath(machine).length });
+        }
         diagnostic.event('backend.host_check.result', { kind: machine.kind, host: machine.host, system: tools.system, distro: tools.distro, managers: tools.managers,
           tmux: tools.tmux.path ? tools.tmux.version ?? 'found' : 'missing', claude: tools.claude.path ? tools.claude.version ?? 'found' : 'missing' });
         return { ok: true, tools };
@@ -539,6 +572,36 @@ ${presenceReadScript(location.claudeDir)}`;
         return { ok: false, message: (error instanceof Error ? error.message : String(error)).slice(0, 2000) };
       }
     });
+  }
+  private configuredPaths(machine: WorkspaceEndpoint): CliPaths {
+    return this.options.claudeCommand ? {} : this.options.cliPaths?.(machine) ?? {};
+  }
+  /** LECTERN_LOCAL_PATH (tests) fixes this computer's PATH: nothing is looked up there. */
+  private shellLookupFor(machine: Workspace): boolean {
+    return !!this.options.shellLookup && !this.options.claudeCommand && !(machine.kind === 'local' && process.env.LECTERN_LOCAL_PATH);
+  }
+  private async lookUpLoginShell(machine: Workspace): Promise<LoginShellLookup> {
+    const marker = `lectern-shell-${randomBytes(12).toString('hex')}`;
+    try {
+      const { stdout } = await this.transport.run(machine, loginShellScript(marker), { tag: 'host.shell', timeoutMs: 25_000, maxBytes: 64 * 1024 });
+      return parseLoginShell(stdout.toString('utf8'), marker);
+    } catch (error) {
+      // Then only Lectern's own PATH is searched; the probe that follows tells a connection failure.
+      diagnostic.event('backend.host_check.shell_failed', { kind: machine.kind, host: machine.host, error: errorDetails(error) }, 'warn');
+      return { state: 'failed', paths: {}, ranks: {} };
+    }
+  }
+  /** Before a CLI runs by its name outside the operations that check the machine first (requireTools): the machine's
+   * check has set its PATH (where the login shell or Settings put the CLIs). Only when either is in use. */
+  private async pathSettled(workspace: Workspace): Promise<void> {
+    if (this.options.shellLookup || this.options.cliPaths) await this.checkHost(workspace).catch(() => {});
+  }
+  /** Settings → CLI locations changed for this machine: its PATH from now on, and its next check probes again (the
+   * window rechecks it, which also verifies the paths). */
+  cliPathsChanged(target: WorkspaceEndpoint): void {
+    const machine = validateWorkspace({ id: 'host-check', name: 'Host check', kind: target?.kind, host: target?.host, port: target?.port, cwd: '~' });
+    this.transport.setSearchPath(machine, searchDirectories(this.configuredPaths(machine), this.shellLookups.get(hostKey(machine))));
+    this.hostChecks.delete(hostKey(machine));
   }
   /** Refuse with an explanation when the machine lacks a tool `needs` lists. A check that
    * could not connect fails as that connection error; one that merely ran out of time
@@ -826,8 +889,9 @@ exit 1`;
       }
     }
     const arg = staged?.path ?? (settings && JSON.stringify(settings));
-    // Existing tmux servers may have an older PATH than this SSH connection.
-    const environment = `export PATH=${q(posix.dirname(resolvedExecutable))}:"$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"; ${callback ? callback.register + '; ' : ''}${hooks ? dialogHookPrefix(nonce) : ''}`;
+    // Existing tmux servers may have an older PATH than this SSH connection: the pane sets the same one as Lectern's
+    // commands (with the CLIs' directories, transport.ts), its Claude Code's directory first.
+    const environment = `${this.transport.environment(workspace)}export PATH=${q(posix.dirname(resolvedExecutable))}:"$PATH"; ${callback ? callback.register + '; ' : ''}${hooks ? dialogHookPrefix(nonce) : ''}`;
     return { argv: [resolvedExecutable, ...(this.options.claudeArgs ?? [])], settingsArgs: arg ? ['--settings', arg] : [], environment, staged };
   }
   private async launchCommand(workspace: Workspace, location: Location, sessionId: string, resume: boolean,
@@ -876,7 +940,7 @@ exit 1`;
   }
   async probeModelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
     const cli = this.cli(workspace);
-    if (cli) return cli.modelCatalog(workspace, file);
+    if (cli) { await this.pathSettled(workspace); return cli.modelCatalog(workspace, file); }
     return diagnostic.operation('backend.model_probe', { workspaceId: workspace.id, kind: workspace.kind, host: workspace.host }, async () => {
       const { catalog } = await this.probeSettings(workspace, file);
       if (!catalog) throw new Error(t('conversationSettings.cliFailed'));

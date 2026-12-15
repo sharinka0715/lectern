@@ -440,7 +440,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         // Blocking questions only: the catalog copy's `-c model_catalog_json=…` comes in "$@" (blocking-questions.ts).
         const catalog = blocking ? codexCatalogPrelude({ command: this.command, ...(profile && { profileFile: profile.copy ? q(profile.copy)
           : `"\${CODEX_HOME:-$HOME/.codex}"/${q(`${profile.name}.config.toml`)}` }) }) : 'set --\n';
-        const shell = `${watch}${catalog}COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')} "$@"`;
+        // The pane's PATH is the tmux server's own: it sets the one Lectern's commands use (where codex is, transport.ts).
+        const shell = `${this.transport.environment(workspace)}${watch}${catalog}COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')} "$@"`;
         const name = `${CODEX_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
         const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(thread ? [[PANE_THREAD, thread]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
           .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);

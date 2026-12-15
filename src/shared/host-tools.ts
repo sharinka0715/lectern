@@ -32,7 +32,18 @@ export interface HostToolState {
   elsewhere?: string[];
   /** Several nvm installations and none on PATH: Lectern will not pick one. */
   ambiguous?: string[];
+  /** Set in Settings → CLI locations: the file Lectern runs, whatever else is found. */
+  configured?: string;
+  /** Where the machine's login shell finds it, as a new terminal would (backend/login-shell.ts). */
+  shellPath?: string;
+  /** Found or set, but Lectern cannot use it: counts as missing (missingTools). */
+  problem?: HostToolProblem;
 }
+/** Why a CLI cannot be used: the path set for it is no file, or not executable; or it does not run in Lectern's
+ * commands (`--version` fails or hangs), or another file of its name comes first on the PATH (`detail`: that path). */
+export interface HostToolProblem { reason: 'missing' | 'notFile' | 'notExecutable' | 'failed' | 'timedOut' | 'shadowed'; detail?: string }
+/** The machine's login shell, asked where the CLIs are with the host check. */
+export interface HostShell { path?: string; state: 'ran' | 'unsupported' | 'none' | 'timeout' | 'failed' }
 export interface HostTools {
   /** `uname -s`: Darwin, Linux, … */
   system: string;
@@ -54,6 +65,8 @@ export interface HostTools {
   codex?: HostToolState;
   /** The machine's time zone, read with the check on SSH machines only (absent for this computer). */
   timeZone?: HostTimeZone;
+  /** Its login shell's lookup; absent when none ran (all CLIs set in Settings, the demo, tests). */
+  shell?: HostShell;
 }
 /** What an SSH machine says its time zone is. The window takes the first name its own Intl knows, else the offset
  * (renderer/quota-time.ts machineZone). */
@@ -70,7 +83,13 @@ export type HostCheck = { ok: true; tools: HostTools } | { ok: false; message: s
 /** What the machine lacks for the CLIs its folders use (tmux always). */
 export function missingTools(tools: HostTools, agents: readonly HostAgent[] = ['claude']): HostTool[] {
   const needed: HostTool[] = ['tmux', ...CLI_KINDS.filter(kind => agents.includes(kind))];
-  return needed.filter(tool => !tools[tool]?.path);
+  return needed.filter(tool => !tools[tool]?.path || !!tools[tool]?.problem);
+}
+const PROBLEM_TEXT: Record<HostToolProblem['reason'], MessageKey> = { missing: 'cliPaths.problemMissing', notFile: 'cliPaths.problemNotFile',
+  notExecutable: 'cliPaths.problemNotExecutable', failed: 'cliPaths.problemFailed', timedOut: 'cliPaths.problemTimedOut', shadowed: 'cliPaths.problemShadowed' };
+/** A problem in words ("--version failed: env: node: No such file or directory"). */
+export function problemText(problem: HostToolProblem): string {
+  return problem.reason === 'failed' && !problem.detail ? t('cliPaths.problemFailedBare') : t(PROBLEM_TEXT[problem.reason], { detail: problem.detail ?? '' });
 }
 /** "tmux", "Claude Code", or both joined for the current language. */
 export function toolList(tools: readonly HostTool[]): string {

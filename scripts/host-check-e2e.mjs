@@ -51,7 +51,7 @@ const history = [
 
 async function launch(locale) {
   const env = { ...privateServer.env, CLAUDE_CONFIG_DIR: config, LECTERN_LOCALE: locale, LECTERN_USER_DATA: profile, LECTERN_LOG_DIR: path.join(root, 'logs'),
-    LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOCAL_PATH: `${tools}:${sys}`, PATH: `${stubs}:${process.env.PATH}` };
+    LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_LOCAL_PATH: `${tools}:${sys}`, PATH: `${stubs}:${process.env.PATH}`, CODEX_HOME: path.join(root, 'codex-home') };
   delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
   const exe = process.argv[2];
   const app = await _electron.launch({ args: exe ? [] : ['.'], ...(exe && { executablePath: path.resolve(exe) }), env });
@@ -75,6 +75,56 @@ const sessionRow = page => page.locator(`.session-row[data-session-id="${session
 /** What starting a chat in the folder answers (the backend refuses on its own, whatever the UI shows). */
 const startChat = page => page.evaluate(() => window.desktop.createSession('local-folder', {}).then(() => 'started', error => error.message));
 
+/** 3c. Settings → CLI locations (CliPathsSettings.tsx): Codex CLI from npm where Lectern's PATH does not look. The
+ * notice opens the page; a path that is not absolute or not named codex is refused there; one to no file is saved and
+ * checked missing (beside the field and in the notice); the npm install's (its `#!/usr/bin/env node` runs the node
+ * beside it) makes the notice go; emptying the field brings it back. */
+async function cliLocations(page) {
+  const npmBin = path.join(root, 'npm', 'bin'), codexPath = path.join(npmBin, 'codex');
+  const version = /export const TESTED_CODEX = '([^']+)'/.exec(readFileSync(new URL('../src/shared/host-tools.ts', import.meta.url), 'utf8'))[1];
+  await mkdir(npmBin, { recursive: true });
+  await writeFile(codexPath, '#!/usr/bin/env node\nnot JavaScript: only the node beside it runs this\n', { mode: 0o755 });
+  await writeFile(path.join(npmBin, 'node'), `#!/bin/sh\necho 'codex-cli ${version}'\n`, { mode: 0o755 });
+  await showAgentView(page, 'Codex');
+  await page.locator('.sidebar .workspace-row[data-workspace-id="codex-folder"] .workspace-select').click();
+  const codexNotice = page.locator('.host-tools-notice[data-machine-key="local"][data-missing="codex"]');
+  const settings = page.getByRole('dialog', { name: '设置' }), form = settings.locator('[data-cli-paths-machine="local"]');
+  const field = form.getByRole('textbox', { name: 'Codex CLI 的位置（本机）' }), row = form.locator('label[data-cli="codex"]');
+  const save = async value => { await field.fill(value); await form.getByRole('button', { name: '保存并检查' }).click(); };
+  const open = async () => { await codexNotice.getByRole('button', { name: '设置 CLI 位置' }).click(); await field.waitFor(); };
+  await codexNotice.waitFor();
+  await open();
+  assert.equal(await field.getAttribute('placeholder'), '未找到');
+  await save('npm/bin/codex');
+  await row.getByRole('alert').filter({ hasText: '要填绝对路径' }).waitFor();
+  await save(path.join(npmBin, 'codex-cli'));
+  await row.getByRole('alert').filter({ hasText: '文件名必须是 codex' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), [], 'nothing invalid was saved');
+  await save(path.join(root, 'nowhere', 'codex'));
+  await row.locator('.pref-cli-result[data-state="problem"]', { hasText: '文件不存在' }).waitFor();
+  await page.keyboard.press('Escape');
+  await codexNotice.locator('.host-tools-problem', { hasText: `${path.join(root, 'nowhere', 'codex')}：文件不存在` }).waitFor();
+  await open();
+  await save(` ${codexPath} `);
+  await row.locator('.pref-cli-result[data-state="ok"]', { hasText: `可以运行：codex-cli ${version}` }).waitFor();
+  assert.equal(await field.inputValue(), codexPath, 'saved as entered, without the spaces');
+  assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), [{ kind: 'local', paths: { codex: codexPath } }]);
+  await page.screenshot({ path: path.join(results, 'host-check-cli-paths-zh-CN.png') });
+  await page.keyboard.press('Escape');
+  await codexNotice.waitFor({ state: 'detached' });
+  const check = await page.evaluate(() => window.desktop.checkHost({ kind: 'local' }));
+  assert.equal(check.tools.codex.configured, codexPath);
+  // Emptied: back to what is found (nothing, here), and the notice is back.
+  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  await settings.locator('nav').getByRole('button', { name: 'CLI 位置', exact: true }).click();
+  await save('');
+  await codexNotice.waitFor();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), []);
+  await showAgentView(page, 'Claude Code');
+  await sessionRow(page).click();
+}
+
 let app;
 try {
   await Promise.all([profile, cwd, project, tools, stubs].map(directory => mkdir(directory, { recursive: true })));
@@ -86,6 +136,7 @@ try {
     { id: 'local-folder', name: '主机检查', kind: 'local', cwd },
     { id: 'ssh-folder', name: '远程目录', kind: 'ssh', host: sshHost, cwd: '/srv/work' },
     { id: 'agy-folder', name: 'Antigravity 目录', kind: 'local', cwd, agent: 'agy' },
+    { id: 'codex-folder', name: 'Codex 目录', kind: 'local', cwd, agent: 'codex' },
   ]));
 
   // 1. Neither tool: a notice that names both, with commands for this system, and no way to close it.
@@ -99,7 +150,7 @@ try {
   else if (existsSync('/usr/bin/apt-get')) assert.match(text, /sudo apt install tmux|apt install tmux/);
   else if (existsSync('/usr/bin/dnf')) assert.match(text, /dnf install tmux/);
   assert.deepEqual(await notice(page).getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label') ?? b.textContent?.trim())).then(names => [...new Set(names)]),
-    ['复制命令', '重新检查'], 'only copy buttons and Recheck: the notice cannot be dismissed');
+    ['复制命令', '设置 CLI 位置', '重新检查'], 'copy buttons, the CLI location and Recheck: the notice cannot be dismissed');
   await local(page).locator('.machine-connection.state-missing', { hasText: '缺少工具' }).waitFor();
   await local(page).locator('.tree-note-error', { hasText: '缺少 tmux，无法列出对话' }).waitFor();
   // The folder could not be listed (no tmux); the notice already says why, so no second error bar.
@@ -165,6 +216,8 @@ try {
   await showAgentView(page, 'Claude Code');
   await sessionRow(page).click();
   await page.locator('.message-assistant').getByText('历史仍可阅读。').waitFor();
+
+  await cliLocations(page);
 
   // 4. An SSH machine that refuses the connection: the check fails, which is not a missing tool.
   const sshCheck = await page.evaluate(host => window.desktop.checkHost({ kind: 'ssh', host }), sshHost);

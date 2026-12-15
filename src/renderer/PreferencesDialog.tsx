@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Server,
   SlidersHorizontal,
+  SquareTerminal,
   Text,
   Trash2,
   X,
@@ -31,6 +32,7 @@ import { UpdateSettings } from "./UpdatePrompt";
 import { QuitPreferenceSetting } from "./QuitDialog";
 import { SshConnectionSetting } from "./SshConnectionSetting";
 import { PetSettings } from "./PetSettings";
+import { CliPathsSettings } from "./CliPathsSettings";
 import { defaultQuitPreferences } from "../shared/quit";
 import { updateText } from "../shared/update-strings";
 import { timeZoneChoices } from "./quota-time";
@@ -88,8 +90,9 @@ function hookStatusText(status: DialogHookStatus) {
   return 'prefs.dialogHooksOff' as const;
 }
 
-type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "trash" | "updates";
+type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "cliPaths" | "trash" | "updates";
 
+export type { PreferenceTab };
 export function PreferencesDialog({
   workspaces,
   agent,
@@ -214,6 +217,7 @@ export function PreferencesDialog({
               ["session", t('prefs.tabSession'), SlidersHorizontal],
               ["projects", t('prefs.tabProjects'), FolderTree],
               ["connections", t('prefs.tabConnections'), Server],
+              ["cliPaths", t('cliPaths.tab'), SquareTerminal],
               ["trash", t('prefs.tabTrash'), ArchiveRestore],
               ["updates", updateText(undefined, "settingsTab"), RefreshCw],
             ] as const
@@ -519,6 +523,7 @@ export function PreferencesDialog({
               }}>{t('prefs.resetDefault')}</button>
             </>
           )}
+          {tab === "cliPaths" && <CliPathsSettings platform={platform} demo={demo} connections={settings.connections} workspaces={workspaces} />}
           {tab === "trash" && <ArchivedSessions workspaces={workspaces} />}
           {tab === "updates" && <UpdateSettings />}
           {tab === "connections" && (

@@ -22,6 +22,8 @@
 }
 .host-tools-command .icon-button { flex-shrink: 0; }
 .host-tools-note { font-size: var(--text-caption); }
+/* A CLI found or set but not usable: the path and why (cliPaths.noticeProblem), above the install steps. */
+.host-tools-notice p.host-tools-problem { color: var(--danger); overflow-wrap: anywhere; user-select: text; }
 .host-tools-actions { display: flex; gap: 8px; }
 .host-tools-actions button {
   display: inline-flex; align-items: center; gap: 6px; height: calc(28 * var(--ui-px)); padding: 0 11px; border-radius: var(--r-sm);
