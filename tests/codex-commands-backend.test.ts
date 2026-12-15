@@ -170,3 +170,22 @@ test('codex commands backend: the queue taken back, sent now as a steer, put bac
     assert.deepEqual(await world.cleanup(), []);
   }
 });
+
+test('codex commands backend: a rewind asked while the screen still shows the turn at work waits for its end', { skip: skipWithoutCodex, timeout: 180_000 }, async () => {
+  // On a loaded machine the turn's end reaches the rollout (Lectern idle) before Codex's screen (macOS CI): a rewind asked
+  // right then was refused at once ("the box is not empty"). Here the reply is held on screen and released 1.5 s after.
+  const world = await codexWorld({ tmux: 'cxcmd4', fake: { plans: commandPlans } });
+  const h = harness(world, new Transport(undefined, {}), 'cxcmd4');
+  try {
+    const { id } = await started(h, 'first prompt');
+    await h.backend.sendMessage(h.workspace, id, 'hold me cx:hold');
+    const pane = await until(async () => { const read = await h.read(id); return codexRead(read)?.screen.busy ? read : undefined; }, 'the held turn on screen');
+    const release = setTimeout(() => world.fake.release('hold'), 1500);
+    try {
+      const back = await h.backend.rewindTo(h.workspace, id, pane.session.paneId!, pane.panePid!, ['hold me cx:hold']);
+      assert.equal(back.restoredDraft, 'hold me cx:hold');
+    } finally { clearTimeout(release); world.fake.release('hold'); }
+  } finally {
+    assert.deepEqual(await world.cleanup(), []);
+  }
+});

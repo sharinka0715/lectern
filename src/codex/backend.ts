@@ -887,7 +887,16 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const listed = codexRewindable(prompts), target = listed[0];
     if (!target || target !== prompts[0]) throw new Error(t('controller.rewindTargetUnverified'));
     let frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
-    if (codexBoxRefusal(screen) || screen.busy || screen.pending || screen.hints?.backtrack) throw new Error(t('controller.confirmIdleEmpty'));
+    // A reply's end reaches its rollout (and Lectern's idle state) before Codex's screen takes it on a loaded machine: a
+    // rewind asked right then found the screen still at work (macOS CI). That, or a frame between two (no box and no
+    // dialog), is waited out for 5 s; a draft, a popup or a dialog is the user's and refuses at once.
+    const passing = () => !!screen.busy || !!screen.pending || !!screen.hints?.backtrack || !screen.composer && !screen.dialog;
+    for (const end = Date.now() + 5000; passing() && Date.now() < end;) { await delay(100); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); }
+    const refused = codexBoxRefusal(screen) ?? (screen.busy ? 'busy' : screen.pending ? 'pending' : screen.hints?.backtrack ? 'backtrack' : undefined);
+    if (refused) {
+      diagnostic.event('codex.rewind.refused', { workspaceId: workspace.id, sessionId, reason: refused }, 'warn');
+      throw new Error(t('controller.confirmIdleEmpty'));
+    }
     const span = { top: screen.composer!.span.top, footer: screen.composer!.span.bottom };
     const key = async (keys: string[]) => {
       try { frame = await this.keyCommand(workspace, pane, frame, span, keys); }
@@ -902,8 +911,16 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     };
     const leave = async () => { if (screen.hints?.backtrack) await this.keyCommand(workspace, pane, frame, span, ['Escape']).catch(() => undefined); };
     await key(['Escape']);
-    if (!await settle(() => screen.hints?.backtrack === 'primed')) throw new Error(t('codexCommands.rewindNotOpened'));
-    await key(['Escape']);
+    // An Esc Codex took before its screen had the turn's end primed nothing (macOS CI: no hint for 5 s). Pressed once more
+    // while the screen still shows the empty idle box and no hint; a hint drawn late may then be the browser already,
+    // and the second Esc is not pressed (a third would leave it).
+    if (!await settle(() => !!screen.hints?.backtrack, 2000)) {
+      if (codexBoxRefusal(screen) || screen.busy || screen.pending) throw new Error(t('codexCommands.rewindNotOpened'));
+      diagnostic.event('codex.rewind.esc_again', { workspaceId: workspace.id, sessionId });
+      await key(['Escape']);
+      if (!await settle(() => !!screen.hints?.backtrack, 3000)) throw new Error(t('codexCommands.rewindNotOpened'));
+    }
+    if (screen.hints?.backtrack === 'primed') await key(['Escape']);
     if (!await settle(() => screen.hints?.backtrack === 'browsing' && !!selectedPrompt(frame, screen))) { await leave(); throw new Error(t('codexCommands.rewindNotOpened')); }
     if (listed.length > 1) {
       await key(Array.from({ length: listed.length - 1 }, () => 'Left'));
