@@ -18,14 +18,16 @@ const bob: AccountIdentity = { cli: 'codex', email: 'bob@example.com', plan: 'pl
 const local: WorkspaceEndpoint = { kind: 'local' }, gpu: WorkspaceEndpoint = { kind: 'ssh', host: 'gpu-box' };
 
 /** A machine's CLI: the identity whose sign-in is in place, the slots, the marker; `fail` throws at a step once. */
-interface Machine { active?: AccountIdentity; slots: Map<string, AccountIdentity>; pending?: CliStatus['pending']; fail?: string }
+interface Machine { active?: AccountIdentity; slots: Map<string, AccountIdentity>; pending?: CliStatus['pending']; fail?: string; stamp?: string; statuses?: number }
 function fakeOps(machines: Map<string, Machine>) {
   const of = (endpoint: WorkspaceEndpoint) => machines.get(endpointKey(endpoint))!;
   const trip = (machine: Machine, step: string) => { if (machine.fail === step) { machine.fail = undefined; throw new Error('SSH connection lost'); } };
   return {
     async status(endpoint: WorkspaceEndpoint, _cli: AccountCli): Promise<CliStatus> {
-      const machine = of(endpoint); trip(machine, 'status');
-      return { system: 'Linux', route: machine.active ? 'account' : 'signed-out', ...(machine.active && { identity: machine.active }), active: machine.active ? 'present' : 'absent',
+      const machine = of(endpoint);
+      machine.statuses = (machine.statuses ?? 0) + 1;
+      trip(machine, 'status');
+      return { system: 'Linux', ...(machine.stamp && { stamp: machine.stamp }), route: machine.active ? 'account' : 'signed-out', ...(machine.active && { identity: machine.active }), active: machine.active ? 'present' : 'absent',
         items: [], slots: [...machine.slots].map(([slot, identity]) => ({ slot, holds: true, identity })), ...(machine.pending && { pending: machine.pending }) };
     },
     async scan() { return []; },
@@ -156,5 +158,35 @@ test('Antigravity\'s quota groups are kept per account', async () => {
     service.observe({ workspaceId: 'w', sessionId: 's', paneId: '%2', statusLineManaged: true, statusLine: { sessionId: 's', modelId: 'gemini',
       agyQuota: { current: 'gemini', groups: { gemini: { fiveHour: { usedPercentage: 18 } }, '3p': { sevenDay: { usedPercentage: 72 } } } } } as never }, { kind: 'local', agent: 'agy' });
     assert.deepEqual(store.account(accountKey(carol))!.usage!.groups, { gemini: { fiveHour: { usedPercentage: 18 } }, '3p': { sevenDay: { usedPercentage: 72 } } });
+  } finally { await cleanup(); }
+});
+
+test('unprompted, the CLI is asked again only for a machine never checked or when its sign-in file\'s fingerprint changed', async () => {
+  const machine: Machine = { active: alice, slots: new Map(), stamp: '11:100:5' };
+  const { service, store, cleanup } = setup(new Map([['local', machine]]));
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  const poll = (stamp?: string) => service.observe({ ...running('w1', 's1', 20), ...(stamp && { accountStamp: stamp }) }, folder(local));
+  try {
+    poll('11:100:5');
+    await settle();
+    assert.equal(machine.statuses, 1, 'never checked: once');
+    assert.equal(store.cli('local', 'codex')?.stamp, '11:100:5');
+    for (let i = 0; i < 5; i++) { poll('11:100:5'); poll(); }
+    await settle();
+    assert.equal(machine.statuses, 1, 'the same fingerprint (or none reported): the last check stands');
+    machine.active = bob; machine.stamp = '11:130:9';
+    poll('11:130:9');
+    await settle();
+    assert.equal(machine.statuses, 2, 'the file changed: asked again');
+    assert.equal(store.cli('local', 'codex')?.current, accountKey(bob));
+    poll('11:130:9'); poll('11:130:9');
+    await settle();
+    assert.equal(machine.statuses, 2);
+    machine.fail = 'status';
+    poll('12:0:1');
+    await settle();
+    poll('12:0:1');
+    await settle();
+    assert.equal(machine.statuses, 3, 'a failed check is not retried for the same fingerprint');
   } finally { await cleanup(); }
 });

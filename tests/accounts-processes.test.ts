@@ -4,13 +4,13 @@
 // kinds; the scan's own commands are not. The machine's other processes may be listed too: only ours are asserted.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Transport } from '../src/backend/transport';
 import { AccountOps, parseProcesses, processKind } from '../src/backend/accounts';
-import { elapsedSeconds } from '../src/backend/account-scripts';
+import { credentialStampScript, elapsedSeconds, parseCredentialStamp } from '../src/backend/account-scripts';
 
 const posix = process.platform !== 'win32';
 
@@ -68,4 +68,25 @@ test('stand-in Codex and Antigravity processes are found, with their kinds', { s
     for (const child of children) child.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the sign-in file\'s fingerprint the polls read: inode, size and mtime, or absent', { skip: !posix && 'POSIX only' }, async () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'lectern-acct-stamp-'));
+  const stamp = (cli: 'codex' | 'agy', env: Record<string, string> = {}) => new Promise<string>((resolve, reject) =>
+    execFile('/bin/sh', ['-c', credentialStampScript(cli)], { env: { PATH: '/usr/bin:/bin', HOME: home, ...env } }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+  const expected = (file: string) => { const st = statSync(file); return `${st.ino}:${st.size}:${Math.floor(st.mtimeMs / 1000)}`; };
+  try {
+    assert.equal(parseCredentialStamp(await stamp('agy')), 'absent');
+    const token = path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    mkdirSync(path.dirname(token), { recursive: true });
+    writeFileSync(token, '{"token":{}}');
+    assert.equal(parseCredentialStamp(await stamp('agy')), expected(token));
+    writeFileSync(token, '{"token":{"refresh_token":"another"}}');
+    assert.equal(parseCredentialStamp(await stamp('agy')), expected(token), 'a new sign-in changes it');
+    const codexHome = path.join(home, 'codex');
+    mkdirSync(codexHome);
+    writeFileSync(path.join(codexHome, 'auth.json'), '{}');
+    assert.equal(parseCredentialStamp(await stamp('codex', { CODEX_HOME: codexHome })), expected(path.join(codexHome, 'auth.json')));
+    assert.equal(parseCredentialStamp(await stamp('codex')), 'absent', '~/.codex without CODEX_HOME');
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

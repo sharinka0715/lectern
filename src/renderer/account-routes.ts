@@ -5,7 +5,7 @@ import type { AccountCli, AccountRoute, AccountUnsupported, MachineCliAccounts }
 import { cliName } from "./account-parts";
 
 const REASONS: Record<AccountUnsupported, MessageKey> = {
-  "keyring-linux": "accounts.reasonKeyringLinux", "keyring-remote-mac": "accounts.reasonKeyringRemoteMac", "agy-remote-mac": "accounts.reasonAgyRemoteMac",
+  "keyring-linux": "accounts.reasonKeyringLinux", "keyring-mac": "accounts.reasonKeyringMac", "agy-remote-mac": "accounts.reasonAgyRemoteMac",
   "secrets-backend": "accounts.reasonKeyringLinux", symlink: "accounts.reasonSymlink", elsewhere: "accounts.reasonElsewhere",
 };
 const ROUTES: Partial<Record<AccountRoute, MessageKey>> = {

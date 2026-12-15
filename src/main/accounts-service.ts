@@ -13,9 +13,6 @@ import {
 import { slotName, type AccountOps, type CliStatus, type StepReply } from '../backend/accounts';
 import type { AccountsStore } from './accounts-store';
 
-/** How long a machine's check stands while its conversations report quota (it is checked again after). */
-const RECHECK_MS = 10 * 60_000;
-
 export interface AccountsDeps {
   ops: Pick<AccountOps, 'status' | 'scan' | 'stash' | 'place' | 'commit' | 'discard' | 'forget'>;
   store: AccountsStore;
@@ -42,7 +39,8 @@ export function unsupportedReason(endpoint: WorkspaceEndpoint, cli: AccountCli, 
   const remoteMac = status.system === 'Darwin' && endpoint.kind !== 'local';
   if (cli === 'agy') return remoteMac ? 'agy-remote-mac' : undefined;
   if (status.store === 'keyring' && status.system !== 'Darwin') return 'keyring-linux';
-  if ((status.store === 'keyring' || status.store === 'auto') && remoteMac) return 'keyring-remote-mac';
+  // Its value (a long JSON) cannot go back through `security -i` without its arguments (account-scripts.ts KEYCHAIN_VALUE_MAX).
+  if ((status.store === 'keyring' || status.store === 'auto') && status.system === 'Darwin') return 'keyring-mac';
   return undefined;
 }
 
@@ -50,6 +48,8 @@ export class AccountsService {
   /** Running conversations of Codex / Antigravity, by `workspaceId\nsessionId`: when they last reported running. */
   private readonly running = new Map<string, number>();
   private readonly checks = new Map<string, Promise<MachineCliAccounts>>();
+  /** The sign-in file's fingerprint Lectern last checked the machine's CLI at (or decided to), by machine\ncli. */
+  private readonly stamps = new Map<string, string>();
   /** Machines (machine\ncli) with a switch or a new sign-in under way: their checks and readings wait. */
   private readonly busy = new Set<string>();
   private emitTimer?: ReturnType<typeof setTimeout>;
@@ -122,7 +122,9 @@ export class AccountsService {
     const value: MachineCliAccounts = {
       route: status.route, ...(current && { current }), saved, ...(expired.length && { expired }), ...(reason && { reason }), ...(keychain && { keychain }),
       ...(status.pending && { pending: { kind: status.pending.kind, ...(from && { from }), ...(to && { to }) } }), checkedAt: now,
+      ...(status.stamp && { stamp: status.stamp }),
     };
+    if (status.stamp) this.stamps.set(`${machine}\n${cli}`, status.stamp);
     this.store.setMachine(machine, endpoint, cli, value, status.system);
     this.emitSoon();
     return value;
@@ -353,10 +355,13 @@ export class AccountsService {
 
   /**
    * A conversation's snapshot (every reader's, shown or not): a running Codex or Antigravity conversation's quota is the
-   * latest reading of the account its machine's CLI is signed in as. A machine not checked yet (or a while ago) is
-   * checked in the background; its readings count from then on.
+   * latest reading of the account its machine's CLI is signed in as. Who that is was checked when the screens asked
+   * (Settings, the switch dialog, a new chat's row) or a switch ran; unprompted, the CLI is asked again (an app-server
+   * started, a token refreshed) only for a machine never checked, or when the poll's fingerprint of its sign-in file
+   * (`accountStamp`) differs from the one it was checked at. Readings count once it is known.
    */
-  observe(snapshot: { workspaceId: string; sessionId: string; paneId?: string; statusLine?: Parameters<typeof usageFromStatusLine>[1]; statusLineManaged?: boolean },
+  observe(snapshot: { workspaceId: string; sessionId: string; paneId?: string; statusLine?: Parameters<typeof usageFromStatusLine>[1]; statusLineManaged?: boolean;
+    accountStamp?: string },
     workspace: WorkspaceEndpoint & { agent?: string }): void {
     if (!isAccountCli(workspace.agent)) return;
     const cli = workspace.agent, session = `${snapshot.workspaceId}\n${snapshot.sessionId}`, now = this.now();
@@ -365,8 +370,11 @@ export class AccountsService {
     const endpoint: WorkspaceEndpoint = { kind: workspace.kind, ...(workspace.host && { host: workspace.host }), ...(workspace.port && { port: workspace.port }) };
     const machine = endpointKey(endpoint), key = `${machine}\n${cli}`;
     if (this.busy.has(key)) return;
-    const entry = this.store.cli(machine, cli);
-    if (!entry || now - entry.checkedAt > RECHECK_MS) void this.check(endpoint, cli).catch(() => undefined);
+    const entry = this.store.cli(machine, cli), seen = this.stamps.get(key) ?? entry?.stamp, stamp = snapshot.accountStamp;
+    if (!entry && !this.stamps.has(key) || entry && stamp !== undefined && stamp !== seen) {
+      this.stamps.set(key, stamp ?? '');
+      void this.check(endpoint, cli).catch(() => undefined);
+    }
     const usage = usageFromStatusLine(cli, snapshot.statusLineManaged ? snapshot.statusLine : undefined, now);
     if (!usage || !entry?.current || entry.route !== 'account') return;
     const title = this.deps.title?.(snapshot.workspaceId, snapshot.sessionId);

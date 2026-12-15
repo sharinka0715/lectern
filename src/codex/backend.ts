@@ -34,6 +34,7 @@ import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, typ
 import { codexBoxHolds, codexGuardGap, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexExecutionMode, codexObservation } from './observation';
+import { credentialStampScript, parseCredentialStamp } from '../backend/account-scripts';
 import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOutput } from './models';
 import { codexSwitchCommand, codexSwitchOutcome } from './settings';
 import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
@@ -568,7 +569,9 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
   }
   /** One target command: the panes, the session's pane captured with styles, and its thread's rollout from the cursor. */
   private pollScript(sessionId: string, thread: string | undefined, state: ReadState | undefined, separator: string, listSubagents = false, sweep = false, key?: string): string {
-    return `${sweep ? `${zstSweep()}\n` : ''}lectern_panes=$(${codexPaneProbe(this.tmux)})
+    return `${sweep ? `${zstSweep()}\n` : ''}${credentialStampScript('codex')}
+printf '\\0'
+lectern_panes=$(${codexPaneProbe(this.tmux)})
 printf '%s\\0' "$lectern_panes"
 p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId.toLowerCase())} 'tolower($7) == s && $6 == "0" {print $1; exit}')
 if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-t')} "$p" 2>/dev/null; fi
@@ -618,7 +621,8 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, thread, state, separator, listSubagents, this.sweepsZst(workspace), key), { tag: 'codex.poll', maxBytes: 40 * 1024 * 1024 });
       const at = stdout.indexOf(separator);
       if (at < 0) throw new Error('Incomplete Codex CLI poll response');
-      const [paneText = '', capture = '', ...part] = stdout.subarray(0, at).toString('utf8').split('\0');
+      const [stampText = '', paneText = '', capture = '', ...part] = stdout.subarray(0, at).toString('utf8').split('\0');
+      const accountStamp = parseCredentialStamp(stampText);
       const pane = parseCodexPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
       const live = !!pane && codexAlive(pane);
       const screen = live ? parseCodexScreen(capture) : undefined;
@@ -695,6 +699,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
         ...(observation && { statusLine: observation, statusLineManaged: true }), ...(catalog?.codex && { endpointBilling: codexEndpointBilling(catalog.codex.route) }),
+        ...(accountStamp && { accountStamp }),
         ...(live && { terminalFrame: frame(pane!, capture) }), ...(nativeStartedAt !== undefined && { nativeStartedAt }), ...(subagents && { subagents }),
         screenCapturedAt: new Date().toISOString(), cli: { kind: 'codex', read } };
     });

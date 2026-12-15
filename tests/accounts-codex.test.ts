@@ -74,6 +74,7 @@ test('reads who Codex is signed in as: email, ChatGPT workspace and plan', { ski
   assert.equal(machine.current, keyOf('alice@example.com', 'Acme'));
   assert.deepEqual(machine.saved, []);
   assert.equal(store.account(machine.current!)?.plan, 'team');
+  assert.match(machine.stamp ?? '', /^\d+:\d+:\d+$/, 'auth.json\'s fingerprint, for later polls to compare');
 });
 
 test('a new sign-in moves the current one into its account and leaves Codex signed out until the user signs in', { skip }, async () => {

@@ -10,7 +10,7 @@ import { openAccountDialog, switchBlock } from "./AccountSwitchDialog";
 import { machineNameOf } from "./accounts-state";
 
 export function DraftAccount({ workspace, machineName, disabled }: { workspace: Workspace; machineName: string; disabled?: boolean }) {
-  const found = useMachineAccount(workspace);
+  const found = useMachineAccount(workspace, true);
   if (!found) return null;
   const { cli, entry, record, key, endpoint } = found;
   const machine: AccountMachine = { key, name: endpoint.kind === "local" ? t("accounts.local") : machineName, endpoint, local: endpoint.kind === "local" };

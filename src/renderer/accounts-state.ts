@@ -75,9 +75,10 @@ export function machineNameOf(key: string): string {
 }
 
 const requested = new Map<string, number>();
-/** The account a folder's machine uses for its CLI (Codex, Antigravity): checked once in a while when Lectern does not
- * know it yet (a machine not connected is left alone). */
-export function useMachineAccount(workspace?: Pick<Workspace, "kind" | "host" | "port" | "agent">):
+/** The account a folder's machine uses for its CLI (Codex, Antigravity). Checked (the CLI asked, through the main
+ * process) when Lectern does not know it yet, and with `onShow` (a new chat's account row) each time the row appears
+ * (once per 30 seconds per machine); otherwise the last check stands. A machine not connected is left alone. */
+export function useMachineAccount(workspace?: Pick<Workspace, "kind" | "host" | "port" | "agent">, onShow = false):
   { key: string; cli: AccountCli; endpoint: WorkspaceEndpoint; entry?: MachineCliAccounts; record?: AccountRecord } | undefined {
   const known = useAccounts();
   const cli = workspace?.agent === "codex" || workspace?.agent === "agy" ? workspace.agent : undefined;
@@ -85,13 +86,13 @@ export function useMachineAccount(workspace?: Pick<Workspace, "kind" | "host" | 
   const entry = cli ? machineCli(known, key, cli) : undefined;
   const endpoint: WorkspaceEndpoint | undefined = workspace && (workspace.kind === "ssh" ? { kind: "ssh", host: workspace.host, ...(workspace.port && { port: workspace.port }) } : { kind: "local" });
   useEffect(() => {
-    if (!cli || !endpoint || entry || !window.desktop?.refreshAccounts) return;
+    if (!cli || !endpoint || (entry && !onShow) || !window.desktop?.refreshAccounts) return;
     if (endpoint.kind === "ssh" && machineConnection(key)?.state !== "ok") return;
     const id = `${key}\n${cli}`;
-    if (Date.now() - (requested.get(id) ?? 0) < 10 * 60_000) return;
+    if (Date.now() - (requested.get(id) ?? 0) < (onShow ? 30_000 : 10 * 60_000)) return;
     requested.set(id, Date.now());
     void window.desktop.refreshAccounts([endpoint], [cli]).then(setAccountsState, () => {});
-  }, [key, cli, !!entry]);
+  }, onShow ? [key, cli] : [key, cli, !!entry]);
   if (!cli || !endpoint) return undefined;
   const record = entry && (entry.route === "account" || entry.route === "unverified") ? accountOf(known, entry.current) : undefined;
   return { key, cli, endpoint, ...(entry && { entry }), ...(record && { record }) };

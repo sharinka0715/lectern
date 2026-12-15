@@ -1301,7 +1301,7 @@ export class Controller extends EventEmitter {
           (['model', 'effort'] as const).find(kind => focusedSettingCommandHistory(result.viewport!, `/${kind}`) !== undefined) : undefined,
         settingBusy,
         trustBusy, terminalControl: watch.snapshot.terminalControl,
-        statusLineManaged, statusLine, endpointBilling: result.endpointBilling, dialogHooks,
+        statusLineManaged, statusLine, endpointBilling: result.endpointBilling, accountStamp: result.accountStamp, dialogHooks,
         settings: handle ? this.settingsCache.state(handle, this.catalogs.get(watch.workspace, this.settingsFile(watch)), statusLine) : undefined,
         executionMode: watch.settingsHandle ? this.executionModes.get(watch.settingsHandle) : undefined,
         executionModeLastObserved: !!watch.settingsHandle && !executionMode && this.executionModes.has(watch.settingsHandle),

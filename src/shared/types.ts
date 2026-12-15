@@ -585,6 +585,8 @@ export interface SessionSnapshot {
   statusLine?: NativeStatusLineObservation;
   /** Current connection's CLI login category, not the historical conversation's payer. */
   endpointBilling?: EndpointBilling;
+  /** Codex, Antigravity: the fingerprint of the machine's sign-in file at this read (accounts-service.ts observe). */
+  accountStamp?: string;
   executionMode?: import('../core/session-telemetry').ExecutionModeObservation;
   executionModeLastObserved?: boolean;
   contextUsage?: import('../core/session-telemetry').ContextUsageObservation;

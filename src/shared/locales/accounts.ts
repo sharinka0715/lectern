@@ -45,7 +45,7 @@ export const accounts = {
   routeUnknown: ['还不知道（还没检查过）', 'Not known yet (not checked)'],
   routeUnverified: ['登录信息没能核对', 'The sign-in could not be checked'],
   reasonKeyringLinux: ['Codex 配置成把登录信息存进系统密钥环，Linux 上暂不支持切换', 'Codex keeps its sign-in in the system keyring, which Lectern cannot switch on Linux yet'],
-  reasonKeyringRemoteMac: ['Codex 把登录信息存在那台 Mac 的钥匙串里，远程 Mac 暂不支持切换（授权框会弹在那台 Mac 上）', 'Codex keeps its sign-in in that Mac\'s keychain: switching a remote Mac is not supported yet (the authorization dialog would show on that Mac)'],
+  reasonKeyringMac: ['Codex 把登录信息存在 Mac 的钥匙串里，Lectern 没法在不把它放进命令行参数的情况下写回，暂不支持切换', 'Codex keeps its sign-in in the Mac keychain, which Lectern cannot write back without putting it in a command line, so switching is not supported yet'],
   reasonAgyRemoteMac: ['远程 Mac 上的 Antigravity 暂不支持切换：钥匙串授权框会弹在那台 Mac 的屏幕上', 'Antigravity on a remote Mac cannot be switched yet: the keychain authorization dialog would show on that Mac\'s screen'],
   reasonSymlink: ['登录信息是符号链接，Lectern 不搬动它', 'The sign-in is a symbolic link, which Lectern does not move'],
   reasonElsewhere: ['{cli} 还从别处读到登录信息（如系统密钥环），Lectern 搬不动它', '{cli} also finds a sign-in elsewhere (such as a system keyring), which Lectern cannot move'],

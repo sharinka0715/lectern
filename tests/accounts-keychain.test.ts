@@ -5,10 +5,9 @@
 // agy is a stand-in that reports signed out. The authorization dialog itself cannot be automated: manual acceptance.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { Transport } from '../src/backend/transport';
 import { AccountOps, slotName } from '../src/backend/accounts';
 import { accountKey, type AccountIdentity } from '../src/shared/accounts';
 
@@ -17,7 +16,6 @@ const security = (...args: string[]) => execFileSync('security', args, { stdio: 
 
 test('Antigravity\'s keychain items: moved to the slot and back unchanged, updated in place with their access list kept', { skip: !mac && 'macOS only' }, async () => {
   const root = mkdtempSync('/tmp/lectern-kc-'), home = path.join(root, 'home'), keychain = path.join(root, 'test.keychain-db');
-  const saved = process.env.HOME;
   try {
     mkdirSync(path.join(home, '.gemini', 'antigravity-cli'), { recursive: true });
     // A stand-in agy: signed out (the switch checks who it is only after a sign-out).
@@ -33,8 +31,15 @@ test('Antigravity\'s keychain items: moved to the slot and back unchanged, updat
     const access = () => security('dump-keychain', '-a', keychain).split(/\n(?=keychain: )/).find(item => item.includes('"gemini"'))!
       .replace(/^.*(?:mdat|cdat).*$/gm, '');
     const before = access();
-    process.env.HOME = home;
-    const ops = new AccountOps(new Transport(), { codex: 'codex', agy }, keychain);
+    // `security` through a wrapper that logs its arguments: no value may ever be among them (ps shows every user's).
+    const bin = path.join(root, 'bin'), log = path.join(root, 'security-argv.log');
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'security'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexec /usr/bin/security "$@"\n`);
+    chmodSync(path.join(bin, 'security'), 0o755);
+    const env = { PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'), HOME: home, LC_ALL: 'C' };
+    const transport = { run: (_machine: unknown, script: string) => new Promise<{ stdout: Buffer; stderr: string }>((resolve, reject) =>
+      execFile('/bin/sh', ['-c', script], { env, cwd: home, timeout: 60_000 }, (error, stdout, stderr) => error && !stdout ? reject(error) : resolve({ stdout: Buffer.from(stdout), stderr }))) };
+    const ops = new AccountOps(transport as never, { codex: 'codex', agy }, keychain);
     const local = { kind: 'local' as const };
     const carolId: AccountIdentity = { cli: 'agy', email: 'carol@example.com' }, daveId: AccountIdentity = { cli: 'agy', email: 'dave@example.com' };
     const slot = (identity: AccountIdentity) => path.join(home, '.lectern', 'accounts', 'agy', slotName(accountKey(identity)));
@@ -60,8 +65,10 @@ test('Antigravity\'s keychain items: moved to the slot and back unchanged, updat
     assert.deepEqual(await ops.stash(local, carolId, 'login'), { ok: true, moved: true });
     assert.throws(() => security('find-generic-password', '-s', 'gemini', '-a', 'antigravity', keychain));
     assert.equal(readFileSync(path.join(slot(carolId), 'kc-antigravity'), 'utf8').trim(), carol);
+    const runs = readFileSync(log, 'utf8');
+    assert.match(runs, /^-i$/m, 'values went back through security -i');
+    for (const secret of [carol, dave, carol.slice(18, 60), dave.slice(18, 60)]) assert.ok(!runs.includes(secret), 'a value among security\'s arguments');
   } finally {
-    if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved;
     try { security('delete-keychain', keychain); } catch { /* not created */ }
     rmSync(root, { recursive: true, force: true });
   }

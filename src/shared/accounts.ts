@@ -25,7 +25,7 @@ export type AccountRoute = 'account' | 'signed-out' | 'apikey' | 'custom' | 'gat
 export const NO_ACCOUNT_ROUTES: readonly AccountRoute[] = ['apikey', 'custom', 'gateway', 'adc', 'other'];
 
 /** Why a sign-in cannot be moved (AccountRoute `unsupported`, or a switch refused). */
-export type AccountUnsupported = 'keyring-linux' | 'keyring-remote-mac' | 'agy-remote-mac' | 'secrets-backend' | 'symlink' | 'elsewhere';
+export type AccountUnsupported = 'keyring-linux' | 'keyring-mac' | 'agy-remote-mac' | 'secrets-backend' | 'symlink' | 'elsewhere';
 
 /** An account's latest quota: Codex CLI's windows, or Antigravity CLI's two groups; where and when it was read. */
 export interface AccountUsage {
@@ -60,6 +60,9 @@ export interface MachineCliAccounts {
   /** A switch or a new sign-in that has not finished (the machine's marker). */
   pending?: { kind: 'switch' | 'login'; from?: string; to?: string };
   checkedAt: number;
+  /** The sign-in file's fingerprint at that check (inode:size:mtime, or `absent`): a conversation poll reporting another
+   * one is what makes Lectern check again unprompted. */
+  stamp?: string;
   /** The check failed (the machine unreachable, an unreadable reply). */
   error?: string;
 }

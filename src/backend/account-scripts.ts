@@ -37,6 +37,12 @@ const STORES = {
     { service: 'gemini', account: 'antigravity', file: 'kc-antigravity' }, { service: 'gemini', account: 'antigravity-unified', file: 'kc-antigravity-unified' }] },
 } as const;
 
+/** The longest keychain value written back (characters). It goes to `security -i` on its standard input, one command
+ * line (never in a process's arguments, which every user of a Mac can list with ps), and that line must fit
+ * `security`'s line buffer; a value with characters needing quotes is refused too. go-keyring's values (Antigravity:
+ * "go-keyring-base64:" and base64) fit; one that does not is never deleted or replaced. */
+export const KEYCHAIN_VALUE_MAX = 3500;
+
 /** A top-level key of config.toml (before the first table), its value unquoted. */
 const TOP_KEY_AWK = `/^[ \\t]*\\[/ { exit }
 { line = $0; sub(/^[ \\t]+/, "", line)
@@ -52,7 +58,8 @@ const TOP_KEY_AWK = `/^[ \\t]*\\[/ { exit }
 /** What every account command starts with: the header, the machine's system, the CLI's store and Lectern's slots for
  * it, and the helpers (keychain access only on this Mac, and only where the CLI keeps its sign-in there). */
 function prelude({ cli, command, local, keychain }: AccountScriptOptions): string {
-  const kc = keychain ? ` ${q(keychain)}` : '';
+  if (keychain !== undefined && !/^[\w./-]+$/.test(keychain)) throw new Error('A test keychain path is plain');
+  const kc = keychain ? ` ${q(keychain)}` : '', kcLine = keychain ? ` "${keychain}"` : '';
   const codex = cli === 'codex' ? `lectern_home=\${CODEX_HOME:-$HOME/.codex}
 lectern_top() { [ -f "$lectern_home/config.toml" ] && LC_ALL=C awk -v key="$1" ${q(TOP_KEY_AWK)} "$lectern_home/config.toml" 2>/dev/null; }
 lectern_codex_key() { lectern_d=$(cd "$lectern_home" 2>/dev/null && pwd -P) || return 1; printf 'cli|%s' "$(printf '%s' "$lectern_d" | shasum -a 256 2>/dev/null | cut -c 1-16)"; }
@@ -72,7 +79,13 @@ lectern_cmd=${q(command)}
 V="$HOME/.lectern/accounts/${cli}"
 ${codex}lectern_kc_has() { security find-generic-password -s "$1" -a "$2"${kc} >/dev/null 2>&1; }
 lectern_kc_read() { security find-generic-password -s "$1" -a "$2" -w${kc} > "$3" 2>/dev/null; }
-lectern_kc_write() { lectern_v=$(cat "$3") && security add-generic-password -U -s "$1" -a "$2" -X "$(printf '%s' "$lectern_v" | od -An -tx1 | tr -d ' \\n')"${kc} >/dev/null 2>&1; }
+lectern_kc_fits() { lectern_v=$(cat "$1" 2>/dev/null) || return 1; case $lectern_v in (''|*[!A-Za-z0-9+/=:._-]*) return 1 ;; esac; [ "\${#lectern_v}" -le ${KEYCHAIN_VALUE_MAX} ]; }
+lectern_kc_write() {
+ lectern_kc_fits "$3" || return 2
+ printf 'add-generic-password -U -s "%s" -a "%s" -w %s%s\\n' "$1" "$2" "$lectern_v" ${q(kcLine)} | security -i >/dev/null 2>&1
+ lectern_w=$(security find-generic-password -s "$1" -a "$2" -w${kc} 2>/dev/null)
+ [ "$lectern_w" = "$lectern_v" ]
+}
 lectern_kc_del() { security delete-generic-password -s "$1" -a "$2"${kc} >/dev/null 2>&1; }
 lectern_dir() {
  for lectern_d in "$HOME/.lectern" "$HOME/.lectern/accounts" "$V" \${1:+"$V/$1"}; do
@@ -156,6 +169,7 @@ const slotFiles = (cli: AccountCli) => [STORES[cli].file, ...STORES[cli].items.m
  * (`pending=<switch|login> <from> <to>`), and where the CLI's own sign-in is (`active=…`, `item=<file>` per keychain item). */
 function listing(cli: AccountCli): string {
   return `lectern_active=${STORES[cli].active}
+lectern_field stamp "$(${credentialStampScript(cli)})"
 if [ -L "$lectern_active" ]; then lectern_field active symlink; elif [ -e "$lectern_active" ]; then lectern_field active present; else lectern_field active absent; fi
 if [ "$lectern_kc_on" = 1 ]; then
 ${items(cli, (svc, acct, file) => ` lectern_kc_has ${svc} ${acct} && lectern_field item ${file}`)}
@@ -206,12 +220,22 @@ if [ -e "$lectern_active" ]; then
  else rm -f "$V/.pending"; lectern_field error move; ${stop}; fi
 fi
 if [ "$lectern_kc_on" = 1 ]; then
-${items(cli, (svc, acct, file) => ` if lectern_kc_has ${svc} ${acct}; then
-  rm -f "$V/${slot}/"${file}
+${items(cli, (svc, acct, file) => ` rm -f "$V/${slot}/"${file}
+ if lectern_kc_has ${svc} ${acct}; then
   if lectern_kc_read ${svc} ${acct} "$V/${slot}/"${file}; then chmod 600 "$V/${slot}/"${file}; lectern_moved=1; lectern_kc=1
-   [ ${q(step.kind)} = login ] && lectern_kc_del ${svc} ${acct}
   else rm -f "$V/${slot}/"${file}; lectern_field error keychain; fi
  fi`)}
+ if [ ${q(step.kind)} = login ]; then
+  # Signing out deletes the items: only when each value can be written back later (lectern_kc_fits), else none is.
+  lectern_safe=1
+${items(cli, (_svc, _acct, file) => `  [ -f "$V/${slot}/"${file} ] && { lectern_kc_fits "$V/${slot}/"${file} || lectern_safe=0; }`)}
+  if [ "$lectern_safe" = 0 ]; then
+   [ -f "$V/${slot}/${STORES[cli].file}" ] && [ ! -e "$lectern_active" ] && mv "$V/${slot}/${STORES[cli].file}" "$lectern_active"
+${items(cli, (_svc, _acct, file) => `   rm -f "$V/${slot}/"${file}`)}
+   rm -f "$V/.pending"; lectern_field error keychain-value; ${stop}
+  fi
+${items(cli, (svc, acct, file) => `  [ -f "$V/${slot}/"${file} ] && lectern_kc_del ${svc} ${acct}`)}
+ fi
 fi
 lectern_field moved "$lectern_moved"
 if [ ${q(step.kind)} = login ] || [ "$lectern_kc" = 0 ]; then
@@ -321,3 +345,15 @@ export function elapsedSeconds(etime: string): number | undefined {
   const [, days = '0', hours = '0', minutes, seconds] = match;
   return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
 }
+
+/** Where each CLI keeps its sign-in file (shell expressions). */
+export const CREDENTIAL_FILES: Record<AccountCli, string> = { codex: STORES.codex.active.replace('$lectern_home', '${CODEX_HOME:-$HOME/.codex}'), agy: STORES.agy.active };
+/** The sign-in file's fingerprint (`inode:size:mtime`, `absent` without one), as one shell command printing it. Read in
+ * the conversation polls Lectern runs anyway (no command of its own): a changed fingerprint means the machine's account
+ * may have changed, the only time Lectern asks the CLI again unprompted (accounts-service.ts observe). */
+export function credentialStampScript(cli: AccountCli): string {
+  const file = CREDENTIAL_FILES[cli];
+  return `if [ -e ${file} ]; then stat -c '%i:%s:%Y' ${file} 2>/dev/null || stat -f '%i:%z:%m' ${file} 2>/dev/null || printf present; else printf absent; fi`;
+}
+/** Parse a fingerprint as printed (a line). */
+export const parseCredentialStamp = (text: string): string | undefined => /^(?:\d+:\d+:\d+|absent|present)$/.test(text.trim()) ? text.trim() : undefined;

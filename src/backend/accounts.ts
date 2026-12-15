@@ -7,7 +7,7 @@ import type { Workspace, WorkspaceEndpoint } from '../shared/types';
 import { accountKey, type AccountCli, type AccountIdentity, type AccountProcess, type AccountProcessKind, type AccountRoute } from '../shared/accounts';
 import {
   accountCommitScript, accountDiscardScript, accountForgetScript, accountPlaceScript, accountScanScript, accountStashScript, accountStatusScript,
-  elapsedSeconds, parseAccountReply, type AccountScriptOptions,
+  elapsedSeconds, parseAccountReply, parseCredentialStamp, type AccountScriptOptions,
 } from './account-scripts';
 
 /** The slot an account's sign-in is kept in on a machine: a hash of its key, so the path names no one. */
@@ -26,6 +26,8 @@ export interface CliStatus {
   verify?: string;
   /** Codex: cli_auth_credentials_store. */
   store?: string;
+  /** The sign-in file's fingerprint (account-scripts.ts credentialStampScript). */
+  stamp?: string;
   active: 'present' | 'absent' | 'symlink';
   /** Keychain items (their slot file names) where the CLI keeps its sign-in on this Mac. */
   items: string[];
@@ -68,6 +70,7 @@ export function parseCliStatus(cli: AccountCli, output: string): CliStatus {
     ...(one('system') && { system: one('system') }), route: route === 'account' && !identity ? 'unknown' : route,
     ...(identity && { identity }), ...(cli === 'codex' && identity && { workspaceKnown: one('routing') === '1' }),
     ...(one('verify') && { verify: one('verify') }), ...(one('store') && { store: one('store') }),
+    ...(parseCredentialStamp(one('stamp') ?? '') && { stamp: parseCredentialStamp(one('stamp') ?? '') }),
     active: active === 'present' || active === 'symlink' ? active : 'absent', items: fields.get('item') ?? [], slots,
     ...((kind === 'switch' || kind === 'login') && from && /^[0-9a-f]{16}$/.test(from) && {
       pending: { kind, from, ...(to && /^[0-9a-f]{16}$/.test(to) && { to }) } }),
