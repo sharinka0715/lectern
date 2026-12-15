@@ -1956,13 +1956,14 @@ function ChatPane({ view, resumes, setResume }: {
     : folderGroups(orderProjects(workspaces.filter(item => machineKey(item) === machineKey(workspace)), prefs.projectOrder)).map(group =>
       group.members.find(member => member.id === workspace.id) ?? group.members.find(member => cliOf(member) === cliOf(workspace)) ?? draftFolder(group.lead));
   /** The new chat moves to another folder (on the same machine): the typed text with it (not copied, and not over text
-   * already waiting there), its model, effort and launch mode too unless `reset` (another CLI's folder: models and
-   * efforts are each CLI's own), when only full access goes with it. */
+   * already waiting there), its model, effort, launch mode and settings file too unless `reset` (another CLI's folder:
+   * models, efforts and settings files are each CLI's own), when only full access goes with it. */
   function moveDraft(from: Workspace, to: Workspace, reset = false) {
     const fromKey = draftKey(from.id, ""), toKey = draftKey(to.id, "");
     if (draft) unsentDrafts.set(toKey, mergeDraft(unsentDrafts.get(toKey) ?? "", draft));
     unsentDrafts.delete(fromKey);
-    if (reset) { launchChoicesByFolder.delete(to.id); keepLaunchChoices(to.id, draftChoices.bypass ? { bypass: true } : {}); }
+    // Another CLI's: its own settings file format too (Claude Code's JSON, Codex CLI's TOML profile), so none.
+    if (reset) { launchChoicesByFolder.delete(to.id); keepLaunchChoices(to.id, draftChoices.bypass ? { bypass: true } : {}); setDraftFile(null); }
     else if (!launchChoicesByFolder.has(to.id)) keepLaunchChoices(to.id, draftChoices);
     launchChoicesByFolder.delete(from.id);
     // The new chat moves to the other folder in its tab.
