@@ -233,7 +233,7 @@ function ChatPane({ view, resumes, setResume }: {
   // The merged sidebar (sidebar-merge.ts): every CLI's machines, folders and conversations in one tree. Not chosen yet:
   // shown apart while the first-launch question asks (SidebarLayoutPrompt.tsx).
   const merged = sidebarMerged(prefs);
-  const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine" | "pet">(false);
+  const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine" | "pet" | "cliPaths">(false);
   const [petSettingsRequest, setPetSettingsRequest] = useState(0);
   const [filter,setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
@@ -2413,7 +2413,8 @@ function ChatPane({ view, resumes, setResume }: {
             </button>
           </div>
         )}
-        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[cliOf(workspace)]} onRecheck={() => recheckHost(workspace)}/>}
+        {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[cliOf(workspace)]} onRecheck={() => recheckHost(workspace)}
+          onLocate={info.demo ? undefined : () => setPreferencesOpen("cliPaths")}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
@@ -2768,7 +2769,7 @@ function ChatPane({ view, resumes, setResume }: {
       {overrides && <SettingsOverrideDialog {...overrides} />}
       {preferencesOpen && <PreferencesDialog key={preferencesOpen === "pet" ? petSettingsRequest : "preferences"}
         workspaces={workspaces} agent={tab} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
-        initialTab={preferencesOpen === "pet" ? "pet" : undefined}
+        initialTab={preferencesOpen === "pet" || preferencesOpen === "cliPaths" ? preferencesOpen : undefined}
         hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {releaseNotesOpen && <ReleaseNotesDialog current={info.version} onClose={() => setReleaseNotesOpen(false)} />}

@@ -33,7 +33,8 @@ function target(started = true) {
     else if (tag === 'agy.startup') out = `0|agy\n\0${idle}`;
     return { stdout: Buffer.from(out), stderr: Buffer.alloc(0), code: 0 };
   };
-  return { scripts, transport: { run } as unknown as Transport };
+  // environment: the PATH set-up a pane's shell gets (Transport.environment).
+  return { scripts, transport: { run, environment: () => '' } as unknown as Transport };
 }
 /** What ConversationSettingsStore keeps, in memory. */
 function memory(): AgyConversationMemory & { files: Map<string, string | null> } {

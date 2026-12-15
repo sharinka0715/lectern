@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Copy, Loader2, RefreshCw, X } from "lucide-react";
-import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, codexVersionNotice, CODEX_UPDATE, TESTED_CODEX, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
+import { AlertTriangle, Check, Copy, Loader2, RefreshCw, SquareTerminal, X } from "lucide-react";
+import { installHints, machineParams, OLDEST_TESTED_CLAUDE, CLAUDE_UPDATE, outdatedClaude, agyVersionNotice, AGY_UPDATE, TESTED_AGY, codexVersionNotice, CODEX_UPDATE, TESTED_CODEX, problemText, systemLabel, toolList, toolName, type HostAgent, type HostTool, type HostTools } from "../shared/host-tools";
 import { hostMissing, type HostToolsStatus } from "./host-tools";
 import { agentWords, t, type MessageKey } from "../shared/i18n";
 import "./host-tools.css";
@@ -21,7 +21,9 @@ function CommandLine({ command }: { command: string }) {
  * system and Recheck. It has no close button; it goes away once a recheck finds both.
  * `machine`: the SSH machine's name, undefined for this computer.
  */
-export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck }: { machineKey: string; machine?: string; status: HostToolsStatus; agents?: readonly HostAgent[]; onRecheck(): void }) {
+export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck, onLocate }: { machineKey: string; machine?: string; status: HostToolsStatus; agents?: readonly HostAgent[]; onRecheck(): void;
+  /** Opens Settings → CLI locations (absent in the demo). */
+  onLocate?(): void }) {
   const missing = hostMissing(status, agents), tools = "tools" in status ? status.tools : undefined;
   if (!missing.length || !tools) return null;
   const checking = status.state === "checking";
@@ -35,7 +37,9 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
     {/* Named after the folders' CLI when they share one; Claude Code's words when they are mixed. */}
     <p>{t('hostTools.explain', agentWords(agents?.length && agents.every(agent => agent === agents[0]) ? agents[0] : undefined))}</p>
     {missing.map(tool => <ToolSteps key={tool} tool={tool} tools={tools}/>)}
+    {onLocate && missing.some(tool => tool !== 'tmux') && <p className="host-tools-note">{t('cliPaths.noticeHint')}</p>}
     <div className="host-tools-actions">
+      {onLocate && missing.some(tool => tool !== 'tmux') && <button type="button" onClick={onLocate}><SquareTerminal size={14}/>{t('cliPaths.openSettings')}</button>}
       <button type="button" onClick={onRecheck} disabled={checking}>
         {checking ? <Loader2 size={14} className="rotating"/> : <RefreshCw size={14}/>}{t(checking ? 'hostTools.checking' : 'hostTools.recheck')}
       </button>
@@ -47,9 +51,12 @@ export function HostToolsNotice({ machineKey, machine, status, agents, onRecheck
 const SIGN_IN_AFTER: Record<HostTool, MessageKey | undefined> = { tmux: undefined, claude: 'hostTools.signInAfter', agy: 'agy.signInAfter', codex: 'codex.signInAfter' };
 
 function ToolSteps({ tool, tools }: { tool: HostTool; tools: HostTools }) {
-  const hints = installHints(tools, tool);
+  const hints = installHints(tools, tool), state = tools[tool];
   return <div className="host-tools-tool" data-tool={tool}>
     <h4>{t('hostTools.installTool', { tool: toolName(tool) })}</h4>
+    {/* Found or set, but not usable: why, before how to install it. */}
+    {state?.problem && <p className="host-tools-problem" data-problem={state.problem.reason}>
+      {t('cliPaths.noticeProblem', { path: state.configured ?? state.path ?? '', problem: problemText(state.problem) })}</p>}
     {hints.length ? hints.map(hint => <div key={hint.command} className="host-tools-step">
       <span>{t(hint.label, hint.params)}</span>
       <CommandLine command={hint.command}/>

@@ -6,8 +6,9 @@
 // header and `end`; anything else (an incomplete reply) is a failed check, never a
 // missing tool.
 import { quoteShell } from './transport';
-import { PROBED_CLIS, type HostTool, type HostTools, type HostToolState } from '../shared/host-tools';
+import { PROBED_CLIS, type HostTool, type HostToolProblem, type HostTools, type HostToolState } from '../shared/host-tools';
 import type { CliKind } from '../shared/cli-kinds';
+import type { CliPaths } from '../shared/cli-paths';
 
 const HEADER = 'lectern-host-probe 1';
 /** Common install directories a non-login shell's PATH lacks; only reported, never used. */
@@ -32,18 +33,32 @@ lectern_field tz_offset "$(date +%z 2>/dev/null)"
 
 /** The probe script. `claude`, `agy`: the executables sessions launch (a test double may stand in), each CLI's own
  * name by default; `version: false` skips running them (a double may not understand --version); `timeZone` also reads
- * the machine's time zone (an SSH machine's: this computer's own is the window's). */
-export function hostProbeScript({ version = true, timeZone = false, ...commands }: Partial<Record<CliKind, string>> & { version?: boolean; timeZone?: boolean } = {}): string {
-  const claude = commands.claude ?? 'claude';
+ * the machine's time zone (an SSH machine's: this computer's own is the window's). `configured`: the paths set in
+ * Settings → CLI locations, each checked to be an executable file (and the one its name leads to); `verify`: CLIs
+ * whose directory Lectern put on the PATH itself (those and the login shell's finds), whose `--version` must succeed. */
+export function hostProbeScript({ version = true, timeZone = false, configured = {}, verify = [], ...commands }: Partial<Record<CliKind, string>> & {
+  version?: boolean; timeZone?: boolean; configured?: CliPaths; verify?: readonly CliKind[];
+} = {}): string {
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
   return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
+lectern_bounded() { if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi; }
 lectern_tool() {
  lectern_path=$(command -v "$2" 2>/dev/null) || lectern_path=
  case "$lectern_path" in (/*) ;; (*) lectern_path= ;; esac
  lectern_field "$1.path" "$lectern_path"
- if [ -n "$lectern_path" ] && [ -n "$3" ]; then
-  if command -v timeout >/dev/null 2>&1; then lectern_v=$(timeout 10 "$lectern_path" "$3" </dev/null 2>/dev/null | head -n 1)
-  else lectern_v=$("$lectern_path" "$3" </dev/null 2>/dev/null | head -n 1); fi
+ if [ -n "$lectern_path" ] && [ -n "$3" ] && [ -n "$4" ]; then
+  # A CLI on a PATH Lectern built must run there: its status and last error line too.
+  lectern_err=$(mktemp "\${TMPDIR:-/tmp}/lectern-probe.XXXXXX" 2>/dev/null) || lectern_err=/dev/null
+  lectern_v=$(lectern_bounded "$lectern_path" "$3" </dev/null 2>"$lectern_err")
+  lectern_status=$?
+  lectern_field "$1.version" "$(printf '%s\\n' "$lectern_v" | head -n 1)"
+  if [ "$lectern_status" -ne 0 ]; then
+   lectern_field "$1.status" "$lectern_status"
+   [ "$lectern_err" = /dev/null ] || lectern_field "$1.error" "$(grep -v '^[[:space:]]*$' "$lectern_err" | tail -n 1 | cut -c 1-300)"
+  fi
+  [ "$lectern_err" = /dev/null ] || rm -f "$lectern_err"
+ elif [ -n "$lectern_path" ] && [ -n "$3" ]; then
+  lectern_v=$(lectern_bounded "$lectern_path" "$3" </dev/null 2>/dev/null | head -n 1)
   lectern_field "$1.version" "$lectern_v"
  fi
  [ -z "$lectern_path" ] || return 0
@@ -63,12 +78,22 @@ fi
 for lectern_manager in brew port apt-get dnf yum zypper pacman apk npm; do
  command -v "$lectern_manager" >/dev/null 2>&1 && lectern_field manager "$lectern_manager"
 done
+lectern_configured() {
+ lectern_field "$1.configured" "$2"
+ if [ ! -e "$2" ]; then lectern_field "$1.state" missing
+ elif [ ! -f "$2" ]; then lectern_field "$1.state" notFile
+ elif [ ! -x "$2" ]; then lectern_field "$1.state" notExecutable
+ fi
+}
 lectern_tool tmux tmux -V
-${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? kind)} ${version ? '--version' : "''"}`).join('\n')}
-if [ -z "$(command -v ${quoteShell(claude)} 2>/dev/null)" ] && [ -n "$lectern_claude_path_error" ]; then
- for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do [ -x "$lectern_cli" ] && lectern_field claude.ambiguous "$lectern_cli"; done
+${PROBED_CLIS.flatMap(kind => configured[kind] ? [`lectern_configured ${kind} ${quoteShell(configured[kind]!)}`] : []).join('\n')}
+${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? kind)} ${version ? '--version' : "''"} ${version && verify.includes(kind) ? 1 : "''"}`).join('\n')}
+${(['claude', 'codex'] as const).map(kind => `if [ -z "$(command -v ${quoteShell(commands[kind] ?? kind)} 2>/dev/null)" ]; then
+ lectern_nvm_seen=0
+ for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_nvm_seen=$((lectern_nvm_seen + 1)); done
+ [ "$lectern_nvm_seen" -lt 2 ] || for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_field ${kind}.ambiguous "$lectern_cli"; done
 fi
-${timeZone ? zoneScript : ''}printf 'end\\n'
+`).join('')}${timeZone ? zoneScript : ''}printf 'end\\n'
 `;
 }
 
@@ -101,10 +126,20 @@ export function parseHostProbe(output: string): HostTools {
   // os-release values may be quoted.
   const unquote = (value?: string) => value?.replace(/^(["'])(.*)\1$/, '$2');
   const tool = (name: HostTool): HostToolState => {
-    const path = one(`${name}.path`);
+    const path = one(`${name}.path`), configured = one(`${name}.configured`), problem = toolProblem(name, path, configured);
     return { ...(path?.startsWith('/') && { path }), ...(path && one(`${name}.version`) && { version: one(`${name}.version`) }),
       ...(!path && values.has(`${name}.elsewhere`) && { elsewhere: values.get(`${name}.elsewhere`) }),
-      ...(!path && values.has(`${name}.ambiguous`) && { ambiguous: values.get(`${name}.ambiguous`) }) };
+      ...(!path && values.has(`${name}.ambiguous`) && { ambiguous: values.get(`${name}.ambiguous`) }),
+      ...(configured && { configured }), ...(problem && { problem }) };
+  };
+  // A path set in Settings that is no executable file, or is not the one the name leads to; a CLI whose --version
+  // failed (status 124: `timeout` stopped it).
+  const toolProblem = (name: HostTool, path: string | undefined, configured: string | undefined): HostToolProblem | undefined => {
+    const state = one(`${name}.state`), status = one(`${name}.status`), error = one(`${name}.error`)?.replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+    if (configured && (state === 'missing' || state === 'notFile' || state === 'notExecutable')) return { reason: state };
+    if (configured && path && path !== configured) return { reason: 'shadowed', detail: path };
+    if (path && status) return status === '124' ? { reason: 'timedOut' } : { reason: 'failed', ...(error && { detail: error }) };
+    return undefined;
   };
   const distro = [unquote(one('os_ID')), ...(unquote(one('os_ID_LIKE'))?.split(/\s+/) ?? [])]
     .filter((id): id is string => !!id).map(id => id.toLowerCase());

@@ -9,7 +9,7 @@ import { inspectSettingsFiles, mergeSettings, normalizeSettingsPath, readSetting
 import { fileIndexWorkspaceKey } from '../src/backend/file-index';
 import { HistoryIndexDiskStore } from '../src/backend/history-index-disk-store';
 import { statusLineLaunch } from '../src/backend/native-status-line';
-import { commandInvocation, quoteShell, Transport } from '../src/backend/transport';
+import { commandInvocation, quoteShell, shellEnvironment, Transport } from '../src/backend/transport';
 import { catalogKey } from '../src/main/model-catalogs';
 import { ConversationSettingsStore } from '../src/main/conversation-settings-store';
 import { WorkspaceStore } from '../src/main/store';
@@ -209,7 +209,8 @@ test('a launch without a custom path retains its original command exactly', asyn
   const transport = (backend as any).transport as Transport;
   transport.run = async () => ({ stdout: Buffer.from('/sample/bin/claude\n'), stderr: '' });
   const result = await (backend as any).launchCommand(workspace, { ...location, tmuxVersion: version }, sid, false, undefined, {}, null, nonce);
-  const prefix = `export PATH='/sample/bin':"$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"; ${callback.register}; `;
+  // The pane sets the PATH Lectern's commands use (shellEnvironment), then Claude Code's directory first.
+  const prefix = `${shellEnvironment(workspace.kind)}export PATH='/sample/bin':"$PATH"; ${callback.register}; `;
   assert.equal(result.command, prefix + 'export COLORTERM="${COLORTERM:-truecolor}"; exec ' + ['/sample/bin/claude', '--settings', inline, '--session-id', sid].map(quoteShell).join(' '));
   assert.equal(result.staged, undefined);
 });

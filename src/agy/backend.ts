@@ -362,7 +362,8 @@ export class AgyBackend implements CliBackend {
         // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
         // whether its environment, which agy gets, names an enterprise model gateway.
         const gateway = `case "\${AGY_LLM_GATEWAY_URL:-}" in ('') ;; (*) tmux set-option -p -t "$TMUX_PANE" ${PANE_GATEWAY} 1 ;; esac`;
-        const shell = `${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
+        // The pane's PATH is the tmux server's own: it sets the one Lectern's commands use (where agy is, transport.ts).
+        const shell = `${this.transport.environment(workspace)}${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
         const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
         const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(conversation ? [[PANE_CONVERSATION, conversation]] : []),
           ...(model ? [[PANE_MODEL, model]] : []), ...(choices.effort ? [[PANE_EFFORT, choices.effort]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]

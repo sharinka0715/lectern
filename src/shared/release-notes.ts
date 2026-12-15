@@ -51,6 +51,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Folder trust cards follow Claude Code 2.1.347: inside a git repository they say that Yes trusts the whole repository, and a terminal too short for the prompt offers no trust.'],
       ['macOS 上打开和往上翻较长的 Antigravity 对话更快：会话记录改用系统的 Perl 读取，不再用逐字节读取的 awk 和 tail。',
         'Long Antigravity conversations on a Mac open and page back faster: their transcripts are read with the system\'s Perl instead of awk and tail, which go a byte at a time.'],
+      ['用 nvm、fnm 等在终端配置里装的 CLI 不再被误报缺少：Lectern 先用机器的默认 shell 查找，也可在设置的「CLI 位置」里手动填写。',
+        'CLIs that a shell profile puts on the PATH, as nvm or fnm do, are no longer reported missing: Lectern looks them up with the machine\'s default shell, and Settings › CLI locations can name them.'],
     ],
   },
   {
