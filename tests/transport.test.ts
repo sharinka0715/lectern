@@ -34,6 +34,42 @@ test('non-interactive PATH uses a unique nvm installation and refuses ambiguity 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('codex in nvm joins the PATH though claude is elsewhere; several versions go by nvm\'s default version', { skip: process.platform === 'win32' ? 'POSIX shell fixture; Windows runs no local commands' : false }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lectern-nvm-codex-')), nvm = join(root, 'nvm');
+  const bin = (version: string) => join(nvm, 'versions/node', version, 'bin');
+  const install = async (version: string, name: string) => {
+    await mkdir(bin(version), { recursive: true });
+    await writeFile(join(bin(version), name), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  };
+  // claude on the PATH (a native install in ~/.local/bin), nothing else: as a Mac with Claude Code and an nvm Codex.
+  const inspect = async (claudeOnPath = true) => {
+    const command = `command() { case "$2" in (claude) return ${claudeOnPath ? 0 : 1} ;; esac; [ -x "$(printf '%s' "$PATH" | tr ':' '\\n' | while read -r d; do [ -x "$d/$2" ] && printf '%s/%s' "$d" "$2" && break; done)" ]; }`;
+    const { stdout } = await exec('/bin/sh', ['-c', `${command}\n${shellEnvironment()}printf '%s\\0%s' "$PATH" "$lectern_claude_path_error"`],
+      { env: { HOME: root, NVM_DIR: nvm, PATH: '/usr/bin:/bin' } });
+    const [path, error] = stdout.split('\0');
+    return { first: path.split(':')[0], path, error };
+  };
+  try {
+    await install('v22.17.0', 'codex');
+    assert.equal((await inspect()).first, bin('v22.17.0'), 'the one nvm version with codex');
+    await install('v20.11.1', 'codex');
+    assert.equal((await inspect()).path.includes(nvm), false, 'two and no default: none picked');
+    await mkdir(join(nvm, 'alias'), { recursive: true });
+    for (const [alias, picked] of [['22', 'v22.17.0'], ['v20.11.1', 'v20.11.1'], ['20.11', 'v20.11.1'], ['lts/*', undefined], ['node', undefined], ['2', undefined]] as const) {
+      await writeFile(join(nvm, 'alias/default'), `${alias}\n`);
+      const { first, path } = await inspect();
+      assert.equal(picked ? first : path.includes(nvm), picked ? bin(picked) : false, `default ${alias}`);
+    }
+    // Claude Code in two versions too: the default decides, and no ambiguity is reported then.
+    await install('v22.17.0', 'claude'); await install('v20.11.1', 'claude');
+    await writeFile(join(nvm, 'alias/default'), 'v20.11.1\n');
+    const both = await inspect(false);
+    assert.equal(both.first, bin('v20.11.1')); assert.equal(both.error, '');
+    await writeFile(join(nvm, 'alias/default'), 'lts/*\n');
+    assert.match((await inspect(false)).error, /Multiple nvm Claude installations/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a rehearsal (demo mode) slows every command and fails the named one before it runs', { skip: process.platform === 'win32' ? 'POSIX shell fixture; Windows runs no local commands' : false }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'lectern-rehearsal-'));
   const transport = new Transport(undefined, { rehearsal: tag => ({ delayMs: 60, error: tag === 'refused' ? 'Rehearsed failure: refused' : undefined }) });

@@ -15,6 +15,8 @@ export const hostTools = {
     'Installed at {path}, but not on the PATH Lectern uses. Link it into ~/.local/bin:'],
   pickNvm: ['nvm 里有多个 Claude Code，Lectern 不会替你挑选。链接要用的那个（例如 {path}）：',
     'nvm has several Claude Code installations and Lectern will not pick one. Link the one to use (for example {path}):'],
+  nvmDefault: ['nvm 里有多个 {cli}，Lectern 用 nvm 的默认版本（和新开的终端一样）。把要用的那个设为默认版本（例如 {version}）：',
+    'nvm has several {cli} installations, and Lectern uses nvm\'s default version as a new terminal does. Make the one to use the default (for example {version}):'],
   viaHomebrew: ['用 Homebrew 安装：', 'With Homebrew:'],
   viaMacPorts: ['用 MacPorts 安装：', 'With MacPorts:'],
   installHomebrew: ['没有找到 Homebrew，先安装它（brew.sh）：', 'Homebrew was not found. Install it first (brew.sh):'],

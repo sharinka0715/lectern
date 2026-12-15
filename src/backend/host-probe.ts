@@ -34,7 +34,6 @@ lectern_field tz_offset "$(date +%z 2>/dev/null)"
  * name by default; `version: false` skips running them (a double may not understand --version); `timeZone` also reads
  * the machine's time zone (an SSH machine's: this computer's own is the window's). */
 export function hostProbeScript({ version = true, timeZone = false, ...commands }: Partial<Record<CliKind, string>> & { version?: boolean; timeZone?: boolean } = {}): string {
-  const claude = commands.claude ?? 'claude';
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
   return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
 lectern_tool() {
@@ -65,10 +64,12 @@ for lectern_manager in brew port apt-get dnf yum zypper pacman apk npm; do
 done
 lectern_tool tmux tmux -V
 ${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? kind)} ${version ? '--version' : "''"}`).join('\n')}
-if [ -z "$(command -v ${quoteShell(claude)} 2>/dev/null)" ] && [ -n "$lectern_claude_path_error" ]; then
- for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do [ -x "$lectern_cli" ] && lectern_field claude.ambiguous "$lectern_cli"; done
+${(['claude', 'codex'] as const).map(kind => `if [ -z "$(command -v ${quoteShell(commands[kind] ?? kind)} 2>/dev/null)" ]; then
+ lectern_nvm_seen=0
+ for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_nvm_seen=$((lectern_nvm_seen + 1)); done
+ [ "$lectern_nvm_seen" -lt 2 ] || for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_field ${kind}.ambiguous "$lectern_cli"; done
 fi
-${timeZone ? zoneScript : ''}printf 'end\\n'
+`).join('')}${timeZone ? zoneScript : ''}printf 'end\\n'
 `;
 }
 

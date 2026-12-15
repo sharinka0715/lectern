@@ -177,6 +177,16 @@ export function claudeHints(tools: HostTools): InstallHint[] {
   if (tools.managers.includes('npm')) hints.push({ label: 'hostTools.viaNpm', command: 'npm install -g @anthropic-ai/claude-code@latest' });
   return hints;
 }
+/** Ways to get Codex CLI on the PATH Lectern uses: nvm's default version when nvm has several (which one Lectern
+ * then runs, shellEnvironment), a link when it is elsewhere, and npm. */
+export function codexHints(tools: HostTools): InstallHint[] {
+  const hints: InstallHint[] = [], state = tools.codex;
+  const version = state?.ambiguous?.[0]?.match(/\/versions\/node\/([^/]+)\/bin\/codex$/)?.[1];
+  if (version) hints.push({ label: 'hostTools.nvmDefault', params: { cli: 'Codex CLI', version }, command: `nvm alias default ${shellWord(version)}` });
+  else if (state?.elsewhere?.length) hints.push(linkHint('hostTools.linkIntoPath', state.elsewhere[0], 'codex'));
+  hints.push({ label: 'codex.viaNpm', command: CODEX_INSTALL });
+  return hints;
+}
 /** Antigravity CLI's official installer (https://antigravity.google/docs/getting-started). */
 export const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 export const AGY_UPDATE = 'agy update';
@@ -188,7 +198,7 @@ export function installHints(tools: HostTools, tool: HostTool): InstallHint[] {
     case 'tmux': return tmuxHints(tools);
     case 'claude': return claudeHints(tools);
     case 'agy': return [{ label: 'hostTools.officialInstaller', command: AGY_INSTALL }];
-    case 'codex': return [{ label: 'codex.viaNpm', command: CODEX_INSTALL }];
+    case 'codex': return codexHints(tools);
   }
 }
 

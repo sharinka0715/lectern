@@ -61,25 +61,45 @@ export interface CommandOptions {
 }
 export interface CommandResult { stdout: Buffer; stderr: string }
 
-/** Resolve a unique nvm installation without sourcing executable shell profiles.
- * LECTERN_LOCAL_PATH replaces the PATH of commands on this computer outright (no
- * additions, no nvm lookup): tests use it to run with tmux or claude out of reach. */
+/** Find claude and codex in nvm without sourcing executable shell profiles (nvm is usually loaded by ~/.zshrc or
+ * ~/.bashrc, which these commands never read): a CLI not on the PATH, found in exactly one nvm Node version, puts that
+ * version's bin on the PATH (with its node, which the npm-installed CLIs run on). Found in several, nvm's default
+ * version (alias/default) decides when it names a version ("22", "22.17", "v22.17.0") with exactly one match, as a
+ * new terminal's nvm would; otherwise nothing is picked (for Claude Code `lectern_claude_path_error` says so).
+ * LECTERN_LOCAL_PATH replaces the PATH of commands on this computer outright (no additions, no nvm lookup): tests use
+ * it to run with tmux or claude out of reach. */
 export function shellEnvironment(kind: Workspace['kind'] = 'ssh'): string {
   const fixed = kind === 'local' ? process.env.LECTERN_LOCAL_PATH : undefined;
   if (fixed) return `export PATH=${quoteShell(fixed)}\nlectern_claude_path_error=''\n`;
   return `export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"
 lectern_claude_path_error=''
-if ! command -v claude >/dev/null 2>&1; then
- lectern_nvm_bin=''; lectern_nvm_count=0
- for lectern_nvm_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude; do
+lectern_nvm() {
+ command -v "$1" >/dev/null 2>&1 && return 0
+ lectern_nvm_dir=\${NVM_DIR:-$HOME/.nvm}; lectern_nvm_bin=''; lectern_nvm_count=0
+ for lectern_nvm_cli in "$lectern_nvm_dir"/versions/node/*/bin/"$1"; do
   [ -f "$lectern_nvm_cli" ] && [ -x "$lectern_nvm_cli" ] || continue
   lectern_nvm_bin=\${lectern_nvm_cli%/*}; lectern_nvm_count=$((lectern_nvm_count + 1))
-  [ "$lectern_nvm_count" -lt 2 ] || break
  done
- if [ "$lectern_nvm_count" -eq 1 ]; then export PATH="$lectern_nvm_bin:$PATH"
- elif [ "$lectern_nvm_count" -gt 1 ]; then lectern_claude_path_error='Multiple nvm Claude installations found; expose the intended Claude executable in the non-interactive SSH PATH before launching.'
+ [ "$lectern_nvm_count" -gt 0 ] || return 1
+ if [ "$lectern_nvm_count" -gt 1 ]; then
+  lectern_nvm_bin=''; lectern_nvm_count=0
+  lectern_nvm_default=$(head -n 1 "$lectern_nvm_dir/alias/default" 2>/dev/null)
+  case "$lectern_nvm_default" in (v[0-9]*) ;; ([0-9]*) lectern_nvm_default=v$lectern_nvm_default ;; (*) lectern_nvm_default='' ;; esac
+  case "$lectern_nvm_default" in (*[!v0-9.]*) lectern_nvm_default='' ;; esac
+  if [ -n "$lectern_nvm_default" ]; then
+   for lectern_nvm_cli in "$lectern_nvm_dir/versions/node/$lectern_nvm_default/bin/$1" "$lectern_nvm_dir/versions/node/$lectern_nvm_default".*/bin/"$1"; do
+    [ -f "$lectern_nvm_cli" ] && [ -x "$lectern_nvm_cli" ] || continue
+    lectern_nvm_bin=\${lectern_nvm_cli%/*}; lectern_nvm_count=$((lectern_nvm_count + 1))
+   done
+  fi
+  [ "$lectern_nvm_count" -eq 1 ] || return 2
  fi
-fi\n`;
+ export PATH="$lectern_nvm_bin:$PATH"
+}
+lectern_nvm claude
+[ $? -ne 2 ] || lectern_claude_path_error='Multiple nvm Claude installations found; expose the intended Claude executable in the non-interactive SSH PATH before launching.'
+lectern_nvm codex
+`;
 }
 
 /**
