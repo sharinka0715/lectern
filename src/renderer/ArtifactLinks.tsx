@@ -14,7 +14,7 @@ import { reportActionError } from './diagnostics';
 import { adjacentFileNames, artifactPath, citedLines, findPathReferences, pathBasename, type LineRange, type OpenPath, type PathReference } from './artifact-paths';
 
 import { useArtifactResolution } from './ArtifactReferenceScope';
-import { WorkspaceImage } from './ChatImage';
+import { WorkspaceImage, type ImageSize } from './ChatImage';
 import { t } from '../shared/i18n';
 
 export function FileLink({ path, lines, onOpen, children, prose = false, inline = false }: { path: string; lines?: LineRange; onOpen: OpenPath; children: ReactNode; explicit?: boolean; prose?: boolean; inline?: boolean }) {
@@ -114,6 +114,13 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
+/** The size an `<img>` was written with (markdown-html.ts keeps `width` and `height`). */
+function imageSize(element: Element): ImageSize | undefined {
+  const value = (key: string) => { const v = element.properties[key]; return typeof v === 'string' || typeof v === 'number' ? String(v) : undefined; };
+  const width = value('width'), height = value('height');
+  return width || height ? { width, height } : undefined;
+}
+
 // GFM and formulas (`$…$`, `$$…$$`), then the reply's own fix-ups (replySyntax); KaTeX sets formulas before files are linked.
 const markdownPlugins: PluggableList = [remarkGfm, remarkMath, replySyntax];
 const filePlugins: PluggableList = [[rehypeKatex, katexOptions], linkFileText];
@@ -133,7 +140,7 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
       img: ({ src, alt, node }) => {
         if (node?.properties.dataLinkImage) return <span><ImageIcon size={13} /> {alt || t('files.image')}</span>;
         const path = typeof src === 'string' && artifactPath(src, true);
-        if (path && inlineImages) return <WorkspaceImage path={path} name={alt || pathBasename(path)} onOpen={onOpen} />;
+        if (path && inlineImages) return <WorkspaceImage path={path} name={alt || pathBasename(path)} onOpen={onOpen} size={node && imageSize(node)} />;
         return path ? <FileLink path={path} onOpen={onOpen}><ImageIcon size={13} />{alt || pathBasename(path)}</FileLink>
           : <span className="image-placeholder">{t('files.imagePlaceholder', { alt: alt || t('files.imageAttachment') })}</span>;
       },
@@ -147,10 +154,14 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
         // 图片本身可放大，包裹图片的 Markdown 链接仍使用自己的目的地址。
         const images = node.children.filter((child): child is Element => child.type === 'element' && child.tagName === 'img');
         if (!images.length) return link;
+        const sources = images.map(child => typeof child.properties.src === 'string' && artifactPath(child.properties.src, true));
+        // A picture linked to itself (a README's thumbnail that opens the original) is only the picture: it opens the same file.
+        const self = typeof path === 'string' && sources.every(src => src === path)
+          && node.children.every(child => child.type === 'element' && child.tagName === 'img' || child.type === 'text' && !child.value.trim());
         return <>{images.map((child, index) => {
-          const src = typeof child.properties.src === 'string' && artifactPath(child.properties.src, true);
-          return src && <WorkspaceImage key={index} path={src} name={String(child.properties.alt || pathBasename(src))} onOpen={onOpen} />;
-        })}{link}</>;
+          const src = sources[index];
+          return src && <WorkspaceImage key={index} path={src} name={String(child.properties.alt || pathBasename(src))} onOpen={onOpen} size={imageSize(child)} />;
+        })}{!self && link}</>;
       },
     }), [inlineImages, onOpen, locale]);
   return <Markdown remarkPlugins={html ? htmlPlugins : markdownPlugins} rehypePlugins={filePlugins} components={components}

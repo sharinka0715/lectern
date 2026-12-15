@@ -63,6 +63,17 @@ export function relativeToFile(file: string, path: string): string {
   return (parent && parent !== '.' ? parent.replace(/\/$/, '') : '.') + '/' + path;
 }
 
+/** A relative path that stays in its directory or below it (`a/../b` does, `../b` does not). */
+export function staysBelow(path: string): boolean {
+  if (!isRelativePath(path)) return false;
+  let depth = 0;
+  for (const part of path.replace(/\\/g, '/').split('/')) {
+    if (part === '..') { if (--depth < 0) return false; }
+    else if (part && part !== '.') depth++;
+  }
+  return true;
+}
+
 /** A relative path written in the (absolute, POSIX) directory `cwd`, as an absolute path. */
 export function pathFromCwd(cwd: string, path: string): string {
   if (!isRelativePath(path)) return path;

@@ -69,6 +69,12 @@ export const releaseNotes: ReleaseNote[] = [
         'After a Codex rewind on a slower machine, the conversation before the rewind point no longer disappears from Lectern.'],
       ['Codex 的旁问（/side）在侧边那一轮还没收尾时也能关上，不再挡住输入框。',
         'Codex\'s side question (/side) closes even while its turn is still finishing, and no longer leaves the input box hidden.'],
+      ['Codex 里一长段会折行的 /goal 不再被当成没有完整进入输入框而发不出去。',
+        'A /goal of a paragraph in Codex, long enough to wrap in its input box, is no longer refused as not having landed in full.'],
+      ['Markdown 文件预览支持 <br>、<img>、对齐等常见 HTML 写法，图片按写明的宽度显示。',
+        'Markdown file previews show common HTML such as <br>, <img> and alignment, and images at the width they were written with.'],
+      ['Markdown 文件里的相对路径按文件自身所在目录解析，工作目录外的 README 也能显示它目录里的图片。',
+        'Relative paths in a Markdown file are read from the file\'s own folder, so a README outside the working folder shows the images beside it.'],
     ],
   },
   {

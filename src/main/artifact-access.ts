@@ -1,5 +1,6 @@
 import type { ArtifactReference, Workspace } from '../shared/types';
-import type { WorkspaceArtifacts } from '../backend/artifacts';
+import { posix } from 'node:path';
+import { within, type AuthorizeArtifact, type WorkspaceArtifacts } from '../backend/artifacts';
 import { t } from '../shared/i18n';
 
 interface Dialogs {
@@ -23,14 +24,11 @@ export class ArtifactAccess {
       if (windowGrants !== this.grants || JSON.stringify(this.getWorkspace(id)) !== identity) throw new Error(t('main.workspaceOrWindowChanged'));
     };
     let approved: string | undefined;
+    const granted = (path: string) => [...windowGrants.get(identity) ?? []]
+      .some(([allowed, type]) => allowed === path || type === 'directory' && path.startsWith(allowed.replace(/\/$/, '') + '/'));
     const authorize = async (path: string) => {
       check();
-      const grants = windowGrants.get(identity);
-      if (grants) {
-        for (const [allowed, type] of grants) {
-          if (allowed === path || type === 'directory' && path.startsWith(allowed.replace(/\/$/, '') + '/')) return;
-        }
-      }
+      if (granted(path)) return;
       if (!await this.dialogs.allowOutside(workspace, path)) throw new Error(t('main.outsideAccessCancelled'));
       check();
       approved = path;
@@ -42,7 +40,20 @@ export class ArtifactAccess {
       grants.set(approved, kind);
       windowGrants.set(identity, grants);
     };
-    return { workspace, identity, authorize, remember, check };
+    return { workspace, identity, authorize, granted, remember, check };
+  }
+  /** The images a Markdown file shows (`document`, as previewed): read without a prompt when the file is in the folder or was
+   * opened from outside it, and the image is in the file's directory or below it, as a browser shows a local page's images.
+   * Never into a macOS privacy folder the file is not in itself (a look there would raise its prompt). */
+  private async documentImages(request: ReturnType<ArtifactAccess['context']>, document: string): Promise<AuthorizeArtifact> {
+    const file = await this.artifacts.locate(request.workspace, document);
+    request.check();
+    if (file.external && !request.granted(file.absolute)) throw new Error(t('artifacts.outsideNeedsPermission'));
+    const folder = posix.dirname(file.absolute);
+    return async path => {
+      if (!within(path, folder) || file.privacyRoots.some(root => within(path, root) && !within(file.absolute, root)))
+        throw new Error(t('artifacts.outsideNeedsPermission'));
+    };
   }
   async resolve(id: string, references: ArtifactReference[], identity?: string) {
     const request = this.context(id);
@@ -64,18 +75,21 @@ export class ArtifactAccess {
     request.remember(result.kind === 'directory' ? 'directory' : 'file');
     return result;
   }
-  async previewInlineImage(id: string, path: string) {
+  /** `document`: the Markdown file that shows the image (see documentImages). */
+  async previewInlineImage(id: string, path: string, document?: string) {
     const request = this.context(id);
-    // 聊天中的自动预览只读取工作区，目录外确认仅由显式打开文件触发。
-    const preview = await this.artifacts.preview(request.workspace, path);
+    // 聊天中的自动预览只读取工作区，目录外确认仅由显式打开文件触发；文件预览里的图片另见 documentImages。
+    const authorize = document === undefined ? undefined : await this.documentImages(request, document);
+    const preview = await this.artifacts.preview(request.workspace, path, authorize);
     request.check();
     if (preview.kind !== 'image') throw new Error(preview.notice || t('main.notAnImage'));
     return preview;
   }
-  async previewInlineImageThumbnail(id: string, path: string) {
+  async previewInlineImageThumbnail(id: string, path: string, document?: string) {
     const request = this.context(id);
-    // No grants or dialogs for automatic loads, even after an explicit outside-file preview.
-    const preview = await this.artifacts.thumbnail(request.workspace, path);
+    // No grants or dialogs for automatic loads, even after an explicit outside-file preview (a document's own images aside).
+    const authorize = document === undefined ? undefined : await this.documentImages(request, document);
+    const preview = await this.artifacts.thumbnail(request.workspace, path, false, authorize);
     request.check();
     return preview;
   }

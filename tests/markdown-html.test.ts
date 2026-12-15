@@ -41,7 +41,7 @@ test('blocks: <details> around Markdown, HTML tables, paragraphs, comments', () 
   const table = render('<table>\n<tr><th colspan="2" style="x">标题</th></tr>\n<tr><td>a<br>b</td><td>c</td></tr>\n</table>');
   assert.match(table, /<table><tbody><tr><th colSpan="2">标题<\/th><\/tr>\s*<tr><td>a<br\/>\s*b<\/td><td>c<\/td><\/tr><\/tbody><\/table>/i);
   assert.doesNotMatch(table, /style/);
-  assert.match(render('<p align="center">居中<br>两行</p>'), /<p>居中<br\/>\s*两行<\/p>/);
+  assert.match(render('<p align="center">居中<br>两行</p>'), /<p align="center">居中<br\/>\s*两行<\/p>/);
   assert.equal(render('前文\n\n<!-- GOAL_COMPLETE -->\n\n后文').includes('GOAL_COMPLETE'), false, 'comments are hidden');
   assert.match(render('<div>\n\n- 一\n- 二\n\n</div>'), /<div>\s*<ul>\s*<li>一<\/li>\s*<li>二<\/li>\s*<\/ul>\s*<\/div>/);
   assert.match(render('<p>\n\n段落\n\n</p>'), /<div>\s*<p>段落<\/p>\s*<\/div>/, 'a paragraph around blocks is a box');
@@ -56,6 +56,19 @@ test('links and images keep only their address and description', () => {
   const image = render('<img src="https://example.com/a.png" alt="示意图" width="300">');
   assert.match(image, /示意图/);
   assert.doesNotMatch(image, /width|<img/, 'a remote image is not loaded: its description stands in');
+});
+
+test("a README's alignment stays; a picture linked to itself is only the picture", () => {
+  assert.match(render('<p align="center">居中</p>'), /<p align="center">居中<\/p>/);
+  assert.match(render('<div align="RIGHT">\n\n右\n\n</div>'), /<div align="right">/);
+  assert.match(render('<center>旧写法</center>'), /<div align="center">旧写法<\/div>/);
+  assert.match(render('<table><tr><td align="right">1</td><th align="center">h</th></tr></table>'), /<td style="text-align:right">1<\/td><th style="text-align:center">h<\/th>/);
+  assert.doesNotMatch(render('<p align="javascript:x" style="x">p</p>'), /align|style/, 'only the four alignments, no style');
+  const images = (text: string) => renderToStaticMarkup(createElement(ArtifactMarkdown, { onOpen: () => {}, text, html: true, inlineImages: true }));
+  const self = images('| a |\n| :---: |\n| [<img src="图/甲.png" width="152" alt="甲">](图/甲.png)<br>名字 |');
+  assert.doesNotMatch(self, /<a |data-file-path|lucide-image/, 'no link label beside the picture');
+  assert.match(self, /<span>甲<\/span><br\/>\s*名字/, 'the picture (its description, with no folder to read it from), then the text');
+  assert.match(images('[<img src="a.png" alt="缩略">](b.png)'), /<span>缩略<\/span><span><svg[^]*lucide-image[^]*缩略<\/span>/, 'a picture linking elsewhere keeps its link');
 });
 
 test('tokens and character references', () => {

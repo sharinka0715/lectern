@@ -685,8 +685,9 @@ async function boot() {
       if (data.byteLength > maxAttachmentBytes) throw new Error(t('main.fileTooLarge'));
       return controller.backend.uploadAttachment(controller.store.get(id), name, Buffer.from(data.buffer, data.byteOffset, data.byteLength));
     },
-    previewInlineImage: (id, reference) => artifactAccess.previewInlineImage(id, reference),
-    previewInlineImageThumbnail: (id, reference) => artifactAccess.previewInlineImageThumbnail(id, reference),
+    previewInlineImage: (id, reference, document) => artifactAccess.previewInlineImage(id, reference, typeof document === 'string' ? document : undefined),
+    previewInlineImageThumbnail: (id, reference, document) =>
+      artifactAccess.previewInlineImageThumbnail(id, reference, typeof document === 'string' ? document : undefined),
     resolveArtifactReferences: (id, references, identity) => artifactAccess.resolve(id, references, identity),
     listArtifactDirectory: (id, reference, offset) => artifactAccess.list(id, reference, offset),
     previewArtifact: (id, reference, whole) => artifactAccess.preview(id, reference, whole === true),

@@ -30,7 +30,7 @@ const secretName = new RegExp('^(?:' + protectedNames.map(name => name.replaceAl
 function homePath(path: string) {
   return path === '~' ? '"$HOME"' : path.startsWith('~/') ? '"$HOME"/' + q(path.slice(2)) : q(path);
 }
-function within(path: string, root: string) { return path === root || path.startsWith(root.replace(/\/$/, '') + '/'); }
+export function within(path: string, root: string) { return path === root || path.startsWith(root.replace(/\/$/, '') + '/'); }
 function assertReference(path: string) {
   if (typeof path !== 'string' || !path || Buffer.byteLength(path) > 4096 || asciiControl.test(path)
     || /^[a-z][\w+.-]*:/i.test(path) || path.startsWith('//') || /^~[^/]/.test(path)) {
@@ -274,6 +274,14 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
     return this.fileIndex.query(workspace, prefix, signal);
   }
 
+  /** Where a reference points (checked like a read, nothing read): its absolute path, whether it is outside the folder, and the
+   * macOS privacy folders. */
+  async locate(workspace: Workspace, reference: string) {
+    assertReference(reference);
+    const { absolute, external, privacyRoots } = (await this.locator(workspace, [reference]))(reference);
+    return { absolute, external, privacyRoots };
+  }
+
   private async target(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact): Promise<Target> {
     assertReference(reference);
     const target = (await this.locator(workspace, [reference]))(reference);
@@ -433,9 +441,10 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
    * connection. Results, failures included, are kept per machine and physical path while the file's stamp is
    * unchanged: the same command compares the stamp first and then sends only the header.
    * `attached`: a file the conversation attached by path, read even outside the folder (see attachedTarget).
+   * `authorize`: asked for a target outside the folder (else refused), as for a preview.
    */
-  async thumbnail(workspace: Workspace, reference: string, attached = false): Promise<ArtifactPreview> {
-    const target = attached ? await this.attachedTarget(workspace, reference) : await this.target(workspace, reference);
+  async thumbnail(workspace: Workspace, reference: string, attached = false, authorize?: AuthorizeArtifact): Promise<ArtifactPreview> {
+    const target = attached ? await this.attachedTarget(workspace, reference) : await this.target(workspace, reference, authorize);
     const key = JSON.stringify([workspace, target.absolute]), cached = this.thumbnails.get(key);
     const result = await this.transport.run(workspace, readScript(target, 'thumbnail', 0, 0, undefined, cached?.stamp), {
       tag: 'artifact.thumbnail', maxBytes: MAX_WIRE_HEADER + THUMB_BYTES, timeoutMs: 12_000,

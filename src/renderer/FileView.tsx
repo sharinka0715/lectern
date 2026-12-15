@@ -188,7 +188,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
         </div>
         : preview.kind === 'directory' ? <FolderTree workspaceId={workspace.id} root={preview.path} onOpen={(next, how) => onOpen(next, undefined, how)} />
           : preview.kind === 'markdown' && preview.text !== undefined && !source ? <div className="markdown artifact-markdown"><ArtifactReferenceScope workspace={workspace} file={'path' in target ? preview.path : undefined}>
-            <ArtifactMarkdown text={preview.text} onOpen={open} inlineImages={'path' in target} /></ArtifactReferenceScope></div>
+            <ArtifactMarkdown text={preview.text} onOpen={open} inlineImages={'path' in target} html /></ArtifactReferenceScope></div>
           : preview.text === '' ? <p className="artifact-note">{t('files.emptyFile')}</p>
           : preview.text !== undefined && preview.kind !== 'document' ? <CodePreview className="artifact-text" text={preview.text} name={preview.name}
             highlight={prefs.previewHighlight && preview.kind !== 'text' && preview.size <= TEXT_OPEN_BYTES} lineNumbers={prefs.previewLineNumbers} wrap={wrap} focus={lines} />

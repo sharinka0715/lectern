@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Download, Image as ImageIcon, ImageOff, X } from 'lucide-react';
 import { showContextMenu } from './ContextMenu';
 import type { ArtifactPreview, MessageAttachment } from '../shared/types';
 import { useArtifactResolution, useArtifactScope } from './ArtifactReferenceScope';
 import { queueThumbnail } from './thumbnail-queue';
+import { staysBelow } from './artifact-paths';
 import { t } from '../shared/i18n';
 
 /** A file's extension as a short label (`PNG`), or nothing. */
@@ -14,7 +15,8 @@ export function extensionLabel(name: string) {
 
 /** A workspace image by path (`explicit`: an attached file, read only when the user opens it), or a
  * transcript attachment by id (with `path` when it was attached by path: opened and saved from there). */
-export type Source = { path: string; explicit?: boolean } | { id: string; sessionId: string; path?: string };
+/** `document`: the Markdown file (as previewed) that shows this image, relative to it (see previewInlineImage). */
+export type Source = { path: string; explicit?: boolean; document?: string } | { id: string; sessionId: string; path?: string };
 type ImageAction = 'copy' | 'download';
 /** `inline`: the chat's own thumbnail; `card`: an attachment card above a user message; `chip`: a file named inside its text. */
 export type ImageVariant = 'inline' | 'card' | 'chip';
@@ -29,15 +31,31 @@ export function AttachmentImage({ attachment, onOpen }: { attachment: MessageAtt
     title={attachment.path} onOpen={() => onOpen(attachment)} />;
 }
 
-export function WorkspaceImage({ name, path, fallback, onOpen }: { name: string; path: string; explicit?: boolean; fallback?: string; onOpen: (path: string) => void }) {
+/** The size an `<img>` asks for (its `width`, `height`): pixels, or a percentage of the space it is in. */
+export type ImageSize = { width?: string; height?: string };
+
+export function WorkspaceImage({ name, path, fallback, onOpen, size }: {
+  name: string; path: string; explicit?: boolean; fallback?: string; onOpen: (path: string) => void; size?: ImageSize;
+}) {
   const scope = useArtifactScope();
   const { match, ref } = useArtifactResolution(path);
+  // A Markdown file's own image, written relative to it in its directory or below: shown like the file's other content, even
+  // when the file is outside the folder (its preview was opened on request).
+  const own = scope?.file !== undefined && staysBelow(path) ? match === 'outside' ? ref : match && typeof match === 'object' ? match.path : undefined : undefined;
+  if (scope && own) return <ImageView key={JSON.stringify([scope.workspaceId, scope.file, own])} workspaceId={scope.workspaceId}
+    source={{ path: own, document: own.startsWith('/') ? scope.file : undefined }} name={name} size={size} onOpen={() => onOpen(own)} />;
   // Outside the folder (an absolute path): opened on request, never thumbnailed in the background.
   const outside = match === 'outside' ? ref : match && typeof match === 'object' && match.path.startsWith('/') ? match.path : undefined;
   if (outside) return <button type="button" className="artifact-link" title={t('files.open', { name: outside })} data-file-path={outside} onClick={() => onOpen(outside)}>{t('files.view', { name })}</button>;
   if (!scope || !match || typeof match !== 'object') return <span>{fallback || name}</span>;
   return <ImageView key={JSON.stringify([scope.workspaceId, scope.sessionId, match.path])} workspaceId={scope.workspaceId}
-    source={{ path: match.path }} name={name} onOpen={() => onOpen(match.path)} />;
+    source={{ path: match.path }} name={name} size={size} onOpen={() => onOpen(match.path)} />;
+}
+
+const cssSize = (value?: string) => value === undefined ? undefined : /%$/.test(value) ? value : `${value}px`;
+function sized(size?: ImageSize): { 'data-sized'?: string; style?: CSSProperties } {
+  if (!size?.width && !size?.height) return {};
+  return { 'data-sized': size.width ? 'width' : 'height', style: { width: cssSize(size.width), height: size.width ? undefined : cssSize(size.height) } };
 }
 
 async function copyPixels(image: HTMLImageElement) {
@@ -137,9 +155,11 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
   </dialog>, document.body);
 }
 
-export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline', title, preview, mention }: {
+export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline', title, preview, mention, size }: {
   workspaceId: string; source: Source; name: string; onOpen: () => void;
   variant?: ImageVariant; title?: string;
+  /** An inline image's own size (an `<img>` with `width` or `height`), else the chat's. */
+  size?: ImageSize;
   /** A thumbnail the caller already has (and owns), shown until this view reads its own. */
   preview?: string;
   /** A chip's text: the @-mention it stands for, copied with the text around it (the name is drawn, not text). */
@@ -155,9 +175,10 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
   const sessionId = 'id' in source ? source.sessionId : undefined;
   // Attached files may sit outside the folder: their originals are read like a file the user opens.
   const explicit = 'id' in source ? path !== undefined : !!source.explicit;
+  const document = 'id' in source ? undefined : source.document;
   const readOriginal = useCallback(() => path !== undefined && explicit ? window.desktop.previewArtifact(workspaceId, path)
-    : path !== undefined && id === undefined ? window.desktop.previewInlineImage(workspaceId, path)
-    : window.desktop.previewMessageAttachment(workspaceId, sessionId!, id!), [workspaceId, path, sessionId, id, explicit]);
+    : path !== undefined && id === undefined ? window.desktop.previewInlineImage(workspaceId, path, document)
+    : window.desktop.previewMessageAttachment(workspaceId, sessionId!, id!), [workspaceId, path, sessionId, id, explicit, document]);
   const download = useCallback(() => path === undefined && id !== undefined ? window.desktop.downloadMessageAttachment(workspaceId, sessionId!, id)
     : window.desktop.downloadArtifact(workspaceId, path!), [workspaceId, path, sessionId, id]);
 
@@ -169,7 +190,7 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
       cancel ??= queueThumbnail(async () => {
         observer.disconnect();
         try {
-          const result = id === undefined ? await window.desktop.previewInlineImageThumbnail(workspaceId, path!)
+          const result = id === undefined ? await window.desktop.previewInlineImageThumbnail(workspaceId, path!, document)
             : await window.desktop.previewMessageAttachmentThumbnail(workspaceId, sessionId!, id);
           if (retired) return;
           url = imageUrl(result);
@@ -179,7 +200,7 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
     }, { root: frame.current?.closest('.conversation-scroll') });
     observer.observe(frame.current!);
     return () => { retired = true; cancel?.(); observer.disconnect(); if (url) URL.revokeObjectURL(url); };
-  }, [workspaceId, path, sessionId, id]);
+  }, [workspaceId, path, sessionId, id, document]);
 
   function contextMenu(event: MouseEvent) {
     showContextMenu(event, [
@@ -203,7 +224,7 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
     onClick: () => { setActionError(''); setExpanded(true); } };
   const frameProps = variant === 'card' ? { className: 'attachment-card attachment-card-image', 'data-attachment-card': 'image', 'data-thumbnail': shown ? 'image' : 'icon' }
     : variant === 'chip' ? { className: 'attachment-chip-frame', 'data-attachment-chip': name, 'data-thumbnail': shown ? 'image' : 'icon', 'data-mention': mention }
-    : { className: 'chat-image', 'data-chat-image': name };
+    : { className: 'chat-image', 'data-chat-image': name, ...sized(size) };
   return <span ref={frame} {...frameProps}>
     {variant === 'card' ? <button type="button" className="attachment-card-open" {...zoom}>
       {image || <span className="attachment-card-placeholder"><ImageIcon size={20} aria-hidden="true" /><span>{extensionLabel(name)}</span></span>}

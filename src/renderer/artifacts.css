@@ -14,6 +14,14 @@
 .chat-image-failed { display: grid; justify-items: center; gap: 10px; max-width: 560px; text-align: center; }
 .chat-image-failed > svg { color: var(--muted); }
 .chat-image-open img { display: block; width: auto; height: 100%; max-width: 100%; min-height: 0; object-fit: contain; }
+/* An image written with its own size (`<img width="152">`): that width and the picture's height, or that height. */
+.chat-image[data-sized] .chat-image-open { width: 100%; height: auto; min-height: 2lh; }
+.chat-image[data-sized="height"] .chat-image-open { height: 100%; }
+.chat-image[data-sized] .chat-image-open:has(> img) { min-height: 0; }
+.chat-image[data-sized="width"] .chat-image-open img { width: 100%; height: auto; }
+/* In a Markdown file's preview an image without a size shows as a document shows it: its thumbnail's size, within the column. */
+.artifact-markdown .chat-image:not([data-sized]) .chat-image-open:has(> img) { height: auto; }
+.artifact-markdown .chat-image:not([data-sized]) .chat-image-open img { height: auto; max-height: 240px; }
 .chat-image-dialog[open] { display: flex; flex-direction: column; width: min(1100px, 94vw); height: 88vh; max-width: 96vw; max-height: 94vh; padding: 0; background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-2xl);
   box-shadow: var(--shadow-modal), var(--glass-ring); overflow: hidden; }
 .chat-image-dialog::backdrop { background: var(--backdrop); }

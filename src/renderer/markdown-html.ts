@@ -15,9 +15,11 @@ const PAIRED = new Set([
 const VOID = new Set(['br', 'hr', 'img', 'wbr']);
 const RENAMED: Record<string, string> = { s: 'del', strike: 'del', center: 'div' };
 const KEPT: Record<string, readonly string[]> = {
-  a: ['href', 'title'], img: ['src', 'alt', 'title'], details: ['open'], td: ['colspan', 'rowspan'], th: ['colspan', 'rowspan'],
-  ol: ['start'], abbr: ['title'],
+  a: ['href', 'title'], img: ['src', 'alt', 'title'], details: ['open'], td: ['colspan', 'rowspan', 'align'], th: ['colspan', 'rowspan', 'align'],
+  ol: ['start'], abbr: ['title'], p: ['align'], div: ['align'], h1: ['align'], h2: ['align'], h3: ['align'], h4: ['align'], h5: ['align'], h6: ['align'],
 };
+// A README's `<p align="center">`; a picture's `<img width="152">` (pixels, or a percentage).
+const ALIGN = /^(?:left|center|right|justify)$/i, IMAGE_SIZE = /^\d{1,4}%?$/;
 const NUMERIC = new Set(['colspan', 'rowspan', 'start']);
 const BLOCK_NODES = new Set(['paragraph', 'heading', 'list', 'table', 'blockquote', 'code', 'math', 'thematicBreak']);
 const BLOCK_TAGS = new Set(['p', 'div', 'details', 'blockquote', 'pre', 'ul', 'ol', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'dl', 'figure']);
@@ -61,6 +63,7 @@ function kept(tag: Tag) {
     const value = tag.attributes[key];
     if (value === undefined) continue;
     if (NUMERIC.has(key)) { if (typeof value === 'string' && /^\d{1,4}$/.test(value)) properties[key === 'colspan' ? 'colSpan' : key === 'rowspan' ? 'rowSpan' : key] = Number(value); }
+    else if (key === 'align') { if (typeof value === 'string' && ALIGN.test(value)) properties.align = value.toLowerCase(); }
     else properties[key] = value === true ? true : decodeEntities(value);
   }
   return properties;
@@ -93,14 +96,21 @@ function element(tag: Tag, children: RootContent[]): RootContent[] {
     }, []);
   // A paragraph cannot hold blocks: one around them is a plain box.
   const shown = name === 'p' && children.some(isBlock) ? 'div' : RENAMED[name] ?? name;
-  return [{ type: 'htmlElement', data: { hName: shown, hProperties: kept(tag) }, children } as never];
+  return [{ type: 'htmlElement', data: { hName: shown, hProperties: name === 'center' ? { align: 'center' } : kept(tag) }, children } as never];
 }
 function voidElement(tag: Tag): RootContent[] | undefined {
   if (tag.name === 'br') return [{ type: 'break' }];
   if (tag.name === 'wbr') return [];
   if (tag.name === 'hr') return [{ type: 'thematicBreak' }];
   const url = tag.name === 'img' ? string(tag.attributes.src) : undefined;
-  return url ? [{ type: 'image', url, alt: string(tag.attributes.alt) ?? null, title: string(tag.attributes.title) ?? null } as RootContent] : undefined;
+  if (!url) return undefined;
+  const size: Record<string, string> = {};
+  for (const key of ['width', 'height']) {
+    const value = string(tag.attributes[key])?.trim().replace(/px$/i, '');
+    if (value && IMAGE_SIZE.test(value) && parseInt(value, 10) > 0) size[key] = value;
+  }
+  return [{ type: 'image', url, alt: string(tag.attributes.alt) ?? null, title: string(tag.attributes.title) ?? null,
+    ...Object.keys(size).length && { data: { hProperties: size } } } as RootContent];
 }
 
 type Item = RootContent | HtmlToken;

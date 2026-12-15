@@ -840,8 +840,9 @@ export interface DesktopAPI {
   pathForFile(file: File): string;
   /** Copies a pasted or dropped file into the temporary directory of the folder's machine; its path there. */
   uploadAttachment(workspaceId: string, name: string, data: Uint8Array): Promise<string>;
-  previewInlineImage(workspaceId: string, path: string): Promise<ArtifactPreview>;
-  previewInlineImageThumbnail(workspaceId: string, path: string): Promise<ArtifactPreview>;
+  /** `document`: the Markdown file (as previewed) whose own image this is: read below its directory, even outside the folder. */
+  previewInlineImage(workspaceId: string, path: string, document?: string): Promise<ArtifactPreview>;
+  previewInlineImageThumbnail(workspaceId: string, path: string, document?: string): Promise<ArtifactPreview>;
   completeComposer(workspaceId: string, view: ChatView, requestId: string, query: CompletionQuery): Promise<CompletionItem[]>;
   cancelComposerCompletion(view: ChatView, requestId: string): Promise<void>;
   /** A conversation in this workspace is shown: index its files for `@` in the background. */

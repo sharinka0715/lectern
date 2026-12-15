@@ -340,6 +340,37 @@ async function verifyFormulas(app, page, row, appendRows, cwd) {
 }
 
 /** A cited path opens at its lines, Claude's configuration opens like any file, and a large text file asks first. */
+// A Markdown file outside the folder, opened from a reply: its HTML shows as elements, links and its own images (in its directory)
+// are relative to it, not to the folder, and those images load at the size they were written with.
+async function verifyOutsideReadme(page, row, appendRows) {
+  const docs = path.join(profile, '外部 立绘'), gif = Buffer.from('R0lGODlhAgABAPABAP8AAP///yH5BAAAAAAALAAAAAACAAEAAAICBAoAOw==', 'base64');
+  await mkdir(path.join(docs, '01_标准/透明'), { recursive: true }); await mkdir(path.join(docs, '参考图'), { recursive: true });
+  await Promise.all([writeFile(path.join(docs, '01_标准/透明/甲娘.gif'), gif), writeFile(path.join(docs, '参考图/甲_三视图.gif'), gif),
+    writeFile(path.join(profile, '旁边.gif'), gif)]);
+  await writeFile(path.join(docs, 'README.md'), ['# 立绘定稿', '', '<p align="center">共 1 张<br>透明底</p>', '', '| 角色 | 标准 |', '| :--- | :---: |',
+    '| **甲**<br>[三视图](参考图/甲_三视图.gif) | [<img src="01_标准/透明/甲娘.gif" width="152" alt="甲 · 标准">](01_标准/透明/甲娘.gif) |', '',
+    '<img src="../旁边.gif" alt="旁边">', ''].join('\n'));
+  const readme = await realpath(path.join(docs, 'README.md'));
+  await appendRows([row('user', { role: 'user', content: '看看外部说明。' }),
+    row('assistant', { id: randomUUID(), role: 'assistant', content: `见 [外部说明](<${readme}>)。`, stop_reason: 'end_turn' })]);
+  const reply = page.locator('.message-assistant:not([data-leaving])').filter({ hasText: '见 外部说明' });
+  await reply.getByRole('button', { name: '外部说明', exact: true }).click();
+  const doc = sideFile(page).locator('.artifact-markdown');
+  await doc.getByRole('heading', { name: '立绘定稿' }).waitFor();
+  assert.equal(await doc.locator('p[align="center"] br').count(), 1, '<p align> and <br> are elements');
+  assert.equal(await doc.locator('td br').count(), 1);
+  assert.doesNotMatch(await doc.innerText(), /<br|<img|<p /, 'no tag shown as written');
+  await doc.locator(`[data-file-path="${path.join(path.dirname(readme), '参考图/甲_三视图.gif')}"]`).filter({ hasText: '三视图' }).waitFor();
+  const picture = doc.locator('.chat-image[data-chat-image="甲 · 标准"]');
+  assert.equal(await picture.getAttribute('data-sized'), 'width');
+  assert.equal(await picture.evaluate(node => getComputedStyle(node).width), '152px');
+  assert.equal(await doc.locator('[data-file-path$="甲娘.gif"]').count(), 0, 'a picture linked to itself has no link label');
+  // Read below the file's directory although it is outside the folder; beside it, nothing is read on its own.
+  if (workspaceThumbnails) await picture.locator('img').waitFor();
+  assert.equal(await doc.locator('.chat-image[data-chat-image="旁边"]').count(), 0);
+  await closeSide(page);
+}
+
 async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   await mkdir(path.join(cwd, '.claude'), { recursive: true });
   await writeFile(path.join(cwd, 'demo/lines.ts'), Array.from({ length: 400 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join('\n') + '\n');
@@ -799,6 +830,7 @@ try {
   await verifyReplyCwd(page, row, appendRows, cwd);
   await verifyWrappedFileLinks(app, page, row, appendRows, cwd);
   await verifyFormulas(app, page, row, appendRows, cwd);
+  await verifyOutsideReadme(page, row, appendRows);
   await verifyLinesAndLargeFiles(app, page, row, appendRows, cwd);
   // Control response order after the filesystem round trips to make late responses deterministic.
   await app.evaluate(({ ipcMain }) => {

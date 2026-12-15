@@ -433,6 +433,36 @@ test('workspace thumbnails send only bounded target-encoded frames over the sele
   assert.deepEqual(tags, ['png-host:artifact.workspace', 'png-host:artifact.thumbnail', 'gif-host:artifact.workspace', 'gif-host:artifact.thumbnail']);
 });
 
+test("a Markdown file's own images load below its directory, inside the folder or opened from outside it", posix, async t => {
+  const { base, cwd, workspace, artifacts } = await fixture(t);
+  const gif = sampleGif(), docs = join(base, 'docs 文档'), readme = join(docs, 'README.md');
+  await mkdir(join(docs, 'pics'), { recursive: true }); await mkdir(join(cwd, 'guide/img'), { recursive: true });
+  await writeFile(readme, '# x'); await writeFile(join(docs, 'pics/a.gif'), gif); await writeFile(join(base, 'beside.gif'), gif);
+  await writeFile(join(cwd, 'guide/README.md'), '# y'); await writeFile(join(cwd, 'guide/img/b.gif'), gif);
+  let prompts = 0;
+  const access = new ArtifactAccess(() => workspace, artifacts, { allowOutside: async () => { prompts++; return true; }, saveAs: async () => undefined });
+  const image = join(docs, 'pics/a.gif');
+  // Not opened yet: its images stay unread, without a prompt.
+  await assert.rejects(() => access.previewInlineImageThumbnail(workspace.id, image, readme), /工作目录之外/);
+  assert.equal(prompts, 0);
+  assert.equal((await access.preview(workspace.id, readme)).kind, 'markdown');
+  assert.equal(prompts, 1);
+  const thumbnail = await access.previewInlineImageThumbnail(workspace.id, image, readme);
+  assert.equal(thumbnail.path, image); assert.equal(thumbnail.kind, hostConverter ? 'image' : 'binary');
+  assert.deepEqual(Buffer.from((await access.previewInlineImage(workspace.id, image, readme)).data!), gif);
+  // Beside or above the file, or without it: refused as before, never asked.
+  for (const path of [join(base, 'beside.gif'), join(docs, 'pics/../../beside.gif')]) {
+    await assert.rejects(() => access.previewInlineImageThumbnail(workspace.id, path, readme), /工作目录之外/);
+    await assert.rejects(() => access.previewInlineImage(workspace.id, path, readme), /工作目录之外/);
+  }
+  await assert.rejects(() => access.previewInlineImageThumbnail(workspace.id, image), /工作目录之外/);
+  assert.equal(prompts, 1);
+  // A file in the folder: its images in the folder as before; out of the folder only below the file's directory.
+  assert.equal((await access.previewInlineImageThumbnail(workspace.id, 'guide/img/b.gif', 'guide/README.md')).path, 'guide/img/b.gif');
+  await assert.rejects(() => access.previewInlineImageThumbnail(workspace.id, image, 'guide/README.md'), /工作目录之外/);
+  assert.equal(prompts, 1);
+});
+
 test('automatic thumbnails never use outside grants or original-byte fallbacks', posix, async t => {
   const { base, cwd, workspace, artifacts } = await fixture(t);
   const gif = sampleGif(), outside = join(base, 'outside.gif');
