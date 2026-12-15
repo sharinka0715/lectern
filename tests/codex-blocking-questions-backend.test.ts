@@ -80,6 +80,7 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     await world.sandbox.waitScreen(codexIdle, { target: warm, what: 'a first Codex run' });
     await until(() => existsSync(path.join(world.sandbox.codexHome, 'models_cache.json')) || undefined, 'the cached catalog');
     world.sandbox.tmux('kill-session', '-t', 'warm');
+    const lecternStart = new Date().toISOString();
     const { id } = await backend.createSession(workspace);
     const idle = () => until(async () => { const result = await backend.readSession(workspace, id); const screen = codexRead(result)?.screen;
       return screen?.composer?.empty && !screen.busy && !screen.dialog && screen.statusLine?.weekly ? result : undefined; }, 'an idle box with the quota', 30_000);
@@ -93,8 +94,12 @@ test('codex: the ChatGPT sign-in with the catalog copy keeps its model list, lev
     const staged = copies(world.sandbox.tmp).map(file => JSON.parse(readFileSync(path.join(world.sandbox.tmp, `lectern-settings-${process.getuid!()}`, file), 'utf8')));
     assert.deepEqual(staged.flatMap(copy => copy.models.map((model: { slug: string; display_name: string }) => [model.slug, model.display_name])),
       [['gpt-fake', 'Fake Model'], ['gpt-fake-mini', 'Fake Mini'], ['gpt-fake-code', 'Fake Code']]);
-    // The catalog came once, to the first run (the copy is its cache; Codex itself reads the copy).
-    assert.equal(world.fake.others.filter(record => /\/models$/u.test(record.path ?? '')).length, 1);
+    // The catalog came to the first run only (the copy is its cache; Codex itself reads the copy): Lectern's run never
+    // asks for it. The first run may ask more than once on a slow machine (macOS CI, 2026-12-15: twice), Codex's own.
+    const fetches = world.fake.others.filter(record => /\/models$/u.test(record.path ?? '')).map(record => record.at as string);
+    const times = JSON.stringify({ lecternStart, fetches });
+    assert.ok(fetches.some(at => at < lecternStart), `the first run fetched the catalog: ${times}`);
+    assert.deepEqual(fetches.filter(at => at >= lecternStart), [], `Lectern's run reads the copy: ${times}`);
     assert.equal(copies(world.sandbox.tmp).length, 1);
     const catalog = await backend.modelCatalog(workspace);
     assert.deepEqual(catalog.models.map(model => model.value), ['gpt-fake', 'gpt-fake-mini', 'gpt-fake-code']);
