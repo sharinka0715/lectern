@@ -75,7 +75,9 @@ test('project directory encoding uses the whole original UTF-16 path for the nat
   assert.equal(projectSlug(short + '🧭'), '-' + 'a'.repeat(199) + '-86sich');
 });
 
-test('isolated tmux uses structured presence, reuses only stable frames and revokes the old UUID after clear', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
+// Some forty shell round trips: 3.5 s on Linux, 15-16 s on a macOS runner (each process starts slower there), 32 s on
+// one that was loaded (CI run 49637211381). The timeout only stops a hang.
+test('isolated tmux uses structured presence, reuses only stable frames and revokes the old UUID after clear', { skip: process.platform === 'win32', timeout: 60_000 }, async t => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'lectern-presence-')));
   const config = join(dir, 'config'), socket = 'presence-' + randomUUID().slice(0, 8), mock = join(dir, 'fixture.mjs');
   const privateServer = isolateTmux(socket);

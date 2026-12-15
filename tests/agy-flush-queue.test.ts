@@ -1,7 +1,8 @@
 // "Send queue now" in an Antigravity CLI conversation (AgyBackend.flushQueue): a real agy behind the loopback gateway.
 // Two messages queued while a turn of several steps runs (agy 1.5.29 marks only the last with its alt+m hint), alt+m on
 // the empty box: agy hands them over as one message before the turn's next step instead of after the turn.
-// Twice: on this machine and with a round trip before every command, as over SSH.
+// Twice: on this machine and with a round trip before every command, as over SSH. The step the queue waits on is held
+// until the test has sent it (a gate): with 8 s, a loaded macOS runner at 250 ms a command saw the turn end first.
 import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ const agy = findAgy();
 const steps = (status: string) => ({ name: 'update_steps', args: { steps: [{ title: 'Wait', status }] } });
 const plans = {
   FLUSH: [{ text: 'Flush turn starts.', calls: [steps('in_progress')] },
-    { chunks: [{ text: 'Still on the first step.', delay: 8000 }], calls: [steps('done')] },
+    { chunks: [{ text: 'Still on the first step.', gate: 'step' }], calls: [steps('done')] },
     { text: 'Flush turn finished alone.' }],
 };
 const until = async <T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 20000): Promise<T> => {
@@ -66,9 +67,10 @@ for (const latency of [0, ROUND_TRIP_MS]) test(`agy send queue now: alt+m puts t
     assert.deepEqual(agyRead(queued)?.screen.queued, ['first flushed', 'second flushed']);
     await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
     const after = await read();
-    assert.ok(agyRead(after)?.screen.queueSending || !agyRead(after)?.screen.queued.length, 'sending (or already in)');
+    assert.ok(agyRead(after)?.screen.queueSending, 'sending once the step ends');
     // Again while they are on their way: nothing more to do.
-    if (agyRead(after)?.screen.queueSending) await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
+    await backend.turnAction(workspace, id, paneId!, panePid!, { kind: 'flushQueue' });
+    gateway.release('step');
     await until(async () => (await read(), texts('assistant').some(text => text.includes('REPLY to: first flushed')) || undefined), 'the reply to the queue', 30000);
     await until(async () => { const result = await read(); return result.nativeStatus === 'idle' ? result : undefined; }, 'the end of the turn', 30000);
     assert.ok(texts('user').some(text => text === 'first flushed\nsecond flushed'), `one message: ${JSON.stringify(texts('user'))}`);

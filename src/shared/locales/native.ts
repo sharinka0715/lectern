@@ -65,7 +65,7 @@ export const native = {
   questionNoResult: ['原生画面没有确认操作的结果。', 'The native screen did not confirm the result.'],
   answerInvalid: ['答案限 4096 个字符，不可包含控制字符、换行或首尾空白。', 'Answers are limited to 4,096 characters, without control characters, line breaks or surrounding spaces.'],
   answerMatchesHint: ['此答案与原生输入提示相同，无法核实。请在原生终端输入。', 'This answer equals the native input hint and cannot be verified. Type it in the terminal.'],
-  screenChanged: ['Claude 原生画面已变化。请查看当前对话后重试。', "Claude's native screen changed. Check the conversation and try again."],
+  screenChanged: ['终端里的原生画面已变化。请查看当前对话后重试。', "The CLI's native screen changed. Check the conversation and try again."],
   stopPlaceholderLeft: ['已停止，但终端输入框里留下了占位符「{text}」，请在终端里删掉。', 'Stopped, but the placeholder "{text}" is left in the terminal\'s input box; delete it there.'],
   rewindWithdrawn: ['这条消息在得到回复前就被打断，Claude Code 已把它放回输入框、移出对话，不在回退列表里，无需回退。', 'This message was stopped before any reply: Claude Code put it back into its input box and out of the conversation, so it is not on the rewind list and needs no rewind.'],
   rewindMismatch: ['原生回退记录与当前分支无法精确对齐，未确认回退。请检查原生终端。', 'The native rewind list does not line up with the current branch; the rewind was not confirmed. Check the terminal.'],

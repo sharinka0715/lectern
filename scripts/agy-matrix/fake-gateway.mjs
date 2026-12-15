@@ -2,7 +2,8 @@
 // GET /v1beta/models lists two models; POST /v1beta/models/<m>:streamGenerateContent?alt=sse answers.
 // Replies are scripted by keyword: the newest typed request (agy wraps it in <USER_REQUEST>) picks a
 // plan; a plan is a list of steps, one per model call in that turn (a tool result brings the next).
-// A step: { text } | { chunks: [{ text, delay, thought }] } plus optional { calls: [{ name, args }] },
+// A step: { text } | { chunks: [{ text, delay, gate, thought }] } plus optional { calls: [{ name, args }] },
+// (`gate`: the chunk waits until the test calls release(gate), as the Codex fake's gates),
 // or { status, message } for an HTTP error. A subagent's conversation picks its plan from the message that
 // launched or woke it; "$SUBAGENT" in a call's arguments is the subagent launched last. No real model is ever called.
 // `tls` (a sign-in with Application Default Credentials, see sandbox.mjs): the server is also the HTTPS proxy agy
@@ -63,6 +64,11 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
   const models = [...modelIds.map(id => model(id, id)), MODEL, OTHER_MODEL, ...Array.from({ length: extraModels }, (_, index) => model(`gemini-m${index + 1}`, `Model Number ${index + 1}`))];
   const requests = [];
   let delay = catalogDelay;
+  const gates = new Map();
+  const gate = name => {
+    if (!gates.has(name)) { let release; const promise = new Promise(resolve => { release = resolve; }); gates.set(name, { promise, release }); }
+    return gates.get(name);
+  };
   const server = createServer(async (req, res) => {
     // Decoded as a whole: a character split between two chunks would read as two replacement characters.
     const body = await new Promise(resolve => { const parts = []; req.on('data', part => parts.push(part)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
@@ -85,6 +91,7 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     res.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
     const send = data => res.write(`data: ${JSON.stringify(data)}\r\n\r\n`);
     for (const part of answer.chunks ?? (answer.text !== undefined ? [{ text: answer.text }] : [])) {
+      if (part.gate) await gate(part.gate).promise;
       if (part.delay) await sleep(part.delay);
       if (res.destroyed) return;
       send(chunk([part.thought ? { text: part.text, thought: true } : { text: part.text }]));
@@ -98,5 +105,7 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
     if (!tls || !['aiplatform.googleapis.com:443', `${BAIC}:443`].includes(req.url)) { log(`proxy refused ${req.url}`); socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n', () => server.emit('connection', new TLSSocket(socket, { isServer: true, key: tls.key, cert: tls.cert })));
   });
-  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, setCatalogDelay: ms => { delay = ms; }, close: () => new Promise(done => server.close(done)) })));
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, requests, plans, setCatalogDelay: ms => { delay = ms; },
+    release: name => gate(name).release(),
+    close: () => { for (const { release } of gates.values()) release(); return new Promise(done => server.close(done)); } })));
 }

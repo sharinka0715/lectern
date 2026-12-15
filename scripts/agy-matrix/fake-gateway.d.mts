@@ -1,6 +1,7 @@
 export interface GatewayStep {
   text?: string;
-  chunks?: { text: string; delay?: number; thought?: boolean }[];
+  /** `gate`: the chunk waits until release(gate). */
+  chunks?: { text: string; delay?: number; gate?: string; thought?: boolean }[];
   calls?: { name: string; args: Record<string, unknown> }[];
   status?: number;
   message?: string;
@@ -11,6 +12,8 @@ export interface Gateway {
   requests: { url: string; title: boolean; request: string; step: number; plan?: string; media: string[]; thinking?: { thinkingLevel?: string; thinkingBudget?: number; includeThoughts?: boolean } }[];
   plans: Record<string, GatewayStep[]>;
   setCatalogDelay(ms: number): void;
+  /** Lets the chunks waiting on this gate go (now, or as soon as they reach it). */
+  release(gate: string): void;
   close(): Promise<void>;
 }
 export const MODEL: { name: string; displayName: string };
