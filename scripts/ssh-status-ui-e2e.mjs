@@ -84,8 +84,10 @@ try {
     await page.evaluate(workspace => window.desktop.saveWorkspace(workspace), { id, name: `${id} 项目`, kind: 'ssh', host, cwd: `/srv/${id}` });
   await page.evaluate(({ beta }) => {
     const key = 'lectern.desktop.preferences.v1', prefs = JSON.parse(localStorage.getItem(key) || '{}');
-    localStorage.setItem(key, JSON.stringify({ ...prefs, panes: { primary: { workspaceId: 'beta', sessionId: beta, title: '' }, secondary: null } }));
-    localStorage.setItem('lectern.expanded-projects.v1', JSON.stringify(['alpha', 'beta']));
+    // Both folders open (the folds as saved now: the app has already saved its preferences once, so the legacy key
+    // of open folders is no longer read).
+    localStorage.setItem(key, JSON.stringify({ ...prefs, panes: { primary: { workspaceId: 'beta', sessionId: beta, title: '' }, secondary: null },
+      sidebarFolds: { ...prefs.sidebarFolds, expandedFolders: ['alpha', 'beta'] } }));
   }, sessions);
   await page.reload();
   const fixture = () => app.evaluate(() => { const f = globalThis.__sshStatus; return { ...f, loggedIn: [...f.loggedIn] }; });

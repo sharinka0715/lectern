@@ -69,6 +69,10 @@ async function verifyReplyCwd(page, row, appendRows, cwd) {
   const first = page.locator('.message-assistant').filter({ hasText: '启动目录里的 notes.md' });
   const second = page.locator('.message-assistant').filter({ hasText: '第二条回复' });
   await second.getByText('两份笔记都看过了。').waitFor();
+  // A link shows at once while its file is still being checked (data-file-pending, the path then as written from the
+  // working directory); the folder-relative path once the check answers.
+  await page.waitForFunction(() => document.querySelector('.message-assistant [data-file-path]')
+    && !document.querySelector('.message-assistant [data-file-pending]'));
   const link = (reply, text) => reply.locator('.markdown').filter({ hasText: text }).getByRole('button', { name: 'notes.md', exact: true });
   assert.equal(await link(first, '启动目录里').getAttribute('data-file-path'), 'notes.md');
   assert.equal(await link(first, '进入 sub 后').getAttribute('data-file-path'), 'sub/notes.md');
