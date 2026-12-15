@@ -8,7 +8,7 @@
 //   npm run test:all -- --only e2e,saved-history-ui-e2e
 //   npm run test:all -- --from settings-e2e
 //   npm run test:all -- --list
-//   npm run test:all -- --shard 1/2        half the steps, balanced by time (CI)
+//   npm run test:all -- --shard 1/3        a third of the steps and of the unit tests, balanced by time (CI)
 //
 // Logs go to test-results/test-all/<step>.log, a summary to summary.txt/json.
 // tmux is isolated: TMUX/TMUX_PANE are unset and TMUX_TMPDIR points at a fresh
@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ANNOTATIONS_PER_STEP, annotation, inGitHubActions, tailSummary } from './gh-annotations.mjs';
-import { oneAtATime, runsAlone, shardOf, skipReason } from './test-all-plan.mjs';
+import { oneAtATime, runsAlone, shardOf, skipReason, unitPart } from './test-all-plan.mjs';
 import { createPrivateTmux, privateTmux } from './fixtures/private-tmux.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,8 +85,9 @@ if (flag('--help') || flag('-h')) {
   --from name          start the e2e list at this script
   --retries n          rerun a failing e2e up to n times (reported as flaky)
   --timeout-min n      per-step timeout in minutes (default 10, unit tests 20, 40 on macOS)
-  --shard i/n          run only shard i of n: build in each, the other steps split by
-                       their usual time (scripts/test-all-plan.mjs), the same every run
+  --shard i/n          run only shard i of n: build in each, the unit tests cut by file time
+                       into n parts (one in each), the other steps split by their usual time
+                       (scripts/test-all-plan.mjs), the same every run
   --all-platforms      also run steps that do not apply on this platform (Windows runs
                        only a subset, see scripts/test-all-plan.mjs; --only implies it)
   --jobs n             run up to n steps at a time (default 1); e2e wait for the build
@@ -144,10 +145,18 @@ const applicable = steps.filter(step => !notHere.includes(step));
 const planned = shard ? shardOf(applicable.map(step => step.name), shard.index, shard.count, jobs) : undefined;
 const selected = planned ? applicable.filter(step => planned.steps.includes(step.name)) : applicable;
 const shardLabel = shard ? `shard ${shard.index}/${shard.count}` : '';
+// In shards, each runs its part of the unit tests, of about the same time (unitPart): `npm run test:files` with them.
+const unitStep = selected.find(step => step.name === 'unit');
+if (unitStep && shard && shard.count > 1) {
+  const files = readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.ts')).sort();
+  const part = unitPart(files, shard.index, shard.count);
+  unitStep.command = [npm, 'run', '-s', 'test:files', '--', ...part.map(name => `tests/${name}`)];
+  unitStep.part = `${part.length} of ${files.length} files`;
+}
 selected.forEach((step, index) => { step.number = index + 1; });
 
 if (flag('--list')) {
-  for (const step of selected) console.log(step.name);
+  for (const step of selected) console.log(step.part ? `${step.name} (${step.part})` : step.name);
   for (const step of notHere) console.error(`(not on ${process.platform}: ${step.name}, ${skipReason(process.platform, step.name)})`);
   if (planned) console.error(`(${shardLabel}: about ${Math.round(planned.seconds)} s on the ${process.platform} CI runner)`);
   process.exit(0);
