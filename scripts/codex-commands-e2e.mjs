@@ -120,6 +120,10 @@ try {
     await send('/compact');
     const receipt = page.locator('[data-compact-receipt]:not([data-leaving])');
     await receipt.waitFor({ timeout: 60000 });
+    // Codex's screen may show the turn a moment after its rollout ended it (a loaded machine): the receipt gives way to the
+    // 正在回复 pill meanwhile and comes back closed. Read and opened once the conversation is idle.
+    await rowStatus('idle');
+    await receipt.waitFor({ timeout: 30000 });
     const closed = await receipt.locator('summary').innerText();
     assert.match(closed, /上次压缩完成/);
     assert.match(closed, /用时 \S+/);

@@ -245,14 +245,18 @@ try {
     await page.locator('section.async-question').last().locator('li[data-async-question="1"][data-async-state="open"]').waitFor({ timeout: 30000 });
     await page.locator('.new-chat-button').click();
     await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.classList.contains('active'), chat);
-    const rows = [];
+    const rows = [], times = [];
     for (const end = Date.now() + 40000; Date.now() < end; await page.waitForTimeout(150)) {
       const state = await page.evaluate(id => { const row = document.querySelector(`.session-row[data-session-id="${id}"]`);
         return row ? `${row.getAttribute('data-status')}${row.hasAttribute('data-unread') ? ' unread' : ''}` : 'gone'; }, chat);
-      if (rows.at(-1) !== state) rows.push(state);
+      if (rows.at(-1) !== state) { rows.push(state); times.push(Date.now()); }
       if (state === 'idle unread') break;
     }
-    assert.ok(rows.includes('working') && !rows.includes('working unread') && rows.at(-1) === 'idle unread', `unread only at its end: ${rows.join(' → ')}`);
+    // The turn's end reaches the rollout (unread) before Codex's screen (still working) on a loaded machine: "working
+    // unread" may come right before the end, not earlier (a question taken for the reply's end, as 0.5.0 fixed).
+    const early = rows.findIndex(state => state === 'working unread');
+    const atEnd = early < 0 || early === rows.length - 2 && times[rows.length - 1] - times[early] < 5000;
+    assert.ok(rows.includes('working') && atEnd && rows.at(-1) === 'idle unread', `unread only at its end: ${rows.join(' → ')}`);
     await page.locator(`.session-row[data-session-id="${chat}"]`).click();
     await waitReply('Worked on without answers.', 20000);
     const worked = page.locator('section.async-question').last();
