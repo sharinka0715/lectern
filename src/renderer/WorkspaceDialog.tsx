@@ -1,5 +1,8 @@
 import { useDesktopState, type AgentKind } from "./desktop-state";
 import { agentConnections, agentField, agentLabel, workspaceAgent } from "./agents";
+import { agentMarks } from "./agent-marks";
+import { mergedConnections } from "./sidebar-merge";
+import { SHOWN_CLIS } from "../shared/cli-kinds";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderOpen, Laptop, Server, X } from "lucide-react";
 import type { HostKind, Workspace, WorkspaceEndpoint } from "../shared/types";
@@ -19,8 +22,14 @@ export function WorkspaceDialog({
   onRemove,
   machine,
   workspaces = [],
+  defaultAgents,
+  onSaveMany,
 }: {
   machine?: WorkspaceMachine;
+  /** The merged sidebar's "add folder" (sidebar-merge.ts): which CLIs get a folder at the path, these checked at first
+   * (the ones installed on the machine, else the CLI last used); each checked one is a folder of `onSaveMany`. */
+  defaultAgents?: AgentKind[];
+  onSaveMany?(workspaces: Workspace[]): Promise<void>;
   workspace?: Workspace;
   /** The sidebar tab the folder belongs to: who runs its conversations, Claude Code or Antigravity CLI. */
   agent: AgentKind;
@@ -32,8 +41,11 @@ export function WorkspaceDialog({
   onRemove?(id: string): Promise<void>;
 }) {
   const { connections } = useDesktopState();
-  // The machines of this folder's tab only: the other tab keeps its own list.
-  const knownMachines = sshMachines(agentConnections(connections, agent), workspaces);
+  // Several CLIs at once: only when adding (an edit is one CLI's folder).
+  const many = !workspace && !!onSaveMany && !!defaultAgents;
+  const [agents, setAgents] = useState<ReadonlySet<AgentKind>>(() => new Set(defaultAgents ?? [agent]));
+  // The machines of this folder's tab only: the other tab keeps its own list. Merged, every CLI's.
+  const knownMachines = many ? sshMachines(mergedConnections(connections), workspaces) : sshMachines(agentConnections(connections, agent), workspaces);
   const cwdInputId = useId();
   const endpoint = workspace ?? machine?.endpoint;
   const [kind, setKind] = useState<HostKind>(
@@ -74,6 +86,7 @@ export function WorkspaceDialog({
     event.preventDefault();
     const target = connection();
     if (!target || busy) return;
+    if (many && !agents.size) { setError(t('merged.folderClisNone')); return; }
     setBusy(true);
     setError("");
     try {
@@ -83,15 +96,16 @@ export function WorkspaceDialog({
         path = (await window.desktop.listWorkspaceDirectories(target, path)).path;
         defaultName = path.split('/').at(-1) || '/';
       }
-      await onSave({
+      const saved = {
         ...target,
         id: workspace?.id || crypto.randomUUID(),
         name: name === defaultName ? defaultName : name.trim() || defaultName,
         cwd: path,
         // A new folder starts without scanning its saved conversations; editing keeps the choice.
         ...(workspace ? workspace.historyScan === false && { historyScan: false as const } : { historyScan: false as const }),
-        ...agentField(workspace ? workspaceAgent(workspace) : agent),
-      });
+      };
+      if (many) await onSaveMany(SHOWN_CLIS.filter(cli => agents.has(cli)).map(cli => ({ ...saved, id: crypto.randomUUID(), ...agentField(cli) })));
+      else await onSave({ ...saved, ...agentField(workspace ? workspaceAgent(workspace) : agent) });
       onClose();
     } catch (e) {
       reportActionError(e, "保存工作目录失败");
@@ -116,9 +130,9 @@ export function WorkspaceDialog({
       <form onSubmit={submit}>
         <div className="modal-header">
           <div>
-            {/* Which CLI runs the folder's conversations: the sidebar tab it was added on. */}
-            <span className="eyebrow" data-folder-agent={workspace ? workspaceAgent(workspace) : agent}>
-              {t('dialogs.folderAgent', { name: agentLabel(workspace ? workspaceAgent(workspace) : agent) })}</span>
+            {/* Which CLI runs the folder's conversations: the sidebar tab it was added on (merged: chosen below). */}
+            {!many && <span className="eyebrow" data-folder-agent={workspace ? workspaceAgent(workspace) : agent}>
+              {t('dialogs.folderAgent', { name: agentLabel(workspace ? workspaceAgent(workspace) : agent) })}</span>}
             <h2 id="workspace-dialog-title">
               {t(workspace ? 'dialogs.editFolder' : machine ? 'dialogs.addProjectFolder' : 'dialogs.connectFolder')}
             </h2>
@@ -220,6 +234,18 @@ export function WorkspaceDialog({
             {t('dialogs.sshHint')}
           </p>
         )}
+        {many && <fieldset className="folder-cli-choices" aria-describedby="folder-cli-help">
+          <legend>{t('merged.folderClis')}</legend>
+          <div className="folder-cli-options">
+            {SHOWN_CLIS.map(cli => <label key={cli} className="folder-cli-option" data-agent={cli}>
+              <input type="checkbox" className="check" checked={agents.has(cli)} disabled={busy}
+                onChange={event => { const next = new Set(agents); if (event.currentTarget.checked) next.add(cli); else next.delete(cli); setAgents(next); }} />
+              <img src={agentMarks[cli]} alt="" draggable={false} />
+              <span>{agentLabel(cli)}</span>
+            </label>)}
+          </div>
+          <p id="folder-cli-help" className="field-hint">{t('merged.folderClisHelp')}</p>
+        </fieldset>}
         {error && (
           <div className="form-error" role="alert">
             {error}

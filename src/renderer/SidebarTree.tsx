@@ -1,6 +1,9 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { cliOf } from "../shared/cli-kinds";
+import { folderGroups, groupListed, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from "./sidebar-merge";
+import { agentMarks } from "./agent-marks";
+import { agentLabel } from "./agents";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
 import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
@@ -129,8 +132,10 @@ function repeatedTitles(sessions: readonly SessionInfo[]) {
  * the keyboard going to its input box. */
 export interface ChatOpen { keep?: boolean; focus?: boolean }
 
-function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, pinLimitReached, onSelect, onRename, menuActions }: {
+function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, mark = false, pinLimitReached, onSelect, onRename, menuActions }: {
   workspace: Workspace;
+  /** The merged sidebar: its CLI's mark before the knot and the title (the CLI named in its label and tip). */
+  mark?: boolean;
   session: SessionInfo;
   state: SidebarSessionState;
   duplicate: boolean;
@@ -164,6 +169,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   const unreadNote = state.unread && state.label !== t('sidebar.unread') && t('sidebar.unread');
   const backgroundNote = state.backgroundLabel && !state.detail.includes(state.backgroundLabel) && state.backgroundLabel;
   const unreadRing = state.dot === 'background' && state.unread;
+  const cli = cliOf(workspace), cliName = mark ? agentLabel(cli) : undefined;
   const name = <>
     <span className="session-title">{title}</span>
     {identity && <small>{identity}</small>}
@@ -202,9 +208,9 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
           }
         }}
         aria-current={selected ? "page" : undefined}
-        aria-label={[title, identity, origin, state.label, state.backgroundLabel, unreadNote, state.loading && t('sidebar.loading'), splitNote].filter(Boolean).join(t('sidebar.ariaJoin'))}
+        aria-label={[title, cliName, identity, origin, state.label, state.backgroundLabel, unreadNote, state.loading && t('sidebar.loading'), splitNote].filter(Boolean).join(t('sidebar.ariaJoin'))}
         aria-busy={state.loading || undefined}
-        title={[titleText, origin, splitNote, session.id, branch, state.detail, backgroundNote, waitingFirstRecord].filter(Boolean).join("\n")}
+        title={[titleText, cliName, origin, splitNote, session.id, branch, state.detail, backgroundNote, waitingFirstRecord].filter(Boolean).join("\n")}
         data-workspace-id={workspace.id}
         data-session-id={session.id}
         data-session-live={state.live}
@@ -215,7 +221,9 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         data-unread={state.unread || undefined}
         data-loading={state.loading || undefined}
         data-split-open={inOtherPane || undefined}
+        data-agent={mark ? cli : undefined}
       >
+        {mark && <img className="session-agent-mark" src={agentMarks[cli]} alt="" draggable={false} />}
         {origin || state.backgroundLabel ?
           <span className="session-lines">
             <span className="session-line">{name}</span>
@@ -248,6 +256,47 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
       </button>
     </div>
   );
+}
+
+/** A folder's notes under its conversations: not scanned yet, or why it could not be read. `mark`: the merged tree's
+ * line for one member of a group, led by its CLI's mark and naming it. */
+function MemberNotes({ member, entry, mark = false, machine, listed, demo, onScanHistory, onLogin, onRefresh }: {
+  member: Workspace; entry?: WorkspaceDiscoveryState; mark?: boolean; machine: WorkspaceMachine; listed: boolean; demo: boolean;
+  onScanHistory?(workspace: Workspace): void; onLogin?(machine: WorkspaceMachine): void; onRefresh(workspaceId: string): void;
+}) {
+  const cli = cliOf(member);
+  const text = (note: string) => mark ? t('merged.noteOf', { cli: agentLabel(cli), note }) : note;
+  const icon = mark && <img className="tree-note-mark" src={agentMarks[cli]} alt="" draggable={false} />;
+  const agent = mark ? cli : undefined;
+  return <>
+    {member.historyScan === false && !entry?.error && (
+      <div className="tree-note tree-note-scan" data-agent={agent}>
+        <span>{icon}{text(t(listed ? 'sidebar.historyNotScanned' : 'sidebar.folderNotScanned'))}</span>
+        <button className="tree-note-action" disabled={!onScanHistory} onClick={() => onScanHistory?.(member)}>{t('sidebar.scanAll')}</button>
+      </div>
+    )}
+    {entry?.error && (
+      <div
+        className="tree-note tree-note-error"
+        title={entry.error}
+        data-agent={agent}
+      >
+        {icon}
+        <span>{text(t(needsSshLogin(entry.error) ? 'sidebar.needsLogin' : isMissingToolsError(entry.error) ? 'hostTools.folderNote' : 'sidebar.connectionUnknown'))}</span>
+        {member.kind === "ssh" && onLogin && needsSshLogin(entry.error) && <button className="tree-note-action"
+          aria-label={t('sidebar.login', { name: machine.name })} title={t('sidebar.loginWithin', { name: machine.name })} disabled={demo}
+          onClick={() => onLogin(machine)}>{t('sidebar.loginShort')}</button>}
+        <button
+          className="icon-button"
+          aria-label={t('sidebar.retryFolder', { name: mark ? `${member.name} (${agentLabel(cli)})` : member.name })}
+          onClick={() => onRefresh(member.id)}
+          disabled={entry.loading}
+        >
+          <RefreshCw size={12} />
+        </button>
+      </div>
+    )}
+  </>;
 }
 
 interface GlobalRow { key: string; state: SidebarSessionState; selected: boolean; splitOpen: boolean }
@@ -329,10 +378,18 @@ export function SidebarTree({
   onScanHistory,
   menuActions,
   filter = "",
+  merged = false,
+  onToggleGroup,
 }: {
   workspaces: Workspace[];
   /** The saved SSH machines of the same tab as `workspaces` (agents.ts). */
   connections: ConnectionProfile[];
+  /** Every CLI's machines, folders and conversations in one tree (sidebar-merge.ts): `workspaces` and `connections`
+   * are all of them, a folder row is a group of the CLIs' folders at one path, each conversation row marked with its
+   * CLI. The handlers then get the group's first folder (`onNew`, `onOpenDraft`, `onEdit`: App picks the member). */
+  merged?: boolean;
+  /** The merged tree's folder row opened or closed: all its members together. */
+  onToggleGroup?(members: Workspace[], open: boolean): void;
   platform: string;
   onAddFolder(machine: WorkspaceMachine): void;
   states: Record<string, WorkspaceDiscoveryState>;
@@ -391,7 +448,14 @@ export function SidebarTree({
   const pinLimitReached = prefs.pinnedSessions.length >= maxPinnedSessions;
   const available = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
   const listed = (workspace: Workspace) => available(workspace).filter(s => !pinned.has(archiveKey(workspace.id, s.id)));
-  const machines = workspaceMachines(platform, demo ? [] : connections, ordered);
+  const machines = workspaceMachines(platform, demo ? [] : merged ? mergedConnections(connections) : connections, ordered);
+  // Every group in the sidebar's order (a drag reorders them all); a machine's are those of its folders. Apart, each
+  // folder is a group of its own.
+  const allGroups = merged ? folderGroups(ordered) : ordered.map(workspace => ({ key: workspace.id, members: [workspace], lead: workspace }));
+  const groupsOf = (machine: WorkspaceMachine) => {
+    const ids = new Set(machine.folders.map(folder => folder.id));
+    return allGroups.filter(group => ids.has(group.lead.id));
+  };
   const query = filter.trim().toLocaleLowerCase();
   const matches = (...values: (string | undefined)[]) => matchesSidebarQuery(query, ...values);
   const isSelected = (workspace: Workspace, session: SessionInfo) => workspace.id === workspaceId && session.id === sessionId;
@@ -434,8 +498,9 @@ export function SidebarTree({
   });
   const visible = machines.flatMap(machine => {
     const machineMatch = !query || matches(machine.name, machine.endpoint.host);
-    const folders = machineMatch ? machine.folders : machine.folders.filter(w => matches(w.name, w.cwd) || listed(w).some(s => matches(s.title)));
-    return machineMatch || folders.length ? [{ machine, folders, machineMatch }] : [];
+    const all = groupsOf(machine);
+    const groups = machineMatch ? all : all.filter(({ lead, members }) => matches(lead.name, lead.cwd) || members.some(w => listed(w).some(s => matches(s.title))));
+    return machineMatch || groups.length ? [{ machine, groups, machineMatch }] : [];
   });
   const flat = prefs.sidebarSort !== 'projects';
   const priority = prefs.sidebarSort === 'priority';
@@ -455,7 +520,7 @@ export function SidebarTree({
       workspace, session, machineName: machine.name, machineHost: machine.endpoint.host, duplicate: duplicates.has(session.title),
     }));
   })), query).map(({ workspace, session, machineName, duplicate }) => globalRow(workspace, session, machineName, duplicate)) : [];
-  const globalRows = flat ? visible.flatMap(({ machine, folders, machineMatch }) => folders.flatMap(workspace => {
+  const globalRows = flat ? visible.flatMap(({ machine, groups, machineMatch }) => groups.flatMap(group => group.members).flatMap(workspace => {
     const folderMatches = machineMatch || matches(workspace.name, workspace.cwd);
     const sessions = listed(workspace), duplicates = repeatedTitles(sessions);
     return sessions.filter(session => folderMatches || matches(session.title))
@@ -465,7 +530,7 @@ export function SidebarTree({
     ? (['active', 'open', 'other'] as const).map(group => ({ group, rows: globalRows.filter(row => prioritySidebarGroup(row.state) === group) }))
     : [{ group: 'recent', rows: globalRows }];
   const pinnedGroup = pinnedRows.length > 0 && <SortGroup group="pinned" rows={pinnedRows} folds={prefs.sidebarFolds} forceOpen={!!query}
-    renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
+    renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
   return (
     <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>
       {!flat && pinnedGroup}
@@ -474,47 +539,56 @@ export function SidebarTree({
         {globalRows.length > 0 && groups.filter(({ group, rows }) => rows.length || (group === 'active' && !query)).map(({ group, rows }) =>
           <SortGroup key={group} group={group} rows={rows} folds={prefs.sidebarFolds} forceOpen={!!query}
             empty={group === 'active' ? t('sidebar.nothingInProgress') : undefined}
-            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
+            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
         {!globalRows.length && !pinnedRows.length && <div className="tree-note">
           <span>{t(query ? 'sidebar.noMatchingConversations' : 'sidebar.noSessions')}</span>
           {!query && <button type="button" className="tree-note-action" onClick={() => setDesktop({ sidebarSort: 'projects' })}>{t('sidebar.sortProjects')}</button>}
         </div>}
-      </div> : visible.map(({ machine, folders, machineMatch }) => <MachineSection key={machine.key} machine={machine}
+      </div> : visible.map(({ machine, groups: machineGroups, machineMatch }) => <MachineSection key={machine.key} machine={machine}
         searchOpen={!!query} demo={demo} add={() => onAddFolder(machine)} login={onLogin && (() => onLogin(machine))} menu={menuActions}
         connection={connectionOf(machine.key)} onNavigate={onNavigateMachine && (() => onNavigateMachine(machine))}
         onOpen={onOpenMachine && (() => onOpenMachine(machine))}>
-        {folders.map(workspace => {
+        {machineGroups.map(group => {
+        // Apart, the group is the one folder (and its row is drawn as it always was); merged, its CLIs' folders.
+        const { members, lead: workspace } = group, ids = new Set(members.map(member => member.id));
         const entry = states[workspace.id];
-        const open = expanded.has(workspace.id) || !!query;
+        const openNow = merged ? groupOpen(members, expanded) : expanded.has(workspace.id);
+        const open = openNow || !!query;
         const folderMatches = machineMatch || matches(workspace.name, workspace.cwd);
-        const allSessions = listed(workspace);
-        const duplicateTitles = repeatedTitles(allSessions);
-        const displayStates = new Map(allSessions.map(session => [session.id, displayState(workspace, session)]));
-        const matching = allSessions.filter(chat=>!query || folderMatches || chat.title?.toLocaleLowerCase().includes(query))
-          .sort(compareSidebarSessions);
-        const limit = shown[workspace.id] ?? initialSessions;
+        const allRows = merged ? groupSessions(members, listed) : listed(workspace).map(session => ({ workspace, session }));
+        const duplicateTitles = repeatedTitles(allRows.map(row => row.session));
+        const stateKey = (owner: Workspace, session: SessionInfo) => archiveKey(owner.id, session.id);
+        const displayStates = new Map(allRows.map(({ workspace: owner, session }) => [stateKey(owner, session), displayState(owner, session)]));
+        const matching = allRows.filter(({ session: chat }) => !query || folderMatches || chat.title?.toLocaleLowerCase().includes(query))
+          .sort((a, b) => compareSidebarSessions(a.session, b.session));
+        const limit = merged ? groupListed(members, shown, initialSessions) : shown[workspace.id] ?? initialSessions;
         // The other split pane's conversation stays listed, like the focused one.
-        const splitHere = splitOpen?.workspaceId === workspace.id ? splitOpen : undefined;
-        const sessions = query ? matching : matching.filter((chat, index) => index < limit
-          || isSelected(workspace, chat) || isSplitOpen(workspace, chat));
+        const splitHere = splitOpen && ids.has(splitOpen.workspaceId) ? splitOpen : undefined;
+        const sessions = query ? matching : matching.filter(({ workspace: owner, session: chat }, index) => index < limit
+          || isSelected(owner, chat) || isSplitOpen(owner, chat));
         // A draft there has no row of its own: its folder is marked like a row. A conversation
         // whose row is not on show (folder collapsed, filtered out, not read yet) marks it faintly.
         const splitMark = splitHere?.draft ? "draft"
-          : splitHere && !pinned.has(archiveKey(workspace.id, splitHere.sessionId))
-            && !(open && sessions.some(chat => isSplitOpen(workspace, chat))) ? "inside" : undefined;
+          : splitHere && !pinned.has(archiveKey(splitHere.workspaceId, splitHere.sessionId))
+            && !(open && sessions.some(({ workspace: owner, session: chat }) => isSplitOpen(owner, chat))) ? "inside" : undefined;
         const splitNote = splitMark && t(splitMark === "draft" ? 'sidebar.splitOpenDraft' : 'sidebar.splitOpenInFolder');
         const hidden = matching.length - sessions.length;
         const collapsible = open && !query && limit > initialSessions;
-        const collapseSessions = () => listFolder(workspace.id);
-        const deferred = workspace.historyScan === false;
-        const folderStatus = entry?.error ? 'error' : aggregateSidebarState([...displayStates.values()]);
+        const collapseSessions = () => { for (const member of members) listFolder(member.id); };
+        const listMore = () => { for (const member of members) listFolder(member.id, limit + moreSessions); };
+        const toggle = () => merged ? onToggleGroup?.(members, openNow) : onToggle(workspace);
+        const folderStatus = members.some(member => states[member.id]?.error) ? 'error' : aggregateSidebarState([...displayStates.values()]);
         const folderDetail = folderStatus && t(({ error: 'sidebar.folderError', waiting: 'sidebar.folderWaiting', unread: 'sidebar.folderUnread' } as const)[folderStatus]);
+        // Merged: the members that list their conversations as usual (not unscanned, not failed) decide the folder's note.
+        const listing = members.filter(member => member.historyScan !== false && !states[member.id]?.error);
         const childrenId = `workspace-children-${workspace.id}`;
         return (
-          <div className="workspace-tree-group" key={workspace.id}>
+          <div className="workspace-tree-group" key={group.key}>
             <div
-              className={`workspace-row${workspaceId === workspace.id ? " active" : ""}`}
+              className={`workspace-row${ids.has(workspaceId) ? " active" : ""}`}
               data-workspace-id={workspace.id}
+              data-folder-members={merged ? members.map(member => member.id).join(" ") : undefined}
+              data-agents={merged ? members.map(cliOf).join(" ") : undefined}
               data-status={folderStatus}
               data-split-open={splitMark}
               draggable
@@ -522,9 +596,12 @@ export function SidebarTree({
               onDragStart={e=>{e.dataTransfer.setData(workspaceDragType,workspace.id);e.dataTransfer.effectAllowed="move";}}
               onDragOver={e=>{if(e.dataTransfer.types.includes(workspaceDragType)){e.preventDefault();e.dataTransfer.dropEffect="move";setOver(workspace.id);}}}
               onDragLeave={()=>setOver("")} onDragEnd={()=>setOver("")}
-              onDrop={e=>{if(e.dataTransfer.types.includes(workspaceDragType)){e.preventDefault();setOver("");const from=e.dataTransfer.getData(workspaceDragType);if(machine.folders.some(w=>w.id===from))moveProject(ordered.map(w=>w.id),from,workspace.id);}}}
-              onContextMenu={menuActions && (event => showContextMenu(event, folderMenu(workspace, open, { ...menuActions, toggle: () => onToggle(workspace),
-                collapseSessions: collapsible ? collapseSessions : undefined }), workspace.name))}
+              onDrop={e=>{if(e.dataTransfer.types.includes(workspaceDragType)){e.preventDefault();setOver("");const from=e.dataTransfer.getData(workspaceDragType);if(!merged){if(machine.folders.some(w=>w.id===from))moveProject(ordered.map(w=>w.id),from,workspace.id);return;}
+                // Merged: the dragged row's whole group moves (sidebar-merge.ts movedGroupOrder), within its machine.
+                const dragged=groupsOf(machine).find(item=>item.lead.id===from);
+                const order=dragged&&movedGroupOrder(ordered.map(w=>w.id),allGroups,dragged.key,group.key);if(order)setDesktop({projectOrder:order});}}}
+              onContextMenu={menuActions && (event => showContextMenu(event, folderMenu(workspace, open, { ...menuActions, toggle,
+                collapseSessions: collapsible ? collapseSessions : undefined }, merged ? members : undefined), workspace.name))}
             >
               <button
                 type="button"
@@ -533,7 +610,7 @@ export function SidebarTree({
                 aria-expanded={open}
                 aria-controls={childrenId}
                 title={t(open ? 'sidebar.collapseList' : 'sidebar.expandList')}
-                onClick={() => onToggle(workspace)}
+                onClick={toggle}
               >
                 {open ? (
                   <ChevronDown className="workspace-chevron" size={12} />
@@ -544,19 +621,19 @@ export function SidebarTree({
               <button
                 className="workspace-select"
                 aria-label={workspace.name}
-                aria-current={draftWorkspaceId === workspace.id ? "page" : undefined}
+                aria-current={draftWorkspaceId && ids.has(draftWorkspaceId) ? "page" : undefined}
                 aria-description={[folderDetail, splitNote].filter(Boolean).join(t('sidebar.ariaJoin')) || undefined}
-                onClick={() => onOpenDraft ? onOpenDraft(workspace) : onToggle(workspace)}
+                onClick={() => onOpenDraft ? onOpenDraft(workspace) : toggle()}
                 onKeyDown={(event) => {
                   if (
                     (event.key === "ArrowRight" && !open) ||
                     (event.key === "ArrowLeft" && open)
                   ) {
                     event.preventDefault();
-                    onToggle(workspace);
+                    toggle();
                   }
                 }}
-                title={`${workspace.name}\n${workspace.kind === "ssh" ? `${workspace.host}:` : ""}${workspace.cwd}${splitNote ? "\n" + splitNote : ""}${onOpenDraft ? "\n" + t('sidebar.clickToStart') : ""}`}
+                title={`${workspace.name}\n${workspace.kind === "ssh" ? `${workspace.host}:` : ""}${workspace.cwd}${merged ? "\n" + t('merged.folderCliList', { clis: members.map(member => agentLabel(cliOf(member))).join(" · ") }) : ""}${splitNote ? "\n" + splitNote : ""}${onOpenDraft ? "\n" + t('sidebar.clickToStart') : ""}`}
               >
                 <Folder className="workspace-folder-icon" size={14} />
                 <span className="workspace-name">{workspace.name}</span>
@@ -598,49 +675,28 @@ export function SidebarTree({
                 role="group"
                 aria-label={t('sidebar.sessionsOf', { name: workspace.name })}
               >
-                {sessions.map(session => <SessionRow key={session.id}
-                  workspace={workspace} session={session} state={displayStates.get(session.id)!}
-                  duplicate={duplicateTitles.has(session.title)} selected={isSelected(workspace, session)}
-                  splitOpen={isSplitOpen(workspace, session)} pinLimitReached={pinLimitReached}
+                {sessions.map(({ workspace: owner, session }) => <SessionRow key={merged ? stateKey(owner, session) : session.id}
+                  workspace={owner} session={session} state={displayStates.get(stateKey(owner, session))!} mark={merged}
+                  duplicate={duplicateTitles.has(session.title)} selected={isSelected(owner, session)}
+                  splitOpen={isSplitOpen(owner, session)} pinLimitReached={pinLimitReached}
                   onSelect={onSelect} onRename={setRename} menuActions={menuActions} />)}
                 {(hidden > 0 || collapsible) && <div className="tree-more-row">
                   {hidden > 0 && (
                     <button type="button" className="tree-more" aria-label={t('sidebar.showMoreOf', { name: workspace.name })}
-                      onClick={() => listFolder(workspace.id, limit + moreSessions)}>
+                      onClick={listMore}>
                       {t('sidebar.showMore')}<small>{t('sidebar.moreCount', { count: hidden })}</small>
                     </button>
                   )}
                   {collapsible && <button type="button" className="tree-more tree-collapse" aria-label={t('sidebar.collapseMoreOf', { name: workspace.name })}
                     onClick={collapseSessions}>{t('sidebar.collapseChats')}</button>}
                 </div>}
-                {deferred && !entry?.error && (
-                  <div className="tree-note tree-note-scan">
-                    <span>{t(sessions.length ? 'sidebar.historyNotScanned' : 'sidebar.folderNotScanned')}</span>
-                    <button className="tree-note-action" disabled={!onScanHistory} onClick={() => onScanHistory?.(workspace)}>{t('sidebar.scanAll')}</button>
-                  </div>
-                )}
-                {entry?.error && (
-                  <div
-                    className="tree-note tree-note-error"
-                    title={entry.error}
-                  >
-                    <span>{t(needsSshLogin(entry.error) ? 'sidebar.needsLogin' : isMissingToolsError(entry.error) ? 'hostTools.folderNote' : 'sidebar.connectionUnknown')}</span>
-                    {workspace.kind === "ssh" && onLogin && needsSshLogin(entry.error) && <button className="tree-note-action"
-                      aria-label={t('sidebar.login', { name: machine.name })} title={t('sidebar.loginWithin', { name: machine.name })} disabled={demo}
-                      onClick={() => onLogin(machine)}>{t('sidebar.loginShort')}</button>}
-                    <button
-                      className="icon-button"
-                      aria-label={t('sidebar.retryFolder', { name: workspace.name })}
-                      onClick={() => onRefresh(workspace.id)}
-                      disabled={entry.loading}
-                    >
-                      <RefreshCw size={12} />
-                    </button>
-                  </div>
-                )}
-                {!sessions.length &&
-                  !entry?.error && !deferred &&
-                  (entry?.loading || !entry?.data ? (
+                {/* Merged: a line per member that is not scanned or failed, with its CLI's mark (sidebar-merge.ts). */}
+                {merged ? members.map(member => <MemberNotes key={member.id} member={member} entry={states[member.id]} mark machine={machine}
+                  listed={sessions.some(row => row.workspace.id === member.id)} demo={demo} onScanHistory={onScanHistory} onLogin={onLogin} onRefresh={onRefresh} />)
+                  : <MemberNotes member={workspace} entry={entry} machine={machine} listed={sessions.length > 0} demo={demo}
+                    onScanHistory={onScanHistory} onLogin={onLogin} onRefresh={onRefresh} />}
+                {!sessions.length && listing.length > 0 &&
+                  (listing.some(member => states[member.id]?.loading || !states[member.id]?.data) ? (
                     <div className="tree-note">
                       <Loader2 className="rotating" size={11} />
                       <span>{t('sidebar.readingSessions')}</span>

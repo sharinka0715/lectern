@@ -543,7 +543,8 @@ async function boot() {
   const methods: Record<string, (...args: any[]) => unknown> = {
     ...petMethods,
     info: () => ({ platform: process.platform, version: app.getVersion(), demo, gpuCompositing: gpuCompositing(),
-      glass: glassOverride(process.env, silentWindows) }),
+      glass: glassOverride(process.env, silentWindows),
+      ...(process.env.LECTERN_SIDEBAR_LAYOUT === 'separate' || process.env.LECTERN_SIDEBAR_LAYOUT === 'merged') && { sidebarLayout: process.env.LECTERN_SIDEBAR_LAYOUT } }),
     localeState: () => localeState(),
     setLocalePreference: preference => setLocalePreference(preference),
     windowReadable: () => windowReadable(window),

@@ -1,0 +1,61 @@
+/* The sidebar layout's first-launch question (SidebarLayoutPrompt.tsx): two cards, each a small sidebar drawn in CSS. */
+.sidebar-layout-prompt.modal { width: min(var(--dialog-l), calc(100vw - 32px)); }
+.layout-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.layout-choice {
+  position: relative; display: flex; flex-direction: column; gap: calc(6 * var(--ui-px)); min-width: 0;
+  padding: calc(14 * var(--ui-px)) 14px calc(16 * var(--ui-px)); border-radius: var(--r-lg);
+  background: var(--fill-quiet); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer;
+  transition: box-shadow var(--dur-1) ease, background-color var(--dur-1) ease;
+}
+.layout-choice:hover { background: var(--fill-quiet-hover); }
+.layout-choice[data-selected] { background: var(--surface); box-shadow: inset 0 0 0 2px var(--action), var(--shadow-soft); }
+.layout-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The radio stays for the keyboard and screen readers; the card is its face. */
+.layout-choice > input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.layout-choice > strong { margin-top: calc(6 * var(--ui-px)); color: var(--text); font-size: var(--text-label); font-weight: var(--fw-semibold); }
+.layout-choice > span { color: var(--muted); font-size: var(--text-caption); line-height: 1.55; }
+.layout-later { color: var(--muted); font-size: var(--text-caption); }
+
+/* The drawing: an activity bar and a sidebar, quiet bars for names. */
+.layout-sketch {
+  display: flex; height: calc(118 * var(--ui-px)); overflow: hidden; border-radius: var(--r-md);
+  background: var(--rail); box-shadow: inset 0 0 0 1px var(--rail-edge);
+}
+.sketch-bar { display: flex; flex: none; flex-direction: column; align-items: center; gap: calc(4 * var(--ui-px)); width: 28px;
+  padding-top: calc(6 * var(--ui-px)); box-shadow: inset -1px 0 var(--rail-edge); }
+.sketch-view { display: grid; place-items: center; width: 20px; height: calc(20 * var(--ui-px)); border-radius: var(--r-sm); color: var(--rail-muted); }
+.sketch-view > img { width: 12px; height: 12px; filter: grayscale(1); opacity: .5; }
+.sketch-view.on { background: var(--rail-selected); color: var(--rail-text); }
+.sketch-view.on > img { filter: none; opacity: 1; }
+.sketch-side { display: flex; flex: 1; flex-direction: column; gap: calc(7 * var(--ui-px)); min-width: 0; padding: calc(9 * var(--ui-px)) 10px; }
+.sketch-line { display: block; flex: none; height: calc(5 * var(--ui-px)); border-radius: var(--r-full); background: var(--rail-line); }
+.sketch-machine { width: 46%; background: var(--rail-muted); opacity: .6; }
+.sketch-folder { width: 58%; margin-left: 8px; background: var(--rail-secondary); opacity: .55; }
+.sketch-chats { display: flex; flex-direction: column; gap: calc(7 * var(--ui-px)); margin-left: 8px; }
+.sketch-chat { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.sketch-chat > img { flex: none; width: 10px; height: 10px; }
+.sketch-knot { flex: none; width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--rail-muted); }
+.sketch-chat > .sketch-line { flex: 0 1 auto; }
+
+/* The CLI as a segmented control (CliSwitch.tsx): each part the CLI's mark and name, or the mark alone (compact). */
+/* Two classes: over .segmented's own margin, whichever stylesheet comes first. */
+.segmented.cli-switch { margin-bottom: 0; }
+.cli-switch button { white-space: nowrap; }
+.cli-switch button > img { flex: none; width: 15px; height: 15px; }
+.cli-switch button:not(.selected) > img { filter: grayscale(1); opacity: .6; }
+.cli-switch button:hover:not(:disabled) > img { filter: none; opacity: 1; }
+.cli-switch-compact { flex: none; width: calc(3 * 34px + 6px); }
+.cli-switch-compact button { height: calc(26 * var(--ui-px)); padding: 0; }
+.segmented.dialog-cli-switch { width: 380px; max-width: 100%; margin-top: calc(10 * var(--ui-px)); margin-bottom: calc(4 * var(--ui-px)); }
+.segmented.pref-cli-switch { width: min(100%, 380px); margin: calc(4 * var(--ui-px)) 0 calc(12 * var(--ui-px)); }
+/* The new chat's CLI under its folder on the draft page (merged). */
+.draft-cli { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: calc(12 * var(--ui-px));
+  color: var(--muted); font-size: var(--text-caption); }
+
+/* The merged "add folder": which CLIs get a folder at the path. */
+.folder-cli-choices { margin: 0 0 calc(16 * var(--ui-px)); padding: 0; border: 0; }
+.folder-cli-choices > legend { margin-bottom: calc(6 * var(--ui-px)); padding: 0; color: var(--secondary-text); font-size: var(--text-label); font-weight: var(--fw-medium); }
+.folder-cli-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.folder-cli-option { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: var(--text-label); cursor: pointer; }
+.folder-cli-option > img { width: 16px; height: 16px; }
+.folder-cli-choices > .field-hint { margin-top: calc(6 * var(--ui-px)); }

@@ -123,11 +123,28 @@ export async function resizeWindow(app, page, width, height) {
   }
 }
 
+/**
+ * The sidebar layout a test's app starts with (LECTERN_SIDEBAR_LAYOUT, AppInfo.sidebarLayout): a fresh profile, or one
+ * from before the choice existed, would otherwise ask it first (SidebarLayoutPrompt.tsx) over whatever the test does.
+ * Separate per CLI, as every test before the choice was written for, unless the test's env names one; an empty value
+ * leaves it out, and the app asks (merged-sidebar-e2e.mjs).
+ */
+export const SIDEBAR_LAYOUT = 'separate';
+export function withSidebarLayout(options = {}) {
+  const env = options.env ?? process.env;
+  if (Object.hasOwn(env, 'LECTERN_SIDEBAR_LAYOUT')) {
+    if (env.LECTERN_SIDEBAR_LAYOUT !== '') return options;
+    const { LECTERN_SIDEBAR_LAYOUT: _, ...rest } = env;
+    return { ...options, env: rest };
+  }
+  return { ...options, env: { ...env, LECTERN_SIDEBAR_LAYOUT: SIDEBAR_LAYOUT } };
+}
+
 /** Playwright's `_electron`, with screenshots guarded in every window of the launched app. */
 export const _electron = {
   async launch(options) {
     const started = Date.now();
-    const app = await playwrightElectron.launch(options);
+    const app = await playwrightElectron.launch(withSidebarLayout(options));
     const log = { started, lines: [] };
     app.process().stderr?.on('data', chunk => {
       for (const line of String(chunk).split('\n')) if (line.trim()) log.lines.push(`  +${Date.now() - started}ms ${line.slice(0, 300)}`);

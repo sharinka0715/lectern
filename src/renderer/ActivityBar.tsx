@@ -1,4 +1,4 @@
-import { Bug, CircleHelp, Settings, Sparkles } from "lucide-react";
+import { Bug, CircleHelp, MessagesSquare, Settings, Sparkles } from "lucide-react";
 import type { AgentKind } from "./desktop-state";
 import { SHOWN_CLIS } from "../shared/cli-kinds";
 import { agentLabel } from "./agents";
@@ -12,10 +12,14 @@ const AGENTS: readonly AgentKind[] = SHOWN_CLIS;
 
 interface Props {
   agent: AgentKind;
+  /** The merged sidebar (sidebar-merge.ts): one view, all conversations, instead of a view per CLI. */
+  merged?: boolean;
   sidebarOpen: boolean;
   version: string;
   /** A view's icon: shows that CLI's machines and folders in the side bar; the shown one again hides the side bar. */
   onSelect(agent: AgentKind): void;
+  /** The merged view's icon: shows or hides the side bar. */
+  onAll?(): void;
   onSettings(): void;
   onGuide(): void;
   onDiagnostics(): void;
@@ -25,10 +29,16 @@ interface Props {
 /** The narrow column at the far left, as in VS Code: the side bar's two views (Claude Code and Antigravity, each
  * with its own machines, folders and conversations) at the top; settings, the guide, diagnostics and the release
  * notes at the bottom. The views are a vertical tab list (arrow keys move between them). */
-export function ActivityBar({ agent, sidebarOpen, version, onSelect, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
+export function ActivityBar({ agent, merged = false, sidebarOpen, version, onSelect, onAll, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
   return (
     <nav className="activity-bar" aria-label={t('workbench.activityBar')}>
-      <div className="activity-bar-views agent-tabs" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}
+      {merged ? <div className="activity-bar-views" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}>
+        <button type="button" role="tab" className="activity-bar-item all-chats-view" aria-selected data-open={sidebarOpen || undefined}
+          aria-label={t('merged.allChats')} {...tip(t('merged.allChats'), t('merged.allChatsHelp'))} onClick={onAll}>
+          <MessagesSquare size={21} aria-hidden="true" />
+          <span className="activity-bar-label">{t('merged.allChats')}</span>
+        </button>
+      </div> : <div className="activity-bar-views agent-tabs" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}
         onKeyDown={event => {
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();
@@ -46,7 +56,7 @@ export function ActivityBar({ agent, sidebarOpen, version, onSelect, onSettings,
             <span className="activity-bar-label">{agentLabel(item)}</span>
           </button>
         ))}
-      </div>
+      </div>}
       <div className="activity-bar-bottom">
         <button type="button" className="activity-bar-item" aria-label={t('app.settingsTitle')} {...tip(t('app.settings'), t('app.settingsTitle'))}
           onClick={onSettings}><Settings size={21} /></button>

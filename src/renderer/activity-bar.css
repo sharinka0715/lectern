@@ -44,7 +44,8 @@
 .activity-bar-item[aria-selected="true"] > img { filter: none; opacity: 1; }
 /* The shown view, while the side bar is open: a rounded tint behind its icon, growing in on the snappy spring (a
    transition, so it moves from one view to the other and does not play at startup). */
-.agent-tab::before {
+/* The merged sidebar's one view (all conversations, ActivityBar.tsx) is drawn as a shown CLI view. */
+:is(.agent-tab, .all-chats-view)::before {
   content: "";
   position: absolute;
   inset: calc(5 * var(--ui-font-px)) 6px;
@@ -55,7 +56,9 @@
   scale: .8;
   transition: opacity var(--spring-snappy-dur) var(--spring-snappy), scale var(--spring-snappy-dur) var(--spring-snappy);
 }
-.agent-tab[data-open]::before { opacity: 1; scale: 1; }
+:is(.agent-tab, .all-chats-view)[data-open]::before { opacity: 1; scale: 1; }
+.all-chats-view { color: var(--rail-secondary); }
+.all-chats-view[data-open] { color: var(--rail-text); }
 .activity-bar-label {
   position: absolute;
   width: 1px;

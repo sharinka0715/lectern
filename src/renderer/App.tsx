@@ -5,7 +5,10 @@ import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections } from "./sidebar-merge";
+import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
+import { compareSidebarSessions } from "./sidebar-status";
 import { tabTitle } from "./chat-tabs";
 import { Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
@@ -51,6 +54,7 @@ import type {
   SessionSnapshot,
 
   Workspace,
+  WorkspaceEndpoint,
 } from "../shared/types";
 import { ActivityFloat } from "./ActivityFloat";
 import { imeOwnsKey, isEnterKey } from "./enter-key";
@@ -97,9 +101,10 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
-import { AgentContext, CLI_DISPLAY, agentConnections, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { AgentContext, CLI_DISPLAY, agentConnections, agentField, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { CliSwitch } from "./CliSwitch";
 import { taskPlacement } from "./turn-tasks";
-import { checkHostTools, ensureHostTools, hostMissing, useHostTools } from "./host-tools";
+import { checkHostTools, ensureHostTools, hostMissing, hostToolsStatus, useHostTools } from "./host-tools";
 import { AgyVersion, CodexVersion, HostCheckFailed, HostToolsNotice, OutdatedClaude } from "./HostToolsNotice";
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
 import { LecternMark } from "./LecternMark";
@@ -225,6 +230,9 @@ function ChatPane({ view, resumes, setResume }: {
 }) {
   const prefs = useDesktopState();
   const primary = view === "primary";
+  // The merged sidebar (sidebar-merge.ts): every CLI's machines, folders and conversations in one tree. Not chosen yet:
+  // shown apart while the first-launch question asks (SidebarLayoutPrompt.tsx).
+  const merged = sidebarMerged(prefs);
   const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine" | "pet">(false);
   const [petSettingsRequest, setPetSettingsRequest] = useState(0);
   const [filter,setFilter] = useState("");
@@ -273,6 +281,12 @@ function ChatPane({ view, resumes, setResume }: {
     demo: false,
     gpuCompositing: false,
   });
+  // The sidebar layout's first-launch question (SidebarLayoutPrompt.tsx) comes before anything else that shows by itself
+  // (the update prompt, the preview tab note): not asked in the demo, nor with a layout chosen before launch.
+  const layoutAsked = !!prefs.sidebarLayout || info.demo || !!info.sidebarLayout;
+  useEffect(() => {
+    if (primary && info.sidebarLayout && !desktopState().sidebarLayout) setDesktop({ sidebarLayout: info.sidebarLayout });
+  }, [primary, info.sidebarLayout]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   useLayoutEffect(() => {
     if (primary && loaded) artifactReferences.syncWorkspaces(workspaces);
@@ -360,6 +374,7 @@ function ChatPane({ view, resumes, setResume }: {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   // "Discover conversations" open: on its machine step, or (`initial`) for one machine.
   const [historyImport, setHistoryImport] = useState<false | { initial?: DiscoverMachine }>(false);
+  const [discoverAgent, setDiscoverAgent] = useState<AgentKind>();
   const historyImportOpen = !!historyImport;
   const [handoffScope, setHandoffScope] = useState<string>();
   const handoffOpen = handoffScope === activityScope;
@@ -942,19 +957,27 @@ function ChatPane({ view, resumes, setResume }: {
   // The first preview tab: what it is, said once (T04); not for the moment a double click's first click shows one.
   const anyPreview = prefs.tabs.primary.some(tab => tab.preview) || prefs.split && prefs.tabs.secondary.some(tab => tab.preview);
   useEffect(() => {
-    if (!primary || !anyPreview || desktopState().previewTabsHinted) return;
+    if (!primary || !anyPreview || desktopState().previewTabsHinted || !layoutAsked) return;
     const timer = setTimeout(() => {
       setDesktop({ previewTabsHinted: true });
       showToast(t('workbench.previewTabsHint'), 6000);
     }, 700);
     return () => clearTimeout(timer);
-  }, [primary, anyPreview]);
+  }, [primary, anyPreview, layoutAsked]);
   // Folds of folders and machines that left the sidebar are dropped, so they do not pile
   // up. The demo shares the preferences but not the folders: it leaves them alone.
   useEffect(() => {
     if (!primary || !loaded || info.demo) return;
     pruneSidebarFolds(workspaces.map(w => w.id), workspaceMachines(info.platform, prefs.connections, workspaces).map(m => m.key));
   }, [primary, loaded, info.demo, info.platform, workspaces, prefs.connections]);
+  // Merged, a folder row is open when any of its CLIs' folders is (one opened from a conversation, or apart): the
+  // others open with it, so all of them are read as open folders are (sidebar-merge.ts groupOpen).
+  useEffect(() => {
+    if (!primary || !merged) return;
+    for (const { members } of folderGroups(workspaces))
+      if (members.length > 1 && groupOpen(members, expandedWorkspaces))
+        for (const member of members) if (!expandedWorkspaces.has(member.id)) expandWorkspace(member, "always");
+  }, [primary, merged, workspaces, expandedWorkspaces, expandWorkspace]);
   const target = prefs.panes[view];
   useEffect(() => {
     if (!loaded) return;
@@ -977,6 +1000,8 @@ function ChatPane({ view, resumes, setResume }: {
   useEffect(() => {
     if (!primary) return;
     return window.desktop.onMenuAction?.(action=>{
+      // The sidebar layout's question first: the menu opens no dialog over it (SidebarLayoutPrompt.tsx).
+      if (document.querySelector("dialog.sidebar-layout-prompt[open]") && action !== "togglePet" && action !== "hidePet") return;
       if(action==="preferences")setPreferencesOpen(true);
       if(action==="help")setHelpOpen(true);
       if(action==="checkForUpdates")checkForUpdatesFromMenu();
@@ -1070,15 +1095,33 @@ function ChatPane({ view, resumes, setResume }: {
 
   /** The add-folder dialog of this computer (none on Windows, which reaches SSH machines only). */
   function addLocalFolder() {
-    const local = workspaceMachines(info.platform, agentConnections(prefs.connections, prefs.sidebarAgent), agentWorkspaces(workspaces, prefs.sidebarAgent))
-      .find(machine => machine.endpoint.kind !== "ssh");
+    const local = workspaceMachines(info.platform, merged ? prefs.connections : agentConnections(prefs.connections, prefs.sidebarAgent),
+      merged ? workspaces : agentWorkspaces(workspaces, prefs.sidebarAgent)).find(machine => machine.endpoint.kind !== "ssh");
     if (local) setWorkspaceModal({ machine: local });
   }
+  /** The CLIs a merged "add folder" checks at first: those the machine's check found installed, else the CLI last used. */
+  function installedClis(endpoint?: WorkspaceEndpoint): AgentKind[] {
+    const status = endpoint && hostToolsStatus(endpoint), tools = status && "tools" in status ? status.tools : undefined;
+    const found = tools ? SHOWN_CLIS.filter(cli => !!tools[cli]?.path) : [];
+    return found.length ? found : [desktopState().sidebarAgent];
+  }
+  /** The folder a row's "edit" opens: merged, the member of the CLI last used, else the first; apart, `target`. */
+  const editFolder = (target: Workspace) => merged ? editMember(folderGroup(target), desktopState().sidebarAgent) : target;
+  /** Merged: a folder's row, its CLIs' folders at its path (sidebar-merge.ts); apart, the folder alone. */
+  const folderGroup = (target: Workspace) => groupOf(merged ? workspacesRef.current : [target], target);
+  /** Where a new chat in `target`'s row starts: merged, the member of the CLI last used, else the one whose conversation
+   * was updated last, else the first (sidebar-merge.ts draftMember); apart, `target` itself. */
+  function draftFolder(target: Workspace) {
+    if (!merged) return target;
+    return draftMember(folderGroup(target), desktopState().sidebarAgent,
+      member => [...workspaceStates[member.id]?.data?.sessions ?? []].sort(compareSidebarSessions)[0]);
+  }
   /** The sidebar's "new chat" (and Ctrl/⌘ N): the open folder when it belongs to the sidebar's tab, else that tab's
-   * first folder; none yet: add one there. */
+   * first folder; none yet: add one there. Merged: the open folder's row, else the first row (draftFolder). */
   function newChat() {
     const tab = desktopState().sidebarAgent, open = workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace;
-    const target = open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
+    const first = merged ? open ?? orderProjects(workspaces, desktopState().projectOrder)[0] : undefined;
+    const target = merged ? first && draftFolder(first) : open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
     if (target) openDraft(target, prefs.active);
     else if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
   }
@@ -1591,6 +1634,12 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   async function saveWorkspace(next: Workspace) {
+    const saved = await storeWorkspace(next, true);
+    if (desktopState().active === view) selectWorkspace(saved);
+  }
+  /** Saves a folder into the list. `open`: it opens in the pane the user works in (saveWorkspace opens it in this one;
+   * another pane opens it once it has the new list). */
+  async function storeWorkspace(next: Workspace, open = false) {
     markNavigated();
     if (info.demo)
       throw new Error(
@@ -1599,16 +1648,26 @@ function ChatPane({ view, resumes, setResume }: {
     if (findImportedWorkspace(workspacesRef.current.filter(w => w.id !== next.id), next, next.cwd))
       throw new Error(t('app.folderExists'));
     const saved = await window.desktop.saveWorkspace(next);
-    // The folder opens in the pane the user works in; another pane opens it once it has the new list.
     const destination = desktopState().active;
-    window.dispatchEvent(new CustomEvent("lectern-projects-updated",{detail:{source:view,saved:saved.id,open:destination !== view ? destination : undefined}}));
+    window.dispatchEvent(new CustomEvent("lectern-projects-updated",{detail:{source:view,saved:saved.id,open:open && destination !== view ? destination : undefined}}));
     trackWorkspace(saved);
+    const list = workspacesRef.current;
+    workspacesRef.current = list.some(item => item.id === saved.id) ? list.map(item => item.id === saved.id ? saved : item) : [...list, saved];
     setWorkspaces((current) =>
       current.some((item) => item.id === saved.id)
         ? current.map((item) => (item.id === saved.id ? saved : item))
         : [...current, saved],
     );
-    if (destination === view) selectWorkspace(saved);
+    return saved;
+  }
+  /** The merged sidebar's "add folder" with several CLIs checked (WorkspaceDialog): a folder per CLI at the path, the
+   * ones a CLI already has left as they are; the folder of the CLI last used (else the first) opens. */
+  async function saveWorkspaces(list: Workspace[]) {
+    const fresh = list.filter(next => !findImportedWorkspace(workspacesRef.current, next, next.cwd));
+    if (!fresh.length) throw new Error(t('merged.folderClisExist'));
+    const opened = fresh.find(next => cliOf(next) === desktopState().sidebarAgent) ?? fresh[0];
+    for (const next of fresh) if (next !== opened) await storeWorkspace(next);
+    await saveWorkspace(opened);
   }
 
   /** A new folder lists its saved conversations only after the user asks. */
@@ -1661,7 +1720,7 @@ function ChatPane({ view, resumes, setResume }: {
   }
 
   const menuActions: SidebarMenuActions = {
-    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent,
+    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent, merged,
     addFolder: machine => setWorkspaceModal({ machine }),
     login: machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name),
     editConnections: () => setPreferencesOpen(true),
@@ -1672,10 +1731,10 @@ function ChatPane({ view, resumes, setResume }: {
       setHistoryImport(ready ? { initial: { target: endpoint.kind === "ssh" ? { kind: "ssh", host: endpoint.host, ...(endpoint.port && { port: endpoint.port }) } : { kind: "local" },
         name: endpoint.kind === "ssh" ? machine.name : t('dialogs.thisComputer') } } : {});
     },
-    newSession: target => { navigateTo(target); openDraft(target, prefs.active); },
+    newSession: target => { navigateTo(target); openDraft(draftFolder(target), prefs.active); },
     refresh: target => void refresh(target.id),
     scanHistory: target => void scanHistory(target),
-    editWorkspace: target => setWorkspaceModal(target),
+    editWorkspace: target => setWorkspaceModal(editFolder(target)),
     saveWorkspace: renameWorkspace,
     removeWorkspace,
     open: (target, id) => void selectFromTree(target, id, { keep: true }),
@@ -1706,7 +1765,9 @@ function ChatPane({ view, resumes, setResume }: {
     forgetWorkspace(id);
     forgetProject(id);
     window.dispatchEvent(new Event("lectern-projects-updated"));
-    const remaining = workspaces.filter((item) => item.id !== id);
+    // The list as it is now: a row's members are removed one after another (sidebar-menus.tsx folderMenu).
+    const remaining = workspacesRef.current.filter((item) => item.id !== id);
+    workspacesRef.current = remaining;
     setWorkspaces(remaining);
     // Its tabs closed with it: another tab of this pane shows, else the first folder left.
     if (workspaceId === id && !desktopState().panes[view]) {
@@ -1774,7 +1835,11 @@ function ChatPane({ view, resumes, setResume }: {
   const words = agentWords(paneAgent);
   // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
   const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, CLI_DISPLAY[paneAgent].turnTasks, activeStatus === "working" || activeStatus === "waiting");
-  const tabWorkspaces = agentWorkspaces(workspaces, tab), tabConnections = agentConnections(prefs.connections, tab);
+  // Merged, the sidebar shows every CLI's (sidebar-merge.ts).
+  const tabWorkspaces = merged ? workspaces : agentWorkspaces(workspaces, tab), tabConnections = merged ? prefs.connections : agentConnections(prefs.connections, tab);
+  // "Discover conversations" reads one CLI's history: the tab's, or (merged, where the activity bar has no tabs) the
+  // one picked in the dialog.
+  const discoverCli = merged ? discoverAgent ?? tab : tab;
   // Codex CLI's non-blocking question cards (AsyncQuestionCard.tsx): the answers the records hold, the live state, a way
   // to answer. The same object while nothing in it changed: it is a context above every message.
   const asyncAnswer = useRef<CodexAsyncScope['answer']>(async () => {});
@@ -1798,8 +1863,9 @@ function ChatPane({ view, resumes, setResume }: {
    * discovery). */
   function showMachineMenu(event: React.MouseEvent<HTMLElement>, target: Workspace) {
     const agent = workspaceAgent(target);
-    const machine = workspaceMachines(info.platform, agentConnections(prefs.connections, agent), agentWorkspaces(workspaces, agent))
-      .find(item => item.key === machineKey(target));
+    // Merged, the sidebar's machine: every CLI's folders on it.
+    const machine = workspaceMachines(info.platform, merged ? mergedConnections(prefs.connections) : agentConnections(prefs.connections, agent),
+      merged ? orderProjects(workspaces, prefs.projectOrder) : agentWorkspaces(workspaces, agent)).find(item => item.key === machineKey(target));
     if (!machine) return false;
     const actions = { ...menuActions, agent }, remote = machine.endpoint.kind === "ssh";
     const state = remote && machineDisconnected(target) ? "disconnected" as const : undefined;
@@ -1848,7 +1914,8 @@ function ChatPane({ view, resumes, setResume }: {
       ({ kind: "action", key: id, label, icon, run, hint });
     return [
       action("new-chat", t('app.newChatButton'), SquarePen, newChat, `${key}N`),
-      ...SHOWN_CLIS.map(agent => ({ ...action(`view:${agent}`, t('workbench.switchToAgent', { name: agentLabel(agent) }),
+      // Merged, the activity bar has one view (all conversations): no CLI to switch to.
+      ...merged ? [] : SHOWN_CLIS.map(agent => ({ ...action(`view:${agent}`, t('workbench.switchToAgent', { name: agentLabel(agent) }),
         undefined, () => setDesktop({ sidebarAgent: agent, sidebarOpen: true }), tab === agent ? current : undefined), image: agentMarks[agent] })),
       action("filter", t('workbench.filterSidebar'), Search, () => { setSidebarOpen(true); requestAnimationFrame(() => filterRef.current?.focus()); }, `${key}K`),
       action("sidebar", prefs.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar'), PanelLeft, () => setSidebarOpen(!prefs.sidebarOpen)),
@@ -1882,8 +1949,45 @@ function ChatPane({ view, resumes, setResume }: {
   useEffect(() => {
     if (primary && frontAgent && frontAgent !== desktopState().sidebarAgent) setDesktop({ sidebarAgent: frontAgent });
   }, [primary, frontAgent, visibleSelection?.workspaceId, prefs.active]);
-  // A new chat can move to another folder on the same machine (of the same CLI).
-  const sameMachineFolders = workspace ? workspaces.filter(item => machineKey(item) === machineKey(workspace) && workspaceAgent(item) === workspaceAgent(workspace)) : [];
+  // A new chat can move to another folder on the same machine (of the same CLI). Merged: to another row there, in its
+  // folder of this CLI when it has one (else the one a new chat there starts in), this one's own folder for its row.
+  const sameMachineFolders = !workspace ? [] : !merged
+    ? workspaces.filter(item => machineKey(item) === machineKey(workspace) && workspaceAgent(item) === workspaceAgent(workspace))
+    : folderGroups(orderProjects(workspaces.filter(item => machineKey(item) === machineKey(workspace)), prefs.projectOrder)).map(group =>
+      group.members.find(member => member.id === workspace.id) ?? group.members.find(member => cliOf(member) === cliOf(workspace)) ?? draftFolder(group.lead));
+  /** The new chat moves to another folder (on the same machine): the typed text with it (not copied, and not over text
+   * already waiting there), its model, effort and launch mode too unless `reset` (another CLI's folder: models and
+   * efforts are each CLI's own), when only full access goes with it. */
+  function moveDraft(from: Workspace, to: Workspace, reset = false) {
+    const fromKey = draftKey(from.id, ""), toKey = draftKey(to.id, "");
+    if (draft) unsentDrafts.set(toKey, mergeDraft(unsentDrafts.get(toKey) ?? "", draft));
+    unsentDrafts.delete(fromKey);
+    if (reset) { launchChoicesByFolder.delete(to.id); keepLaunchChoices(to.id, draftChoices.bypass ? { bypass: true } : {}); }
+    else if (!launchChoicesByFolder.has(to.id)) keepLaunchChoices(to.id, draftChoices);
+    launchChoicesByFolder.delete(from.id);
+    // The new chat moves to the other folder in its tab.
+    markNavigated();
+    enterDraft(to);
+  }
+  const [draftCliBusy, setDraftCliBusy] = useState(false);
+  /** Merged: the new chat goes to its row's folder of `next` (the CLI then last used, so the next new chat starts
+   * there too); a row without one gets it first, the same machine, path and name. */
+  async function switchDraftCli(next: CliKind) {
+    if (!workspace || cliOf(workspace) === next || info.demo || draftCliBusy) return;
+    const from = workspace;
+    setDraftCliBusy(true);
+    try {
+      const to = folderGroup(from).members.find(member => cliOf(member) === next) ?? await storeWorkspace({
+        id: crypto.randomUUID(), name: from.name, kind: from.kind, cwd: from.cwd,
+        ...from.kind === "ssh" && { host: from.host, ...from.port && { port: from.port } },
+        // As a folder added by hand: its saved conversations are scanned once asked.
+        historyScan: false, ...agentField(next) });
+      if (selected.current.workspaceId !== from.id || selected.current.sessionId) return;
+      setDesktop({ sidebarAgent: next });
+      moveDraft(from, to, true);
+    } catch (error) { setError(errorText(error), from); }
+    finally { setDraftCliBusy(false); }
+  }
   const archivedKeys = new Set(prefs.archivedSessions.map(a => archiveKey(a.workspaceId, a.sessionId)));
   const alternativeSession = Object.values(workspaceStates).flatMap(entry => (entry.data?.sessions || [])
     .filter(chat => chat.paneId || !archivedKeys.has(archiveKey(entry.data!.workspace.id, chat.id))).map(chat => ({
@@ -2018,7 +2122,7 @@ function ChatPane({ view, resumes, setResume }: {
           <p>{workspace ? (folderResolving ? t('app.readingFolder') : t('app.firstMessageHint', words))
             : primary ? (workspaces.length ? t('workbench.noOpenChatHint') : sshOnly(info.platform) ? t('app.welcomeWindows')
               : t('app.welcomeIntro', words)) : t('app.splitHint')}</p>
-          {workspace ? (
+          {workspace ? (<>
             <div className="welcome-workspace">
               <span>
                 {workspace.kind === "ssh" ? (
@@ -2034,22 +2138,20 @@ function ChatPane({ view, resumes, setResume }: {
               {sameMachineFolders.length > 1 && isDraft && !launch ? <select className="welcome-folder-switch" aria-label={t('app.draftFolder')}
                 value={workspace.id} onChange={event => {
                   const next = sameMachineFolders.find(item => item.id === event.target.value);
-                  if (!next) return;
-                  // The typed text and choices move with the new chat (not copied,
-                  // and not over text already waiting in that folder).
-                  const from = draftKey(workspace.id, ""), to = draftKey(next.id, "");
-                  if (draft) unsentDrafts.set(to, mergeDraft(unsentDrafts.get(to) ?? "", draft));
-                  unsentDrafts.delete(from);
-                  if (!launchChoicesByFolder.has(next.id)) keepLaunchChoices(next.id, draftChoices);
-                  launchChoicesByFolder.delete(workspace.id);
-                  // The new chat moves to the other folder in its tab.
-                  markNavigated();
-                  enterDraft(next);
+                  // Merged, a row whose folder is another CLI's: that CLI's models and efforts.
+                  if (next) moveDraft(workspace, next, cliOf(next) !== cliOf(workspace));
                 }}>
                 {sameMachineFolders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select> : <Check size={15} />}
             </div>
-          ) : !primary ? (
+            {/* Merged, the new chat's CLI is picked here (the activity bar has no CLI views then). */}
+            {merged && isDraft && !launch && <div className="draft-cli">
+              <span>{t('merged.draftCli')}</span>
+              <CliSwitch compact value={cliOf(workspace)} label={t('merged.draftCli')} disabled={info.demo || draftCliBusy}
+                hint={cli => folderGroup(workspace).members.some(member => cliOf(member) === cli) ? undefined : t('merged.draftCliAdds', { name: agentLabel(cli) })}
+                onChange={cli => void switchDraftCli(cli)} />
+            </div>}
+          </>) : !primary ? (
             primaryWorkspace && <button className="secondary-button" onClick={() => openDraft(primaryWorkspace)}>
               <Plus size={16}/>{t('app.newChatIn', { name: primaryWorkspace.name })}
             </button>
@@ -2099,13 +2201,14 @@ function ChatPane({ view, resumes, setResume }: {
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
-      {primary && <ActivityBar agent={tab} sidebarOpen={sidebarOpen} version={info.version} onSelect={chooseView}
+      {primary && <ActivityBar agent={tab} merged={merged} sidebarOpen={sidebarOpen} version={info.version} onSelect={chooseView}
+        onAll={() => setDesktop({ sidebarOpen: !prefs.sidebarOpen })}
         onSettings={() => setPreferencesOpen(true)} onGuide={() => setHelpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)}
         onReleaseNotes={() => setReleaseNotesOpen(true)} />}
       {primary && <ResizableSidebar>
         {/* VS Code's side bar header: the view's name and its actions. */}
         <div className="sidebar-header">
-          <h2 className="sidebar-title">{agentLabel(tab)}</h2>
+          <h2 className="sidebar-title">{merged ? t('merged.allChats') : agentLabel(tab)}</h2>
           <div className="sidebar-heading-actions" role="toolbar" aria-label={t('app.conversations')}>
             <button type="button" className="icon-button new-chat-button" aria-label={t('app.newChatButton')}
               {...tip(t('app.newChatButton'), info.platform === "darwin" ? "⌘N" : "Ctrl+N")} onClick={newChat}><SquarePen size={16} /></button>
@@ -2137,11 +2240,19 @@ function ChatPane({ view, resumes, setResume }: {
           busy={busy}
           demo={info.demo}
           onToggle={target => { navigateTo(target); toggleWorkspace(target); }}
+          merged={merged}
+          onToggleGroup={(members, open) => {
+            navigateTo(members[0]);
+            // Opened, every member is read and stays open; closed, all of them.
+            for (const member of members) if (open ? expandedWorkspaces.has(member.id) : true) {
+              if (open) toggleWorkspace(member); else expandWorkspace(member, "always");
+            }
+          }}
           onSelect={selectFromTree}
           onNavigateMachine={machine => navigateTo(machine.endpoint)}
-          onOpenDraft={target => { navigateTo(target); openDraft(target, prefs.active, { keep: false }); }}
+          onOpenDraft={target => { navigateTo(target); openDraft(draftFolder(target), prefs.active, { keep: false }); }}
           onOpenMachine={machine => {
-            if (machine.folders.length) openDraft(machine.folders[0], prefs.active, { keep: false });
+            if (machine.folders.length) openDraft(draftFolder(machine.folders[0]), prefs.active, { keep: false });
             else if (!info.demo) setWorkspaceModal({ machine });
           }}
           draftWorkspaceId={visibleSelection?.draft ? visibleSelection.workspaceId : undefined}
@@ -2159,9 +2270,9 @@ function ChatPane({ view, resumes, setResume }: {
           }}
           onNew={(target) => {
             navigateTo(target);
-            openDraft(target, prefs.active);
+            openDraft(draftFolder(target), prefs.active);
           }}
-          onEdit={setWorkspaceModal}
+          onEdit={target => setWorkspaceModal(editFolder(target))}
           onLogin={machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name)}
           onScanHistory={target => void scanHistory(target)}
           menuActions={menuActions}
@@ -2622,7 +2733,9 @@ function ChatPane({ view, resumes, setResume }: {
           workspace={"id" in workspaceModal ? workspaceModal : undefined}
           machine={"machine" in workspaceModal ? workspaceModal.machine : undefined}
           agent={"id" in workspaceModal ? workspaceAgent(workspaceModal) : tab}
-          workspaces={agentWorkspaces(workspaces, "id" in workspaceModal ? workspaceAgent(workspaceModal) : tab)}
+          workspaces={merged && !("id" in workspaceModal) ? workspaces : agentWorkspaces(workspaces, "id" in workspaceModal ? workspaceAgent(workspaceModal) : tab)}
+          defaultAgents={merged && !("id" in workspaceModal) ? installedClis("machine" in workspaceModal ? workspaceModal.machine.endpoint : undefined) : undefined}
+          onSaveMany={merged ? saveWorkspaces : undefined}
           platform={info.platform}
           onClose={() => setWorkspaceModal(null)}
           onSave={saveWorkspace}
@@ -2658,7 +2771,8 @@ function ChatPane({ view, resumes, setResume }: {
         hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {releaseNotesOpen && <ReleaseNotesDialog current={info.version} onClose={() => setReleaseNotesOpen(false)} />}
-      <UpdatePrompt />
+      {primary && loaded && !layoutAsked && <SidebarLayoutPrompt onChoose={layout => setDesktop({ sidebarLayout: layout })} />}
+      {layoutAsked && <UpdatePrompt />}
       {primary && <SshLoginHost />}
       <TooltipHost />
       {diagnosticsOpen && (
@@ -2666,12 +2780,13 @@ function ChatPane({ view, resumes, setResume }: {
       )}
       {historyImportOpen && !info.demo && (
         <HistoryImportDialog
-          agent={tab}
-          workspaces={tabWorkspaces}
+          agent={discoverCli}
+          onAgent={merged ? setDiscoverAgent : undefined}
+          workspaces={agentWorkspaces(workspaces, discoverCli)}
           local={!sshOnly(info.platform)}
-          machines={sshMachines(tabConnections, tabWorkspaces)}
+          machines={merged ? sshMachines(mergedConnections(prefs.connections), workspaces) : sshMachines(tabConnections, tabWorkspaces)}
           initial={historyImport ? historyImport.initial : undefined}
-          onClose={() => setHistoryImport(false)}
+          onClose={() => { setHistoryImport(false); setDiscoverAgent(undefined); }}
           onImport={importHistoryProjects}
           onView={selectWorkspace}
         />

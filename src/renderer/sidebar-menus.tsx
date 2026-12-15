@@ -6,8 +6,8 @@ import { desktopState, maxPinnedSessions, pinSession, setDesktop, unpinSession, 
 import { CLI_DISPLAY, agentField, profileAgent } from "./agents";
 import { revisitTreeSession, setTreeSessionUnread } from "./sidebar-receipts";
 import type { WorkspaceMachine } from "./workspace-machines";
-import { agentWords, t } from '../shared/i18n';
-import { cliOf, type CliKind } from '../shared/cli-kinds';
+import { agentWords, joinList, t } from '../shared/i18n';
+import { CLI_INFO, SHOWN_CLIS, cliOf, type CliKind } from '../shared/cli-kinds';
 import { connectSshMachine, disconnectSshMachine, sshDisconnectHint } from './ssh-machines';
 
 /** Everything a sidebar right-click can do; App supplies the implementations. */
@@ -18,6 +18,8 @@ export interface SidebarMenuActions {
   /** Every saved machine (both tabs); `agent` is the sidebar tab the menu belongs to. */
   connections: ConnectionProfile[];
   agent: AgentKind;
+  /** The merged sidebar (sidebar-merge.ts): a machine's rename and removal are every CLI's. */
+  merged?: boolean;
   addFolder(machine: WorkspaceMachine): void;
   login(machine: WorkspaceMachine): void;
   editConnections(): void;
@@ -45,7 +47,9 @@ export const revealLabel = (platform: string) => t(platform === "darwin" ? 'side
 export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActions, master?: SshMasterState): MenuEntry[] {
   const remote = machine.endpoint.kind === "ssh";
   const target = { host: machine.endpoint.host!, port: machine.endpoint.port };
-  const profile = actions.connections.find(c => c.host === machine.endpoint.host && c.port === machine.endpoint.port && profileAgent(c) === actions.agent);
+  const same = (c: ConnectionProfile) => c.host === machine.endpoint.host && c.port === machine.endpoint.port;
+  // Merged, the machine is every CLI's: its saved connections all.
+  const profiles = actions.connections.filter(c => same(c) && (actions.merged || profileAgent(c) === actions.agent));
   return [
     { label: t('sidebar.addFolder'), icon: icon(FolderPlus), disabled: actions.demo, onSelect: () => actions.addFolder(machine) },
     remote && master !== "disconnected" && { label: t('sidebar.loginMachine'), icon: icon(LogIn), disabled: actions.demo, onSelect: () => actions.login(machine) },
@@ -55,44 +59,50 @@ export function machineMenu(machine: WorkspaceMachine, actions: SidebarMenuActio
         hint: master && sshDisconnectHint(master), onSelect: () => disconnectSshMachine(target, machine.name, actions.agent) }),
     { label: t('sidebar.discoverLocal'), icon: icon(History), disabled: actions.demo, onSelect: () => actions.importHistory(machine) },
     "separator",
-    remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profile, actions.connections, actions.agent) },
+    remote && { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: () => renameMachine(machine, profiles, actions.connections, actions.merged ? SHOWN_CLIS : [actions.agent]) },
     remote && { label: t('sidebar.copyHost'), icon: icon(Copy), onSelect: () => copyWithToast(address(machine)) },
     remote && { label: t('sidebar.editSsh'), icon: icon(Settings2), disabled: actions.demo, onSelect: actions.editConnections },
     "separator",
-    remote && { label: t('sidebar.removeMachine'), icon: icon(Trash2), danger: true, disabled: actions.demo, onSelect: () => removeMachine(machine, profile, actions) },
+    remote && { label: t('sidebar.removeMachine'), icon: icon(Trash2), danger: true, disabled: actions.demo, onSelect: () => removeMachine(machine, profiles, actions) },
   ].filter(Boolean) as MenuEntry[];
 }
 
-async function renameMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, connections: ConnectionProfile[], agent: AgentKind) {
+/** `profiles`: the machine's saved connections renamed (the tab's one; merged, every CLI's); none: one is saved for
+ * each of `agents` (the tab's CLI; merged, every CLI). */
+async function renameMachine(machine: WorkspaceMachine, profiles: ConnectionProfile[], connections: ConnectionProfile[], agents: readonly AgentKind[]) {
   const name = await promptText({ title: t('sidebar.renameMachine'), label: t('sidebar.displayName'), value: machine.name, maxLength: 100 });
   if (!name || name === machine.name) return;
   const { host, port } = machine.endpoint;
-  setDesktop({ connections: profile ? connections.map(c => c === profile ? { ...c, name } : c)
-    : [...connections, { id: crypto.randomUUID(), name, host: host!, port, ...agentField(agent) }] });
+  setDesktop({ connections: profiles.length ? connections.map(c => profiles.includes(c) ? { ...c, name } : c)
+    : [...connections, ...agents.map(agent => ({ id: crypto.randomUUID(), name, host: host!, port, ...agentField(agent) }))] });
 }
 
-async function removeMachine(machine: WorkspaceMachine, profile: ConnectionProfile | undefined, actions: SidebarMenuActions) {
+async function removeMachine(machine: WorkspaceMachine, profiles: ConnectionProfile[], actions: SidebarMenuActions) {
   const folders = machine.folders.length;
+  const what = folders ? t('sidebar.removeMachineFolders', { count: folders }) : t('sidebar.removeMachineOnly');
   const ok = await confirmAction({ title: t('sidebar.removeMachineTitle', { name: machine.name }), danger: true, confirmLabel: t('sidebar.remove'),
-    message: t('sidebar.removeMachineSafe', { ...agentWords(actions.agent), what: folders ? t('sidebar.removeMachineFolders', { count: folders }) : t('sidebar.removeMachineOnly') }) });
+    message: actions.merged ? t('merged.removeMachineSafe', { what }) : t('sidebar.removeMachineSafe', { ...agentWords(actions.agent), what }) });
   if (!ok) return;
   for (const folder of machine.folders) await actions.removeWorkspace(folder.id);
-  if (profile) setDesktop({ connections: actions.connections.filter(c => c !== profile) });
+  if (profiles.length) setDesktop({ connections: desktopState().connections.filter(c => !profiles.some(p => p.id === c.id)) });
   showToast(t('sidebar.machineRemoved', { name: machine.name }));
 }
 
-export function folderMenu(workspace: Workspace, open: boolean, actions: SidebarMenuActions & { toggle(): void; collapseSessions?(): void }): MenuEntry[] {
+/** `members`: the merged sidebar's folder row (sidebar-merge.ts), the CLIs' folders at its path, `workspace` the first;
+ * refreshing, scanning, renaming and removing act on all of them. */
+export function folderMenu(workspace: Workspace, open: boolean, actions: SidebarMenuActions & { toggle(): void; collapseSessions?(): void }, members?: Workspace[]): MenuEntry[] {
   const location = workspace.kind === "ssh" ? `${workspace.host}:${workspace.cwd}` : workspace.cwd;
+  const all = members ?? [workspace], unscanned = all.filter(member => member.historyScan === false);
   return [
     { label: t('sidebar.newChat'), icon: icon(Plus), disabled: actions.busy, onSelect: () => actions.newSession(workspace) },
     { label: t(open ? 'sidebar.collapse' : 'sidebar.expand'), icon: icon(open ? ChevronRight : ChevronDown), onSelect: actions.toggle },
     actions.collapseSessions && { label: t('sidebar.collapseChats'), icon: icon(ChevronsUp), hint: t('sidebar.keepFirst'), onSelect: actions.collapseSessions },
-    { label: t('sidebar.refreshList'), icon: icon(RefreshCw), onSelect: () => actions.refresh(workspace) },
-    workspace.historyScan === false && { label: t('sidebar.scanAll'), icon: icon(History), onSelect: () => actions.scanHistory(workspace) },
+    { label: t('sidebar.refreshList'), icon: icon(RefreshCw), onSelect: () => { for (const member of all) actions.refresh(member); } },
+    unscanned.length > 0 && { label: t('sidebar.scanAll'), icon: icon(History), onSelect: () => { for (const member of unscanned) actions.scanHistory(member); } },
     "separator",
     { label: t('sidebar.rename'), icon: icon(Pencil), disabled: actions.demo, onSelect: async () => {
       const name = await promptText({ title: t('sidebar.renameFolder'), label: t('sidebar.displayName'), value: workspace.name, maxLength: 100 });
-      if (name && name !== workspace.name) await actions.saveWorkspace({ ...workspace, name });
+      if (name && name !== workspace.name) for (const member of all) await actions.saveWorkspace({ ...member, name });
     } },
     { label: t('sidebar.editFolder'), icon: icon(Settings2), disabled: actions.demo, onSelect: () => actions.editWorkspace(workspace) },
     { label: t('sidebar.copyPath'), icon: icon(Copy), onSelect: () => copyWithToast(workspace.cwd) },
@@ -101,8 +111,9 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
     "separator",
     { label: t('sidebar.removeFromSidebar'), icon: icon(Trash2), danger: true, disabled: actions.demo, onSelect: async () => {
       const ok = await confirmAction({ title: t('sidebar.removeFolderTitle', { name: workspace.name }), danger: true, confirmLabel: t('sidebar.remove'),
-        message: t('sidebar.removeFolderMessage', agentWords(workspace.agent)) });
-      if (ok) await actions.removeWorkspace(workspace.id);
+        message: members ? t('merged.removeFolderMessage', { clis: joinList(members.map(member => CLI_INFO[cliOf(member)].label)) })
+          : t('sidebar.removeFolderMessage', agentWords(workspace.agent)) });
+      if (ok) for (const member of all) await actions.removeWorkspace(member.id);
     } },
   ].filter(Boolean) as MenuEntry[];
 }

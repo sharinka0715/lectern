@@ -7,7 +7,8 @@ import { filterSshImportRows, importSshConnections, sshImportRows } from "./ssh-
 import { t } from '../shared/i18n';
 
 /** Pick Host aliases from this computer's ~/.ssh/config and save them as SSH machines. */
-export function SshConfigImportDialog({ agent = "claude", onClose, onImported }: { agent?: AgentKind; onClose(): void; onImported?(count: number): void }) {
+/** `also`: the merged sidebar's other CLIs (sidebar-merge.ts), which get the machines chosen too (a machine is every CLI's). */
+export function SshConfigImportDialog({ agent = "claude", also = [], onClose, onImported }: { agent?: AgentKind; also?: readonly AgentKind[]; onClose(): void; onImported?(count: number): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const settings = useDesktopState();
   const [config, setConfig] = useState<SshConfigImport>();
@@ -38,9 +39,11 @@ export function SshConfigImportDialog({ agent = "claude", onClose, onImported }:
     });
   }
   function importSelected() {
-    const connections = importSshConnections(chosen, rows, settings.connections, undefined, agent);
+    const imported = importSshConnections(chosen, rows, settings.connections, undefined, agent);
+    let connections = imported;
+    for (const other of also) connections = importSshConnections(chosen, sshImportRows(config?.hosts ?? [], connections, other), connections, undefined, other);
     setDesktop({ connections });
-    onImported?.(connections.length - settings.connections.length);
+    onImported?.(imported.length - settings.connections.length);
     onClose();
   }
   return (

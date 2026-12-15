@@ -35,6 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.1',
+    features: [
+      ['侧栏可合并显示三种 CLI：同一目录合成一行，对话按更新时间混排并带 CLI 图标，新建时可选 CLI。',
+        'The sidebar can merge the three CLIs: one row per folder, conversations sorted by time with each CLI\'s icon, and a choice of CLI for a new chat.'],
+      ['首次启动或升级后会先询问侧栏按 CLI 分开还是合并显示，之后可在设置的项目目录页修改。',
+        'The first launch, and the first after this update, asks whether the sidebar shows the CLIs apart or merged, which Settings › Project folders can change later.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.5.0',
     features: [
       ['支持 Codex CLI：活动栏多了 Codex，机器和文件夹单独管理，对话可新建、续接、实时查看、停止和排队，分屏时可与另外两种 CLI 并排。',

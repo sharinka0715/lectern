@@ -125,6 +125,11 @@ export interface ConnectionProfile {
 }
 /** The CLI a sidebar tab, folder or machine belongs to. */
 export type AgentKind = CliKind;
+export const sidebarLayouts = ["separate", "merged"] as const;
+export type SidebarLayout = typeof sidebarLayouts[number];
+export const isSidebarLayout = (value: unknown): value is SidebarLayout => (sidebarLayouts as readonly unknown[]).includes(value);
+/** The three CLIs in one tree (Settings › Project folders › Sidebar layout). */
+export const sidebarMerged = (layout: Pick<DesktopState, "sidebarLayout">) => layout.sidebarLayout === "merged";
 export const defaultChatLayout = {
   chatLineHeight: 130,
   composerLineHeight: 135,
@@ -213,8 +218,13 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   quotaTimeZone: string;
   sidebarOpen: boolean;
   sidebarSort: SidebarSortMode;
-  /** The sidebar's tab: Claude Code's machines and folders, or Antigravity's. */
+  /** The sidebar's tab: Claude Code's machines and folders, or Antigravity's. In the merged layout, the CLI last used
+   * (the one a new chat starts with: sidebar-merge.ts draftMember). */
   sidebarAgent: AgentKind;
+  /** Settings › Project folders › Sidebar layout: each CLI's machines and folders on its own activity bar view
+   * ("separate"), or all three in one tree (sidebar-merge.ts). None: not chosen yet, shown as separate while the
+   * first-launch question (SidebarLayoutPrompt.tsx) asks; a profile from before the choice existed has none either. */
+  sidebarLayout?: SidebarLayout;
   sidebarFolds: SidebarFolds;
   split: boolean;
   direction: SplitDirection;
@@ -457,6 +467,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,
       sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
+      ...isSidebarLayout(p.sidebarLayout) && { sidebarLayout: p.sidebarLayout },
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),
       split: p.split === true,
       direction: p.direction === "rows" ? "rows" : "columns",
@@ -723,6 +734,8 @@ export function orderProjects<T extends { id: string }>(
     (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity),
   );
 }
+/** Moves folder `from` to where `to` is among `ids` (one CLI's folders in their order). The other CLIs' folders keep
+ * their places in the project order: the merged sidebar orders its groups by it. */
 export function moveProject(
   ids: string[],
   from: string,
@@ -731,7 +744,13 @@ export function moveProject(
   if (from === to || !ids.includes(from) || !ids.includes(to)) return;
   const next = ids.filter((id) => id !== from);
   next.splice(ids.indexOf(to), 0, from);
-  setDesktop({ projectOrder: next });
+  setDesktop({ projectOrder: reorderedWithin(state.projectOrder, ids, next) });
+}
+/** The project order `order` with the places of `ids` (in that order there, the unranked ones after) refilled by `next`. */
+export function reorderedWithin(order: readonly string[], ids: readonly string[], next: readonly string[]): string[] {
+  const moved = new Set(ids), full = [...order, ...ids.filter(id => !order.includes(id))];
+  let index = 0;
+  return full.map(id => moved.has(id) ? next[index++] : id);
 }
 export function isPinned(layout: Pick<DesktopState, "pinnedSessions">, workspaceId: string, sessionId: string): boolean {
   const key = archiveKey(workspaceId, sessionId);

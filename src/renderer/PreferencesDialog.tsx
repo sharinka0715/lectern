@@ -50,11 +50,15 @@ import {
   previewToggles,
   rowSpacingRange,
   setDesktop,
+  sidebarMerged,
   useDesktopState,
   validHost,
   type AgentKind,
   type ConnectionProfile,
+  type SidebarLayout,
 } from "./desktop-state";
+import { SHOWN_CLIS } from "../shared/cli-kinds";
+import { CliSwitch } from "./CliSwitch";
 import { agentConnections, agentField, agentLabel, agentWorkspaces, profileAgent } from "./agents";
 import { dateTimeText, t, type LocalePreference, type MessageKey } from '../shared/i18n';
 import { promptCacheTtlPreset, promptCacheTtlPresets, type PromptCacheTtlPreset } from '../shared/prompt-cache';
@@ -108,6 +112,10 @@ export function PreferencesDialog({
   hookStatus?: DialogHookStatus;
 }) {
   const settings = useDesktopState();
+  // Merged (sidebar-merge.ts), the activity bar has no CLI views: the folders and machines pages pick the CLI here.
+  const merged = sidebarMerged(settings);
+  const [listAgent, setListAgent] = useState<AgentKind>(agent);
+  const shownAgent = merged ? listAgent : agent;
   // This computer's zone (its offset now), each machine's own, and UTC−12 to UTC+12: listed once per opening of the dialog.
   const [zoneChoices] = useState(() => timeZoneChoices());
   const connectionOf = useMachineConnections();
@@ -136,8 +144,8 @@ export function PreferencesDialog({
     return () => clearTimeout(timer);
   }, []);
   // Folders and machines of the sidebar's tab: Claude Code and Antigravity keep their own (agents.ts).
-  const sorted = orderProjects(agentWorkspaces(workspaces, agent), settings.projectOrder);
-  const tabConnections = agentConnections(settings.connections, agent);
+  const sorted = orderProjects(agentWorkspaces(workspaces, shownAgent), settings.projectOrder);
+  const tabConnections = agentConnections(settings.connections, shownAgent);
   function submitConnection(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);
@@ -159,17 +167,22 @@ export function PreferencesDialog({
       host,
       port,
       // A machine stays on the tab it was added on; the other tab may list the same host on its own.
-      ...agentField(editing?.id ? profileAgent(editing) : agent),
+      ...agentField(editing?.id ? profileAgent(editing) : shownAgent),
     };
-    if (settings.connections.some(c => c.id !== value.id && c.host === host && c.port === port && profileAgent(c) === profileAgent(value))) {
+    const saved = (cli: AgentKind) => settings.connections.some(c => c.id !== value.id && c.host === host && c.port === port && profileAgent(c) === cli);
+    // Merged, a new machine is every CLI's: a saved connection for each that has none at the address yet.
+    const others = merged && !editing?.id ? SHOWN_CLIS.filter(cli => cli !== profileAgent(value) && !saved(cli)) : [];
+    if (saved(profileAgent(value)) && !others.length) {
       setConnectionError(t('prefs.machineSaved'));
       return;
     }
     const exists = settings.connections.some((c) => c.id === value.id);
+    const { agent: _, ...plain } = value;
+    const added = [...saved(profileAgent(value)) ? [] : [value], ...others.map(cli => ({ ...plain, id: crypto.randomUUID(), ...agentField(cli) }))];
     setDesktop({
       connections: exists
         ? settings.connections.map((c) => (c.id === value.id ? value : c))
-        : [...settings.connections, value],
+        : [...settings.connections, ...added],
     });
     setEditing(undefined);
     setConnectionError("");
@@ -407,7 +420,19 @@ export function PreferencesDialog({
           </>}
           {tab === "projects" && (
             <>
-              <h3>{t('prefs.tabProjects')} · {agentLabel(agent)}</h3>
+              {/* How the sidebar shows the CLIs (sidebar-merge.ts); first asked at launch (SidebarLayoutPrompt.tsx). */}
+              <h3>{t('merged.sidebar')}</h3>
+              <label>
+                {t('merged.layout')}
+                <select className="picker" aria-label={t('merged.layout')} value={settings.sidebarLayout ?? "separate"}
+                  onChange={e => setDesktop({ sidebarLayout: e.target.value as SidebarLayout })}>
+                  <option value="separate">{t('merged.layoutSeparate')}</option>
+                  <option value="merged">{t('merged.layoutMerged')}</option>
+                </select>
+              </label>
+              <p>{t('merged.layoutHelp')}</p>
+              <h3>{t('prefs.tabProjects')} · {agentLabel(shownAgent)}</h3>
+              {merged && <CliSwitch className="pref-cli-switch" value={listAgent} label={t('merged.listCli')} onChange={setListAgent} />}
               <p>{t('prefs.projectsHelp')}</p>
               {workspaceMachines(platform, tabConnections, sorted).filter(m => m.folders.length > 0).map(machine => <section key={machine.key}>
                 <h4>{machine.name}</h4>
@@ -498,11 +523,12 @@ export function PreferencesDialog({
           {tab === "updates" && <UpdateSettings />}
           {tab === "connections" && (
             <>
-              <h3>{t('prefs.tabConnections')} · {agentLabel(agent)}</h3>
+              <h3>{t('prefs.tabConnections')} · {agentLabel(shownAgent)}</h3>
+              {merged && <CliSwitch className="pref-cli-switch" value={listAgent} label={t('merged.listCli')} onChange={setListAgent} />}
               <p>
                 {t('prefs.sshHelp')}
               </p>
-              {sshMachines(tabConnections, agentWorkspaces(workspaces, agent)).map((machine) => {
+              {sshMachines(tabConnections, agentWorkspaces(workspaces, shownAgent)).map((machine) => {
                 const c = machine.profile, status = connectionOf(machine.key);
                 const disconnected = status?.state === "disconnected";
                 const problem = disconnected ? t('prefs.sshDisconnected') : status?.state === "login" ? t('prefs.stateLogin') : status?.state === "unreachable" ? t('prefs.stateOffline') : status?.state === "unsupported" ? t('prefs.stateUnsupported') : "";
@@ -637,7 +663,8 @@ export function PreferencesDialog({
       </div>
       {importingSsh && (
         <SshConfigImportDialog
-          agent={agent}
+          agent={shownAgent}
+          also={merged ? SHOWN_CLIS.filter(cli => cli !== shownAgent) : undefined}
           onClose={() => setImportingSsh(false)}
           onImported={count => {
             if (!count) return;

@@ -12,6 +12,7 @@ import { findImportedWorkspace } from "./history-import";
 import { DiscoverMachinePicker, type DiscoverMachine } from "./DiscoverMachinePicker";
 import type { SshMachine } from "./ssh-machines";
 import { reportActionError } from "./diagnostics";
+import { CliSwitch } from "./CliSwitch";
 import { cliName, localeTag, t } from '../shared/i18n';
 
 function timestampLabel(value?: string) {
@@ -30,6 +31,7 @@ function timestampLabel(value?: string) {
  * then the folders in its Claude Code history, the ones checked added to the sidebar. */
 export function HistoryImportDialog({
   agent,
+  onAgent,
   workspaces,
   local,
   machines,
@@ -40,6 +42,8 @@ export function HistoryImportDialog({
 }: {
   /** The sidebar's tab: whose history is read (Claude Code's or Antigravity CLI's), whose folders are added. */
   agent: AgentKind;
+  /** The merged sidebar (no CLI views in the activity bar): the CLI is picked here. */
+  onAgent?(agent: AgentKind): void;
   workspaces: Workspace[];
   /** This computer can be chosen (not on Windows, where Lectern works over SSH only). */
   local: boolean;
@@ -175,6 +179,7 @@ export function HistoryImportDialog({
             {choices > 1 && <button type="button" className="text-button" disabled={importing} onClick={() => setMachine(undefined)}>
               {t('dialogs.otherMachine')}</button>}
           </p>}
+          {onAgent && <CliSwitch className="dialog-cli-switch" value={agent} label={t('merged.listCli')} disabled={importing} onChange={onAgent} />}
         </div>
         <button
           className="icon-button"

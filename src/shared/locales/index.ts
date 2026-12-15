@@ -26,6 +26,7 @@ import { help } from './help';
 import { hostTools } from './host-tools';
 import { main } from './main';
 import { menu } from './menu';
+import { merged } from './merged';
 import { misc } from './misc';
 import { native } from './native';
 import { pet } from './pet';
@@ -67,6 +68,7 @@ export const dictionaries = {
   hostTools,
   main,
   menu,
+  merged,
   misc,
   native,
   pet,

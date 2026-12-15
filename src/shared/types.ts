@@ -702,6 +702,10 @@ export interface AppInfo {
   gpuCompositing: boolean;
   /** Glass on or off whatever the GPU (shared/glass.ts): LECTERN_GLASS=1, or an automated run. */
   glass?: GlassOverride;
+  /** The sidebar layout chosen before launch (LECTERN_SIDEBAR_LAYOUT, as LECTERN_LOCALE picks the language): taken as the
+   * answer to the first-launch question when the preferences have none. The desktop tests' launcher sets it
+   * (scripts/fixtures/electron.mjs); the tests of the question itself leave it out. */
+  sidebarLayout?: 'separate' | 'merged';
 }
 /** The app language: what is shown, what the user picked and what the OS asks for. */
 export interface LocaleState { locale: Locale; preference: LocalePreference; system: Locale }
