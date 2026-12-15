@@ -19,7 +19,7 @@ import { createServer } from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { appendFileSync, rmSync } from 'node:fs';
 import zlib from 'node:zlib';
-import { codexCertificates } from './sandbox.mjs';
+import { codexCertificates, fakeJwt } from './sandbox.mjs';
 
 export const MARKER = /\bcx:([a-z0-9][a-z0-9-]*)/g;
 /** Classic tools (exec_command, apply_patch, multi_agent_v1.*): the default model. */
@@ -302,9 +302,13 @@ const MODEL_PATH = /\/models$/, RESPONSES_PATH = /\/responses$/, USAGE_PATH = /\
 const ABSENT_PATH = /\/(?:ps\/plugins\/suggested\/[^/]+|wham\/settings\/user|wham\/security-setup|wham\/rate-limit-reset-credits)$/;
 /** Start the fake on 127.0.0.1 (see fake-codex.d.mts for the options and what it records). `tls: true` makes a
  * throwaway CA (codexCertificates) for the 'chatgpt' sign-in: `fake.ca`, removed by close(). */
-export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = DEFAULT_QUOTA, usage, chunkMs = 0, tls, logFile, log = () => {}, modelsDelayMs = 0 } = {}) {
+export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = DEFAULT_QUOTA, usage, chunkMs = 0, tls, logFile, log = () => {}, modelsDelayMs = 0,
+  workspaces = {}, rotate = false } = {}) {
   const certs = tls === true ? codexCertificates() : tls || undefined;
   const requests = [], unknown = [], external = [], others = [];
+  // Account switching (tests/accounts-*.test.ts): refresh tokens refused from now on, accounts whose workspace check is
+  // refused (a revoked sign-in), and how many refreshes were answered (never the tokens themselves).
+  const revoked = new Set(), revokedAccounts = new Set(), refreshes = [];
   const gates = new Map(), sockets = new Set();
   const gate = name => {
     if (!gates.has(name)) { let release; const promise = new Promise(resolve => { release = resolve; }); gates.set(name, { promise, release }); }
@@ -371,7 +375,10 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
       // no routing constraint. Codex does not start a ChatGPT session without it.
       if (req.method === 'GET' && /\/(?:wham|api\/codex)\/accounts\/check$/.test(path)) {
         others.push(record({ path, host, auth }));
-        json(res, 200, { accounts: [{ id: String(req.headers['chatgpt-account-id'] ?? 'fake-account'), workspace_backend_origin: 'https://chatgpt.com', account_routing_override: 'NO_CONSTRAINT' }] });
+        const id = String(req.headers['chatgpt-account-id'] ?? 'fake-account');
+        if (revokedAccounts.has(id)) { json(res, 401, { detail: 'token revoked' }); return; }
+        json(res, 200, { accounts: [{ id, workspace_backend_origin: 'https://chatgpt.com', account_routing_override: 'NO_CONSTRAINT',
+          ...(Object.hasOwn(workspaces, id) && { name: workspaces[id] }) }] });
         return;
       }
       // No installed plugins (core-plugins/src/remote.rs:944).
@@ -383,6 +390,17 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
       if (await appsMcp(req, res, path, parts, entry => others.push(record({ host, auth, ...entry })))) return;
       if (req.method === 'POST' && /\/oauth\/(?:token|revoke)$/.test(path)) {
         others.push(record({ path, host }));
+        // `rotate`: a refresh is answered with a new refresh token (the old one refused from then on), as ChatGPT does.
+        const raw = Buffer.concat(parts).toString('utf8');
+        let body = {};
+        try { body = JSON.parse(raw); } catch { body = Object.fromEntries(new URLSearchParams(raw)); }
+        if (rotate && /\/oauth\/token$/.test(path) && body.grant_type === 'refresh_token' && body.refresh_token && !revoked.has(body.refresh_token)) {
+          revoked.add(body.refresh_token);
+          const next = `${String(body.refresh_token).replace(/-r\d+$/, '')}-r${refreshes.length + 1}`;
+          refreshes.push({ at: new Date().toISOString() });
+          json(res, 200, { access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 365 * 86400 }), refresh_token: next });
+          return;
+        }
         json(res, 400, { error: 'invalid_grant', error_description: 'the fake never refreshes tokens' });
         return;
       }
@@ -422,6 +440,7 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
       release: name => gate(name).release(),
       /** Change what the backend reports from now on (null: nothing). */
       setQuota: value => { quota = value; },
+      revoked, revokedAccounts, refreshes, workspaces,
       get quota() { return quota; },
       /** The first recorded /responses request (from `from` on) that passes `test`, waiting up to `timeout` ms. */
       async waitFor(test, { timeout = 20_000, from = 0 } = {}) {

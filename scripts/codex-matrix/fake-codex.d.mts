@@ -75,6 +75,10 @@ export interface FakeCodexOptions {
   chunkMs?: number;
   /** Answer the model list this late (a slow network: Codex 0.177.4 shows its box but keeps loading until it has the list). */
   modelsDelayMs?: number;
+  /** Workspace names by ChatGPT account id (the workspace check's `name`; null: a personal workspace). */
+  workspaces?: Record<string, string | null>;
+  /** Answer refresh-token grants with a new refresh token (the old one refused after), instead of refusing every refresh. */
+  rotate?: boolean;
   /** true: a throwaway CA for the 'chatgpt' sign-in (fake.ca). */
   tls?: true | CodexCertificates;
   logFile?: string;
@@ -93,6 +97,11 @@ export interface FakeCodex {
   others: FakeRecord[];
   release(gate: string): void;
   setQuota(quota: Quota | null): void;
+  /** Refresh tokens refused (each used one, with `rotate`); accounts whose workspace check answers 401; the refreshes answered. */
+  revoked: Set<string>;
+  revokedAccounts: Set<string>;
+  refreshes: { at: string }[];
+  workspaces: Record<string, string | null>;
   readonly quota: Quota | null;
   waitFor(test: (request: FakeRequest) => boolean, options?: { timeout?: number; from?: number }): Promise<FakeRequest>;
   close(): Promise<void>;

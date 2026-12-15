@@ -9,6 +9,8 @@ import { agentWords, formatNumber, t, type MessageKey, type MessageParams } from
 import { useAgent } from "./agents";
 import type { CliKind } from "../shared/cli-kinds";
 import { rich } from "./i18n";
+import { AccountChip, statusLineWithUsage } from "./AccountChip";
+import { usageFromStatusLine, type AccountRecord, type AccountUsage } from "../shared/accounts";
 
 const number = { format: (value: number) => formatNumber(value, { maximumFractionDigits: 1 }) };
 
@@ -146,6 +148,9 @@ type Props = Pick<SessionSnapshot, 'executionMode' | 'executionModeLastObserved'
   timeZone?: Zone;
   /** Codex CLI: the mode badge switches Plan mode (Shift+Tab in its idle box); absent while it cannot. */
   onTogglePlanMode?: () => void;
+  /** Codex, Antigravity: the account the machine's CLI uses (the chip replaces the billing one) and its latest usage,
+   * shown when the conversation reports none itself (it is not running). */
+  account?: { record: AccountRecord; usage?: AccountUsage; machine: string };
 };
 
 function countdown(seconds: number) {
@@ -370,18 +375,26 @@ function useLineStarts(row: React.RefObject<HTMLDivElement | null>) {
 }
 
 export function SessionTelemetryDisplay({
-  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, onTogglePlanMode, ...usage
+  executionMode, executionModeLastObserved, endpointBilling, showCacheTtl: cacheShown = true, showSubscriptionQuota = true, timeZone, onTogglePlanMode, account, ...usage
 }: Props) {
   const agent = useAgent(), words = agentWords(agent);
   // Only Claude Code's prompt cache has a known lifetime (Antigravity CLI reports none).
   const showCacheTtl = cacheShown && agent === 'claude';
   const help = CLI_MODE_HELP[agent];
-  const agy = agent === 'agy' ? { quota: usage.statusLineManaged ? usage.statusLine?.agyQuota : undefined } : undefined;
   const context = contextDisplay(usage, words, agent);
-  const line = usage.statusLineManaged ? usage.statusLine : undefined;
+  const ownLine = usage.statusLineManaged ? usage.statusLine : undefined;
+  // The account's latest reading stands in for a conversation that reports no quota (not running).
+  const accountCli = agent === 'codex' || agent === 'agy' ? agent : undefined;
+  const shownAccount = accountCli ? account : undefined;
+  const line = shownAccount && accountCli ? statusLineWithUsage(accountCli, ownLine, shownAccount.usage, '') : ownLine;
+  const fromCache = !!shownAccount?.usage && line !== ownLine && !shownAccount.usage.live;
+  const agy = agent === 'agy' ? { quota: line?.agyQuota } : undefined;
+  // The chip's card: this conversation's own reading while it reports one (live), else the account's latest.
+  const ownUsage = shownAccount && accountCli ? usageFromStatusLine(accountCli, ownLine, Date.now()) : undefined;
+  const chipUsage: AccountUsage | undefined = ownUsage && shownAccount ? { ...ownUsage, machine: shownAccount.machine, live: true } : shownAccount?.usage;
   const now = Date.now() / 1000;
   const cache = cacheState(line, usage.contextUsage, now, words);
-  const billing = line?.nonSubscriptionRoute ? 'third-party'
+  const billing = line?.nonSubscriptionRoute ? 'third-party' : shownAccount ? 'subscription'
     : endpointBilling === 'api' || endpointBilling === 'third-party' ? endpointBilling
     : line?.fiveHour || line?.sevenDay || line?.quotaWindows?.length ? 'subscription' : endpointBilling ?? 'unknown';
   const showLimits = showSubscriptionQuota && billing === 'subscription';
@@ -447,9 +460,10 @@ export function SessionTelemetryDisplay({
         {...tip(t('telemetry.cacheTitle', { state: cache.expires === undefined ? cache.label : cache.expires <= now ? t('telemetry.expired') : t('telemetry.cacheLeft', { left: countdown(cache.expires - now) }) }),
           `${cache.title}\n${t('telemetry.cacheHelp')}`, cacheCard(cache, cacheTtl, now, timeZone))}>{rich('telemetry.cacheChip', { state: cacheText })}</span>}
       </span>
-      {showSubscriptionQuota && <span className="telemetry-group telemetry-quota">
-      <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
-        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`, billingCard)}>{billingText}</span>
+      {showSubscriptionQuota && <span className="telemetry-group telemetry-quota" data-acct-cached={fromCache || undefined}>
+      {shownAccount && accountCli && billing === 'subscription' ? <AccountChip cli={accountCli} account={shownAccount.record} usage={chipUsage} />
+        : <span className="telemetry-chip telemetry-billing" data-billing-source={billing}
+        {...tip(t('telemetry.billingTitle', { source: billingText }), `${sourceTitle}\n${t('telemetry.billingHelp', words)}`, billingCard)}>{billingText}</span>}
       {showLimits && line?.fiveHour && quotaMeter(fixedSlot('5h'), line.fiveHour, now, timeZone, line.quotaAsOf, agy)}
       {showLimits && line?.sevenDay && quotaMeter(fixedSlot('7d'), line.sevenDay, now, timeZone, line.quotaAsOf, agy)}
       {showLimits && lengthWindows?.map((window, index) => quotaMeter(quotaWindowSlot(window, index), window, now, timeZone, line?.quotaAsOf, undefined, line?.quotaPlan))}

@@ -41,6 +41,10 @@ export const releaseNotes: ReleaseNote[] = [
         'The sidebar can merge the three CLIs: one row per folder, conversations sorted by time with each CLI\'s icon, and a choice of CLI for a new chat.'],
       ['首次启动或升级后会先询问侧栏按 CLI 分开还是合并显示，之后可在设置的项目目录页修改。',
         'The first launch, and the first after this update, asks whether the sidebar shows the CLIs apart or merged, which Settings › Project folders can change later.'],
+      ['Codex 和 Antigravity 可在新建对话或设置里切换账号或登录新账号，切换前先关掉相关对话，之后可一键续接。',
+        'Codex and Antigravity can switch accounts or sign in to a new one from a new chat or Settings, closing their conversations first and resuming them after with one click.'],
+      ['设置新增「账号」页，按账号或按机器列出各号最新用量、更新时间和登录的机器，状态行也显示当前账号。',
+        'Settings has a new Accounts page listing each account\'s latest usage, when it was read and the machines it is signed in on, and the status line shows the account in use.'],
     ],
     changes: [
       ['对话里每条回复开头的图标改为对应 CLI 的图标，不再一律是终端图标。',

@@ -87,6 +87,27 @@ const api: DesktopAPI = {
   checkHost: (target, force) => ipcRenderer.invoke('lectern:checkHost', target, force === true),
   cliPaths: () => ipcRenderer.invoke('lectern:cliPaths'),
   setCliPaths: (target, paths) => ipcRenderer.invoke('lectern:setCliPaths', target, paths),
+  accountsState: () => ipcRenderer.invoke('lectern:accountsState'),
+  onAccountsChanged: callback => {
+    const listener = (_: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
+    ipcRenderer.on('lectern:accounts', listener);
+    return () => { ipcRenderer.removeListener('lectern:accounts', listener); };
+  },
+  onAccountsProgress: callback => {
+    const listener = (_: Electron.IpcRendererEvent, update: Parameters<typeof callback>[0]) => callback(update);
+    ipcRenderer.on('lectern:accounts-progress', listener);
+    return () => { ipcRenderer.removeListener('lectern:accounts-progress', listener); };
+  },
+  refreshAccounts: (endpoints, clis) => ipcRenderer.invoke('lectern:refreshAccounts', endpoints, clis),
+  accountConversations: (target, cli) => ipcRenderer.invoke('lectern:accountConversations', target, cli),
+  closeAccountConversation: conversation => ipcRenderer.invoke('lectern:closeAccountConversation', conversation),
+  scanAccountProcesses: (target, cli) => ipcRenderer.invoke('lectern:scanAccountProcesses', target, cli),
+  switchAccount: (op, target, cli, key) => ipcRenderer.invoke('lectern:switchAccount', op, target, cli, key),
+  beginAccountLogin: (op, target, cli) => ipcRenderer.invoke('lectern:beginAccountLogin', op, target, cli),
+  checkAccountLogin: (target, cli) => ipcRenderer.invoke('lectern:checkAccountLogin', target, cli),
+  cancelAccountLogin: (op, target, cli, keep) => ipcRenderer.invoke('lectern:cancelAccountLogin', op, target, cli, keep),
+  recoverAccountSwitch: (op, target, cli) => ipcRenderer.invoke('lectern:recoverAccountSwitch', op, target, cli),
+  forgetAccount: (target, cli, key) => ipcRenderer.invoke('lectern:forgetAccount', target, cli, key),
   cancelSshLogin: loginId => ipcRenderer.invoke('lectern:cancelSshLogin', loginId),
   onSshLoginPrompt: callback => {
     const listener = (_: Electron.IpcRendererEvent, prompt: SshLoginPrompt) => callback(prompt);

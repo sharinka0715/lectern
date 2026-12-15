@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { credentialStampScript, parseCredentialStamp } from '../backend/account-scripts';
 import { posix } from 'node:path';
 import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
@@ -447,7 +448,9 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
     const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
     const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
     const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
-    return `lectern_panes=$(${agyPaneProbe(this.tmux)})
+    return `${credentialStampScript('agy')}
+printf '\\0'
+lectern_panes=$(${agyPaneProbe(this.tmux)})
 printf '%s\\0' "$lectern_panes"
 p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId)} 'tolower($7) == s {print $1; exit}')
 if [ -n "$p" ]; then
@@ -492,7 +495,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
-    const [paneText = '', statusFrame = '', capture = '', age = '', compactOverride = '', subagentRows] = main.split('\0');
+    const [stampText = '', paneText = '', statusFrame = '', capture = '', age = '', compactOverride = '', subagentRows] = main.split('\0');
+    const accountStamp = parseCredentialStamp(stampText);
     const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
@@ -569,6 +573,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(nativeStartedAt !== undefined && { nativeStartedAt }),
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
+      ...(accountStamp && { accountStamp }),
       screenCapturedAt: new Date().toISOString(), cli: { kind: 'agy', read: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } } };
     });

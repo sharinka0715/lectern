@@ -585,6 +585,8 @@ export interface SessionSnapshot {
   statusLine?: NativeStatusLineObservation;
   /** Current connection's CLI login category, not the historical conversation's payer. */
   endpointBilling?: EndpointBilling;
+  /** Codex, Antigravity: the fingerprint of the machine's sign-in file at this read (accounts-service.ts observe). */
+  accountStamp?: string;
   executionMode?: import('../core/session-telemetry').ExecutionModeObservation;
   executionModeLastObserved?: boolean;
   contextUsage?: import('../core/session-telemetry').ContextUsageObservation;
@@ -809,6 +811,22 @@ export interface DesktopAPI {
   /** Saves a machine's paths (an empty one: back to what is found) and uses them from now on; a check with `force`
    * then verifies them. Invalid paths are refused. */
   setCliPaths(target: WorkspaceEndpoint, paths: import('./cli-paths').CliPaths): Promise<import('./cli-paths').CliPaths>;
+  /** Codex and Antigravity accounts (shared/accounts.ts): what Lectern knows, pushed again on every change. */
+  accountsState(): Promise<import('./accounts').AccountsState>;
+  onAccountsChanged(callback: (state: import('./accounts').AccountsState) => void): () => void;
+  onAccountsProgress(callback: (update: import('./accounts').AccountStepProgress) => void): () => void;
+  /** Check machines' CLIs (who they are signed in as, the accounts kept there). */
+  refreshAccounts(endpoints: WorkspaceEndpoint[], clis?: import('./accounts').AccountCli[]): Promise<import('./accounts').AccountsState>;
+  accountConversations(target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountConversation[]>;
+  /** Close one listed conversation (checked first); the conversation to resume it as. */
+  closeAccountConversation(conversation: import('./accounts').AccountConversation): Promise<{ workspaceId: string; sessionId: string }>;
+  scanAccountProcesses(target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountProcess[]>;
+  switchAccount(op: string, target: WorkspaceEndpoint, cli: import('./accounts').AccountCli, key: string): Promise<import('./accounts').AccountSwitchResult>;
+  beginAccountLogin(op: string, target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountSwitchResult>;
+  checkAccountLogin(target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountLoginCheck>;
+  cancelAccountLogin(op: string, target: WorkspaceEndpoint, cli: import('./accounts').AccountCli, keep: boolean): Promise<import('./accounts').AccountSwitchResult>;
+  recoverAccountSwitch(op: string, target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountSwitchResult>;
+  forgetAccount(target: WorkspaceEndpoint, cli: import('./accounts').AccountCli, key: string): Promise<import('./accounts').AccountsState>;
   /** Reply to a prompt; null cancels the login. */
   answerSshLogin(loginId: string, promptId: string, answer: string | null): Promise<void>;
   cancelSshLogin(loginId: string): Promise<void>;
