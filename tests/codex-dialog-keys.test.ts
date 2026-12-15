@@ -148,7 +148,13 @@ test('codex plan mode: Shift+Tab in the idle box, confirmed by the hint row; ref
   await setCodexPlanMode(driver, true, 300);
   assert.equal(keys.length, 1);
   screen = frame('busy-working');
-  await assert.rejects(setCodexPlanMode(driver, false, 300), /Plan mode|计划模式/u);
+  await assert.rejects(setCodexPlanMode(driver, false, 300, 300), /Plan mode|计划模式/u);
+  // The turn Lectern read as ended still on screen for a few reads (a loaded machine): waited for, then switched.
+  let reads = 0;
+  const lagging = { capture: async () => ++reads < 4 ? frame('busy-working') : BOX,
+    key: async (_frame: string, _span: unknown, sent: string[]) => { keys.push(sent); return frame('dlg-plan-mode-on'); } };
+  await setCodexPlanMode(lagging, true, 300, 3000);
+  assert.deepEqual(keys.at(-1), ['BTab']);
 });
 
 test('codex notices: the update offer is skipped with Esc once, bound to its rows; another dialog is left alone', async () => {

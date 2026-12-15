@@ -15,11 +15,13 @@ export interface CodexPlanModeDriver {
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** Plan mode on or off; nothing when it already is. */
-export async function setCodexPlanMode(driver: CodexPlanModeDriver, on: boolean, effectMs = 3000): Promise<void> {
+/** Plan mode on or off; nothing when it already is. A screen still showing a turn Lectern read as ended (its end reaches
+ * the rollout first on a loaded machine: macOS CI) is read again for `settleMs` before it refuses. */
+export async function setCodexPlanMode(driver: CodexPlanModeDriver, on: boolean, effectMs = 3000, settleMs = 5000): Promise<void> {
   let frame = '';
   for (let attempt = 0; ; attempt++) {
     frame = await driver.capture();
+    for (const end = Date.now() + settleMs; parseCodexScreen(frame).busy && Date.now() < end;) { await delay(100); frame = await driver.capture(); }
     const screen = parseCodexScreen(frame), box = screen.composer;
     if (!box || screen.busy || screen.dialog || screen.panel || screen.view || box.popup || box.shell) throw new Error(t('codexDialogs.planModeIdleOnly'));
     if (!!screen.hints?.planMode === on) return;

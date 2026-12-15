@@ -79,6 +79,8 @@ const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** How long a start waits on a box Codex drew while still loading (screen.ts codexLoading; waitForStartup). */
 const LOADING_BOX_MS = 20_000;
+/** How long a screen still showing a turn Lectern read as ended is read again before keys (settledScreen). */
+const SCREEN_SETTLE_MS = 5000;
 const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
 interface CodexLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
@@ -891,7 +893,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     // rewind asked right then found the screen still at work (macOS CI). That, or a frame between two (no box and no
     // dialog), is waited out for 5 s; a draft, a popup or a dialog is the user's and refuses at once.
     const passing = () => !!screen.busy || !!screen.pending || !!screen.hints?.backtrack || !screen.composer && !screen.dialog;
-    for (const end = Date.now() + 5000; passing() && Date.now() < end;) { await delay(100); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); }
+    for (const end = Date.now() + SCREEN_SETTLE_MS; passing() && Date.now() < end;) { await delay(100); frame = await this.capture(workspace, pane.id, true); screen = parseCodexScreen(frame); }
     const refused = codexBoxRefusal(screen) ?? (screen.busy ? 'busy' : screen.pending ? 'pending' : screen.hints?.backtrack ? 'backtrack' : undefined);
     if (refused) {
       diagnostic.event('codex.rewind.refused', { workspaceId: workspace.id, sessionId, reason: refused }, 'warn');
@@ -1017,6 +1019,13 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   private async livePane(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }): Promise<CodexPane> {
     return checkedPane(await this.panes(workspace), sessionId, expected);
   }
+  /** The pane's screen, read again for `ms` while it still shows a turn at work: a turn's end reaches the rollout (and
+   * Lectern's idle state) before Codex's screen on a loaded machine (macOS CI), and keys sent meanwhile went astray. */
+  private async settledScreen(workspace: Workspace, paneId: string, ms = SCREEN_SETTLE_MS): Promise<{ frame: string; screen: CodexScreen }> {
+    let frame = await this.capture(workspace, paneId, true), screen = parseCodexScreen(frame);
+    for (const end = Date.now() + ms; screen.busy && Date.now() < end;) { await delay(100); frame = await this.capture(workspace, paneId, true); screen = parseCodexScreen(frame); }
+    return { frame, screen };
+  }
   private async capture(workspace: Workspace, paneId: string, styles = false): Promise<string> {
     const { stdout } = await this.transport.run(workspace, `${this.tmux('capture-pane', '-p', ...(styles ? ['-e'] : []), '-t', paneId)} 2>/dev/null || true`, { tag: 'codex.capture' });
     return stdout.toString('utf8');
@@ -1114,7 +1123,16 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       }
     }
     if (!landed) throw new Error(t('codex.notLanded'));
-    const busy = !!before!.busy || !!landed.busy || this.starts.pending(pane.id);
+    let busy = !!before!.busy || !!landed.busy || this.starts.pending(pane.id);
+    // Sent as idle (Lectern read the turn's end in the rollout) while Codex's screen still showed that turn (a loaded
+    // machine: macOS CI): Tab then reached Codex after the turn had ended and queued nothing (a command's Tab completes
+    // it in the list), the text left in the box. The screen is read again (5 s) before the key is chosen.
+    if (busy && mode === 'send' && !this.starts.pending(pane.id)) {
+      for (const end = Date.now() + SCREEN_SETTLE_MS; Date.now() < end;) {
+        await delay(100); frame = await this.capture(workspace, pane.id, true);
+        if (!parseCodexScreen(frame).busy) { busy = false; break; }
+      }
+    }
     // A command (`command`: /goal, /rename while a reply runs) goes in at once with Enter (Codex runs those mid-turn).
     const key = busy && mode !== 'steer' && mode !== 'command' ? 'Tab' : 'Enter';
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
@@ -1185,7 +1203,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     const pane = await this.livePane(workspace, sessionId);
     if (expectedPid !== undefined && pane.pid !== expectedPid) throw new Error(t('controller.sessionOrTerminalChanged'));
     for (let attempt = 0; ; attempt++) {
-      const before = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(before), box = screen.composer;
+      const { frame: before, screen } = await this.settledScreen(workspace, pane.id), box = screen.composer;
       if (codexBoxRefusal(screen) || screen.busy || screen.pending || !box) throw new Error(t('controller.confirmIdleEmpty'));
       const command = codexSwitchCommand(kind, value, { effort: screen.statusLine?.reasoning }, this.sessionCatalog(workspace, sessionId));
       let frame = await this.keyCommand(workspace, pane, before, { top: box.span.top, footer: box.span.bottom }, [], command)
@@ -1430,7 +1448,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
    * terminals still running are stopped first (`/stop`): where Codex's Linux sandbox runs without bubblewrap (Ubuntu
    * 24.04's AppArmor, as on CI) their commands outlive Codex otherwise, under init; /stop ends their process group. */
   private async quit(workspace: Workspace, pane: CodexPane): Promise<boolean> {
-    let frame = await this.capture(workspace, pane.id, true), screen = parseCodexScreen(frame);
+    let { frame, screen } = await this.settledScreen(workspace, pane.id);
     if (codexBoxRefusal(screen) || screen.busy || screen.pending) return false;
     if (screen.backgroundTerminals) {
       if (!await this.enterCommand(workspace, pane, frame, screen, '/stop')) return false;

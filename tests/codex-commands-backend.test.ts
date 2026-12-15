@@ -3,7 +3,11 @@
 // /clear, the queue taken back, sent now as a steer, and put back by a stop. Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Transport } from '../src/backend/transport';
+import { closeDiagnostics, configureDiagnostics, flushDiagnostics } from '../src/diagnostics';
 import { codexRead } from '../src/codex/adapter';
 import { codexGoalIndicator } from '../src/codex/goal';
 import { codexWorld, skipWithoutCodex, until } from './helpers/codex-sandbox';
@@ -187,5 +191,31 @@ test('codex commands backend: a rewind asked while the screen still shows the tu
     } finally { clearTimeout(release); world.fake.release('hold'); }
   } finally {
     assert.deepEqual(await world.cleanup(), []);
+  }
+});
+
+test('codex commands backend: a command sent as idle while the screen still shows the turn waits for it, then Enter', { skip: skipWithoutCodex, timeout: 180_000 }, async () => {
+  // Lectern reads a turn's end in the rollout before Codex's screen shows it on a loaded machine (macOS CI): /compact
+  // sent then went with Tab (a reply running), which reached Codex after the turn had ended and only completed the
+  // command in its list; /compact stayed in the box. Here the turn is held on screen and released 1.5 s after.
+  const diagnostics = mkdtempSync(path.join(os.tmpdir(), 'lcx-diag-'));
+  configureDiagnostics({ directory: diagnostics, captureContent: false });
+  const world = await codexWorld({ tmux: 'cxcmd5', fake: { plans: commandPlans } });
+  const h = harness(world, new Transport(undefined, {}), 'cxcmd5');
+  try {
+    const { id } = await started(h, 'some context cx:ctx');
+    await h.backend.sendMessage(h.workspace, id, 'hold me cx:hold');
+    await until(async () => codexRead(await h.read(id))?.screen.busy || undefined, 'the held turn on screen');
+    const release = setTimeout(() => world.fake.release('hold'), 1500);
+    try { await h.backend.sendMessage(h.workspace, id, '/compact', 'send'); } finally { clearTimeout(release); world.fake.release('hold'); }
+    await until(async () => (await h.read(id), h.display().activity.lastCompact), 'the compaction');
+    await flushDiagnostics();
+    const sent = readdirSync(diagnostics).flatMap(name => readFileSync(path.join(diagnostics, name), 'utf8').split('\n')).filter(Boolean)
+      .map(line => JSON.parse(line) as { event: string; data?: { key?: string; length?: number } }).filter(event => event.event === 'codex.sent');
+    assert.equal(sent.at(-1)?.data?.key, 'Enter', 'sent with Enter once the turn ended on screen, not queued with Tab');
+  } finally {
+    assert.deepEqual(await world.cleanup(), []);
+    await closeDiagnostics(); configureDiagnostics();
+    rmSync(diagnostics, { recursive: true, force: true });
   }
 });
