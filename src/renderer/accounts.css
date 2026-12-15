@@ -341,7 +341,7 @@ p.acct-usage-none, .pref-section p.acct-usage-none { margin: 0; color: var(--mut
 /* A new chat's account row (Codex, Antigravity), under the folder card. */
 .draft-account {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(4 * var(--ui-px)) 12px;
-  box-sizing: border-box; width: 100%; margin-top: calc(10 * var(--ui-px)); padding: calc(9 * var(--ui-px)) 12px; border-radius: var(--r-lg);
+  box-sizing: border-box; min-width: 280px; max-width: min(520px, 100%); margin-top: calc(10 * var(--ui-px)); padding: calc(9 * var(--ui-px)) 12px; border-radius: var(--r-lg);
   background: var(--page-surface); font-size: var(--text-label); text-align: start;
 }
 .draft-account-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
