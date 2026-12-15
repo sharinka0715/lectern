@@ -66,6 +66,8 @@ export const e2eScripts = [
   'codex-reads-e2e',
   'codex-settings-e2e',
   'codex-persistent-e2e',
+  // Codex account switching against the same fake service (forged sign-ins).
+  'accounts-e2e',
 ];
 const needsClaude = new Set(['foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',
   'question-early-hooks-e2e', 'permission-hooks-e2e']);

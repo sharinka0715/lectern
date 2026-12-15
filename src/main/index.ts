@@ -31,10 +31,14 @@ import { routeExternalLinks } from './external-links';
 import { isAppUrl, rendererPermission } from './renderer-permissions';
 import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDeadline, type FolderCheck, type QuitReason } from './quit-guard';
 import { QuitSettings } from './quit-settings';
+import { AccountsStore } from './accounts-store';
+import { AccountsService } from './accounts-service';
+import { isAccountCli, type AccountCli, type AccountConversation } from '../shared/accounts';
+import { endpointKey } from '../shared/quit';
 import { SshSettings } from './ssh-settings';
 import { CliPathsStore } from './cli-paths-store';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
-import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace } from '../shared/types';
+import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace, WorkspaceEndpoint } from '../shared/types';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
 import { sshOnly, sshOnlyMessage } from '../shared/supported-targets';
@@ -84,6 +88,8 @@ let quitFlow: QuitFlow | undefined;
 let quitSettings: QuitSettings | undefined;
 let sshSettings: SshSettings | undefined;
 let cliPathsStore: CliPathsStore | undefined;
+let accountsStore: AccountsStore | undefined;
+let accounts: AccountsService | undefined;
 let shutdownState: ShutdownState = 'running';
 // Logging out or shutting down: never ask, never hold a window open.
 let systemEnding = false;
@@ -345,8 +351,8 @@ async function nativeQuitPrompt(prompt: QuitPrompt) {
 
 /** Running conversations for the quit dialog: what Lectern knows, checked again per folder
  * within quitCheckMs. Folders whose last discovery failed are not asked again. */
-async function runningConversations() {
-  const workspaces = controller.store.list(), backend = controller.backend;
+async function runningConversations(only: (workspace: Workspace) => boolean = () => true) {
+  const workspaces = controller.store.list().filter(only), backend = controller.backend;
   const known = new Map(workspaces.map(workspace => [workspace.id, backend.knownRunning(workspace.id)]));
   const checks = new Map<string, FolderCheck>();
   await Promise.all(workspaces.filter(workspace => !knownUnreachable(known.get(workspace.id))).map(async workspace => {
@@ -364,6 +370,25 @@ async function runningConversations() {
   return summarizeRunning({ workspaces, known, checks, snapshots: controllers?.liveSnapshots() ?? [] });
 }
 
+/** Lectern's running conversations of `cli` on the machine (an account switch closes them first), as the quit dialog
+ * finds them; one not confirmed just now (its machine unreachable) is left out: the switch cannot go on there anyway. */
+async function accountConversations(endpoint: WorkspaceEndpoint, cli: AccountCli): Promise<AccountConversation[]> {
+  const machine = endpointKey(endpoint);
+  const { sessions } = await runningConversations(workspace => endpointKey(workspace) === machine && workspace.agent === cli);
+  return sessions.filter(session => !session.unconfirmed).map(session => ({
+    workspaceId: session.workspaceId, sessionId: session.sessionId, title: session.title || session.prompt || '', folder: session.folder,
+    paneId: session.paneId, ...(session.panePid !== undefined && { panePid: session.panePid }),
+    activity: session.activity, ...((session.background || session.backgroundUnknown) && { background: true }),
+  }));
+}
+/** Close one (its pane and conversation checked first, as when quitting); the conversation to resume afterwards. */
+async function closeAccountConversation(conversation: AccountConversation): Promise<{ workspaceId: string; sessionId: string }> {
+  const workspace = controller.store.get(conversation.workspaceId);
+  if (!isAccountCli(workspace.agent)) throw new Error('Not a Codex or Antigravity conversation');
+  const history = await controller.backend.closeListed(workspace, conversation.sessionId, conversation.paneId, conversation.panePid);
+  return { workspaceId: workspace.id, sessionId: history ? history.id : conversation.sessionId };
+}
+
 /** Stop updates, readers, demo fixtures and diagnostics, then quit for real. */
 function shutDown() {
   if (shutdownState !== 'running') return;
@@ -374,7 +399,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await petWrites;
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await accountsStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -444,10 +469,22 @@ async function boot() {
     controller = new Controller(store, new Backend({ conversationSettings, historyIndexStore: new HistoryIndexDiskStore(userData),
       // LECTERN_SHELL_LOOKUP=0: desktop tests (scripts/fixtures/electron.mjs) never run this machine's own shell profile.
       shellLookup: process.env.LECTERN_SHELL_LOOKUP !== '0', cliPaths: machine => paths.get(machine),
-      reuseSshConnections: sshPreferences.reuseConnections, sshUserData: userData, sshKeepAliveSeconds: sshPreferences.keepAliveSeconds,
+      reuseSshConnections: sshPreferences.reuseConnections, sshUserData: userData, accountsKeychain: app.isPackaged ? undefined : process.env.LECTERN_TEST_KEYCHAIN || undefined, sshKeepAliveSeconds: sshPreferences.keepAliveSeconds,
       sshControlRoot: !app.isPackaged && app.commandLine.hasSwitch('remote-debugging-port') ? process.env.LECTERN_TEST_SSH_CONTROL_ROOT : undefined }), cache);
     await controller.backend.initializeSsh();
   }
+  // Accounts (Codex, Antigravity): what each machine's CLI is signed in as, each account's latest quota. The demo has
+  // none: its CLIs are stand-ins.
+  accountsStore = new AccountsStore(app.getPath('userData'));
+  if (!demo) await accountsStore.load();
+  accounts = new AccountsService({ ops: controller.backend.accounts, store: accountsStore,
+    conversations: accountConversations, close: closeAccountConversation,
+    emit: state => window?.webContents.send('lectern:accounts', state),
+    progress: update => window?.webContents.send('lectern:accounts-progress', update),
+    title: (workspaceId, sessionId) => {
+      const session = controller.backend.knownRunning(workspaceId).sessions.find(item => item.id === sessionId);
+      return session?.titleSource ? session.title : undefined;
+    } });
   controller.warmModelCatalogs();
   // An open `@` list asks again when a background scan of its folder lands.
   controller.backend.completions.onFilesUpdated(workspaceId => window?.webContents.send('lectern:file-index', workspaceId));
@@ -486,6 +523,17 @@ async function boot() {
     if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
     return validateWorkspace({ id: 'ssh-machine', name: 'SSH machine', kind: 'ssh', cwd: '/', host: target.host, port: target.port });
   };
+  /** A machine the account methods act on: this computer (not on Windows) or an SSH host; never in the demo. */
+  const accountEndpoint = (target: WorkspaceEndpoint): WorkspaceEndpoint => {
+    if (demo) throw new Error(t('accounts.demo'));
+    if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
+    if (sshOnly(process.platform) && target.kind !== 'ssh') throw new Error(sshOnlyMessage());
+    const machine = validateWorkspace({ id: 'accounts', name: 'accounts', kind: target.kind, cwd: '/', host: target.host, port: target.port });
+    return machine.kind === 'ssh' ? { kind: 'ssh', host: machine.host, ...(machine.port && { port: machine.port }) } : { kind: 'local' };
+  };
+  const accountCli = (cli: unknown): AccountCli => { if (!isAccountCli(cli)) throw new Error('Invalid CLI'); return cli; };
+  const accountOp = (op: unknown): string => { if (typeof op !== 'string' || !/^[\w-]{1,64}$/.test(op)) throw new Error('Invalid operation'); return op; };
+  const accountRecordKey = (key: unknown): string => { if (typeof key !== 'string' || key.length > 2000) throw new Error(t('accounts.unknownAccount')); return key; };
   const updates = createUpdates({ window: () => window, automated: silentWindows, demo });
   stopUpdates = updates.stop;
   quitSettings = new QuitSettings(path.join(app.getPath('userData'), 'quit-settings.json'));
@@ -496,7 +544,7 @@ async function boot() {
     preference: async () => (await settings.get()).whenRunning,
     remember: async () => { await settings.set({ whenRunning: 'leave' }); },
     present: presentQuit,
-    close: (session, idleOnly) => controller.backend.closeListed(controller.store.get(session.workspaceId), session.sessionId, session.paneId, session.panePid, idleOnly),
+    close: async (session, idleOnly) => { await controller.backend.closeListed(controller.store.get(session.workspaceId), session.sessionId, session.paneId, session.panePid, idleOnly); },
     quit: shutDown,
     focus: () => { if (window) bringForward(window); },
     event: (name, data) => diagnostic.event(name, data ?? {}, 'info'),
@@ -767,6 +815,25 @@ async function boot() {
       controller.refreshModelCatalogs();
       return saved;
     },
+    accountsState: () => accounts!.state(),
+    refreshAccounts: (endpoints, clis) => {
+      if (demo) return accounts!.state();
+      if (!Array.isArray(endpoints) || endpoints.length > 200) throw new Error(t('main.invalidSshMachine'));
+      return accounts!.refresh(endpoints.map(accountEndpoint), Array.isArray(clis) ? clis.filter(isAccountCli) : undefined);
+    },
+    accountConversations: (target, cli) => accounts!.conversations(accountEndpoint(target), accountCli(cli)),
+    closeAccountConversation: conversation => {
+      if (!conversation || typeof conversation !== 'object' || typeof conversation.workspaceId !== 'string' || typeof conversation.sessionId !== 'string'
+        || typeof conversation.paneId !== 'string') throw new Error('Invalid conversation');
+      return accounts!.close(conversation);
+    },
+    scanAccountProcesses: (target, cli) => accounts!.scan(accountEndpoint(target), accountCli(cli)),
+    switchAccount: (op, target, cli, key) => accounts!.switchTo(accountOp(op), accountEndpoint(target), accountCli(cli), accountRecordKey(key)),
+    beginAccountLogin: (op, target, cli) => accounts!.beginLogin(accountOp(op), accountEndpoint(target), accountCli(cli)),
+    checkAccountLogin: (target, cli) => accounts!.checkLogin(accountEndpoint(target), accountCli(cli)),
+    cancelAccountLogin: (op, target, cli, keep) => accounts!.cancelLogin(accountOp(op), accountEndpoint(target), accountCli(cli), keep === true),
+    recoverAccountSwitch: (op, target, cli) => accounts!.recover(accountOp(op), accountEndpoint(target), accountCli(cli)),
+    forgetAccount: (target, cli, key) => accounts!.forget(accountEndpoint(target), accountCli(cli), accountRecordKey(key)),
     listSshConfigHosts: () => readSshConfigHosts(process.env.LECTERN_SSH_CONFIG_HOME || undefined),
     setLaunchPreferences: preferences => {
       const next = launchPreferences(preferences && typeof preferences === 'object' ? preferences : undefined);
@@ -906,6 +973,10 @@ async function boot() {
   controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => window?.webContents.send('lectern:snapshot', snapshot),
     frame => window?.webContents.send('lectern:terminal-frame', frame),
     update => window?.webContents.send('lectern:sidebar-status', update));
+  controllers.observer = snapshot => {
+    const workspace = controller.store.list().find(item => item.id === snapshot.workspaceId);
+    if (workspace && !demo) accounts?.observe(snapshot, workspace);
+  };
   const onMenuAction = (action: MenuAction) => {
     if (!window) {
       const opened = createWindow();

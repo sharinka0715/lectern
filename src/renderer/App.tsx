@@ -112,6 +112,9 @@ import { ResizableSidebar } from "./ResizableSidebar";
 import { renameTreeSession, useWorkspaceTree } from "./useWorkspaceTree";
 import { SessionSettings } from "./SessionSettings";
 import { SessionTelemetryDisplay } from "./SessionTelemetryDisplay";
+import { AccountDialogHost } from "./AccountSwitchDialog";
+import { DraftAccount } from "./DraftAccount";
+import { useMachineAccount } from "./accounts-state";
 import { DirectoryTrustCard } from "./DirectoryTrustCard";
 import { QuestionCard } from "./QuestionCard";
 import { PermissionCard, rejects } from "./PermissionCard";
@@ -441,6 +444,8 @@ function ChatPane({ view, resumes, setResume }: {
     loadEarlier?: (cursor: string) => Promise<void>; loadThroughTurn?: (uuid: string) => Promise<void> }> | undefined : undefined;
   const snapshotRevision = useRef(0);
   const workspace = workspaces.find((item) => item.id === workspaceId);
+  // Codex, Antigravity: the account the machine's CLI uses (the status line's chip and its latest usage).
+  const machineAccount = useMachineAccount(workspace);
   const disconnected = workspace?.kind === "ssh" && machineDisconnected(workspace);
   const primaryWorkspace = workspaces.find(item => item.id === prefs.panes.primary?.workspaceId);
   const session = discovery?.sessions.find((item) => item.id === sessionId);
@@ -2152,6 +2157,9 @@ function ChatPane({ view, resumes, setResume }: {
                 hint={cli => folderGroup(workspace).members.some(member => cliOf(member) === cli) ? undefined : t('merged.draftCliAdds', { name: agentLabel(cli) })}
                 onChange={cli => void switchDraftCli(cli)} />
             </div>}
+            {/* Codex, Antigravity: the account this machine's CLI uses, and switching it before the chat starts. */}
+            {isDraft && !launch && !info.demo && (workspace.agent === "codex" || workspace.agent === "agy") &&
+              <DraftAccount workspace={workspace} machineName={machineName(workspace, info.platform, prefs.connections)} disabled={busy} />}
           </>) : !primary ? (
             primaryWorkspace && <button className="secondary-button" onClick={() => openDraft(primaryWorkspace)}>
               <Plus size={16}/>{t('app.newChatIn', { name: primaryWorkspace.name })}
@@ -2712,6 +2720,7 @@ function ChatPane({ view, resumes, setResume }: {
               <SessionTelemetryDisplay executionMode={snapshot?.executionMode} executionModeLastObserved={snapshot?.executionModeLastObserved}
                 contextUsage={snapshot?.contextUsage} statusLineManaged={statusLineManaged} statusLine={statusLine}
                 endpointBilling={snapshot?.endpointBilling} showCacheTtl={prefs.showCacheTtl} showSubscriptionQuota={prefs.showSubscriptionQuota}
+                account={machineAccount?.record && !machineAccount.entry?.reason ? { record: machineAccount.record, usage: machineAccount.record.usage, machine: machineAccount.key } : undefined}
                 timeZone={timeZone} onTogglePlanMode={workspace?.agent === 'codex' && snapshot?.settingsInputReady && !sending && !question && !permission
                   ? () => void actOnTurn({ kind: 'planMode', on: snapshot.executionMode?.mode !== 'plan' }) : undefined}/>
             </div>}
@@ -2776,6 +2785,7 @@ function ChatPane({ view, resumes, setResume }: {
       {primary && loaded && !layoutAsked && <SidebarLayoutPrompt onChoose={layout => setDesktop({ sidebarLayout: layout })} />}
       {layoutAsked && <UpdatePrompt />}
       {primary && <SshLoginHost />}
+      {primary && <AccountDialogHost />}
       <TooltipHost />
       {diagnosticsOpen && (
         <DiagnosticsPanel onClose={() => setDiagnosticsOpen(false)} />

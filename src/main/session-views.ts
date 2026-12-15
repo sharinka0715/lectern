@@ -34,6 +34,8 @@ export class SessionViews {
   /** setOpenChats came: until then no reader is let go for having no tab. */
   private openKnown = false;
   private opening?: Promise<void>;
+  /** Every reader's snapshots, shown or not (account usage, main/accounts-service.ts). */
+  observer?: (snapshot: SessionSnapshot) => void;
 
   constructor(private readonly primary: Controller, private readonly emit: (snapshot: SessionSnapshot) => void,
     private readonly emitFrame: (event: TerminalFrameEvent) => void = () => {},
@@ -118,7 +120,7 @@ export class SessionViews {
     const controller = this.primary.sibling();
     const reader: Reader = { key: key(workspace, session), controller, views: new Set(), terminals: new Set(), shownAt: ++this.clock };
     controller.setKept(this.open.has(reader.key));
-    controller.on('snapshot', (snapshot: SessionSnapshot) => { if (reader.views.size) this.emit(snapshot); });
+    controller.on('snapshot', (snapshot: SessionSnapshot) => { this.observer?.(snapshot); if (reader.views.size) this.emit(snapshot); });
     controller.on('sidebar-status', (snapshot: SessionSnapshot) => this.updateSidebarStatus(reader, snapshot));
     controller.on('terminal-frame', (event: TerminalFrameEvent) => { if (reader.views.size) this.emitFrame(event); });
     controller.setBackground(background);

@@ -13,6 +13,7 @@ export type { HistoryCursor, HistoryPage, LiveCursor } from './transcript-pages'
 import { WorkspaceArtifacts } from './artifacts';
 import { ComposerCompletions } from './composer-completions';
 import { EndpointBillingCache } from './endpoint-billing';
+import { AccountOps } from './accounts';
 import type { EndpointBilling, GitChangesResult, SubagentFile, SubagentListing, SubagentShellListing } from '../shared/types';
 import { applySubagentPoll, decodeSubagentList, subagentListScript, subagentPaths, subagentPollScript, subagentPollState, type SubagentPollState } from './subagent-files';
 import { applySubagentShells, subagentShellListing, subagentShellScript, subagentShellState, type SubagentShellState } from './subagent-shells';
@@ -109,7 +110,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Tests (macOS): the keychain file account switching uses instead of the default one. */ accountsKeychain?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string;
   /** Ask each machine's login shell where the CLIs are, with its host check (login-shell.ts). Off unless the app turns
@@ -253,6 +254,8 @@ export class Backend {
   private readonly cliBackends: { readonly [K in CliAgent]?: CliBackend };
   /** For Settings → Session's Codex CLI option (setLaunchPreferences). */
   private readonly codexBackend: CodexBackend;
+  /** Codex and Antigravity account switching on a machine (backend/accounts.ts). */
+  readonly accounts: AccountOps;
   constructor(private readonly options: BackendOptions = {}) {
     this.transport = new Transport(options.sshConfigPath, { rehearsal: options.rehearsal, reuseUserMasters: options.reuseSshConnections,
       userData: options.sshUserData, keepAliveSeconds: options.sshKeepAliveSeconds, controlRoot: options.sshControlRoot });
@@ -280,6 +283,7 @@ export class Backend {
           saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
     this.cliBackends = { agy, codex };
     this.codexBackend = codex;
+    this.accounts = new AccountOps(this.transport, { codex: options.codexCommand ?? 'codex', agy: options.agyCommand ?? 'agy' }, options.accountsKeychain);
   }
   /** The backend of the folder's CLI; none for Claude Code, which this class runs. A CLI Lectern has no backend for
    * is refused here, before anything runs on its machine. */
@@ -1299,9 +1303,10 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
   /** Quitting: close a listed conversation after checking it again. A conversation whose
    * Claude Code is already gone counts as closed; one that moved or changed fails. */
   /** A conversation listed by the quit dialog; `idleOnly`: only while Claude Code says it is idle (no reply, dialog or background work). */
-  async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<void> {
+  /** Close a listed conversation (quitting, an account switch); another CLI's gives the conversation to resume it as. */
+  async closeListed(workspace: Workspace, sessionId: string, paneId: string, panePid?: number, idleOnly = false): Promise<SessionInfo | null | void> {
     const cli = this.cli(workspace);
-    if (cli) { await cli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly, false); return; }
+    if (cli) return cli.closeSession(workspace, sessionId, paneId, panePid ?? -1, idleOnly, false);
     assertSessionId(sessionId); assertPaneId(paneId);
     const location = await this.locate(workspace), panes = await this.probe(workspace);
     const pane = panes.find(item => item.id === paneId);
