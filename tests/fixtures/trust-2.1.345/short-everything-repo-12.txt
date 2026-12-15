@@ -1,0 +1,11 @@
+   /tmp
+ These will apply without asking. Only proceed if you trust this configuration.
+ ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json
+ Trusting this folder loads .claude/settings.json (runs commands and sets environment variables) and .mcp.json here or
+ above (MCP servers).
+ Security guide
+ Trust the whole repository:
+ /tmp/ccm-sandbox/tall-12
+ ❯ No, exit
+   Yes, I trust this folder and its repository
+ enter to confirm · esc to cancel

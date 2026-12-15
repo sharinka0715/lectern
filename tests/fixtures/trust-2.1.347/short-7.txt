@@ -1,0 +1,6 @@
+ Files here can run code and change settings without asking. Security guide
+
+ ❯ No, exit
+
+ enter to confirm · esc to cancel
+ Folder: /tmp/ccm-sandbox/short-7

@@ -52,9 +52,9 @@ export class NativeDirectoryTrust {
     }
     this.discard(context);
     while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!);
-    const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd: dialog.cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure };
+    const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd: dialog.cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure, ...(dialog.reach && { reach: dialog.reach }), ...(dialog.blocked && { blocked: dialog.blocked }) };
     this.tickets.set(snapshot.token, { context, snapshot, dialog, expires: Date.now() + this.tokenLifetimeMs });
-    diagnostic.event('directory_trust.observed', { workspaceId: context.workspaceId, sessionId: context.sessionId, paneId: snapshot.paneId, kind: dialog.kind ?? 'folder', cwd: snapshot.cwd, scope: snapshot.scope, focused: dialog.focused, automaticInput: false });
+    diagnostic.event('directory_trust.observed', { workspaceId: context.workspaceId, sessionId: context.sessionId, paneId: snapshot.paneId, kind: dialog.kind ?? 'folder', cwd: snapshot.cwd, scope: snapshot.scope, reach: dialog.reach?.kind, reachRoot: dialog.reach?.root, blocked: dialog.blocked, focused: dialog.focused, automaticInput: false });
     return snapshot;
   }
   private async inspect(driver: TrustDriver, context: TrustContext, phase: string): Promise<TrustObservation> {
@@ -72,6 +72,8 @@ export class NativeDirectoryTrust {
     const ticket = this.tickets.get(token);
     if (!ticket || !sameContext(ticket.context, context)) throw new DirectoryTrustError(t('native.trustExpired'));
     if (decision !== 'trust' && decision !== ticket.dialog.cancelDecision) throw new DirectoryTrustError(t('native.trustCancelMismatch'));
+    // A prompt the window cannot show whole (and may offer no Yes for): only No from here.
+    if (decision === 'trust' && (ticket.dialog.blocked || ticket.dialog.acceptIndex < 0)) throw new DirectoryTrustError(t('native.trustBlocked'));
     this.tickets.delete(token); // Never replay an uncertain confirmation.
     return diagnostic.operation('directory_trust.respond', { workspaceId: context.workspaceId, sessionId: context.sessionId, decision }, async () => {
       const deadline = Date.now() + this.timeoutMs, paneId = ticket.snapshot.paneId;

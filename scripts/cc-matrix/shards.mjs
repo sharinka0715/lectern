@@ -20,7 +20,7 @@
  * time (report.md lists the seconds per scenario). */
 export const scenarioPlan = {
   // Shard 1: main up to and including interrupt-restore, then the rewind phase.
-  'new-chat': [1, 5], trust: [1, 8], streaming: [1, 31], tools: [1, 4], permission: [1, 7], 'auto-confirm': [1, 4],
+  'new-chat': [1, 5], trust: [1, 8], 'trust-repository': [1, 8], streaming: [1, 31], tools: [1, 4], permission: [1, 7], 'auto-confirm': [1, 4],
   question: [1, 44], 'thinking-tasks': [1, 9], 'turn-controls': [1, 32], 'interrupt-restore': [1, 157],
   'rewind-choices': [1, 162], 'rewind-shell-paste': [1, 16], 'bang-command': [1, 16], 'rewind-after-stop': [1, 135], 'multiline-input': [1, 79],
   // Shard 2: the other phases, each with its own app and configuration, and main from btw on.

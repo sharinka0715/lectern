@@ -90,6 +90,7 @@ export const native = {
   listScrolled: ['原生列表已滚动，请在当前页重新选择回退位置。', 'The native list scrolled. Choose the rewind point again on the current page.'],
   trustUnsupported: ['不支持的确认选择', 'Unsupported choice for this prompt.'],
   trustExpired: ['确认提示已过期或会话已变化，请刷新后重新选择', 'The prompt expired or the conversation changed. Refresh and choose again.'],
+  trustBlocked: ['终端窗口太矮，信任提示没有完整显示，不能从这里选择信任；请先把窗口调高', 'The terminal window is too short to show the whole trust prompt, so trust cannot be chosen from here. Make the window taller first.'],
   trustCancelMismatch: ['此操作与屏幕中的拒绝选项不符，请重新查看', 'This action does not match the decline option on screen. Take another look.'],
   trustTimeout: ['确认操作超时，未自动重试', 'The confirmation timed out and was not retried.'],
   trustContextChanged: ['目录、终端绑定或原生确认画面已变化，未继续发送输入', 'The folder, terminal binding or native prompt changed; no more input was sent.'],

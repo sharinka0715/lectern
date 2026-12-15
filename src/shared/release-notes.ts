@@ -42,7 +42,10 @@ export const releaseNotes: ReleaseNote[] = [
       ['首次启动或升级后会先询问侧栏按 CLI 分开还是合并显示，之后可在设置的项目目录页修改。',
         'The first launch, and the first after this update, asks whether the sidebar shows the CLIs apart or merged, which Settings › Project folders can change later.'],
     ],
-    fixes: [],
+    fixes: [
+      ['适配 Claude Code 2.1.347 的目录信任提示：仓库内的目录写明按「是」会信任整个仓库，终端窗口过矮时不提供信任。',
+        'Folder trust cards follow Claude Code 2.1.347: inside a git repository they say that Yes trusts the whole repository, and a terminal too short for the prompt offers no trust.'],
+    ],
   },
   {
     version: '0.5.0',

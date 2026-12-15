@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, realpath, writeFile, readFile, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NativeDirectoryTrust, type TrustContext, type TrustDriver, type TrustObservation } from '../src/backend/native-trust';
@@ -303,4 +304,45 @@ test('a dialog frame during closure verification restarts the count instead of p
   await assert.rejects(engine.respond(fixture, context, snapshot.token, 'trust'), /已发送.*未核验/);
   assert.deepEqual(fixture.keys, ['Enter']);
   assert.ok(after >= 3);
+});
+
+// Claude Code 2.1.345 / 2.1.347 frames (tests/fixtures/trust-*), answered the way the app does; the same
+// flow was run against the real releases with scripts/cc-matrix/probe-trust.mjs --lectern.
+const trustSample = (version: string, name: string) => readFileSync(new URL(`./fixtures/trust-${version}/${name}`, import.meta.url), 'utf8');
+/** A pane showing `frames.exit` (No focused) or `frames.trust` (Yes focused); Enter on Yes reaches the composer, on No ends Claude Code. */
+class SampleFixture extends TrustFixture {
+  constructor(private readonly frames: { exit: string; trust?: string }, cwd: string) { super(); this.cwd = cwd; this.cwdAliases = [cwd]; }
+  override async inspect(): Promise<TrustObservation> {
+    const viewport = this.closed ? composer : this.focused === 'trust' ? this.frames.trust ?? '' : this.frames.exit;
+    return { paneId: this.paneId, active: this.active, cwdAliases: this.cwdAliases, viewport };
+  }
+}
+
+test('2.1.345/2.1.347: Yes is one Down from the focused "No, exit", then Enter, for a folder and for its whole repository', async () => {
+  for (const version of ['2.1.345', '2.1.347']) {
+    for (const [name, cwd, root] of [['plain', '/tmp/ccm-sandbox/plain', undefined], ['repo-sub', '/tmp/ccm-sandbox/repo-sub/packages/app', '/tmp/ccm-sandbox/repo-sub']] as const) {
+      const engine = new NativeDirectoryTrust(), fixture = new SampleFixture({ exit: trustSample(version, `${name}.txt`), trust: trustSample(version, `${name}-yes.txt`) }, cwd);
+      const snapshot = await engine.get(fixture, context);
+      assert.ok(snapshot, `${version} ${name}`);
+      assert.equal(snapshot.reach?.root, root);
+      assert.equal(snapshot.acceptLabel, root ? 'Yes, I trust this folder and its repository' : 'Yes, I trust this folder');
+      assert.deepEqual(fixture.keys, [], 'reading the prompt sends nothing');
+      assert.equal((await engine.respond(fixture, context, snapshot.token, 'trust')).closed, true);
+      assert.deepEqual(fixture.keys, ['Down', 'Enter'], `${version} ${name}`);
+    }
+  }
+});
+
+test('a prompt the window is too short for (2.1.347) refuses Yes without a key, and No still ends Claude Code', async () => {
+  for (const [name, cwd] of [['short-8.txt', '/tmp/ccm-sandbox/short-8'], ['short-10.txt', '/tmp/ccm-sandbox/short-10']] as const) {
+    const engine = new NativeDirectoryTrust(), fixture = new SampleFixture({ exit: trustSample('2.1.347', name) }, cwd);
+    const snapshot = await engine.get(fixture, context);
+    assert.equal(snapshot?.blocked, 'window-too-short', name);
+    assert.equal(snapshot.acceptLabel, '');
+    await assert.rejects(engine.respond(fixture, context, snapshot.token, 'trust'), /窗口太矮/);
+    assert.deepEqual(fixture.keys, [], 'no key for a refused Yes');
+    assert.equal((await engine.respond(fixture, context, snapshot.token, 'exit')).closed, true);
+    assert.deepEqual(fixture.keys, ['Enter'], name);
+    assert.equal(fixture.active, false);
+  }
 });

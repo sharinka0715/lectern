@@ -1,0 +1,21 @@
+
+[93m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[93mAccessing[0m[39m[49m [1m[93mworkspace:[0m[39m[49m
+
+ [1m/tmp/ccm-sandbox/repo-sub/packages/app[0m[39m[49m
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source
+ project, or work from your team). If not, take a moment to review what's in this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ [2m[37mSecurity guide[0m[39m[49m
+
+ This folder is part of the repository at:
+ [1m/tmp/ccm-sandbox/repo-sub[0m[39m[49m
+ Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.
+
+ [97m❯[39m [97mNo,[39m [97mexit[39m
+   Yes, I trust this folder and its repository
+
+ [2m[37menter[0m[39m[49m [2m[37mto[0m[39m[49m [2m[37mconfirm[0m[39m[49m [2m[37m·[0m[39m[49m [2m[37mesc[0m[39m[49m [2m[37mto[0m[39m[49m [2m[37mcancel[0m[39m[49m

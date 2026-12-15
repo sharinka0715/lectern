@@ -122,7 +122,7 @@ SSH 设置操作可以按同一个 `operationId` 对照 `transport.command.reque
 
 `npm run test:native:trust` 先观察真实主目录提示并明确选择退出，再验证新建的空临时目录的拒绝、再次提示、显式信任与就绪；随后通过同一 Claude TUI 连续进行整理书桌、雨天安排、晚饭建议三轮日常对话。主目录不接受信任、不发送模型请求。可用 `LECTERN_TRUST_DIALOGUE_TURNS=0` 单独重测确认流程，不增加模型用量。
 
-目录确认来自原版 Claude 的当前 viewport。`directory_trust.observed` 是只读观察；`directory_trust.navigate` / `submit` / `closed` 分别记录用户决定后的焦点导航、Enter 提交和关闭核验，`capture.directory_trust.viewport` 保留每一步原屏。日志包含精确 cwd、会话 UUID、pane、信任范围、用户决定和原生焦点。UI 期间的 `trust-start` / `trust-end` 仅改变输入锁，不生成聊天消息；明确取消会停止观察尚无 JSONL 的启动会话。
+目录确认来自原版 Claude 的当前 viewport。`directory_trust.observed` 是只读观察；`directory_trust.navigate` / `submit` / `closed` 分别记录用户决定后的焦点导航、Enter 提交和关闭核验，`capture.directory_trust.viewport` 保留每一步原屏。日志包含精确 cwd、会话 UUID、pane、信任范围、用户决定和原生焦点；Claude Code 2.1.345 起，仓库里的目录按「是」会信任整个仓库，`observed` 另记 `reach`（`repository` 或 `home-repository`）和 `reachRoot`（仓库路径），终端窗口太矮、提示显示不全时记 `blocked: window-too-short`，此时只能选择退出。UI 期间的 `trust-start` / `trust-end` 仅改变输入锁，不生成聊天消息；明确取消会停止观察尚无 JSONL 的启动会话。
 
 设置票据与信任票据均为单次使用。目录确认只因工作目录配置变更或真正的 invalidate 而失效；同目录新建其他会话不会让已提交的 No 无法核验。原生确认不确定时不自动重发；未知授权不套用目录信任按钮。
 

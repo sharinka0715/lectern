@@ -43,6 +43,7 @@ export const FEATURES = [
   { id: 'auto-mode-unavailable', title: "Auto mode can't check actions (server check not passed through, 2.1.321+): card, stay, then the tool's own permission card" },
   { id: 'auto-mode-unavailable-leave', title: "Auto mode can't check actions: leave for accept edits mode from the card, the session goes on" },
   { id: 'trust-card', title: 'Directory trust prompt answered from the trust card' },
+  { id: 'trust-repository', title: 'A folder inside a git repository: the trust card names the whole repository that Yes trusts (2.1.345+), and Yes trusts it' },
   { id: 'title-unscanned', title: 'A folder added without a history scan titles its running chat from its transcript, and after a rename' },
   { id: 'onboarding', title: 'Fresh config: first message waits for API-key approval and trust' },
   { id: 'streaming-preview', title: 'Streaming preview from the screen, then the JSONL reply' },
@@ -303,6 +304,12 @@ export async function prepareFolders(sandbox, phase = 'main') {
   const main = sandbox.work;
   const perm = path.join(sandbox.root, 'perm-work');
   const fresh = path.join(sandbox.root, 'fresh-work');
+  // A folder inside a git repository, neither trusted: 2.1.345+ asks to trust the whole repository.
+  const repoRoot = path.join(sandbox.root, 'trust-repo'), repo = path.join(repoRoot, 'packages', 'app');
+  await mkdir(repo, { recursive: true });
+  await writeFile(path.join(repoRoot, 'README.md'), 'repository\n');
+  const author = { GIT_AUTHOR_NAME: 'ccm', GIT_AUTHOR_EMAIL: 'ccm@example.invalid', GIT_COMMITTER_NAME: 'ccm', GIT_COMMITTER_EMAIL: 'ccm@example.invalid' };
+  for (const args of [['-c', 'init.defaultBranch=main', 'init', '-q'], ['add', 'README.md'], ['commit', '-qm', 'base']]) execFileSync('git', args, { cwd: repoRoot, env: { ...process.env, ...author } });
   // Background tasks run without permission questions: auto mode off, the tools allowed.
   const tasks = path.join(sandbox.root, 'tasks-work');
   // The task list tools: Claude Code offers them to the Claude 5 models only when opted in (2.1.310+).
@@ -335,6 +342,7 @@ export async function prepareFolders(sandbox, phase = 'main') {
     perm: { id: 'ccm-perm', name: 'ccm-perm', cwd: perm },
     // Added the way the app adds a folder: running chats only, no history scan.
     fresh: { id: 'ccm-fresh', name: 'ccm-fresh', cwd: fresh, historyScan: false },
+    repo: { id: 'ccm-repo', name: 'ccm-repo', cwd: repo, root: repoRoot, historyScan: false },
     tasks: { id: 'ccm-tasks', name: 'ccm-tasks', cwd: tasks },
     todo: { id: 'ccm-todo', name: 'ccm-todo', cwd: todo },
     compact: { id: 'ccm-compact', name: 'ccm-compact', cwd: compact },
@@ -551,6 +559,37 @@ export const SCENARIOS = [
         await dialog.locator('button[type="submit"]').click();
         await dialog.waitFor({ state: 'hidden', timeout: 40_000 });
         await shows('Unscanned folder chat');
+      });
+    },
+  },
+  {
+    // 2.1.345+: "This folder is part of the repository at: <root>" and "Yes, I trust this folder and its
+    // repository" (trust recorded for the repository's root); probe-trust.mjs samples the other forms.
+    id: 'trust-repository',
+    features: ['trust-repository'],
+    timeoutMs: 120_000,
+    async run({ ui, page, api, sandbox, folders, check, dir }) {
+      api.script('trust-repo', () => ({ text: 'Answered in a newly trusted repository (ccm-trust-repo-reply).' }));
+      await check('trust-repository', async () => {
+        await ui.openDraft(folders.repo.name);
+        await ui.send('Hello from a folder inside a repository ccm:trust-repo');
+        const card = page.locator(sel.trust);
+        await card.waitFor({ timeout: 60_000 });
+        assert.equal(await card.getAttribute('data-directory-trust-cwd'), folders.repo.cwd);
+        const reach = await card.getAttribute('data-directory-trust-reach');
+        const button = card.locator('[data-trust-decision="trust"]');
+        if (reach) {
+          assert.equal(reach, 'repository');
+          assert.equal(await card.locator('.directory-trust-reach').getAttribute('data-directory-trust-root'), folders.repo.root);
+          assert.match(await button.innerText(), /信任此目录及其所在仓库并继续|Trust this folder and its repository/);
+          await card.screenshot({ path: path.join(dir, 'trust-repository.card.png') }).catch(() => {});
+        }
+        await button.click();
+        await ui.waitReply('ccm-trust-repo-reply', { timeout: 60_000 });
+        const config = JSON.parse(await readFile(path.join(sandbox.config, '.claude.json'), 'utf8'));
+        const trusted = reach ? folders.repo.root : folders.repo.cwd;
+        assert.equal(config.projects?.[trusted]?.hasTrustDialogAccepted, true, `Claude Code saved the trust for ${reach ? 'the repository' : 'the folder'}`);
+        if (!reach) return { skip: 'this release asks to trust the folder only' };
       });
     },
   },
