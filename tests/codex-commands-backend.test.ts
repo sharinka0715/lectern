@@ -160,6 +160,11 @@ test('codex commands backend: the queue taken back, sent now as a steer, put bac
     assert.deepEqual(stopped, { withdrawn: 'q a\nq b' });
     pane = await h.idle(id, 'idle and empty after the stop');
     world.fake.release('hold2');
+    // A /goal of a paragraph, under 1000 characters: wrapped over the box's rows, it was refused as not landed.
+    const paragraph = `${'请把偶发失败逐个找出来定位根因并修复，修完后跑一遍完整测试，'.repeat(6)}cx:gp`;
+    await h.backend.sendMessage(h.workspace, id, `/goal ${paragraph}`);
+    await until(async () => { await h.read(id); const current = h.display().goal?.current; return current?.condition === paragraph && current.status === 'met' || undefined; }, 'the wrapped goal met');
+    pane = await h.idle(id, 'idle after the wrapped goal');
     // A /goal over 1000 characters: set as a goal (two pastes), not sent as a folded prompt. (Codex leaves an objective
     // this long out of what it tells the model, so the fake cannot end it: cleared here.)
     const objective = `${'long goal text '.repeat(80).trim()} cx:gp2`;

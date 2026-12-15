@@ -5,7 +5,7 @@
 import { codexCommandPolicy } from '../shared/codex-commands';
 import { slashCommandName } from '../shared/native-commands';
 import type { CodexScreen } from './screen';
-import { LARGE_PASTE } from './send';
+import { LARGE_PASTE, codexPasteLanded } from './send';
 
 /** A built-in Lectern types for Codex to run (not a prompt). */
 export const codexSendsCommand = (text: string) => codexCommandPolicy(text).kind === 'send';
@@ -24,10 +24,15 @@ export function slashPopupFocus(capture: string, screen: CodexScreen): string | 
   }
   return undefined;
 }
-/** The box holds the command and Enter runs it: no `/` list open, or the list's focus on the same name. */
+/** The box holds the command and Enter runs it: no `/` list open, or the list's focus on the same name. Read as a message's
+ * paste is (send.ts codexPasteLanded): a long one (a /goal of a paragraph) is wrapped over the box's rows, or scrolled in
+ * it; checked whole to the character before, every wrapped one was taken for a paste that did not land. */
 export function commandReady(capture: string, screen: CodexScreen, text: string): boolean {
   const box = screen.composer;
-  if (!box || box.empty || box.text.trim() !== text.trim()) return false;
+  if (!box || box.empty || !codexPasteLanded(box, text)) return false;
+  // Its name first, unless scrolled out of the box (the rows shown are then the end of this text, checked above).
+  const name = text.trim().split(/\s/u, 1)[0], shown = box.text.trim();
+  if (!box.folded && !(shown.startsWith(name) && (shown.length === name.length || /\s/u.test(shown[name.length])))) return false;
   if (!box.popup) return true;
   return box.popup === 'slash' && slashPopupFocus(capture, screen) === slashCommandName(text);
 }

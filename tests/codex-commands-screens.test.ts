@@ -44,6 +44,13 @@ test('codex commands on screen: the `/` list focused on the typed name; a long /
   assert.deepEqual(longCommandParts('/goal short', true), ['/goal short']);
   assert.deepEqual(longCommandParts(`plain ${objective}`, false), [`plain ${objective}`]);
   assert.ok(longCommandLanded({ ...parsed, composer: { ...parsed.composer!, popup: undefined, text: '/goal [Pasted Content 1200 chars]' } }, parts));
+  // A /goal of a paragraph (under 1000 characters) wraps over the box's rows: the one pasted all the same (it was refused).
+  const wrapped = screen('goal-wrapped-zh'), box = parseCodexScreen(wrapped);
+  const goal = `/goal ${'请把整个测试目录里的偶发失败全部找出来，逐个定位根因并修复，修完后跑一遍完整测试确认没有回归，'.repeat(3)} cx:gp`;
+  assert.ok(box.composer?.text.includes('\n'), 'read over three rows');
+  assert.ok(commandReady(wrapped, box, goal));
+  assert.ok(!commandReady(wrapped, box, goal.replace('cx:gp', 'cx:gq')), 'another text is not it');
+  assert.ok(!commandReady(wrapped, box, goal.replace(/^\/goal /, '/goa l ')), 'nor another name');
   for (const name of ['rewind-fk-picker', 'rewind-cl-new-picker']) {
     const dialog = parseCodexScreen(screen(name)).dialog;
     assert.match(dialog?.title ?? '', /^Where should the (?:forked|new) conversation run\?$/);
