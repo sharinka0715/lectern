@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { closeCodexSide, type SideKey } from '../src/codex/side';
+import { closeCodexSide, codexSideView, type SideKey } from '../src/codex/side';
 
 const screen = (name: string) => readFileSync(path.join(import.meta.dirname, 'fixtures/codex/screens', `${name}.ansi`), 'utf8');
 const FRAMES = { side: screen('side-120-done'), cancel: screen('side-120-ctrl-c-dialog'), archive: screen('side-120-ctrl-c-archive-selected'),
@@ -16,8 +16,13 @@ const BETWEEN = FRAMES.cancel.split('\n').map(row => row.includes('│') ? `${ro
 // eslint-disable-next-line no-control-regex
 const rows = (frame: string, span: { top: number; footer: number }) => frame.replace(/\x1b\[[0-9;:]*m/g, '').split('\n').slice(span.top, span.footer + 1).map(row => row.trimEnd());
 
+/** The question while Codex still runs the side's turn (its rollout already ended: a slow machine, macOS CI): a longer
+ * "This will …" that wraps into the title's row. */
+const running = (frame: string) => frame.replace('This will remove it from Side chats.', 'This will stop the running turn and')
+  .replace('Archive “Fake title”?', 'remove it from Side chats. Archive');
 type State = keyof typeof FRAMES;
-function simulated({ lag = 0, between = 0 } = {}) {
+function simulated({ lag = 0, between = 0, frames = FRAMES } = {}) {
+  const FRAMES = frames;
   let clock = 0, state: State = 'side';
   const shows: { at: number; frame: string }[] = [{ at: 0, frame: FRAMES.side }], pressed: SideKey[] = [];
   const shown = () => shows.filter(item => item.at <= clock).at(-1)!.frame;
@@ -75,4 +80,21 @@ test('codex side close: a side with nothing Lectern may press (its box not empty
     now: () => clock, sleep: async ms => { clock += ms; } });
   assert.deepEqual([result.closed, result.keys, pressed], [false, 0, []]);
   assert.ok(clock < 4000, 'given up after about 3 s');
+});
+
+test('codex side close: the question asked while Codex still runs the side turn (wrapped, macOS CI) is answered', async () => {
+  // As captured on the macOS runner (the side column 40 wide): the question over three rows, then the choices.
+  const ci = ['  Worked for <1s • 3:42 PM                                                     │',
+    '                                                                               │ This will stop the running turn and',
+    '                                                                               │ remove it from Side chats. Archive',
+    '› hold me cx:hold                                                              │ “what is this cx:side”?',
+    '                                                                               │',
+    '                                                                               │  Cancel    Archive'].join('\n');
+  assert.deepEqual(codexSideView(ci).archive, { top: 1, bottom: 5, focused: false });
+  assert.equal(codexSideView(ci).open, true);
+  const frames = { ...FRAMES, cancel: running(FRAMES.cancel), archive: running(FRAMES.archive) };
+  assert.notEqual(frames.cancel, FRAMES.cancel, 'the fixture has the question to rewrite');
+  const pane = simulated({ frames, lag: 300 });
+  assert.equal((await closeCodexSide(pane.driver)).closed, true);
+  assert.deepEqual([pane.pressed, pane.state()], [['C-c', 'Right', 'Enter'], 'main']);
 });

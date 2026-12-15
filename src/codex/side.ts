@@ -28,13 +28,20 @@ export interface CodexSideView { open: boolean; box?: number; archive?: { top: n
 export function codexSideView(capture: string): CodexSideView {
   const rows = plain(capture), view: CodexSideView = { open: false };
   rows.forEach((row, index) => { if (SIDE_BOX.test(row.trimEnd())) view.box = index; });
-  const question = rows.findIndex(row => /Archive “.*”\?\s*$/u.test(row) || /This will remove it from Side chats\./u.test(row));
+  // The question (sidebar_close.rs): "This will <losses joined by “and”>." then "Archive “<name>”?", wrapped to the side's
+  // width: "This will remove it from Side chats." over "Archive “…”?"; with the side's turn still running in Codex (its
+  // rollout already ended: a slow machine), "This will stop the running turn and" / "remove it from Side chats. Archive" /
+  // "“…”?" (macOS CI). Read as the side column's text (right of "│") over the "Cancel  Archive" row, joined.
+  const choices = rows.findIndex(row => /\bCancel {2,}Archive\b/u.test(row));
+  const column = (row: string) => (row.includes('│') ? row.slice(row.lastIndexOf('│') + 1) : row).trim();
+  let question = -1;
+  for (let index = choices - 1; choices > 0 && index >= Math.max(0, choices - 10); index--) {
+    const text = rows.slice(index, choices).map(column).filter(Boolean).join(' ');
+    if (/^(?:This will |Archive “)/u.test(column(rows[index])) && (/Archive “.*”\?/u.test(text) || /\bSide chats\b/u.test(text))) question = index;
+  }
   if (question >= 0) {
-    const choices = rows.findIndex((row, index) => index > question && /\bCancel {2,}Archive\b/u.test(row));
-    if (choices >= 0) {
-      const styled = styledRows(capture)[choices], at = styled?.text.lastIndexOf('Archive') ?? -1;
-      view.archive = { top: question, bottom: Math.min(rows.length - 1, choices + 2), focused: at >= 0 && !!styled?.cells[at]?.inverse };
-    }
+    const styled = styledRows(capture)[choices], at = styled?.text.lastIndexOf('Archive') ?? -1;
+    view.archive = { top: question, bottom: Math.min(rows.length - 1, choices + 2), focused: at >= 0 && !!styled?.cells[at]?.inverse };
   }
   view.open = view.box !== undefined || !!view.archive || rows.some(row => /Side from main thread/u.test(row) || /│.* × .*\+ {2}›\s*$/u.test(row));
   return view;
