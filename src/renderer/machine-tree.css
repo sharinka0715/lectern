@@ -103,14 +103,12 @@
 @keyframes session-knot-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .sidebar-tree .session-row[data-loading]::before { animation-duration: 2s; } }
 
-/* The merged sidebar (sidebar-merge.ts): each conversation's CLI mark first, before its knot on the line and its title,
-   in the column under the folder's chevron (the line itself stays under the folder's icon). */
+/* The merged sidebar (sidebar-merge.ts): each conversation's CLI mark after its knot on the line, before its title. */
 .sidebar-tree .session-agent-mark {
-  position: absolute;
-  left: -33px;
-  top: calc(var(--session-knot-center) - 7px);
+  flex: none;
   width: 14px;
   height: 14px;
+  margin-inline-end: 7px;
   pointer-events: none;
 }
 /* A member's note under a merged folder: led by its CLI's mark. */

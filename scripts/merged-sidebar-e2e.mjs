@@ -120,13 +120,13 @@ try {
     assert.match(await row(chat.id).getAttribute('aria-label'), new RegExp(`^${chat.title}，${name}`), 'the CLI named for screen readers');
     assert.equal(await row(chat.id).locator('img.session-agent-mark').getAttribute('alt'), '');
   }
-  // The mark comes first: left of the knot (the row's ::before on the line) and of the title.
+  // The mark sits after the knot (the row's ::before on the line) and before the title.
   const geometry = await row(appCodex.id).evaluate(button => {
     const mark = button.querySelector('.session-agent-mark').getBoundingClientRect(), title = button.querySelector('.session-title').getBoundingClientRect();
     const knot = getComputedStyle(button, '::before'), wrap = button.parentElement.getBoundingClientRect();
-    return { mark: mark.right, knot: wrap.left + parseFloat(knot.left), title: title.left };
+    return { knot: wrap.left + parseFloat(knot.left) + parseFloat(knot.width), mark: mark.left, markEnd: mark.right, title: title.left };
   });
-  assert.ok(geometry.mark < geometry.knot && geometry.knot < geometry.title, JSON.stringify(geometry));
+  assert.ok(geometry.knot < geometry.mark && geometry.markEnd <= geometry.title, JSON.stringify(geometry));
 
   step('the list across projects has every CLI\'s conversations, newest first');
   await libRow().getByRole('button', { name: '展开 lib', exact: true }).click();

@@ -17,9 +17,9 @@ export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy', 'codex'];
 /** The oldest Claude Code release the compatibility matrix tests: npm's `stable` dist-tag when this release was
  * made (scripts/cc-matrix/versions.mjs tests stable, latest and next). Raise it to the then-current stable before
  * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
-export const OLDEST_TESTED_CLAUDE = '2.1.332';
+export const OLDEST_TESTED_CLAUDE = '2.1.345';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
-export const TESTED_AGY = '1.5.30';
+export const TESTED_AGY = '1.5.31';
 /** The Codex CLI release Lectern's tests ran with (only npm's latest is tested; CI warns when it installs another). */
 export const TESTED_CODEX = '0.177.4';
 

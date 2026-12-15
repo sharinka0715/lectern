@@ -134,7 +134,7 @@ export interface ChatOpen { keep?: boolean; focus?: boolean }
 
 function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, mark = false, pinLimitReached, onSelect, onRename, menuActions }: {
   workspace: Workspace;
-  /** The merged sidebar: its CLI's mark before the knot and the title (the CLI named in its label and tip). */
+  /** The merged sidebar: its CLI's mark after the knot, before the title (the CLI named in its label and tip). */
   mark?: boolean;
   session: SessionInfo;
   state: SidebarSessionState;
