@@ -5,7 +5,8 @@
 // with its last lines from /ps and then its whole output, its end's notice), a background subagent (the banner "N
 // background agents still running", the sidebar, the activity card, its own conversation in the task column, its end),
 // and clock.sleep (a wait row; the sidebar shows the reply running, unread only once it ends). Every step checks the
-// conversation names no other CLI.
+// conversation names no other CLI. Last, what Lectern does not run: Codex in a tmux session of its own (not lectern-…)
+// in the same folder shows no state and is never unread, while Lectern's own unread mark stays once its pane is gone.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,8 @@ import { cliMentions } from './fixtures/agent-wording.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
 import { focusWindow } from './fixtures/focus-window.mjs';
 import { CODE_MODEL, MODELS, startFakeCodex } from './codex-matrix/fake-codex.mjs';
-import { codexSandbox, findCodex, stopCodexServer } from './codex-matrix/sandbox.mjs';
+import { codexIdle, codexSandbox, findCodex, stopCodexServer } from './codex-matrix/sandbox.mjs';
+import { refreshFolder, refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
 
 const codex = findCodex();
 if (!codex || process.platform === 'win32') { console.log('SKIP codex-activity-e2e: codex is not installed'); process.exit(0); }
@@ -32,6 +34,7 @@ const plans = {
   child: [{ text: 'Child looking around.', phase: 'commentary', calls: [js('const r = await tools.exec_command({cmd: "echo child-saw-it", yield_time_ms: 5000});\ntext(r.output);')] },
     { gate: 'child', text: 'Child result text.', phase: 'final_answer' }],
   nap: [{ calls: [{ namespace: 'clock', name: 'sleep', args: { duration_ms: 6000 } }] }, { text: 'Rested.', phase: 'final_answer' }],
+  slow: [{ chunks: [{ text: 'Slow start. ' }, { text: 'Slow end.', delay: 5000 }], phase: 'final_answer' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-codex-activity-')));
 const fake = await startFakeCodex({ plans, models: MODELS.map(model => model.slug === CODE_MODEL ? { ...model, experimental_supported_tools: ['clock'] } : model) });
@@ -183,8 +186,54 @@ try {
     await page.locator('details.task-notice', { hasText: 'Agent "/root/helper" completed' }).first().waitFor({ timeout: 15000 });
     await closeSide(page);
 
+    step('its unread mark stays once its pane is gone; Codex run outside Lectern shows no state and is never unread');
+    const rowState = chat => page.evaluate(chat => { const row = document.querySelector(`.session-row[data-session-id="${chat}"]`);
+      return row ? `${row.getAttribute('data-status')}${row.hasAttribute('data-unread') ? ' unread' : ''} dot=${[...row.querySelector('.session-status-dot')?.classList ?? []]
+        .filter(name => name.startsWith('state-')).join('+') || '-'}` : 'gone'; }, chat);
+    const workspaceId = await page.locator(`.session-row[data-session-id="${id}"]`).getAttribute('data-workspace-id');
+    const folderState = () => page.locator(`.workspace-row[data-workspace-id="${workspaceId}"]`).getAttribute('data-status');
+    await send('slow one cx:slow');
+    await rowStatus('working');
+    await page.locator('.new-chat-button').click();
+    await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.hasAttribute('data-unread'), id, { timeout: 40000 });
+    // Its Codex gone (quit in its terminal, here the pane closed): history, still unread until read.
+    tmux('kill-pane', '-t', pane());
+    await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-status') === 'history', id, { timeout: 30000 });
+    assert.equal(await rowState(id), 'history unread dot=state-unread', 'unread with its pane gone');
+    await page.locator(`.session-row[data-session-id="${id}"]`).click();
+    await waitReply('Slow end.', 15000);
+    await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.hasAttribute('data-unread'), id, { timeout: 15000 });
+    assert.equal(await folderState(), null, 'nothing in the folder asks for attention');
+    // The user's own Codex in the same folder: a tmux session of its own (the sandbox's server), not one of Lectern's.
+    // An added folder lists only what Lectern runs until its saved conversations are scanned: scan them.
+    await page.getByRole('button', { name: '扫描所有对话', exact: true }).click();
+    await page.locator('.tree-note-scan').waitFor({ state: 'detached', timeout: 30000 });
+    const before = new Set(sandbox.rollouts());
+    const outside = sandbox.start({ name: 'outside' });
+    await sandbox.waitScreen(codexIdle, { target: outside, timeout: 60000, what: 'Codex started outside Lectern' });
+    await sandbox.send('outside one', { target: outside });
+    await sandbox.waitScreen(screen => screen.includes('REPLY to: outside one') && codexIdle(screen), { target: outside, timeout: 60000, what: 'its first reply' });
+    const rollout = sandbox.rollouts().find(file => !before.has(file)) ?? '';
+    const thread = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(rollout)?.[1];
+    assert.ok(thread, `its rollout: ${rollout}`);
+    // Listed (the sidebar's receipt starts here), then a reply that runs a few seconds and ends.
+    await refreshFolderUntil(page, workspaceId, page.locator(`.session-row[data-session-id="${thread}"]`), { timeout: 30000 });
+    const outsideStates = [];
+    const record = async () => { const state = `${await rowState(thread)} folder=${await folderState() ?? '-'}`; if (outsideStates.at(-1) !== state) outsideStates.push(state); };
+    await sandbox.send('outside two cx:slow', { target: outside });
+    for (const end = Date.now() + 40000; Date.now() < end; await page.waitForTimeout(250)) {
+      await record();
+      const screen = sandbox.screen(outside);
+      if (screen.includes('Slow end.') && codexIdle(screen)) break;
+    }
+    assert.match(sandbox.screen(outside), /Slow end\./, 'the outside reply ended');
+    // Scans after its end: the shown folder's own, and three asked for.
+    for (let i = 0; i < 3; i++) { await refreshFolder(page, workspaceId); for (let n = 0; n < 12; n++) { await record(); await page.waitForTimeout(250); } }
+    console.log('OUTSIDE ROW STATES\n  ' + outsideStates.join('\n  '));
+    assert.deepEqual(outsideStates, ['history dot=- folder=-'], 'no state, no unread, nothing in its folder');
+
   } catch (error) { await dump(error); await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {}); throw error; }
-  console.log(JSON.stringify({ ok: true, steps: ['front command', '! command', 'background terminal', 'subagent', 'sleep and unread'] }));
+  console.log(JSON.stringify({ ok: true, steps: ['front command', '! command', 'background terminal', 'subagent', 'sleep and unread', 'unread after the pane', 'outside Lectern'] }));
 } finally {
   await app?.close().catch(() => {});
   await stopCodexServer(privateServer);

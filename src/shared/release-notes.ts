@@ -55,6 +55,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Long Antigravity conversations on a Mac open and page back faster: their transcripts are read with the system\'s Perl instead of awk and tail, which go a byte at a time.'],
       ['用 nvm、fnm 等在终端配置里装的 CLI 不再被误报缺少：Lectern 先用机器的默认 shell 查找，也可在设置的「CLI 位置」里手动填写。',
         'CLIs that a shell profile puts on the PATH, as nvm or fnm do, are no longer reported missing: Lectern looks them up with the machine\'s default shell, and Settings › CLI locations can name them.'],
+      ['在 Lectern 以外运行或只在历史里的对话不再被标未读，只有 Lectern 正在运行的对话才显示未读、回复中和后台任务等状态。',
+        'Conversations run outside Lectern, or only saved, are no longer marked unread: only those Lectern runs show unread, replying and background work.'],
     ],
   },
   {

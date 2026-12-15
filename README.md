@@ -138,6 +138,8 @@ The dot after a conversation in the sidebar shows its state:
 | Pulsing green ring | "Reply complete" with background work still running |
 | Pulsing blue ring | "Reply complete" with background work still running and an unread mark |
 
+These states are only for conversations Lectern runs (started or resumed in Lectern, or in a tmux pane you bound to it): one running in a terminal outside Lectern, or only saved, has no dot and its replies are not marked unread. A reply that ends in Lectern stays unread after the conversation is closed, until you read it.
+
 Right-click a conversation to mark it as read or unread. Reopening the conversation from the sidebar clears a manual unread mark.
 
 ## Build from source

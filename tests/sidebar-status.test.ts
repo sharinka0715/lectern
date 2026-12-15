@@ -160,7 +160,8 @@ test('a folder is marked unread only where one of its rows shows unread: a reply
 
 test('history baselines, out-of-order reads, disappearing files, first writes and restarts', () => {
   let ledger = new ReplyReceipts();
-  const info = (offset:number, completedThrough?:number, inode='1') => ({...session,replyProgress:{inode,offset,completedThrough}});
+  // A conversation a Lectern pane runs (only such replies mark it unread: sidebar-receipts.test.ts).
+  const info = (offset:number, completedThrough?:number, inode='1') => ({...session,paneId:'%1',replyProgress:{inode,offset,completedThrough}});
   ledger.observe(info(100)); assert.equal(ledger.unread(session.id), false);
   ledger.observe(info(110)); assert.equal(ledger.unread(session.id), false, 'metadata updates are not replies');
   ledger.observe(info(125,120)); assert.equal(ledger.unread(session.id), true);

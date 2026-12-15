@@ -4,8 +4,9 @@ import { ReplyReceipts } from '../src/renderer/sidebar-receipts';
 import type { SessionInfo } from '../src/shared/types';
 
 const id = 'chat';
+// A conversation a Lectern pane runs: only its replies mark it unread (sidebar-receipts.test.ts).
 const observed = (offset: number, completedThrough?: number, inode = 'file'): SessionInfo => ({
-  id, title: 'Conversation', mapping: 'unbound', path: '/history/chat.jsonl',
+  id, title: 'Conversation', mapping: 'exact', paneId: '%1', path: '/history/chat.jsonl',
   replyProgress: { inode, offset, completedThrough },
 });
 
