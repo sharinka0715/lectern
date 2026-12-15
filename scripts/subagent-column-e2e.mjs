@@ -332,7 +332,8 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(results, 'subagent-column-interrupted.png') });
   // The session runs on outside Lectern's panes (a terminal of its own): its native record names a live
-  // process (here a stand-in with the record Claude Code would write). Running again; interrupted once it ends.
+  // process (here a stand-in with the record Claude Code would write). Not Lectern's to follow (0.5.1): its
+  // subagents' end is unknown, none shows running; interrupted once that process ends.
   const outside = spawn('sleep', ['300'], { stdio: 'ignore' });
   try {
     const start = process.platform === 'linux' ? (await readFile(`/proc/${outside.pid}/stat`, 'utf8')).replace(/^.*\) /s, '').split(' ')[19]
@@ -340,8 +341,9 @@ try {
     await mkdir(path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), 'sessions'), { recursive: true });
     await writeFile(path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), 'sessions', `${outside.pid}.json`), JSON.stringify({ pid: outside.pid, sessionId: sid, cwd: workspace.cwd,
       procStart: start, startedAt: Date.now() - 600_000, kind: 'interactive', entrypoint: 'cli', status: 'busy' }));
-    await page.waitForFunction(id => document.querySelector(`.task-column-list button[data-agent-id="${id}"]`)?.dataset.state === 'running', live, { timeout: 30_000 });
-    assert.deepEqual((await rows()).filter(([, state]) => state === 'running').map(([agent]) => agent).sort(), interrupted, 'the same ones run again');
+    await page.waitForFunction(id => document.querySelector(`.task-column-list button[data-agent-id="${id}"]`)?.dataset.state === 'unobserved', live, { timeout: 30_000 });
+    assert.deepEqual((await rows()).filter(([, state]) => state === 'unobserved').map(([agent]) => agent).sort(), interrupted, 'the same ones, their end unknown');
+    assert.equal(await page.locator('.task-column-list button[data-kind="agent"][data-state="running"]').count(), 0, 'none runs: not a Lectern pane');
     assert.equal(await page.locator('.session-row.active').getAttribute('data-session-live'), 'false', 'not a Lectern pane');
   } finally { outside.kill(); }
   await page.waitForFunction(id => document.querySelector(`.task-column-list button[data-agent-id="${id}"]`)?.dataset.state === 'interrupted', live, { timeout: 30_000 });
