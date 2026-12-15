@@ -18,8 +18,10 @@ import type { CellStyle, StyledRow } from './screen-styles';
  */
 const TEXT_COLORS = new Set(['97', '38;5;231', '38;5;16', '38;2;255;255;255', '38;2;0;0;0']);
 // What Claude Code dims is SGR 2 at 16 colours, its inactive grey at 256: rgb(153,153,153) dark,
-// rgb(102,102,102) light.
-const INACTIVE = new Set(['38;5;246', '38;5;241', '38;2;153;153;153', '38;2;102;102;102']);
+// rgb(102,102,102) light (246 and 241); 2.1.348 made them rgb(168,168,168) and rgb(95,95,95) (248 and 240),
+// and its folded "Ran 1 shell command" read as the reply's text until these were known.
+const INACTIVE = new Set(['38;5;246', '38;5;241', '38;2;153;153;153', '38;2;102;102;102',
+  '38;5;248', '38;5;240', '38;2;168;168;168', '38;2;95;95;95']);
 const faint = (style: CellStyle | undefined) => !!style && (!!style.dim || !!style.fg && INACTIVE.has(style.fg));
 
 const visible = (char: string | undefined) => !!char && char.trim() !== '';

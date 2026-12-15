@@ -61,6 +61,8 @@ export const releaseNotes: ReleaseNote[] = [
         'CLIs that a shell profile puts on the PATH, as nvm or fnm do, are no longer reported missing: Lectern looks them up with the machine\'s default shell, and Settings › CLI locations can name them.'],
       ['在 Lectern 以外运行或只在历史里的对话不再被标未读，只有 Lectern 正在运行的对话才显示未读、回复中和后台任务等状态。',
         'Conversations run outside Lectern, or only saved, are no longer marked unread: only those Lectern runs show unread, replying and background work.'],
+      ['适配 Claude Code 2.1.348 的新灰色：回复下方折叠的「Ran 1 shell command」等行不再混进实时显示的回复。',
+        'Claude Code 2.1.348\'s new greys: the folded rows under a reply, such as "Ran 1 shell command", no longer show in the reply as it streams.'],
       ['较慢的机器上，Codex 回复刚结束时回退、发 /compact 等命令、切换模型或计划模式不再失败。',
         'On a slower machine, rewinding Codex, sending a command such as /compact, or switching the model or Plan mode right after a reply no longer fails.'],
       ['在较慢的机器上回退 Codex 后，回退点之前的对话不再从 Lectern 里消失。',

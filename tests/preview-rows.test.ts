@@ -18,14 +18,14 @@ import { CALL, CALL_BLINK, DONE, REPLY, said } from './helpers/claude-screen';
 // capture without -e (`plain`), taken in the same tmux command list.
 interface Sample { name: string; rows: string; frame: number; records: number; screen: string; plain?: string; reply: string }
 interface Fixture { source: string; version: string; colors: string; theme: string; prompt: string; samples: Sample[]; transcript: string; records: Record<string, any>[] }
-const labels = ['2.1.300', '2.1.330', '2.1.331', '2.1.300-256', '2.1.331-256', '2.1.331-256-light', '2.1.331-light'];
+const labels = ['2.1.300', '2.1.330', '2.1.331', '2.1.300-256', '2.1.331-256', '2.1.331-256-light', '2.1.331-light', '2.1.348-256', '2.1.348-256-light'];
 const fixtures = labels.map(label => JSON.parse(readFileSync(new URL(`./fixtures/preview-${label}/samples.json`, import.meta.url), 'utf8')) as Fixture);
 // The screen shows Markdown rendered: compare without its marks, box drawing and spaces.
 const bare = (text: string) => text.normalize('NFC').replace(/[\s*_`#>[\]()|│┌┬┐├┼┤└┴┘─▎-]/gu, '');
 // The rows around the reply on these screens (the reply's own prose quotes some, differently).
 const around = /^(?:✻ Waiting for [13] background agents? to finish|› Message from @general-purpose.*|Ran [12] shell commands?|Running [123] (?:shell commands?|agents)…|Agent "(?:Quick|Messenger|Long) helper" finished.*|Background command .*|Monitor event: .*|Monitor "Tick watcher" stream ended|[13] background agents launched.*|Thought for \d+s|Auto mode lets Claude.*|Short wait.*|(?:Write|Update|Read)\(notes\.txt\)|.*Tip: .*)\s*$/mu;
 
-test("real screens (2.1.300, 2.1.330, 2.1.331; 16 and 256 colours; dark and light): only the reply's prose is read", () => {
+test("real screens (2.1.300, 2.1.330, 2.1.331, 2.1.348; 16 and 256 colours; dark and light): only the reply's prose is read", () => {
   for (const fixture of fixtures) {
     const known = bare(fixture.transcript);
     for (const sample of fixture.samples) {
