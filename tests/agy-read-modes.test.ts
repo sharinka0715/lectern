@@ -159,7 +159,9 @@ async function withHome(run: (root: string) => Promise<void>) {
   }
 }
 
-// Many reads, each a few target commands: about 35 s on the Linux runner, near 300 on the macOS one.
+// Many reads (some 1,760 target commands, most from the end and older pages over a line longer than TAIL_BYTES): 40–56 s
+// on the Linux runner, 53–68 s on the macOS one, where such reads go through Perl; 330–430 s there with its awk and tail,
+// which read a byte at a time (docs/agy.md「macOS 目标机上的读取速度」, scripts/probe-agy-read-speed.ts).
 test('agy read modes: at once, in live chunks, with answers lost, and from the end with older pages, the same (AgyBackend)', { skip, timeout: 600000 }, () => withHome(async root => {
   for (const name of fixtures) {
     const data = fixture(name), env = setup(root), lost = setup(root, lossy);

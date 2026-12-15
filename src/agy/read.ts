@@ -1,4 +1,4 @@
-import { parseStepTimes, stepEndsScript, type StepTime } from './step-times';
+import { parseStepTimes, perlOr, stepEndsScript, type StepTime } from './step-times';
 /**
  * Reading an agy transcript by byte position, like Claude Code's JSONL: the live read goes on from
  * the last complete line; the first read takes the file's end (whole lines), older pages the bytes
@@ -16,9 +16,9 @@ export interface AgyCursor { inode: string; offset: number }
  * to read the tail without them (its lines then had no parents and its tool results no calls). With `ends`: then a line
  * "@ends" and when the replies that end a turn in those bytes ended (step-times.ts), from the line that starts at
  * `ends.from` when the read goes on from the cursor (the line it had read part of), and of the steps `ends.steps` (read
- * before when their end was not known yet). */
+ * before when their end was not known yet). `perl`: the scans with Perl where the target has it (linesBefore; macOS targets). */
 export function transcriptWindowScript(path: string, cursor: AgyCursor | undefined, max = LIVE_BYTES, tail = TAIL_BYTES, index = !cursor,
-  ends?: { conversation: string; from?: number; steps?: readonly number[] }): string {
+  ends?: { conversation: string; from?: number; steps?: readonly number[] }, perl = false): string {
   const inode = cursor ? cursor.inode.replace(/[^0-9]/g, '') : '';
   const from = cursor && ends?.from !== undefined && ends.from <= cursor.offset ? Math.max(0, Math.floor(ends.from)) : undefined;
   return `f=${path}
@@ -31,11 +31,11 @@ if [ -f "$f" ]; then
   fi
   count=$(( size - start )); [ "$count" -gt "$limit" ] && count=$limit
   printf '%s %s %s %s\n' "$ino" "$size" "$start" "$count"
-  if [ "$count" -gt 0 ]; then tail -c +$((start + 1)) "$f" | head -c "$count"; fi
-  if [ "$first" = 1 ]; then ${linesBefore('$start')}; fi
+  if [ "$count" -gt 0 ]; then ${byteRange('start', 'count', perl)}; fi
+  if [ "$first" = 1 ]; then ${linesBefore('$start', perl)}; fi
   ${ends ? `printf '\\n@ends\\n'; efrom=$start
   ${from !== undefined ? `[ "$start" = '${cursor!.offset}' ] && efrom=${from}` : ':'}
-  ${stepEndsScript(ends.conversation, 'tail -c +$((efrom + 1)) "$f" | head -c $((start + count - efrom))', ends.steps)}` : ':'}
+  ${stepEndsScript(ends.conversation, byteRange('efrom', 'start + count - efrom', perl), ends.steps, perl ? 'start + count - efrom' : undefined)}` : ':'}
 else printf 'missing\n'; fi`;
 }
 const shellQuote = (text: string) => `'${text.replace(/'/g, `'"'"'`)}'`;
@@ -45,10 +45,25 @@ const shellQuote = (text: string) => `'${text.replace(/'/g, `'"'"'`)}'`;
  * read to its end: agy writes a step's tool calls last, after its content and thinking, where a long line is long (cut
  * before its calls, the index counted none, and their results after the cut answered nothing).
  */
-/** `start`: a number or an unquoted variable (dash takes no quotes inside $((…))). */
-export function linesBefore(start: string): string {
-  const lines = `{ head -c ${start} "$f"; tail -c +$((${start} + 1)) "$f" | head -n 1; }`;
-  return `if [ ${start} -gt 0 ]; then ${lines} | LC_ALL=C awk -v limit=${start} ${shellQuote(`${AGY_INDEX_AWK}\n${AGY_STATE_AWK}`)}; fi`;
+/** `start`: a number or an unquoted variable (dash takes no quotes inside $((…))). `perl`: with Perl where the target has
+ * it (AGY_LINES_BEFORE_PERL, reading "$f" itself up to the first line at or after `start`; macOS targets), whatever
+ * `start`: awk's input is the line `start` falls in too, however long (only first reads and older pages come here). */
+export function linesBefore(start: string, perl = false): string {
+  const awk = `{ head -c ${start} "$f"; tail -c +$((${start} + 1)) "$f" | head -n 1; } | LC_ALL=C awk -v limit=${start} ${shellQuote(`${AGY_INDEX_AWK}\n${AGY_STATE_AWK}`)}`;
+  return `if [ ${start} -gt 0 ]; then ${perl ? perlOr(`${shellQuote(AGY_LINES_BEFORE_PERL)} "$f" ${start}`, awk) : awk}; fi`;
+}
+/** `tail -c +$((start + 1)) "$f" | head -c count` in Perl: macOS's tail copies a byte at a time too (about 22 MB/s on
+ * the GitHub macOS runner), its head and Perl read in blocks. */
+export const AGY_BYTES_PERL = String.raw`my ($file, $start, $count) = @ARGV;
+open(my $in, '<', $file) or exit 0;
+binmode $in; binmode STDOUT;
+seek($in, $start, 0) or exit 0;
+while ($count > 0) { my $n = read($in, my $buf, $count < 65536 ? $count : 65536); last unless $n; print $buf; $count -= $n }`;
+/** `count` bytes of "$f" from byte `start` (both shell arithmetic, without the $((…))); with `perl` (macOS targets)
+ * more than PERL_FROM of them through Perl where the target has it (AGY_BYTES_PERL). */
+export function byteRange(start: string, count: string, perl = false): string {
+  const tail = `tail -c +$((${start} + 1)) "$f" | head -c $((${count}))`;
+  return perl ? perlOr(`${shellQuote(AGY_BYTES_PERL)} "$f" $((${start})) $((${count}))`, tail, count) : tail;
 }
 /** One row per line: its byte offset, step_index, type and the number of tool calls (top-level keys come
  * before the content, tool_calls last; escaped JSON in arguments never matches). */
@@ -82,6 +97,42 @@ BEGIN { at = 0; ng = 0; nt = 0; ls = "" }
   at += length($0) + 1 }
 END { print ""; print "@state"; for (j = (ng > 4 ? ng - 4 : 0); j < ng; j++) print g[j % 4]; for (j = (nt > 32 ? nt - 32 : 0); j < nt; j++) print c[j % 32]
   if (ls != "") print "L {\"step_index\":" ls ",\"compact\":" (lc ? "true" : "false") "}" }`;
+/**
+ * AGY_INDEX_AWK and AGY_STATE_AWK as one Perl program, for macOS targets (linesBefore's `perl`): the same output, byte
+ * for byte (tests/agy-scan-perl.test.ts). macOS's awk (BWK awk 20200816) reads its input a character at a time, about
+ * 27 MB/s on the GitHub macOS runner, 15–40 times slower than mawk, gawk or Perl, and these scripts read everything
+ * before a window: about 1 s for a 24 MiB conversation there (scripts/probe-agy-read-speed.ts). Bytes, never characters
+ * (-C0 and an empty PERL5OPT: a PERL5OPT=-CSD would make lengths count characters). Its arguments: the file ("-": its
+ * input) and the limit; it reads the file itself, to the first line at or after the limit.
+ */
+export const AGY_LINES_BEFORE_PERL = String.raw`my ($file, $limit) = @ARGV; $limit = '' unless defined $limit;
+my $in;
+if ($file eq '-') { $in = \*STDIN } else { open($in, '<', $file) or open($in, '<', '/dev/null') }
+my ($o, $ng, $nt, $ls, $lc, @g, @c) = (0, 0, 0, '', 0);
+my %re = map { $_ => qr/"$_":"([A-Z_]+)"/ } qw(type source status);
+sub key { my ($line, $name) = @_; return $line =~ $re{$name} ? $1 : '' }
+while (my $line = <$in>) {
+  last if $limit ne '' && $o >= $limit;
+  chomp $line;
+  my ($s, $t, $n, $i) = ($line =~ /"step_index":([0-9]+)/ ? $1 : '', key($line, 'type'), 0, index($line, '"tool_calls":['));
+  if ($i >= 0) { my $rest = substr($line, $i); $n = () = $rest =~ /\{"name":"/g }
+  if ($limit eq '' || $o < $limit) {
+    print "$o $s $t $n\n" if $s ne '';
+    if ($s ne '') { $ls = $s; $lc = $t eq 'USER_INPUT' && key($line, 'source') eq 'USER_EXPLICIT' && $line =~ /"content":"<USER_REQUEST>\\n\/compact(?:\\[nrt]| |")/ ? 1 : 0 }
+    if ($s ne '' && ($t eq 'USER_INPUT' && index($line, '"content":"<USER_REQUEST>\\n/goal') >= 0 || $t eq 'SYSTEM_MESSAGE' && index($line, 'Stop hook blocked termination') >= 0
+        || $t eq 'PLANNER_RESPONSE' && index($line, '<!-- GOAL_') >= 0)) {
+      my $at = index($line, '"content":');
+      my $rs = $at >= 0 ? substr($line, $at) : '';
+      if ($rs ne '' && length($rs) <= 16384) { $g[$ng % 4] = 'G {"step_index":' . $s . ',"type":"' . $t . '","status":"' . key($line, 'status') . '","source":"' . key($line, 'source') . '",' . $rs; $ng++ } }
+    if ($s ne '' && $t eq 'PLANNER_RESPONSE' && $i >= 0) {
+      my $rs = substr($line, $i);
+      if (length($rs) <= 4096 && (index($rs, '{"name":"run_command"') >= 0 || index($rs, '{"name":"schedule"') >= 0)) { $c[$nt % 32] = 'T {"step_index":' . $s . ',' . $rs; $nt++ } } }
+  $o += length($line) + 1;
+}
+print "\n\@state\n";
+for (my $j = $ng > 4 ? $ng - 4 : 0; $j < $ng; $j++) { print $g[$j % 4], "\n" }
+for (my $j = $nt > 32 ? $nt - 32 : 0; $j < $nt; $j++) { print $c[$j % 32], "\n" }
+print 'L {"step_index":' . $ls . ',"compact":' . ($lc ? 'true' : 'false') . "}\n" if $ls ne '';`;
 /** One of AGY_STATE_AWK's rows: a step (as JSON) of the lines before a window that sets the goal or names tasks, or the
  * last one (`{ step_index, compact }`). */
 export interface AgyStateRow { kind: 'goal' | 'tasks' | 'last'; json: string }
