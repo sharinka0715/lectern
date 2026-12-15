@@ -43,6 +43,8 @@ export const releaseNotes: ReleaseNote[] = [
         'The first launch, and the first after this update, asks whether the sidebar shows the CLIs apart or merged, which Settings › Project folders can change later.'],
     ],
     changes: [
+      ['对话里每条回复开头的图标改为对应 CLI 的图标，不再一律是终端图标。',
+        'Each reply in a conversation is headed by its CLI\'s mark instead of a terminal icon.'],
       ['测试过的版本更新为 Claude Code 2.1.345（更旧的只提示版本较旧）和 Antigravity CLI 1.5.31。',
         'Tested with Claude Code 2.1.345 (an older one only gets the outdated notice) and Antigravity CLI 1.5.31.'],
     ],
