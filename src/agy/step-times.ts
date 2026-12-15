@@ -126,12 +126,43 @@ END {
   for (j = 1; j <= k; j++) if (more[j] ~ /^[0-9]+$/) add(more[j] + 0)
   if (n) printf "select idx, hex(metadata) as m from steps where %s", (n > 4000 ? "idx between " lo " and " hi : "idx in (" list ")") }`;
 
+/** STEP_ENDS_AWK in Perl (EXTRA its argument), for macOS targets: the same output (read.ts AGY_LINES_BEFORE_PERL). */
+export const STEP_ENDS_PERL = String.raw`my $extra = shift @ARGV; $extra = '' unless defined $extra;
+my (%seen, @list, $lo, $hi); my $n = 0;
+sub add { my $s = shift; return if $seen{$s}++; push @list, $s; $n++; $lo = $s if $n == 1 || $s < $lo; $hi = $s if $n == 1 || $s > $hi }
+while (my $line = <STDIN>) {
+  chomp $line;
+  next unless $line =~ /"type":"([A-Z_]+)"/;
+  my $t = $1;
+  next if $t ne 'PLANNER_RESPONSE' && $t ne 'CHECKPOINT';
+  next unless $line =~ /"step_index":([0-9]+)/;
+  my $s = $1 + 0;
+  if ($t eq 'CHECKPOINT') { add($s); next }
+  my $st = $line =~ /"status":"([A-Z_]+)"/ ? $1 : '';
+  next if $st ne 'CANCELED' && ($st ne 'DONE' || index($line, '"tool_calls":[{') >= 0);
+  add($s);
+}
+for my $more (split /,/, $extra) { add($more + 0) if $more =~ /^[0-9]+$/ }
+printf 'select idx, hex(metadata) as m from steps where %s', $n > 4000 ? "idx between $lo and $hi" : 'idx in (' . join(',', @list) . ')' if $n;`;
+
+/** From how many bytes a macOS target reads with Perl: below it, Perl's start (about 10 ms there) costs more than awk
+ * and tail take (about 40 ns a byte; scripts/probe-agy-read-speed.ts). */
+export const PERL_FROM = 256 * 1024;
+/** `perl` (a quoted program and its arguments) where the target has Perl and the read is `bytes` (shell arithmetic, if
+ * given) over PERL_FROM, else `awk` (a command): the scans of a whole window or everything before it
+ * (AGY_LINES_BEFORE_PERL, STEP_ENDS_PERL) on macOS targets, whose awk is slow. Bytes, whatever PERL_UNICODE or PERL5OPT say. */
+export function perlOr(perl: string, awk: string, bytes?: string): string {
+  const large = bytes === undefined ? '' : `[ $((${bytes})) -gt ${PERL_FROM} ] && `;
+  return `if ${large}command -v perl >/dev/null 2>&1; then PERL5OPT= LC_ALL=C perl -C0 -e ${perl}; else ${awk}; fi`;
+}
+
 /** The rows (JSON, or "none") of the steps that end a turn in the transcript lines `lines` (a shell command printing
  * them), and of the steps `extra`, from the conversation's database: one sqlite3 (or Python) call in the same command
- * as the read. */
-export function stepEndsScript(conversation: string, lines: string, extra: readonly number[] = []): string {
+ * as the read. `perl`: the size of the lines (shell arithmetic), scanned with Perl past PERL_FROM (macOS targets). */
+export function stepEndsScript(conversation: string, lines: string, extra: readonly number[] = [], perl?: string): string {
   const more = extra.filter(step => Number.isSafeInteger(step) && step >= 0).join(',');
-  return `lectern_ends=$(${lines} | LC_ALL=C awk -v EXTRA=${q(more)} ${q(STEP_ENDS_AWK)})
+  const awk = `LC_ALL=C awk -v EXTRA=${q(more)} ${q(STEP_ENDS_AWK)}`;
+  return `lectern_ends=$(${lines} | ${perl ? perlOr(`${q(STEP_ENDS_PERL)} ${q(more)}`, awk, perl) : awk})
 if [ -n "$lectern_ends" ]; then
 ${agySqliteScript(agyDatabasePath(conversation), '"$lectern_ends"')}
 else printf '[]'; fi`;

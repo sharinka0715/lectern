@@ -49,6 +49,8 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['适配 Claude Code 2.1.347 的目录信任提示：仓库内的目录写明按「是」会信任整个仓库，终端窗口过矮时不提供信任。',
         'Folder trust cards follow Claude Code 2.1.347: inside a git repository they say that Yes trusts the whole repository, and a terminal too short for the prompt offers no trust.'],
+      ['macOS 上打开和往上翻较长的 Antigravity 对话更快：会话记录改用系统的 Perl 读取，不再用逐字节读取的 awk 和 tail。',
+        'Long Antigravity conversations on a Mac open and page back faster: their transcripts are read with the system\'s Perl instead of awk and tail, which go a byte at a time.'],
     ],
   },
   {

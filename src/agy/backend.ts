@@ -22,7 +22,7 @@ import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrid
 import { renameReceipts, renameSavedConversation } from './rename';
 import { agyLastTurn, agyScreenStatus, composerSpan, composerWhole, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, type AgyComposer, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { matchQueued, withdrawnInBox } from './withdraw';
-import { completeLines, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
+import { byteRange, completeLines, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
 import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
@@ -44,6 +44,9 @@ import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS,
 const BOX_WAIT_MS = 5_000;
 
 interface AgyLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
+/** macOS's awk reads some 15–40 times slower than mawk, gawk or Perl: there the reads scan with Perl when it is
+ * installed (read.ts AGY_LINES_BEFORE_PERL). */
+const slowAwk = (location: AgyLocation) => location.os === 'Darwin';
 /** agy's own settings (what a conversation's settings file adds to or replaces). */
 const AGY_SETTINGS = '~/.gemini/antigravity-cli/settings.json';
 /** How much of a settings file the model list reads for the Orchestrator's roles. */
@@ -439,7 +442,7 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
    * logs (`extra` before them), and the transcript from the cursor (with step times and, for `steps`, the foreground
    * commands' output so far from agy's database). */
   private pollScript(sessionId: string, conversation: string | undefined, cursor: AgyCursor | undefined, separator: string, subagents = false, partial = 0,
-    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = [], unended: number[] = []): string {
+    extra = '', targets: ActivityReadTarget[] = [], steps: number[] = [], unended: number[] = [], perl = false): string {
     const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
     const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
     const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
@@ -466,7 +469,7 @@ ${outputs || ':'}
 fi` : ''}
 printf '%s' ${q(separator)}
 ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor, undefined, undefined, undefined,
-  { conversation, ...(cursor && { from: cursor.offset - partial }), steps: unended }) : "printf 'missing\\n'"}`;
+  { conversation, ...(cursor && { from: cursor.offset - partial }), steps: unended }, perl) : "printf 'missing\\n'"}`;
   }
   /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index).
    * `activityTargets`: background tasks whose logs to sample (SessionActivityStore.targets). */
@@ -484,7 +487,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       return step === undefined ? [] : [{ toolId, step, command }];
     });
     const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state, separator, listSubagents, state?.pending.length,
-      extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
+      extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index), slowAwk(location)), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
@@ -666,7 +669,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     let state = this.reads.get(key);
     if (state && (!cursor || cursor.inode !== state.inode || cursor.offset !== state.offset)) state = undefined;
     const { stdout } = await this.transport.run(workspace, transcriptWindowScript(agyTranscriptPath(id), state, undefined, undefined, undefined,
-      { conversation: id, ...(state && { from: state.offset - state.pending.length }), steps: state?.unended?.map(item => item.step.step_index) }),
+      { conversation: id, ...(state && { from: state.offset - state.pending.length }), steps: state?.unended?.map(item => item.step.step_index) }, slowAwk(location)),
       { tag: 'agy.subagent', maxBytes: 4 * 1024 * 1024 });
     const window = decodeWindow(stdout);
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
@@ -791,14 +794,14 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     if (cursor.before <= 0) return { jsonl: Buffer.alloc(0) };
     const bytes = Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024)));
     const start = Math.max(0, cursor.before - bytes);
-    const inode = cursor.inode.replace(/[^0-9]/g, '');
+    const inode = cursor.inode.replace(/[^0-9]/g, ''), perl = slowAwk(location);
     // The page and the index of every line before it (which places the page's lines), in one command.
     const { stdout } = await this.transport.run(workspace, `f=${agyTranscriptPath(conversation)}
 [ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
-printf 'ok %s\\n' ${cursor.before - start}; tail -c +${start + 1} "$f" | head -c ${cursor.before - start}
-${start > 0 ? linesBefore(String(start)) : ':'}
+printf 'ok %s\\n' ${cursor.before - start}; ${byteRange(String(start), String(cursor.before - start), perl)}
+${start > 0 ? linesBefore(String(start), perl) : ':'}
 printf '\\n@ends\\n'
-${stepEndsScript(conversation, `tail -c +${start + 1} "$f" | head -c ${cursor.before - start}`)}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
+${stepEndsScript(conversation, byteRange(String(start), String(cursor.before - start), perl), [], perl ? String(cursor.before - start) : undefined)}`, { tag: 'agy.older', maxBytes: 17 * 1024 * 1024 });
     const newline = stdout.indexOf(10);
     const header = stdout.subarray(0, newline).toString('ascii').split(' ');
     if (header[0] !== 'ok') throw new Error(t('backend.aliasCopyChanged'));
