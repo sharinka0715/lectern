@@ -42,6 +42,11 @@ export function DirectoryTrustCard({
   const decline = prompt.cancelDecision ?? "exit";
   // Claude Code's consent to full access (--dangerously-skip-permissions), answered the same way.
   const bypass = prompt.kind === "bypass";
+  // 2.1.345+: Yes trusts the folder's whole git repository; a window too short for the prompt offers no trust here.
+  const reach = bypass ? undefined : prompt.reach;
+  const blocked = !bypass && !!prompt.blocked;
+  const title = bypass ? 'cards.bypassTitle' : blocked ? 'cards.trustTitleBlocked'
+    : reach ? (reach.kind === "home-repository" ? 'cards.trustTitleHomeRepository' : 'cards.trustTitleRepository') : 'cards.trustTitle';
   const disabled = !!busy || !!pending || !!completed;
 
   async function respond(decision: DirectoryTrustDecision) {
@@ -96,10 +101,12 @@ export function DirectoryTrustCard({
       data-directory-trust-cwd={prompt.cwd}
       data-directory-trust-scope={prompt.scope}
       data-directory-trust-busy={disabled}
+      data-directory-trust-reach={reach?.kind}
+      data-directory-trust-blocked={prompt.blocked}
     >
       <div className="directory-trust-heading">
         {bypass ? <ShieldAlert size={18} aria-hidden="true" /> : <ShieldQuestion size={18} aria-hidden="true" />}
-        <strong>{t(bypass ? 'cards.bypassTitle' : 'cards.trustTitle')}</strong>
+        <strong>{t(title)}</strong>
         {prompt.scope === "session" && <span>{t('cards.sessionOnly')}</span>}
       </div>
       <div className="directory-trust-body">
@@ -109,8 +116,15 @@ export function DirectoryTrustCard({
         </> : <>
         <code className="directory-trust-path">{prompt.cwd}</code>
         <p>
-          {t('cards.trustExplain')}
+          {t(blocked ? 'cards.trustBlockedExplain' : 'cards.trustExplain')}
         </p>
+        {reach && (
+          <div className="directory-trust-reach" data-directory-trust-root={reach.root}>
+            <p>{t(reach.kind === "home-repository" ? 'cards.trustReachHomeRepository' : 'cards.trustReachRepository')}</p>
+            <code className="directory-trust-path">{reach.root}</code>
+            {reach.note && <p>{t(reach.kind === "home-repository" ? 'cards.trustReachHomeRepositoryNote' : 'cards.trustReachRepositoryNote')}</p>}
+          </div>
+        )}
         </>}
         {prompt.scope === "session" && (
           <p className="directory-trust-scope">
@@ -121,7 +135,8 @@ export function DirectoryTrustCard({
         {prompt.disclosure && <p className="directory-trust-disclosure" data-directory-trust-disclosure>{prompt.disclosure}</p>}
         <details className="directory-trust-native-labels">
           <summary>{t('cards.nativeOptions')}</summary>
-          <span>{prompt.acceptLabel}</span>
+          {reach?.note && <span>{reach.note}</span>}
+          {prompt.acceptLabel && <span>{prompt.acceptLabel}</span>}
           <span>{prompt.cancelLabel}</span>
         </details>
         {error && (
@@ -157,7 +172,7 @@ export function DirectoryTrustCard({
             {pending === decline && <Loader2 size={13} className="rotating" />}
             {t(bypass ? 'cards.bypassDecline' : decline === "continue" ? 'cards.declineContinue' : 'cards.cancelExit')}
           </button>
-          <button
+          {!blocked && <button
             className="primary-button"
             type="button"
             data-trust-decision="trust"
@@ -165,8 +180,8 @@ export function DirectoryTrustCard({
             onClick={() => void respond("trust")}
           >
             {pending === "trust" && <Loader2 size={13} className="rotating" />}
-            {t(bypass ? 'cards.bypassAccept' : 'cards.trustContinue')}
-          </button>
+            {t(bypass ? 'cards.bypassAccept' : reach ? 'cards.trustContinueRepository' : 'cards.trustContinue')}
+          </button>}
         </div>
       </div>
     </section>

@@ -645,8 +645,25 @@ export interface DirectoryTrustSnapshot {
   warnings?: string[];
   /** Native "Trusting this folder loads …" sentence naming the files trust loads. */
   disclosure?: string;
+  /** Yes trusts more than `cwd`, in Claude Code's own words. */
+  reach?: TrustReach;
+  /** The terminal window is too short for the whole prompt (2.1.347 then names the folder below it, and
+   * under about ten rows offers no Yes): the card explains and offers only No. `acceptLabel` is empty. */
+  blocked?: 'window-too-short';
   /** Only native text can establish session-only scope. */
   scope: 'session' | 'unspecified';
+}
+/** What Claude Code 2.1.345+ trusts on Yes when that is more than the folder: the whole git repository
+ * the folder is in ("This folder is part of the repository at:", Yes = "Yes, I trust this folder and its
+ * repository"; the trust is recorded for `root`), the same for a repository that holds the home folder
+ * (every folder in it, not other repositories). A short window shows only a heading ("Trust the whole
+ * repository:"), without `note`. */
+export interface TrustReach {
+  kind: 'repository' | 'home-repository';
+  /** The repository's path, verbatim (a wrapped or relative one is never accepted). */
+  root: string;
+  /** The native sentence on what Yes covers, verbatim and unwrapped. */
+  note?: string;
 }
 export interface DirectoryTrustResult {
   decision: DirectoryTrustDecision;

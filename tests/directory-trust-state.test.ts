@@ -38,3 +38,20 @@ test('a successful trust result must confirm the specific decision, pane and ses
   assert.equal(confirmedDirectoryTrustResult({ ...result, sessionId: 'other' }, expected), false);
   assert.equal(confirmedDirectoryTrustResult({ ...result, paneId: '%2' }, expected), false);
 });
+
+test("a repository's Yes comes with the repository it trusts, and a too-short window's prompt only with No", () => {
+  const repository = { ...prompt, scope: 'unspecified' as const, acceptLabel: 'Yes, I trust this folder and its repository', reach: { kind: 'repository' as const, root: '/Users/example/repo' } };
+  const state = (directoryTrust: DirectoryTrustSnapshot) => activeDirectoryTrust({ ...snapshot, directoryTrust });
+  assert.equal(state(repository), repository);
+  assert.equal(state({ ...repository, reach: { kind: 'home-repository', root: '/Users/example' } })?.reach?.kind, 'home-repository');
+  assert.equal(state({ ...repository, reach: undefined }), undefined, 'the repository Yes without what it trusts');
+  assert.equal(state({ ...prompt, reach: repository.reach }), undefined, "the folder's Yes with a repository");
+  assert.equal(state({ ...repository, reach: { kind: 'worktrees' as 'repository', root: '/Users/example/repo' } }), undefined);
+  assert.equal(state({ ...repository, reach: { kind: 'repository', root: '' } }), undefined);
+  const blocked: DirectoryTrustSnapshot = { ...prompt, scope: 'unspecified', acceptLabel: '', blocked: 'window-too-short', cancelDecision: 'exit' };
+  assert.equal(state(blocked), blocked);
+  for (const changed of [{ acceptLabel: 'Yes, I trust this folder' }, { reach: repository.reach }, { cancelLabel: 'No, continue without these permissions', cancelDecision: 'continue' as const },
+    { blocked: 'other' as 'window-too-short' }, { cwd: '' }]) {
+    assert.equal(state({ ...blocked, ...changed }), undefined, JSON.stringify(changed));
+  }
+});

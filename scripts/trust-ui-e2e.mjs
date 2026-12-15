@@ -38,14 +38,14 @@ try {
       calls: [], delay: 250, fail: false, wrongPane: false, version: 0,
     };
     fixture.emit = () => contents.send('lectern:snapshot', fixture.snapshot);
-    fixture.show = (kind, scope = 'session') => {
+    fixture.show = (kind, scope = 'session', extra = {}) => {
       fixture.snapshot = { ...fixture.base, status: 'waiting', navigationStatus: 'waiting', trustBusy: false,
         screen: 'Synthetic native directory safety prompt\n' + fixture.cwd,
         viewport: 'Synthetic native directory safety prompt\n' + fixture.cwd,
         directoryTrust: kind === 'trust' ? {
           token: `synthetic-prompt-${++fixture.version}`, sessionId: fixture.base.sessionId,
           paneId: fixture.base.paneId, cwd: fixture.cwd, scope,
-          observedAt: new Date().toISOString(), acceptLabel: 'Yes, I trust this folder (for this session only)', cancelLabel: 'No, exit',
+          observedAt: new Date().toISOString(), acceptLabel: 'Yes, I trust this folder (for this session only)', cancelLabel: 'No, exit', ...extra,
         } : undefined,
       };
       fixture.emit();
@@ -120,6 +120,38 @@ try {
   await card.waitFor({ state: 'detached' });
   await page.waitForFunction(() => !document.querySelector('textarea')?.matches(':disabled, [aria-disabled="true"]'));
   assert.equal(await app.evaluate(() => globalThis.__trustFixture.calls[0].decision), 'trust');
+  // Claude Code 2.1.345+ in a folder inside a git repository: Yes trusts the whole repository. The card
+  // names it in its title, a block with the repository's path, and the button (Claude Code's own option).
+  const repositoryNote = 'Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.';
+  await app.evaluate((_electron, note) => globalThis.__trustFixture.show('trust', 'unspecified', {
+    acceptLabel: 'Yes, I trust this folder and its repository', reach: { kind: 'repository', root: '/tmp/example-repository', note } }), repositoryNote);
+  await card.waitFor();
+  assert.equal(await card.getAttribute('data-directory-trust-reach'), 'repository');
+  assert.match(await card.locator('.directory-trust-heading').innerText(), /信任此目录所在的整个仓库？/);
+  assert.match(await card.locator('.directory-trust-reach').innerText(), /不只是此目录，而是它所在的整个 Git 仓库：\s*\/tmp\/example-repository\s*包括以后加入这个仓库的内容/);
+  const trustRepository = card.getByRole('button', { name: '信任此目录及其所在仓库并继续', exact: true });
+  assert.equal(await trust.count(), 0, "the folder's own button is not offered for the repository's Yes");
+  await card.screenshot({ path: path.join(resultDirectory, 'trust-repository-card.png') });
+  await trustRepository.click();
+  await card.waitFor({ state: 'detached' });
+  assert.equal(await app.evaluate(() => globalThis.__trustFixture.calls.at(-1).decision), 'trust');
+  // A repository that holds the home folder says so.
+  await app.evaluate(() => globalThis.__trustFixture.show('trust', 'unspecified', {
+    acceptLabel: 'Yes, I trust this folder and its repository', reach: { kind: 'home-repository', root: '/Users/example' } }));
+  await card.waitFor();
+  assert.match(await card.locator('.directory-trust-heading').innerText(), /信任包含你主目录的整个仓库？/);
+  assert.match(await card.locator('.directory-trust-reach').innerText(), /包含你主目录的整个 Git 仓库：\s*\/Users\/example\s*$/);
+  await card.screenshot({ path: path.join(resultDirectory, 'trust-home-repository-card.png') });
+  // A prompt the terminal is too short for: the reason, and No only.
+  await app.evaluate(() => globalThis.__trustFixture.show('trust', 'unspecified', { acceptLabel: '', blocked: 'window-too-short' }));
+  await page.waitForFunction(() => document.querySelector('.directory-trust-card')?.getAttribute('data-directory-trust-blocked') === 'window-too-short');
+  assert.match(await card.innerText(), /终端窗口太矮/);
+  assert.equal(await card.locator('[data-trust-decision="trust"]').count(), 0, 'no Yes for a prompt the window is too short for');
+  assert.equal(await exit.count(), 1, 'its No is offered');
+  await card.screenshot({ path: path.join(resultDirectory, 'trust-blocked-card.png') });
+  await app.evaluate(() => { const fixture = globalThis.__trustFixture; fixture.snapshot = { ...fixture.base, directoryTrust: undefined, trustBusy: false }; fixture.emit(); });
+  await card.waitFor({ state: 'detached' });
+  const callsBefore = await app.evaluate(() => globalThis.__trustFixture.calls.length);
 
   await app.evaluate(() => { globalThis.__trustFixture.fail = true; globalThis.__trustFixture.show('trust', 'unspecified'); });
   await card.waitFor();
@@ -128,7 +160,7 @@ try {
   await card.getByRole('alert').waitFor();
   assert.match(await card.getByRole('alert').innerText(), /Synthetic prompt changed/);
   assert.equal(await trust.isDisabled(), false);
-  assert.equal(await app.evaluate(() => globalThis.__trustFixture.calls.length), 2, 'Failed trust decisions are not retried automatically');
+  assert.equal(await app.evaluate(() => globalThis.__trustFixture.calls.length), callsBefore + 1, 'Failed trust decisions are not retried automatically');
   await app.evaluate(() => { globalThis.__trustFixture.fail = false; globalThis.__trustFixture.wrongPane = true; });
   await exit.click();
   await page.waitForFunction(() => document.querySelector('.directory-trust-error')?.textContent.includes('当前会话不一致'));
@@ -178,7 +210,7 @@ try {
   assert.equal(await composer.isDisabled(), false);
   const calls = await app.evaluate(() => globalThis.__trustFixture.calls);
   const report = { success: true, scope: 'renderer contract only; synthetic trust snapshots and IPC', genericPermissionsExcluded: true, noAutomaticTrust: true,
-    explicitScopeOnly: true, explicitTrustAndExit: true, confirmedExitReturnsToWorkspace: true, failedResultsVisible: true, lateResultsIgnored: true, createIntentSurvivesPendingExit: true, startupUnknownComposerBlocked: true, composerBlockedUntilReady: true, calls: calls.length };
+    explicitScopeOnly: true, explicitTrustAndExit: true, confirmedExitReturnsToWorkspace: true, failedResultsVisible: true, lateResultsIgnored: true, createIntentSurvivesPendingExit: true, startupUnknownComposerBlocked: true, composerBlockedUntilReady: true, repositoryReachNamed: true, tooShortOffersNoTrust: true, calls: calls.length };
   await writeFile(path.join(resultDirectory, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ ...report, resultDirectory }));
 } catch (error) {

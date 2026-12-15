@@ -16,6 +16,10 @@ export function activeDirectoryTrust(snapshot?: SessionSnapshot) {
     return undefined;
   if (prompt.kind === "bypass")
     return prompt.acceptLabel === "Yes, I accept" && prompt.cancelLabel === "No, exit" && prompt.cancelDecision === "exit" ? prompt : undefined;
+  // A prompt too tall for its window: only its No, never a trust action.
+  if (prompt.blocked !== undefined)
+    return prompt.blocked === "window-too-short" && prompt.cwd && !prompt.acceptLabel && !prompt.reach && prompt.cancelLabel === "No, exit"
+      && (prompt.cancelDecision ?? "exit") === "exit" && prompt.scope === "unspecified" ? prompt : undefined;
   if (
     !prompt.cwd ||
     !prompt.acceptLabel ||
@@ -23,6 +27,11 @@ export function activeDirectoryTrust(snapshot?: SessionSnapshot) {
       || prompt.cancelLabel === "No, continue without these permissions" && prompt.cancelDecision === "continue") ||
     !["session", "unspecified"].includes(prompt.scope)
   )
+    return undefined;
+  // Yes is the folder's, or (2.1.345+) its whole repository's, named on the card.
+  const reach = prompt.reach;
+  if ((prompt.acceptLabel === "Yes, I trust this folder and its repository") !== !!reach
+    || reach && (!["repository", "home-repository"].includes(reach.kind) || !reach.root))
     return undefined;
   return prompt;
 }
