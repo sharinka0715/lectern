@@ -24,6 +24,7 @@ import { reportActionError } from "./diagnostics";
 import type { ReplyDetail } from "./desktop-state";
 import { assistantName, formatNumber, t } from '../shared/i18n';
 import { CLI_DISPLAY, useAgent, useAgentWords } from './agents';
+import { agentMarks } from './agent-marks';
 import { goalDurationText } from './GoalStatus';
 import { TurnTimingLabel, turnDurationText } from './TurnTiming';
 import { answerText } from '../shared/reply-process';
@@ -290,6 +291,9 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
       /* The selectable text remains available when clipboard access is unavailable. */
     }
   }
+  // A reply is headed by its CLI's mark; a shell command's output, a peer conversation or a notice keeps the terminal.
+  const reply = message.role === 'assistant' && !(message.peerMessages?.length && !message.text && !message.tools.length)
+    && !(message.shell && !message.text && !message.tools.length);
   return (
     <article
       className={`message message-${message.role}`}
@@ -300,9 +304,9 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
       onContextMenu={event => showContextMenu(event, messageMenu(event, message, { markdown, workspaceId: scope?.workspaceId, onOpenPath, onRewind, onQuote }), t('chat.messageActions'))}
     >
       {!isUser && (
-        <div className="message-heading">
-          <span className="assistant-symbol" aria-hidden="true">
-            <SquareTerminal size={17} strokeWidth={1.7} />
+        <div className="message-heading" data-reply={reply || undefined}>
+          <span className="assistant-symbol" aria-hidden="true" data-agent={reply ? agent : undefined}>
+            {reply ? <img src={agentMarks[agent]} alt="" draggable={false} /> : <SquareTerminal size={17} strokeWidth={1.7} />}
           </span>
           <strong>
             {message.peerMessages?.length && !message.text && !message.tools.length ? t('chat.peerConversation')
