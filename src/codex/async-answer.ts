@@ -38,6 +38,8 @@ export class CodexAsyncStopped extends Error {
     : reason === 'current' ? 'codexAsync.answerCurrentFirst' : 'codexAsync.screenChanged')) { super(message); }
 }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** How long a question Lectern read in the rollout may take to show on Codex's screen while its turn runs. */
+const DRAWN_MS = 5000;
 /** The view shows this question: its words (a long one may be cut at the bottom of its rows) and its answers. */
 export function showsQuestion(view: CodexAsyncView | undefined, target: AsyncQuestionTarget): boolean {
   if (!view) return false;
@@ -71,7 +73,7 @@ export function pasteShown(view: CodexAsyncView | undefined, text: string): bool
 }
 
 export async function answerCodexAsync(driver: CodexAsyncDriver, target: AsyncQuestionTarget, action: AsyncQuestionAction, place: CodexAsyncPlace,
-  effectMs = KEY_EFFECT_MS): Promise<CodexAsyncAnswer> {
+  effectMs = KEY_EFFECT_MS, drawnMs = DRAWN_MS): Promise<CodexAsyncAnswer> {
   const answer = action.kind === 'option' ? action.label : action.kind === 'other' ? action.text : undefined;
   if (action.kind === 'option' && !target.options.includes(action.label)) throw new CodexAsyncStopped('screen');
   let frame = await driver.observe(), screen = parseCodexScreen(frame), opened = false;
@@ -111,6 +113,12 @@ export async function answerCodexAsync(driver: CodexAsyncDriver, target: AsyncQu
       if (!await settle(now => now.asyncView ? placeOf(now.asyncView).index === index - 1 || undefined : now.composer ? true : undefined)) throw stopped('unconfirmed');
     }
   };
+  // While its turn runs Codex keeps its questions (it drops them at the turn's end, or when another message goes): none
+  // on screen yet is waited for. The rollout has a question before the screen on a loaded machine (macOS CI read none,
+  // said "gone" and pressed nothing); a turn that ends meanwhile dropped them, answered below by a message.
+  for (const end = Date.now() + drawnMs; place.inTurn && screen.busy && !screen.asyncView && !screen.asyncSummary && Date.now() < end;) {
+    await delay(100); frame = await driver.capture(); screen = parseCodexScreen(frame);
+  }
   // Codex holds no question now: after its turn (it dropped them), or while its turn runs, dropped already.
   if (!screen.asyncView && !screen.asyncSummary) {
     if (place.inTurn && screen.busy) return { settled: { state: 'gone' }, via: 'none' };

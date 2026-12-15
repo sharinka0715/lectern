@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCodexScreen } from '../src/codex/screen';
 import { asyncWaiting } from '../src/codex/async-view';
-import { TMUX_KEYS, emptyDraft, hintKey, pasteShown, showsQuestion } from '../src/codex/async-answer';
+import { TMUX_KEYS, answerCodexAsync, emptyDraft, hintKey, pasteShown, showsQuestion } from '../src/codex/async-answer';
 import { codexScreenStatus } from '../src/codex/screen';
 
 const screen = (name: string, styled = true) => parseCodexScreen(readFileSync(new URL(`./fixtures/codex/async/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8'));
@@ -102,4 +102,23 @@ test("codex async view: a Mac's key names (⇧←, ⌃]) open, move, skip and cl
   assert.equal(hintKey(mac('q2-field-empty').asyncView!.hints, 'prev question'), 'S-Right');
   // Alt and ctrl+ as other platforms name them.
   assert.deepEqual(['⌥↑', 'alt+↑', '⌥↓', 'ctrl+]'].map(key => TMUX_KEYS[key]), ['M-Up', 'M-Up', 'M-Down', 'C-]']);
+});
+
+test('codex async answer: a question not on screen yet while the turn runs is waited for, not taken as gone', async () => {
+  // The rollout has a question before Codex's screen on a loaded machine (macOS CI): a card answered then read no
+  // question on a screen at work, said "gone" and pressed nothing. Here the screen shows the turn at work for a few
+  // reads, then the turn's end (Codex dropped the questions): the answer goes as a message.
+  const busy = readFileSync(new URL('./fixtures/codex/screens/busy-working.ansi', import.meta.url), 'utf8');
+  const ended = readFileSync(new URL('./fixtures/codex/async/turn-ended.ansi', import.meta.url), 'utf8');
+  assert.ok(parseCodexScreen(busy).busy && !parseCodexScreen(busy).asyncSummary && !parseCodexScreen(ended).busy && !parseCodexScreen(ended).asyncSummary);
+  let reads = 0;
+  const sent: string[] = [];
+  const driver = { observe: async () => (reads++, busy), capture: async () => ++reads < 5 ? busy : ended,
+    key: async () => { throw new Error('no key'); }, paste: async () => { throw new Error('no paste'); }, send: async (text: string) => { sent.push(text); } };
+  const result = await answerCodexAsync(driver, notes, { kind: 'other', text: 'my notes' }, { inTurn: true, expected: 2 }, 300, 3000);
+  assert.deepEqual([result.settled, result.via], [{ state: 'answered', answer: 'my notes' }, 'message']);
+  assert.equal(sent.length, 1);
+  // Still nothing on screen when the wait is over: gone, as before.
+  reads = -1000;
+  assert.deepEqual((await answerCodexAsync(driver, notes, { kind: 'other', text: 'x' }, { inTurn: true }, 300, 300)).settled, { state: 'gone' });
 });
