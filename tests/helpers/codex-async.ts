@@ -136,17 +136,23 @@ export async function answerAfterWaiting(w: World, id: string, plan: string, wai
 export async function unansweredThroughTurn(w: World, id: string, plan: string) {
   const before = await w.read(id), baselines = { [id]: before.transcriptPosition! };
   await w.backend.sendMessage(w.workspace, id, `ask and keep working cx:${plan}`);
-  const states: string[] = [];
+  const states: string[] = [], through: (number | undefined)[] = [];
   let held = 0;
   for (const end = Date.now() + 60_000 + w.timeout; ; await new Promise(resolve => setTimeout(resolve, 100))) {
     const session = (await w.backend.discover(w.workspace, baselines)).sessions.find(item => item.id === id);
-    const state = `${session?.status}${session?.replyProgress?.completedThrough !== undefined ? ' unread' : ''}`;
-    if (states.at(-1) !== state) states.push(state);
+    const done = session?.replyProgress?.completedThrough;
+    const state = `${session?.status}${done !== undefined ? ' unread' : ''}`;
+    if (states.at(-1) !== state) { states.push(state); through.push(done); }
     if (state === 'idle unread') break;
     if (state === 'working') held = Math.max(held, codexRead(await w.read(id))?.async?.held ?? 0);
     if (Date.now() > end) throw new Error(`the turn's end in the sidebar: ${states.join(' → ')}`);
   }
-  assert.ok(states.includes('working') && !states.includes('working unread') && states.indexOf('idle unread') === states.length - 1, states.join(' → '));
+  // The turn's last message is written while Codex may still draw its spinner (a slow machine sees it: macOS CI,
+  // 2026-12-15): "working unread" then, just before the end, the reply done being that last one (where idle has it).
+  // Never earlier: the questions are no reply.
+  const early = states.indexOf('working unread');
+  assert.ok(states.includes('working') && states.indexOf('idle unread') === states.length - 1
+    && (early < 0 || early === states.length - 2 && through[early] === through.at(-1)), JSON.stringify({ states, through }));
   assert.equal(held, 2, 'Codex held both while it worked');
   await reply(w, id, 'Worked on without answers.');
   await w.idle(id);
