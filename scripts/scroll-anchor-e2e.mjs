@@ -185,10 +185,21 @@ try {
   });
   report.covered = covered;
   assert.ok(covered.under && covered.hit.every(Boolean) && covered.background.includes("gradient"), "the input area covers the messages under it");
+  // What sits at the bottom edge now (as the transcript's own recordBottom finds it): whether it is still in the page
+  // after the resize, and the scroll position on either side, in the report when this fails.
+  const probe = () => page.evaluate(() => {
+    const v = document.querySelector(".conversation-scroll"), dock = document.querySelector(".composer-area").getBoundingClientRect();
+    const box = v.getBoundingClientRect(), el = document.elementFromPoint(box.left + box.width / 2, dock.top - 6);
+    if (!window.__bottomProbe) window.__bottomProbe = el;
+    const kept = window.__bottomProbe;
+    return { scrollTop: v.scrollTop, scrollHeight: v.scrollHeight, dock: dock.top, at: el && `${el.tagName}.${el.className}`.slice(0, 60),
+      kept: kept && `${kept.tagName}.${kept.className}`.slice(0, 60), keptConnected: !!kept?.isConnected, messages: v.querySelectorAll(".message").length };
+  });
+  const probeBefore = await probe();
   await resize(1320, 600);
   await settle();
   const after = await bottomLine();
-  report.reading = { before: reading, after };
+  report.reading = { before: reading, after, probeBefore, probeAfter: await probe() };
   assert.equal(after.text, reading.text, "the message at the bottom edge stays at the bottom edge");
   assert.ok(Math.abs(after.offset - reading.offset) <= 4, `it does not move (${reading.offset} → ${after.offset})`);
   await input.fill("一\n二\n三\n四\n五\n六");
