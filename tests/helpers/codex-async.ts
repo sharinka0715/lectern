@@ -46,6 +46,16 @@ export function rolloutReplies(w: World): string[] {
     return text?.includes('<send_user_message_question_reply>') ? [text] : [];
   });
 }
+/** Where the rollout's last final answer (an AgentMessage's item_completed, phase final_answer) ends: a reply done. */
+export function finalAnswerEnd(w: World): number | undefined {
+  let at = 0, end: number | undefined;
+  for (const line of readFileSync(w.world.sandbox.rollouts().at(-1)!, 'utf8').split('\n')) {
+    const next = at + Buffer.byteLength(line) + 1;
+    if (line.includes('"type":"item_completed"') && line.includes('"type":"AgentMessage"') && line.includes('"phase":"final_answer"')) end = next;
+    at = next;
+  }
+  return end;
+}
 /** The envelope of one answer, as Codex's view writes it. */
 export const envelope = (target: AsyncQuestionTarget, text: string) => asyncReplyEnvelope([{ ...target, question: target.title, answer: text }]);
 export const assertBoxBack = async (w: World, id: string) => {
@@ -147,12 +157,12 @@ export async function unansweredThroughTurn(w: World, id: string, plan: string) 
     if (state === 'working') held = Math.max(held, codexRead(await w.read(id))?.async?.held ?? 0);
     if (Date.now() > end) throw new Error(`the turn's end in the sidebar: ${states.join(' → ')}`);
   }
-  // The turn's last message is written while Codex may still draw its spinner (a slow machine sees it: macOS CI,
-  // 2026-12-15): "working unread" then, just before the end, the reply done being that last one (where idle has it).
-  // Never earlier: the questions are no reply.
-  const early = states.indexOf('working unread');
+  // The turn's final answer is written a few ms before its task_complete, while Codex still draws its spinner (a slow
+  // machine sees it: CI, 2026-12-15): "working unread" then, just before the end, the reply done being that final
+  // answer (idle has the task_complete after it). Never earlier: the questions are no reply.
+  const early = states.indexOf('working unread'), finalAt = finalAnswerEnd(w);
   assert.ok(states.includes('working') && states.indexOf('idle unread') === states.length - 1
-    && (early < 0 || early === states.length - 2 && through[early] === through.at(-1)), JSON.stringify({ states, through }));
+    && (early < 0 || early === states.length - 2 && through[early] === finalAt), JSON.stringify({ states, through, finalAt }));
   assert.equal(held, 2, 'Codex held both while it worked');
   await reply(w, id, 'Worked on without answers.');
   await w.idle(id);
