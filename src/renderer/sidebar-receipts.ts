@@ -1,21 +1,42 @@
 import type { ReplyBaselines, SessionInfo, TranscriptPosition, Workspace } from '../shared/types';
 
-type Receipt = TranscriptPosition & { seen: number; unread?: number };
+/** `lectern`: when a scan last saw a Lectern pane run the conversation (ms). `legacy`: an unread mark saved before
+ * 0.5.1, which counted replies however the conversation ran: shown again only if a Lectern pane runs the conversation
+ * at its next scan, else dropped. */
+type Receipt = TranscriptPosition & { seen: number; unread?: number; lectern?: number; legacy?: true };
 type SavedEntry = [id: string, receipt: Receipt | null, manuallyUnread?: true];
 const validOffset = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
 const missing: NonNullable<SessionInfo['replyProgress']> = { inode: 'missing', offset: 0 };
+/** A reply found finished this long after a scan last saw a Lectern pane run the conversation still counts as the
+ * pane's: it ended before the pane closed, between two scans of the folder (one with a running conversation is read
+ * every 10 seconds). */
+export const PANE_GRACE_MS = 60_000;
+/** How often a running conversation's `lectern` time is saved again. */
+const STAMP_MS = 10_000;
+
+/** Lectern runs the conversation now: a pane it started, or one the user bound to it. Discovery gives a conversation
+ * a pane only then; one running in a terminal of the user's own, or only saved, has none. Only such conversations
+ * are Lectern's to mark unread (user 2026-12-15: what runs elsewhere is not Lectern's business). */
+export const lecternRuns = (session: Pick<SessionInfo, 'paneId'>) => !!session.paneId;
 
 /** One workspace's durable, content-free positions. Absence from a scan does not
- * delete a receipt: an SSH mount or a limited listing may reappear later. */
+ * delete a receipt: an SSH mount or a limited listing may reappear later. A reply marks its
+ * conversation unread only when it ended while a Lectern pane ran it (lecternRuns); the mark
+ * then stays after the pane is gone, until the conversation is read. */
 export class ReplyReceipts {
   private entries = new Map<string, Receipt>();
   private manuallyUnread = new Set<string>();
-  constructor(saved?: string) {
+  /** `legacy`: saved by a version before 0.5.1 (sidebar-receipts.v1). */
+  constructor(saved?: string, legacy = false) {
     if (saved) try {
       for (const [id, r, manual] of JSON.parse(saved)) {
         if (typeof id !== 'string') continue;
         if (r && typeof r.inode === 'string' && validOffset(r.offset) && validOffset(r.seen) &&
-            (r.unread === undefined || validOffset(r.unread) && r.unread > r.seen)) this.entries.set(id, r);
+            (r.unread === undefined || validOffset(r.unread) && r.unread > r.seen)) {
+          const { inode, offset, seen, unread } = r as Receipt, lectern = !legacy && validOffset(r.lectern) && r.lectern > 0 ? r.lectern : undefined;
+          this.entries.set(id, { inode, offset, seen, ...(unread !== undefined && { unread }), ...(lectern && { lectern }),
+            ...(unread !== undefined && (legacy || r.legacy === true) && { legacy: true as const }) });
+        }
         if (manual === true) this.manuallyUnread.add(id);
       }
     } catch { /* Invalid preferences are not evidence of a reply. */ }
@@ -30,7 +51,11 @@ export class ReplyReceipts {
   baselines(): ReplyBaselines {
     return Object.fromEntries(Array.from(this.entries, ([id, r]) => [id, { inode: r.inode, offset: Math.max(r.offset, r.seen) }]));
   }
-  unread(id: string) { return this.manuallyUnread.has(id) || this.entries.get(id)?.unread !== undefined; }
+  /** A mark saved before 0.5.1 shows only once a scan finds a Lectern pane running the conversation. */
+  unread(id: string) {
+    const r = this.entries.get(id);
+    return this.manuallyUnread.has(id) || (r?.unread !== undefined && !r.legacy);
+  }
 
   setUnread(id: string, unread: boolean): boolean {
     if (unread) {
@@ -41,36 +66,56 @@ export class ReplyReceipts {
     const manual = this.revisit(id);
     const r = this.entries.get(id);
     if (r?.unread === undefined) return manual;
-    this.entries.set(id, { ...r, seen: Math.max(r.seen, r.offset, r.unread), unread: undefined });
+    const { legacy: _legacy, unread: _unread, ...rest } = r;
+    this.entries.set(id, { ...rest, seen: Math.max(r.seen, r.offset, r.unread) });
     return true;
   }
 
   /** An explicit open clears the marker. Automatic reads only advance receipts. */
   revisit(id: string) { return this.manuallyUnread.delete(id); }
 
-  observe(session: SessionInfo): boolean {
-    const p = session.replyProgress ?? (!session.path && session.paneId ? missing : undefined);
-    if (!p) return false;
+  /** A folder scan's sighting of the conversation (`now`: this machine's clock, ms). Its replies finished since the
+   * last sighting mark it unread only when a Lectern pane runs it (lecternRuns), or ran it at a sighting within
+   * PANE_GRACE_MS (the reply ended before the pane closed). Otherwise the receipt only moves past them: a conversation
+   * run in a terminal of the user's own, or one Lectern ran before, gets no mark from replies there. */
+  observe(session: SessionInfo, now = Date.now()): boolean {
+    const runs = lecternRuns(session);
+    const p = session.replyProgress ?? (!session.path && runs ? missing : undefined);
     const old = this.entries.get(session.id);
+    let r: Receipt | undefined = old && { ...old };
+    if (r?.legacy) {
+      // Saved before 0.5.1: kept for a conversation a Lectern pane runs now, else its reply is taken as read.
+      delete r.legacy;
+      if (!runs && r.unread !== undefined) { r.seen = Math.max(r.seen, r.unread); delete r.unread; }
+    }
     // An empty pre-JSONL pane can acquire a real file. A temporarily missing
     // file on a previously seen pane is not a new conversation or a read.
-    if (p.inode === 'missing' && old) return false;
-    const freshFile = !old || old.inode !== p.inode || p.reset;
-    const r: Receipt = freshFile ? { inode: p.inode, offset: p.offset, seen: p.completedThrough === undefined ? p.offset : 0 } : { ...old };
-    r.offset = Math.max(r.offset, p.offset);
-    if (p.completedThrough !== undefined && p.completedThrough > r.seen) r.unread = Math.max(r.unread ?? 0, p.completedThrough);
-    if (old?.inode === r.inode && old.offset === r.offset && old.unread === r.unread && old.seen === r.seen) return false;
-    this.entries.set(session.id, { inode: r.inode, offset: r.offset, unread: r.unread, seen: r.seen });
+    if (p && !(p.inode === 'missing' && old)) {
+      const counts = runs || (old?.lectern !== undefined && now - old.lectern >= 0 && now - old.lectern <= PANE_GRACE_MS);
+      const fresh = !r || r.inode !== p.inode || p.reset;
+      // Discovery reports the newest reply finished past the last position seen; one ending at or before the end of
+      // the file seen last time came from a cached read (agy, Codex history) and was weighed then.
+      const done = counts && p.completedThrough !== undefined && (fresh || p.completedThrough > r!.offset) ? p.completedThrough : undefined;
+      if (fresh || !r)
+        r = { inode: p.inode, offset: p.offset, seen: done === undefined ? p.offset : 0, ...(old?.lectern && { lectern: old.lectern }) };
+      r.offset = Math.max(r.offset, p.offset);
+      if (done !== undefined && done > r.seen) r.unread = Math.max(r.unread ?? 0, done);
+    }
+    if (!r) return false;
+    if (runs && (r.lectern === undefined || now - r.lectern >= STAMP_MS || now < r.lectern)) r.lectern = now;
+    if (old && old.inode === r.inode && old.offset === r.offset && old.unread === r.unread && old.seen === r.seen
+      && old.lectern === r.lectern && old.legacy === r.legacy) return false;
+    this.entries.set(session.id, r);
     return true;
   }
   read(id: string, p: TranscriptPosition): boolean {
     if (!validOffset(p.offset)) return false;
     const old = this.entries.get(id);
     if (old && p.inode === 'missing') return false;
-    const r: Receipt = old?.inode === p.inode ? { ...old } : { ...p, seen: 0 };
+    const r: Receipt = old?.inode === p.inode ? { ...old } : { inode: p.inode, offset: p.offset, seen: 0, ...(old?.lectern && { lectern: old.lectern }) };
     if (old?.inode === p.inode && p.offset <= r.seen) return false;
     r.seen = Math.max(r.seen, p.offset);
-    if (r.unread !== undefined && r.unread <= r.seen) delete r.unread;
+    if (r.unread !== undefined && r.unread <= r.seen) { delete r.unread; delete r.legacy; }
     this.entries.set(id, r);
     return true;
   }
@@ -80,7 +125,8 @@ export class ReplyReceipts {
 const ledgers = new Map<string, { scope: string; receipts: ReplyReceipts }>();
 const listeners = new Set<() => void>();
 export function onReceiptChange(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
-function storageKey(scope: string) { return `lectern.sidebar-receipts.v1:${scope}`; }
+/** v2 (0.5.1): marks only for replies a Lectern pane ran; v1 marked any conversation's (ReplyReceipts' `legacy`). */
+function storageKey(scope: string, version = 2) { return `lectern.sidebar-receipts.v${version}:${scope}`; }
 function store(scope: string, receipts: ReplyReceipts) {
   try { localStorage.setItem(storageKey(scope), receipts.serialize()); } catch { /* Read-only profile. */ }
 }
@@ -89,10 +135,18 @@ export function workspaceReceipts(ws: Workspace) {
   const scope = JSON.stringify([ws.id, ws.kind, ws.host, ws.port, ws.cwd, null]);
   let entry = ledgers.get(ws.id);
   if (entry?.scope !== scope) {
-    let saved: string | undefined;
-    try { saved = localStorage.getItem(storageKey(scope)) ?? undefined; } catch { /* No persistent storage. */ }
-    entry = { scope, receipts: new ReplyReceipts(saved) };
+    let saved: string | undefined, legacy: string | undefined;
+    try {
+      saved = localStorage.getItem(storageKey(scope)) ?? undefined;
+      if (saved === undefined) legacy = localStorage.getItem(storageKey(scope, 1)) ?? undefined;
+    } catch { /* No persistent storage. */ }
+    entry = { scope, receipts: new ReplyReceipts(saved ?? legacy, legacy !== undefined) };
     ledgers.set(ws.id, entry);
+    if (legacy !== undefined) {
+      // Moved over once: what was read stays read, its unread marks wait for the next scan (ReplyReceipts.observe).
+      store(scope, entry.receipts);
+      try { localStorage.removeItem(storageKey(scope, 1)); } catch { /* Read-only profile. */ }
+    }
   }
   return entry;
 }
@@ -127,6 +181,6 @@ export function revisitTreeSession(ws: Workspace, id: string) {
 }
 export function forgetTreeReceipts(id: string) {
   const entry = ledgers.get(id);
-  if (entry) try { localStorage.removeItem(storageKey(entry.scope)); } catch { /* Read-only profile. */ }
+  if (entry) try { for (const version of [1, 2]) localStorage.removeItem(storageKey(entry.scope, version)); } catch { /* Read-only profile. */ }
   ledgers.delete(id);
 }

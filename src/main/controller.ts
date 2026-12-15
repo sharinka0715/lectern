@@ -1029,10 +1029,11 @@ export class Controller extends EventEmitter {
       if (shellsChanged) diagnostic.event('controller.subagent_shells', { shells: result.subagentShells!.shells.length,
         running: result.subagentShells!.shells.filter(item => item.status === 'running').length, revision: result.subagentShells!.revision });
       watch.nativeStatus = result.active ? result.nativeStatus : undefined;
-      // No pane: a process found elsewhere is alive too; not looked for this time, the last finding stands
-      // while no pane has run the session since.
+      // No pane: a process found elsewhere (a terminal of the user's own) is not Lectern's to follow, so its subagents
+      // and shells read as of unknown end, never as running (user 2026-12-15: only what Lectern runs shows a state);
+      // none found, they were cut off. Not looked for this time, the last finding stands while no pane has run it since.
       const found = result.sessionProcess, kept = !result.active && !found && watch.paneLive === false;
-      const live: SessionLiveness = result.active || found?.alive ? 'alive' : found?.uncertain ? 'unknown' : kept && watch.live ? watch.live : 'gone';
+      const live: SessionLiveness = result.active ? 'alive' : found?.alive || found?.uncertain ? 'unknown' : kept && watch.live ? watch.live : 'gone';
       const since = result.active ? result.nativeStartedAt : found ? found.startedAt : kept ? watch.nativeStartedAt : undefined;
       if (found) diagnostic.event('controller.session_process', { alive: found.alive, uncertain: found.uncertain, startedAt: found.startedAt });
       const liveChanged = watch.live !== live || watch.nativeStartedAt !== since;

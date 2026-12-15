@@ -6,7 +6,7 @@ import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron } from './fixtures/electron.mjs';
-import { refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
+import { refreshFolder, refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
 import { waitUntil } from './fixtures/loopback-ssh.mjs';
 
 // Keep the demo's Unix-domain tmux socket within macOS's path limit.
@@ -601,7 +601,8 @@ try {
   await separator().dblclick();
   await expectSidebarWidth(304);
 
-  // A new reply in another chat still raises its unread indicator in the project tree.
+  // A new reply in a chat no Lectern pane runs (saved history, or a terminal of the user's own) raises no unread
+  // indicator: only conversations Lectern runs get one (sidebar-notifications-e2e).
   const olderId = randomUUID();
   const olderLog = path.join(project, `${olderId}.jsonl`);
   const olderDate = (hours) => new Date(Date.parse(timestamp) - hours * 60 * 60 * 1000).toISOString();
@@ -613,8 +614,9 @@ try {
   const olderRow = sessionRow(olderId);
   await refreshFolderUntil(page, 'layout', olderRow);
   assert.equal(await olderRow.locator('.state-unread').count(), 0);
-  await appendFile(olderLog, olderRecords(24, '较早会话的新问题', '一条未读的回复'));
-  await olderRow.locator('.state-unread').waitFor();
+  await appendFile(olderLog, olderRecords(24, '较早会话的新问题', '一条在别处完成的回复'));
+  for (let i = 0; i < 2; i++) { await refreshFolder(page, 'layout'); await page.waitForTimeout(1500); }
+  assert.equal(await olderRow.locator('.state-unread').count(), 0);
 
   const twoLineRows = await checkGlobalSorting(sessionId, olderId, olderDate(12));
   await app.close();

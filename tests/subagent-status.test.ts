@@ -347,7 +347,7 @@ test('a process of the session outside Lectern panes is found by its native reco
   assert.throws(() => sessionPresenceScript('/x', 'not-a-uuid'));
 });
 
-test('the controller: with no Lectern pane, a live process of the session elsewhere keeps its subagents running', async () => {
+test('the controller: with no Lectern pane, a live process of the session elsewhere is not followed: its subagents end unknown, never running', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'lectern-subagent-elsewhere-'));
   const store = new WorkspaceStore(directory);
   await store.save({ id: 'test', name: 'Test', kind: 'local', cwd: '/tmp' });
@@ -372,8 +372,9 @@ test('the controller: with no Lectern pane, a live process of the session elsewh
   const agentStates = (snapshot?: { activity?: SessionActivity[] }) => states(snapshot?.activity ?? []);
   const later = async () => { await new Promise(resolve => setTimeout(resolve, 950)); return controller.refresh('test', sid); };
   try {
-    // Opened as history: the same read lists the folder and looks for the process elsewhere.
-    assert.deepEqual(agentStates(await controller.watchSession('test', sid)), { aRun: 'running', aDone: 'completed' });
+    // Opened as history: the same read lists the folder and looks for the process elsewhere. A terminal of the user's own
+    // is not Lectern's to follow (user 2026-12-15): the subagent shows no running state, nor a cut-off one.
+    assert.deepEqual(agentStates(await controller.watchSession('test', sid)), { aRun: 'unobserved', aDone: 'completed' });
     assert.deepEqual(asked[0], { listing: true, elsewhere: true });
     // That process ends: interrupted at the next look.
     found = { alive: false } as typeof found;
