@@ -1960,7 +1960,8 @@ export const SCENARIOS = [
       });
       api.release('sa-hold');
       // The user resumes the session in a terminal of their own (a tmux session the app never reads),
-      // which launches one more subagent: running while that process lives, not once it is gone.
+      // which launches one more subagent. Not Lectern's to follow (0.5.1): its end is unknown while
+      // that process lives (none shows running), and it is not running once that process is gone.
       api.script('sa-out', ({ step }) => step === 0
         ? { blocks: [{ type: 'tool_use', name: 'Agent', input: { description: 'Matrix outside helper', prompt: 'Work until released ccm:sa-out-child', subagent_type: 'general-purpose', run_in_background: true } }] }
         : { text: `Outside step ${step} (ccm-sa-out-${step}).` });
@@ -1990,8 +1991,9 @@ export const SCENARIOS = [
           const t0 = Date.now(), read = await poll(launches, files => fresh(files).length > 0, 30_000);
           const out = fresh(read).at(-1), launchSeenMs = Date.now() - t0;
           assert.ok(out, `its launch is in the same transcript: agent IDs by file ${JSON.stringify(read)}, known ${JSON.stringify([...known])}`);
-          await page.waitForFunction(selector => document.querySelector(selector)?.dataset.state === 'running', sel.subagentRow(out), { timeout: 40_000 });
+          await page.waitForFunction(selector => document.querySelector(selector)?.dataset.state === 'unobserved', sel.subagentRow(out), { timeout: 40_000 });
           assert.equal(await page.locator(sel.activeRow).getAttribute('data-session-live'), 'false', 'no Lectern pane runs it');
+          assert.equal(await page.locator(`${sel.subagentColumn} .task-column-list button[data-state="running"]`).count(), 0, 'none runs: not a Lectern pane');
           await page.screenshot({ path: path.join(ctx.dir, 'subagents.elsewhere.png') }).catch(() => {});
           await closeOwn();
           await page.waitForFunction(selector => { const state = document.querySelector(selector)?.dataset.state; return !!state && state !== 'running'; }, sel.subagentRow(out), { timeout: 40_000 });
