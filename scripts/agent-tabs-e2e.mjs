@@ -222,6 +222,15 @@ try {
       await page.waitForFunction(() => { const el = document.querySelector('.desk-pane[data-view="secondary"] form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
       await pane('secondary').locator('form.composer textarea').fill('hello codex');
       await pane('secondary').locator('form.composer .send-button').click();
+      // Codex's own start first, while Lectern holds the message ("…once Codex CLI is ready"): 0-4 s as a rule, but now
+      // and then 24-45 s on a macOS runner, before Codex has even opened its log store (3 of 39 starts in the debug runs
+      // after CI run 49637211381; `sample` of that Codex hung as well). The reply's 40 s count from the message handed over.
+      await page.waitForFunction(() => {
+        const view = document.querySelector('.desk-pane[data-view="secondary"]');
+        window.firstBarSeen ||= !!view?.querySelector('.first-message-bar');
+        return window.firstBarSeen && !view?.querySelector('.first-message-bar')
+          || [...view?.querySelectorAll('article.message-assistant') ?? []].some(reply => reply.innerText.includes('REPLY to: hello codex'));
+      }, null, { timeout: 90_000, polling: 100 });
       await pane('secondary').locator('article.message-assistant', { hasText: 'REPLY to: hello codex' }).waitFor({ timeout: 40000 });
       assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
       // Each pane's tab shows its own CLI's mark; the side bar's tab follows the pane in front.
