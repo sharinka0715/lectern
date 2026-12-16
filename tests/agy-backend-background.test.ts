@@ -144,3 +144,72 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 });
+
+test('agy backend: schedule TimerCondition early cancel, kill, one-shot fire, and live DB reconciliation match agy screen.tasks', { skip: !agy && 'agy is not installed', timeout: 120000 }, async () => {
+  const schedPlans = {
+    SCHEDMIX: [
+      { text: 'Launch mixed schedules and cmd.', calls: [
+        { name: 'schedule', args: { CronExpression: '* * * * *', MaxIterations: 3, Prompt: 'cron_alive' } },
+        { name: 'schedule', args: { DurationSeconds: 600, TimerCondition: 'any', Prompt: 'timer_cond_any' } },
+        { name: 'schedule', args: { DurationSeconds: 600, Prompt: 'timer_kill' } },
+        { name: 'schedule', args: { DurationSeconds: 2, Prompt: 'timer_once' } },
+        command('sleep 2 && echo DONE', 'Quick cmd'),
+      ] },
+      { text: 'Mixed started.' },
+    ],
+    KILLONE: [{ text: 'Kill timer_kill.', calls: [{ name: 'manage_task', args: { Action: 'kill', TaskId: 'task-4' } }] }, { text: 'Killed one.' }],
+  };
+  const gateway = await startGateway({ plans: schedPlans });
+  const sandbox = agySandbox({ gatewayPort: gateway.port });
+  const saved = Object.fromEntries(Object.keys(sandbox.env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, sandbox.env);
+  const tmux = isolateTmux('agyschedlive');
+  const transport = new Transport(undefined, {});
+  const backend = new AgyBackend(transport, (...args) => ['tmux', '-L', 'agyschedlive', ...args].map(q).join(' '), 'agyschedlive', agy!);
+  const folder = sandbox.folder('project');
+  sandbox.trust([folder.path]);
+  const workspace: Workspace = { id: 'agy-sched-live', name: 'project', kind: 'local', cwd: folder.path, agent: 'agy' };
+  let display = new MessageDisplay('');
+  const read = async (id: string) => {
+    const r = await backend.readSession(workspace, id, true, false, display.activity.targets());
+    display.ingestJsonl(r.jsonl, r.reset, r.reset ? !!r.olderCursor : undefined);
+    display.activity.samples(r.activitySamples ?? []);
+    return r;
+  };
+  try {
+    const id = (await backend.createSession(workspace, undefined, {}, null, true)).id;
+    display = new MessageDisplay(id);
+    await until(async () => { const r = await read(id); return agyRead(r)?.screen.composer?.empty ? r : undefined; }, 'idle box');
+    await backend.sendMessage(workspace, id, 'SCHEDMIX go');
+    await until(async () => {
+      const r = await read(id);
+      return agyRead(r)?.screen.tasks === 2 && agyRead(r)?.screen.composer?.empty && !agyRead(r)?.screen.busy ? r : undefined;
+    }, 'timer_once fired + cmd finished + timer_cond_any cancelled');
+    await backend.sendMessage(workspace, id, 'KILLONE go');
+    const final = await until(async () => {
+      const r = await read(id);
+      return display.getMessages().some(m => m.role === 'assistant' && m.text.includes('Killed one.'))
+        && agyRead(r)?.screen.tasks === 1 && agyRead(r)?.screen.composer?.empty && !agyRead(r)?.screen.busy ? r : undefined;
+    }, 'only cron_alive running');
+    const byTitle = new Map(display.activity.snapshot(true).filter(i => i.kind === 'schedule').map(i => [i.title, i]));
+    assert.deepEqual(
+      [byTitle.get('cron_alive')?.status, byTitle.get('timer_cond_any')?.status, byTitle.get('timer_kill')?.status, byTitle.get('timer_once')?.status],
+      ['running', 'stopped', 'stopped', 'completed']);
+    assert.equal(agyRead(final)?.screen.tasks, 1);
+    // Verify Layer 2 (DB reconciliation) independently catches cancelled_early + cancelled while keeping cron_alive running.
+    const probe = await backend.readSession(workspace, id, true, false, [...byTitle.values()].map(item =>
+      ({ kind: 'schedule' as const, taskId: item.taskId!, running: true, createdAt: item.startedAt })));
+    const dbByTask = new Map((probe.activitySamples ?? []).map(s => [s.taskId, s.status]));
+    assert.equal(dbByTask.has(byTitle.get('cron_alive')!.taskId!), false);
+    assert.equal(dbByTask.get(byTitle.get('timer_cond_any')!.taskId!), 'stopped');
+    assert.equal(dbByTask.get(byTitle.get('timer_kill')!.taskId!), 'stopped');
+    assert.equal(dbByTask.get(byTitle.get('timer_once')!.taskId!), 'completed');
+  } finally {
+    await transport.dispose();
+    await stopAgyServer(tmux);
+    tmux.cleanup();
+    sandbox.remove();
+    await gateway.close();
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+});

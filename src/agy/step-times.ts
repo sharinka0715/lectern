@@ -66,6 +66,17 @@ export function stepTime(hex: string): StepTime | undefined {
   } catch { return; }
 }
 
+/** A background step's creation and final update times (hex metadata): field 7 is when it went into the background,
+ * while field 8 is written only once the task finishes or is cancelled. */
+export function stepUpdated(hex: string): { created: number; updated?: number } | undefined {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return;
+  try {
+    const meta = fields(Buffer.from(hex, 'hex'));
+    const created = timestamp(meta.get(1)), updated = timestamp(meta.get(8));
+    return created === undefined ? undefined : { created, ...(updated !== undefined && updated >= created && { updated }) };
+  } catch { return; }
+}
+
 /** The query's JSON rows ({ idx, m: hex(metadata) }) by step index; undefined when the database could not be read
  * ("none": neither sqlite3 nor Python; or output that is no such rows). */
 export function parseStepTimes(text: string): Map<number, StepTime> | undefined {

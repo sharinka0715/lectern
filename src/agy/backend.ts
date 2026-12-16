@@ -24,7 +24,7 @@ import { renameReceipts, renameSavedConversation } from './rename';
 import { agyLastTurn, agyScreenStatus, composerSpan, composerWhole, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, type AgyComposer, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { matchQueued, withdrawnInBox } from './withdraw';
 import { TAIL_BYTES, byteRange, completeLines, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
-import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, foregroundSamples, parseStepPayloads } from './tasks';
+import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, agyTaskStatesScript, foregroundSamples, parseStepPayloads, parseTaskStates, taskStateSamples } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
 import { tmuxLiteral } from '../backend/typed-input';
@@ -451,6 +451,7 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'agy.start
     extra = '', targets: ActivityReadTarget[] = [], steps: number[] = [], unended: number[] = [], perl = false, checkParentRefs = false): string {
     const activity = conversation && targets.length ? agyActivityScript(conversation, targets) : '';
     const outputs = conversation && steps.length ? agyStepOutputScript(conversation, steps) : '';
+    const taskStates = conversation && targets.length ? agyTaskStatesScript(conversation, targets) : '';
     const show = (option: string) => `${this.tmux('show-options', '-pqv', '-t')} "$p" ${option} 2>/dev/null`;
     return `${credentialStampScript('agy')}
 printf '\\0'
@@ -476,7 +477,9 @@ ${activity || ':'}
 printf '%s' ${q(extra)}
 if [ -n "$p" ]; then
 ${outputs || ':'}
-fi` : ''}
+fi
+printf '%s' ${q(extra)}
+${taskStates || ':'}` : ''}
 printf '%s' ${q(separator)}
 ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor, undefined, undefined, undefined,
   { conversation, ...(cursor && { from: cursor.offset - partial }), steps: unended }, perl) : "printf 'missing\\n'"}`;
@@ -502,7 +505,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index), perl, checkParentRefs), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
-    const [main = '', activityFrame = '', outputRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
+    const [main = '', activityFrame = '', outputRows = '', taskStateRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
     const [stampText = '', paneText = '', statusFrame = '', capture = '', age = '', compactOverride = '', subagentRows, parentRefRows] = main.split('\0');
     const accountStamp = parseCredentialStamp(stampText);
     const pane = parseAgyPanes(paneText).find(item => item.sessionId === sessionId.toLowerCase());
@@ -566,7 +569,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       this.reads.set(key, { inode: window.missing ? '' : window.inode, offset: window.missing ? 0 : end, ...(window.missing && { missing: true }),
         pending: window.missing ? Buffer.alloc(0) : data.subarray(consumed), conversation, ...(lineage && { lineage }), topology, commands, unended: ends.waiting });
     } else if (reset) this.reads.delete(key);
-    const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')), ...foregroundSamples(parseStepPayloads(outputRows), running)];
+    const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')),
+      ...foregroundSamples(parseStepPayloads(outputRows), running),
+      ...taskStateSamples(parseTaskStates(taskStateRows), activityTargets)];
     const olderBefore = !reset ? 0 : !window.missing && window.start + skipped > 0 ? prefixBytes + window.start + skipped : ancestorBefore;
     const olderCursor: HistoryCursor | undefined = olderBefore > 0 ? { before: olderBefore, inode: window.missing ? 'missing' : window.inode, size: prefixBytes + window.size } : undefined;
     // Only when asked for: unasked, its field is empty, and an empty listing taken for a fresh one kept the controller

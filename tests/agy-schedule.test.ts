@@ -87,3 +87,72 @@ test('agy schedule: the rule in words', () => {
   try { assert.equal(scheduleRule({ cron: '0 * * * *', maxRuns: 1, runs: 1 }), 'repeats on 0 * * * * · at most once · fired once'); }
   finally { setLocale('zh-CN'); }
 });
+
+test('agy schedule: TimerCondition timers cancel silently on matching system messages, never on user input or self', () => {
+  const id = '44444444-b8aa-4376-8fe7-98bb21d1bb9e';
+  const step = (step_index: number, type: string, created_at: string, rest: Record<string, unknown>) =>
+    JSON.stringify({ step_index, type, status: 'DONE', created_at, ...rest });
+  const lines = [
+    step(1, 'PLANNER_RESPONSE', '2026-12-16T10:00:00Z', { content: 'Start timers', tool_calls: [
+      { name: 'schedule', args: { DurationSeconds: 600, TimerCondition: 'any', Prompt: 'wait any' } },
+      { name: 'schedule', args: { DurationSeconds: 600, TimerCondition: `${id}/task-2`, Prompt: 'wait task2' } },
+      { name: 'schedule', args: { DurationSeconds: 600, TimerCondition: `${id}/task-99`, Prompt: 'wait task99' } },
+      { name: 'schedule', args: { DurationSeconds: 600, TimerCondition: 'never', Prompt: 'wait never' } },
+    ] }),
+    step(2, 'GENERIC', '2026-12-16T10:00:00Z', { content: `Tool is running as a background task with task id: ${id}/task-20` }),
+    step(3, 'GENERIC', '2026-12-16T10:00:00Z', { content: `Tool is running as a background task with task id: ${id}/task-21` }),
+    step(4, 'GENERIC', '2026-12-16T10:00:00Z', { content: `Tool is running as a background task with task id: ${id}/task-22` }),
+    step(5, 'GENERIC', '2026-12-16T10:00:00Z', { content: `Tool is running as a background task with task id: ${id}/task-23` }),
+    // A user message never cancels TimerCondition timers.
+    step(6, 'USER_INPUT', '2026-12-16T10:00:05Z', { source: 'USER_EXPLICIT', content: '<USER_REQUEST>\nping\n</USER_REQUEST>' }),
+  ];
+  const toLines = (raw: string[]) => raw.map((text, index, all) => ({ text, offset: all.slice(0, index).reduce((sum, item) => sum + Buffer.byteLength(item) + 1, 0) }));
+  const store = new SessionActivityStore(id);
+  store.ingest(translateLines(toLines(lines), { conversation: id, cwd: '/p' }));
+  assert.deepEqual(store.snapshot(true).map(item => [item.taskId, item.status]),
+    [['task-23', 'running'], ['task-22', 'running'], ['task-21', 'running'], ['task-20', 'running']]);
+  // System message from task-2 (even though task-2 was started on an unloaded earlier page): cancels 'any' and 'task-2' only.
+  const msgTask2 = step(7, 'SYSTEM_MESSAGE', '2026-12-16T10:00:10Z', { source: 'SYSTEM', content:
+    `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T10:00:10Z sender=${id}/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id "${id}/task-2" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` });
+  // task-22 itself firing completes as 'completed' (never cancelled by self); a generic system message cancels a fresh 'any' timer.
+  const msgSelf = step(8, 'SYSTEM_MESSAGE', '2026-12-16T10:00:20Z', { source: 'SYSTEM', content:
+    `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-16T10:00:20Z sender=${id}/task-22 priority=MESSAGE_PRIORITY_HIGH content=wait task99\n</SYSTEM_MESSAGE>` });
+  const store2 = new SessionActivityStore(id);
+  store2.ingest(translateLines(toLines([...lines, msgTask2, msgSelf]), { conversation: id, cwd: '/p' }));
+  const byId = new Map(store2.snapshot(true).map(item => [item.taskId, item.status]));
+  assert.deepEqual([byId.get('task-20'), byId.get('task-21'), byId.get('task-22'), byId.get('task-23')], ['stopped', 'stopped', 'completed', 'running']);
+});
+
+test('agy schedule: one-shot timer completes on firing even without <status>, and DB end samples survive retainSamples', () => {
+  const id = '55555555-b8aa-4376-8fe7-98bb21d1bb9e';
+  const store = new SessionActivityStore(id);
+  const records = [
+    { type: 'assistant', sessionId: id, timestamp: '2026-12-16T10:00:00Z', message: { content: [
+      { type: 'tool_use', id: 's1', name: 'Schedule', input: { prompt: 'once', delay_seconds: 60 } },
+      { type: 'tool_use', id: 's2', name: 'Schedule', input: { prompt: 'cron', cron: '*/5 * * * *' } },
+      { type: 'tool_use', id: 's3', name: 'Schedule', input: { prompt: 'db-stopped', delay_seconds: 600 } },
+    ] } },
+    { type: 'user', sessionId: id, timestamp: '2026-12-16T10:00:00Z', toolUseResult: { backgroundTaskId: 'task-10' }, message: { content: [{ type: 'tool_result', tool_use_id: 's1', content: 'ok' }] } },
+    { type: 'user', sessionId: id, timestamp: '2026-12-16T10:00:00Z', toolUseResult: { backgroundTaskId: 'task-11' }, message: { content: [{ type: 'tool_result', tool_use_id: 's2', content: 'ok' }] } },
+    { type: 'user', sessionId: id, timestamp: '2026-12-16T10:00:00Z', toolUseResult: { backgroundTaskId: 'task-12' }, message: { content: [{ type: 'tool_result', tool_use_id: 's3', content: 'ok' }] } },
+    // Firing notices translated without topology.schedules (no <status> tag): one-shot still completes, cron stays running.
+    { type: 'user', sessionId: id, timestamp: '2026-12-16T10:01:00Z', origin: { kind: 'task-notification' }, message: { content:
+      '<task-notification>\n<task-id>task-10</task-id>\n<event>once</event>\n<summary>Scheduled prompt fired: once</summary>\n</task-notification>' } },
+    { type: 'user', sessionId: id, timestamp: '2026-12-16T10:05:00Z', origin: { kind: 'task-notification' }, message: { content:
+      '<task-notification>\n<task-id>task-11</task-id>\n<event>cron (run 1)</event>\n<summary>Scheduled prompt fired (run 1): cron</summary>\n</task-notification>' } },
+  ];
+  store.ingest(records);
+  const byId = (s: SessionActivityStore) => new Map(s.snapshot(true).map(item => [item.taskId, item]));
+  assert.deepEqual([byId(store).get('task-10')?.status, byId(store).get('task-10')?.schedule?.runs], ['completed', 1]);
+  assert.deepEqual([byId(store).get('task-11')?.status, byId(store).get('task-11')?.schedule?.runs], ['running', 1]);
+  assert.equal(byId(store).get('task-12')?.status, 'running');
+  // Out-of-band DB sample ends task-12 and survives history prepend (retainSamples).
+  store.samples([{ taskId: 'task-12', stamp: '', tail: '', clipped: false, status: 'stopped', endedAt: '2026-12-16T10:02:00.500Z', summary: 'Wait cancelled.' }]);
+  assert.equal(byId(store).get('task-12')?.status, 'stopped');
+  assert.equal(byId(store).get('task-12')?.summary, 'Wait cancelled.');
+  const rebuilt = new SessionActivityStore(id);
+  rebuilt.ingest(records);
+  rebuilt.retainSamples(store);
+  assert.equal(byId(rebuilt).get('task-12')?.status, 'stopped');
+  assert.equal(byId(rebuilt).get('task-12')?.summary, 'Wait cancelled.');
+});

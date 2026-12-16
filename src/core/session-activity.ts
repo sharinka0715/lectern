@@ -5,10 +5,12 @@ import { compactReceipt, summarizeDirection } from './turn-progress';
 import { isTranscriptTurnStart } from './transcript-store';
 import type { CompactReceipt } from '../shared/types';
 
-export interface ActivityReadTarget { kind: ActivityKind; taskId: string; stamp?: string }
+export interface ActivityReadTarget { kind: ActivityKind; taskId: string; stamp?: string; running?: boolean; createdAt?: string }
 /** `lines`: a foreground command's line count so far; such a sample names the command's tool_use id (Antigravity CLI,
- * agy/tasks.ts), not a task. */
-export interface ActivitySample { taskId: string; stamp: string; tail: string; clipped: boolean; lines?: number }
+ * agy/tasks.ts), not a task. `status`: an authoritative end state observed outside the transcript (Antigravity CLI's
+ * conversation database, when agy cancels or ends a background task without writing a transcript notice). */
+export interface ActivitySample { taskId: string; stamp: string; tail: string; clipped: boolean; lines?: number;
+  status?: Exclude<ActivityState, 'running' | 'unobserved'>; endedAt?: string; summary?: string; exitCode?: number }
 /** A shell's or monitor's recent output, as the activity card shows it: the sampled tail of its output file. */
 export function outputTail(frame: ActivitySample): string {
   const text = frame.tail.replace(/\x1b\[[\d;?]*[a-zA-Z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
@@ -71,7 +73,13 @@ interface Entry { item: SessionActivity; stamp?: string; settledRead?: boolean; 
   waiting?: boolean;
   /** When its latest run first ended: a later interim notification moves `endedAt`, not this.
    * Claude Code stops counting a subagent as pending once the first one is delivered. */
-  firstEnd?: string }
+  firstEnd?: string;
+  /** When the background task step was created (its tool_result timestamp), for matching agy's database. */
+  boundAt?: string;
+  /** Antigravity schedule early-termination condition ('any' or a sender id): cancelled silently when a matching message arrives. */
+  timerCondition?: string;
+  /** Ended by an out-of-band sample (agy's database) rather than a transcript record. */
+  sampledEnd?: boolean }
 type NoticeSource = 'enqueue' | 'remove' | 'delivery';
 export class SessionActivityStore {
   private entries = new Map<string, Entry>();
@@ -108,6 +116,11 @@ export class SessionActivityStore {
     for (const [id, entry] of this.byTask) {
       const old = previous.byTask.get(id);
       if (!old || old.item.id !== entry.item.id) continue;
+      if (entry.item.status === 'running' && old.sampledEnd && old.item.status !== 'running' && this.finish(entry, old.item.status, old.item.endedAt)) {
+        entry.sampledEnd = true;
+        entry.item.summary ??= old.item.summary;
+        entry.item.exitCode ??= old.item.exitCode;
+      }
       // A run that is going again (resumed) is sampled again.
       if (entry.item.status !== 'running' || old.item.status === 'running') {
         entry.settledRead = old.settledRead;
@@ -153,7 +166,8 @@ export class SessionActivityStore {
     for (const entry of selected) {
       if (entry.item.status !== 'running' && (entry.attempts = (entry.attempts ?? 0) + 1) >= 3) entry.settledRead = true;
     }
-    return selected.map(({ item, stamp }) => ({ kind: item.kind, taskId: item.taskId!, stamp }));
+    return selected.map(({ item, stamp, boundAt }) => ({ kind: item.kind, taskId: item.taskId!, stamp,
+      ...(item.status === 'running' && { running: true }), ...((boundAt ?? item.startedAt) && { createdAt: boundAt ?? item.startedAt }) }));
   }
 
   ingest(records: JsonRecord[]) {
@@ -176,6 +190,9 @@ export class SessionActivityStore {
       }
       const at = timestamp(r.timestamp);
       const message = object(r.message);
+      if (r.type === 'system' && r.subtype === 'agy_step' && typeof r.agyMessageSender === 'string' && r.agyMessageSender) {
+        this.cancelTimersForMessage(r.agyMessageSender, at);
+      }
       if (r.type === 'queue-operation' && (r.operation === 'enqueue' || r.operation === 'remove')) {
         for (const notice of notices(contentText(r.content), true)) this.notification(notice, at, r.operation);
       }
@@ -217,7 +234,8 @@ export class SessionActivityStore {
             background: kind === 'monitor' || kind === 'schedule' || input.run_in_background === true || undefined,
             ...(kind === 'schedule' && { schedule: Object.fromEntries(Object.entries({ delaySeconds: number(input.delay_seconds), cron: string(input.cron, 120),
               maxRuns: number(input.max_runs), daemon: input.daemon === true || undefined, runs: 0 }).filter(([, value]) => value !== undefined)) }) };
-          this.entries.set(b.id, { item });
+          const timerCondition = kind === 'schedule' ? string(input.timer_condition, 160) : undefined;
+          this.entries.set(b.id, { item, ...(timerCondition && { timerCondition }) });
         } else if (kind === 'agent' && this.entries.get(b.id)?.item.title === t('core.subagent') && string(input.description, 240)) {
           // The same call again, now with what names it (Codex CLI's function-tools subagent: its nickname comes with its start).
           this.entries.get(b.id)!.item.title = string(input.description, 240)!;
@@ -256,10 +274,22 @@ export class SessionActivityStore {
     this.messageCalls.set(id, agent);
     if (this.messageCalls.size > 256) this.messageCalls.delete(this.messageCalls.keys().next().value!);
   }
-  private bind(entry: Entry, id: unknown) {
+  private bind(entry: Entry, id: unknown, at?: string) {
     if (activityTaskId(id) && (!entry.item.taskId || entry.item.taskId === id)) {
       entry.item.taskId = id;
+      if (at) entry.boundAt ??= at;
       this.byTask.set(id, entry);
+    }
+  }
+  /** Antigravity timers with TimerCondition ('any' or a sender id) cancel silently when a matching system message arrives. */
+  private cancelTimersForMessage(sender: string, at?: string) {
+    for (const entry of this.entries.values()) {
+      const cond = entry.timerCondition;
+      if (!cond || entry.item.kind !== 'schedule' || entry.item.status !== 'running' || entry.item.taskId === sender) continue;
+      if (cond !== 'any' && cond !== sender) continue;
+      const created = entry.boundAt ?? entry.item.startedAt;
+      if (at && created && at < created) continue;
+      this.finish(entry, 'stopped', at);
     }
   }
   private event(item: SessionActivity, text: string, key: string, at?: string) {
@@ -358,7 +388,7 @@ export class SessionActivityStore {
     if (!entry) return;
     const item = entry.item;
     const backgroundId = item.kind === 'shell' || item.kind === 'schedule' ? detail.backgroundTaskId : item.kind === 'monitor' ? detail.taskId : detail.agentId;
-    this.bind(entry, backgroundId);
+    this.bind(entry, backgroundId, at);
     item.model = string(detail.resolvedModel, 160) ?? item.model;
     item.timeoutMs = number(detail.timeoutMs) ?? item.timeoutMs;
     item.updatedAt = at ?? item.updatedAt;
@@ -385,6 +415,7 @@ export class SessionActivityStore {
     if (!raw.startsWith('<task-notification>') || !raw.endsWith('</task-notification>')) return;
     const task = xmlValue(raw, 'task-id'), tool = xmlValue(raw, 'tool-use-id');
     if (!activityTaskId(task)) return;
+    if (source !== 'remove') this.cancelTimersForMessage(task, at);
     const entry = this.byTask.get(task) ?? (tool ? this.entries.get(tool) : undefined);
     if (!entry) { if (source !== 'remove') this.unclaim(task, raw, at); return; }
     if (tool && tool !== entry.item.id && this.messageCalls.get(tool) !== task || entry.item.taskId && entry.item.taskId !== task) return;
@@ -408,22 +439,23 @@ export class SessionActivityStore {
       // A schedule's events are its firings.
       if (item.schedule) item.schedule = { ...item.schedule, runs: (item.schedule.runs ?? 0) + 1 };
     }
-    const status = expiry ? 'completed' : statusFor(nativeStatus);
+    const onceFired = nativeStatus === undefined && item.kind === 'schedule' && !!event && !!item.schedule && !item.schedule.cron;
+    const status = expiry || onceFired ? 'completed' : statusFor(nativeStatus);
     if (!status) return;
     const interim = item.kind === 'agent' && interimNotice(summary, xmlValue(raw, 'note'));
     if (interim && summary) this.event(item, summary, 'notice:' + at + ':' + summary.slice(0, 1024), at);
     // Observed before the latest resume, or before the end of the latest run:
     // it reports on an earlier state. The later notification always wins.
     if (at && item.resumedAt && at < item.resumedAt) return;
-    if (at && item.status !== 'running' && item.endedAt && at < item.endedAt) return;
-    if (entry.waiting && item.status !== 'running' && status !== 'running') {
+    if (at && item.status !== 'running' && !entry.sampledEnd && item.endedAt && at < item.endedAt) return;
+    if ((entry.waiting || entry.sampledEnd) && item.status !== 'running' && status !== 'running') {
       // It stopped while its own background work ran and went on by itself:
       // this notification replaces the interim one (the run lasted until now).
       item.status = 'running';
       entry.settledRead = false;
       entry.attempts = 0;
     }
-    if (this.finish(entry, status, at)) entry.waiting = interim;
+    if (this.finish(entry, status, at)) { entry.waiting = interim; entry.sampledEnd = false; }
     item.summary = expiry ?? (result || summary)?.slice(0, 3072) ?? item.summary;
     const exitCode = summary && item.kind !== 'agent' ? exitCodeOf(summary) : undefined;
     if (exitCode !== undefined) item.exitCode = exitCode;
@@ -440,9 +472,15 @@ export class SessionActivityStore {
       const entry = this.byTask.get(frame.taskId)
         ?? (foreground?.item.kind === 'shell' && !foreground.item.background && foreground.item.status === 'running' ? foreground : undefined);
       if (!entry) continue;
+      if (frame.status && entry.item.status === 'running' && (entry.item.kind === 'schedule' || entry.item.kind === 'shell')
+          && this.finish(entry, frame.status, frame.endedAt)) {
+        entry.sampledEnd = true;
+        if (frame.summary && !entry.item.summary) entry.item.summary = frame.summary.slice(0, 3072);
+        if (frame.exitCode !== undefined && entry.item.exitCode === undefined) entry.item.exitCode = frame.exitCode;
+      }
       if (frame.lines !== undefined) entry.item.outputLines = frame.lines;
-      entry.stamp = frame.stamp;
-      if (entry.item.status !== 'running') entry.settledRead = true;
+      if (frame.stamp) entry.stamp = frame.stamp;
+      if ((frame.stamp || entry.item.kind === 'schedule') && entry.item.status !== 'running') entry.settledRead = true;
       if (!frame.tail) continue;
       if (entry.item.kind !== 'agent') {
         entry.item.output = outputTail(frame);

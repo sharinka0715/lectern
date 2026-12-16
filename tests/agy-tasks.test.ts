@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, commandOutput, foregroundSamples, outputLines, parseStepPayloads } from '../src/agy/tasks';
+import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, agyTaskStatesScript, commandOutput, foregroundSamples, outputLines, parseStepPayloads, parseTaskStates, taskStateSamples } from '../src/agy/tasks';
 import { foregroundCommands } from '../src/agy/backend';
 import { decodeActivityFiles } from '../src/backend/activity-files';
 import { decodeTaskOutput } from '../src/backend/task-output-files';
@@ -98,5 +98,67 @@ c.commit()`, path.join(folder, `${conversation}.db`), hex]);
     // Neither sqlite3 nor Python, or no rows: nothing.
     assert.deepEqual([...parseStepPayloads('none').keys()], []);
     assert.deepEqual([...parseStepPayloads('[]').keys()], []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+const varint = (n: number) => {
+  const bytes: number[] = [];
+  for (let v = BigInt(n) & 0xffffffffffffffffn; ; v >>= 7n) {
+    const b = Number(v & 0x7fn);
+    bytes.push(v > 0x7fn ? b | 0x80 : b);
+    if (v <= 0x7fn) break;
+  }
+  return Buffer.from(bytes);
+};
+const pbVar = (field: number, value: number) => Buffer.concat([varint(field * 8), varint(value)]);
+const pbBytes = (field: number, data: Buffer | string) => {
+  const buf = typeof data === 'string' ? Buffer.from(data) : data;
+  return Buffer.concat([varint(field * 8 + 2), varint(buf.length), buf]);
+};
+const pbTs = (sec: number) => pbVar(1, sec);
+const pbGeneric = (status: number, text: string, typeUrl: string, detail: Buffer) => Buffer.concat([
+  pbVar(4, status),
+  pbBytes(140, pbBytes(2, Buffer.concat([pbBytes(1, text), pbBytes(6, Buffer.concat([pbBytes(1, typeUrl), pbBytes(2, detail)]))]))),
+]);
+
+test('agy tasks: database task state reconciliation covers schedules and commands while ignoring running or rewound steps', { skip: !posix || !hasPython }, async () => {
+  const home = await mkdtemp(path.join(tmpdir(), 'lectern-agy-tstates-'));
+  try {
+    const folder = path.join(home, '.gemini/antigravity-cli/conversations');
+    await mkdir(folder, { recursive: true });
+    const t0 = 1797400000, t1 = t0 + 10;
+    const metaRun = pbBytes(1, pbTs(t0)), metaEnd = Buffer.concat([pbBytes(1, pbTs(t0)), pbBytes(8, pbTs(t1))]), metaRewound = Buffer.concat([pbBytes(1, pbTs(t0 + 60)), pbBytes(8, pbTs(t0 + 70))]);
+    const schedType = 'type.googleapis.com/exa.cortex.core.tools.Schedule', cmdType = 'type.googleapis.com/exa.cortex.core.tools.RunCommand';
+    const rowsData: [number, number, Buffer, Buffer][] = [
+      [2, 2, metaRun, pbVar(4, 2)], // still running cron
+      [3, 3, metaEnd, pbGeneric(3, 'Duration: 2s\nTimer cancelled early: met.', schedType, Buffer.concat([pbBytes(1, 'timer'), pbBytes(2, 'cancelled_early')]))],
+      [4, 3, metaEnd, pbGeneric(3, 'Duration: 2s', schedType, Buffer.concat([pbBytes(1, 'timer'), pbBytes(2, 'fired')]))],
+      [5, 6, metaEnd, pbGeneric(6, 'Command was terminated.', cmdType, pbVar(1, -1))],
+      [6, 3, metaEnd, pbGeneric(3, 'Duration: 2s\nCommand exited with code 3.', cmdType, pbVar(1, 3))],
+      [7, 3, metaEnd, pbGeneric(3, 'Duration: 1s', cmdType, Buffer.alloc(0))], // proto3 omits exit_code = 0
+      [8, 3, metaRewound, pbGeneric(3, 'Duration: 1s', schedType, Buffer.concat([pbBytes(1, 'timer'), pbBytes(2, 'cancelled')]))],
+    ];
+    execFileSync('python3', ['-u', '-c', `import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute('create table steps (idx integer primary key, step_type integer, status integer, metadata blob, step_payload blob)')
+for idx, st, m, p in json.loads(sys.argv[2]):
+    c.execute('insert into steps values (?, 132, ?, ?, ?)', (idx, st, bytes.fromhex(m), bytes.fromhex(p)))
+c.commit()`, path.join(folder, `${conversation}.db`), JSON.stringify(rowsData.map(([i, s, m, p]) => [i, s, m.toString('hex'), p.toString('hex')]))]);
+    const createdAt = new Date(t0 * 1000).toISOString();
+    const targets = [
+      ...[2, 3, 4, 8].map(n => ({ kind: 'schedule' as const, taskId: `task-${n}`, running: true, createdAt })),
+      ...[5, 6, 7].map(n => ({ kind: 'shell' as const, taskId: `task-${n}`, running: true, createdAt })),
+    ];
+    assert.equal(agyTaskStatesScript(conversation, [{ kind: 'schedule', taskId: 'task-2', running: false }]), '');
+    const raw = execFileSync('sh', ['-c', agyTaskStatesScript(conversation, targets)], { env: { ...process.env, HOME: home } }).toString();
+    const samples = taskStateSamples(parseTaskStates(raw), targets, (t1 + 10) * 1000);
+    const byTask = new Map(samples.map(s => [s.taskId, s]));
+    assert.equal(byTask.has('task-2'), false, 'running cron stays running');
+    assert.equal(byTask.has('task-8'), false, 'rewound step with mismatched created time is ignored');
+    assert.deepEqual([byTask.get('task-3')?.status, byTask.get('task-3')?.summary], ['stopped', 'Timer cancelled early: met.']);
+    assert.equal(byTask.get('task-4')?.status, 'completed');
+    assert.equal(byTask.get('task-5')?.status, 'stopped');
+    assert.deepEqual([byTask.get('task-6')?.status, byTask.get('task-6')?.exitCode], ['failed', 3]);
+    assert.deepEqual([byTask.get('task-7')?.status, byTask.get('task-7')?.exitCode], ['completed', 0]);
   } finally { await rm(home, { recursive: true, force: true }); }
 });

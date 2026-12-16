@@ -1,9 +1,10 @@
 import type { ActivityReadTarget, ActivitySample } from '../core/session-activity';
+import type { ActivityState } from '../shared/activity';
 import { activityReadScript } from '../backend/activity-files';
 import { taskFileScript, type TaskOutputWindow } from '../backend/task-output-files';
 import { quoteShell as q } from '../backend/transport';
 import { AGY_DIR, agySqliteScript } from './discovery';
-import { agyDatabasePath } from './step-times';
+import { agyDatabasePath, protobufFields, stepUpdated } from './step-times';
 
 /**
  * Antigravity CLI's commands. One still running after its wait (run_command's WaitMsBeforeAsync, at most 10 s)
@@ -16,6 +17,9 @@ const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const TASK = /^task-\d{1,9}$/;
 /** A step's payload is read up to this size (larger: no output shown for it). */
 export const STEP_OUTPUT_BYTES = 256 * 1024;
+/** Maximum payload size fetched when decoding a finished background task's structured outcome. */
+const TASK_STATE_BYTES = 64 * 1024;
+const GENERIC_STEP_TYPE = 132;
 
 const taskDir = (conversation: string) => `${AGY_DIR}/brain/${q(conversation)}/.system_generated/tasks`;
 
@@ -111,4 +115,107 @@ export function foregroundSamples(payloads: Map<number, { size: number; payload:
     const output = commandOutput(read.payload, command);
     return !output ? [] : [{ taskId: toolId, stamp: `0:${read.size}:0`, tail: output.slice(-4096), clipped: output.length > 4096, lines: outputLines(output) }];
   });
+}
+
+/** A background task step's live status in agy's conversation database (steps table: 2 = running, 3 = done, 4/5 = error, 6 = canceled). */
+export interface AgyTaskState { stepType: number; stepStatus: number; created?: number; ended?: number; payload?: Buffer }
+
+/** Live database state of running background schedules and shells (`task-<step>`): catches tasks agy cancelled or ended
+ * without writing a transcript notice (TimerCondition early cancellation, /tasks cancellation, evicted one-shot timers). */
+export function agyTaskStatesScript(conversation: string, targets: readonly ActivityReadTarget[]): string {
+  const steps = [...new Set(targets
+    .filter(target => target.running && (target.kind === 'schedule' || target.kind === 'shell') && TASK.test(target.taskId))
+    .map(target => Number(target.taskId.slice(5)))
+    .filter(step => Number.isSafeInteger(step) && step >= 0))].slice(0, 8);
+  if (!CONVERSATION.test(conversation) || !steps.length) return '';
+  return agySqliteScript(agyDatabasePath(conversation), q(
+    `select idx, step_type as t, status as s, hex(metadata) as m, case when status >= 3 and length(step_payload) <= ${TASK_STATE_BYTES} then hex(step_payload) else '' end as p from steps where idx in (${steps.join(', ')})`));
+}
+
+export function parseTaskStates(text: string): Map<number, AgyTaskState> {
+  const states = new Map<number, AgyTaskState>();
+  const trimmed = text.trim();
+  if (!trimmed || trimmed === 'none') return states;
+  let rows: unknown;
+  try { rows = JSON.parse(trimmed); } catch { return states; }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const item = row && typeof row === 'object' ? row as Record<string, unknown> : {};
+    const idx = Number(item.idx), stepType = Number(item.t), stepStatus = Number(item.s);
+    if (!Number.isSafeInteger(idx) || idx < 0 || !Number.isSafeInteger(stepType) || !Number.isSafeInteger(stepStatus)) continue;
+    const times = typeof item.m === 'string' ? stepUpdated(item.m) : undefined;
+    const hex = typeof item.p === 'string' && /^(?:[0-9A-Fa-f]{2})+$/.test(item.p) ? item.p : '';
+    states.set(idx, { stepType, stepStatus, ...(times && { created: times.created, ...(times.updated !== undefined && { ended: times.updated }) }),
+      ...(hex && { payload: Buffer.from(hex, 'hex') }) });
+  }
+  return states;
+}
+
+type EndStatus = Exclude<ActivityState, 'running' | 'unobserved'>;
+const fieldBytes = (list: readonly [number, number | Uint8Array][], id: number) => {
+  const value = list.find(([field, data]) => field === id && data instanceof Uint8Array)?.[1];
+  return value instanceof Uint8Array ? value : undefined;
+};
+const fieldNumber = (list: readonly [number, number | Uint8Array][], id: number) => {
+  const value = list.find(([field, data]) => field === id && typeof data === 'number')?.[1];
+  return typeof value === 'number' ? value : undefined;
+};
+const utf8 = (bytes: Uint8Array | undefined) => bytes ? Buffer.from(bytes).toString('utf8') : undefined;
+
+/** Structured outcome from a finished GENERIC step payload (field 140 -> 2 -> 6: Schedule or RunCommand Any). */
+export function genericTaskOutcome(payload: Buffer, stepStatus: number): { status?: EndStatus; exitCode?: number; summary?: string } | undefined {
+  try {
+    const generic = fieldBytes(protobufFields(payload), 140);
+    const result = generic && fieldBytes(protobufFields(generic), 2);
+    if (!result) return;
+    const resultFields = protobufFields(result);
+    const raw = utf8(fieldBytes(resultFields, 1))?.trim();
+    const summary = raw?.replace(/^Duration: [^\n]*(?:\n|$)/, '').trim() || undefined;
+    const anyBytes = fieldBytes(resultFields, 6);
+    if (anyBytes) {
+      const anyFields = protobufFields(anyBytes), typeUrl = utf8(fieldBytes(anyFields, 1)), detail = fieldBytes(anyFields, 2);
+      if (typeUrl === 'type.googleapis.com/exa.cortex.core.tools.Schedule' && detail) {
+        const outcome = utf8(fieldBytes(protobufFields(detail), 2));
+        if (outcome === 'cancelled' || outcome === 'cancelled_early') return { status: 'stopped', ...(summary && { summary }) };
+        if (outcome === 'fired' || outcome === 'completed') return { status: 'completed', ...(summary && { summary }) };
+        if (outcome === 'failed' || outcome === 'error') return { status: 'failed', ...(summary && { summary }) };
+      } else if (typeUrl === 'type.googleapis.com/exa.cortex.core.tools.RunCommand') {
+        if (stepStatus === 6) return { status: 'stopped', ...(summary && { summary }) };
+        if (stepStatus === 3) {
+          const code = detail ? fieldNumber(protobufFields(detail), 1) : undefined;
+          if (code === undefined || code === 0) return { status: 'completed', exitCode: 0, ...(summary && { summary }) };
+          if (code > 0 && code < 0x80000000) return { status: 'failed', exitCode: code, ...(summary && { summary }) };
+          return { status: 'stopped', ...(summary && { summary }) };
+        }
+      }
+    }
+    return summary ? { summary } : undefined;
+  } catch { return; }
+}
+
+/** End-state samples for background schedules/shells whose database step is already finished/cancelled. */
+export function taskStateSamples(states: ReadonlyMap<number, AgyTaskState>, targets: readonly ActivityReadTarget[], now = Date.now()): ActivitySample[] {
+  const out: ActivitySample[] = [];
+  for (const target of targets) {
+    if (!target.running || (target.kind !== 'schedule' && target.kind !== 'shell') || !TASK.test(target.taskId)) continue;
+    const state = states.get(Number(target.taskId.slice(5)));
+    if (!state || state.stepType !== GENERIC_STEP_TYPE || state.stepStatus < 3) continue;
+    const expected = target.createdAt ? Date.parse(target.createdAt) : NaN;
+    if (Number.isFinite(expected) && (state.created === undefined || Math.abs(Math.floor(state.created / 1000) * 1000 - expected) > 2000)) continue;
+    const parsed = state.payload?.length ? genericTaskOutcome(state.payload, state.stepStatus) : undefined;
+    let status = parsed?.status;
+    if (!status) {
+      if (state.stepStatus === 6) status = 'stopped';
+      else if (state.stepStatus === 4 || state.stepStatus === 5) status = 'failed';
+      else if (state.stepStatus === 3) {
+        if (target.kind === 'schedule') status = parsed?.summary && /\bcancel/i.test(parsed.summary) ? 'stopped' : 'completed';
+        else if (state.ended !== undefined && now - state.ended >= 5000) status = 'completed';
+      }
+    }
+    if (!status) continue;
+    out.push({ taskId: target.taskId, stamp: '', tail: '', clipped: false, status,
+      ...(state.ended !== undefined && { endedAt: new Date(state.ended).toISOString() }),
+      ...(parsed?.summary && { summary: parsed.summary }),
+      ...(parsed?.exitCode !== undefined && { exitCode: parsed.exitCode }) });
+  }
+  return out;
 }

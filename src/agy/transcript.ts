@@ -151,9 +151,11 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
       // agent its Prompt each time it fires (core/session-activity.ts: a "schedule" activity).
       const seconds = typeof args.DurationSeconds === 'number' ? args.DurationSeconds : undefined;
       const runs = typeof args.MaxIterations === 'number' ? args.MaxIterations : undefined;
+      const rawCondition = text('TimerCondition')?.trim();
+      const condition = rawCondition && rawCondition !== 'never' ? agyTaskId(rawCondition) ?? rawCondition : undefined;
       return { name: 'Schedule', input: { prompt: text('Prompt') ?? '', ...(seconds !== undefined && { delay_seconds: seconds }),
         ...(text('CronExpression') && { cron: text('CronExpression') }), ...(runs !== undefined && { max_runs: runs }),
-        ...(args.IsDaemon === true && { daemon: true }) } };
+        ...(args.IsDaemon === true && { daemon: true }), ...(condition && { timer_condition: condition }) } };
     }
     case 'manage_task': {
       // Killing or checking one background command: Claude Code's TaskStop and TaskOutput (core/session-activity.ts).
@@ -405,7 +407,9 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId && !agyTaskId(message.sender))
         return chain([{ ...base(), type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: message.text } }]);
       const notice = subagentNotice(message) ?? taskNotice(message, topology) ?? taskMessageNotice(message, topology);
-      return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }]) : meta();
+      const sender = agyTaskId(message.sender) ?? message.sender;
+      return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }])
+        : chain([{ ...base(), type: 'system', subtype: 'agy_step', isMeta: true, agyType: step.type, agyMessageSender: sender }]);
     }
     case 'ERROR_MESSAGE':
       return chain([{ ...base(), type: 'assistant', isApiErrorMessage: true,
