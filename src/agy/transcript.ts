@@ -82,8 +82,8 @@ export class AgyTopology {
   callAt(step: number): string | undefined { return this.calls.get(step); }
   /** The step that answers a tool call (one of the RECENT_CALLS latest). */
   stepOf(call: string): number | undefined { for (const [step, id] of this.calls) if (id === call) return step; }
-  advance(line: LineMeta): StepLink {
-    const id = lineId(this.conversation, line.offset);
+  advance(line: LineMeta, conversation = this.conversation): StepLink {
+    const id = lineId(conversation, line.offset);
     // agy may leave a step out of its transcript (1.5.28: a model call that failed is shown, not written; the next
     // input takes the index after it): then the nearest earlier step there is.
     let parent: string | null = null;
@@ -505,7 +505,7 @@ export function translateLines(lines: TranscriptLine[], context: TranslateContex
     let step: AgyStep;
     try { step = JSON.parse(line.text) as AgyStep; } catch { return []; }
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index) || step.step_index < 0) return [];
-    const link = topology.advance(lineMeta(line, step)), goal = topology.goal;
+    const link = topology.advance(lineMeta(line, step), context.conversation), goal = topology.goal;
     topology.goal = nextGoal(step, goal);
     if (step.type === 'PLANNER_RESPONSE') nameTasks(step, topology);
     return translateStep(step, context, link, goal, topology);

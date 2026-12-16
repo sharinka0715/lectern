@@ -337,8 +337,11 @@ try {
     await page.waitForFunction(id => { const row = document.querySelector('.session-row.active'); return row && row.getAttribute('data-session-id') !== id; }, original, { timeout: 60000 });
     const forked = await page.locator('.session-row.active').getAttribute('data-session-id');
     await page.waitForFunction(id => ['idle', 'working'].includes(document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-status') ?? ''), original, { timeout: 60000 });
+    // Right after /fork (before sending anything in the fork), the pre-fork context must already be visible.
+    await waitReply('REPLY to: hello again', 30000);
     await send('after the fork');
     await waitReply('REPLY to: after the fork');
+    assert.ok(await page.locator('article.message-assistant:not([data-leaving])', { hasText: 'REPLY to: hello again' }).count() > 0, 'pre-fork reply stays visible after post-fork turn');
 
     step('a reply that ends while another conversation shows is unread');
     const sentAt = Date.now();
@@ -367,6 +370,7 @@ try {
     // A new reader of agy's conversation reads it from its tail again (it used to go on from the old one's offset: nothing).
     await waitReply('unread two', 30000);
     await waitReply('REPLY to: after the fork', 30000);
+    await waitReply('REPLY to: hello again', 30000);
     await ready();
     assert.equal(tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_pid}'), panes, 'the panes and their processes are untouched');
 

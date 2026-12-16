@@ -43,11 +43,20 @@
 .acct-usage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(6 * var(--ui-px)) 22px; min-width: 0; }
 .acct-usage-group { display: grid; gap: calc(4 * var(--ui-px)); min-width: 0; }
 .acct-usage-group-name { color: var(--secondary-text); font-size: var(--text-caption); font-weight: var(--fw-semibold); }
-/* Bare (pickers, a machine's row): one line per group, its two windows side by side, no reset lines. */
-.acct-usage[data-bare] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(3 * var(--ui-px)) 16px; }
-.acct-usage[data-bare][data-groups] { grid-template-columns: minmax(0, 1fr); }
-.acct-usage[data-bare] .acct-usage-group { grid-template-columns: 7.2em repeat(2, minmax(0, 1fr)); align-items: center; column-gap: 12px; }
-.acct-usage[data-bare] .acct-meter { grid-template-columns: auto minmax(28px, 1fr) 2.8em; column-gap: 6px; }
+/* Bare (pickers, a machine's row, a new chat's account card): one line per group when room allows, else the group
+   name takes its own line above the two windows so bars and percentages never collide. */
+.acct-usage[data-bare] { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: calc(4 * var(--ui-px)) 18px; }
+.acct-usage[data-bare][data-groups] { container-type: inline-size; grid-template-columns: minmax(0, 1fr); gap: calc(6 * var(--ui-px)); }
+.acct-usage[data-bare] .acct-usage-group { grid-template-columns: 11.5em repeat(2, minmax(0, 1fr)); align-items: center; column-gap: 14px; row-gap: calc(2 * var(--ui-px)); }
+.acct-usage[data-bare] .acct-usage-group-name { white-space: nowrap; }
+.acct-usage[data-bare] .acct-meter { grid-template-columns: auto minmax(28px, 1fr) minmax(2.8em, auto); column-gap: 7px; }
+@container (max-width: 440px) {
+  .acct-usage[data-bare] .acct-usage-group { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .acct-usage[data-bare] .acct-usage-group-name { grid-column: 1 / -1; }
+}
+@container (max-width: 260px) {
+  .acct-usage[data-bare] .acct-usage-group { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Live (green dot) or the latest cache (grey), with when and from where. */
 p.acct-source, .acct-dialog p.acct-source, .pref-section p.acct-source {
@@ -301,7 +310,7 @@ p.acct-usage-none, .pref-section p.acct-usage-none { margin: 0; color: var(--mut
 .acct-machine-account strong { overflow: hidden; color: var(--text); font-size: var(--text-label); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
 .acct-machine-account small { color: var(--muted); font-size: var(--text-caption); }
 .acct-machine-note { color: var(--muted); font-size: var(--text-meta); }
-.acct-machine-usage { grid-column: 2; grid-row: 2; padding-inline-start: calc(26 * var(--ui-font-px)); }
+.acct-machine-usage { display: block; grid-column: 2 / -1; grid-row: 2; padding-inline-start: calc(26 * var(--ui-font-px)); }
 .acct-machine-usage:empty { display: none; }
 .acct-machine-row > .acct-row-action { grid-column: 3; grid-row: 1; justify-self: end; }
 .acct-machine[data-offline] .acct-machine-row { opacity: .7; }
@@ -338,15 +347,20 @@ p.acct-usage-none, .pref-section p.acct-usage-none { margin: 0; color: var(--mut
 .acct-copy-field[data-command] { justify-self: start; min-width: 16em; }
 .acct-copy-field[data-command] code { font-size: var(--text-label); }
 
-/* A new chat's account row (Codex, Antigravity), under the folder card. */
+/* A new chat's account card (Codex, Antigravity), under the folder card: wide enough that Antigravity's
+   two quota groups and bars sit comfortably on one row each without crowding. */
 .draft-account {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(4 * var(--ui-px)) 12px;
-  box-sizing: border-box; min-width: 280px; max-width: min(520px, 100%); margin-top: calc(10 * var(--ui-px)); padding: calc(9 * var(--ui-px)) 12px; border-radius: var(--r-lg);
-  background: var(--page-surface); font-size: var(--text-label); text-align: start;
+  display: grid; gap: calc(8 * var(--ui-px));
+  box-sizing: border-box; width: min(640px, 100%); margin-top: calc(12 * var(--ui-px));
+  padding: calc(11 * var(--ui-px)) 16px; border-radius: var(--r-lg);
+  background: var(--page-surface); box-shadow: inset 0 0 0 1px var(--line);
+  font-size: var(--text-label); text-align: start;
 }
-.draft-account-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
-.draft-account-body { display: grid; gap: calc(4 * var(--ui-px)); min-width: 0; }
-.draft-account-who { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.draft-account-head { display: flex; flex-wrap: wrap; align-items: center; gap: calc(6 * var(--ui-px)) 10px; min-width: 0; }
+.draft-account-label { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
+.draft-account-who { display: inline-flex; flex: 1 1 12em; align-items: center; gap: 7px; min-width: 0; }
 .draft-account-who strong { overflow: hidden; color: var(--text); font-weight: var(--fw-semibold); white-space: nowrap; text-overflow: ellipsis; }
-.draft-account-note { color: var(--muted); font-size: var(--text-meta); }
+.draft-account-note { flex: 1 1 12em; min-width: 0; color: var(--muted); font-size: var(--text-meta); }
+.draft-account-action { flex: none; margin-inline-start: auto; }
+.draft-account-usage { display: grid; gap: calc(6 * var(--ui-px)); min-width: 0; padding-top: calc(8 * var(--ui-px)); border-top: 1px solid var(--line); }
 .draft-account p.acct-source { font-size: var(--text-caption); }

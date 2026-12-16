@@ -10,7 +10,7 @@ const GUIDE: readonly { group: MessageKey; sections: readonly (readonly [string,
   { group: 'help.groupChats', sections: [['typing', 4], ['replies', 4], ['asks', 3], ['rewind', 4]] },
   { group: 'help.groupMulti', sections: [['tabs', 4], ['side', 4]] },
   { group: 'help.groupConnect', sections: [['remote', 3], ['clis', 6]] },
-  { group: 'help.groupMore', sections: [['quit', 3], ['keys', 8]] },
+  { group: 'help.groupMore', sections: [['quit', 3], ['keys', 9]] },
 ];
 const key = (name: string) => `help.${name}` as MessageKey;
 const mod = typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘" : "Ctrl";

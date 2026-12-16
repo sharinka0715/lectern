@@ -5,7 +5,8 @@ import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, splitChat, unfocusedChat, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { closedSide } from "./tabs/side-layout";
 import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections } from "./sidebar-merge";
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
 import { compareSidebarSessions } from "./sidebar-status";
@@ -211,6 +212,24 @@ function bypassNotice(unavailable: NonNullable<ResumedSession['bypassUnavailable
   const key: MessageKey = unavailable.notice ? created ? 'app.bypassDisabledNew' : 'app.bypassDisabled'
     : agent === 'codex' ? created ? 'codex.bypassNotAppliedNew' : 'codex.bypassNotApplied' : created ? 'app.bypassNotAppliedNew' : 'app.bypassNotApplied';
   return t(key, { ...agentWords(agent), mode });
+}
+
+/** Closes the shown tab of the focused area (side panel when focused inside it, otherwise the active chat pane). */
+function closeFocusedTab() {
+  if (document.querySelector("dialog[open]")) return;
+  const current = desktopState();
+  if (document.activeElement instanceof Element && document.activeElement.closest("aside.side-panel")) {
+    const panel = sidePanel(current);
+    const group = panel.groups[panel.active] ?? panel.groups[0];
+    if (panel.open && group?.shown) {
+      updateSidePanel(side => closedSide(side, group.shown!));
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('aside.side-panel .side-group[data-active] .chat-tab[data-shown] .chat-tab-main')?.focus());
+      return;
+    }
+  }
+  const activeView: ChatView = current.split ? current.active : "primary";
+  const shown = current.panes[activeView];
+  if (shown) closeChatTab(activeView, shown);
 }
 
 export default function App() {
@@ -1028,6 +1047,7 @@ function ChatPane({ view, resumes, setResume }: {
     return window.desktop.onMenuAction?.(action=>{
       // The sidebar layout's question first: the menu opens no dialog over it (SidebarLayoutPrompt.tsx).
       if (document.querySelector("dialog.sidebar-layout-prompt[open]") && action !== "togglePet" && action !== "hidePet") return;
+      if (action === "closeTab") closeFocusedTab();
       if(action==="preferences")setPreferencesOpen(true);
       if(action==="help")setHelpOpen(true);
       if(action==="checkForUpdates")checkForUpdatesFromMenu();
@@ -1095,6 +1115,9 @@ function ChatPane({ view, resumes, setResume }: {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (primary && commandKey(event, "w") && !event.shiftKey) {
+        event.preventDefault(); closeFocusedTab(); return;
+      }
       if (primary && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();setSidebarOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());return;
       }

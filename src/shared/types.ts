@@ -747,7 +747,7 @@ export interface RendererDiagnostic {
   data?: Record<string, string | number | boolean | undefined>;
 }
 export type ChatView = 'primary' | 'secondary';
-export type MenuAction = "preferences" | "help" | "checkForUpdates" | "togglePet" | "hidePet" | "petSettings";
+export type MenuAction = "preferences" | "help" | "checkForUpdates" | "togglePet" | "hidePet" | "petSettings" | "closeTab";
 
 export type WindowColors = Record<'light' | 'dark', { background: string; caption: string; symbol: string }>;
 
