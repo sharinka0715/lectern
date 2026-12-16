@@ -35,6 +35,14 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.3',
+    features: [
+      ['新增「设置 → 用量统计」：汇总各机器 Claude Code 每次请求的 token，按日期、模型、文件夹和对话查看，并按 OpenRouter 价格估算费用。',
+        'New Settings → Usage: Claude Code\'s tokens per request on every machine, by day, model, folder and conversation, with the cost estimated at OpenRouter\'s prices.'],
+    ],
+    fixes: [],
+  },
+  {
     version: '0.5.2',
     features: [
       ['设置 → 会话可按 CLI 设置新对话默认启动方式（普通启动或完全放行启动），并按机器与 CLI 设置新对话默认配置文件。',
