@@ -1,16 +1,15 @@
 # Lectern tests. One matrix job runs `npm run test:all` (scripts/test-all.mjs) on
-# each platform: on Linux (xvfb) and macOS the whole offline suite (typecheck, unit
-# tests, build, every desktop e2e) in three shards each, split by step time
+# each platform: on Linux (xvfb) in three shards and on macOS in four shards, split by step time
 # (`--shard i/n`, times in scripts/test-all-plan.mjs; build runs in every shard, and each
-# shard runs its third of the unit tests, cut by file time; the
+# shard runs its share of the unit tests, cut by file time; the
 # slower macOS runner runs two steps at a time, `--jobs 2`); on Windows unit tests,
 # build and the e2e that need no local session, tmux or demo (Windows connects only
 # over SSH; the list is in test-all-plan.mjs). The types are checked once, on Linux
 # (the same compiler and sources everywhere; Linux paths are case-sensitive): the
 # builds only bundle (`npm run bundle`) and macOS and Windows skip the typecheck step
 # (`--skip-typecheck`). The first Linux shard
-# also runs the private-information guard and a dependency audit. A Linux
-# shard takes about 15 minutes, a macOS one about 20. Optionally a packaging smoke test of the unpacked app
+# also runs the private-information guard and a dependency audit. A Linux or macOS
+# shard takes about 15 minutes. Optionally a packaging smoke test of the unpacked app
 # on every platform (on macOS and Linux also the SSH login's askpass relay in the
 # packaged app). Nothing here talks to a real model or SSH host. npm's download
 # cache is cached; tmux (Homebrew, apt) and the pinned Claude Code install in the
@@ -55,8 +54,8 @@ env:
 
 jobs:
   test:
-    # Linux and macOS: the whole suite in three shards each; Windows: a subset (see the top). At most four macOS jobs
-    # at once with the package smoke test (GitHub allows five).
+    # Linux: three shards; macOS: four shards; Windows: a subset (see the top). At most five macOS jobs
+    # at once with the package smoke test (GitHub allows five; release.yml disables the package smoke job).
     name: Tests (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -68,10 +67,11 @@ jobs:
           # The macOS runner is about a third slower: two steps at a time there (test-all --jobs;
           # with three, e2e failed for lack of CPU).
           # Its unit tests (real Antigravity and Codex CLIs, some 250 ms a command as over SSH) take about 30 minutes there
-          # (10 on Linux), a third in each shard: about 20 minutes a shard (CI run 49518544399's times); 40 leaves room.
-          - { name: macOS 1/3, id: macos-1, os: macos-latest, shard: 1/3, jobs: 2, args: --skip-typecheck, timeout: 40 }
-          - { name: macOS 2/3, id: macos-2, os: macos-latest, shard: 2/3, jobs: 2, args: --skip-typecheck, timeout: 40 }
-          - { name: macOS 3/3, id: macos-3, os: macos-latest, shard: 3/3, jobs: 2, args: --skip-typecheck, timeout: 40 }
+          # (10 on Linux), a quarter in each shard: about 15 minutes a shard (CI run 49518544399's times); 40 leaves room.
+          - { name: macOS 1/4, id: macos-1, os: macos-latest, shard: 1/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
+          - { name: macOS 2/4, id: macos-2, os: macos-latest, shard: 2/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
+          - { name: macOS 3/4, id: macos-3, os: macos-latest, shard: 3/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
+          - { name: macOS 4/4, id: macos-4, os: macos-latest, shard: 4/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
           - { name: Windows, id: windows, os: windows-latest, shard: 1/1, args: --skip-typecheck }
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
