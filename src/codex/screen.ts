@@ -89,6 +89,8 @@ export interface CodexHintRow {
   shellMode: boolean;
   /** "Pursuing goal (7s)", "Goal paused (/goal resume)", …: the goal indicator as shown. */
   goal?: string;
+  /** Codex 0.178+ Persistent mode indicator on the hint row ("∞ Persistent", "∞ Persistent (2s)", "∞ Sleeping"). */
+  persistent?: 'idle' | 'working' | 'sleeping';
   /** "⚠ 1 warning · f2 to view". */
   warnings?: number;
   ideContext: boolean;
@@ -354,7 +356,7 @@ function seconds(timer: string): number {
 }
 
 /** The hint row has nothing (a draft in an idle box), or one of its hints or indicators. */
-const HINT_ROW = /\bfor (?:agents|shortcuts)\b|\bto (?:interrupt|queue)\b|^ {2}esc again\b|^ {2}Browsing transcript\b|^ {2}reverse-i-search:|\blatest\b|\? \/ esc close|\bShell mode$|\bPlan mode\b|\bgoal\b|\bGoal\b|⚠ \d|\bIDE(?: context)?$|\? shortcuts$/u;
+const HINT_ROW = /\bfor (?:agents|shortcuts)\b|\bto (?:interrupt|queue)\b|^ {2}esc again\b|^ {2}Browsing transcript\b|^ {2}reverse-i-search:|\blatest\b|\? \/ esc close|\bShell mode$|\bPlan mode\b|\bgoal\b|\bGoal\b|∞ (?:Persistent|Sleeping)\b|⚠ \d|\bIDE(?: context)?$|\? shortcuts$/u;
 const hintRow = (line: string) => !line.trim() || HINT_ROW.test(line);
 const GOAL = /^(?:Pursuing goal|Goal (?:paused|stalled|hit usage limits|unmet|abandoned|achieved))\b.*$/u;
 /** The hint row under the status line: hints at the left, mode indicators right-aligned after a wide gap. */
@@ -374,6 +376,8 @@ export function readHintRow(line: string): CodexHintRow {
     else if (/^IDE(?: context)?$/u.test(item)) result.ideContext = true;
     else if (warnings) result.warnings = Number(warnings[1]);
     else if (GOAL.test(item)) result.goal = item;
+    else if (item === '∞ Sleeping') result.persistent = 'sleeping';
+    else if (/^∞ Persistent(?:\s+\([^)]*\))?$/u.test(item)) result.persistent = item.includes('(') ? 'working' : 'idle';
   }
   return result;
 }
@@ -468,6 +472,7 @@ export function parseCodexScreen(capture: string): CodexScreen {
       if (above.asyncSummary) result.asyncSummary = above.asyncSummary;
       if (!result.busy && (result.hints?.interrupt || result.hints?.queueHint)) result.busy = { source: 'hint' };
       if (!result.busy && result.statusLine?.runState && RUNNING.has(result.statusLine.runState)) result.busy = { source: 'run-state' };
+      if (!result.busy && (result.hints?.persistent === 'working' || result.hints?.persistent === 'sleeping')) result.busy = { source: 'hint' };
     }
   }
   // The async question view in place of the box (its hints are no dialog's): the busy row and pending inputs above it.

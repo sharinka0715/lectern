@@ -57,11 +57,16 @@ test('codex persistent: a long turn at work through its sleeps, a steer sent now
     const sleeping = await until(async () => { const result = await read(id); return codexRead(result)?.screen.busy?.source === 'run-state' ? result : undefined; }, 'no busy row while it sleeps after the message');
     assert.deepEqual([sleeping.nativeStatus, sleeping.session.status, codexRead(sleeping)?.screen.statusLine?.runState], ['busy', 'working', 'Working']);
     assert.ok((sleeping.statusLine?.inputTokens ?? 0) > 0 && (sleeping.statusLine?.contextWindowSize ?? 0) > 0, `the context while it sleeps: ${JSON.stringify(sleeping.statusLine)}`);
-    // Sent meanwhile: queued (Tab), as during any reply; the fake has not seen it; "send now" steers it in.
+    // Sent meanwhile: Codex 0.178+ Persistent turns steer at once (no queue); 0.177 queues (Tab) and "send now" steers.
+    const steerOnly = !!codexRead(sleeping)?.screen.hints?.persistent;
     await backend.sendMessage(workspace, id, 'steer note');
-    const queued = await until(async () => { const result = await read(id); return codexRead(result)?.screen.pending?.queued.some(item => item.text === 'steer note') ? result : undefined; }, 'the message queued');
-    assert.ok(!asked('steer note'));
-    await backend.turnAction(workspace, id, queued.session.paneId!, queued.panePid!, { kind: 'flushQueue' });
+    if (steerOnly) {
+      assert.equal(codexRead(sleeping)?.screen.hints?.persistent, 'sleeping');
+    } else {
+      const queued = await until(async () => { const result = await read(id); return codexRead(result)?.screen.pending?.queued.some(item => item.text === 'steer note') ? result : undefined; }, 'the message queued');
+      assert.ok(!asked('steer note'));
+      await backend.turnAction(workspace, id, queued.session.paneId!, queued.panePid!, { kind: 'flushQueue' });
+    }
     await until(() => asked('steer note') || undefined, 'the steer in the next request (its sleep ended early)', 15_000);
     await until(async () => (await read(id), said('Noted: steer seen.') || undefined), 'the answer to it');
     const steer = display.getMessages().find(message => message.role === 'user' && message.text === 'steer note');
@@ -119,9 +124,12 @@ test('codex persistent over a slow link (250 ms a command): queued during a slee
     // The request answered with the async message and the long sleep.
     await until(() => fake.requests.some(request => request.plan === 'persist' && request.step === 2) || undefined, 'the long sleep', 60_000);
     const sleeping = await until(async () => { const result = await backend.readSession(workspace, id); return codexRead(result)?.screen.busy?.source === 'run-state' ? result : undefined; }, 'asleep', 60_000);
+    const steerOnly = !!codexRead(sleeping)?.screen.hints?.persistent;
     await backend.sendMessage(workspace, id, 'steer note');
-    await until(async () => codexRead(await backend.readSession(workspace, id))?.screen.pending?.queued.some(item => item.text === 'steer note') || undefined, 'queued', 60_000);
-    await backend.turnAction(workspace, id, sleeping.session.paneId!, sleeping.panePid!, { kind: 'flushQueue' });
+    if (!steerOnly) {
+      await until(async () => codexRead(await backend.readSession(workspace, id))?.screen.pending?.queued.some(item => item.text === 'steer note') || undefined, 'queued', 60_000);
+      await backend.turnAction(workspace, id, sleeping.session.paneId!, sleeping.panePid!, { kind: 'flushQueue' });
+    }
     await until(() => fake.requests.filter(request => request.plan === 'persist' && request.step === 3).length >= 2 || undefined, 'its answer, then the next sleep', 60_000);
     await until(async () => codexRead(await backend.readSession(workspace, id))?.screen.busy?.source === 'run-state' || undefined, 'asleep again', 60_000);
     await backend.turnAction(workspace, id, sleeping.session.paneId!, sleeping.panePid!, { kind: 'stop' });

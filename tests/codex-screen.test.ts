@@ -205,3 +205,34 @@ test("codex status: a title's spinner over an idle box works, unless the status 
   assert.equal(plain.statusLine?.runState, undefined);
   assert.deepEqual([codexScreenStatus(plain, '⠸ project'), codexScreenStatus(plain, 'project')], ['working', 'idle']);
 });
+
+test('codex screen: 0.178+ Persistent hint-row indicators (idle, working, sleeping) and draft without left hints', () => {
+  assert.equal(readHintRow('  ← for agents · ? for shortcuts                     ∞ Persistent · ⚠ 1 warning · f2 to view').persistent, 'idle');
+  assert.equal(readHintRow('  esc to interrupt                                                    ∞ Persistent (2s)').persistent, 'working');
+  assert.equal(readHintRow('  ← for agents · ? for shortcuts                       ∞ Sleeping · ⚠ 1 warning · f2 to view').persistent, 'sleeping');
+  assert.equal(readHintRow('                                                                           ∞ Sleeping').persistent, 'sleeping');
+  // Sleeping with a draft in the box: the hint row holds only "∞ Sleeping" at the right, not leaked into statusLine.unknown.
+  const rule = '─'.repeat(100);
+  const sleepingDraft = parseCodexScreen([
+    '• Heads up: still watching.',
+    rule,
+    '› draft while sleep',
+    rule,
+    '  Fake Astra · persistent · Working · Context 0% used · Ask for approval · Workspace · Standard',
+    '                                                                                      ∞ Sleeping',
+  ].join('\n'));
+  assert.equal(sleepingDraft.hints?.persistent, 'sleeping');
+  assert.deepEqual(sleepingDraft.statusLine?.unknown, []);
+  assert.equal(sleepingDraft.busy?.source, 'run-state');
+  // Without Lectern's status line run-state, ∞ Sleeping / ∞ Persistent (2s) still reports busy.
+  const noRunState = parseCodexScreen([
+    '• Heads up: still watching.',
+    rule,
+    '› Ask Codex to do anything',
+    rule,
+    '  Fake Astra · persistent',
+    '  ← for agents · ? for shortcuts                                                      ∞ Sleeping',
+  ].join('\n'));
+  assert.equal(noRunState.busy?.source, 'hint');
+  assert.equal(codexScreenStatus(noRunState), 'working');
+});

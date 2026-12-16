@@ -49,7 +49,8 @@ export const codexScreenAdapter: CliScreenAdapter<CodexRead> = {
   turnControls: (read, memory, controls) => {
     const box = read.screen.composer;
     const restoredDraft = memory?.restoredDraft && box && !box.empty && !read.screen.busy && (box.folded || flat(box.text) === flat(memory.restoredDraft)) ? memory.restoredDraft : undefined;
-    return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy };
+    const steerOnly = controls.running && !!read.screen.hints?.persistent;
+    return { ...controls, ...(restoredDraft && { restoredDraft }), draftOccupied: !!box && !box.empty && !restoredDraft && !read.screen.busy, ...(steerOnly && { steerOnly }) };
   },
 };
 

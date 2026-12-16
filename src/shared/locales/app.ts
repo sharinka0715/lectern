@@ -132,6 +132,7 @@ export const app = {
   queueTip: ['这条消息排在当前回复之后，{assistant} 回复完这一轮再处理它。\n排队的消息列在输入框上方，也可以在那里点「立即发送队列」。\n快捷键：Enter', 'This message waits until {assistant} finishes the current turn.\nQueued messages are listed above the input box, where "Send queue now" sends them at once.\nShortcut: Enter'],
   steer: ['立即引导', 'Steer now'],
   steerTip: ['把这条消息插入正在进行的回复：{assistant} 在下一步就会看到它并调整方向，不用等这一轮结束。\n适合补充要求或纠正方向。\n快捷键：Ctrl / ⌘ + Enter', 'Insert this message into the running reply: {assistant} sees it at its next step and adjusts, without waiting for the turn to end.\nGood for adding requirements or correcting course.\nShortcut: Ctrl / ⌘ + Enter'],
+  steerOnlyTip: ['这一轮持续运行中，消息不会排到轮次结束，会直接插入当前回复并唤醒等待中的 {assistant}。\n快捷键：Enter', 'This turn runs continuously: the message steers the running reply right away and wakes {assistant} if it is waiting.\nShortcut: Enter'],
   stop: ['停止生成', 'Stop'],
   stopTip: ['中断 {assistant} 当前这一轮（相当于在终端里按 Esc）。\n已经完成的操作不会撤销；对话保持打开，可以接着发送。', "Interrupt {assistant}'s current turn (like pressing Esc in the terminal).\nCompleted actions are not undone; the conversation stays open for more messages."],
   send: ['发送消息', 'Send'],

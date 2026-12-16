@@ -29,6 +29,8 @@ export interface TurnControls {
   draftOccupied?: boolean;
   /** /compact is running: a message can only wait in the queue (no steering, no "send now"). */
   compacting?: boolean;
+  /** Codex 0.178+ Persistent turn: Codex steers every message into the running turn (no end-of-turn queue). */
+  steerOnly?: boolean;
 }
 
 export type TurnAction =

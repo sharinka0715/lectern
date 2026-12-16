@@ -564,6 +564,8 @@ function ChatPane({ view, resumes, setResume }: {
   const inTurn = !!controls?.running;
   /** /compact is running: a draft can only be queued until the summary is written. */
   const compacting = inTurn && !!controls?.compacting;
+  /** Codex 0.178+ Persistent turn: Codex steers every message into the running turn instead of queueing it. */
+  const steerOnly = inTurn && !compacting && !!controls?.steerOnly;
   /** A draft typed during a reply: it can be queued or steer the reply (icon buttons by the stop button). */
   /** `/goal …` runs at once even during a reply (Claude Code never queues it): no queue or steer buttons. */
   const goalDraft = !!goalCommand(draft);
@@ -1532,7 +1534,7 @@ function ChatPane({ view, resumes, setResume }: {
     try {
       if (turnInput && paneId && snapshot?.panePid) {
         const action: TurnAction = restoredDraft ? {kind:'sendRestored',text:sent,original:restoredDraft}
-          : goalCommand(sent) ? {kind:'command',text:sent.trim()} : {kind:mode,text:sent};
+          : goalCommand(sent) ? {kind:'command',text:sent.trim()} : {kind: steerOnly ? 'steer' : mode, text:sent};
         await window.desktop.turnAction(workspace.id,sessionId,paneId,snapshot.panePid,action);
       } else await window.desktop.sendMessage(workspace.id, sessionId, sent);
       if (
@@ -2638,7 +2640,7 @@ function ChatPane({ view, resumes, setResume }: {
               aria-label={t('app.messageLabel', agentWords(workspace?.agent))}
               placeholder={promptSuggestion ?? composerPlaceholder({
                 workspace: !!workspace, sessionId: !!sessionId, snapshot: !!snapshot, paneId: !!paneId,
-                canSend, inTurn, compacting, terminalLocked, draftOccupied: !!controls?.draftOccupied,
+                canSend, inTurn, compacting, steerOnly, terminalLocked, draftOccupied: !!controls?.draftOccupied,
                 settingBusy: settingUIBusy || !!snapshot?.settingBusy, trustBusy: !!snapshot?.trustBusy,
                 questionBusy, rewind: !!controls?.rewind, busy, permission: !!permission,
                 status: activeStatus, navigationStatus: snapshot?.navigationStatus,
@@ -2679,7 +2681,7 @@ function ChatPane({ view, resumes, setResume }: {
                 if (isEnterKey(event) && !event.shiftKey) {
                   event.preventDefault();
                   if (uploading) { showToast(t('app.stillUploading')); return; }
-                  void send((event.ctrlKey || event.metaKey) && !compacting ? "steer" : "queue");
+                  void send(steerOnly || ((event.ctrlKey || event.metaKey) && !compacting) ? "steer" : "queue");
                 }
               }}
             />
@@ -2708,12 +2710,12 @@ function ChatPane({ view, resumes, setResume }: {
             <div className="composer-controls">
                 {/* During a reply a draft can wait for the turn or steer it now. */}
                 {turnDraft && <>
-                  <button type="button" className="composer-turn-action" aria-label={t('app.queue')}
+                  {!steerOnly && <button type="button" className="composer-turn-action" aria-label={t('app.queue')}
                     {...(compacting ? tip(t('app.queue'), t('app.queueCompactingTip'))
                       : tip(t('app.queue'), t('app.queueTip', words)))}
-                    disabled={!canSend || sending || uploading} onClick={() => void send("queue")}><ListEnd size={17} /></button>
+                    disabled={!canSend || sending || uploading} onClick={() => void send("queue")}><ListEnd size={17} /></button>}
                   {!compacting && <button type="button" className="composer-turn-action" aria-label={t('app.steer')}
-                    {...tip(t('app.steer'), t('app.steerTip', words))}
+                    {...tip(t('app.steer'), t(steerOnly ? 'app.steerOnlyTip' : 'app.steerTip', words))}
                     disabled={!canSend || sending || uploading} onClick={() => void send("steer")}><Navigation size={15} /></button>}
                 </>}
                 {/* A prompt a stop put back is sent from here, even while Claude Code stays busy with background work. */}

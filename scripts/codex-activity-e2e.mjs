@@ -181,7 +181,7 @@ try {
     await ownWords('a subagent in the task column');
     fake.release('child');
     await column.locator('[data-subagent-detail][data-state="completed"]').waitFor({ timeout: 40000 });
-    await page.locator('.notice-banner').waitFor({ state: 'detached', timeout: 20000 });
+    await page.locator('.notice-banner:not(.host-tools-outdated)').waitFor({ state: 'detached', timeout: 20000 });
     await backgroundRow.waitFor({ state: 'detached', timeout: 15000 });
     await page.locator('details.task-notice', { hasText: 'Agent "/root/helper" completed' }).first().waitFor({ timeout: 15000 });
     await closeSide(page);

@@ -71,7 +71,7 @@ try {
     await page.locator('.draft-settings button[data-setting-kind="effort"]').click();
     const persistent = page.locator('.setting-options button[role="option"]').filter({ has: page.locator('strong', { hasText: /^persistent$/ }) });
     const note = await persistent.innerText();
-    assert.match(note, /长时间运行：一轮可能持续数小时[\s\S]*立即发送队列[\s\S]*停止结束这一轮/);
+    assert.match(note, /长时间运行：一轮可能持续数小时[\s\S]*插话[\s\S]*停止结束这一轮/);
     await persistent.click();
     await ownWords('the level menu');
 
@@ -104,14 +104,22 @@ try {
     assert.equal(await reply.locator('.activity-verb', { hasText: /^send_message_to_user_async$/ }).count(), 0, 'no card for the async message\'s tool');
     await ownWords('the long turn');
 
-    step('a message sent meanwhile waits in the queue; sent now, it steers in and wakes the turn from its sleep');
+    step('a message sent meanwhile steers in and wakes the turn from its sleep');
     await ready();
     await input().fill('steer note');
-    await page.locator('form.composer .composer-turn-action').first().click();
-    const queue = page.locator('section.turn-queue:not([data-leaving])');
-    await queue.waitFor({ timeout: 15000 });
-    assert.ok(!asked('steer note'), 'not sent to the model yet');
-    await queue.getByRole('button', { name: '立即发送队列' }).click();
+    const actions = page.locator('form.composer .composer-turn-action');
+    await actions.first().waitFor({ timeout: 15000 });
+    if (/∞ (?:Sleeping|Persistent)/.test(screen())) {
+      assert.equal(await actions.count(), 1, 'Codex 0.178+ Persistent turn offers steer only (no queue button)');
+      assert.equal(await actions.first().getAttribute('aria-label'), '立即引导');
+      await actions.first().click();
+    } else {
+      await actions.first().click();
+      const queue = page.locator('section.turn-queue:not([data-leaving])');
+      await queue.waitFor({ timeout: 15000 });
+      assert.ok(!asked('steer note'), 'not sent to the model yet');
+      await queue.getByRole('button', { name: '立即发送队列' }).click();
+    }
     await page.locator('article.message-user:not([data-leaving])', { hasText: 'steer note' }).waitFor({ timeout: 30000 });
     await waitReply('Noted: steer seen.', 30000);
     assert.equal(await rowState(id), 'working');

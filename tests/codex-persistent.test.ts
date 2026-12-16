@@ -88,3 +88,21 @@ test('persistent: unread from an answer the turn goes on after, or an async mess
   // Commentary and work alone are no reply.
   assert.equal(ends(file.bytes.subarray(0, end('"text":"Looking into it."'))), '-');
 });
+
+test('persistent 0.178+: codexScreenAdapter sets steerOnly only while a Persistent turn runs', () => {
+  const rule = '─'.repeat(100);
+  const sleeping = parseCodexScreen([
+    '• Heads up: still watching.', rule, '› Ask Codex to do anything', rule,
+    '  Fake Astra · persistent · Working · Context 0% used · Ask for approval · Workspace · Standard',
+    '  ← for agents · ? for shortcuts                                                      ∞ Sleeping',
+  ].join('\n'));
+  const idlePersistent = parseCodexScreen([
+    rule, '› Ask Codex to do anything', rule,
+    '  Fake Astra · persistent · Ready · Context 0% used · Ask for approval · Workspace · Standard',
+    '  ← for agents · ? for shortcuts                                                    ∞ Persistent',
+  ].join('\n'));
+  const oldSleeping = parseCodexScreen(screen('async-sleep'));
+  assert.equal(codexScreenAdapter.turnControls({ screen: sleeping }, undefined, { running: true, canStop: true, queued: [] }).steerOnly, true);
+  assert.equal(codexScreenAdapter.turnControls({ screen: idlePersistent }, undefined, { running: false, canStop: false, queued: [] }).steerOnly, undefined);
+  assert.equal(codexScreenAdapter.turnControls({ screen: oldSleeping }, undefined, { running: true, canStop: true, queued: [] }).steerOnly, undefined);
+});

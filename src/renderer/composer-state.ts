@@ -28,7 +28,7 @@ export function composerPlaceholder(input: Parameters<typeof placeholderKey>[0] 
 }
 function placeholderKey(input: {
   workspace: boolean; sessionId: boolean; snapshot: boolean; paneId: boolean;
-  canSend: boolean; inTurn: boolean; compacting?: boolean; terminalLocked: boolean; draftOccupied: boolean;
+  canSend: boolean; inTurn: boolean; compacting?: boolean; steerOnly?: boolean; terminalLocked: boolean; draftOccupied: boolean;
   settingBusy: boolean; trustBusy: boolean; questionBusy: boolean; rewind: boolean; busy: boolean; permission?: boolean;
   status: SessionStatus; navigationStatus?: NavigationSessionStatus;
   /** A new chat with nothing started yet; the folder still being read; its launch. */
@@ -49,6 +49,7 @@ function placeholderKey(input: {
   if (input.terminalLocked) return 'composer.terminalTakenOver';
   if (input.draftOccupied) return 'composer.draftInTerminal';
   if (input.canSend) return input.compacting ? 'composer.compactingQueue'
+    : input.steerOnly ? 'composer.steerOnly'
     : input.inTurn ? 'composer.steerOrQueue' : 'composer.chatPrompt';
   if (input.settingBusy) return 'composer.switchingSetting';
   if (input.trustBusy) return 'composer.handlingTrust';

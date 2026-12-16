@@ -2,8 +2,8 @@
  * modes. Shown text says Codex CLI or Codex. */
 export const codexModels = {
   // Notes Lectern adds to a level's own words in the level menus (ModelChoice.effortNotes, effortDescription).
-  persistentNote: ['长时间运行：一轮可能持续数小时，Codex 会等一段时间再检查，答复后仍继续跟进；其间发的消息排到这一轮结束，点「立即发送队列」插话可让它马上看到，点停止结束这一轮',
-    'Long-running: a turn can last for hours; Codex waits and checks again, and keeps following up after it answers. A message sent meanwhile waits until the turn ends: "Send queue now" steers it in at once, and Stop ends the turn'],
+  persistentNote: ['长时间运行：一轮可能持续数小时，Codex 会等一段时间再检查，答复后仍继续跟进；其间发的消息会直接插话让它马上看到，点停止结束这一轮',
+    'Long-running: a turn can last for hours; Codex waits and checks again, and keeps following up after it answers. A message sent meanwhile steers it in at once, and Stop ends the turn'],
   fasterUsageNote: ['更快消耗额度', 'Uses up quota faster'],
   // Permission modes (codexExecutionMode): Codex's presets and approval policies.
   modeAskForApproval: ['请求批准', 'Ask for approval'],

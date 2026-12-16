@@ -1134,7 +1134,9 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       }
     }
     // A command (`command`: /goal, /rename while a reply runs) goes in at once with Enter (Codex runs those mid-turn).
-    const key = busy && mode !== 'steer' && mode !== 'command' ? 'Tab' : 'Enter';
+    // Codex 0.178+ Persistent turns steer every message (no end-of-turn queue): send Enter so nothing stale enters queued memory.
+    const steerOnly = !!(before?.hints?.persistent || landed.hints?.persistent);
+    const key = busy && !steerOnly && mode !== 'steer' && mode !== 'command' ? 'Tab' : 'Enter';
     await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
     // The key bound to the box holding the paste; refused, again while the box still holds it (three times at most).
     let after: string | undefined;

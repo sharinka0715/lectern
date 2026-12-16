@@ -45,6 +45,8 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['缺少 UTF-8 locale 时，含中文等非 ASCII 路径的目录下三端对话不再丢失侧栏运行状态与圆点。',
         'Conversations in non-ASCII folders no longer lose sidebar running states and dots when launched without a UTF-8 locale.'],
+      ['适配 Codex CLI 0.178.0 的 Persistent 模式状态识别与运行中直接插话发送。',
+        'Recognizes Codex CLI 0.178.0 Persistent mode indicators and steers messages directly during running Persistent turns.'],
     ],
   },
   {

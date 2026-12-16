@@ -14,6 +14,7 @@
 // default ADC catalog (as 1.5.29 always did).
 import { createServer } from 'node:http';
 import { TLSSocket } from 'node:tls';
+import { gunzipSync } from 'node:zlib';
 
 const model = (id, displayName) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
   inputTokenLimit: 1000000, outputTokenLimit: 65536 });
@@ -71,7 +72,12 @@ export function startGateway({ port = 0, plans = {}, log = () => {}, extraModels
   };
   const server = createServer(async (req, res) => {
     // Decoded as a whole: a character split between two chunks would read as two replacement characters.
-    const body = await new Promise(resolve => { const parts = []; req.on('data', part => parts.push(part)); req.on('end', () => resolve(Buffer.concat(parts).toString('utf8'))); });
+    // agy 1.5.32+ sends gzip-compressed Vertex AI request bodies (content-encoding: gzip).
+    const raw = await new Promise(resolve => { const parts = []; req.on('data', part => parts.push(part)); req.on('end', () => resolve(Buffer.concat(parts))); });
+    const encoding = String(req.headers['content-encoding'] ?? '').toLowerCase();
+    let payload = raw;
+    if (encoding === 'gzip' && raw.length) { try { payload = gunzipSync(raw); } catch { /* fall back to raw */ } }
+    const body = payload.toString('utf8');
     if (delay && req.headers.host?.split(':')[0] === BAIC) await sleep(delay);
     if (req.headers.host?.split(':')[0] === BAIC) { res.writeHead(403, { 'content-type': 'application/json' }); res.end(JSON.stringify(BAIC_DISABLED)); return; }
     if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ models })); return; }
