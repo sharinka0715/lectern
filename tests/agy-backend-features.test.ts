@@ -141,6 +141,33 @@ for (const latency of [0, ROUND_TRIP_MS]) test(`agy backend: settings file, suba
     assert.ok(sessions.find(session => session.id === fork.id)?.paneId === fork.paneId);
     assert.ok(sessions.find(session => session.id === id)?.paneId === original.paneId);
 
+    // Pre-fork context shows in the fork right after /fork (before any post-fork message), excludes post-fork turns in
+    // the original, and appends new fork turns seamlessly on top of the inherited history.
+    const forkDisplay = new MessageDisplay(fork.id);
+    const forkRead1 = await backend.readSession(workspace, fork.id);
+    forkDisplay.ingestJsonl(forkRead1.jsonl, forkRead1.reset, !!forkRead1.olderCursor);
+    assert.ok(forkDisplay.getMessages().some(m => m.role === 'user' && m.text.includes('PICK one')), 'fork shows pre-fork prompt immediately');
+    assert.ok(forkDisplay.getMessages().some(m => m.role === 'assistant' && m.text.includes('Got it.')), 'fork shows pre-fork reply immediately');
+    await idleBox(fork.id, 'an idle box in the fork');
+    await backend.sendMessage(workspace, fork.id, 'fork follow up');
+    await until(async () => {
+      const next = await backend.readSession(workspace, fork.id);
+      forkDisplay.ingestJsonl(next.jsonl, next.reset, next.reset ? !!next.olderCursor : undefined);
+      return forkDisplay.getMessages().some(m => m.role === 'assistant' && m.text.includes('REPLY to: fork follow up')) || undefined;
+    }, 'fork follow up reply');
+    assert.ok(forkDisplay.getMessages().some(m => m.role === 'assistant' && m.text.includes('Got it.')), 'pre-fork reply stays after sending in fork');
+    // Continuing the original after fork must not leak into a fresh read of the fork.
+    await idleBox(id, 'the resumed original before post-fork turn');
+    await backend.sendMessage(workspace, id, 'original only after fork');
+    await until(async () => (await read(id), replies().some(text => text.includes('REPLY to: original only after fork')) || undefined), 'original post-fork reply');
+    backend.resetRead(workspace.id, fork.id);
+    const forkFresh = new MessageDisplay(fork.id);
+    const forkRead2 = await backend.readSession(workspace, fork.id);
+    forkFresh.ingestJsonl(forkRead2.jsonl, forkRead2.reset, !!forkRead2.olderCursor);
+    assert.ok(forkFresh.getMessages().some(m => m.role === 'assistant' && m.text.includes('Got it.')), 'pre-fork reply survives fresh read');
+    assert.ok(forkFresh.getMessages().some(m => m.role === 'assistant' && m.text.includes('REPLY to: fork follow up')), 'post-fork reply survives fresh read');
+    assert.equal(forkFresh.getMessages().some(m => m.text.includes('original only after fork')), false, 'original post-fork message must not leak into fork');
+
     // A saved conversation: renamed in a private resumed pane, then listed with its new title.
     const resumed = await idleBox(id, 'the resumed original');
     assert.equal((await backend.closeSession(workspace, id, resumed.session.paneId!, resumed.panePid!))?.title, 'Renamed live');

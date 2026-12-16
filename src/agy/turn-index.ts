@@ -35,6 +35,7 @@ function says(s,   v) { v = s; gsub(/\\\\[nrt]/, "", v); gsub(/^ +/, "", v); ret
   len = length($0) + 1
   if (match($0, /"step_index":[0-9]+/)) {
     s = substr($0, RSTART + 13, RLENGTH - 13) + 0; k = sprintf("%.0f", o)
+    step[k] = s
     t = match($0, /"type":"[A-Z_]+"/) ? substr($0, RSTART + 8, RLENGTH - 9) : ""
     # The line with the index one less, or less still where agy left steps out (AgyTopology).
     p = ""
@@ -74,9 +75,10 @@ function opening(m,   i, x, open, busy, held) {
   return held
 }
 END {
-  n = 0; cur = TIP; steps = 0; m = 0; answered = 0; stop = ""
+  n = 0; cur = TIP; steps = 0; m = 0; answered = 0; stop = ""; root = ""
   while (cur != "" && (cur in par) && steps++ <= NR) {
     if (kind[cur] == "C") { stop = cur; break }
+    root = cur
     if (kind[cur] == "A") { answered = 1; seq[m++] = cur }
     if (kind[cur] == "P") { n++; found[n] = cur; first[n] = opening(m); said_to[n] = answered; m = 0; answered = 0 }
     cur = par[cur]
@@ -88,6 +90,7 @@ END {
     if (first[j] != "") printf "R\\t%s\\n", text[first[j]]
   }
   if (stop != "") printf "C\\t%s\\t%s\\n", stop, stamp[stop]
+  else if (root != "") printf "S\\t%d\\n", step[root]
 }`;
 
 /** The scan of `path` (a shell word) before `before`, walked back from the line at offset `tip`; "changed" when the
@@ -125,7 +128,7 @@ function promptOf(head: string, whole: boolean, offset: number, context: Transla
 }
 
 /** The output of AGY_TURN_INDEX_AWK as the rail's scan: the turns, oldest first, and the compaction it stopped at. */
-export function parseAgyTurnIndex(output: string, context: TranslateContext): TurnScan {
+export function parseAgyTurnIndex(output: string, context: TranslateContext, logicalStart = 0): TurnScan {
   const lines = output.split('\n'), conversation = context.conversation;
   const candidates: { offset: number; timestamp: string; found?: ReturnType<typeof promptOf>; answered: boolean; reply: string }[] = [];
   let compaction: TurnScan['compaction'];
@@ -133,7 +136,7 @@ export function parseAgyTurnIndex(output: string, context: TranslateContext): Tu
     const line = lines[i];
     if (line.startsWith('C\t')) {
       const [, offset, timestamp] = line.split('\t');
-      if (/^\d+$/.test(offset)) compaction = { uuid: boundaryId(conversation, +offset), offset: +offset, ...(timestamp && { timestamp }) };
+      if (/^\d+$/.test(offset)) compaction = { uuid: boundaryId(conversation, +offset), offset: logicalStart + +offset, ...(timestamp && { timestamp }) };
       continue;
     }
     if (!line.startsWith('T\t')) continue;
@@ -153,9 +156,18 @@ export function parseAgyTurnIndex(output: string, context: TranslateContext): Tu
     answered ||= candidate.answered;
     reply = candidate.reply || reply;
     if (!found || found.command && !answered) continue;
-    entries.unshift({ uuid: lineId(conversation, candidate.offset), offset: candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }),
+    entries.unshift({ uuid: lineId(conversation, candidate.offset), offset: logicalStart + candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }),
       prompt: found.prompt, ...(reply && { reply }) });
     answered = false; reply = '';
   }
   return { entries, ...(compaction && { compaction }) };
+}
+
+/** The step_index of the earliest line walked by `AGY_TURN_INDEX_AWK` when it stopped before a compaction (used to step into an earlier fork segment). */
+export function parseAgyTurnRootStep(output: string): number | undefined {
+  for (const line of output.split('\n')) {
+    if (!line.startsWith('S\t')) continue;
+    const step = Number(line.slice(2).trim());
+    if (Number.isSafeInteger(step) && step >= 0) return step;
+  }
 }
