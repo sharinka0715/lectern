@@ -91,8 +91,8 @@ export const help = {
   tabs2How: ['双击对话或双击页签标题；在对话里发送、作答之后也会自动固定。',
     'Double-click the conversation or its tab title. Sending or answering in it keeps it open too.'],
   tabs3: ['切换和关闭', 'Switch and close'],
-  tabs3How: ['`Ctrl+Tab` 切换，点 × 或按中键关闭；关闭页签不会结束对话。',
-    '`Ctrl+Tab` switches; × or the middle button closes. Closing a tab does not end the conversation.'],
+  tabs3How: ['`Ctrl+Tab` 切换，`{mod}+W`、点 × 或按中键关闭；关闭页签不会结束对话。',
+    '`Ctrl+Tab` switches; `{mod}+W`, × or the middle button closes. Closing a tab does not end the conversation.'],
   tabs4: ['分屏', 'Split view'],
   tabs4How: ['把页签或对话拖到窗口边缘，或在命令中心选「并排打开对话」。',
     'Drag a tab or a conversation to an edge of the window, or choose "Open conversations side by side" in the command center.'],
@@ -168,4 +168,6 @@ export const help = {
   keys7How: ['`Esc`', '`Esc`'],
   keys8: ['收起或展开右侧栏', 'Hide or show the side panel'],
   keys8How: ['`Ctrl+Alt+B`', '`Ctrl+Alt+B`'],
+  keys9: ['关闭当前页签', 'Close current tab'],
+  keys9How: ['`{mod}+W`', '`{mod}+W`'],
 } as const;

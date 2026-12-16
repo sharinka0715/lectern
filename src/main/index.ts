@@ -993,6 +993,12 @@ async function boot() {
     if (workspace && !demo) accounts?.observe(snapshot, workspace);
   };
   const onMenuAction = (action: MenuAction) => {
+    if (action === 'closeTab') {
+      if (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()) {
+        window.webContents.send('lectern:menu-action', action);
+      }
+      return;
+    }
     if (!window) {
       const opened = createWindow();
       opened.webContents.once('did-finish-load', () => opened.webContents.send('lectern:menu-action', action));

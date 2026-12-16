@@ -27,7 +27,8 @@ export function installApplicationMenu(onAction: (action: MenuAction) => void, p
     label: t('menu.file'),
     submenu: [
       ...(mac ? [] : [preferences, { type: 'separator' as const }]),
-      { role: 'close', label: t('menu.closeWindow') },
+      { label: t('menu.closeTab'), accelerator: 'CmdOrCtrl+W', click: () => onAction('closeTab') },
+      { role: 'close', label: t('menu.closeWindow'), accelerator: 'CmdOrCtrl+Shift+W' },
       ...(mac ? [] : [{ role: 'quit' as const, label: t('menu.quit') }]),
     ],
   }, {

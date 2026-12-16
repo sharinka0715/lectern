@@ -11,6 +11,7 @@ export const menu = {
   openApp: ['打开 Lectern', 'Open Lectern'],
   quitApp: ['退出 Lectern', 'Quit Lectern'],
   file: ['文件', 'File'],
+  closeTab: ['关闭页签', 'Close Tab'],
   closeWindow: ['关闭窗口', 'Close Window'],
   quit: ['退出', 'Quit'],
   edit: ['编辑', 'Edit'],

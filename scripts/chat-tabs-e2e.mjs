@@ -288,6 +288,52 @@ try {
   await expectPreview(page, 'primary', chatTitle('02'));
   await page.locator('.context-toast', { hasText: '单击是临时打开' }).waitFor();
   results.previewMigrated = true;
+  // Ctrl+W (Cmd+W on macOS) and File -> Close Tab close only the focused tab (never the window, never behind a dialog).
+  const modW = process.platform === 'darwin' ? 'Meta+w' : 'Control+w';
+  await pane('primary').locator('.composer-input textarea').focus();
+  await page.keyboard.press(modW);
+  await expectTabs('primary', ['05', '03', '04', '01'], '01', 'Ctrl/Cmd+W closes exactly one active chat tab');
+  // Native File -> Close Tab menu item also closes one active tab (CmdOrCtrl+W accelerator; Close Window is CmdOrCtrl+Shift+W).
+  const menuCheck = await app.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu()?.items.find(item => item.label === '文件' || item.label === 'File');
+    const items = file?.submenu?.items ?? [];
+    const closeTab = items.find(item => item.label === '关闭页签' || item.label === 'Close Tab');
+    const closeWin = items.find(item => item.role === 'close');
+    closeTab?.click();
+    return { closeTabAccel: closeTab?.accelerator, closeWinAccel: closeWin?.accelerator };
+  });
+  assert.equal(menuCheck.closeTabAccel, 'CmdOrCtrl+W');
+  assert.equal(menuCheck.closeWinAccel, 'CmdOrCtrl+Shift+W');
+  await expectTabs('primary', ['05', '03', '04'], '04', 'File -> Close Tab closes one active tab');
+  // Secondary split pane focused: Ctrl/Cmd+W closes the secondary pane's tab and collapses the empty split.
+  await tab('primary', '04').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '在右侧分屏打开' }).click();
+  await expectTabs('primary', ['05', '03'], '03', 'primary after split for Ctrl/Cmd+W');
+  await expectTabs('secondary', ['04'], '04', 'secondary after split for Ctrl/Cmd+W');
+  await focusedPane('secondary');
+  await page.keyboard.press(modW);
+  await page.waitForFunction(() => !document.querySelector('.desk-pane[data-view="secondary"]'));
+  await expectTabs('primary', ['05', '03'], '03', 'closing last secondary tab via Ctrl/Cmd+W collapses split');
+  // Behind a modal dialog, Ctrl/Cmd+W closes no tab.
+  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  await page.getByRole('dialog', { name: '设置', exact: true }).waitFor();
+  await page.keyboard.press(modW);
+  await page.waitForTimeout(200);
+  await page.getByRole('dialog', { name: '设置', exact: true }).getByRole('button', { name: '关闭设置' }).click();
+  await expectTabs('primary', ['05', '03'], '03', 'Ctrl/Cmd+W does not close tabs while a modal dialog is open');
+  // Closing every remaining tab and pressing Ctrl/Cmd+W again keeps the window open and visible.
+  await page.keyboard.press(modW);
+  await expectTabs('primary', ['05'], '05', 'closes 03');
+  await page.keyboard.press(modW);
+  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 0);
+  await page.keyboard.press(modW);
+  await page.waitForTimeout(200);
+  const windowAlive = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    return !!win && !win.isDestroyed() && win.isVisible();
+  });
+  assert.equal(windowAlive, true, 'Ctrl/Cmd+W with no tabs left keeps the Lectern window open');
+  results.closeTabShortcut = true;
   await page.screenshot({ path: path.join(output, 'restored.png') });
   console.log(JSON.stringify({ success: true, output, results }));
 } catch (error) {

@@ -262,10 +262,19 @@ try {
   await chatTab(second.title).locator('.chat-tab-close').click({ force: true });
   await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
   assert.equal(await side().locator('.side-tab-owner').count(), 0, 'one conversation left: no names');
-  // Closing a group's last tabs joins the groups; the last tab closes the panel.
+  // Closing a group's last tabs joins the groups; Ctrl/Cmd+W in the side panel closes its focused tab (not the chat tab) and keeps focus in the panel.
   for (const title of ['文件', '活动']) await tab(title).locator('.chat-tab-close').click();
   await expectStrips([['[util.ts]', 'package.json', '~README.md']]);
-  while (await tabs().count()) await tabs().first().locator('.chat-tab-close').click();
+  const chatTabsBefore = await pane().locator('.editor-tabbar .chat-tab').count();
+  const modW = process.platform === 'darwin' ? 'Meta+w' : 'Control+w';
+  await tab('util.ts').locator('.chat-tab-main').focus();
+  await page.keyboard.press(modW);
+  await expectStrips([['[package.json]', '~README.md']]);
+  await page.waitForFunction(() => !!document.activeElement?.closest('aside.side-panel'));
+  await page.keyboard.press(modW);
+  await expectStrips([['[~README.md]']]);
+  assert.equal(await pane().locator('.editor-tabbar .chat-tab').count(), chatTabsBefore, 'Ctrl/Cmd+W in side panel leaves chat tabs untouched');
+  await page.keyboard.press(modW);
   await side().waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, output }));

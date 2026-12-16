@@ -111,7 +111,10 @@ function OpenPanel({ panel }: { panel: SidePanel }) {
     const by = tabStep(event.nativeEvent, navigator.platform.startsWith("Mac"));
     const command = event.ctrlKey || event.metaKey;
     if (by) updateSidePanel(panel => steppedSide(panel, by));
-    else if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "w" && shown) updateSidePanel(panel => closedSide(panel, shown));
+    else if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "w" && shown) {
+      updateSidePanel(panel => closedSide(panel, shown));
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('aside.side-panel .side-group[data-active] .chat-tab[data-shown] .chat-tab-main')?.focus());
+    }
     else if (command && event.key === "\\" && shown) updateSidePanel(panel => splitSide(panel, shown));
     else if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
       document.querySelector<HTMLElement>('.desk-pane[data-active="true"] .composer-input textarea')?.focus();
