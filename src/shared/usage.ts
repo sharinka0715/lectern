@@ -5,6 +5,7 @@
 import table from './model-prices.json';
 
 export type UsageCli = 'claude' | 'codex' | 'agy';
+export const USAGE_CLIS: readonly UsageCli[] = ['claude', 'codex', 'agy'];
 
 /** One model request as its CLI recorded it. `input` is the uncached input only; the cache parts are separate
  * (Codex's input counts its cached part, which is taken out when read). `output` includes any reasoning. */
@@ -43,7 +44,13 @@ export function priceId(cli: UsageCli, model: string, prices: PriceTable = PRICE
   const dotted = bare.replace(/(?<=(?:^|-)\d+)-(?=\d+(?:-|$))/g, '.');
   const providers = bare.startsWith('claude') ? ['anthropic'] : bare.startsWith('gemini') ? ['google']
     : /^(?:gpt|o\d|codex)/.test(bare) ? ['openai'] : cli === 'claude' ? ['anthropic'] : cli === 'codex' ? ['openai'] : ['google', 'anthropic', 'openai'];
-  for (const provider of providers) candidates.push(`${provider}/${dotted}`, `${provider}/${bare}`);
+  // A reasoning level or variant after the name (Antigravity's gemini-4-neon-high) prices as the model without it.
+  for (let name = dotted, other = bare; ; ) {
+    for (const provider of providers) candidates.push(`${provider}/${name}`, `${provider}/${other}`);
+    const cut = (text: string) => text.replace(/-(?:low|medium|high|minimal|max|xhigh|thinking|fast)$/, '');
+    if (cut(name) === name && cut(other) === other) break;
+    name = cut(name); other = cut(other);
+  }
   return candidates.find(id => Object.hasOwn(prices.models, id));
 }
 
@@ -91,6 +98,8 @@ export interface UsageMachineState {
   scannedAt?: number;
   files?: number;
   requests?: number;
+  /** Compressed transcripts the machine could not read (Codex's `.zst` without zstd there). */
+  unreadable?: number;
 }
 
 export interface UsageReport {

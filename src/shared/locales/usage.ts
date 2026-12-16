@@ -3,8 +3,8 @@ import type { Namespace } from './types';
 /** Settings → Usage (src/renderer/UsageSettings.tsx, src/main/usage-service.ts). */
 export const usage = {
   tab: ['用量统计', 'Usage'],
-  intro: ['按各机器上 Claude Code 写下的会话记录统计每次模型请求的 token，费用按 OpenRouter 的价格估算（订阅用户看到的是等价 API 价格）。只读取记录新增的部分；Claude Code 之后删掉的旧记录仍计入。',
-    'Tokens of every model request, from the transcripts Claude Code wrote on each machine; the cost is estimated at OpenRouter\'s prices (on a subscription it is what the API would charge). Only what was added since the last read is read; transcripts Claude Code removes later still count.'],
+  intro: ['按各机器上 Claude Code、Codex 和 Antigravity 写下的会话记录统计每次模型请求的 token，费用按 OpenRouter 的价格估算（订阅用户看到的是等价 API 价格）。只读取记录新增的部分；之后被删掉的旧记录仍计入。',
+    'Tokens of every model request, from the transcripts Claude Code, Codex and Antigravity wrote on each machine; the cost is estimated at OpenRouter\'s prices (on a subscription it is what the API would charge). Only what was added since the last read is read; transcripts removed later still count.'],
   demo: ['演示模式没有用量记录。', 'The demo has no usage records.'],
   refresh: ['重新统计', 'Rescan'],
   scanning: ['正在统计…', 'Scanning…'],
@@ -27,6 +27,10 @@ export const usage = {
   byFolder: ['按文件夹', 'By folder'],
   bySession: ['费用最高的对话', 'Costliest conversations'],
   byMachine: ['按机器', 'By machine'],
+  byCli: ['按 CLI', 'By CLI'],
+  cliLabel: ['CLI', 'CLI'],
+  allClis: ['所有 CLI', 'All CLIs'],
+  unreadableNote: ['{count} 个压缩的 Codex 记录未统计：那台机器上没有 zstd。', '{count} compressed Codex transcripts were not counted: the machine has no zstd.'],
   colName: ['名称', 'Name'],
   colInput: ['输入', 'Input'],
   colCacheWrite: ['缓存写入', 'Cache write'],

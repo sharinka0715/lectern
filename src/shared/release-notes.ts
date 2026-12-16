@@ -37,8 +37,8 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.3',
     features: [
-      ['新增「设置 → 用量统计」：汇总各机器 Claude Code 每次请求的 token，按日期、模型、文件夹和对话查看，并按 OpenRouter 价格估算费用。',
-        'New Settings → Usage: Claude Code\'s tokens per request on every machine, by day, model, folder and conversation, with the cost estimated at OpenRouter\'s prices.'],
+      ['新增「设置 → 用量统计」：汇总各机器上三种 CLI 每次请求的 token，按日期、模型和对话查看，并按 OpenRouter 价格估算费用。',
+        'New Settings → Usage: Claude Code, Codex and Antigravity tokens per request on every machine, by day, model, folder and conversation, with the cost estimated at OpenRouter\'s prices.'],
     ],
     fixes: [],
   },

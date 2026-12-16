@@ -1,11 +1,12 @@
-// Settings → Usage: the tokens each machine's Claude Code recorded (main/usage-service.ts), summed by day, model,
+// Settings → Usage: the tokens each machine's CLIs (Claude Code, Codex, Antigravity) recorded (main/usage-service.ts), summed by day, model,
 // folder, conversation and machine, with the cost estimated at OpenRouter's prices (shared/usage.ts).
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { getLocale, localeTag, t } from "../shared/i18n";
 import { sshOnly } from "../shared/supported-targets";
 import type { Workspace, WorkspaceEndpoint } from "../shared/types";
-import { bucketDay, emptyTotals, addTotals, groupUsage, totalTokens, type UsageBucket, type UsageReport, type UsageTotals } from "../shared/usage";
+import { bucketDay, emptyTotals, addTotals, groupUsage, totalTokens, USAGE_CLIS, type UsageBucket, type UsageCli, type UsageReport, type UsageTotals } from "../shared/usage";
+import { CLI_INFO } from "../shared/cli-kinds";
 import type { ConnectionProfile } from "./desktop-state";
 import { machineConnection, sshMachines, useMachineConnections } from "./ssh-machines";
 import { machineKey } from "./workspace-machines";
@@ -35,6 +36,7 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState<Range>(() => (["7", "30", "90", "all"] as const).find(item => item === localStorage.getItem(RANGE_KEY)) ?? "30");
   const [machine, setMachine] = useState("");
+  const [cli, setCli] = useState<UsageCli | "">("");
   const machines: Machine[] = [
     ...sshOnly(platform) ? [] : [{ key: "local", name: t("usage.local"), endpoint: { kind: "local" as const } }],
     ...sshMachines(connections, workspaces).map(item => {
@@ -62,11 +64,13 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
   const names = new Map(machines.map(item => [item.key, item.name]));
   const machineName = (key: string) => names.get(key) ?? (key === "local" ? t("usage.local") : (() => { try { return (JSON.parse(key) as string[])[1]; } catch { return key; } })());
   const from = range === "all" ? "" : shiftDay(today(), 1 - Number(range));
-  const shown = useMemo(() => (report?.buckets ?? []).filter(bucket => (!machine || bucket.machine === machine) && (!from || localDay(bucket.hour) >= from)), [report, machine, from]);
+  const shown = useMemo(() => (report?.buckets ?? []).filter(bucket => (!machine || bucket.machine === machine) && (!cli || bucket.cli === cli) && (!from || localDay(bucket.hour) >= from)), [report, machine, cli, from]);
   const totals = shown.reduce<UsageTotals>((sum, bucket) => addTotals(sum, bucket), emptyTotals());
   const scanning = busy || report?.machines.some(item => item.state === "scanning");
   const unpricedModels = [...new Set(shown.filter(bucket => bucket.unpriced).map(bucket => bucket.model))];
   const reportMachines = new Set((report?.buckets ?? []).map(bucket => bucket.machine));
+  const reportClis = USAGE_CLIS.filter(item => report?.buckets.some(bucket => bucket.cli === item));
+  const unreadable = (report?.machines ?? []).reduce((sum, item) => sum + (item.unreadable ?? 0), 0);
 
   return <div className="usage-settings">
     <h3>{t("usage.tab")}</h3>
@@ -79,6 +83,10 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
         {reportMachines.size > 1 && <select aria-label={t("usage.machineLabel")} value={machine} onChange={event => setMachine(event.target.value)}>
           <option value="">{t("usage.allMachines")}</option>
           {[...reportMachines].map(key => <option key={key} value={key}>{machineName(key)}</option>)}
+        </select>}
+        {reportClis.length > 1 && <select aria-label={t("usage.cliLabel")} value={cli} onChange={event => setCli(event.target.value as UsageCli | "")}>
+          <option value="">{t("usage.allClis")}</option>
+          {reportClis.map(item => <option key={item} value={item}>{CLI_INFO[item].label}</option>)}
         </select>}
         <span className="spacer" />
         <button type="button" className="pref-action" disabled={!!scanning} onClick={() => refresh(true)}>
@@ -96,6 +104,7 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
       {shown.length ? <>
         <DailyChart buckets={shown} from={from} />
         <UsageTable title={t("usage.byModel")} rows={groupUsage(shown, bucket => bucket.model).map(row => ({ ...row, name: row.key }))} />
+        {reportClis.length > 1 && !cli && <UsageTable title={t("usage.byCli")} rows={groupUsage(shown, bucket => bucket.cli).map(row => ({ ...row, name: CLI_INFO[row.key].label }))} />}
         {reportMachines.size > 1 && !machine && <UsageTable title={t("usage.byMachine")} rows={groupUsage(shown, bucket => bucket.machine).map(row => ({ ...row, name: machineName(row.key) }))} />}
         <UsageTable title={t("usage.byFolder")} rows={groupUsage(shown, bucket => `${bucket.machine}\0${bucket.cwd}`).map(row => {
           const [key, cwd] = row.key.split("\0");
@@ -107,11 +116,12 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
           return { ...row, name: `${folderName(cwd)} · ${session.slice(0, 8)}`, detail: `${cwd}\n${session}` };
         })} />
       </> : <p className="usage-empty">{t("usage.empty")}</p>}
+      {unreadable > 0 && <p className="usage-note"><TriangleAlert size={13} aria-hidden="true" />{t("usage.unreadableNote", { count: whole(unreadable) })}</p>}
       {unpricedModels.length > 0 && <p className="usage-note"><TriangleAlert size={13} aria-hidden="true" />
         {t("usage.unpricedNote", { count: whole(totals.unpriced), models: unpricedModels.join(", ") })}</p>}
       <ul className="usage-machines">
-        {(report?.machines ?? []).map(state => <li key={`${state.cli}:${state.machine}`} data-state={state.state}>
-          <strong>{machineName(state.machine)}</strong>
+        {(report?.machines ?? []).filter(state => state.state !== "ok" || state.files).map(state => <li key={`${state.cli}:${state.machine}`} data-state={state.state}>
+          <strong>{machineName(state.machine)} · {CLI_INFO[state.cli].label}</strong>
           <span>{state.state === "scanning" ? t("usage.machineScanning")
             : state.state === "error" ? t("usage.machineError", { detail: state.error ?? "" })
             : state.scannedAt ? t("usage.machineOk", { files: whole(state.files ?? 0), requests: whole(state.requests ?? 0), time: zonedPastTime(state.scannedAt / 1000, Date.now()) })

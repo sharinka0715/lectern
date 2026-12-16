@@ -489,7 +489,7 @@ async function boot() {
     } });
   // Settings → Usage: each machine's recorded model requests, read anew only where transcripts grew (none in the demo).
   usage = new UsageService(path.join(app.getPath('userData'), 'usage'), {
-    list: target => controller.backend.listUsage(target), read: (target, plans) => controller.backend.readUsage(target, plans),
+    list: (target, cli) => controller.backend.listUsage(target, cli), read: (target, plans, cli) => controller.backend.readUsage(target, plans, cli),
   }, report => window?.webContents.send('lectern:usage', report));
   if (!demo) await usage.load();
   controller.warmModelCatalogs();

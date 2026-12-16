@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Transport } from '../src/backend/transport';
-import { listUsageFiles, parseUsageListing, parseUsageReads, readUsageFiles, USAGE_AWK, usageBatches, usageSession } from '../src/backend/usage-scan';
+import { AGY_USAGE_AWK, CODEX_USAGE_AWK, listUsageFiles, parseUsageListing, parseUsageReads, readUsageFiles, USAGE_AWK, usageBatches, usageSession } from '../src/backend/usage-scan';
 import { UsageService, usagePlans, type UsageScanner } from '../src/main/usage-service';
 import { bucketDay, groupUsage, priceId, requestCost, type PriceTable, type UsageRequest } from '../src/shared/usage';
 
@@ -24,9 +24,10 @@ const usage = (input: number, write: number, read: number, output: number, hour 
 const user = (text: string) => JSON.stringify({ parentUuid: null, type: 'user', message: { role: 'user', content: text }, uuid: 'x', timestamp: '2026-12-01T00:00:00.000Z', cwd: '/work/app' }) + '\n';
 
 const awks = ['awk', 'mawk', 'gawk', 'busybox'].filter(name => posix && spawnSync('sh', ['-c', `command -v ${name}`]).status === 0);
-function runAwk(awk: string, input: string) {
+function runAwk(awk: string, input: string, program = USAGE_AWK, vars: Record<string, string> = {}) {
   const [command, ...args] = awk === 'busybox' ? ['busybox', 'awk'] : [awk];
-  return execFileSync(command, [...args, '-v', `WANT=${Buffer.byteLength(input)}`, USAGE_AWK], { input, env: { ...process.env, LC_ALL: 'C' } }).toString();
+  const assigned = Object.entries({ WANT: String(Buffer.byteLength(input)), FILE: 'f', STATE: '', BASE: '0', ...vars }).flatMap(([name, value]) => ['-v', `${name}=${value}`]);
+  return execFileSync(command, [...args, ...assigned, program], { input, env: { ...process.env, LC_ALL: 'C' } }).toString();
 }
 
 test('the awk prints each request once, from the record\'s own usage, and stops before an unfinished line', { skip: !posix }, () => {
@@ -52,8 +53,9 @@ test('the awk prints each request once, from the record\'s own usage, and stops 
 
 test('a machine\'s transcripts are listed and read where they grew', { skip: !posix }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'lectern-usage-'));
-  const previous = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = root;
+  const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME };
+  // Codex and Antigravity are listed too: their folders (none here) are in the sandbox, never the real ones.
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: root, CODEX_HOME: join(root, 'codex'), HOME: join(root, 'home') });
   try {
     const project = join(root, 'projects', '-work-app');
     await mkdir(join(project, SESSION, 'subagents'), { recursive: true });
@@ -63,13 +65,13 @@ test('a machine\'s transcripts are listed and read where they grew', { skip: !po
     const size = Buffer.byteLength(assistant('msg_a', '2026-12-01T10:00:00.000Z', usage(1, 0, 0, 1)));
     const transport = new Transport(), target = { kind: 'local' as const };
     const listing = await listUsageFiles(transport, target);
-    assert.equal(listing.config, root);
+    assert.equal(listing.config, join(root, 'projects'));
     assert.deepEqual(listing.files.map(file => file.path).sort(), [`./-work-app/${SESSION}.jsonl`, `./-work-app/${SESSION}/subagents/agent-a1.jsonl`]);
-    assert.equal(usageSession(`./-work-app/${SESSION}/subagents/agent-a1.jsonl`), SESSION);
+    assert.equal(usageSession('claude', `./-work-app/${SESSION}/subagents/agent-a1.jsonl`), SESSION);
 
-    const scanner: UsageScanner = { list: t => listUsageFiles(transport, t), read: (t, plans) => readUsageFiles(transport, t, plans) };
+    const scanner: UsageScanner = { list: (t, cli) => listUsageFiles(transport, t, cli), read: (t, plans, cli) => readUsageFiles(transport, t, plans, cli) };
     const reads: string[][] = [];
-    const counting: UsageScanner = { list: scanner.list, read: async (t, plans) => { reads.push(plans.map(plan => `${plan.path}@${plan.offset}`)); return scanner.read(t, plans); } };
+    const counting: UsageScanner = { list: scanner.list, read: async (t, plans, cli) => { reads.push(plans.map(plan => `${plan.path}@${plan.offset}`)); return scanner.read(t, plans, cli); } };
     const service = new UsageService(join(root, 'cache'), counting, () => {});
     let report = await service.refresh([target]);
     assert.equal(report.buckets.reduce((sum, b) => sum + b.requests, 0), 2);
@@ -89,9 +91,9 @@ test('a machine\'s transcripts are listed and read where they grew', { skip: !po
     report = await again.refresh([target], true);
     assert.deepEqual(reads, []);
     assert.equal(report.buckets.reduce((sum, b) => sum + b.requests, 0), 3);
-    assert.equal((await readdir(join(root, 'cache'))).filter(name => name.endsWith('.json.gz')).length, 1);
+    assert.equal((await readdir(join(root, 'cache'))).filter(name => name.startsWith('claude-') && name.endsWith('.json.gz')).length, 1);
   } finally {
-    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previous;
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -143,4 +145,110 @@ test('hour buckets fall on the local day of their offset', () => {
   assert.equal(bucketDay('2026-12-01T20', 8 * 60), '2026-12-02');
   assert.equal(bucketDay('2026-12-01T03', -5 * 60), '2026-11-30');
   assert.equal(bucketDay('2026-12-01T03', 0), '2026-12-01');
+});
+
+const CODEX_FILE = `./sessions/2026/12/01/rollout-2026-12-01T10-00-00-${OTHER}.jsonl`;
+const codexLine = (ordinal: number, type: string, payload: Record<string, unknown>) =>
+  JSON.stringify({ timestamp: `2026-12-01T10:00:${String(ordinal).padStart(2, '0')}.000Z`, ordinal, type, payload }) + '\n';
+const tokenCount = (ordinal: number, total: number, last: Record<string, number>) => codexLine(ordinal, 'event_msg', { type: 'token_count', info: {
+  total_token_usage: { input_tokens: total, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: total },
+  last_token_usage: { cache_write_input_tokens: 0, reasoning_output_tokens: 0, ...last, total_tokens: 0 }, model_context_window: 190000 }, rate_limits: null });
+
+test('Codex: one request per moved thread sum, its cached input taken out, the model of the latest turn', { skip: !posix }, () => {
+  const text = codexLine(0, 'session_meta', { id: OTHER, cwd: '/work/app', parent_thread_id: SESSION, source: 'cli' })
+    + codexLine(1, 'turn_context', { cwd: '/work/app', model: 'gpt-5.6-sol', permission_profile: { model: 'not-this' } })
+    + tokenCount(2, 1500, { input_tokens: 1200, cached_input_tokens: 1000, output_tokens: 300, reasoning_output_tokens: 100 })
+    + tokenCount(3, 1500, { input_tokens: 1200, cached_input_tokens: 1000, output_tokens: 300, reasoning_output_tokens: 100 }) // repeated (quota refresh)
+    + codexLine(4, 'turn_context', { cwd: '/work/app', model: 'gpt-5.6-terra' })
+    + tokenCount(5, 2000, { input_tokens: 400, cached_input_tokens: 0, cache_write_input_tokens: 100, output_tokens: 100 });
+  for (const awk of awks) {
+    const plans = [{ path: CODEX_FILE, offset: 0, size: text.length }];
+    const [read] = parseUsageReads(`S\t${CODEX_FILE}\n${runAwk(awk, text, CODEX_USAGE_AWK, { FILE: 'r1' })}`, plans);
+    assert.deepEqual(read.requests.map(r => [r.id, r.model, r.input, r.cacheRead, r.cacheWrite5m, r.output, r.reasoning]),
+      [['r1:2', 'gpt-5.6-sol', 200, 1000, 0, 300, 100], ['r1:5', 'gpt-5.6-terra', 300, 0, 100, 100, 0]], awk);
+    assert.equal(read.cwd, '/work/app', awk);
+    assert.equal(read.state, `gpt-5.6-terra|2000|${SESSION}`, awk);
+    assert.equal(usageSession('codex', CODEX_FILE, read.state), SESSION, 'a subagent counts for its parent');
+    // A later read goes on from that state: the same sum again is not a new request.
+    const more = tokenCount(6, 2000, { input_tokens: 400, output_tokens: 100 }) + tokenCount(7, 2600, { input_tokens: 500, output_tokens: 100 });
+    const [next] = parseUsageReads(`S\t${CODEX_FILE}\n${runAwk(awk, more, CODEX_USAGE_AWK, { FILE: 'r1', STATE: read.state, BASE: String(text.length) })}`, [{ path: CODEX_FILE, offset: text.length, size: text.length + more.length }]);
+    assert.deepEqual(next.requests.map(r => [r.id, r.model]), [['r1:7', 'gpt-5.6-terra']], awk);
+  }
+  assert.equal(usageSession('codex', `./archived_sessions/rollout-2026-12-01T10-00-00-${OTHER}_${SESSION}.jsonl.zst`), OTHER);
+});
+
+test('Antigravity: each model step and compaction, cache reads out of the input, ids by byte offset', { skip: !posix }, () => {
+  const step = (index: number, type: string, extra: Record<string, unknown>) => JSON.stringify({ step_index: index, source: 'MODEL', type, status: 'DONE', created_at: '2026-12-01T10:00:00Z', ...extra }) + '\n';
+  const text = step(0, 'USER_INPUT', { content: 'hi "input_tokens":5' })
+    + step(1, 'PLANNER_RESPONSE', { model: 'gemini-4-neon-high', input_tokens: 12000, cache_read_tokens: 2000, output_tokens: 50, content: 'ok' })
+    + step(2, 'CHECKPOINT', { input_tokens: 9000, cache_read_tokens: 0, output_tokens: 700, content: '# Resuming' })
+    + step(3, 'PLANNER_RESPONSE', { model: 'gemini-4-neon-high', input_tokens: 0, cache_read_tokens: 0, output_tokens: 0 });
+  const path = `./${SESSION}/.system_generated/logs/transcript.jsonl`;
+  for (const awk of awks) {
+    const [read] = parseUsageReads(`S\t${path}\n${runAwk(awk, text, AGY_USAGE_AWK, { FILE: SESSION, BASE: '100' })}`, [{ path, offset: 100, size: 100 + text.length }]);
+    const second = 100 + Buffer.byteLength(text.split('\n')[0]) + 1;
+    assert.deepEqual(read.requests.map(r => [r.id, r.model, r.input, r.cacheRead, r.output]),
+      [[`${SESSION}:${second}`, 'gemini-4-neon-high', 10000, 2000, 50], [`${SESSION}:${second + Buffer.byteLength(text.split('\n')[1]) + 1}`, 'gemini-4-neon-high', 9000, 0, 700]], awk);
+    assert.equal(read.state, 'gemini-4-neon-high', awk);
+  }
+  assert.equal(usageSession('agy', path), SESSION);
+});
+
+test('a Codex transcript compressed after a week is read whole once, and its requests count once', { skip: !posix || spawnSync('sh', ['-c', 'command -v zstd']).status !== 0 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lectern-usage-codex-'));
+  const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME };
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), HOME: join(root, 'home') });
+  try {
+    const day = join(root, 'codex', 'sessions', '2026', '12', '01');
+    await mkdir(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-01T10-00-00-${OTHER}.jsonl`);
+    await writeFile(file, codexLine(0, 'session_meta', { id: OTHER, cwd: '/work/app' }) + codexLine(1, 'turn_context', { model: 'gpt-5.6-sol' })
+      + tokenCount(2, 10, { input_tokens: 5, output_tokens: 5 }) + tokenCount(3, 20, { input_tokens: 5, output_tokens: 5 }));
+    const transport = new Transport(), target = { kind: 'local' as const };
+    const scanner: UsageScanner = { list: (t, cli) => listUsageFiles(transport, t, cli), read: (t, plans, cli) => readUsageFiles(transport, t, plans, cli) };
+    const service = new UsageService(join(root, 'cache'), scanner, () => {});
+    const count = (report: Awaited<ReturnType<UsageService['refresh']>>) => report.buckets.filter(b => b.cli === 'codex').reduce((sum, b) => sum + b.requests, 0);
+    assert.equal(count(await service.refresh([target])), 2);
+    execFileSync('zstd', ['-q', '--rm', file]);
+    const report = await service.refresh([target], true);
+    assert.equal(count(report), 2);
+    assert.equal(report.machines.find(m => m.cli === 'codex')?.files, 2);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity model ids with a reasoning level price as the model', () => {
+  const prices: PriceTable = { source: '', fetchedAt: '', unit: '', models: { 'google/gemini-4-neon': { input: 3, output: 15 } } };
+  assert.equal(priceId('agy', 'gemini-4-neon-high', prices), 'google/gemini-4-neon');
+  assert.equal(priceId('agy', 'Gemini 4 Neon (High)', prices), 'google/gemini-4-neon');
+  assert.equal(priceId('agy', 'gemini-fake', prices), undefined);
+});
+
+test('Antigravity: the folder and parent conversation come from its summaries index', { skip: !posix || spawnSync('sh', ['-c', 'command -v sqlite3 || command -v python3']).status !== 0 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lectern-usage-agy-'));
+  const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME };
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), HOME: root });
+  try {
+    const agy = join(root, '.gemini', 'antigravity-cli');
+    for (const id of [SESSION, OTHER]) await mkdir(join(agy, 'brain', id, '.system_generated', 'logs'), { recursive: true });
+    const line = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-01T10:00:00Z', model: 'gemini-4-neon', input_tokens: 10, cache_read_tokens: 0, output_tokens: 5 }) + '\n';
+    for (const id of [SESSION, OTHER]) await writeFile(join(agy, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), line);
+    const sql = `create table conversation_summaries (conversation_id text, workspace_uris text, parent_conversation_id text);
+insert into conversation_summaries values ('${SESSION}', '["file:///work/my%20app"]', null), ('${OTHER}', '["file:///work/my%20app"]', '${SESSION}');`;
+    execFileSync('python3', ['-c', 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.stdin.read()); c.commit()', join(agy, 'conversation_summaries.db')], { input: sql });
+    const transport = new Transport(), target = { kind: 'local' as const };
+    const listing = await listUsageFiles(transport, target, 'agy');
+    assert.equal(listing.files.length, 2);
+    const path = (id: string) => `./${id}/.system_generated/logs/transcript.jsonl`;
+    assert.deepEqual(listing.meta?.[path(OTHER)], { cwd: '/work/my app', parent: SESSION });
+    const scanner: UsageScanner = { list: (t, cli) => listUsageFiles(transport, t, cli), read: (t, plans, cli) => readUsageFiles(transport, t, plans, cli) };
+    const report = await new UsageService(join(root, 'cache'), scanner, () => {}).refresh([target]);
+    const agyBuckets = report.buckets.filter(b => b.cli === 'agy');
+    assert.deepEqual(groupUsage(agyBuckets, b => `${b.session} ${b.cwd}`).map(row => [row.key, row.totals.requests]), [[`${SESSION} /work/my app`, 2]]);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    await rm(root, { recursive: true, force: true });
+  }
 });
