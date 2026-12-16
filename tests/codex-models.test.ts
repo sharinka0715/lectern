@@ -317,7 +317,7 @@ test('a real Codex CLI: its own catalog file with a custom provider; a fresh Cha
 test('the level menus: Codex\'s words for each level, Persistent marked long-running, Max and Ultra faster on quota', { skip: posix }, () => {
   const catalog = codexModelCatalog(output({ user: codexConfigLines('k\tmodel\t"gpt-6.3-astra"') }));
   const astra = catalog.models[0];
-  assert.equal(effortDescription(astra, 'persistent'), 'Long-running: a turn can last for hours; Codex waits and checks again, and keeps following up after it answers. A message sent meanwhile waits until the turn ends: "Send queue now" steers it in at once, and Stop ends the turn · Keep working on long-running tasks');
+  assert.equal(effortDescription(astra, 'persistent'), 'Long-running: a turn can last for hours; Codex waits and checks again, and keeps following up after it answers. A message sent meanwhile steers it in at once, and Stop ends the turn · Keep working on long-running tasks');
   assert.equal(effortDescription(astra, 'max'), 'Uses up quota faster · Maximum reasoning depth for the hardest problems');
   assert.equal(effortDescription(astra, 'low'), 'Fast responses with lighter reasoning');
   setLocale('zh-CN');
