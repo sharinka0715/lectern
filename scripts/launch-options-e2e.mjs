@@ -190,7 +190,69 @@ try {
   await editor.getByRole('button', { name: '关闭设置菜单' }).click();
   const saved = JSON.parse(await readFile(path.join(profile, 'conversation-settings.json'), 'utf8'));
   assert.deepEqual(Object.values(saved.recentSettingsFiles), [[files.a, files.gone]], 'paths only, this machine and CLI');
-  console.log('PASS: launch options (full access for a new chat, settings files used before)');
+
+  console.log('全局设置：按 CLI 设置默认启动方式，按机器与 CLI 设置默认配置文件');
+  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  const prefsDialog = page.getByRole('dialog', { name: '设置', exact: true });
+  await prefsDialog.getByRole('button', { name: '会话', exact: true }).click();
+  const modeSelect = cli => prefsDialog.locator(`[data-default-launch-mode="${cli}"] select`);
+  for (const cli of ['claude', 'agy', 'codex']) assert.equal(await modeSelect(cli).inputValue(), 'normal');
+  await modeSelect('claude').selectOption('bypass');
+  assert.equal(await modeSelect('agy').inputValue(), 'normal', 'per-CLI launch defaults stay independent');
+  const localForm = prefsDialog.locator('[data-default-files-machine="local"]');
+  const claudeFileRow = localForm.locator('[data-default-file-cli="claude"]');
+  await claudeFileRow.locator('input').fill('relative.json');
+  await localForm.getByRole('button', { name: '保存', exact: true }).click();
+  await claudeFileRow.getByRole('alert').waitFor();
+  await claudeFileRow.locator('.settings-file-recent-toggle').click();
+  await claudeFileRow.locator(`[data-recent-file="${files.a}"] .settings-file-recent-pick`).click();
+  await localForm.getByRole('button', { name: '保存', exact: true }).click();
+  await localForm.locator('.pref-default-files-saved').waitFor();
+  await screenshot('zh-06-session-defaults');
+  await prefsDialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+  const savedDefaults = JSON.parse(await readFile(path.join(profile, 'conversation-settings.json'), 'utf8'));
+  assert.equal(savedDefaults.defaultSettingsFiles[0].files.claude, files.a);
+
+  console.log('当次草稿手动覆盖默认，发送后下一次新建恢复默认，历史续接不受影响');
+  await chooseLaunch('normal');
+  await open();
+  await editor.getByRole('button', { name: '清除', exact: true }).click();
+  await page.locator('[data-setting-kind="file"]').getByText('默认配置').waitFor();
+  await editor.getByRole('button', { name: '关闭设置菜单' }).click();
+  await chat.send('覆盖全局默认');
+  await chat.waitUser('覆盖全局默认');
+  let last = (await launches()).at(-1);
+  assert.ok(!last.args.includes(FLAG), 'per-draft override starts normally');
+  assert.equal(last.settings?.env?.EXAMPLE_A, undefined, 'per-draft clear skips default settings file');
+  await closeChat();
+  await page.locator('.resume-bar').getByRole('button', { name: '续接会话' }).click();
+  await page.waitForFunction(() => !document.querySelector('.resume-bar'));
+  assert.ok(!(await launches()).at(-1).args.includes(FLAG), 'resuming a saved chat keeps its own mode');
+  await closeChat();
+
+  await draft();
+  assert.equal(await launchMode(), 'bypass', 'new chat picks up the per-CLI default launch mode');
+  await page.locator('[data-setting-kind="file"]').getByText('a.json').waitFor();
+  await chat.send('套用全局默认');
+  await chat.waitUser('套用全局默认');
+  last = (await launches()).at(-1);
+  assert.ok(last.args.includes(FLAG), 'new chat launched with default full access');
+  assert.equal(last.settings?.env?.EXAMPLE_A, 'a', 'new chat launched with machine+CLI default settings file');
+  await closeChat();
+
+  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  await prefsDialog.getByRole('button', { name: '会话', exact: true }).click();
+  await prefsDialog.getByRole('button', { name: '恢复默认', exact: true }).click();
+  assert.equal(await modeSelect('claude').inputValue(), 'normal');
+  await claudeFileRow.locator('input').fill('');
+  await localForm.getByRole('button', { name: '保存', exact: true }).click();
+  await localForm.locator('.pref-default-files-saved').waitFor();
+  await prefsDialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await draft();
+  assert.equal(await launchMode(), 'normal');
+  await page.locator('[data-setting-kind="file"]').getByText('默认配置').waitFor();
+
+  console.log('PASS: launch options (full access for a new chat, settings files used before, global defaults)');
 } finally {
   await app?.close();
   privateServer.cleanup();

@@ -1,0 +1,19 @@
+/* Settings → Session → Default settings files per machine and CLI (NewChatDefaultsSettings.tsx).
+   Shares the row layout of cli-paths.css and adds the recent-file dropdown spacing and machine subheading. */
+.pref-section .pref-default-files-machine {
+  margin: calc(14 * var(--ui-px)) 0 calc(8 * var(--ui-px));
+  color: var(--text);
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
+}
+.pref-default-files .settings-file-combo {
+  display: block;
+  width: 100%;
+}
+.pref-default-files .settings-file-recent {
+  margin: calc(4 * var(--ui-px)) 0 0;
+}
+.pref-default-files-saved {
+  color: var(--success);
+  font-size: var(--text-meta);
+}

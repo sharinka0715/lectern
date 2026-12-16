@@ -41,9 +41,9 @@ function useRoom(panel: React.RefObject<HTMLElement | null>) {
  * The window's side panel (UI v3, T03): right of the conversations, one or two groups of tabs. Shown while it is open
  * and has tabs; Ctrl+Alt+B hides it or shows it again.
  */
-export function RightPanel({ workspaces }: { workspaces: readonly Workspace[] }) {
+export function RightPanel({ workspaces, platform = "", demo = false }: { workspaces: readonly Workspace[]; platform?: string; demo?: boolean }) {
   const state = useDesktopState(), panel = sidePanel(state);
-  useLayoutEffect(() => feedWorkspaces(workspaces), [workspaces]);
+  useLayoutEffect(() => feedWorkspaces(workspaces, platform, demo), [workspaces, platform, demo]);
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
       // F6: the focus goes round the conversation and the side panel's groups (VS Code's parts).

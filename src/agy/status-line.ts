@@ -50,7 +50,7 @@ export function agyStatusLineLaunch(nonce: string, tmuxVersion: string) {
 /** Prints "nonce,pid,<base64 sample>" for a pane Lectern started, else nothing; ends with NUL. */
 export function readAgyStatusSample(paneId: string, socket?: string): string {
   if (!/^%\d+$/.test(paneId)) return "printf '\\0'";
-  const show = ['tmux', ...(socket ? ['-L', socket] : []), 'show-options', '-pqv', '-t', paneId].map(q).join(' ');
+  const show = ['tmux', '-u', ...(socket ? ['-L', socket] : []), 'show-options', '-pqv', '-t', paneId].map(q).join(' ');
   return `(
   marker=$(${show} ${agyLaunchMarker} 2>/dev/null | head -c 128)
   nonce=\${marker%%,*}

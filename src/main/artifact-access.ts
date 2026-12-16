@@ -1,4 +1,5 @@
 import type { ArtifactReference, Workspace } from '../shared/types';
+import { stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { within, type AuthorizeArtifact, type WorkspaceArtifacts } from '../backend/artifacts';
 import { t } from '../shared/i18n';
@@ -6,6 +7,7 @@ import { t } from '../shared/i18n';
 interface Dialogs {
   allowOutside(workspace: Workspace, path: string): Promise<boolean>;
   saveAs(name: string): Promise<string | undefined>;
+  reveal?(path: string): Promise<void> | void;
 }
 
 /** Permission is attached to the approved target and window, never its parent. */
@@ -110,5 +112,16 @@ export class ArtifactAccess {
     request.check();
     await source.saveTo(destination);
     return true;
+  }
+  async reveal(id: string, path: string) {
+    const request = this.context(id);
+    if (request.workspace.kind !== 'local') throw new Error(t('main.revealLocalItemOnly'));
+    const target = await this.artifacts.locate(request.workspace, path);
+    request.check();
+    if (target.external) await request.authorize(target.absolute);
+    await stat(target.absolute).catch(() => { throw new Error(t('artifacts.pathMissing')); });
+    request.check();
+    if (!this.dialogs.reveal) throw new Error(t('main.revealLocalItemOnly'));
+    await this.dialogs.reveal(target.absolute);
   }
 }

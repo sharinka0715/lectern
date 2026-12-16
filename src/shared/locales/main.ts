@@ -21,6 +21,7 @@ export const main = {
   invalidInput: ['输入内容无效', 'Invalid input.'],
   demoNoSsh: ['模拟模式不连接 SSH。', 'Demo mode does not connect over SSH.'],
   revealLocalOnly: ['只能在本机文件管理器中显示本机目录', 'Only folders on this computer can be shown in the file manager.'],
+  revealLocalItemOnly: ['只能在本机文件管理器中显示本机文件或目录', 'Only files and folders on this computer can be shown in the file manager.'],
   demoNoBrowse: ['模拟模式只使用隔离目录，请正常启动应用以浏览项目文件夹。', 'Demo mode only uses its isolated folder. Start the app normally to browse project folders.'],
   workspaceConfigInvalid: ['工作目录配置格式错误', 'The folder settings file is malformed.'],
   workspaceMissing: ['工作目录不存在，请重新选择', 'This folder no longer exists. Choose it again.'],

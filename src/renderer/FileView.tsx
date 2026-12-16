@@ -10,6 +10,7 @@ import { useDesktopState } from './desktop-state';
 import { isRelativePath, parentPath, pathBasename, type LineRange, type OpenPath } from './artifact-paths';
 import { ArtifactReferenceScope } from './ArtifactReferenceScope';
 import { FileTree, type TreeOpen } from './FileTree';
+import { useSideFeed } from './side-feed';
 import { t } from '../shared/i18n';
 import { LARGE_TEXT_BYTES, TEXT_OPEN_BYTES } from '../shared/preview-limits';
 import './artifacts.css';
@@ -186,7 +187,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
             <button type="button" className="secondary-button" disabled={saving} onClick={() => void download()}><Download size={13} />{t('files.downloadToComputer')}</button>
           </div>
         </div>
-        : preview.kind === 'directory' ? <FolderTree workspaceId={workspace.id} root={preview.path} onOpen={(next, how) => onOpen(next, undefined, how)} />
+        : preview.kind === 'directory' ? <FolderTree workspace={workspace} root={preview.path} onOpen={(next, how) => onOpen(next, undefined, how)} />
           : preview.kind === 'markdown' && preview.text !== undefined && !source ? <div className="markdown artifact-markdown"><ArtifactReferenceScope workspace={workspace} file={'path' in target ? preview.path : undefined}>
             <ArtifactMarkdown text={preview.text} onOpen={open} inlineImages={'path' in target} html /></ArtifactReferenceScope></div>
           : preview.text === '' ? <p className="artifact-note">{t('files.emptyFile')}</p>
@@ -203,7 +204,8 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
 }
 
 /** A folder opened in its own tab (a link to it): a tree of it, its folders opening in place. */
-function FolderTree({ workspaceId, root, onOpen }: { workspaceId: string; root: string; onOpen(path: string, how: TreeOpen): void }) {
+function FolderTree({ workspace, root, onOpen }: { workspace: Workspace; root: string; onOpen(path: string, how: TreeOpen): void }) {
   const [expanded, setExpanded] = useState<string[]>([]);
-  return <FileTree workspaceId={workspaceId} root={root} expanded={expanded} onExpanded={setExpanded} onOpen={onOpen} refresh={0} />;
+  const { platform, demo } = useSideFeed();
+  return <FileTree workspaceId={workspace.id} local={workspace.kind === 'local'} platform={platform} demo={demo} root={root} expanded={expanded} onExpanded={setExpanded} onOpen={onOpen} refresh={0} />;
 }

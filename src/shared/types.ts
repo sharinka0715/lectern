@@ -860,6 +860,8 @@ export interface DesktopAPI {
   /** `whole`: a text file over the open-at-once bound (`large`) is read anyway, up to its own bound. */
   previewArtifact(workspaceId: string, path: string, whole?: boolean): Promise<ArtifactPreview>;
   downloadArtifact(workspaceId: string, path: string): Promise<boolean>;
+  /** Show a local (this computer) file or folder in Finder / Explorer / the file manager. */
+  revealArtifact(workspaceId: string, path: string): Promise<void>;
   /** Undefined means the scan was superseded by a change to this folder or its bindings. */
   discover(workspaceId: string, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery | undefined>;
   /** A new conversation. Model and effort apply to this session only; validateMessage is checked, never sent. */
@@ -877,6 +879,12 @@ export interface DesktopAPI {
   recentSettingsFiles(workspaceId: string): Promise<string[]>;
   /** `file` applied from the settings dialog: first in that list (at most 12); `remove`: taken off it. The list after it. */
   rememberSettingsFile(workspaceId: string, file: string, remove?: boolean): Promise<string[]>;
+  /** Default settings files for new chats, per machine and CLI (Settings → Session). */
+  defaultSettingsFiles(): Promise<import('./launch-defaults').DefaultSettingsFilesEntry[]>;
+  /** Replaces `target` machine's default settings files for new chats (empty values clear them). */
+  setDefaultSettingsFiles(target: WorkspaceEndpoint, files: import('./launch-defaults').DefaultSettingsFiles): Promise<import('./launch-defaults').DefaultSettingsFiles>;
+  /** Recent settings files on `target` machine, grouped by CLI (Settings → Session). */
+  recentSettingsFilesForMachine(target: WorkspaceEndpoint): Promise<Partial<Record<import('./cli-kinds').CliKind, string[]>>>;
   /** `bypass`: start Claude Code with --dangerously-skip-permissions ("full access"). */
   resumeSession(workspaceId: string, sessionId: string, nonce?: string, options?: ResumeOptions): Promise<ResumedSession>;
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;

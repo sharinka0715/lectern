@@ -96,6 +96,22 @@ try {
   await expectStrips([['[文件]']]);
   assert.deepEqual(await side().locator('.file-tree > .tree-row[role="treeitem"]').evaluateAll(rows => rows.map(node => node.dataset.entryPath)),
     ['docs', 'src', 'package.json', 'README.md'], 'folders first');
+  // Local file explorer: right-clicking a file or folder offers revealing in the system file manager, never Download.
+  const revealText = process.platform === 'darwin' ? '在访达中显示' : process.platform === 'win32' ? '在资源管理器中显示' : '在文件管理器中显示';
+  await app.evaluate(({ shell }) => { globalThis.__lecternRevealed = []; shell.showItemInFolder = target => { globalThis.__lecternRevealed.push(target); }; });
+  const contextMenu = page.locator('.context-menu:popover-open');
+  await row('README.md').dispatchEvent('contextmenu', { button: 2 });
+  await contextMenu.getByRole('menuitem', { name: revealText, exact: true }).waitFor();
+  assert.equal(await contextMenu.getByRole('menuitem', { name: '下载', exact: true }).count(), 0, 'local file tree omits Download');
+  await contextMenu.getByRole('menuitem', { name: revealText, exact: true }).click();
+  await row('src').dispatchEvent('contextmenu', { button: 2 });
+  await contextMenu.getByRole('menuitem', { name: revealText, exact: true }).click();
+  let revealed = [];
+  for (const until = Date.now() + 5000; Date.now() < until; await page.waitForTimeout(50)) {
+    revealed = await app.evaluate(() => globalThis.__lecternRevealed);
+    if (revealed.length >= 2) break;
+  }
+  assert.deepEqual(revealed, [path.join(folder, 'README.md'), path.join(folder, 'src')]);
   // A folder opens in place; a click on a file previews it (the 文件 tab stays, no longer shown).
   await row('src').click();
   await row('src/app.ts').waitFor();

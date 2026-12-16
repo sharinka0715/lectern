@@ -21,10 +21,10 @@ export interface ChatFeed {
   /** When it was fed last (ms). */
   at: number;
 }
-interface Feed { chats: ReadonlyMap<string, ChatFeed>; workspaces: readonly Workspace[] }
+interface Feed { chats: ReadonlyMap<string, ChatFeed>; workspaces: readonly Workspace[]; platform: string; demo: boolean }
 
 const key = (owner: SideOwner) => `${owner.workspaceId}:${owner.sessionId}`;
-let feed: Feed = { chats: new Map(), workspaces: [] };
+let feed: Feed = { chats: new Map(), workspaces: [], platform: '', demo: false };
 const listeners = new Set<() => void>();
 function set(next: Feed) { feed = next; for (const listener of listeners) listener(); }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -33,9 +33,10 @@ export function useSideFeed(): Feed { return useSyncExternalStore(subscribe, () 
 export const chatFeed = (owner: SideOwner | undefined) => owner ? feed.chats.get(key(owner)) : undefined;
 export const feedOf = (state: Feed, owner: SideOwner | undefined) => owner ? state.chats.get(key(owner)) : undefined;
 
-/** The folders the window knows (a file tab reads through its folder). */
-export function feedWorkspaces(workspaces: readonly Workspace[]) {
-  if (workspaces !== feed.workspaces) set({ ...feed, workspaces });
+/** The folders and window environment the side panel knows (a file tab reads through its folder). */
+export function feedWorkspaces(workspaces: readonly Workspace[], platform = feed.platform, demo = feed.demo) {
+  if (workspaces !== feed.workspaces || platform !== feed.platform || demo !== feed.demo)
+    set({ ...feed, workspaces, platform, demo });
 }
 /**
  * A screen's conversation, fed while the screen shows it (a hook of the screen). When the screen shows another one

@@ -25,7 +25,7 @@ export async function renameSavedConversation(transport: Transport, workspace: W
   const { command, cwd, conversation, title, readTitle } = options;
   const directory = `/tmp/lectern-agy-rename-${randomUUID()}`;
   const socket = q(`${directory}/socket`);
-  const tmux = `tmux -S ${socket}`;
+  const tmux = `tmux -u -S ${socket}`;
   const close = `${tmux} kill-server 2>/dev/null || true`;
   const start = `set -eu
 umask 077

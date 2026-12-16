@@ -116,7 +116,7 @@ export const app = {
   launchModeChoose: ['选择启动方式', 'Choose how to start'],
   launchModeTip: ['启动方式：{label}', 'Start: {label}'],
   launchNormalHelp: ['按 {cli} 平常的权限设置启动：运行命令、修改文件时照常询问。', 'Starts {cli} with its usual permission settings: commands and file edits ask as usual.'],
-  launchModeFooter: ['只用于这次新建的对话，每次新建都默认普通启动。', 'For this new chat only; every new chat starts normally by default.'],
+  launchModeFooter: ['只用于这次新建的对话，默认方式可在「设置 → 会话」中修改。', 'For this new chat only; the default can be changed in Settings → Session.'],
   bypassDeclinedNew: ['没有接受完全放行模式，Claude Code 已退出，新对话没有启动。', 'Full access was declined: Claude Code ended and the new chat did not start.'],
   bypassDisabledNew: ['完全放行已被 Claude Code 的设置关闭（permissions.disableBypassPermissionsMode），这次以「{mode}」模式启动。', "Full access is turned off in Claude Code's settings (permissions.disableBypassPermissionsMode): started in {mode} mode instead."],
   bypassNotAppliedNew: ['{cli} 没有以完全放行模式启动，这次以「{mode}」模式启动。', '{cli} did not start with full access: started in {mode} mode instead.'],

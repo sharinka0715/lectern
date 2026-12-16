@@ -35,6 +35,19 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.2',
+    features: [
+      ['设置 → 会话可按 CLI 设置新对话默认启动方式（普通启动或完全放行启动），并按机器与 CLI 设置新对话默认配置文件。',
+        'Settings → Session lets you set each CLI\'s default launch mode (normal or full access) and per-machine, per-CLI default settings files for new chats.'],
+      ['右侧文件浏览器浏览本机目录时，右键改为在系统文件管理器中显示，不再显示下载。',
+        'Right-clicking local items in the right-panel file explorer now reveals them in Finder, Explorer, or the system file manager instead of offering Download.'],
+    ],
+    fixes: [
+      ['缺少 UTF-8 locale 时，含中文等非 ASCII 路径的目录下三端对话不再丢失侧栏运行状态与圆点。',
+        'Conversations in non-ASCII folders no longer lose sidebar running states and dots when launched without a UTF-8 locale.'],
+    ],
+  },
+  {
     version: '0.5.1',
     features: [
       ['侧栏可合并显示三种 CLI：同一目录合成一行，对话按更新时间混排并带 CLI 图标，新建时可选 CLI。',

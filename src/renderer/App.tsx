@@ -132,6 +132,8 @@ import { useComposerCompletion } from "./useComposerCompletion";
 import { useComposerFocus } from "./useComposerFocus";
 import { composerPlaceholder, isMessageInputReady } from "./composer-state";
 import { BYPASS_TIP, DraftSettings, type DraftChoices } from "./DraftSettings";
+import { defaultSettingsFileFor } from "../shared/launch-defaults";
+import { defaultSettingsFilesState, loadDefaultSettingsFiles, useDefaultSettingsFiles } from "./default-settings-files";
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
 import { HistoryImportDialog } from "./HistoryImportDialog";
@@ -177,14 +179,19 @@ function errorText(e: unknown) {
 const unsentDrafts = new Map<string,string>();
 // A new chat's model, effort and launch mode (full access or not), per folder, in memory only: never a default.
 const launchChoicesByFolder = new Map<string, DraftChoices>();
-const chosen = (choices: DraftChoices) => choices.model !== undefined || choices.effort !== undefined || !!choices.bypass;
+const chosen = (choices: DraftChoices) => choices.model !== undefined || choices.effort !== undefined || choices.bypass !== undefined;
 /** The choices of a first message that did not go out are the folder's again
  * (sending consumed them); nothing chosen keeps whatever the folder has. */
 function keepLaunchChoices(workspaceId: string, choices: DraftChoices) {
   if (chosen(choices)) launchChoicesByFolder.set(workspaceId, choices);
 }
+/** Explicit per-folder draft settings file overrides (null = cleared back to CLI default; absent = follow machine+CLI default). */
+const draftFileByFolder = new Map<string, string | null>();
+function keepDraftFile(workspaceId: string, file: string | null | undefined) {
+  if (file !== undefined) draftFileByFolder.set(workspaceId, file);
+}
 /** The first message of a new chat, from its send until Claude Code receives it. */
-interface DraftLaunch { id: string; workspaceId: string; text: string; choices: DraftChoices; phase: "creating" | "waiting" | "sending"; sessionId?: string; startedAt: number }
+interface DraftLaunch { id: string; workspaceId: string; text: string; choices: DraftChoices; bypass?: boolean; fileOverride?: string | null; phase: "creating" | "waiting" | "sending"; sessionId?: string; startedAt: number }
 const draftKey = (ws:string,sid:string) => JSON.stringify([ws,sid]);
 /** Text coming back to an input box that may already hold other text: both kept. */
 function mergeDraft(existing: string, text: string) {
@@ -673,19 +680,28 @@ function ChatPane({ view, resumes, setResume }: {
     focusWanted.current = undefined;
     input.focus({ preventScroll: true });
   });
-  const [draftFile, setDraftFile] = useState<string | null>(null);
+  const defaultSettingsFiles = useDefaultSettingsFiles();
+  const [draftFileState, setDraftFileState] = useState<{ workspaceId: string; file: string | null | undefined }>();
+  const draftFileOverride = draftFileState?.workspaceId === workspaceId ? draftFileState.file : draftFileByFolder.get(workspaceId);
+  const setDraftFile = useCallback((next: string | null) => {
+    draftFileByFolder.set(workspaceId, next);
+    setDraftFileState({ workspaceId, file: next });
+  }, [workspaceId]);
+  const defaultDraftFile = workspace ? defaultSettingsFileFor(defaultSettingsFiles, workspace, cliOf(workspace)) : null;
+  const draftFile = draftFileOverride !== undefined ? draftFileOverride : defaultDraftFile;
+  const defaultDraftBypass = workspace ? prefs.defaultLaunchMode[cliOf(workspace)] === "bypass" : false;
   const [draftVersion, setDraftVersion] = useState(0);
   const [settingsEditor, setSettingsEditor] = useState<{
     workspaceId: string; agent?: CliKind; initial: string | null; mode: 'resume' | 'edit'; running?: boolean;
     onApply(file: string | null): void | Promise<void>; onClose(): void;
   }>();
   const [overrides, setOverrides] = useState<{ sources: SettingsOverrideSource[]; decide(decision: OverrideDecision): void }>();
-  const [draftChoices, setDraftChoicesState] = useState<DraftChoices>({});
-  useEffect(() => { setDraftChoicesState(launchChoicesByFolder.get(workspaceId) ?? {}); }, [workspaceId]);
+  const [draftChoicesState, setDraftChoicesState] = useState<{ workspaceId: string; choices: DraftChoices }>();
+  const draftChoices = draftChoicesState?.workspaceId === workspaceId ? draftChoicesState.choices : (launchChoicesByFolder.get(workspaceId) ?? {});
   const setDraftChoices = useCallback((next: DraftChoices) => {
     if (chosen(next)) launchChoicesByFolder.set(workspaceId, next);
     else launchChoicesByFolder.delete(workspaceId);
-    setDraftChoicesState(next);
+    setDraftChoicesState({ workspaceId, choices: next });
   }, [workspaceId]);
   // The first message of a just-started chat goes out once, when its input box is
   // ready; a trust or other startup prompt keeps it waiting. Never resent.
@@ -712,10 +728,10 @@ function ChatPane({ view, resumes, setResume }: {
       drop(); setLaunch(undefined);
       if (ws) {
         patchWorkspace(ws.id, value => ({ ...(value ?? { workspace: ws, panes: [] }), sessions: (value?.sessions ?? []).filter(item => item.id !== sid) }));
-        backToDraft(ws, current.text, current.choices);
+        backToDraft(ws, current.text, current.choices, current.fileOverride);
         if (!declined) {
           setError(t('app.chatStartFailed'), ws);
-          if (current.choices.bypass) setBypassStartFailed({ workspaceId: ws.id, error: t('app.chatStartFailed') });
+          if (current.bypass) setBypassStartFailed({ workspaceId: ws.id, error: t('app.chatStartFailed') });
         }
       }
       return;
@@ -841,8 +857,8 @@ function ChatPane({ view, resumes, setResume }: {
       resetPanel();
       setSnapshot(undefined);
       setDraft(unsentDrafts.get(draftKey(ws.id, "")) || "");
-    setDraftFile(null);
-    setDraftVersion(version => version + 1);
+      setDraftFileState(undefined);
+      setDraftVersion(version => version + 1);
       setError("");
       setTerminalOpen(false);
       setFolderState("resolving");
@@ -880,11 +896,13 @@ function ChatPane({ view, resumes, setResume }: {
   }, [expandWorkspace, view]);
   /** A first message that did not go out: back to its folder's new chat with the
    * text and the model and effort it was sent with. */
-  function backToDraft(ws: Workspace, text: string, choices: DraftChoices) {
+  function backToDraft(ws: Workspace, text: string, choices: DraftChoices, fileOverride?: string | null) {
     keepLaunchChoices(ws.id, choices);
+    keepDraftFile(ws.id, fileOverride);
     enterDraft(ws);
     setDraft(d => mergeDraft(d, text));
-    setDraftChoicesState(launchChoicesByFolder.get(ws.id) ?? {});
+    setDraftChoicesState({ workspaceId: ws.id, choices: launchChoicesByFolder.get(ws.id) ?? {} });
+    setDraftFileState({ workspaceId: ws.id, file: draftFileByFolder.get(ws.id) });
   }
 
   useEffect(() => {
@@ -893,7 +911,7 @@ function ChatPane({ view, resumes, setResume }: {
       setError(t('app.needElectron'));
       return;
     }
-    void Promise.all([window.desktop.info(), window.desktop.listWorkspaces()])
+    void Promise.all([window.desktop.info(), window.desktop.listWorkspaces(), loadDefaultSettingsFiles()])
       .then(([appInfo, list]) => {
         if (!alive) return;
         setInfo(appInfo);
@@ -1348,8 +1366,11 @@ function ChatPane({ view, resumes, setResume }: {
     const target = workspace;
     if (!target || sessionId || launch || busy || (hostBlocked && !disconnected) || !draft.trim()) return;
     // The error banner's 「普通启动」 after full access failed: this start and the draft's choice from now on.
-    const draftNow: DraftChoices = override ? { model: draftChoices.model, effort: draftChoices.effort } : draftChoices;
+    const draftNow: DraftChoices = override ? { model: draftChoices.model, effort: draftChoices.effort, bypass: false } : draftChoices;
     if (override) setDraftChoices(draftNow);
+    const effectiveBypass = override ? false : (draftChoices.bypass ?? (desktopState().defaultLaunchMode[cliOf(target)] === "bypass"));
+    const fileOverride = draftFileByFolder.get(target.id);
+    const fileToUse = fileOverride !== undefined ? fileOverride : defaultSettingsFileFor(defaultSettingsFilesState(), target, cliOf(target));
     setBypassStartFailed(undefined);
     keepShownChat();
     const text = draft, command = text.trim(), policy = policyFor(target, command);
@@ -1384,7 +1405,7 @@ function ChatPane({ view, resumes, setResume }: {
       }
     };
     try {
-      if (!await approveSettingsOverrides(target, draftFile, newLaunch.id, newLaunch.nonce) || request !== sessionRequest.current) {
+      if (!await approveSettingsOverrides(target, fileToUse, newLaunch.id, newLaunch.nonce) || request !== sessionRequest.current) {
         setBusy(false);
         giveBack();
         return;
@@ -1397,11 +1418,15 @@ function ChatPane({ view, resumes, setResume }: {
     }
     // Used by this launch only; they come back if it does not start.
     launchChoicesByFolder.delete(target.id);
+    draftFileByFolder.delete(target.id);
     setError('');
     setBusy(true);
-    setLaunch({ id, workspaceId: target.id, text, choices, phase: 'creating', startedAt: Date.now() });
+    setLaunch({ id, workspaceId: target.id, text, choices, bypass: effectiveBypass, fileOverride, phase: 'creating', startedAt: Date.now() });
     try {
-      const { bypassUnavailable, ...next } = await window.desktop.createSession(target.id, { ...choices, validateMessage: text, settingsFile: draftFile, launch: newLaunch });
+      const { bypassUnavailable, ...next } = await window.desktop.createSession(target.id, {
+        model: choices.model, effort: choices.effort, ...(effectiveBypass && { bypass: true }),
+        validateMessage: text, settingsFile: fileToUse, launch: newLaunch,
+      });
       // Full access asked for, another mode taken: said in the new chat until dismissed, as after a resume.
       if (bypassUnavailable) setResume(JSON.stringify([target.id, next.id]), { notice: bypassNotice(bypassUnavailable, target.agent, true) });
       patchWorkspace(target.id, current => ({ ...(current ?? { workspace: target, panes: [] }),
@@ -1412,11 +1437,15 @@ function ChatPane({ view, resumes, setResume }: {
         unsentDrafts.set(draftKey(target.id, next.id), text);
         setOutgoing(current => current?.id === id ? undefined : current);
         setLaunch(undefined);
-        if (selected.current.workspaceId === target.id && !selected.current.sessionId) setDraftChoicesState(launchChoicesByFolder.get(target.id) ?? {});
+        if (selected.current.workspaceId === target.id && !selected.current.sessionId) {
+          setDraftChoicesState({ workspaceId: target.id, choices: launchChoicesByFolder.get(target.id) ?? {} });
+          setDraftFileState({ workspaceId: target.id, file: draftFileByFolder.get(target.id) });
+        }
         showToast(t('app.chatStartedMessageKept'));
         return;
       }
       setDraftChoices({});
+      setDraftFileState({ workspaceId: target.id, file: undefined });
       if (pending) setOutgoing({ ...pending, scope: `${target.id}:${next.id}` });
       // What was typed while the chat started goes with it.
       const typed = unsentDrafts.get(draftKey(target.id, ''));
@@ -1425,19 +1454,21 @@ function ChatPane({ view, resumes, setResume }: {
         unsentDrafts.set(draftKey(target.id, next.id), mergeDraft(unsentDrafts.get(draftKey(target.id, next.id)) ?? '', typed));
       }
       const opening = openSession(target.id, next.id);
-      setLaunch({ id, workspaceId: target.id, text, choices, phase: 'waiting', sessionId: next.id, startedAt: Date.now() });
+      setLaunch({ id, workspaceId: target.id, text, choices, bypass: effectiveBypass, fileOverride, phase: 'waiting', sessionId: next.id, startedAt: Date.now() });
       await opening;
     } catch (e) {
       setOutgoing(current => current?.id === id ? undefined : current);
       setLaunch(undefined);
       keepLaunchChoices(target.id, choices);
+      keepDraftFile(target.id, fileOverride);
       // A start with full access that failed (refused as root, …): the way on is a usual start, as for a resume.
-      if (choices.bypass) setBypassStartFailed({ workspaceId: target.id, error: errorText(e) });
+      if (effectiveBypass) setBypassStartFailed({ workspaceId: target.id, error: errorText(e) });
       // Still (or again) in this folder's new chat, even if it was reopened meanwhile:
       // the text and choices come back where the user sees them.
       if (mounted.current && selected.current.workspaceId === target.id && !selected.current.sessionId) {
         setDraft(current => mergeDraft(current, text));
-        setDraftChoicesState(launchChoicesByFolder.get(target.id) ?? {});
+        setDraftChoicesState({ workspaceId: target.id, choices: launchChoicesByFolder.get(target.id) ?? {} });
+        setDraftFileState({ workspaceId: target.id, file: draftFileByFolder.get(target.id) });
         setError(errorText(e), target);
       } else {
         const key = draftKey(target.id, '');
@@ -1967,10 +1998,18 @@ function ChatPane({ view, resumes, setResume }: {
     const fromKey = draftKey(from.id, ""), toKey = draftKey(to.id, "");
     if (draft) unsentDrafts.set(toKey, mergeDraft(unsentDrafts.get(toKey) ?? "", draft));
     unsentDrafts.delete(fromKey);
-    // Another CLI's: its own settings file format too (Claude Code's JSON, Codex CLI's TOML profile), so none.
-    if (reset) { launchChoicesByFolder.delete(to.id); keepLaunchChoices(to.id, draftChoices.bypass ? { bypass: true } : {}); setDraftFile(null); }
-    else if (!launchChoicesByFolder.has(to.id)) keepLaunchChoices(to.id, draftChoices);
+    const fromFile = draftFileByFolder.get(from.id);
+    // Another CLI's: its own settings file format too (Claude Code's JSON, Codex CLI's TOML profile), so let the target CLI's default apply.
+    if (reset) {
+      launchChoicesByFolder.delete(to.id);
+      if (draftChoices.bypass !== undefined) keepLaunchChoices(to.id, { bypass: draftChoices.bypass });
+      draftFileByFolder.delete(to.id);
+    } else {
+      if (!launchChoicesByFolder.has(to.id)) keepLaunchChoices(to.id, draftChoices);
+      if (!draftFileByFolder.has(to.id) && fromFile !== undefined) draftFileByFolder.set(to.id, fromFile);
+    }
     launchChoicesByFolder.delete(from.id);
+    draftFileByFolder.delete(from.id);
     // The new chat moves to the other folder in its tab.
     markNavigated();
     enterDraft(to);
@@ -2370,8 +2409,8 @@ function ChatPane({ view, resumes, setResume }: {
               disabled={(!!resumeError || startFallback) && (busy || hostBlocked)}
               onClick={() => {
                 if (startFallback) {
-                  // As 「普通续接」 for a resume: the draft starts normally now, its full access choice dropped.
-                  setDraftChoices({ model: draftChoices.model, effort: draftChoices.effort });
+                  // As 「普通续接」 for a resume: the draft starts normally now, overriding full access for this chat.
+                  setDraftChoices({ model: draftChoices.model, effort: draftChoices.effort, bypass: false });
                   setError("");
                   void sendFromDraft({ bypass: false });
                 } else if (resumeError) {
@@ -2537,11 +2576,11 @@ function ChatPane({ view, resumes, setResume }: {
                 // "No, exit" before a new chat's first message: back to that new chat, message intact. Full access
                 // declined there: said so, a usual start the way on (as a resume's usual resume).
                 if (launch?.sessionId === sessionId) {
-                  const { text, choices } = launch;
+                  const { text, choices, fileOverride } = launch;
                   setOutgoing(o => o?.id === launch.id ? undefined : o);
                   setLaunch(undefined);
                   patchWorkspace(workspace.id, current => ({ ...(current ?? { workspace, panes: [] }), sessions: (current?.sessions ?? []).filter(item => item.id !== sessionId) }));
-                  backToDraft(workspace, text, choices);
+                  backToDraft(workspace, text, choices, fileOverride);
                   if (directoryTrust.kind === "bypass") {
                     setError(t('app.bypassDeclinedNew'), workspace);
                     setBypassStartFailed({ workspaceId: workspace.id, error: t('app.bypassDeclinedNew') });
@@ -2656,7 +2695,7 @@ function ChatPane({ view, resumes, setResume }: {
             {attachments.fileInput}
             {/* Model and effort sit in the input box's bottom right, before the send button. */}
             <div className="composer-settings" ref={composerContext}>
-              {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} onChange={setDraftChoices}
+              {isDraft ? <DraftSettings key={workspaceId + ":" + draftVersion} workspaceId={workspaceId} choices={draftChoices} defaultBypass={defaultDraftBypass} onChange={setDraftChoices}
                 file={draftFile} onFile={setDraftFile} agent={cliOf(workspace)}
                 disabled={!!launch || busy || !!disconnected} /> : <SessionSettings key={settingScope} workspaceId={workspaceId} sessionId={sessionId} paneId={paneId} status={activeStatus}
                 navigationStatus={snapshot?.navigationStatus} nativeInputReady={snapshot?.settingsInputReady}
@@ -2734,7 +2773,7 @@ function ChatPane({ view, resumes, setResume }: {
       </main>
       </SplitWorkspace>
       {/* The window's side panel, right of the conversations (one for both panes). */}
-      {primary && <RightPanel workspaces={workspaces} />}
+      {primary && <RightPanel workspaces={workspaces} platform={info.platform} demo={!!info.demo} />}
       </div>
       {handoffOpen && workspace && session?.historySourceIds?.length ? <HandoffHistoryDialog key={activityScope} workspace={workspace} tipId={sessionId} view={view}
         sources={session.historySourceIds} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}

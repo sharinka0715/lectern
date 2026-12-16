@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeMenu, type MenuAction, type MenuEntry } from '../src/renderer/ContextMenu';
 import { folderMenu, machineMenu, revealLabel, sessionMenu, type SidebarMenuActions } from '../src/renderer/sidebar-menus';
+import { fileTreeMenu } from '../src/renderer/file-tree-menu';
 import { fileEntries, toolCommand, toolMenu } from '../src/renderer/message-menus';
 import { editMenuItems } from '../src/main/edit-menu';
 import { archiveKey, archiveSession, desktopState, forgetProject, loadDesktopState, restoreSessions } from '../src/renderer/desktop-state';
@@ -84,6 +85,33 @@ test('tool menus copy the Bash command separately from the full input and output
   assert.deepEqual(labels(entries), ['展开详情', '—', '复制命令', '复制完整输入', '复制输出']);
   assert.deepEqual(labels(fileEntries('/a/b.ts', noop, 'w')), ['预览文件', '复制文件路径', '下载文件']);
   assert.deepEqual(labels(fileEntries(undefined, noop)), []);
+});
+
+test('file tree menus reveal local files and folders in the system file manager and download remote files', () => {
+  const file = { kind: 'file' as const, name: 'app.ts', path: 'src/app.ts' };
+  const dir = { kind: 'directory' as const, name: 'src', path: 'src' };
+  const revealed: string[] = [], downloaded: string[] = [];
+  const base = {
+    workspaceId: 'w', open: false, onToggle: noop, onOpen: noop, onCopy: noop,
+    onReveal: (id: string, p: string) => { revealed.push(`${id}:${p}`); },
+    onDownload: (id: string, p: string) => { downloaded.push(`${id}:${p}`); },
+  };
+  const macFile = fileTreeMenu(file, { ...base, local: true, platform: 'darwin' });
+  assert.deepEqual(labels(macFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '在访达中显示']);
+  item(macFile, '在访达中显示').onSelect();
+  const winDir = fileTreeMenu(dir, { ...base, local: true, platform: 'win32' });
+  assert.deepEqual(labels(winDir), ['展开', '—', '复制路径', '复制名称', '在资源管理器中显示']);
+  item(winDir, '在资源管理器中显示').onSelect();
+  const linuxFile = fileTreeMenu(file, { ...base, local: true, platform: 'linux', demo: true });
+  assert.ok(labels(linuxFile).includes('在文件管理器中显示') && !labels(linuxFile).includes('下载'));
+  assert.equal(item(linuxFile, '在文件管理器中显示').disabled, true);
+  assert.deepEqual(revealed, ['w:src/app.ts', 'w:src']);
+  const sshFile = fileTreeMenu(file, { ...base, local: false, platform: 'darwin' });
+  assert.deepEqual(labels(sshFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '下载']);
+  item(sshFile, '下载').onSelect();
+  assert.deepEqual(downloaded, ['w:src/app.ts']);
+  const sshDir = fileTreeMenu(dir, { ...base, local: false, platform: 'darwin' });
+  assert.deepEqual(labels(sshDir), ['展开', '—', '复制路径', '复制名称']);
 });
 
 test('text fields get the native edit menu; selected text gets copy; elsewhere nothing', () => {

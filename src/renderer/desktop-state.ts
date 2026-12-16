@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ChatView } from "../shared/types";
 import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
+import { defaultLaunchModes, defaultLaunchModesOf, type DefaultLaunchModes } from "../shared/launch-defaults";
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
 import { markNavigated } from "./ssh-machines";
 import { zonePreference } from "./quota-time";
@@ -208,6 +209,8 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   codexAsyncQuestions: boolean;
   /** The default `codexAsyncQuestions` was saved under (codexQuestionsRevision; none: off by default then). */
   codexQuestionsRev: number;
+  /** Default launch mode for new chats, per CLI (normal vs full access; Settings → Session). */
+  defaultLaunchMode: DefaultLaunchModes;
   warnSettingsOverrides: boolean;
   historyPageMiB: number;
   showCacheTtl: boolean;
@@ -267,7 +270,7 @@ export const defaultAppearance = {
   showSubscriptionQuota: true,
   quotaTimeZone: "",
 } as const;
-export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true } as const;
+export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true, defaultLaunchMode: defaultLaunchModes() } as const;
 const defaults: DesktopState = {
   ...defaultAppearance,
   ...defaultSessionOptions,
@@ -459,6 +462,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       // Saved while off was the default (0.5.0-beta.1, beta.2 save every preference): nobody chose it, the new default holds.
       codexAsyncQuestions: Number.isInteger(p.codexQuestionsRev) && p.codexQuestionsRev >= codexQuestionsRevision ? p.codexAsyncQuestions !== false : true,
       codexQuestionsRev: codexQuestionsRevision,
+      defaultLaunchMode: defaultLaunchModesOf(p.defaultLaunchMode),
       warnSettingsOverrides: p.warnSettingsOverrides !== false,
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,

@@ -35,6 +35,7 @@ import { SshConnectionSetting } from "./SshConnectionSetting";
 import { PetSettings } from "./PetSettings";
 import { CliPathsSettings } from "./CliPathsSettings";
 import { AccountsSettings } from "./AccountsSettings";
+import { DefaultLaunchModeSection, DefaultSettingsFilesSection } from "./NewChatDefaultsSettings";
 import { defaultQuitPreferences } from "../shared/quit";
 import { updateText } from "../shared/update-strings";
 import { timeZoneChoices } from "./quota-time";
@@ -485,6 +486,8 @@ export function PreferencesDialog({
           {tab === "session" && (
             <>
               <h3>{t('prefs.tabSession')}</h3>
+              <DefaultLaunchModeSection />
+              <DefaultSettingsFilesSection platform={platform} connections={settings.connections} workspaces={workspaces} />
               <label>
                 {t('prefs.settingSwitch')}
                 <select className="picker" aria-label={t('prefs.settingSwitch')} value={settings.settingSwitch}

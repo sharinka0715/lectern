@@ -18,7 +18,7 @@ import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
-import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan } from '../shared/types';
+import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan, WorkspaceEndpoint } from '../shared/types';
 import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
 import { awaitingOwnWork, listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
@@ -294,6 +294,15 @@ export class Controller extends EventEmitter {
   }
   rememberSettingsFile(workspaceId: string, file: string, remove = false) {
     return this.backend.rememberSettingsFile(this.store.get(workspaceId), file, remove);
+  }
+  defaultSettingsFiles() {
+    return this.backend.defaultSettingsFiles();
+  }
+  setDefaultSettingsFiles(target: WorkspaceEndpoint, files: unknown) {
+    return this.backend.setDefaultSettingsFiles(target, files);
+  }
+  recentSettingsFilesForMachine(target: WorkspaceEndpoint) {
+    return this.backend.recentSettingsFilesForMachine(target);
   }
   async saveConversationSettings(workspaceId: string, sessionId: string, file: string | null) {
     await this.backend.saveConversationSettings(this.store.get(workspaceId), sessionId, file);

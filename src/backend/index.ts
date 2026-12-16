@@ -110,7 +110,7 @@ function runtimeIdentity(workspace: Workspace, location: Location, pane?: Intern
   }
 }
 export type { LaunchPreferences } from '../shared/prompt-cache';
-export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Tests (macOS): the keychain file account switching uses instead of the default one. */ accountsKeychain?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
+export interface BackendOptions { conversationSettings?: Pick<ConversationSettingsStore, 'get' | 'save'> & Partial<Pick<ConversationSettingsStore, 'agyLaunch' | 'saveAgyLaunch' | 'inherit' | 'agyConversations' | 'saveAgyConversation' | 'codexConversations' | 'saveCodexConversation' | 'recentFiles' | 'rememberFile' | 'defaultFilesList' | 'setDefaultFiles' | 'recentFilesForMachine' | 'flush'>>; historyIndexStore?: HistoryIndexDiskStore; tmuxSocket?: string; claudeCommand?: string; claudeArgs?: string[]; /** The agy executable (tests). */ agyCommand?: string; /** The codex executable (tests). */ codexCommand?: string; /** Tests (macOS): the keychain file account switching uses instead of the default one. */ accountsKeychain?: string; /** Optional local OpenSSH config, primarily for isolated integration tests. */ sshConfigPath?: string; /** Demo mode only: a slower or failing target (see TransportOptions). */ rehearsal?: TransportOptions['rehearsal'];
   /** Reach a machine over the master its ssh_config already runs (default), or only over Lectern's own connections. */
   reuseSshConnections?: boolean; sshUserData?: string; sshKeepAliveSeconds?: number; sshControlRoot?: string;
   /** Ask each machine's login shell where the CLIs are, with its host check (login-shell.ts). Off unless the app turns
@@ -305,7 +305,9 @@ export class Backend {
     if (!cli) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
     return cli;
   }
-  private tmux(...args: string[]): string { return ['tmux', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
+  // Force UTF-8 output even without a UTF-8 locale (macOS GUI launch, C/POSIX SSH hosts);
+  // otherwise tmux replaces non-ASCII characters in list-panes paths and titles with underscores.
+  private tmux(...args: string[]): string { return ['tmux', '-u', ...(this.options.tmuxSocket ? ['-L', this.options.tmuxSocket] : []), ...args].map(q).join(' '); }
   private launchPreferences = launchPreferences(undefined);
   /** Applies to processes Lectern starts from now on; running ones keep theirs. */
   setLaunchPreferences(preferences: Partial<LaunchPreferences>): void {
@@ -828,6 +830,18 @@ exit 1`;
     const normalized = normalizeSettingsPath(file);
     if (!normalized) throw new Error(t('conversationSettings.path'));
     return await this.options.conversationSettings?.rememberFile?.(workspace, cliOf(workspace), normalized, remove) ?? [];
+  }
+  defaultSettingsFiles() {
+    return this.options.conversationSettings?.defaultFilesList?.() ?? [];
+  }
+  async setDefaultSettingsFiles(target: WorkspaceEndpoint, files: unknown) {
+    return await this.options.conversationSettings?.setDefaultFiles?.(target, files) ?? {};
+  }
+  recentSettingsFilesForMachine(target: WorkspaceEndpoint) {
+    return this.options.conversationSettings?.recentFilesForMachine?.(target) ?? {};
+  }
+  flushConversationSettings(): Promise<void> {
+    return this.options.conversationSettings?.flush?.() ?? Promise.resolve();
   }
   async saveConversationSettings(workspace: Workspace, sessionId: string, file: string | null) {
     await this.getSession(workspace, sessionId);

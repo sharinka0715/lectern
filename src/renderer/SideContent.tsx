@@ -94,7 +94,7 @@ function TaskTab({ tab, owner, chat, title }: { tab: SideTab; owner: SideOwner; 
 }
 
 /** A conversation's 文件 tab: its working folder as a tree; its open folders kept with the tab. */
-function FilesTab({ tab, owner, workspace, title }: { tab: SideTab; owner: SideOwner; workspace?: Workspace; title: string }) {
+function FilesTab({ tab, owner, workspace, title, platform, demo }: { tab: SideTab; owner: SideOwner; workspace?: Workspace; title: string; platform: string; demo: boolean }) {
   const two = useDesktopState().side.groups.length > 1;
   const [refresh, setRefresh] = useState(0);
   const [count, setCount] = useState<number>();
@@ -110,7 +110,7 @@ function FilesTab({ tab, owner, workspace, title }: { tab: SideTab; owner: SideO
           onClick={() => setExpanded([])}><ListCollapse /></button>
       </span>
     </div>
-    {workspace ? <FileTree workspaceId={workspace.id} expanded={expanded} onExpanded={setExpanded} refresh={refresh} onCount={setCount}
+    {workspace ? <FileTree workspaceId={workspace.id} local={workspace.kind === "local"} platform={platform} demo={demo} expanded={expanded} onExpanded={setExpanded} refresh={refresh} onCount={setCount}
       onOpen={(path, how) => openFile(workspace, tab.key)(path, undefined, { ...how, beside: how.beside || two })} /> : <p className="side-note">{t("files.reading")}</p>}
   </div>;
 }
@@ -131,7 +131,7 @@ export function SideContent({ tab }: { tab: SideTab; group: 0 | 1 }) {
   const workspace = chat?.workspace ?? feed.workspaces.find(item => item.id === owner.workspaceId);
   if (tab.kind === "attachment") return workspace ? <FileView workspace={workspace} sessionId={owner.sessionId} target={{ attachment: { id: tab.path ?? "", name: tab.title } }}
     owner={{ name: title, show: () => showChat(owner, title) }} onOpen={openFile(workspace, tab.key)} onClose={close} /> : null;
-  if (tab.kind === "files") return <FilesTab tab={tab} owner={owner} workspace={workspace} title={title} />;
+  if (tab.kind === "files") return <FilesTab tab={tab} owner={owner} workspace={workspace} title={title} platform={feed.platform} demo={feed.demo} />;
   if (tab.kind === "activity") return <ActivityTab tab={tab} owner={owner} chat={chat} title={title} />;
   return <TaskTab tab={tab} owner={owner} chat={chat} title={title} />;
 }

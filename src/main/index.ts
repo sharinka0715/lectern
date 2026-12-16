@@ -399,7 +399,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await accountsStore?.flush(); await petWrites;
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -501,6 +501,10 @@ async function boot() {
       const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download';
       const result = await dialog.showSaveDialog(window!, { title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) });
       return result.canceled ? undefined : result.filePath;
+    },
+    reveal: fullPath => {
+      if (demo) throw new Error(t('main.revealLocalItemOnly'));
+      shell.showItemInFolder(path.resolve(fullPath));
     },
   });
   const attachmentThumbnails = new AttachmentThumbnails();
@@ -692,6 +696,7 @@ async function boot() {
     listArtifactDirectory: (id, reference, offset) => artifactAccess.list(id, reference, offset),
     previewArtifact: (id, reference, whole) => artifactAccess.preview(id, reference, whole === true),
     downloadArtifact: (id, reference) => artifactAccess.download(id, reference),
+    revealArtifact: (id, reference) => artifactAccess.reveal(id, reference),
     saveWorkspace: w => {
       if (demo) throw new Error(t('main.demoIsolatedOnly'));
       validateWorkspace(w);
@@ -851,6 +856,15 @@ async function boot() {
     saveConversationSettings: (id, sid, file) => controllers.saveConversationSettings(id, sid, file),
     recentSettingsFiles: id => controller.recentSettingsFiles(id),
     rememberSettingsFile: (id, file, remove) => controller.rememberSettingsFile(id, file, remove === true),
+    defaultSettingsFiles: () => controller.defaultSettingsFiles(),
+    setDefaultSettingsFiles: (target, files) => {
+      if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
+      return controller.setDefaultSettingsFiles({ kind: target.kind, host: target.host, port: target.port }, files);
+    },
+    recentSettingsFilesForMachine: target => {
+      if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
+      return controller.recentSettingsFilesForMachine({ kind: target.kind, host: target.host, port: target.port });
+    },
     revealWorkspace: async id => {
       const workspace = controller.store.get(id);
       if (workspace.kind !== 'local' || demo) throw new Error(t('main.revealLocalOnly'));

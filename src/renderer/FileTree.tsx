@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
-import { ChevronRight, Copy, Download, File, FileCode, FileImage, FileJson, FileText, Folder, FolderOpen } from 'lucide-react';
+import { ChevronRight, File, FileCode, FileImage, FileJson, FileText, Folder, FolderOpen } from 'lucide-react';
 import type { ArtifactEntry } from '../shared/types';
-import { copyWithToast, showContextMenu } from './ContextMenu';
+import { showContextMenu } from './ContextMenu';
+import { fileTreeMenu } from './file-tree-menu';
 import { fileKind, type FileKind } from './file-kind';
 import { t } from '../shared/i18n';
 import './file-tree.css';
@@ -18,6 +19,10 @@ const fileIcons: Record<FileKind, typeof File> = { script: FileCode, data: FileJ
 
 interface Props {
   workspaceId: string;
+  /** Whether this folder lives on this computer (context menu reveals in Finder / Explorer / file manager instead of downloading). */
+  local?: boolean;
+  platform?: string;
+  demo?: boolean;
   /** The folder shown (its entries at the top level): the conversation's working folder by default. */
   root?: string;
   /** The folders shown open (the tab keeps them: restored after a restart). */
@@ -38,7 +43,7 @@ interface Props {
  * folder's contents are read when it opens, a page at a time. The keyboard moves as in a tree (arrows, Home, End,
  * a letter to the next name starting with it); Enter and a double click keep a file open, a click or Space preview it.
  */
-export function FileTree({ workspaceId, root = ROOT, expanded, onExpanded, onOpen, refresh, changes, onCount }: Props) {
+export function FileTree({ workspaceId, local = false, platform = '', demo = false, root = ROOT, expanded, onExpanded, onOpen, refresh, changes, onCount }: Props) {
   const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map());
   const [selected, setSelected] = useState<string>();
   const [focused, setFocused] = useState<string>();
@@ -139,16 +144,9 @@ export function FileTree({ workspaceId, root = ROOT, expanded, onExpanded, onOpe
   }
   function menu(event: MouseEvent, entry: ArtifactEntry) {
     setSelected(entry.path);
-    showContextMenu(event, [
-      entry.kind === 'directory' ? { label: t(open.has(entry.path) ? 'files.collapseFolder' : 'files.expandFolder'), icon: <FolderOpen size={14} />, onSelect: () => toggle(entry.path) }
-        : { label: t('files.preview'), icon: <FileText size={14} />, onSelect: () => onOpen(entry.path, {}) },
-      entry.kind !== 'directory' && { label: t('files.keepOpen'), icon: <FileText size={14} />, onSelect: () => onOpen(entry.path, { keep: true }) },
-      entry.kind !== 'directory' && { label: t('files.openBeside'), icon: <FileText size={14} />, onSelect: () => onOpen(entry.path, { keep: true, beside: true }) },
-      'separator',
-      { label: t('files.copyPath'), icon: <Copy size={14} />, onSelect: () => copyWithToast(entry.path) },
-      { label: t('files.copyName'), icon: <Copy size={14} />, onSelect: () => copyWithToast(entry.name) },
-      entry.kind !== 'directory' && { label: t('files.download'), icon: <Download size={14} />, onSelect: () => window.desktop.downloadArtifact(workspaceId, entry.path) },
-    ], entry.name);
+    showContextMenu(event, fileTreeMenu(entry, {
+      workspaceId, local, platform, demo, open: open.has(entry.path), onToggle: toggle, onOpen,
+    }), entry.name);
   }
   // The guide of the folder the selection is in is the stronger one.
   const selectedParent = selected === undefined ? undefined : parentOf(selected);

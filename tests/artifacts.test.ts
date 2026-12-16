@@ -536,3 +536,22 @@ test('macOS built-in temp-directory alias works for an explicitly approved exter
   const preview = await artifacts.preview(workspace, path, async value => { requested.push(value); });
   assert.equal(preview.text, 'temp'); assert.deepEqual(requested, [await realpath(path)]);
 });
+
+test('ArtifactAccess.reveal shows existing local files and folders and rejects missing or SSH targets', posix, async t => {
+  const { cwd, workspace, artifacts } = await fixture(t);
+  await mkdir(join(cwd, 'sub'), { recursive: true });
+  await writeFile(join(cwd, 'sub', 'note.txt'), 'hello');
+  const remote: Workspace = { id: 'remote', name: '远端', kind: 'ssh', host: 'box', cwd: '/srv/proj' };
+  const revealed: string[] = [];
+  const access = new ArtifactAccess(id => id === remote.id ? remote : workspace, artifacts, {
+    allowOutside: async () => true,
+    saveAs: async () => undefined,
+    reveal: value => { revealed.push(value); },
+  });
+  await access.reveal(workspace.id, 'sub/note.txt');
+  await access.reveal(workspace.id, 'sub');
+  assert.deepEqual(revealed, [join(cwd, 'sub', 'note.txt'), join(cwd, 'sub')]);
+  await assert.rejects(access.reveal(workspace.id, 'sub/missing.txt'), /不存在/);
+  await assert.rejects(access.reveal(remote.id, 'sub/note.txt'), /只能在本机文件管理器中显示/);
+  assert.equal(revealed.length, 2);
+});

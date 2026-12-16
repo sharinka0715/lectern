@@ -13,13 +13,14 @@ import { CLI_DISPLAY } from './agents';
 
 type Kind = "model" | "effort";
 const names = (kind: Kind) => t(kind === "model" ? 'settings.model' : 'settings.effort');
-/** A new chat's choices: its model and effort, and (`bypass`) whether its CLI starts with full access, as a resume
- * with full access does. Kept with the draft (App.tsx), never as a default: each new chat starts normally. */
+/** A new chat's choices: its model and effort, and (`bypass`) an explicit per-draft override of whether its CLI starts
+ * with full access (undefined follows the CLI's default in Settings → Session). */
 export type DraftChoices = LaunchChoices & { bypass?: boolean };
 /** What full access is for each CLI: its flag, what still asks, what it shows first. */
 export const BYPASS_TIP: Record<CliKind, MessageKey> = { claude: 'app.resumeBypassTip', agy: 'agy.resumeBypassTip', codex: 'codex.resumeBypassTip' };
-/** The model and effort the catalog still offers, the launch mode kept. */
-const withLaunch = (next: LaunchChoices, choices: DraftChoices): DraftChoices => choices.bypass ? { ...next, bypass: true } : next;
+/** The model and effort the catalog still offers, the launch mode override kept. */
+const withLaunch = (next: LaunchChoices, choices: DraftChoices): DraftChoices =>
+  choices.bypass === undefined ? next : { ...next, bypass: choices.bypass };
 const errorText = (error: unknown) => String(error instanceof Error ? error.message : error)
   .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 
@@ -27,8 +28,8 @@ const errorText = (error: unknown) => String(error instanceof Error ? error.mess
  * machine's (read once per run, and again when a switch in a conversation saved
  * new defaults); the choice applies to this chat's launch only and is never saved
  * as a default. */
-export function DraftSettings({ workspaceId, choices, onChange, disabled, file, onFile, agent }: {
-  workspaceId: string; choices: DraftChoices; onChange(next: DraftChoices): void; disabled?: boolean; file: string | null; onFile(next: string | null): void;
+export function DraftSettings({ workspaceId, choices, defaultBypass = false, onChange, disabled, file, onFile, agent }: {
+  workspaceId: string; choices: DraftChoices; defaultBypass?: boolean; onChange(next: DraftChoices): void; disabled?: boolean; file: string | null; onFile(next: string | null): void;
   /** The folder's CLI (Claude Code when absent): its names, and its wording for the settings file. */
   agent?: CliKind;
 }) {
@@ -111,7 +112,8 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
         description: row.description ?? (row.orchestrator && orchestratorRoles(row.orchestrator)) }))]
     : [{ key: "", value: undefined, label: t('settings.default'), description: defaultEffort ? t('settings.defaultEffortFor', { label: defaultEffort }) : t('settings.defaultEffort') },
       ...levels.map(level => ({ key: level, value: level, label: level, description: effortDescription(modelRow ?? (choices.model === undefined ? defaultRow : undefined), level) }))];
-  const launchLabel = t(choices.bypass ? 'app.startBypass' : 'app.startNormally');
+  const bypass = choices.bypass ?? defaultBypass;
+  const launchLabel = t(bypass ? 'app.startBypass' : 'app.startNormally');
   const launchRows = [{ key: "normal", label: t('app.startNormally'), description: t('app.launchNormalHelp', agentWords(agent)) },
     { key: "bypass", label: t('app.startBypass'), description: t(BYPASS_TIP[agent ?? "claude"]) }] as const;
   function choose(value: string | undefined) {
@@ -135,13 +137,13 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
       {kind === "model" && <span className="mini-claude" aria-hidden="true"><Box size={14} strokeWidth={1.7} /></span>}
       <span>{label(kind)}</span>{state.status === "loading" && openKind === kind ? <Loader2 size={11} className="rotating" /> : <ChevronDown size={11} />}
     </button>)}
-    {/* Full access, as the resume bar's 「完全放行续接」: chosen per new chat, normal unless chosen. */}
+    {/* Full access, as the resume bar's 「完全放行续接」: starts from Settings → Session's per-CLI default. */}
     <button type="button" className={`session-setting-trigger launch-mode-trigger${openKind === "launch" ? " selected" : ""}`}
-      data-setting-kind="launch" data-launch-mode={choices.bypass ? "bypass" : "normal"} aria-label={t('app.launchModeChoose')} aria-haspopup="dialog"
+      data-setting-kind="launch" data-launch-mode={bypass ? "bypass" : "normal"} aria-label={t('app.launchModeChoose')} aria-haspopup="dialog"
       aria-expanded={openKind === "launch"} disabled={disabled}
-      {...tip(t('app.launchModeTip', { label: launchLabel }), `${t(choices.bypass ? BYPASS_TIP[agent ?? "claude"] : 'app.launchNormalHelp', agentWords(agent))}\n${t('app.launchModeFooter')}`)}
+      {...tip(t('app.launchModeTip', { label: launchLabel }), `${t(bypass ? BYPASS_TIP[agent ?? "claude"] : 'app.launchNormalHelp', agentWords(agent))}\n${t('app.launchModeFooter')}`)}
       onClick={() => setOpenKind(openKind === "launch" ? undefined : "launch")}>
-      {choices.bypass ? <ShieldOff size={13} aria-hidden="true" /> : <Shield size={13} aria-hidden="true" />}<span>{launchLabel}</span><ChevronDown size={11} />
+      {bypass ? <ShieldOff size={13} aria-hidden="true" /> : <Shield size={13} aria-hidden="true" />}<span>{launchLabel}</span><ChevronDown size={11} />
     </button>
     {CLI_DISPLAY[agent ?? "claude"].settingsFile && <button type="button" className={"session-setting-trigger" + (openKind === "file" ? " selected" : "")}
       data-setting-kind="file" aria-label={settingsText('conversationSettings.title', agent)} aria-haspopup="dialog" aria-expanded={openKind === "file"}
@@ -166,9 +168,9 @@ export function DraftSettings({ workspaceId, choices, onChange, disabled, file, 
         <button className="icon-button" type="button" aria-label={t('settings.closeMenu')} onClick={() => setOpenKind(undefined)}><X size={14} /></button></div>
       <div className="setting-options" role="listbox" aria-label={t('app.launchModeTitle')}>
         {launchRows.map(row => {
-          const chosen = (choices.bypass ? "bypass" : "normal") === row.key;
+          const chosen = (bypass ? "bypass" : "normal") === row.key;
           return <button type="button" className="setting-option" role="option" key={row.key} data-option-value={row.key} aria-selected={chosen}
-            onClick={() => { onChange(row.key === "bypass" ? { ...choices, bypass: true } : { model: choices.model, effort: choices.effort }); setOpenKind(undefined); }}
+            onClick={() => { onChange({ model: choices.model, effort: choices.effort, bypass: row.key === "bypass" }); setOpenKind(undefined); }}
             title={`${row.label}\n${row.description}`}>
             {row.key === "bypass" ? <ShieldOff size={14} aria-hidden="true" /> : <Shield size={14} aria-hidden="true" />}
             <span><strong>{row.label}</strong><small>{row.description}</small></span>{chosen ? <Check size={13} /> : null}

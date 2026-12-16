@@ -39,7 +39,7 @@ export async function renameInactiveSession(
   // expires the private server when the client stops polling or loses SSH.
   const directory = `/tmp/lectern-rename-${randomUUID()}`;
   const socket = q(`${directory}/socket`);
-  const tmux = `tmux -S ${socket}`;
+  const tmux = `tmux -u -S ${socket}`;
   const close = `${tmux} kill-server 2>/dev/null || true`;
   const start = `set -eu
 umask 077

@@ -1,7 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RECENT_SETTINGS_FILES_MAX, agyLaunchChoices, conversationSettingsKey, recentSettingsFiles, recentSettingsFilesKey, type AgyLaunchChoices, type ConversationSettingsRecord } from '../shared/conversation-settings';
+import { CLI_KINDS, type CliKind } from '../shared/cli-kinds';
+import { sameMachine } from '../shared/cli-paths';
+import { validDefaultSettingsFiles, type DefaultSettingsFiles, type DefaultSettingsFilesEntry } from '../shared/launch-defaults';
 import type { WorkspaceEndpoint } from '../shared/types';
+import { validateWorkspace } from '../backend/transport';
 
 /** The file's key for Antigravity CLI gateway launches (record keys are JSON arrays; older versions skip it). */
 const AGY_LAUNCH = 'agyLaunch';
@@ -11,7 +15,14 @@ const AGY_CONVERSATIONS = 'agyConversations', AGY_CONVERSATIONS_MAX = 4096;
 const CODEX_CONVERSATIONS = 'codexConversations';
 /** And the settings files applied on each machine for each CLI (recentSettingsFilesKey → paths, newest first; no contents). */
 const RECENT_FILES = 'recentSettingsFiles';
+/** And the default settings file for new chats, per machine and CLI (DefaultSettingsFilesEntry[]; paths only). */
+const DEFAULT_FILES = 'defaultSettingsFiles';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function machineOf(value: Partial<WorkspaceEndpoint> | undefined): Omit<DefaultSettingsFilesEntry, 'files'> {
+  const machine = validateWorkspace({ id: 'default-settings-files', name: 'Default settings files', kind: value?.kind as WorkspaceEndpoint['kind'], host: value?.host, port: value?.port, cwd: '/' });
+  return machine.kind === 'ssh' ? { kind: 'ssh', host: machine.host, ...(machine.port && { port: machine.port }) } : { kind: 'local' };
+}
 
 export class ConversationSettingsStore {
   private records = new Map<string, ConversationSettingsRecord>();
@@ -25,6 +36,8 @@ export class ConversationSettingsStore {
   private threads = new Map<string, string>();
   /** The settings files applied before, per machine and CLI: the settings dialog offers them again. */
   private recent = new Map<string, string[]>();
+  /** Default settings files for new chats, per machine and CLI (Settings → Session). */
+  private defaultFiles: DefaultSettingsFilesEntry[] = [];
   private writes = Promise.resolve();
   constructor(private readonly directory: string) {}
 
@@ -56,6 +69,14 @@ export class ConversationSettingsStore {
     if (threads && typeof threads === 'object') for (const [session, thread] of Object.entries(threads)) {
       if (UUID.test(session) && typeof thread === 'string' && UUID.test(thread)) this.threads.set(session, thread);
     }
+    const defaults = entries[DEFAULT_FILES];
+    if (Array.isArray(defaults)) this.defaultFiles = defaults.flatMap(item => {
+      try {
+        const entry = item as DefaultSettingsFilesEntry;
+        const files = validDefaultSettingsFiles(entry?.files);
+        return Object.keys(files).length ? [{ ...machineOf(entry), files }] : [];
+      } catch { return []; }
+    });
   }
 
   get(target: WorkspaceEndpoint, sessionId: string): ConversationSettingsRecord | undefined {
@@ -91,6 +112,30 @@ export class ConversationSettingsStore {
 
   /** The settings files applied before on `target`'s machine for `cli`, newest first. */
   recentFiles(target: WorkspaceEndpoint, cli: string): string[] { return [...this.recent.get(recentSettingsFilesKey(target, cli)) ?? []]; }
+  /** Recent settings files on `target`'s machine for every CLI that has any (Settings → Session). */
+  recentFilesForMachine(target: WorkspaceEndpoint): Partial<Record<CliKind, string[]>> {
+    const machine = machineOf(target), result: Partial<Record<CliKind, string[]>> = {};
+    for (const kind of CLI_KINDS) {
+      const list = this.recentFiles(machine, kind);
+      if (list.length) result[kind] = list;
+    }
+    return result;
+  }
+  /** Default settings files for new chats, across all machines. */
+  defaultFilesList(): DefaultSettingsFilesEntry[] { return structuredClone(this.defaultFiles); }
+  /** Replaces `target` machine's default settings files (empty map removes the machine's entry). */
+  async setDefaultFiles(target: WorkspaceEndpoint, files: unknown): Promise<DefaultSettingsFiles> {
+    const machine = machineOf(target), valid = validDefaultSettingsFiles(files);
+    await this.write(() => ({
+      defaultFiles: [
+        ...this.defaultFiles.filter(entry => !sameMachine(entry, machine)),
+        ...Object.keys(valid).length ? [{ ...machine, files: valid }] : [],
+      ],
+    }));
+    return { ...valid };
+  }
+  /** Pending writes are on disk (shutdown). */
+  flush(): Promise<void> { return this.writes.catch(() => {}); }
   /** `file` applied (newest first), or (`remove`) taken off the list; the list after it. */
   async rememberFile(target: WorkspaceEndpoint, cli: string, file: string, remove = false): Promise<string[]> {
     const key = recentSettingsFilesKey(target, cli);
@@ -130,24 +175,27 @@ export class ConversationSettingsStore {
   }
   /** `change`: the maps to write (any may stay), or undefined to write nothing; kept once on disk. */
   private write(change: () => { records?: Map<string, ConversationSettingsRecord>; launches?: Map<string, AgyLaunchChoices>;
-    conversations?: Map<string, string>; threads?: Map<string, string>; recent?: Map<string, string[]> } | undefined): Promise<void> {
+    conversations?: Map<string, string>; threads?: Map<string, string>; recent?: Map<string, string[]>;
+    defaultFiles?: DefaultSettingsFilesEntry[] } | undefined): Promise<void> {
     const save = this.writes.catch(() => {}).then(async () => {
       const next = change();
       if (!next) return;
       const records = next.records ?? this.records, launches = next.launches ?? this.launches, conversations = next.conversations ?? this.conversations;
-      const threads = next.threads ?? this.threads, recent = next.recent ?? this.recent;
+      const threads = next.threads ?? this.threads, recent = next.recent ?? this.recent, defaultFiles = next.defaultFiles ?? this.defaultFiles;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       const file = path.join(this.directory, 'conversation-settings.json');
       await writeFile(file + '.tmp', JSON.stringify({ ...Object.fromEntries(records), ...(launches.size && { [AGY_LAUNCH]: Object.fromEntries(launches) }),
         ...(conversations.size && { [AGY_CONVERSATIONS]: Object.fromEntries(conversations) }),
         ...(threads.size && { [CODEX_CONVERSATIONS]: Object.fromEntries(threads) }),
-        ...(recent.size && { [RECENT_FILES]: Object.fromEntries(recent) }) }, null, 2), { mode: 0o600 });
+        ...(recent.size && { [RECENT_FILES]: Object.fromEntries(recent) }),
+        ...(defaultFiles.length && { [DEFAULT_FILES]: defaultFiles }) }, null, 2), { mode: 0o600 });
       await rename(file + '.tmp', file);
       this.records = records;
       this.launches = launches;
       this.conversations = conversations;
       this.threads = threads;
       this.recent = recent;
+      this.defaultFiles = defaultFiles;
     });
     this.writes = save;
     return save;

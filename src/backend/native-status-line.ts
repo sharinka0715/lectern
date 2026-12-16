@@ -51,7 +51,7 @@ export function statusLineLaunch(sessionId: string, nonce: string, tmuxVersion: 
 // follows independently checks its marker and the foreground/native identity.
 export function readStatusLineSample(paneId?: string, socket?: string): string {
   if (!paneId || !/^%\d+$/.test(paneId)) return "printf '\\0'";
-  const show = ['tmux', ...(socket ? ['-L', socket] : []), 'show-options', '-pqv', '-t', paneId].map(q).join(' ');
+  const show = ['tmux', '-u', ...(socket ? ['-L', socket] : []), 'show-options', '-pqv', '-t', paneId].map(q).join(' ');
   return `(
   marker=$(${show} ${statusLineMarker} 2>/dev/null | head -c 256)
   nonce=\${marker##*,}
