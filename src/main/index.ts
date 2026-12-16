@@ -37,6 +37,7 @@ import { isAccountCli, type AccountCli, type AccountConversation } from '../shar
 import { endpointKey } from '../shared/quit';
 import { SshSettings } from './ssh-settings';
 import { CliPathsStore } from './cli-paths-store';
+import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace, WorkspaceEndpoint } from '../shared/types';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
@@ -88,6 +89,7 @@ let quitFlow: QuitFlow | undefined;
 let quitSettings: QuitSettings | undefined;
 let sshSettings: SshSettings | undefined;
 let cliPathsStore: CliPathsStore | undefined;
+let usage: UsageService | undefined;
 let accountsStore: AccountsStore | undefined;
 let accounts: AccountsService | undefined;
 let shutdownState: ShutdownState = 'running';
@@ -399,7 +401,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await petWrites;
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await usage?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -485,6 +487,11 @@ async function boot() {
       const session = controller.backend.knownRunning(workspaceId).sessions.find(item => item.id === sessionId);
       return session?.titleSource ? session.title : undefined;
     } });
+  // Settings → Usage: each machine's recorded model requests, read anew only where transcripts grew (none in the demo).
+  usage = new UsageService(path.join(app.getPath('userData'), 'usage'), {
+    list: target => controller.backend.listUsage(target), read: (target, plans) => controller.backend.readUsage(target, plans),
+  }, report => window?.webContents.send('lectern:usage', report));
+  if (!demo) await usage.load();
   controller.warmModelCatalogs();
   // An open `@` list asks again when a background scan of its folder lands.
   controller.backend.completions.onFilesUpdated(workspaceId => window?.webContents.send('lectern:file-index', workspaceId));
@@ -533,6 +540,13 @@ async function boot() {
     if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
     if (sshOnly(process.platform) && target.kind !== 'ssh') throw new Error(sshOnlyMessage());
     const machine = validateWorkspace({ id: 'accounts', name: 'accounts', kind: target.kind, cwd: '/', host: target.host, port: target.port });
+    return machine.kind === 'ssh' ? { kind: 'ssh', host: machine.host, ...(machine.port && { port: machine.port }) } : { kind: 'local' };
+  };
+  /** A machine whose usage is read: this computer (not on Windows) or an SSH host. */
+  const usageTarget = (target: WorkspaceEndpoint): WorkspaceEndpoint => {
+    if (!target || typeof target !== 'object') throw new Error(t('main.invalidSshMachine'));
+    if (sshOnly(process.platform) && target.kind !== 'ssh') throw new Error(sshOnlyMessage());
+    const machine = validateWorkspace({ id: 'usage', name: 'usage', kind: target.kind, cwd: '/', host: target.host, port: target.port });
     return machine.kind === 'ssh' ? { kind: 'ssh', host: machine.host, ...(machine.port && { port: machine.port }) } : { kind: 'local' };
   };
   const accountCli = (cli: unknown): AccountCli => { if (!isAccountCli(cli)) throw new Error('Invalid CLI'); return cli; };
@@ -820,6 +834,12 @@ async function boot() {
       // A model list read before may have failed for the CLI not found, or come from another one.
       controller.refreshModelCatalogs();
       return saved;
+    },
+    usageReport: () => usage!.report(),
+    refreshUsage: (endpoints, force) => {
+      if (demo) return usage!.report();
+      if (!Array.isArray(endpoints) || endpoints.length > 200) throw new Error(t('main.invalidSshMachine'));
+      return usage!.refresh(endpoints.map(usageTarget), force === true);
     },
     accountsState: () => accounts!.state(),
     refreshAccounts: (endpoints, clis) => {

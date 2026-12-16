@@ -1,0 +1,119 @@
+/* Settings → Usage (UsageSettings.tsx): a toolbar, four figures, the bars of cost per day and the tables by model,
+   machine, folder and conversation; then each machine's scan and where the prices come from. */
+.usage-toolbar {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+  margin-bottom: calc(14 * var(--ui-px));
+}
+.usage-toolbar .spacer { flex: 1; }
+.usage-toolbar .pref-action { display: inline-flex; align-items: center; gap: calc(6 * var(--ui-px)); }
+
+.usage-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(8 * var(--ui-px));
+  margin-bottom: calc(18 * var(--ui-px));
+}
+.usage-tile {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
+  padding: calc(10 * var(--ui-px)) calc(12 * var(--ui-px));
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-raised);
+}
+.usage-tile > span { color: var(--muted); font-size: var(--text-meta); }
+.usage-tile > strong { font-size: var(--text-title); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+
+.usage-settings h4 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 calc(8 * var(--ui-px));
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
+}
+.usage-settings h4 > span { color: var(--muted); font-size: var(--text-meta); font-weight: var(--fw-regular); font-variant-numeric: tabular-nums; }
+.usage-chart-section, .usage-table-section { margin-bottom: calc(20 * var(--ui-px)); }
+
+.usage-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: calc(120 * var(--ui-px));
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+}
+.usage-bar-slot {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.usage-bar {
+  width: 100%;
+  max-width: 24px;
+  margin-inline: auto;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  background: var(--accent);
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.usage-chart:hover .usage-bar { opacity: .55; }
+.usage-chart .usage-bar-slot:hover .usage-bar { opacity: 1; }
+.usage-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: calc(4 * var(--ui-px));
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.usage-table th {
+  color: var(--muted);
+  font-weight: var(--fw-medium);
+  text-align: right;
+  padding: calc(4 * var(--ui-px)) calc(6 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+}
+.usage-table td {
+  text-align: right;
+  padding: calc(5 * var(--ui-px)) calc(6 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.usage-table :is(th, td):first-child {
+  text-align: left;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usage-table td:last-child { font-weight: var(--fw-medium); }
+
+.usage-empty { color: var(--muted); }
+.usage-note {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(6 * var(--ui-px));
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.usage-note svg { flex: none; margin-top: calc(2 * var(--ui-px)); }
+.usage-machines {
+  list-style: none;
+  margin: 0 0 calc(10 * var(--ui-px));
+  padding: 0;
+  font-size: var(--text-meta);
+}
+.usage-machines li { display: flex; gap: calc(8 * var(--ui-px)); padding-block: calc(3 * var(--ui-px)); }
+.usage-machines li > span { color: var(--muted); }
+.usage-machines li[data-state="error"] > span { color: var(--danger); }

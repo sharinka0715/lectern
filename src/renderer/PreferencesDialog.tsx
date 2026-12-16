@@ -20,6 +20,7 @@ import {
   Text,
   Trash2,
   UsersRound,
+  ChartColumn,
   X,
 } from "lucide-react";
 import type { Workspace } from "../shared/types";
@@ -36,6 +37,7 @@ import { SshConnectionSetting } from "./SshConnectionSetting";
 import { PetSettings } from "./PetSettings";
 import { CliPathsSettings } from "./CliPathsSettings";
 import { AccountsSettings } from "./AccountsSettings";
+import { UsageSettings } from "./UsageSettings";
 import { DefaultLaunchModeSection, DefaultSettingsFilesSection } from "./NewChatDefaultsSettings";
 import { defaultQuitPreferences } from "../shared/quit";
 import { updateText } from "../shared/update-strings";
@@ -94,7 +96,7 @@ function hookStatusText(status: DialogHookStatus) {
   return 'prefs.dialogHooksOff' as const;
 }
 
-type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "accounts" | "cliPaths" | "trash" | "updates";
+type PreferenceTab = "appearance" | "pet" | "chatLayout" | "preview" | "history" | "session" | "projects" | "connections" | "accounts" | "usage" | "cliPaths" | "trash" | "updates";
 
 export type { PreferenceTab };
 export function PreferencesDialog({
@@ -222,6 +224,7 @@ export function PreferencesDialog({
               ["projects", t('prefs.tabProjects'), FolderTree],
               ["connections", t('prefs.tabConnections'), Server],
               ["accounts", t('accounts.tab'), UsersRound],
+              ["usage", t('usage.tab'), ChartColumn],
               ["cliPaths", t('cliPaths.tab'), SquareTerminal],
               ["trash", t('prefs.tabTrash'), ArchiveRestore],
               ["updates", updateText(undefined, "settingsTab"), RefreshCw],
@@ -552,6 +555,7 @@ export function PreferencesDialog({
             </>
           )}
           {tab === "accounts" && <AccountsSettings platform={platform} demo={demo} connections={settings.connections} workspaces={workspaces} />}
+          {tab === "usage" && <UsageSettings platform={platform} demo={demo} connections={settings.connections} workspaces={workspaces} />}
           {tab === "cliPaths" && <CliPathsSettings platform={platform} demo={demo} connections={settings.connections} workspaces={workspaces} />}
           {tab === "trash" && <ArchivedSessions workspaces={workspaces} />}
           {tab === "updates" && <UpdateSettings />}

@@ -87,6 +87,13 @@ const api: DesktopAPI = {
   checkHost: (target, force) => ipcRenderer.invoke('lectern:checkHost', target, force === true),
   cliPaths: () => ipcRenderer.invoke('lectern:cliPaths'),
   setCliPaths: (target, paths) => ipcRenderer.invoke('lectern:setCliPaths', target, paths),
+  usageReport: () => ipcRenderer.invoke('lectern:usageReport'),
+  refreshUsage: (endpoints, force) => ipcRenderer.invoke('lectern:refreshUsage', endpoints, force === true),
+  onUsageChanged: callback => {
+    const listener = (_: Electron.IpcRendererEvent, report: Parameters<typeof callback>[0]) => callback(report);
+    ipcRenderer.on('lectern:usage', listener);
+    return () => { ipcRenderer.removeListener('lectern:usage', listener); };
+  },
   accountsState: () => ipcRenderer.invoke('lectern:accountsState'),
   onAccountsChanged: callback => {
     const listener = (_: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
