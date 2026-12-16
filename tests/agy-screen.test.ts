@@ -241,6 +241,50 @@ test('agy screen: a long command\'s options wrap onto rows of their own and stil
   assert.deepEqual(dialog.span, { top: 3, footer: 14 });
 });
 
+test('agy screen: wrapped ask_question prompts (Chinese, English, multi-select, no question mark) stay intact in question with no split notes', async () => {
+  const { agyPermissionScreen } = await import('../src/agy/screen');
+  // 1. Wrapped Chinese question ending with full-width "？": second row must join into question, not leak into notes above it.
+  const zh = ['Question', '─'.repeat(80), '',
+    'Question 1/3: 5 种 replay (原始 / 1/2 / 1/3 / rule-based keyframe 1/2 &',
+    '1/3) 针对哪一层轨迹，以及下采样后如何在仿真器中执行？', '',
+    '> 1. (Recommended) 底层控制帧 + 帧间插值', '  2. 高层运动原语层', '',
+    '  ↑/↓ Navigate · → Next · enter Select · esc Skip', ''].join('\n');
+  const d1 = parseAgyScreen(zh).dialog!;
+  assert.equal(d1.kind, 'question');
+  assert.equal(d1.question, 'Question 1/3: 5 种 replay (原始 / 1/2 / 1/3 / rule-based keyframe 1/2 & 1/3) 针对哪一层轨迹，以及下采样后如何在仿真器中执行？');
+  assert.deepEqual(d1.notes, []);
+  assert.deepEqual(d1.content, []);
+  assert.equal(agyPermissionScreen(d1).notice, undefined);
+  // 2. Wrapped English question ending with "?": first row must NOT spill into content or drop kind="question".
+  const en = ['Question', '─'.repeat(80), '',
+    'Question 2/3: Which parts of the long wrapped English question text that spans',
+    'multiple terminal lines should be selected here?', '',
+    '> 1. [ ] Option Alpha', '  2. [ ] Option Beta', '',
+    '  ↑/↓ Navigate · ← Back · → Next · space Toggle · enter Submit · esc Skip', ''].join('\n');
+  const d2 = parseAgyScreen(en).dialog!;
+  assert.equal(d2.kind, 'question');
+  assert.equal(d2.question, 'Question 2/3: Which parts of the long wrapped English question text that spans multiple terminal lines should be selected here?');
+  assert.deepEqual(d2.notes, []);
+  assert.deepEqual(d2.content, []);
+  // 3. Multi-line Chinese prompt with no "?"/"？" and "Question 3/3:" alone on row 1 (5 wrapped rows, CJK joins without bogus space).
+  const noMark = ['Question', '─'.repeat(80), '', 'Question 3/3:',
+    '这是一个没有问号结尾且故意写得非常非常长会折成很多行用来验证边界解析的中文',
+    '提示语请直接选择方案', '继续补充一行说明', '再补一行验证超出四行限制', '',
+    '> 1. 方案 A', '  2. 方案 B', '',
+    '  ↑/↓ Navigate · ← Back · enter Submit All · esc Skip', ''].join('\n');
+  const d3 = parseAgyScreen(noMark).dialog!;
+  assert.equal(d3.kind, 'question');
+  assert.equal(d3.question, 'Question 3/3: 这是一个没有问号结尾且故意写得非常非常长会折成很多行用来验证边界解析的中文提示语请直接选择方案继续补充一行说明再补一行验证超出四行限制');
+  assert.deepEqual(d3.notes, []);
+  // 4. Non-Question dialog whose preview happens to contain a "Question 1/1:" line stays its own kind.
+  const edit = ['Pending edit', '─'.repeat(80), '', 'file.txt +1 -0', 'Question 1/1: literal line in file',
+    'Accept this file edit?', '> 1. Yes, accept this change', '  2. No, reject this change',
+    '  ↑/↓ Navigate · f full diff', ''].join('\n');
+  const d4 = parseAgyScreen(edit).dialog!;
+  assert.equal(d4.kind, 'edit');
+  assert.equal(d4.question, 'Accept this file edit?');
+});
+
 test('agy screen: what the screen says agy is doing (the status after a terminal takeover)', () => {
   assert.deepEqual(['idle-empty', 'streaming', 'permission-command', 'background-idle', 'busy-tip', 'tasks-panel'].map(name => agyScreenStatus(parseAgyScreen(screen(name)))),
     ['idle', 'working', 'waiting', 'idle', 'working', 'unknown']);

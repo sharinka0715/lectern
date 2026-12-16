@@ -284,15 +284,40 @@ export function parseAgyScreen(screen: string): AgyScreen {
 }
 
 const FOOTER = /↑\/↓ Navigate\b/u;
+const QUESTION_HEADER = /^Question \d+\/\d+:/u;
+const QUESTION_END = /[?？]$/u;
 /** The row a dialog asks its question in. */
-const QUESTION = /\?$|^Question \d+\/\d+:/u;
+const QUESTION = /[?？]$|^Question \d+\/\d+:/u;
 const OPTION = /^(>| ) (?:(\d+)\. )?(\S.*)$/u;
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
+
+/** Joins terminal-wrapped rows of one paragraph: preserves spaces across word wraps, omits them across mid-CJK wraps. */
+function joinWrapped(rows: readonly string[]): string {
+  let out = '';
+  for (const raw of rows) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!out) { out = part; continue; }
+    out += CJK.test(out.slice(-1)) && CJK.test(part[0]) ? part : ` ${part}`;
+  }
+  return out;
+}
+
+function joinParagraphs(rows: readonly string[]): string {
+  const paragraphs: string[][] = [[]];
+  for (const row of rows) {
+    const trimmed = row.trim();
+    if (trimmed) paragraphs[paragraphs.length - 1].push(trimmed);
+    else if (paragraphs[paragraphs.length - 1].length) paragraphs.push([]);
+  }
+  return paragraphs.map(joinWrapped).filter(Boolean).join('\n');
+}
 
 function dialogKind(question: string): AgyDialog['kind'] {
   if (/^Run this command\?/u.test(question)) return 'command';
   if (/^Allow creation of this file\?/u.test(question)) return 'create';
   if (/^Accept this file edit\?/u.test(question)) return 'edit';
-  if (/^Question \d+\/\d+:/u.test(question)) return 'question';
+  if (QUESTION_HEADER.test(question)) return 'question';
   if (/^Do you trust the contents of this project\?/u.test(question)) return 'trust';
   return 'other';
 }
@@ -312,22 +337,41 @@ export function readDialog(lines: string[]): AgyDialog | undefined {
     const match = OPTION.exec(lines[at]);
     if (!match && /^\S/u.test(lines[at]) && !RULE.test(lines[at]) && !QUESTION.test(lines[at].trim()) && wrapped.length < 20) { wrapped.unshift(lines[at].trim()); continue; }
     if (!match || RULE.test(lines[at].trim())) break;
-    options.unshift({ ...(match[2] && { number: +match[2] }), label: [match[3].trim(), ...wrapped].join(' '), focused: match[1] === '>' });
+    options.unshift({ ...(match[2] && { number: +match[2] }), label: joinWrapped([match[3].trim(), ...wrapped]), focused: match[1] === '>' });
     wrapped = [];
   }
   at += wrapped.length;
   if (!options.length || options.filter(option => option.focused).length !== 1) return undefined;
-  // The question: the nearest row above the options that asks one (a few notes may sit between).
-  let questionAt = -1;
-  for (let i = at; i >= Math.max(0, at - 3); i--) if (QUESTION.test(lines[i].trim())) { questionAt = i; break; }
-  if (questionAt < 0) return undefined;
-  const question = lines[questionAt].trim();
+  let bodyEnd = at;
+  while (bodyEnd >= 0 && !lines[bodyEnd].trim()) bodyEnd--;
+  if (bodyEnd < 0) return undefined;
   let ruleAt = -1;
-  for (let i = questionAt - 1; i >= Math.max(0, questionAt - 60); i--) if (RULE.test(lines[i])) { ruleAt = i; break; }
-  const start = ruleAt >= 0 ? ruleAt + 1 : Math.max(0, questionAt - 30);
+  for (let i = bodyEnd; i >= Math.max(0, bodyEnd - 60); i--) if (RULE.test(lines[i])) { ruleAt = i; break; }
+  const floor = ruleAt >= 0 ? ruleAt + 1 : Math.max(0, bodyEnd - 20);
   const title = ruleAt > 0 ? lines[ruleAt - 1].trim() : '';
-  return { kind: dialogKind(question), title, content: lines.slice(start, questionAt).filter(line => line.trim()),
-    question, notes: lines.slice(questionAt + 1, at + 1).map(line => line.trim()).filter(Boolean), options, footer: lines[footerAt].trim(),
+  // agy's ask_question dialog ("Question N/M: ...") can wrap across several rows, end with a full-width "？",
+  // or carry no question mark at all: join the whole block instead of splitting wrapped rows into notes/content.
+  let questionHeader = -1;
+  if (ruleAt <= 0 || title === 'Question') {
+    for (let i = bodyEnd; i >= floor; i--) if (QUESTION_HEADER.test(lines[i].trim())) { questionHeader = i; break; }
+  }
+  let questionAt = questionHeader, question: string, notes: string[];
+  if (questionHeader >= 0) {
+    question = joinParagraphs(lines.slice(questionHeader, bodyEnd + 1));
+    notes = [];
+  } else {
+    for (let i = bodyEnd; i >= Math.max(floor, bodyEnd - 4); i--) if (QUESTION_END.test(lines[i].trim())) { questionAt = i; break; }
+    if (questionAt < 0) return undefined;
+    question = lines[questionAt].trim();
+    if (ruleAt < 0) {
+      for (let i = questionAt - 1; i >= Math.max(0, questionAt - 60); i--) if (RULE.test(lines[i])) { ruleAt = i; break; }
+    }
+    notes = lines.slice(questionAt + 1, at + 1).map(line => line.trim()).filter(Boolean);
+  }
+  const start = ruleAt >= 0 ? ruleAt + 1 : Math.max(0, questionAt - 30);
+  const resolvedTitle = ruleAt > 0 ? lines[ruleAt - 1].trim() : '';
+  return { kind: dialogKind(question), title: resolvedTitle, content: lines.slice(start, questionAt).filter(line => line.trim()),
+    question, notes, options, footer: lines[footerAt].trim(),
     span: { top: ruleAt > 0 ? ruleAt - 1 : start, footer: footerAt } };
 }
 
