@@ -3,6 +3,7 @@ import type { ChatView } from "../shared/types";
 import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
 import { defaultLaunchModes, defaultLaunchModesOf, type DefaultLaunchModes } from "../shared/launch-defaults";
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
+import { DEFAULT_SIDEBAR_INITIAL_COUNT, DEFAULT_SIDEBAR_MORE_COUNT, sidebarInitialCount, sidebarMoreCount } from '../shared/sidebar-paging';
 import { markNavigated } from "./ssh-machines";
 import { zonePreference } from "./quota-time";
 import { promptCacheTtlPreset, promptCacheTtlPresetOf, type PromptCacheTtlPreset } from "../shared/prompt-cache";
@@ -221,6 +222,12 @@ interface DesktopState extends ChatLayout, PreviewSettings {
   quotaTimeZone: string;
   sidebarOpen: boolean;
   sidebarSort: SidebarSortMode;
+  /** Filter the sidebar to live/resumed conversations (hiding saved history). */
+  sidebarResumedOnly: boolean;
+  /** Default number of newest conversations listed per folder before "展开更多". */
+  sidebarInitialCount: number;
+  /** Number of additional conversations revealed per click of "展开更多". */
+  sidebarMoreCount: number;
   /** The sidebar's tab: Claude Code's machines and folders, or Antigravity's. In the merged layout, the CLI last used
    * (the one a new chat starts with: sidebar-merge.ts draftMember). */
   sidebarAgent: AgentKind;
@@ -280,6 +287,9 @@ const defaults: DesktopState = {
   historyPageMiB: DEFAULT_HISTORY_PAGE_MIB,
   sidebarOpen: true,
   sidebarSort: "projects",
+  sidebarResumedOnly: false,
+  sidebarInitialCount: DEFAULT_SIDEBAR_INITIAL_COUNT,
+  sidebarMoreCount: DEFAULT_SIDEBAR_MORE_COUNT,
   sidebarAgent: "claude",
   sidebarFolds: noFolds,
   split: false,
@@ -470,6 +480,9 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       quotaTimeZone: zonePreference(p.quotaTimeZone),
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,
+      sidebarResumedOnly: p.sidebarResumedOnly === true,
+      sidebarInitialCount: sidebarInitialCount(p.sidebarInitialCount),
+      sidebarMoreCount: sidebarMoreCount(p.sidebarMoreCount),
       sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
       ...isSidebarLayout(p.sidebarLayout) && { sidebarLayout: p.sidebarLayout },
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),

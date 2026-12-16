@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { Workspace } from "../shared/types";
 import { MIN_HISTORY_PAGE_MIB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
+import { MIN_SIDEBAR_LIST_COUNT, MAX_SIDEBAR_LIST_COUNT } from '../shared/sidebar-paging';
 import { workspaceMachines } from "./workspace-machines";
 import { CodePreview } from "./CodePreview";
 import { openSshLogin } from "./ssh-login";
@@ -439,6 +440,27 @@ export function PreferencesDialog({
                 </select>
               </label>
               <p>{t('merged.layoutHelp')}</p>
+              <label>{t('prefs.sidebarInitialCount')}
+                <span><input type="number" aria-label={t('prefs.sidebarInitialCount')} aria-describedby="sidebar-paging-hint"
+                  min={MIN_SIDEBAR_LIST_COUNT} max={MAX_SIDEBAR_LIST_COUNT} step={1} required
+                  defaultValue={settings.sidebarInitialCount}
+                  onChange={e => {
+                    const value = e.currentTarget.valueAsNumber;
+                    if (e.currentTarget.validity.valid && Number.isInteger(value)) setDesktop({ sidebarInitialCount: value });
+                  }}
+                  onBlur={e => { e.currentTarget.value = String(settings.sidebarInitialCount); }} />{t('prefs.chatCountUnit')}</span>
+              </label>
+              <label>{t('prefs.sidebarMoreCount')}
+                <span><input type="number" aria-label={t('prefs.sidebarMoreCount')} aria-describedby="sidebar-paging-hint"
+                  min={MIN_SIDEBAR_LIST_COUNT} max={MAX_SIDEBAR_LIST_COUNT} step={1} required
+                  defaultValue={settings.sidebarMoreCount}
+                  onChange={e => {
+                    const value = e.currentTarget.valueAsNumber;
+                    if (e.currentTarget.validity.valid && Number.isInteger(value)) setDesktop({ sidebarMoreCount: value });
+                  }}
+                  onBlur={e => { e.currentTarget.value = String(settings.sidebarMoreCount); }} />{t('prefs.chatCountUnit')}</span>
+              </label>
+              <p id="sidebar-paging-hint">{t('prefs.sidebarPagingHelp', { min: MIN_SIDEBAR_LIST_COUNT, max: MAX_SIDEBAR_LIST_COUNT })}</p>
               <h3>{t('prefs.tabProjects')} · {agentLabel(shownAgent)}</h3>
               {merged && <CliSwitch className="pref-cli-switch" value={listAgent} label={t('merged.listCli')} onChange={setListAgent} />}
               <p>{t('prefs.projectsHelp')}</p>

@@ -96,7 +96,7 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
   return [
     { label: t('sidebar.newChat'), icon: icon(Plus), disabled: actions.busy, onSelect: () => actions.newSession(workspace) },
     { label: t(open ? 'sidebar.collapse' : 'sidebar.expand'), icon: icon(open ? ChevronRight : ChevronDown), onSelect: actions.toggle },
-    actions.collapseSessions && { label: t('sidebar.collapseChats'), icon: icon(ChevronsUp), hint: t('sidebar.keepFirst'), onSelect: actions.collapseSessions },
+    actions.collapseSessions && { label: t('sidebar.collapseChats'), icon: icon(ChevronsUp), hint: t('sidebar.keepFirst', { count: desktopState().sidebarInitialCount }), onSelect: actions.collapseSessions },
     { label: t('sidebar.refreshList'), icon: icon(RefreshCw), onSelect: () => { for (const member of all) actions.refresh(member); } },
     unscanned.length > 0 && { label: t('sidebar.scanAll'), icon: icon(History), onSelect: () => { for (const member of unscanned) actions.scanHistory(member); } },
     "separator",

@@ -31,7 +31,7 @@ import {
 import type { SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
-import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, prioritySidebarGroup, sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
+import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, isResumedSidebarSession, prioritySidebarGroup, sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { showContextMenu } from "./ContextMenu";
 import { folderMenu, machineMenu, sessionMenu, type SidebarMenuActions } from "./sidebar-menus";
 import { HoverPrefetch } from "./sidebar-prefetch";
@@ -44,7 +44,6 @@ import { isMissingToolsError, toolList } from "../shared/host-tools";
 import { needsSshLogin } from "./ssh-login";
 import { t } from '../shared/i18n';
 
-const initialSessions = 5, moreSessions = 10;
 const globalPageSize = 25;
 const sortLabels = { projects: 'sidebar.sortProjects', recent: 'sidebar.sortRecent', priority: 'sidebar.sortPriority' } as const;
 const groupLabels = { pinned: 'sidebar.pinnedGroup', recent: 'sidebar.allConversationsGroup', active: 'sidebar.inProgress', open: 'sidebar.openConversations', other: 'sidebar.otherConversations' } as const;
@@ -302,13 +301,13 @@ function MemberNotes({ member, entry, mark = false, machine, listed, demo, onSca
 interface GlobalRow { key: string; state: SidebarSessionState; selected: boolean; splitOpen: boolean }
 
 /** A sidebar group drawn like a project folder, with the same fold and paging preferences. */
-function SortGroup<Row extends GlobalRow>({ group, rows, folds, forceOpen, empty, renderRow }: {
-  group: SidebarGroup; rows: Row[]; folds: SidebarFolds; forceOpen: boolean; empty?: string; renderRow(row: Row): ReactNode;
+function SortGroup<Row extends GlobalRow>({ group, rows, folds, listed, moreCount, onList, forceOpen, empty, renderRow }: {
+  group: SidebarGroup; rows: Row[]; folds: SidebarFolds; listed?: number; moreCount: number; onList(count?: number): void; forceOpen: boolean; empty?: string; renderRow(row: Row): ReactNode;
 }) {
   const open = forceOpen || !folds.collapsedGroups.includes(group);
   const label = t(groupLabels[group]), Icon = groupIcons[group], id = `sort-group-${group}`;
   const paged = group !== "pinned";
-  const limit = folds.groupListed[group] ?? globalPageSize;
+  const limit = Math.max(globalPageSize, listed ?? globalPageSize);
   // The other split pane's conversation stays listed, like the focused one.
   const page = paged ? rows.filter((row, index) => index < limit || row.selected || row.splitOpen) : rows;
   const hidden = rows.length - page.length, collapsible = paged && open && limit > globalPageSize;
@@ -339,11 +338,11 @@ function SortGroup<Row extends GlobalRow>({ group, rows, folds, forceOpen, empty
       {!rows.length && empty && <div className="tree-note"><span>{empty}</span></div>}
       {(hidden > 0 || collapsible) && <div className="tree-more-row">
         {hidden > 0 && <button type="button" className="tree-more" aria-label={t('sidebar.showMoreOf', { name: label })}
-          onClick={() => listGroup(group, limit + globalPageSize)}>
+          onClick={() => onList(limit + moreCount)}>
           {t('sidebar.showMore')}<small>{t('sidebar.moreCount', { count: hidden })}</small>
         </button>}
         {collapsible && <button type="button" className="tree-more tree-collapse" aria-label={t('sidebar.collapseMoreOf', { name: label })}
-          onClick={() => listGroup(group)}>{t('sidebar.collapseChats')}</button>}
+          onClick={() => onList()}>{t('sidebar.collapseChats')}</button>}
       </div>}
     </div>}
   </div>;
@@ -427,9 +426,21 @@ export function SidebarTree({
   const connectionOf = useMachineConnections();
   const [over,setOver] = useState("");
   const [rename, setRename] = useState<{ workspaceId: string; session: SessionInfo } | null>(null);
-  // Each folder lists five conversations initially; Show more adds ten at a time. Kept
-  // in the preferences with the other folds (desktop-state's sidebarFolds).
-  const shown = prefs.sidebarFolds.folderListed;
+  const resumedOnly = prefs.sidebarResumedOnly;
+  const initialSessions = prefs.sidebarInitialCount;
+  const moreSessions = prefs.sidebarMoreCount;
+  // Resumed-only mode uses its own paging counts so toggling it on always starts at `initialSessions`
+  // without losing the normal view's saved "展开更多" counts.
+  const [resumedFolderListed, setResumedFolderListed] = useState<Record<string, number>>({});
+  const [resumedGroupListed, setResumedGroupListed] = useState<Partial<Record<SidebarGroup, number>>>({});
+  useEffect(() => { if (!resumedOnly) { setResumedFolderListed({}); setResumedGroupListed({}); } }, [resumedOnly]);
+  // Each folder lists `initialSessions` conversations initially; Show more adds `moreSessions` at a time.
+  const shown = resumedOnly ? resumedFolderListed : prefs.sidebarFolds.folderListed;
+  const groupShown = resumedOnly ? resumedGroupListed : prefs.sidebarFolds.groupListed;
+  const updateGroupListed = (group: SidebarGroup, count?: number) => {
+    if (!resumedOnly) { listGroup(group, count); return; }
+    setResumedGroupListed(current => { const { [group]: _, ...others } = current; return count ? { ...others, [group]: count } : others; });
+  };
   const [observations, setObservations] = useState<ReadonlyMap<string, SidebarStatusObservation>>(() => new Map());
   useEffect(() => window.desktop?.onSidebarStatus?.(({ workspaceId, sessionId, observation }) => {
     const key = archiveKey(workspaceId, sessionId);
@@ -496,10 +507,12 @@ export function SidebarTree({
     })));
     petPublisher.update(entries, { focusedChats: focusedChats.filter((chat): chat is ChatTarget => !!chat) }, foldersAvailable);
   });
+  const matchesResumed = (workspace: Workspace, session: SessionInfo) =>
+    !resumedOnly || isResumedSidebarSession(session, displayState(workspace, session));
   const visible = machines.flatMap(machine => {
     const machineMatch = !query || matches(machine.name, machine.endpoint.host);
     const all = groupsOf(machine);
-    const groups = machineMatch ? all : all.filter(({ lead, members }) => matches(lead.name, lead.cwd) || members.some(w => listed(w).some(s => matches(s.title))));
+    const groups = machineMatch ? all : all.filter(({ lead, members }) => matches(lead.name, lead.cwd) || members.some(w => listed(w).some(s => matchesResumed(w, s) && matches(s.title))));
     return machineMatch || groups.length ? [{ machine, groups, machineMatch }] : [];
   });
   const flat = prefs.sidebarSort !== 'projects';
@@ -515,34 +528,36 @@ export function SidebarTree({
     splitOpen: isSplitOpen(workspace, session),
   });
   const pinnedRows = pinned.size ? pinnedSidebarRows(prefs.pinnedSessions, machines.flatMap(machine => machine.folders.flatMap(workspace => {
-    const sessions = available(workspace), duplicates = repeatedTitles(sessions);
+    const sessions = available(workspace).filter(session => matchesResumed(workspace, session)), duplicates = repeatedTitles(sessions);
     return sessions.map(session => ({
       workspace, session, machineName: machine.name, machineHost: machine.endpoint.host, duplicate: duplicates.has(session.title),
     }));
   })), query).map(({ workspace, session, machineName, duplicate }) => globalRow(workspace, session, machineName, duplicate)) : [];
   const globalRows = flat ? visible.flatMap(({ machine, groups, machineMatch }) => groups.flatMap(group => group.members).flatMap(workspace => {
     const folderMatches = machineMatch || matches(workspace.name, workspace.cwd);
-    const sessions = listed(workspace), duplicates = repeatedTitles(sessions);
+    const sessions = listed(workspace).filter(session => matchesResumed(workspace, session)), duplicates = repeatedTitles(sessions);
     return sessions.filter(session => folderMatches || matches(session.title))
       .map(session => globalRow(workspace, session, machine.name, duplicates.has(session.title)));
   })).sort(priority ? compareActiveSidebarSessions : (a, b) => compareSidebarSessions(a.session, b.session)) : [];
   const groups: { group: SidebarGroup; rows: typeof globalRows }[] = priority
     ? (['active', 'open', 'other'] as const).map(group => ({ group, rows: globalRows.filter(row => prioritySidebarGroup(row.state) === group) }))
     : [{ group: 'recent', rows: globalRows }];
-  const pinnedGroup = pinnedRows.length > 0 && <SortGroup group="pinned" rows={pinnedRows} folds={prefs.sidebarFolds} forceOpen={!!query}
+  const pinnedGroup = pinnedRows.length > 0 && <SortGroup group="pinned" rows={pinnedRows} folds={prefs.sidebarFolds} moreCount={moreSessions} onList={() => {}} forceOpen={!!query}
     renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
   return (
-    <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>
+    <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} data-resumed-only={resumedOnly || undefined} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>
       {!flat && pinnedGroup}
       {flat ? <div className="sidebar-global">
         {pinnedGroup}
         {globalRows.length > 0 && groups.filter(({ group, rows }) => rows.length || (group === 'active' && !query)).map(({ group, rows }) =>
-          <SortGroup key={group} group={group} rows={rows} folds={prefs.sidebarFolds} forceOpen={!!query}
+          <SortGroup key={group} group={group} rows={rows} folds={prefs.sidebarFolds} listed={groupShown[group]} moreCount={moreSessions} onList={count => updateGroupListed(group, count)} forceOpen={!!query}
             empty={group === 'active' ? t('sidebar.nothingInProgress') : undefined}
             renderRow={({ key, ...row }) => <SessionRow key={key} {...row} mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
         {!globalRows.length && !pinnedRows.length && <div className="tree-note">
-          <span>{t(query ? 'sidebar.noMatchingConversations' : 'sidebar.noSessions')}</span>
-          {!query && <button type="button" className="tree-note-action" onClick={() => setDesktop({ sidebarSort: 'projects' })}>{t('sidebar.sortProjects')}</button>}
+          <span>{t(query ? 'sidebar.noMatchingConversations' : resumedOnly ? 'sidebar.noResumedSessions' : 'sidebar.noSessions')}</span>
+          {!query && (resumedOnly
+            ? <button type="button" className="tree-note-action" onClick={() => setDesktop({ sidebarResumedOnly: false })}>{t('sidebar.showAllChats')}</button>
+            : <button type="button" className="tree-note-action" onClick={() => setDesktop({ sidebarSort: 'projects' })}>{t('sidebar.sortProjects')}</button>)}
         </div>}
       </div> : visible.map(({ machine, groups: machineGroups, machineMatch }) => <MachineSection key={machine.key} machine={machine}
         searchOpen={!!query} demo={demo} add={() => onAddFolder(machine)} login={onLogin && (() => onLogin(machine))} menu={menuActions}
@@ -555,13 +570,14 @@ export function SidebarTree({
         const openNow = merged ? groupOpen(members, expanded) : expanded.has(workspace.id);
         const open = openNow || !!query;
         const folderMatches = machineMatch || matches(workspace.name, workspace.cwd);
-        const allRows = merged ? groupSessions(members, listed) : listed(workspace).map(session => ({ workspace, session }));
+        const unfilteredRows = merged ? groupSessions(members, listed) : listed(workspace).map(session => ({ workspace, session }));
+        const allRows = resumedOnly ? unfilteredRows.filter(({ workspace: owner, session }) => matchesResumed(owner, session)) : unfilteredRows;
         const duplicateTitles = repeatedTitles(allRows.map(row => row.session));
         const stateKey = (owner: Workspace, session: SessionInfo) => archiveKey(owner.id, session.id);
         const displayStates = new Map(allRows.map(({ workspace: owner, session }) => [stateKey(owner, session), displayState(owner, session)]));
         const matching = allRows.filter(({ session: chat }) => !query || folderMatches || chat.title?.toLocaleLowerCase().includes(query))
           .sort((a, b) => compareSidebarSessions(a.session, b.session));
-        const limit = merged ? groupListed(members, shown, initialSessions) : shown[workspace.id] ?? initialSessions;
+        const limit = merged ? groupListed(members, shown, initialSessions) : Math.max(initialSessions, shown[workspace.id] ?? initialSessions);
         // The other split pane's conversation stays listed, like the focused one.
         const splitHere = splitOpen && ids.has(splitOpen.workspaceId) ? splitOpen : undefined;
         const sessions = query ? matching : matching.filter(({ workspace: owner, session: chat }, index) => index < limit
@@ -574,8 +590,14 @@ export function SidebarTree({
         const splitNote = splitMark && t(splitMark === "draft" ? 'sidebar.splitOpenDraft' : 'sidebar.splitOpenInFolder');
         const hidden = matching.length - sessions.length;
         const collapsible = open && !query && limit > initialSessions;
-        const collapseSessions = () => { for (const member of members) listFolder(member.id); };
-        const listMore = () => { for (const member of members) listFolder(member.id, limit + moreSessions); };
+        const collapseSessions = () => {
+          if (resumedOnly) setResumedFolderListed(current => Object.fromEntries(Object.entries(current).filter(([id]) => !ids.has(id))));
+          else for (const member of members) listFolder(member.id);
+        };
+        const listMore = () => {
+          if (resumedOnly) setResumedFolderListed(current => ({ ...current, ...Object.fromEntries(members.map(member => [member.id, limit + moreSessions])) }));
+          else for (const member of members) listFolder(member.id, limit + moreSessions);
+        };
         const toggle = () => merged ? onToggleGroup?.(members, openNow) : onToggle(workspace);
         const folderStatus = members.some(member => states[member.id]?.error) ? 'error' : aggregateSidebarState([...displayStates.values()]);
         const folderDetail = folderStatus && t(({ error: 'sidebar.folderError', waiting: 'sidebar.folderWaiting', unread: 'sidebar.folderUnread' } as const)[folderStatus]);
@@ -700,6 +722,17 @@ export function SidebarTree({
                     <div className="tree-note">
                       <Loader2 className="rotating" size={11} />
                       <span>{t('sidebar.readingSessions')}</span>
+                    </div>
+                  ) : resumedOnly && unfilteredRows.length > 0 ? (
+                    <div className="tree-note">
+                      <span>{t('sidebar.noResumedSessions')}</span>
+                      <button
+                        type="button"
+                        className="tree-note-action"
+                        onClick={() => setDesktop({ sidebarResumedOnly: false })}
+                      >
+                        {t('sidebar.showAllChats')}
+                      </button>
                     </div>
                   ) : (
                     <div className="tree-note">

@@ -182,6 +182,11 @@ export function isActiveSidebarSession(state: Pick<SortState, 'kind' | 'backgrou
   return state.kind === 'working' || state.kind === 'waiting' || state.background === true;
 }
 
+/** Whether the conversation is currently resumed/live in a terminal pane (not saved history). */
+export function isResumedSidebarSession(session: Pick<SessionInfo, 'id' | 'paneId'>, state?: Pick<SidebarSessionState, 'live'>) {
+  return state ? state.live === true || (state.live === 'unknown' && !!session.paneId) : !!session.paneId;
+}
+
 /** Not in progress, but its Claude Code process is still open (idle in its pane). */
 export function isOpenSidebarSession(state: SortState) {
   return !isActiveSidebarSession(state) && state.live === true;

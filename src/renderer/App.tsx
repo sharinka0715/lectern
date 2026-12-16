@@ -27,6 +27,7 @@ import {
   ArrowUp,
   Bug,
   Check,
+  CircleDot,
   CircleHelp,
   Folder,
   FolderPlus,
@@ -2258,7 +2259,16 @@ function ChatPane({ view, resumes, setResume }: {
       {primary && <ResizableSidebar>
         {/* VS Code's side bar header: the view's name and its actions. */}
         <div className="sidebar-header">
-          <h2 className="sidebar-title">{merged ? t('merged.allChats') : agentLabel(tab)}</h2>
+          <div className="sidebar-title-group">
+            <h2 className="sidebar-title">{merged ? t('merged.allChats') : agentLabel(tab)}</h2>
+            <button type="button" className="icon-button sidebar-resumed-toggle"
+              aria-label={t('sidebar.resumedOnly')} aria-pressed={prefs.sidebarResumedOnly}
+              data-active={prefs.sidebarResumedOnly || undefined}
+              {...tip(t('sidebar.resumedOnly'), t(prefs.sidebarResumedOnly ? 'sidebar.resumedOnlyOnTip' : 'sidebar.resumedOnlyOffTip'))}
+              onClick={() => setDesktop({ sidebarResumedOnly: !prefs.sidebarResumedOnly })}>
+              <CircleDot size={14} aria-hidden="true" />
+            </button>
+          </div>
           <div className="sidebar-heading-actions" role="toolbar" aria-label={t('app.conversations')}>
             <button type="button" className="icon-button new-chat-button" aria-label={t('app.newChatButton')}
               {...tip(t('app.newChatButton'), info.platform === "darwin" ? "⌘N" : "Ctrl+N")} onClick={newChat}><SquarePen size={16} /></button>
