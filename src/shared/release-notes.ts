@@ -35,6 +35,27 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.4',
+    features: [
+      ['设置重构为主面板内的 VS Code 风格独立页签，支持实时搜索、「仅看已修改」筛选、两级目录与单项恢复默认。',
+        'Redesigned Settings as a VS Code-style editor tab with real-time search, @modified filtering, a collapsible two-level tree, and per-item reset.'],
+      ['用量统计从设置中独立为单独页签，左下角活动栏新增「用量统计」入口并在底部显示当前版本号。',
+        'Separated Usage into its own standalone editor tab, added a Usage button to the bottom-left activity bar, and showed the app version badge at the bottom.'],
+      ['右侧文件图片支持点击打开统一看图浮窗，全部看图浮窗支持 Ctrl/⌘ + 滚轮缩放、鼠标拖动移动与悬浮缩放条。',
+        'Right-panel image previews now open in the unified lightbox, with Ctrl/Cmd+scroll zoom, mouse drag panning, double-click zoom toggle, and a floating zoom HUD.'],
+    ],
+    changes: [
+      ['侧栏「全部对话」旁的筛选开关改为带文字的「只显示已续接」按钮，含义更清晰直观。',
+        'Replaced the icon-only resumed filter next to All chats with a labeled "Resumed only" pill button.'],
+      ['Codex 与 Antigravity 并行执行的短命令完成后自动回填回原 Bash 卡片，不再刷屏产生后台任务通知。',
+        'Short parallel commands in Codex and Antigravity now fold back into their original Bash cards once finished instead of flooding background notifications.'],
+    ],
+    fixes: [
+      ['修复 Codex 对话在回合未结束时读取到不对齐状态可能导致的异常或漏读问题。',
+        'Fixes unaligned mid-turn reads in Codex conversations that could misreport state or miss output.'],
+    ],
+  },
+  {
     version: '0.5.3',
     features: [
       ['新增「设置 → 用量统计」：汇总各机器上三种 CLI 每次请求的 token，按日期、模型和对话查看，并按 OpenRouter 价格估算费用。',
