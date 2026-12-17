@@ -5,6 +5,7 @@ import { TranscriptStore, type TranscriptChange } from './transcript-store';
 import type { ContextUsageObservation } from './request-usage';
 export type { ContextUsageObservation } from './request-usage';
 import { isEditorRule, stripTerminalEscapes, withoutRightNotice, withoutTaskRows } from './screen';
+import { parseAutoModeBillingNoticeLines, parseAutoModeUnavailableLines } from './auto-mode-screen';
 
 /** `other`: Antigravity CLI or Codex CLI reported a mode Lectern doesn't know (its label is that word). `readOnly`: Codex
  * CLI's Read Only permissions. */
@@ -48,7 +49,7 @@ export function parseExecutionMode(screen: string): ExecutionModeObservation | u
   for (let index = lines.length - 1; index >= Math.max(0, lines.length - 24); index--) {
     if (/^\s*❯(?:\s|$)/u.test(lines[index])) { input = index; break; }
   }
-  if (input < 1 || !isEditorRule(lines[input - 1])) return undefined;
+  if (input < 1 || !isEditorRule(lines[input - 1])) return autoModeFromDialog(raw);
   let fenced = false;
   for (const line of lines.slice(0, input)) if (/^\s*```/.test(line)) fenced = !fenced;
   if (fenced) return undefined;
@@ -56,7 +57,7 @@ export function parseExecutionMode(screen: string): ExecutionModeObservation | u
   for (let index = input + 1; index < Math.min(lines.length, input + 10); index++) {
     if (isEditorRule(lines[index])) { bottom = index; break; }
   }
-  if (bottom < 0 || lines.length - bottom > 7) return undefined;
+  if (bottom < 0 || lines.length - bottom > 7) return autoModeFromDialog(raw);
   for (const line of lines.slice(bottom + 1)) {
     // Native manual mode omits the cycle hint, including while a draft is in
     // the box. Its pause icon plus exact badge provides independent evidence.
@@ -83,7 +84,14 @@ export function parseExecutionMode(screen: string): ExecutionModeObservation | u
     const match = modes.find(entry => label.match(entry.pattern)?.[0] === label);
     if (match) return { mode: match.mode, label: t(match.label), source: 'native-footer', evidence };
   }
-  return undefined;
+  return autoModeFromDialog(raw);
+}
+
+/** Auto mode's own server-check modal replaces the input box and its mode footer; seeing it at the
+ * bottom of the viewport still proves the session is in auto mode (even before any idle footer poll). */
+function autoModeFromDialog(raw: readonly string[]): ExecutionModeObservation | undefined {
+  const dialog = parseAutoModeUnavailableLines(raw) ?? parseAutoModeBillingNoticeLines(raw);
+  return dialog ? { mode: 'auto', label: t(executionModeLabels.auto), source: 'native-footer', evidence: dialog.title } : undefined;
 }
 
 /** The most recently completed request on the selected main-conversation branch. */

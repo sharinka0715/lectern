@@ -5,6 +5,7 @@ import { classifySessionScreen, parseAutoModeNudge } from '../src/core/screen';
 import { isIdleEmptyComposer } from '../src/core/settings-screen';
 import { canInterruptTurn, turnComposer } from '../src/core/turn-controls';
 import { parsePermissionScreen, samePermission } from '../src/core/permission-screen';
+import { parseExecutionMode } from '../src/core/session-telemetry';
 
 // "Auto mode can't check actions in this session", sampled with
 // scripts/cc-matrix/probe-classifier-failure.mjs --server (loopback fake API, 120×50).
@@ -37,6 +38,7 @@ test('the dialog is a card with Claude Code\'s paragraphs and its two keyed choi
     assert.equal(turnComposer(text), undefined, version);
     assert.equal(canInterruptTurn(text, 'waiting'), false, version);
     assert.equal(parseAutoModeNudge(text), undefined, version);
+    assert.equal(parseExecutionMode(text)?.mode, 'auto', version);
   }
 });
 
@@ -106,6 +108,7 @@ test('2.1.300 and 2.1.310 have no such dialog; their billing notice in the same 
     assert.equal(parsePermissionScreen(text)?.kind, 'auto-mode-billing', version);
     assert.equal(classifySessionScreen(text).status, 'waiting', version);
     assert.equal(isIdleEmptyComposer(text), false, version);
+    assert.equal(parseExecutionMode(text)?.mode, 'auto', version);
   }
 });
 
