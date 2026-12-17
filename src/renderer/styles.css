@@ -332,7 +332,7 @@ code, pre, kbd { font-family: var(--font-mono); }
    icons stay square; the title bar keeps its height beside the system window buttons; a
    message and a previewed Markdown file are read text, spaced by their own settings. */
 :where(.message, .artifact-markdown, .code-copy,
-  .sidebar-heading-actions .icon-button, .machine-add, .machine-login, .tree-note .icon-button,
+  .sidebar-resumed-toggle, .sidebar-heading-actions .icon-button, .machine-add, .machine-login, .tree-note .icon-button,
   .editor-action, .task-detail-label .icon-button,
   .activity-float > header .icon-button, .activity-float-refresh, .activity-type-icon,
   .activity-float-pill b, .activity-toolbar-count, .composer-attach, .composer-turn-action,

@@ -143,9 +143,11 @@ try {
   assert.deepEqual(await shown('很多对话'), ['对话 17', '对话 16', '对话 15'], 'custom count 3 persisted after reload');
 
   const resumedToggle = page.locator('.sidebar-title-group').getByRole('button', { name: '只显示已续接对话', exact: true });
+  assert.equal((await resumedToggle.innerText()).trim(), '只显示已续接');
   assert.equal(await resumedToggle.getAttribute('aria-pressed'), 'false');
   await resumedToggle.click();
   assert.equal(await resumedToggle.getAttribute('aria-pressed'), 'true');
+  await page.locator('.sidebar').screenshot({ path: path.resolve('test-results', 'sidebar-resumed-on.png') });
   assert.deepEqual(await shown('很多对话'), ['对话 15', '对话 13', '对话 11'], 'resumed-only shows 3 newest resumed chats');
   assert.match(await more().innerText(), /还有 5 个/);
   await more().click();

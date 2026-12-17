@@ -49,6 +49,7 @@ export const sidebar = {
   collapseChats: ['收起对话', 'Show fewer'],
   keepFirst: ['只留前 {count} 个', 'Keep the first {count}'],
   resumedOnly: ['只显示已续接对话', 'Resumed conversations only'],
+  resumedOnlyShort: ['只显示已续接', 'Resumed only'],
   resumedOnlyOffTip: ['只显示正在运行的已续接对话，隐藏未续接的历史记录', 'Show only live, resumed conversations and hide saved history'],
   resumedOnlyOnTip: ['已开启：只显示已续接对话，再次点击显示全部', 'On: showing resumed conversations only; click again to show all'],
   noResumedSessions: ['暂无已续接对话', 'No resumed conversations'],

@@ -2284,12 +2284,13 @@ function ChatPane({ view, resumes, setResume }: {
         <div className="sidebar-header">
           <div className="sidebar-title-group">
             <h2 className="sidebar-title">{merged ? t('merged.allChats') : agentLabel(tab)}</h2>
-            <button type="button" className="icon-button sidebar-resumed-toggle"
+            <button type="button" className="sidebar-resumed-toggle"
               aria-label={t('sidebar.resumedOnly')} aria-pressed={prefs.sidebarResumedOnly}
               data-active={prefs.sidebarResumedOnly || undefined}
               {...tip(t('sidebar.resumedOnly'), t(prefs.sidebarResumedOnly ? 'sidebar.resumedOnlyOnTip' : 'sidebar.resumedOnlyOffTip'))}
               onClick={() => setDesktop({ sidebarResumedOnly: !prefs.sidebarResumedOnly })}>
-              <CircleDot size={14} aria-hidden="true" />
+              <CircleDot size={12} aria-hidden="true" />
+              <span>{t('sidebar.resumedOnlyShort')}</span>
             </button>
           </div>
           <div className="sidebar-heading-actions" role="toolbar" aria-label={t('app.conversations')}>
