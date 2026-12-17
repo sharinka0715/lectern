@@ -494,7 +494,7 @@ try {
   await codex.getByText('来自 Codex', { exact: true }).waitFor();
   await codex.click();
   await expectSprite(pet, 'codex/codex-folio');
-  const importer = preferences.getByRole('button', { name: '导入…', exact: true });
+  const importer = preferences.locator('.pet-settings').getByRole('button', { name: '导入…', exact: true });
   await app.evaluate((_, file) => { globalThis.__lecternPetTest.importPath = file; }, validZip);
   await importer.click();
   const imported = grid.getByRole('radio', { name: 'Zip Folio', exact: true });
@@ -506,7 +506,7 @@ try {
   await preferences.locator('.pet-settings-error[role="alert"]').filter({ hasText: 'zip 内容不安全或格式不对' }).waitFor();
   await app.evaluate((_, dir) => { globalThis.__lecternPetTest.exportDir = dir; }, exportDir);
   const options = grid.getByRole('button', { name: 'Zip Folio 的选项', exact: true });
-  const menu = preferences.getByRole('menu', { name: 'Zip Folio 的选项', exact: true });
+  const menu = page.getByRole('menu', { name: 'Zip Folio 的选项', exact: true });
   await options.click();
   await menu.getByRole('menuitem', { name: '导出…', exact: true }).click();
   await menu.waitFor({ state: 'hidden' });
@@ -524,7 +524,7 @@ try {
   console.log('Pet: resize, quit and restore the same profile');
   await preferences.getByRole('group', { name: '大小', exact: true }).getByRole('button', { name: '大', exact: true }).click();
   const bounds = await largePetBounds(app, pet);
-  await preferences.locator('.pref-section').evaluate(section => { section.scrollTop = 0; });
+  await preferences.locator('.pet-settings').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(results, 'pet-settings.png'), animations: 'disabled' });
   await closeSettings(preferences);
   await quit(first, pet);
