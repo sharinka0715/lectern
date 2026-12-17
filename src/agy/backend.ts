@@ -37,7 +37,7 @@ import { SendStarts } from './send-start';
 import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
 import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveSegmentsScript, agyStepAnchorScript, ancestorTipBefore, findLineInLineage, parseAgyParentRefs, parseAncestorTail, parseResolvedSegments, planAncestorTail, primeSegment, singleAgyLineage, type AgyForkParent, type AgyLineage } from './lineage';
-import { agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
+import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { countsSummary } from '../core/background-work';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
@@ -97,6 +97,8 @@ export interface AgyConversationMemory {
    * (`inherit`: only where none is kept yet). */
   settingsFile?(workspace: Workspace, sessionId: string): string | null | undefined;
   saveSettingsFile?(workspace: Workspace, sessionId: string, file: string | null, inherit?: boolean): Promise<void>;
+  agyLaunch?(workspace: Workspace, sessionId: string): LaunchChoices | undefined;
+  inherit?(workspace: Workspace, from: string, to: string): Promise<void>;
 }
 
 /** Antigravity CLI's folders (Workspace.agent 'agy'): Backend hands them here, the CLI backend of agy (backend/cli-backend.ts). */
@@ -296,10 +298,16 @@ export class AgyBackend implements CliBackend {
     await this.memory?.saveSettingsFile?.(workspace, id, normalizeSettingsPath(file));
     return session;
   }
-  /** A conversation the pane's agy moved to (/clear, /fork) runs with the settings file the process started with. */
+  /** A conversation the pane's agy moved to (/clear, /fork) runs with the settings file and launch choices the process started with. */
   private async inheritSettings(workspace: Workspace, from: string, to: string) {
+    if (from === to) return;
+    if (this.memory?.inherit) {
+      await this.memory.inherit(workspace, from, to)
+        .catch(error => diagnostic.event('agy.settings.inherit_failed', { workspaceId: workspace.id, error: String(error) }, 'warn'));
+      return;
+    }
     const file = this.memory?.settingsFile?.(workspace, from);
-    if (file === undefined || from === to) return;
+    if (file === undefined) return;
     await this.memory?.saveSettingsFile?.(workspace, to, file, true)
       .catch(error => diagnostic.event('agy.settings.inherit_failed', { workspaceId: workspace.id, error: String(error) }, 'warn'));
   }
@@ -342,7 +350,7 @@ export class AgyBackend implements CliBackend {
   /** `file`: the conversation's own settings file (conversation settings), merged with Lectern's status line into a
    * private file for this launch only; agy has read it once its box shows. */
   private async launch(workspace: Workspace, sessionId: string, conversation?: string, title?: string, choices: LaunchChoices = {}, bypass = false,
-    file: string | null = null): Promise<SessionInfo> {
+    file: string | null = null, mode?: 'auto' | 'accept-edits' | 'plan'): Promise<SessionInfo> {
     return diagnostic.operation('agy.launch', { workspaceId: workspace.id, sessionId, action: conversation ? 'resume' : 'create' }, async () => {
       await this.requireTools(workspace, ['tmux', 'agy']);
       const location = await this.locate(workspace);
@@ -363,7 +371,7 @@ export class AgyBackend implements CliBackend {
       try {
         const argv = [this.command, '--settings', staged?.path ?? own, ...(conversation ? [`--conversation=${conversation}`] : []),
           ...(model && !variant ? ['--model', model] : []), ...(choices.effort && !variant ? ['--effort', choices.effort] : []),
-          ...(bypass ? ['--dangerously-skip-permissions'] : [])];
+          ...(mode ? ['--mode', mode] : []), ...(bypass ? ['--dangerously-skip-permissions'] : [])];
         // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
         // whether its environment, which agy gets, names an enterprise model gateway.
         const gateway = `case "\${AGY_LLM_GATEWAY_URL:-}" in ('') ;; (*) tmux set-option -p -t "$TMUX_PANE" ${PANE_GATEWAY} 1 ;; esac`;
@@ -817,6 +825,20 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const original = pane.conversationId ?? this.conversationOf(sessionId);
     if (!original) throw new Error(t('agy.forkBeforeFirstMessage'));
     const title = (await this.discover(workspace)).sessions.find(item => item.id === sessionId)?.title;
+    // Capture the original pane's permission mode and launch settings before /fork switches the pane to the fork.
+    const [statusOut, screenOut] = await Promise.all([
+      this.transport.run(workspace, readAgyStatusSample(pane.id, this.socket), { tag: 'agy.fork.before_status' }).catch(() => ({ stdout: Buffer.alloc(0) })),
+      this.capture(workspace, pane.id).catch(() => ''),
+    ]);
+    const beforeStatus = decodeAgyStatus(statusOut.stdout.toString('utf8').split('\0')[0]);
+    const beforeMode = agyExecutionMode(beforeStatus, false, parseAgyScreen(screenOut.replace(SGR, '')))?.mode;
+    const agyMode = beforeMode === 'auto' ? 'auto' : beforeMode === 'acceptEdits' ? 'accept-edits' : beforeMode === 'plan' ? 'plan' : undefined;
+    const bypass = pane.launch.bypass;
+    const saved = this.memory?.agyLaunch?.(workspace, sessionId);
+    const choices: LaunchChoices = {
+      ...((pane.launch.model ?? saved?.model) ? { model: pane.launch.model ?? saved?.model } : {}),
+      ...((pane.launch.effort ?? saved?.effort) ? { effort: pane.launch.effort ?? saved?.effort } : {}),
+    };
     await this.sendMessage(workspace, sessionId, '/fork');
     let fork: string | undefined;
     for (const end = Date.now() + 15_000; !fork && Date.now() < end; await new Promise(resolve => setTimeout(resolve, 200))) {
@@ -829,11 +851,12 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     await this.inheritSettings(workspace, sessionId, fork);
     if (original !== sessionId) this.alias(sessionId, original);
     this.reads.delete(this.key(workspace, sessionId));
-    diagnostic.event('agy.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id });
+    this.lineages.delete(this.key(workspace, fork));
+    diagnostic.event('agy.fork', { workspaceId: workspace.id, sessionId, original, fork, paneId: pane.id, bypass, ...(agyMode && { mode: agyMode }) });
     const forked: SessionInfo = { id: fork, title: title ?? t('backend.newConversation'), path: `agy:${fork}`, paneId: pane.id, mapping: 'exact', status: 'idle' };
-    // The original resumes as any resume does: with its own settings file (it used to start without one).
+    // The original resumes with the same permission mode, bypass flag, model/effort choices and settings file.
     const file = this.memory?.settingsFile?.(workspace, sessionId) ?? null;
-    return { original: await this.launch(workspace, sessionId, original, title, {}, false, file), fork: forked };
+    return { original: await this.launch(workspace, sessionId, original, title, choices, bypass, file, agyMode), fork: forked };
   }
   /** The conversation's title in agy's index ('' before agy named it; undefined when the index cannot be read). */
   private async titleOf(workspace: Workspace, conversation: string): Promise<string | undefined> {

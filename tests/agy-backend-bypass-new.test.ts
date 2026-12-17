@@ -9,6 +9,7 @@ import { cliScreen } from '../src/backend/cli-screen';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
+import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer } from '../scripts/agy-matrix/sandbox.mjs';
@@ -47,6 +48,29 @@ test('agy: a new chat with full access starts with the flag and reads as full ac
     assert.equal(agyRead(full.read)?.launch?.bypass, true);
     assert.equal(cliScreen(full.read.cli)?.executionMode()?.mode, 'bypassPermissions');
     assert.equal(full.read.directoryTrust, undefined, 'no confirmation');
+    // Forking a full-access chat keeps full access on BOTH the fork and the resumed original, with pre-fork context visible at once.
+    await backend.sendMessage(workspace, full.created.id, 'before bypass fork');
+    const origDisplay = new MessageDisplay(full.created.id);
+    const ready = await until(async () => {
+      const r = await backend.readSession(workspace, full.created.id);
+      origDisplay.ingestJsonl(r.jsonl, r.reset, r.reset ? !!r.olderCursor : undefined);
+      return origDisplay.getMessages().some(m => m.role === 'assistant' && m.text.includes('REPLY to: before bypass fork'))
+        && agyRead(r)?.screen.composer?.empty && !agyRead(r)?.screen.busy ? r : undefined;
+    }, 'reply before bypass fork');
+    const forked = await backend.forkSession(workspace, full.created.id, ready.session.paneId!, ready.panePid!);
+    const origAfter = await until(async () => { const r = await backend.readSession(workspace, forked.original.id);
+      return agyRead(r)?.screen.composer?.empty && cliScreen(r.cli)?.executionMode() ? r : undefined; }, 'resumed original mode after fork');
+    const origArgs = execFileSync('ps', ['-o', 'args=', '-p', String(origAfter.panePid)], { encoding: 'utf8' });
+    assert.match(origArgs, /--dangerously-skip-permissions/);
+    assert.equal(agyRead(origAfter)?.launch?.bypass, true);
+    assert.equal(cliScreen(origAfter.cli)?.executionMode()?.mode, 'bypassPermissions');
+    const forkDisplay = new MessageDisplay(forked.fork.id);
+    const forkAfter = await until(async () => { const r = await backend.readSession(workspace, forked.fork.id);
+      forkDisplay.ingestJsonl(r.jsonl, r.reset, r.reset ? !!r.olderCursor : undefined);
+      return agyRead(r)?.screen.composer?.empty && cliScreen(r.cli)?.executionMode() ? r : undefined; }, 'fork mode after fork');
+    assert.equal(agyRead(forkAfter)?.launch?.bypass, true);
+    assert.equal(cliScreen(forkAfter.cli)?.executionMode()?.mode, 'bypassPermissions');
+    assert.ok(forkDisplay.getMessages().some(m => m.role === 'assistant' && m.text.includes('REPLY to: before bypass fork')), 'fork shows pre-fork context immediately');
     const usual = await started(false);
     assert.doesNotMatch(usual.args, /--dangerously-skip-permissions/);
     assert.equal(agyRead(usual.read)?.launch?.bypass, false);

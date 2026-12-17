@@ -540,8 +540,10 @@ ${this.tmux('capture-pane', '-p', '-t', paneId)} 2>/dev/null`, { tag: 'codex.sta
     const { stdout } = await this.transport.run(workspace, codexHeadScript('segment', rollout), { tag: 'codex.segment', maxBytes: 64 * 1024 * 1024 });
     const head = decodeCodexHead(stdout), meta = head && sessionMeta(head.line);
     const found = head && meta ? { file: head.file, inode: head.inode, meta } : undefined;
-    this.segments.set(rollout, found);
-    while (this.segments.size > 512) this.segments.delete(this.segments.keys().next().value!);
+    if (found) {
+      this.segments.set(rollout, found);
+      while (this.segments.size > 512) this.segments.delete(this.segments.keys().next().value!);
+    }
     return found;
   }
   /** The thread's history up to its current file `current` (lineage.ts): the files before it found by their rollout ids. */

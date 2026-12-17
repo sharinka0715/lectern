@@ -40,3 +40,9 @@ test('a prompt-cache preset sets both variables in the settings env; the default
     assert.equal(env({ enableWorkflows: true, promptCacheTtlPreset: value as never }), undefined, String(value));
   }
 });
+
+test('launchSettings preserves an explicit defaultMode when resuming a forked original session', () => {
+  for (const mode of ['acceptEdits', 'plan', 'dontAsk', 'default', 'auto'] as const) {
+    assert.deepEqual(launchSettings({ enableWorkflows: true, defaultMode: mode }).permissions, { defaultMode: mode });
+  }
+});

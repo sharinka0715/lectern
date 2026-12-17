@@ -51,7 +51,8 @@ import { btwPresence, paneNavigationStatus, type NavigationStatus, type Viewport
 import { KeybindingUnconfirmed, NativeKeybindings } from './native-keybindings';
 import { effortFrameGuard, keysNotSent, NativeSettings, NavigationKeyNotSent, SessionSettingError, SettingPasteNotSent, TranscriptChangedNoKeys, type SettingChoices, type SettingDriver } from './native-settings';
 import { launchChoiceArgs, modelProbeSettingsErrors, parseModelProbe, PROBE_ARGS, PROBE_INPUT } from './model-probe';
-import { launchSettings } from './launch-settings';
+import { launchSettings, type DefaultPermissionMode } from './launch-settings';
+import { parseExecutionMode } from '../core/session-telemetry';
 import { inspectSettingsFiles, mergeSettings, normalizeSettingsPath, writePrivateSettings, type PrivateSettingsFile } from './conversation-settings';
 import type { ConversationSettingsRecord, SettingsFileValidation } from '../shared/conversation-settings';
 import type { ConversationSettingsStore } from '../main/conversation-settings-store';
@@ -100,9 +101,9 @@ const TOPOLOGY_CHANGED = '_TOPOLOGY';
 const RECENT_DISCOVERY_MS = 2_000;
 /** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
 const REDRAW_POLLS = 40;
-const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}', '#{@lectern_session_id}', '#{@lectern_mapping}', '#{@lectern_cwd}', '#{@lectern_claude_dir}', '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{pane_dead_status}', '#{pane_dead_signal}', '#{window_id}', '#{pid}:#{start_time}', `#{=255:${statusLineMarker}}`, '#{@lectern_settings_file}', '#{@lectern_fork_origin}', `#{=1024:${dialogHookOption}}`, '#{pane_title}'].join(SEP);
+const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}', '#{@lectern_session_id}', '#{@lectern_mapping}', '#{@lectern_cwd}', '#{@lectern_claude_dir}', '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{pane_dead_status}', '#{pane_dead_signal}', '#{window_id}', '#{pid}:#{start_time}', `#{=255:${statusLineMarker}}`, '#{@lectern_settings_file}', '#{@lectern_fork_origin}', `#{=1024:${dialogHookOption}}`, '#{@lectern_bypass}', '#{pane_title}'].join(SEP);
 interface ProcessRow { pid: number; ppid: number; pgid: number; tpgid: number; args: string }
-interface InternalPane extends PaneInfo { processSettings?: ConversationSettingsRecord; previousSessionId?: string; forkOrigin?: string; /** The launch's recording-hook folder as the pane option names it (dialog-hooks.ts). */ hooksDir?: string; pid: number; claudePid?: number; native?: NativePresence; presenceFingerprint?: string; presenceTorn?: boolean; boundSessionId?: string; identityError?: string; nativeTarget: string; serverInstance?: string; statusMarker?: string; dead: boolean; deadStatus?: number; deadSignal?: string; boundCwd?: string; boundClaudeDir?: string; width: number; height: number; cursorX: number; cursorY: number }
+interface InternalPane extends PaneInfo { processSettings?: ConversationSettingsRecord; bypass?: boolean; previousSessionId?: string; forkOrigin?: string; /** The launch's recording-hook folder as the pane option names it (dialog-hooks.ts). */ hooksDir?: string; pid: number; claudePid?: number; native?: NativePresence; presenceFingerprint?: string; presenceTorn?: boolean; boundSessionId?: string; identityError?: string; nativeTarget: string; serverInstance?: string; statusMarker?: string; dead: boolean; deadStatus?: number; deadSignal?: string; boundCwd?: string; boundClaudeDir?: string; width: number; height: number; cursorX: number; cursorY: number }
 interface Location { tmuxVersion: string; cwd: string; cwdAliases: string[]; claudeDir: string; projectDirs: string[]; /** `uname -s` of the target. */ os?: string }
 interface SettingRuntime { panePid?: number; instanceId?: string }
 function runtimeIdentity(workspace: Workspace, location: Location, pane?: InternalPane): string | undefined {
@@ -238,7 +239,7 @@ export class Backend {
   private readonly sending = new Set<string>();
   // A lost reply after Enter is ambiguous. Retries of the same source process
   // may finish verification/resume but may never submit a second slash command.
-  private readonly forks = new Map<string, { source: InternalPane; known: Set<string>; scope: string; forkId?: string; completed?: boolean }>();
+  private readonly forks = new Map<string, { source: InternalPane; known: Set<string>; scope: string; bypass?: boolean; permissionMode?: DefaultPermissionMode; forkId?: string; completed?: boolean }>();
   private readonly settings = new NativeSettings();
   private readonly dialogHooks = new DialogHookStore();
   private readonly directoryTrust = new NativeDirectoryTrust();
@@ -276,7 +277,9 @@ export class Backend {
         ? { agyConversations: () => memory.agyConversations!(), saveAgyConversation: (session, conversation) => memory.saveAgyConversation!(session, conversation),
           // A conversation's settings file, kept as Claude Code's are (saved with a new chat; a conversation the pane moves to inherits it).
           settingsFile: (workspace, session) => memory.get(workspace, session)?.settingsFile,
-          saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
+          saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit),
+          agyLaunch: (workspace, session) => memory.agyLaunch?.(workspace, session),
+          inherit: (workspace, from, to) => memory.inherit?.(workspace, from, to) ?? Promise.resolve() } : undefined);
     const codex = new CodexBackend(this.transport, (...args) => this.tmux(...args), options.codexCommand,
       (workspace, needs) => this.requireTools(workspace, needs), memory?.codexConversations && memory.saveCodexConversation
         ? { codexConversations: () => memory.codexConversations!(), saveCodexConversation: (session, thread) => memory.saveCodexConversation!(session, thread),
@@ -390,8 +393,8 @@ ${presenceReadScript(location.claudeDir)}`;
     let registered = this.registeredPanes.get(workspace.id);
     if (!registered) this.registeredPanes.set(workspace.id, registered = new Map());
     const panes: InternalPane[] = rawPanes.split('\n').filter(Boolean).flatMap(line => {
-      const parts = line.split(SEP); if (parts.length < 22 || !/^%\d+$/.test(parts[0])) return [];
-      const [id, pid, cwd, sessionName, command, dead, rawId, mapping, boundCwd, boundClaudeDir, width, height, cursorX, cursorY, deadStatus, deadSignal, windowId, server, statusMarker, settingsFile, forkOrigin, hooksDir, ...title] = parts;
+      const parts = line.split(SEP); if (parts.length < 23 || !/^%\d+$/.test(parts[0])) return [];
+      const [id, pid, cwd, sessionName, command, dead, rawId, mapping, boundCwd, boundClaudeDir, width, height, cursorX, cursorY, deadStatus, deadSignal, windowId, server, statusMarker, settingsFile, forkOrigin, hooksDir, bypassFlag, ...title] = parts;
       const pids = dead === '1' ? [] : foregroundClaudePids(+pid, rows, this.options);
       const claudePid = pids.length === 1 ? pids[0] : undefined;
       const nativeTarget = `${sessionName}:${windowId}.${id}`, registration = `${nativeTarget}:${pid}`;
@@ -409,7 +412,7 @@ ${presenceReadScript(location.claudeDir)}`;
         try { processSettings = { settingsFile: normalizeSettingsPath(JSON.parse(Buffer.from(settingsFile, 'base64').toString('utf8'))) }; }
         catch { /* Only Lectern's valid launch paths are carried across UUID changes. */ }
       }
-      return [{ id, pid: +pid, claudePid, processSettings, previousSessionId, cwd, forkOrigin: UUID.test(forkOrigin) ? forkOrigin : undefined, hooksDir: hooksDir || undefined, explicitlyBound: mapping === 'manual', sessionName, command, nativeTarget, native, statusMarker, serverInstance: /^[1-9]\d*:[1-9]\d*$/.test(server) ? server : undefined, presenceFingerprint: native && frame?.fingerprint, presenceTorn: !!frame && !native && tornPresence(frame), boundSessionId, identityError,
+      return [{ id, pid: +pid, claudePid, processSettings, ...(bypassFlag === '1' && { bypass: true }), previousSessionId, cwd, forkOrigin: UUID.test(forkOrigin) ? forkOrigin : undefined, hooksDir: hooksDir || undefined, explicitlyBound: mapping === 'manual', sessionName, command, nativeTarget, native, statusMarker, serverInstance: /^[1-9]\d*:[1-9]\d*$/.test(server) ? server : undefined, presenceFingerprint: native && frame?.fingerprint, presenceTorn: !!frame && !native && tornPresence(frame), boundSessionId, identityError,
         dead: dead === '1', deadStatus: /^\d+$/.test(deadStatus) ? +deadStatus : undefined, deadSignal: deadSignal || undefined, title: title.join(SEP),
         sessionId: native?.sessionId ?? lastNativeId ?? boundSessionId, managed: mapping === 'exact', boundCwd: boundCwd || undefined, boundClaudeDir: boundClaudeDir || undefined,
         width: +width, height: +height, cursorX: +cursorX, cursorY: +cursorY, active: !!claudePid && !identityError }];
@@ -871,10 +874,10 @@ exit 1`;
     // claude accepts the same launch flags as the regular CLI.
     return !executable || basename(executable) === 'claude';
   }
-  private invocationSettings(location: Location, statusLineFor?: string, nonce = randomUUID().replace(/-/g, '')) {
+  private invocationSettings(location: Location, statusLineFor?: string, nonce = randomUUID().replace(/-/g, ''), defaultMode?: DefaultPermissionMode) {
     const callback = statusLineFor && this.nativeCli ? statusLineLaunch(statusLineFor, nonce, location.tmuxVersion) : undefined;
     const hooks = callback && this.launchPreferences.dialogHooks ? dialogHookSettings(nonce) : undefined;
-    const settings = this.nativeCli ? launchSettings({ statusLine: callback && JSON.parse(callback.settings), ...this.launchPreferences, hooks }) : undefined;
+    const settings = this.nativeCli ? launchSettings({ statusLine: callback && JSON.parse(callback.settings), ...this.launchPreferences, hooks, ...(defaultMode && { defaultMode }) }) : undefined;
     return { callback, hooks, nonce, settings };
   }
   async inspectConversationSettings(workspace: Workspace, file: string | null, options: { launch?: boolean; sessionId?: string; nonce?: string } = {}): Promise<SettingsFileValidation> {
@@ -893,14 +896,14 @@ exit 1`;
   /** Resolve the executable once, then stage custom settings without putting
    * their bytes in the command or substituting for the normal Claude config. */
   private async claudeInvocation(workspace: Workspace, location: Location, options: {
-    statusLineFor?: string; nonce?: string; settingsFile?: string | null; fileId?: string;
+    statusLineFor?: string; nonce?: string; settingsFile?: string | null; fileId?: string; defaultMode?: DefaultPermissionMode;
   } = {}) {
     const executable = this.options.claudeCommand ?? 'claude';
     const missing = q(this.toolsMessage(workspace, ['claude']));
     const resolution = await this.transport.run(workspace, `command -v ${q(executable)} || { printf '%s\\n' "\${lectern_claude_path_error:-$(printf '%s' ${missing})}" >&2; exit 1; }`, { tag: 'claude.executable', maxBytes: 8192 });
     const resolvedExecutable = resolution.stdout.toString('utf8').trim();
     if (!resolvedExecutable.startsWith('/') || /[\x00-\x1f\x7f]/.test(resolvedExecutable)) throw new Error('Claude must resolve to one absolute executable path on the target');
-    const { callback, hooks, nonce, settings } = this.invocationSettings(location, options.statusLineFor, options.nonce);
+    const { callback, hooks, nonce, settings } = this.invocationSettings(location, options.statusLineFor, options.nonce, options.defaultMode);
     const file = normalizeSettingsPath(options.settingsFile ?? null);
     let staged: PrivateSettingsFile | undefined;
     if (file) {
@@ -918,10 +921,10 @@ exit 1`;
     return { argv: [resolvedExecutable, ...(this.options.claudeArgs ?? [])], settingsArgs: arg ? ['--settings', arg] : [], environment, staged };
   }
   private async launchCommand(workspace: Workspace, location: Location, sessionId: string, resume: boolean,
-    title: string | undefined, choices: LaunchChoices, settingsFile: string | null, nonce?: string, bypass = false) {
+    title: string | undefined, choices: LaunchChoices, settingsFile: string | null, nonce?: string, bypass = false, defaultMode?: DefaultPermissionMode) {
     // A temporary rename (`title`) never runs with full access; a new chat may (its model and effort too).
     const flags = [...(resume || title !== undefined ? [] : launchChoiceArgs(choices)), ...(bypass && title === undefined ? [BYPASS_FLAG] : [])];
-    const invocation = await this.claudeInvocation(workspace, location, { statusLineFor: title === undefined ? sessionId : undefined, nonce, settingsFile, fileId: sessionId });
+    const invocation = await this.claudeInvocation(workspace, location, { statusLineFor: title === undefined ? sessionId : undefined, nonce, settingsFile, fileId: sessionId, defaultMode });
     const command = [...invocation.argv, ...invocation.settingsArgs, ...flags, resume ? '--resume' : '--session-id', sessionId, ...(title === undefined ? [] : ['--name', title])].map(q).join(' ');
     // The live preview uses Claude Code's 256-colour markers when available.
     const colours = 'export COLORTERM="${COLORTERM:-truecolor}"; ';
@@ -973,7 +976,7 @@ exit 1`;
     });
   }
   private async launch(workspace: Workspace, sessionId: string, resume: boolean, name?: string, choices: LaunchChoices = {}, selectedFile?: string | null, nonce?: string,
-    bypass = false): Promise<ResumedSession> {
+    bypass = false, defaultMode?: DefaultPermissionMode): Promise<ResumedSession> {
     return diagnostic.operation('backend.launch', { workspaceId: workspace.id, sessionId, action: `${resume ? 'resume' : 'create'}${bypass ? '-bypass' : ''}` }, async () => {
     // A new or resumed conversation needs both: refuse with what to install, not a shell error.
     await this.requireTools(workspace, ['tmux', 'claude']);
@@ -999,7 +1002,7 @@ exit 1`;
     if (existing?.paneId) return existing;
     if (resume && !existing?.path) throw new Error('Cannot resume a missing transcript');
     const file = normalizeSettingsPath(resume ? this.conversationSettings(workspace, sessionId)?.settingsFile ?? null : selectedFile ?? null);
-    const { command: shellCommand, staged } = await this.launchCommand(workspace, location, sessionId, resume, undefined, choices, file, nonce, bypass);
+    const { command: shellCommand, staged } = await this.launchCommand(workspace, location, sessionId, resume, undefined, choices, file, nonce, bypass, defaultMode);
     let paneId: string | undefined;
     try {
     // exec prevents a failed/exited Claude process from falling back into an interactive shell.
@@ -1013,7 +1016,7 @@ exit 1`;
     const { stdout } = await this.transport.run(workspace, script);
     const created = stdout.toString('utf8').trim(); assertPaneId(created);
     paneId = created;
-    await this.writeBinding(workspace, location, sessionId, paneId, 'exact', file);
+    await this.writeBinding(workspace, location, sessionId, paneId, 'exact', file, bypass);
     const bypassUnavailable = bypass ? await this.startBypass(workspace, paneId, !resume) : undefined;
     if (staged) await this.waitForSettingsStartup(workspace, paneId);
     if (!resume) await this.options.conversationSettings?.save(workspace, sessionId, file);
@@ -1199,7 +1202,11 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
         const source = this.currentPane(await probe(), original, location);
         if (!source?.active || !source.serverInstance || !source.native?.registrationId || source.native.sessionId !== sessionId || source.id !== paneId || source.pid !== panePid || !location.cwdAliases.includes(source.cwd))
           throw new SessionMappingError(t('backend.forkCannotVerify'));
-        journal = { source, scope: sessionSettingsTarget(workspace), known: new Set(discovery.sessions.map(s => s.id)) };
+        const sourceView = (await this.navigationViewports(workspace, [source]).catch(() => undefined))?.get(paneId)?.screen ?? '';
+        const observedMode = parseExecutionMode(sourceView)?.mode;
+        const bypass = observedMode === 'bypassPermissions' || (!observedMode && source.bypass === true);
+        const permissionMode: DefaultPermissionMode | undefined = !bypass && observedMode && observedMode !== 'other' && observedMode !== 'readOnly' ? observedMode : undefined;
+        journal = { source, scope: sessionSettingsTarget(workspace), known: new Set(discovery.sessions.map(s => s.id)), ...(bypass && { bypass }), ...(permissionMode && { permissionMode }) };
         try {
           await submitNativeFork(this.settingDriver(workspace, sessionId, {
             expected: { panePid, instanceId: runtimeIdentity(workspace, location, source) }, turnControls: true,
@@ -1263,6 +1270,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
           } else if (fresh.boundSessionId && fresh.boundSessionId !== forkId) throw changed();
           break;
         }
+        await this.options.conversationSettings?.inherit?.(workspace, sessionId, forkId);
         this.touchWorkspace(workspace.id);
         // Stable name also covers a transport disconnect after new-session but
         // before its reply: retries can observe that pane without duplicating it.
@@ -1270,7 +1278,7 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
         const panes = await probe();
         const owners = panes.filter(p => p.sessionId === sessionId && p.active);
         if (owners.length > 1) throw changed();
-        if (!owners.length && !panes.some(p => p.sessionName === name)) await this.launch(workspace, sessionId, true, name);
+        if (!owners.length && !panes.some(p => p.sessionName === name)) await this.launch(workspace, sessionId, true, name, {}, undefined, undefined, journal!.bypass === true, journal!.permissionMode);
         const originalPane = await wait(async () => {
           const all = await probe();
           if (!target(all)) throw changed();
@@ -1411,10 +1419,11 @@ remaining=$(list_target)
         return discovery.sessions.find(item => item.id === sessionId) ?? null;
       }));
   }
-  private async writeBinding(workspace: Workspace, location: Location, sessionId: string, paneId: string, mapping: 'exact' | 'manual', file?: string | null): Promise<void> {
+  private async writeBinding(workspace: Workspace, location: Location, sessionId: string, paneId: string, mapping: 'exact' | 'manual', file?: string | null, bypass?: boolean): Promise<void> {
     await this.transport.run(workspace, 'set -e\n' + [
       ['@lectern_session_id', sessionId], ['@lectern_mapping', mapping], ['@lectern_cwd', location.cwd], ['@lectern_claude_dir', location.claudeDir],
       ...(file === undefined ? [] : [['@lectern_settings_file', Buffer.from(JSON.stringify(file)).toString('base64')]]),
+      ...(bypass ? [['@lectern_bypass', '1']] : []),
     ].map(([option, value]) => this.tmux('set-option', '-p', '-t', paneId, option, value)).join('\n'));
   }
   async bindSession(workspace: Workspace, sessionId: string, paneId: string): Promise<void> {

@@ -103,6 +103,7 @@ test('codex commands backend: rewind (to a later prompt, a multi-line one, the f
     assert.deepEqual([forked.fork.paneId, forked.original.status, forked.original.path], [pane.session.paneId, 'history', `codex:${thread}`]);
     h.reset(forked.fork.id);
     await h.idle(forked.fork.id, 'the fork idle');
+    assert.deepEqual(await h.whole(forked.fork.id), ['first rewritten'], 'the fork shows pre-fork history before sending a new message');
     await h.backend.sendMessage(h.workspace, forked.fork.id, 'in the fork');
     await until(async () => (await h.read(forked.fork.id), h.replied('in the fork') || undefined), 'the fork answered');
     assert.deepEqual(await h.whole(forked.fork.id), ['first rewritten', 'in the fork'], 'the fork reads the history it was forked from');

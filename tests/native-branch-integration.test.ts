@@ -7,6 +7,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Backend } from '../src/backend';
+import { MessageDisplay } from '../src/core/message-display';
+import { parseExecutionMode } from '../src/core/session-telemetry';
 import { readRewind, turnComposer } from '../src/core/turn-controls';
 import { nativeBranchFixture } from './helpers/native-branch-fixture';
 
@@ -117,5 +119,55 @@ test('installed CLI: paged duplicate rewind, fork recovery and two independently
     privateServer.cleanup();
     // Claude Code may still be flushing its config directory while tmux takes it down.
     await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:200});
+  }
+});
+
+test('installed CLI: fork preserves bypassPermissions on both the fork and the resumed original with full context', {
+  skip: process.env.LECTERN_NATIVE_BRANCH_TEST !== '1' || process.platform === 'win32', timeout: 120_000,
+}, async () => {
+  const { root, cwd, config, env: fixture, ws, originalId } = await nativeBranchFixture();
+  const settingsPath = join(config, 'settings.json');
+  const existing = JSON.parse(await readFile(settingsPath, 'utf8').catch(() => '{}')) as Record<string, unknown>;
+  await writeFile(settingsPath, JSON.stringify({ ...existing, skipDangerousModePermissionPrompt: true }));
+  const socket = 'lectern-branch-bp-' + randomUUID().slice(0, 8);
+  fixtureClaudeConfig(config);
+  const privateServer = isolateTmux(socket, { ...fixture, IS_SANDBOX: '1' });
+  const tmux = (...args: string[]) => privateServer.tmux('-f', '/dev/null', ...args).trim();
+  const backend = new Backend({ tmuxSocket: socket });
+  const wait = async <T>(fn: () => Promise<T | undefined>, label: string): Promise<T> => {
+    for (const until = Date.now() + 20_000; Date.now() < until; await new Promise(r => setTimeout(r, 150))) {
+      const value = await fn(); if (value !== undefined) return value;
+    }
+    throw new Error(label);
+  };
+  try {
+    tmux('new-session', '-d', '-s', 'fixture-owner', '-c', cwd, 'sleep', '120');
+    tmux('set-option', '-g', 'focus-events', 'on');
+    const started = await backend.resumeSession(ws, originalId, undefined, { bypass: true });
+    const pane = started.paneId!, pid = Number(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'));
+    await wait(async () => {
+      const r = await backend.readSession(ws, originalId, true);
+      return r.nativeStatus === 'idle' && !!turnComposer(r.viewport ?? '')?.empty && parseExecutionMode(r.viewport ?? '')?.mode === 'bypassPermissions' ? r : undefined;
+    }, 'source bypass composer ready');
+    const pair = await backend.forkSession(ws, originalId, pane, pid);
+    assert.equal(pair.fork.paneId, pane);
+    assert.ok(pair.original.paneId && pair.original.paneId !== pane);
+    assert.equal(tmux('show-options', '-pqv', '-t', pair.original.paneId, '@lectern_bypass'), '1');
+    const origReady = await wait(async () => {
+      const r = await backend.readSession(ws, originalId, true);
+      return r.nativeStatus === 'idle' && parseExecutionMode(r.viewport ?? '')?.mode === 'bypassPermissions' ? r : undefined;
+    }, 'resumed original stays in bypassPermissions');
+    assert.equal(parseExecutionMode(origReady.viewport ?? '')?.mode, 'bypassPermissions');
+    const forkRead = await wait(async () => {
+      const r = await backend.readSession(ws, pair.fork.id, true);
+      return r.nativeStatus === 'idle' && parseExecutionMode(r.viewport ?? '')?.mode === 'bypassPermissions' ? r : undefined;
+    }, 'fork stays in bypassPermissions');
+    const forkDisplay = new MessageDisplay(pair.fork.id);
+    forkDisplay.ingestJsonl(forkRead.jsonl, forkRead.reset, !!forkRead.olderCursor);
+    assert.ok(forkDisplay.getMessages().some(m => m.text.includes('Fixture answer 14')), 'fork carries pre-fork context');
+  } finally {
+    await backend.dispose();
+    privateServer.cleanup();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

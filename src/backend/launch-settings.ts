@@ -1,4 +1,8 @@
 import { promptCacheTtls, type PromptCacheTtlPreset } from '../shared/prompt-cache';
+import type { ExecutionMode } from '../core/session-telemetry';
+
+/** Permission modes valid for Claude Code's `permissions.defaultMode` setting. */
+export type DefaultPermissionMode = Exclude<ExecutionMode, 'bypassPermissions' | 'readOnly' | 'other'>;
 
 /** Lectern's per-process settings for chats, resumes, temporary renames and probes.
  * A custom file is merged with this layer before it is passed to Claude Code.
@@ -8,6 +12,8 @@ export function launchSettings(options: {
   /** Recording hooks for question and permission dialogs (dialog-hooks.ts), only when the user
    * turned them on, and only for a conversation's own process: none otherwise, not even a key. */
   hooks?: object;
+  /** Permission mode to preserve when resuming a forked original conversation (defaults to 'auto'). */
+  defaultMode?: DefaultPermissionMode;
 }): Record<string, unknown> {
   const env = promptCacheEnv(options.promptCacheTtlPreset);
   return {
@@ -20,7 +26,7 @@ export function launchSettings(options: {
     // mode?" before the first message. Where auto mode is unavailable (turned off
     // with permissions.disableAutoMode in user, project or managed settings)
     // Claude Code starts in manual mode and tool permissions show as cards.
-    permissions: { defaultMode: 'auto' },
+    permissions: { defaultMode: options.defaultMode ?? 'auto' },
     // `env` carries only the prompt-cache lifetimes the user chose in Lectern. Auto
     // mode's safety check stays where Claude Code puts it (on the server, free of
     // charge, with a direct Anthropic connection). Through a gateway that does not pass

@@ -54,9 +54,11 @@ export const singleAgyLineage = (conversation: string): AgyLineage => ({
   segments: [{ conversation: conversation.toLowerCase(), logicalStart: 0 }],
 });
 
-/** SQLite query reading `parent_references` from `conversations/<conversation>.db`. */
+/** SQLite query reading `parent_references` from `conversations/<conversation>.db`. Prints `none` when the DB does not
+ * exist yet so a freshly forked conversation is never permanently cached as a non-fork before its DB flushes. */
 export function agyParentRefsScript(conversation: string): string {
-  return agySqliteScript(agyDatabasePath(conversation), q('select idx, hex(data) as d from parent_references order by idx'));
+  const db = agyDatabasePath(conversation);
+  return `if [ ! -f ${db} ]; then printf 'none'; else\n${agySqliteScript(db, q('select idx, hex(data) as d from parent_references order by idx'))}\nfi`;
 }
 
 /** Parses `agyParentRefsScript`'s output into ordered fork ancestors; returns undefined when the DB could not be read. */

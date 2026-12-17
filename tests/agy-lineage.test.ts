@@ -13,6 +13,7 @@ import {
   AGY_SEGMENT_END_AWK,
   AGY_SEGMENT_END_PERL,
   agyOlderTarget,
+  agyParentRefsScript,
   parseAgyParentRefs,
   type AgyForkParent,
 } from '../src/agy/lineage';
@@ -412,4 +413,15 @@ test('agyOlderTarget: handles exact segment boundaries', () => {
   assert.deepEqual(agyOlderTarget(lineage, 150), { segmentIndex: 1, segment: lineage.segments[1], before: 50 });
   assert.deepEqual(agyOlderTarget(lineage, 100), { segmentIndex: 0, segment: lineage.segments[0], before: 100 });
   assert.deepEqual(agyOlderTarget(lineage, 40), { segmentIndex: 0, segment: lineage.segments[0], before: 40 });
+});
+
+test('agyParentRefsScript: missing DB prints none so lineageOf does not permanently cache non-fork', { skip }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'lectern-agy-missing-db-'));
+  try {
+    const out = execFileSync('sh', ['-c', agyParentRefsScript(CONV_B)], { env: { ...process.env, HOME: root }, encoding: 'utf8' });
+    assert.equal(out.trim(), 'none');
+    assert.equal(parseAgyParentRefs(out, CONV_B), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
