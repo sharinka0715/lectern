@@ -136,7 +136,9 @@ test('the pane\'s watcher: Codex\'s pid by the copy, both gone soon after it exi
   assert.equal(run.status, 0);
   assert.match(readFileSync(`${profile.copy}.pid`, 'utf8'), /^\d+\n$/);
   assert.ok(existsSync(profile.link!), 'kept while Codex runs');
-  for (const end = Date.now() + 8000; existsSync(profile.copy!) && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 200));
+  for (const end = Date.now() + 8000;
+    (existsSync(profile.copy!) || lstatSync(profile.link!, { throwIfNoEntry: false }) || existsSync(`${profile.copy}.pid`)) && Date.now() < end;)
+    await new Promise(resolve => setTimeout(resolve, 200));
   assert.ok(!existsSync(profile.copy!) && !lstatSync(profile.link!, { throwIfNoEntry: false }) && !existsSync(`${profile.copy}.pid`), 'gone after it exited');
   assert.ok(Date.now() - started < 8000);
   const other = parseCodexStage(w.sh(codexStageScript(w.file('q.toml', ''), ID)), ID);

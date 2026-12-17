@@ -74,13 +74,16 @@ interface ScrollAnchor {
   shown?: ShownBlock[];
   /** The same as a reading position, to find it again when an update drops its page (reading-position.ts). */
   position?: ReadingPosition;
+  /** Viewport/dock geometry before React committed, plus any pending resize shift if a snapshot landed
+   * between a window resize and ResizeObserver (so componentDidUpdate's recordBottom does not swallow it). */
+  pendingResize?: { preShift: number; viewTop: number; viewBottom: number };
 }
 /** A message in view, or a block of an Antigravity reply in view (with the reply and where in it the block is), and its
  * offset from the view's top. */
 interface ShownBlock { element: Element; offset: number; message?: Element; within?: number }
 
 /** A line near the bottom edge of the visible conversation, and its distance above that edge. */
-interface BottomAnchor { element: Element; offset: number }
+interface BottomAnchor { element: Element; offset: number; viewTop: number; viewBottom: number; viewWidth: number; viewHeight: number }
 
 function replyLayoutChanged(previous: Props, current: Props) {
   return previous.replyDetail !== current.replyDetail || previous.showThinkingAsText !== current.showThinkingAsText;
@@ -346,13 +349,15 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const bottom = this.visibleBottom(box);
     if (bottom <= box.top) return;
     let element = document.elementFromPoint(box.left + box.width / 2, bottom - 6);
-    if (!element || element === viewport || !viewport.contains(element)) {
+    if (!element || element === viewport || element === this.observedContent || !viewport.contains(element)) {
       const messages = [...viewport.getElementsByClassName("message")];
       element = messages.filter(message => message.getBoundingClientRect().top < bottom).at(-1) ?? null;
     }
     while (element && element.parentElement && element.parentElement !== viewport && getComputedStyle(element).display.startsWith("inline"))
       element = element.parentElement;
-    this.bottomAnchor = element ? { element, offset: element.getBoundingClientRect().top - bottom } : undefined;
+    this.bottomAnchor = element
+      ? { element, offset: element.getBoundingClientRect().top - bottom, viewTop: box.top, viewBottom: bottom, viewWidth: box.width, viewHeight: box.height }
+      : undefined;
   }
 
   getSnapshotBeforeUpdate(previous: Props, previousState: State): ScrollAnchor | null {
@@ -362,7 +367,13 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (this.followLatest ||
       (previous.messages === this.props.messages && !replyLayoutChanged(previous, this.props) && previousState.error === this.state.error)) return null;
     const anchor = this.topAnchor(), id = anchor?.message.getAttribute("data-message-id");
-    return anchor && id ? { ...anchor, position: readingAnchor(previous.messages ?? [], id, anchor.offset) } : anchor;
+    if (!anchor) return null;
+    const viewport = this.viewport.current!;
+    const box = viewport.getBoundingClientRect(), bottom = this.visibleBottom(box), ba = this.bottomAnchor;
+    const resized = !!ba?.element.isConnected && (Math.abs(box.width - ba.viewWidth) > 0.5 || Math.abs(box.height - ba.viewHeight) > 0.5
+      || Math.abs(box.top - ba.viewTop) > 0.5 || Math.abs(bottom - ba.viewBottom) > 0.5);
+    const pendingResize = { preShift: resized ? (ba.element.getBoundingClientRect().top - bottom) - ba.offset : 0, viewTop: box.top, viewBottom: bottom };
+    return id ? { ...anchor, pendingResize, position: readingAnchor(previous.messages ?? [], id, anchor.offset) } : { ...anchor, pendingResize };
   }
 
   /** The first message in view (or below the top edge) and how far its top is below that edge. */
@@ -526,8 +537,19 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (this.followLatest) viewport.scrollTop = viewport.scrollHeight;
     else if (anchor?.message.isConnected) {
       const kept = this.processAnchor(anchor), element = kept?.element ?? anchor.message;
-      const offset = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      const box = viewport.getBoundingClientRect();
+      const offset = element.getBoundingClientRect().top - box.top;
       viewport.scrollTop += offset - (kept?.offset ?? anchor.offset);
+      if (anchor.pendingResize) {
+        const bottom = this.visibleBottom(box);
+        const shift = anchor.pendingResize.preShift + (box.top - anchor.pendingResize.viewTop) - (bottom - anchor.pendingResize.viewBottom);
+        if (Math.abs(shift) > 0.5) {
+          this.fitDock();
+          viewport.scrollTop += shift;
+          if (this.readPlace) this.readPlace.offset -= box.top - this.readPlace.edge;
+        }
+      }
+      if (this.readPlace) this.readPlace.edge = box.top;
     } else if (anchor?.position && !this.restore) {
       // The pages it was in went (a fresh read: the reader was let go, its folder saved, the file replaced; not a rewind,
       // which keeps the oldest turns): read back to it.

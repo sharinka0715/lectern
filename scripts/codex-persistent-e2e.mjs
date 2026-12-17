@@ -81,9 +81,12 @@ try {
     const id = await page.locator('.session-row.active').getAttribute('data-session-id');
     assert.ok(fake.requests.filter(request => request.kind === 'main').every(request => request.effort === 'disabled'), 'Persistent goes to the API as effort "disabled"');
     assert.equal(await rowState(id), 'working');
-    // While it sleeps after the answer the stop stays offered.
-    await page.locator('form.composer .interrupt-button').waitFor({ timeout: 15000 });
+    // While it sleeps after the answer the stop stays offered. Wait briefly for Codex's TUI to redraw from
+    // Working into its post-answer sleep (the rollout JSONL can flush the answer slightly ahead of the TUI).
+    for (const end = Date.now() + 8000; /esc to interrupt/.test(screen()) && Date.now() < end;) await page.waitForTimeout(150);
     assert.doesNotMatch(screen(), /esc to interrupt/, 'Codex shows no busy row now');
+    assert.equal(await rowState(id), 'working');
+    await page.locator('form.composer .interrupt-button').waitFor({ timeout: 15000 });
 
     step('away from it: the async message marks it unread while the turn goes on');
     await page.locator('.new-chat-button').click();

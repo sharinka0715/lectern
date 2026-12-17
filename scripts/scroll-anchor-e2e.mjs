@@ -44,7 +44,14 @@ async function seedArchive() {
   return sessionId;
 }
 
-const resize = (width, height) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height]);
+const resize = async (width, height) => {
+  const [w, h] = await app.evaluate(({ BrowserWindow }, [w, h]) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setContentSize(w, h);
+    return win.getContentSize();
+  }, [width, height]);
+  await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [w, h], { timeout: 5000 }).catch(() => {});
+};
 const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120)))));
 const gap = () => page.evaluate(() => { const v = document.querySelector(".conversation-scroll"); return v.scrollHeight - v.scrollTop - v.clientHeight; });
 async function atLatest(step) {
@@ -254,6 +261,26 @@ try {
   report.sendReceipt = { before: beforeReceipt, after: afterReceipt };
   assert.ok(Math.abs(afterReceipt - beforeReceipt) <= 2, `send receipt preserves the scroll position (${beforeReceipt} → ${afterReceipt}px)`);
   assert.equal(await backToLatest.isVisible(), true, "the reader can still jump back to the latest message");
+
+  // A poll snapshot landing between a window resize and ResizeObserver must not lose the bottom anchor.
+  await resize(1320, 840);
+  await settle();
+  await page.evaluate(() => { const v = document.querySelector(".conversation-scroll"); v.scrollTop = v.scrollHeight / 2; });
+  await settle();
+  const beforeRace = await bottomLine();
+  await app.evaluate(({ BrowserWindow }, snap) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const timer = setInterval(() => win.webContents.send("lectern:snapshot", { ...snap, messages: [...snap.messages] }), 2);
+    win.setContentSize(1320, 600);
+    setTimeout(() => clearInterval(timer), 80);
+  }, base);
+  await page.waitForFunction(() => innerWidth === 1320 && innerHeight === 600, null, { timeout: 5000 }).catch(() => {});
+  await settle();
+  const afterRace = await bottomLine();
+  report.snapshotResizeRace = { before: beforeRace, after: afterRace };
+  assert.equal(afterRace.text, beforeRace.text, "a snapshot during resize keeps the bottom line anchored");
+  assert.ok(Math.abs(afterRace.offset - beforeRace.offset) <= 4, `snapshot during resize moved (${beforeRace.offset} → ${afterRace.offset})`);
+
   assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(output, "done.png") });
   console.log(JSON.stringify({ success: true, report, output }));
