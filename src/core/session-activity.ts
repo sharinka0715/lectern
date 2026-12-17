@@ -190,7 +190,7 @@ export class SessionActivityStore {
       }
       const at = timestamp(r.timestamp);
       const message = object(r.message);
-      if (r.type === 'system' && r.subtype === 'agy_step' && typeof r.agyMessageSender === 'string' && r.agyMessageSender) {
+      if (typeof r.agyMessageSender === 'string' && r.agyMessageSender) {
         this.cancelTimersForMessage(r.agyMessageSender, at);
       }
       if (r.type === 'queue-operation' && (r.operation === 'enqueue' || r.operation === 'remove')) {
@@ -400,6 +400,7 @@ export class SessionActivityStore {
       return;
     }
     if (text) item.summary = text.slice(0, 3072);
+    if (typeof detail.exitCode === 'number') item.exitCode = detail.exitCode;
     this.finish(entry, detail.interrupted === true ? 'stopped' : b.is_error ? 'failed' : 'completed', at);
   }
 

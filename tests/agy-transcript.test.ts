@@ -227,3 +227,52 @@ test('agy transcript: a long turn that tracks its steps runs on through tool rou
   assert.deepEqual(display.tasks.list.map(task => task.status), ['completed', 'completed', 'completed', 'completed', 'completed']);
   assert.equal(display.activity.compactRecords, 1);
 });
+
+test('agy transcript: short same-turn parallel commands backfill their Bash card; long, daemon, reminded, failed and post-turn commands stay notices', () => {
+  const id = '55555555-0b6d-4f3e-9d28-5e1f7c3b9a60';
+  const step = (step_index: number, type: string, created_at: string, rest: Record<string, unknown>) =>
+    JSON.stringify({ step_index, type, status: 'DONE', created_at, ...rest });
+  const sys = (step_index: number, created_at: string, sender: string, content: string) =>
+    step(step_index, 'SYSTEM_MESSAGE', created_at, { source: 'SYSTEM', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${created_at} sender=${id}/${sender} priority=MESSAGE_PRIORITY_HIGH content=${content}\n</SYSTEM_MESSAGE>` });
+  const raw = [
+    step(0, 'USER_INPUT', '2026-12-17T10:00:00Z', { source: 'USER_EXPLICIT', content: '<USER_REQUEST>\nrun batch\n</USER_REQUEST>' }),
+    step(1, 'PLANNER_RESPONSE', '2026-12-17T10:00:01Z', { content: 'Starting.', tool_calls: [
+      { name: 'run_command', args: { CommandLine: '"echo fast"', toolSummary: '"Fast check"', WaitMsBeforeAsync: '500' } },
+      { name: 'run_command', args: { CommandLine: '"echo slow"', toolSummary: '"Slow build"', WaitMsBeforeAsync: '500' } },
+      { name: 'run_command', args: { CommandLine: '"echo daemon"', toolSummary: '"Dev server"', WaitMsBeforeAsync: '500', IsDaemon: 'true' } },
+      { name: 'run_command', args: { CommandLine: '"false"', toolSummary: '"Bad cmd"', WaitMsBeforeAsync: '500' } },
+      { name: 'schedule', args: { DurationSeconds: '600', TimerCondition: `"${id}/task-2"`, Prompt: '"wait fast"' } },
+    ] }),
+    step(2, 'GENERIC', '2026-12-17T10:00:01Z', { content: `Tool is running as a background task with task id: ${id}/task-2` }),
+    step(3, 'GENERIC', '2026-12-17T10:00:01Z', { content: `Tool is running as a background task with task id: ${id}/task-3` }),
+    step(4, 'GENERIC', '2026-12-17T10:00:01Z', { content: `Tool is running as a background task with task id: ${id}/task-4` }),
+    step(5, 'GENERIC', '2026-12-17T10:00:01Z', { content: `Tool is running as a background task with task id: ${id}/task-5` }),
+    step(6, 'GENERIC', '2026-12-17T10:00:01Z', { content: `Tool is running as a background task with task id: ${id}/task-6` }),
+    sys(7, '2026-12-17T10:00:04Z', 'task-2', `Task id "${id}/task-2" finished with result:\nDuration: 3s\nCommand exited with code 0.\n\nCommand output:\nfast-ok\n`),
+    sys(8, '2026-12-17T10:00:26Z', 'task-3', `Task id "${id}/task-3" finished with result:\nDuration: 25s\nCommand exited with code 0.\n\nCommand output:\nslow-ok\n`),
+    sys(9, '2026-12-17T10:00:03Z', 'task-4', `Task id "${id}/task-4" finished with result:\nDuration: 2s\nCommand exited with code 0.\n`),
+    sys(10, '2026-12-17T10:00:03Z', 'task-5', `Task id "${id}/task-5" finished with result:\nDuration: 2s\nCommand exited with code 1.\n`),
+    step(11, 'PLANNER_RESPONSE', '2026-12-17T10:00:30Z', { content: 'Done.' }),
+  ];
+  let at = 0;
+  const lines = raw.map(text => { const line = { text, offset: at }; at += Buffer.byteLength(text) + 1; return line; });
+  const records = translateLines(lines, { conversation: id, cwd: '/home/user/project' });
+  const store = new SessionActivityStore(id);
+  store.ingest(records);
+  const display = new MessageDisplay(id);
+  display.ingestJsonl(jsonl(records), true, false);
+  const reply = display.getMessages().at(-1)!;
+  const fastTool = reply.tools.find(tool => tool.name === 'Bash' && JSON.parse(tool.input).command === 'echo fast')!;
+  assert.match(fastTool.result ?? '', /fast-ok/, 'short same-turn parallel command backfills its Bash card');
+  assert.doesNotMatch(fastTool.result ?? '', /Tool is running as a background task/);
+  const activity = store.snapshot(true);
+  assert.equal(activity.find(item => item.taskId === 'task-2')?.status, 'completed');
+  assert.equal(activity.find(item => item.taskId === 'task-2')?.exitCode, 0);
+  assert.equal(activity.find(item => item.taskId === 'task-6')?.status, 'stopped', 'TimerCondition waiting on backfilled task-2 still cancels');
+  const notices = (reply.taskNotifications ?? []).map(entry => entry.text);
+  assert.deepEqual(notices, [
+    'Background command "Slow build" completed (exit code 0)',
+    'Background command "Dev server" completed (exit code 0)',
+    'Background command "Bad cmd" failed with exit code 1',
+  ]);
+});

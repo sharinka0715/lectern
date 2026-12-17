@@ -662,7 +662,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
           const current = meta ?? { rollout: rolloutIdOf(window.file) ?? thread!, meta: { id: thread! } };
           const lineage = await this.lineageOf(workspace, current);
           state = { thread: thread!, file: window.file, inode: window.inode, size: window.size, offset: window.start, pending: Buffer.alloc(0), rollout: current.rollout, lineage,
-            context: segmentContext(lineage.segments.at(-1)!, { sessionId, ...(!current.meta.cwd && { cwd: location.cwd }) }), topology: new CodexTopology(),
+            context: segmentContext(lineage.segments.at(-1)!, { sessionId, ...(!current.meta.cwd && { cwd: location.cwd }) }), topology: new CodexTopology(!window.aligned),
             legacy: !!window.meta && isLegacyRollout(window.meta) };
         }
         const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
@@ -758,7 +758,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const location = await this.locate(workspace);
     const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
     const context = { ...segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), agentThread: this.agentThread(this.key(workspace, sessionId)) };
-    const topology = new CodexTopology();
+    const topology = new CodexTopology(!page.aligned);
     // Line by line, as one pass: where each line's records start in the page, at what position in the history, so that a
     // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes). Each record
     // is written once, straight to bytes (first-screen.ts historyPage: a prompt's image is megabytes of base64).

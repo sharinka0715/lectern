@@ -114,7 +114,7 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
   noteRecords(key: string, records: readonly JsonRecord[]) {
     let known = this.commands.get(key);
     for (const record of records) {
-      const detail = record.toolUseResult as { agentId?: unknown; backgroundTaskId?: unknown } | undefined;
+      const detail = record.toolUseResult as { agentId?: unknown; backgroundTaskId?: unknown; completedBackgroundTaskId?: unknown } | undefined;
       const content = (record.message as { content?: unknown } | undefined)?.content;
       if (typeof detail?.agentId === 'string' && UUID.test(detail.agentId)) {
         const ids = this.launched.get(key) ?? new Set<string>();
@@ -126,8 +126,17 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
           known ??= this.session(key);
           known.cards.set(block.id, input.command);
         }
-        if (block.type === 'tool_result' && typeof block.tool_use_id === 'string' && typeof detail?.backgroundTaskId === 'string' && known?.cards.has(block.tool_use_id))
-          known.tasks.set(detail.backgroundTaskId, known.cards.get(block.tool_use_id)!);
+        if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+          if (typeof detail?.backgroundTaskId === 'string' && known?.cards.has(block.tool_use_id))
+            known.tasks.set(detail.backgroundTaskId, known.cards.get(block.tool_use_id)!);
+          if (typeof detail?.completedBackgroundTaskId === 'string') {
+            known ??= this.session(key);
+            const output = typeof block.content === 'string' ? block.content : '';
+            known.outputs.set(detail.completedBackgroundTaskId, output.trim().slice(-OUTPUT_CHARS));
+            if (known.cards.has(block.tool_use_id)) known.tasks.set(detail.completedBackgroundTaskId, known.cards.get(block.tool_use_id)!);
+            while (known.outputs.size > OUTPUTS) known.outputs.delete(known.outputs.keys().next().value!);
+          }
+        }
       }
       if (typeof content === 'string' && content.startsWith('<task-notification>') && content.includes('<summary>Background command ')) {
         const task = /<task-id>([^<]*)<\/task-id>/.exec(content)?.[1], card = /<tool-use-id>([^<]*)<\/tool-use-id>/.exec(content)?.[1];
@@ -203,7 +212,7 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
     if (reset || !state) {
       const found = window.meta ? rolloutOf(window.file, window.meta) : undefined;
       const current = found ?? { rollout: rolloutIdOf(window.file) ?? id, meta: { id } };
-      state = { file: window.file, inode: window.inode, offset: window.start, pending: Buffer.alloc(0), topology: new CodexTopology(),
+      state = { file: window.file, inode: window.inode, offset: window.start, pending: Buffer.alloc(0), topology: new CodexTopology(!window.aligned),
         context: segmentContext(current, { sessionId, subagent: true }), own: await this.ownStart(workspace, window.file, current.meta.subagentStart) };
     }
     const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
@@ -235,7 +244,7 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
     const page = decodeCodexOlder(stdout, cursor.before, bytes);
     if (page.changed) throw new Error(t('backend.transcriptChanged'));
     const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
-    const topology = new CodexTopology(), records: JsonRecord[] = [], lineStarts: { at: number; offset: number }[] = [];
+    const topology = new CodexTopology(!page.aligned), records: JsonRecord[] = [], lineStarts: { at: number; offset: number }[] = [];
     let offset = 0;
     for (const line of lines) {
       const own = translateLines([line], state.context, topology);

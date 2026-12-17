@@ -311,3 +311,56 @@ test('codex activity: the work before an answer folds, its row with how long it 
   assert.equal(placed.after?.id, shown.find(message => message.text === 'Planned.')!.id);
   assert.deepEqual(placed.after?.tasks.map(task => [task.title, task.status]), [['Read the code', 'completed'], ['Write the fix', 'in_progress']]);
 });
+
+test('codex activity: mid-turn unaligned read keeps exec calls and foreground commands out of background notices', () => {
+  const T_OLD = '01a26950-0000-7000-8000-000000000099';
+  const raw = [
+    cell(10, 'exec-helper-1', 'await runBatch()'),
+    envelope(11, 'event_msg', { type: 'item_completed', turn_id: T, item: { type: 'CommandExecution', id: 'exec-1111', command: ['/bin/bash', '-lc', 'mkdir -p out'], cwd: 'file:///home/user/project',
+      source: 'unified_exec_startup', status: 'completed', aggregated_output: '', exit_code: 0, duration: { secs: 0, nanos: 15_000_000 } } }),
+    envelope(12, 'turn_context', { turn_id: T, cwd: 'file:///home/user/project' }),
+    cellOutput(13, 'exec-helper-1', 'Script completed\nWall time 0.2 seconds\nOutput:\n', 'ok'),
+    envelope(14, 'event_msg', { type: 'item_completed', turn_id: T_OLD, item: { type: 'CommandExecution', id: 'exec-old', command: ['/bin/bash', '-lc', 'sleep 60'], cwd: 'file:///home/user/project',
+      source: 'unified_exec_startup', status: 'completed', aggregated_output: 'late\n', exit_code: 0, duration: { secs: 60, nanos: 0 } } }),
+    envelope(15, 'event_msg', { type: 'item_completed', turn_id: T, item: { type: 'AgentMessage', id: 'm1', content: [{ type: 'Text', text: 'All done.' }], phase: 'final_answer' } }),
+    envelope(16, 'event_msg', { type: 'task_complete', turn_id: T, duration_ms: 500, last_agent_message: null }),
+  ];
+  let at = 0;
+  const lines = raw.map(text => { const line = { text, offset: at }; at += Buffer.byteLength(text) + 1; return line; });
+  const records = translateLines(lines, { rollout: R, sessionId: R, cwd: '/home/user/project' }, new CodexTopology(true));
+  const messages = project(records, R);
+  const tools = messages.flatMap(message => message.tools);
+  const execTool = tools.find(tool => tool.name === 'exec')!;
+  assert.equal(execTool.result, 'ok', 'exec receives its tool_result and does not stay pending');
+  assert.ok(tools.some(tool => tool.name === 'Bash' && input(tool).command === 'mkdir -p out'), 'mid-turn foreground command stays a normal Bash card');
+  const notices = messages.flatMap(message => message.taskNotifications ?? []).map(entry => entry.text);
+  assert.equal(notices.length, 1, 'only the genuinely cross-turn command becomes a task notification');
+  assert.match(notices[0], /^Background command "sleep 60" completed \(exit code 0\)/);
+});
+
+test('codex activity: short same-turn parallel commands backfill their Bash card; long, failed and post-turn commands stay notices', () => {
+  const { messages, activity } = synthetic([
+    cell(10, 'c-short', 'await tools.exec_command({cmd: "echo fast-bg", yield_time_ms: 500});'),
+    cellOutput(11, 'c-short', 'Script completed\nWall time 0.6 seconds\nOutput:\n', '{"session_id":101}'),
+    cell(12, 'c-long', 'await tools.exec_command({cmd: "echo slow-bg", yield_time_ms: 500});'),
+    cellOutput(13, 'c-long', 'Script completed\nWall time 0.6 seconds\nOutput:\n', '{"session_id":102}'),
+    cell(14, 'c-fail', 'await tools.exec_command({cmd: "false", yield_time_ms: 500});'),
+    cellOutput(15, 'c-fail', 'Script completed\nWall time 0.6 seconds\nOutput:\n', '{"session_id":103}'),
+    envelope(16, 'event_msg', { type: 'item_completed', turn_id: T, item: { type: 'CommandExecution', id: 'exec-s1', process_id: '101', command: ['/bin/bash', '-lc', 'echo fast-bg'],
+      cwd: 'file:///home/user/project', source: 'unified_exec_startup', status: 'completed', aggregated_output: 'fast-bg\n', exit_code: 0, duration: { secs: 3, nanos: 0 } } }),
+    envelope(17, 'event_msg', { type: 'item_completed', turn_id: T, item: { type: 'CommandExecution', id: 'exec-s2', process_id: '102', command: ['/bin/bash', '-lc', 'echo slow-bg'],
+      cwd: 'file:///home/user/project', source: 'unified_exec_startup', status: 'completed', aggregated_output: 'slow-bg\n', exit_code: 0, duration: { secs: 25, nanos: 0 } } }),
+    envelope(18, 'event_msg', { type: 'item_completed', turn_id: T, item: { type: 'CommandExecution', id: 'exec-s3', process_id: '103', command: ['/bin/bash', '-lc', 'false'],
+      cwd: 'file:///home/user/project', source: 'unified_exec_startup', status: 'failed', aggregated_output: 'boom\n', exit_code: 2, duration: { secs: 2, nanos: 0 } } }),
+  ]);
+  const fastCard = messages.flatMap(message => message.tools).find(tool => tool.name === 'Bash' && input(tool).command === 'echo fast-bg')!;
+  assert.equal(fastCard.result, 'fast-bg\n', 'short same-turn parallel command backfills its Bash card');
+  assert.equal(input(fastCard).run_in_background, undefined, 'short same-turn parallel command drops run_in_background once backfilled');
+  const fastActivity = activity.find(item => item.taskId === '101')!;
+  assert.deepEqual([fastActivity.status, fastActivity.exitCode], ['completed', 0]);
+  const notices = messages.flatMap(message => message.taskNotifications ?? []).map(entry => entry.text.split('\n')[0]);
+  assert.deepEqual(notices, [
+    'Background command "echo slow-bg" completed (exit code 0)',
+    'Background command "false" failed with exit code 2',
+  ]);
+});

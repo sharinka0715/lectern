@@ -71,8 +71,12 @@ export class AgyTopology {
   readonly taskNames = new Map<string, string>();
   /** The background tasks a schedule call started ("task-<step>"): a one-shot timer ends when it fires. */
   readonly schedules = new Map<string, { once: boolean }>();
+  /** Per-command metadata for distinguishing short same-turn parallel commands from long/daemon background tasks. */
+  readonly taskMeta = new Map<string, { daemon?: boolean; reminded?: boolean; sameTurn: boolean; startedAt?: string }>();
   /** The step translated last, and whether it was a typed /compact: a compaction right after one is the user's. */
   lastStep?: { index: number; compact: boolean };
+  /** Mark all running commands as outliving their originating turn (on user turn boundary or reply without tool calls). */
+  endTurnTasks() { for (const meta of this.taskMeta.values()) meta.sameTurn = false; }
   private readonly latest = new Map<number, string>();
   /** The tool call each step answers (agy numbers a background task after that step: "task-<step>"). */
   private readonly calls = new Map<number, string>();
@@ -260,6 +264,42 @@ const GOAL_MARKER = /\s*<!-- GOAL_(COMPLETE|CANCELLED) -->\s*/g;
 /** The goal typed as `/goal <condition>` (agy runs the bare command too, as a goal with no condition). */
 export const goalSet = (text: string) => /^\/goal(?:\s+([\s\S]*\S))?\s*$/i.exec(text.trim())?.[1];
 
+/** Same-turn non-daemon commands finishing cleanly under this threshold backfill their original Bash card instead of
+ * emitting a standalone background task notification. */
+const SHORT_PARALLEL_MS = 20_000;
+function parseAgyDurationMs(text: string): number | undefined {
+  const raw = /^Duration:\s*([^\n]+)$/m.exec(text)?.[1]?.trim();
+  if (!raw) return;
+  if (/^\d+(?:\.\d+)?ms$/i.test(raw)) return Math.round(Number(raw.slice(0, -2)));
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$/i.exec(raw);
+  if (!match || (!match[1] && !match[2] && !match[3])) return;
+  return Math.round(((Number(match[1] ?? 0) * 3600) + (Number(match[2] ?? 0) * 60) + Number(match[3] ?? 0)) * 1000);
+}
+function agyTaskResultBody(text: string): string {
+  return text
+    .replace(/^Task id "[^"\n]+" finished with result:\r?\n?/u, '')
+    .replace(/^Duration:[^\n]*\r?\n?/mu, '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+}
+function shortParallelTaskResult(message: { sender: string; at?: string; text: string }, stepAt: string | undefined, topology?: AgyTopology): { call: string; task: string; content: string } | undefined {
+  const task = agyTaskId(message.sender);
+  if (!task || !topology || topology.schedules.has(task)) return;
+  const ended = /^Task id "[^"\n]+" (finished|was canceled|failed)\b/.exec(message.text);
+  if (!ended || ended[1] !== 'finished') return;
+  const code = /^Command exited with code (-?\d+)\.?$/m.exec(message.text)?.[1];
+  if (code !== undefined && code !== '0') return;
+  const meta = topology.taskMeta.get(task);
+  if (!meta?.sameTurn || meta.daemon || meta.reminded) return;
+  const call = topology.callAt(Number(task.slice(5)));
+  if (!call) return;
+  const endMs = Date.parse(message.at ?? stepAt ?? ''), startMs = Date.parse(meta.startedAt ?? '');
+  const durationMs = parseAgyDurationMs(message.text) ?? (Number.isFinite(endMs) && Number.isFinite(startMs) && endMs >= startMs ? endMs - startMs : undefined);
+  if (durationMs === undefined || durationMs >= SHORT_PARALLEL_MS) return;
+  topology.taskMeta.delete(task);
+  return { call, task, content: agyTaskResultBody(message.text) || 'Command exited with code 0.' };
+}
+
 /** A background command's end ("Task id \"<conversation>/task-2\" finished with result: … Command exited with code 3.", or
  * "… was canceled with result: …"), as Claude Code's task notification. `topology`: its name and call, when read here. */
 function taskNotice(message: { sender: string; text: string }, topology?: AgyTopology): string | undefined {
@@ -288,6 +328,8 @@ function taskMessageNotice(message: { sender: string; text: string }, topology?:
   const notice = (body: string) => `<task-notification>\n<task-id>${task}</task-id>\n${call ? `<tool-use-id>${call}</tool-use-id>\n` : ''}${body}</task-notification>`;
   const still = /^Background command is still running after (\d+)s\b/.exec(text);
   if (still) {
+    const meta = topology?.taskMeta.get(task);
+    if (meta) meta.reminded = true;
     const name = topology?.taskNames.get(task);
     return notice(`<event>${xml(`Still running after ${still[1]}s`)}</event>\n<summary>${xml(`Background command${name ? ` "${name}"` : ''} is still running after ${still[1]}s`)}</summary>\n`);
   }
@@ -334,6 +376,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
   switch (step.type) {
     case 'USER_INPUT': {
       if (step.source !== 'USER_EXPLICIT') return meta();
+      topology?.endTurnTasks();
       const text = userRequest(step.content ?? '');
       // agy records a typed /compact as input; Claude Code's bare command record reads as the command.
       if (/^\/compact(?:\s|$)/.test(text.trim())) return chain([{ ...base(), type: 'user', message: { role: 'user', content: text.trim() } }]);
@@ -371,6 +414,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       // before agy's database has the end, and asks again): without it the record has no time and none is shown. A
       // subagent's conversation has none, as Claude Code's subagent transcripts.
       const endAt = context.endOf?.(step);
+      if (step.status === 'DONE' && !step.tool_calls?.length) topology?.endTurnTasks();
       const ends = !context.agentId && step.status === 'DONE' && !step.tool_calls?.length && (goal === undefined || !!marker);
       const end = (part?: string): JsonRecord[] => ends ? [{ ...base(part), timestamp: endAt, type: 'system', subtype: 'turn_duration' }] : [];
       const reply: Base = ends ? part => base(part ?? 'reply') : base;
@@ -406,6 +450,11 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       // A subagent's own conversation starts with the message that launched it; later ones from the same agent wake it.
       if (context.agentId && message.sender !== 'system' && message.sender !== context.agentId && !agyTaskId(message.sender))
         return chain([{ ...base(), type: 'user', origin: { kind: 'coordinator' }, isMeta: true, message: { role: 'user', content: message.text } }]);
+      const parallel = shortParallelTaskResult(message, step.created_at, topology);
+      if (parallel) {
+        return chain([{ ...base(), type: 'user', agyMessageSender: parallel.task, toolUseResult: { exitCode: 0 },
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: parallel.call, content: parallel.content, is_error: false }] } }]);
+      }
       const notice = subagentNotice(message) ?? taskNotice(message, topology) ?? taskMessageNotice(message, topology);
       const sender = agyTaskId(message.sender) ?? message.sender;
       return notice ? chain([{ ...base(), type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } }])
@@ -467,17 +516,19 @@ function nextGoal(step: AgyStep, goal: string | undefined): string | undefined {
 }
 
 /** The names of the background tasks a reply's commands may become ("task-<step that answers the call>"). */
-function nameTasks(step: AgyStep, topology: AgyTopology) {
+function nameTasks(step: AgyStep, topology: AgyTopology, inWindow = true) {
   (step.tool_calls ?? []).forEach((call, index) => {
     if (call.name !== 'run_command' && call.name !== 'schedule') return;
     const args = toolArgs(call.args), text = (key: string) => typeof args[key] === 'string' ? (args[key] as string).trim() : '';
     const task = `task-${step.step_index + 1 + index}`;
     if (call.name === 'schedule') topology.schedules.set(task, { once: !text('CronExpression') });
+    else topology.taskMeta.set(task, { daemon: args.IsDaemon === true, sameTurn: inWindow, ...(step.created_at && { startedAt: step.created_at }) });
     const name = call.name === 'schedule' ? text('Prompt').split('\n')[0] : text('toolSummary') || text('CommandLine').split('\n')[0];
     if (name) topology.taskNames.set(task, name.slice(0, 200));
   });
   while (topology.taskNames.size > 256) topology.taskNames.delete(topology.taskNames.keys().next().value!);
   while (topology.schedules.size > 256) topology.schedules.delete(topology.schedules.keys().next().value!);
+  while (topology.taskMeta.size > 256) topology.taskMeta.delete(topology.taskMeta.keys().next().value!);
 }
 
 /** What the lines before a window leave its lines (read.ts AGY_STATE_AWK's rows, oldest first): the goal being worked
@@ -492,7 +543,7 @@ export function primeTopology(topology: AgyTopology, rows: readonly { kind: 'goa
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index)) continue;
     if (row.kind === 'last') topology.lastStep = { index: step.step_index, compact: step.compact === true };
     else if (row.kind === 'goal') topology.goal = nextGoal(step, topology.goal);
-    else nameTasks(step, topology);
+    else nameTasks(step, topology, false);
   }
 }
 

@@ -80,6 +80,9 @@ export interface CallShape { name: string; namespace?: string; shown: boolean; a
 /** The turn being read: what its lines say about the ones after them. */
 interface TurnState {
   id: string;
+  /** False only for a synthetic mid-turn TurnState (unaligned read past MAX_WINDOW); locked once task_started,
+   * turn_context, or a non-command item names the authoritative turn_id. */
+  idLocked?: boolean;
   /** task_started's turn_attribution.turn_trigger ("user", "exec", "goal", null for `!`); none: a /compact of its own. */
   trigger?: string | null; attributed: boolean;
   ended: boolean; prompted: boolean; replied: boolean; cwd?: string;
@@ -142,8 +145,14 @@ export class CodexTopology {
   /** A /review under way (its EnteredReviewMode read, not its ExitedReviewMode): its card's id. The reviewer runs in a
    * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
   review?: string;
+  constructor(midTurn = false) {
+    if (midTurn) {
+      this.start('', undefined, false);
+      this.turn!.idLocked = false;
+    }
+  }
   start(id: string, trigger: string | null | undefined, attributed: boolean) {
-    this.turn = { id, trigger, attributed, ended: false, prompted: false, replied: false, userMessages: 0, steers: new Map(), ...(this.at?.timestamp && { startedAt: this.at.timestamp }),
+    this.turn = { id, idLocked: true, trigger, attributed, ended: false, prompted: false, replied: false, userMessages: 0, steers: new Map(), ...(this.at?.timestamp && { startedAt: this.at.timestamp }),
       images: [], calls: new Map(), items: new Map(),
       lines: new Map(), commands: [], sleeps: new Set(), ran: new Map(), sessions: new Set(), asked: [], answered: new Set() };
   }
@@ -341,8 +350,28 @@ function lateCommand(item: JsonRecord, command: string, card = text(item.id) ?? 
     + `<summary>${xml(summary)}</summary>\n${output ? `<result>${xml(output)}</result>\n` : ''}`);
 }
 
+/** Commands started and finished cleanly within the same turn under this duration are short parallel commands:
+ * their output backfills the original Bash card instead of emitting a standalone task notification. */
+const SHORT_PARALLEL_MS = 20_000;
+function commandDurationMs(item: JsonRecord, payload?: JsonRecord): number | undefined {
+  const dur = object(item.duration);
+  if (typeof dur.secs === 'number' && Number.isFinite(dur.secs)) {
+    const nanos = typeof dur.nanos === 'number' && Number.isFinite(dur.nanos) ? dur.nanos : 0;
+    return Math.max(0, dur.secs * 1000 + Math.round(nanos / 1e6));
+  }
+  const started = count(payload?.started_at_ms), ended = count(payload?.completed_at_ms);
+  return started !== undefined && ended !== undefined ? Math.max(0, ended - started) : undefined;
+}
+function isShortParallelCommand(item: JsonRecord, payload?: JsonRecord): boolean {
+  const code = typeof item.exit_code === 'number' ? item.exit_code : undefined;
+  if (code !== undefined && code !== 0) return false;
+  if (item.status === 'failed' || item.status === 'declined') return false;
+  const ms = commandDurationMs(item, payload);
+  return ms !== undefined && ms < SHORT_PARALLEL_MS;
+}
+
 /** A CommandExecution item: the user's `!` command (Claude Code's bash-mode records), a late one, or a Bash card. */
-function commandDrafts(item: JsonRecord, turnId: string | undefined, topology: CodexTopology): Draft[] {
+function commandDrafts(item: JsonRecord, turnId: string | undefined, topology: CodexTopology, payload?: JsonRecord): Draft[] {
   const id = text(item.id) ?? 'command', command = commandText(item.command), cwd = uriPath(item.cwd);
   if (item.source === 'user_shell') {
     const { content, isError } = commandOutput(item), output = withTruncationNote(text(item.aggregated_output) ?? '');
@@ -360,7 +389,12 @@ function commandDrafts(item: JsonRecord, turnId: string | undefined, topology: C
   const card = shown.find(entry => entry.state === 'running') ?? shown[0];
   if (card) {
     turn.commands.splice(turn.commands.indexOf(card), 1);
-    if (card.state === 'background') return [lateCommand(item, command, card.id)];
+    if (card.state === 'background') {
+      if (!isShortParallelCommand(item, payload)) return [lateCommand(item, command, card.id)];
+      topology.revise(card.call, drafts => { drafts[card.index] = toolUse(card.id, 'Bash', { command, ...(description && { description }) }); });
+      const processId = text(item.process_id);
+      return [toolResult(card.id, content, isError, { ...(processId && { completedBackgroundTaskId: processId }), exitCode: 0 }, cwd ? { cwd } : {})];
+    }
     // The card again with what ran (Codex's own description of it), its result after it.
     topology.revise(card.call, drafts => { drafts[card.index] = toolUse(card.id, 'Bash', { command, ...(description && { description }) }); });
     return [toolResult(card.id, content, isError, undefined, cwd ? { cwd } : {})];
@@ -491,6 +525,10 @@ function asyncQuestionDrafts(item: JsonRecord): Draft[] | undefined {
 /** An item_completed line's item as records (Codex's TurnItem, protocol/src/items.rs). */
 function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const item = object(payload.item), id = text(item.id) ?? '', turn = topology.turn, turnId = text(payload.turn_id);
+  if (turn && !turn.ended && turnId && !turn.idLocked) {
+    if (item.type !== 'CommandExecution') { turn.id = turnId; turn.idLocked = true; }
+    else if (!turn.id) turn.id = turnId;
+  }
   const work = (drafts: Draft[]) => { if (turn && turnId === turn.id) turn.replied = true; return drafts; };
   switch (item.type) {
     case 'UserMessage': {
@@ -530,7 +568,7 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
       return thinking ? work([{ type: 'assistant', agyStep: 'process', message: { content: [{ type: 'thinking', thinking, signature: '' }], stop_reason: null } }]) : [hidden('reasoning')];
     }
     case 'Plan': return text(item.text)?.trim() ? work([{ type: 'assistant', message: { content: [{ type: 'text', text: item.text }], stop_reason: 'end_turn' } }]) : [hidden('plan')];
-    case 'CommandExecution': return commandDrafts(item, turnId, topology);
+    case 'CommandExecution': return commandDrafts(item, turnId, topology, payload);
     case 'FileChange': return work(fileChangeDrafts(item));
     case 'McpToolCall': {
       const error = object(item.error), result = object(item.result), failed = !!text(error.message) || result.isError === true || item.status === 'failed';
@@ -810,7 +848,7 @@ function agentMessageDrafts(payload: JsonRecord, context: CodexTranslateContext,
 
 /** An event_msg line's records (research/storage.md §2.4: what a paginated rollout keeps). */
 function eventDrafts(payload: JsonRecord, context: CodexTranslateContext, topology: CodexTopology, record: string, at?: string): Draft[] {
-  const turnId = text(payload.turn_id), turn = topology.turn, mine = !!turn && turn.id === turnId;
+  const turnId = text(payload.turn_id), turn = topology.turn, mine = !!turn && (!turn.id || turn.id === turnId);
   switch (payload.type) {
     case 'task_started': case 'turn_started': {
       const attribution = payload.turn_attribution && typeof payload.turn_attribution === 'object' ? object(payload.turn_attribution) : undefined;
@@ -941,7 +979,11 @@ export function translateLine(line: Line, context: CodexTranslateContext, topolo
   if (line.type === 'event_msg') drafts = eventDrafts(payload, context, topology, record, line.timestamp);
   else if (line.type === 'response_item') drafts = responseDrafts(payload, line.metadata, context, topology);
   else {
-    if (line.type === 'turn_context' && turn && text(payload.turn_id) === turn.id) turn.cwd = uriPath(payload.cwd) ?? turn.cwd;
+    if (line.type === 'turn_context' && turn) {
+      const ctxTurn = text(payload.turn_id);
+      if (ctxTurn && !turn.idLocked) { turn.id = ctxTurn; turn.idLocked = true; }
+      if (ctxTurn === turn.id) turn.cwd = uriPath(payload.cwd) ?? turn.cwd;
+    }
     if (line.type === 'compacted') compactedState(payload, topology);
     drafts = [hidden(line.type)];
   }
