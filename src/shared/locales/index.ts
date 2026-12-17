@@ -40,6 +40,7 @@ import { sidebar } from './sidebar';
 import { telemetry } from './telemetry';
 import { theme } from './theme';
 import { update } from './update';
+import { usage } from './usage';
 import { workbench } from './workbench';
 
 export const dictionaries = {
@@ -84,5 +85,6 @@ export const dictionaries = {
   telemetry,
   theme,
   update,
+  usage,
   workbench,
 } as const;

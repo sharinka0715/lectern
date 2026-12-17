@@ -39,6 +39,8 @@ import type { CliBackend, CliRead } from './cli-backend';
 import { CLI_AGENTS, CLI_INFO, cliOf, isCliAgent, type CliAgent } from '../shared/cli-kinds';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
 import { missingCwdNotice, projectSlug, scanHistoryProjects } from './history';
+import { listUsageFiles, readUsageFiles, type UsageReadPlan } from './usage-scan';
+import type { UsageCli } from '../shared/usage';
 import { normalizeSessionTitle } from '../shared/session-title';
 import { compareFileNames, LISTING_BYTES, LISTING_CHUNK, listingChunk, listingPage } from '../shared/file-order';
 import { readRecentCustomTitle } from './session-title';
@@ -676,6 +678,9 @@ exit 1`;
     await this.transport.run(workspace, script, { tag: 'workspace.create_directory' });
     return path;
   }
+  /** Settings → Usage: a CLI's transcripts on the machine (usage-scan.ts), then the requests in their new bytes. */
+  listUsage(target: HistoryTarget, cli: UsageCli) { return listUsageFiles(this.transport, target, cli); }
+  readUsage(target: HistoryTarget, plans: UsageReadPlan[], cli: UsageCli) { return readUsageFiles(this.transport, target, plans, cli); }
   async discoverHistoryProjects(target: HistoryTarget): Promise<HistoryScan> {
     return diagnostic.operation('backend.history_projects', { targetKind: target?.kind, agent: target?.agent }, async () => {
       const cli = this.cli(target ?? {});

@@ -811,6 +811,11 @@ export interface DesktopAPI {
   /** Saves a machine's paths (an empty one: back to what is found) and uses them from now on; a check with `force`
    * then verifies them. Invalid paths are refused. */
   setCliPaths(target: WorkspaceEndpoint, paths: import('./cli-paths').CliPaths): Promise<import('./cli-paths').CliPaths>;
+  /** Settings → Usage (shared/usage.ts): the requests read so far, summed; pushed again whenever a scan moves on. */
+  usageReport(): Promise<import('./usage').UsageReport>;
+  /** Read the machines' new transcript bytes (those read within the last minute only with `force`). */
+  refreshUsage(endpoints: WorkspaceEndpoint[], force?: boolean): Promise<import('./usage').UsageReport>;
+  onUsageChanged(callback: (report: import('./usage').UsageReport) => void): () => void;
   /** Codex and Antigravity accounts (shared/accounts.ts): what Lectern knows, pushed again on every change. */
   accountsState(): Promise<import('./accounts').AccountsState>;
   onAccountsChanged(callback: (state: import('./accounts').AccountsState) => void): () => void;
