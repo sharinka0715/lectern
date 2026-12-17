@@ -69,38 +69,46 @@ try {
 
   let launched = await launch('zh-CN'), page = launched.page;
   app = launched.app;
-  const settings = page.getByRole('dialog', { name: '设置' });
-  await page.getByRole('button', { name: '界面与连接设置' }).click();
-  await settings.locator('nav').getByRole('button', { name: '用量统计', exact: true }).click();
-  const tile = label => settings.locator('.usage-tile', { hasText: label }).locator('strong');
+  // Verify Usage is completely separated from Settings.
+  await page.locator('.activity-bar').getByRole('button', { name: '界面与连接设置', exact: true }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  await settings.waitFor();
+  assert.equal(await settings.locator('nav').getByRole('button', { name: '用量统计', exact: true }).count(), 0, 'Usage is not inside Settings');
+  await settings.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await settings.waitFor({ state: 'detached' });
+
+  const usage = page.getByRole('region', { name: '用量统计', exact: true });
+  await page.locator('.activity-bar').getByRole('button', { name: '用量统计', exact: true }).click();
+  await usage.waitFor();
+  const tile = label => usage.locator('.usage-tile', { hasText: label }).locator('strong');
   // 30 days: Claude Code 4 + 2 + 1, Codex 0.55 (its repeated count once, 100k cached at $0.5 a million), Antigravity 3 dollars;
   // msg_5 (40 days ago) only under All.
   await page.waitForFunction(() => document.querySelectorAll('.usage-machines li[data-state="ok"]').length === 3);
   assert.equal(await tile('估算费用').textContent(), '$10.55');
   assert.equal(await tile('请求数').textContent(), '6');
-  const clis = await settings.locator('.usage-table-section', { hasText: '按 CLI' }).locator('tbody tr td:first-child').allTextContents();
+  const clis = await usage.locator('.usage-table-section', { hasText: '按 CLI' }).locator('tbody tr td:first-child').allTextContents();
   assert.deepEqual(clis, ['Claude Code', 'Antigravity', 'Codex']);
-  await settings.getByLabel('CLI', { exact: true }).selectOption('codex');
+  await usage.getByLabel('CLI', { exact: true }).selectOption('codex');
   assert.equal(await tile('请求数').textContent(), '1');
-  await settings.getByLabel('CLI', { exact: true }).selectOption('');
-  await settings.getByText(/1 次请求的模型不在价格表里.*some-gateway-model/).waitFor();
-  const models = await settings.locator('.usage-table-section', { hasText: '按模型' }).locator('tbody tr td:first-child').allTextContents();
+  await usage.getByLabel('CLI', { exact: true }).selectOption('');
+  await usage.getByText(/1 次请求的模型不在价格表里.*some-gateway-model/).waitFor();
+  const models = await usage.locator('.usage-table-section', { hasText: '按模型' }).locator('tbody tr td:first-child').allTextContents();
   assert.deepEqual(models, ['claude-opus-5-5', 'gemini-4-neon', 'claude-sonnet-5-5', 'gpt-5.6-sol', 'some-gateway-model']);
-  await settings.getByLabel('时间范围').selectOption('all');
+  await usage.getByLabel('时间范围').selectOption('all');
   assert.equal(await tile('估算费用').textContent(), '$11.55');
   await page.screenshot({ path: path.join(results, 'usage-zh-CN.png') });
 
   // Appended since: Rescan reads the new bytes.
   await appendFile(path.join(project, `${SESSION}.jsonl`), reply('msg_6', day(0), 'claude-sonnet-5-5', [0, 0, 0, 100_000]));
-  await settings.getByRole('button', { name: '重新统计' }).click();
+  await usage.getByRole('button', { name: '重新统计' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.usage-tile strong')][0]?.textContent === '$12.55');
   assert.deepEqual(launched.errors, []);
   await app.close();
 
   launched = await launch('en'); app = launched.app; page = launched.page;
-  await page.getByRole('button', { name: 'Interface and connection settings' }).click();
-  const english = page.getByRole('dialog', { name: 'Settings' });
-  await english.locator('nav').getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.locator('.activity-bar').getByRole('button', { name: 'Usage', exact: true }).click();
+  const english = page.getByRole('region', { name: 'Usage', exact: true });
+  await english.waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.usage-machines li[data-state="ok"]').length === 3);
   await english.getByLabel('Time range').selectOption('all');
   assert.equal(await english.locator('.usage-tile', { hasText: 'Estimated cost' }).locator('strong').textContent(), '$12.55');

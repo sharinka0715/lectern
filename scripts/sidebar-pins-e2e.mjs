@@ -152,7 +152,7 @@ try {
   await pinnedGroup().waitFor({ state: 'detached' });
   assert.equal(await row(first).count(), 0);
   await button('界面与连接设置').click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByRole('button', { name: '回收站', exact: true }).click();
   await settings.getByRole('button', { name: `恢复 ${first.title}`, exact: true }).click();
   await settings.getByRole('button', { name: '关闭设置', exact: true }).click();

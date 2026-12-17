@@ -7,7 +7,7 @@ import test from 'node:test';
 // 50%, 0 and inherit are no corner sizes. Covers the side bar, menus, panels and dialogs package (C); the other
 // packages' files join the lists as they finish theirs.
 const renderer = new URL('../src/renderer/', import.meta.url);
-const files = ['activity-bar.css', 'machine-tree.css', 'workbench.css', 'context-menu.css', 'task-column.css', 'artifacts.css',
+const files = ['activity-bar.css', 'machine-tree.css', 'workbench.css', 'settings-pane.css', 'usage-pane.css', 'context-menu.css', 'task-column.css', 'artifacts.css',
   'theme/theme.css', 'quit-dialog.css', 'ssh-login.css', 'host-tools.css', 'pet-settings.css', 'workspace-directory-picker.css',
   'panel-entrance.css', 'tooltip.css', 'side-panel.css', 'file-tree.css'];
 /** Corners only: the hover card keeps its look, weights included (spec 4.4). */

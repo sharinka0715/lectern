@@ -73,6 +73,8 @@
 .chat-tab[data-preview] .chat-tab-title { font-style: italic; font-synthesis: style; padding-right: 2px; }
 /* The tab's CLI (Claude Code, Antigravity CLI or Codex CLI), first on every tab: its own mark, in its colors. */
 .chat-tab-agent { flex: 0 0 auto; width: 14px; height: 14px; object-fit: contain; -webkit-user-drag: none; }
+.chat-tab-special { flex: 0 0 auto; color: var(--muted); }
+.chat-tab[data-shown] .chat-tab-special { color: var(--accent); }
 .chat-tab-close {
   flex: 0 0 auto;
   display: grid;

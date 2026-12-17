@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { ChartColumn, Settings } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
 import { workspaceAgent } from "./agents";
 import { otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
-  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, keepChatTab, openChat, placeChatTab,
-  draggedChatOf, sameChat, splitChat, useDesktopState, type ChatTarget,
+  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, isSpecialTab, keepChatTab, openChat, placeChatTab,
+  draggedChatOf, sameChat, specialTabKind, splitChat, useDesktopState, type ChatTarget,
 } from "./desktop-state";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
@@ -51,8 +52,8 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
   const prefs = useDesktopState();
   const observations = useObservations();
   const byId = new Map(workspaces.map(item => [item.id, item]));
-  // Tabs of folders this window does not list (the demo shares the user's preferences) stay unshown.
-  const all = prefs.tabs[view], tabs = all.filter(tab => byId.has(tab.workspaceId));
+  // Tabs of folders this window does not list (the demo shares the user's preferences) stay unshown; special tabs always show.
+  const all = prefs.tabs[view], tabs = all.filter(tab => isSpecialTab(tab) || byId.has(tab.workspaceId));
   const shown = prefs.panes[view];
   const shownAt = tabIndex(tabs, shown);
   const agentOf = (tab: ChatTarget) => { const workspace = byId.get(tab.workspaceId); return workspace && workspaceAgent(workspace); };
@@ -96,6 +97,17 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
     unread: states[tab.workspaceId]?.unreadSessionIds?.has(tab.sessionId),
   });
   const stripTabs: StripTab[] = tabs.map(tab => {
+    const special = specialTabKind(tab);
+    if (special) {
+      const title = special === "settings" ? t('prefs.title') : t('usage.tab');
+      const tooltip = special === "settings" ? t('app.settingsTitle') : t('app.usageTitle');
+      return {
+        key: tabKey(tab), title, tooltip,
+        lead: special === "settings"
+          ? <Settings size={14} className="chat-tab-special" aria-hidden="true" />
+          : <ChartColumn size={14} className="chat-tab-special" aria-hidden="true" />,
+      };
+    }
     const workspace = byId.get(tab.workspaceId), session = tab.sessionId ? states[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
     const label = tabLabel(tab, workspace, session), state = status(tab, session);
     const agent = agentOf(tab);

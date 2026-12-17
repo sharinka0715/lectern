@@ -267,16 +267,16 @@ try {
     await rowStatus('idle');
 
     step('Settings → Session: non-blocking questions on by default, turned off (help says it applies to later chats), a new chat');
-    const settings = page.getByRole('dialog', { name: '设置' });
+    const settings = page.getByRole('region', { name: '设置' });
     await page.getByRole('button', { name: '界面与连接设置' }).click();
     await settings.waitFor();
-    await settings.locator('nav').getByRole('button', { name: '会话', exact: true }).click();
+    await settings.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
     const allow = settings.getByRole('checkbox', { name: 'Codex：允许非阻塞提问' });
     assert.equal(await allow.isChecked(), true, 'on by default');
     assert.match(await settings.locator('#codex-async-questions-help').innerText(), /默认开启[\s\S]*只对之后新建或续接的对话生效/u);
     await allow.uncheck();
     await shot('settings');
-    await page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     await settings.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').codexAsyncQuestions), false);
     await page.locator('.new-chat-button').click();

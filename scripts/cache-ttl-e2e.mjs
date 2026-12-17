@@ -65,12 +65,12 @@ try {
     } catch { return '(no tmux)'; }
   };
 
-  const settings = page.getByRole('dialog', { name: '设置' });
+  const settings = page.getByRole('region', { name: '设置' });
   const select = settings.getByRole('combobox', { name: '提示缓存时长' });
   const openSession = async () => {
     await page.getByRole('button', { name: '界面与连接设置' }).click();
     await settings.waitFor();
-    await settings.locator('nav').getByRole('button', { name: '会话', exact: true }).click();
+    await settings.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
     await select.waitFor();
   };
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').promptCacheTtlPreset);
@@ -87,7 +87,7 @@ try {
     await openSession();
     await select.selectOption(preset);
     assert.equal(await stored(), preset, 'the choice is saved on this computer');
-    await page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     await settings.waitFor({ state: 'detached' });
   };
 
@@ -100,7 +100,7 @@ try {
   await assertHelp(select, ['选默认时 Lectern 不做设置', '按你用的是订阅还是 API 决定', 'Claude 订阅的套餐额度内为 1 小时', '其他请求都是 5 分钟', '普通输入的 2 倍', 'FORCE_PROMPT_CACHING_5M=1', '已在运行的对话不变']);
   await select.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(shots, 'settings-session-zh.png') });
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await settings.waitFor({ state: 'detached' });
 
   const input = page.getByRole('textbox', { name: '发送给 Claude 的消息' });
@@ -165,10 +165,12 @@ try {
 
   console.log('stage: restore defaults, user settings without ENABLE_PROMPT_CACHING_1H');
   await openSession();
-  await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
+  const cacheCard = settings.locator('[data-setting-id="promptCacheTtl"]');
+  await cacheCard.hover();
+  await cacheCard.getByRole('button', { name: '恢复默认', exact: true }).click();
   assert.equal(await select.inputValue(), 'default');
   assert.equal(await stored(), 'default');
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await settings.waitFor({ state: 'detached' });
   await userSettings(false);
   // Lectern still sets nothing; with an API key Claude Code's own default is 5 minutes for both.
@@ -182,11 +184,11 @@ try {
 
   console.log('stage: English page');
   await openSession();
-  await settings.locator('nav').getByRole('button', { name: '外观', exact: true }).click();
+  await settings.locator('nav').getByRole('button', { name: '常用设置', exact: true }).click();
   await settings.getByRole('combobox', { name: '界面语言' }).selectOption('en');
   await page.waitForFunction(() => document.documentElement.lang === 'en-US');
-  const english = page.getByRole('dialog', { name: 'Settings' });
-  await english.locator('nav').getByRole('button', { name: 'Session', exact: true }).click();
+  const english = page.getByRole('region', { name: 'Settings' });
+  await english.locator('nav').getByRole('button', { name: 'Session & CLIs', exact: true }).click();
   const englishSelect = english.getByRole('combobox', { name: 'Prompt cache lifetimes' });
   assert.equal(await englishSelect.inputValue(), 'both-1h');
   assert.deepEqual(await englishSelect.locator('option').allInnerTexts(), ['Default (Claude Code decides)',

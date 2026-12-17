@@ -126,24 +126,6 @@ async function openingAnimations(trigger, selector) {
   await page.locator(`${selector}:modal`).waitFor({ state: "attached" });
   return page.evaluate(() => window.__openingAnimations);
 }
-/** The CSS animations of the Settings page that a click on a page's button puts in, read as it is inserted. */
-async function pageAnimations(button) {
-  await page.evaluate(() => {
-    window.__pageAnimations = undefined;
-    const dialog = document.querySelector(".desktop-preferences"), before = dialog.querySelector(".pref-page");
-    const observer = new MutationObserver(() => {
-      const section = dialog.querySelector(".pref-page");
-      if (!section || section === before) return;
-      observer.disconnect();
-      window.__pageAnimations = section.getAnimations().filter(animation => animation instanceof CSSAnimation)
-        .map(animation => animation.animationName);
-    });
-    observer.observe(dialog, { subtree: true, childList: true });
-  });
-  await button.click();
-  await page.waitForFunction(() => window.__pageAnimations !== undefined);
-  return page.evaluate(() => window.__pageAnimations);
-}
 function assertOpaqueEntry(motion) {
   assert.deepEqual(motion.map(animation => animation.name), ["dialog-in"]);
   const frames = motion[0].frames;
@@ -154,7 +136,7 @@ function assertOpaqueEntry(motion) {
 }
 async function waitForStableLayout(locator) {
   await locator.evaluate(el => new Promise((resolve, reject) => {
-    const popup = el.closest("dialog, [popover]");
+    const popup = el.closest("dialog, [popover], .desktop-settings") ?? el;
     let previous, frame;
     const timeout = setTimeout(() => {
       cancelAnimationFrame(frame);
@@ -225,16 +207,16 @@ async function measureSpacing() {
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "界面与连接设置" }).click();
-  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  await dialog.getByRole("button", { name: "外观", exact: true }).click();
-  const slider = dialog.getByRole("slider", { name: "界面行距" });
-  await waitForStableLayout(slider.locator(".."));
-  Object.assign(measured, await slider.evaluate(el => {
-    const label = el.closest("label");
-    return { setting: label.getBoundingClientRect().height, settingFont: parseFloat(getComputedStyle(label).fontSize),
-      slider: el.valueAsNumber };
-  }));
-  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  const settingsPane = page.getByRole("region", { name: "设置", exact: true });
+  const slider = settingsPane.getByRole("slider", { name: "界面行距" });
+  const navRow = settingsPane.locator(".settings-toc-btn").first();
+  await waitForStableLayout(navRow);
+  Object.assign(measured, await navRow.evaluate(el => ({
+    setting: el.getBoundingClientRect().height,
+    settingFont: parseFloat(getComputedStyle(el).fontSize),
+  })));
+  measured.slider = await slider.evaluate(el => el.valueAsNumber);
+  await settingsPane.getByRole("button", { name: "关闭设置" }).click();
   return measured;
 }
 function near(actual, expected, what) {
@@ -379,37 +361,34 @@ try {
   await page.getByLabel("筛选项目和对话").fill("设计稿");
   assert.equal(await page.locator(".workspace-row").count(), 1);
   await page.getByLabel("筛选项目和对话").fill("");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
   const openSettings = () => page.getByRole("button", { name: "界面与连接设置" });
-  // Settings and the folder dialog share the same opaque entrance.
-  const settingsMotion = await openingAnimations(openSettings(), ".desktop-preferences");
-  await page.emulateMedia({ reducedMotion: null });
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
-  // Every tab keeps the same, larger window; long tabs scroll inside the section.
+  await openSettings().click();
+  const settings = page.getByRole("region", { name: "设置", exact: true });
+  await settings.waitFor();
+  // Switching across every top-level category keeps the settings pane's size stable and scrollable inside the stream.
   const tabSizes = [];
-  for (const tab of ["外观", "聊天排版", "文件预览", "聊天记录", "会话", "项目目录", "SSH 连接", "回收站", "外观"]) {
-    await settings.getByRole("button", { name: tab, exact: true }).click();
-    await waitForStableLayout(settings.locator(".pref-section"));
+  for (const tab of ["常用设置", "外观与界面", "对话与预览", "会话与 CLI", "机器与项目", "账号", "回收站", "外观与界面"]) {
+    await settings.locator("nav").getByRole("button", { name: tab, exact: true }).click();
+    await waitForStableLayout(settings.locator(".settings-stream"));
     tabSizes.push(await settings.evaluate(el => {
-      const box = el.getBoundingClientRect(), section = el.querySelector(".pref-section");
-      return { width: Math.round(box.width), height: Math.round(box.height), viewport: innerHeight,
-        scrolls: getComputedStyle(section).overflowY === "auto" && section.getBoundingClientRect().bottom <= box.bottom + 1 };
+      const box = el.getBoundingClientRect(), stream = el.querySelector(".settings-stream");
+      return { width: Math.round(box.width), height: Math.round(box.height),
+        scrolls: getComputedStyle(stream).overflowY === "auto" && stream.getBoundingClientRect().bottom <= box.bottom + 1 };
     }));
   }
   assert.equal(new Set(tabSizes.map(size => `${size.width}x${size.height}`)).size, 1, JSON.stringify(tabSizes));
-  assert.ok(tabSizes.every(size => size.scrolls), "the section scrolls within the dialog");
-  assert.ok(tabSizes[0].width >= 900 && tabSizes[0].height >= Math.min(700, tabSizes[0].viewport - 60), JSON.stringify(tabSizes[0]));
+  assert.ok(tabSizes.every(size => size.scrolls), "the settings stream scrolls within its pane");
   // Pressing an icon key scales it down (the scale property), releasing springs it back; leaving before release
-  // is no click, so the dialog stays.
+  // is no click, so the settings tab stays open.
   const closeKey = settings.getByRole("button", { name: "关闭设置", exact: true });
   const scaleOf = () => closeKey.evaluate(el => getComputedStyle(el).scale);
   const keyBox = await closeKey.boundingBox();
   await page.mouse.move(keyBox.x + keyBox.width / 2, keyBox.y + keyBox.height / 2);
   await page.mouse.down();
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.desktop-preferences .pref-header .icon-button')).scale === "0.92");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.settings-close-btn')).scale === "0.92");
   await page.mouse.move(keyBox.x - 200, keyBox.y + 200);
   await page.mouse.up();
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.desktop-preferences .pref-header .icon-button')).scale === "none");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.settings-close-btn')).scale === "none");
   assert.equal(await scaleOf(), "none");
   await settings.waitFor();
   await settings.getByLabel("界面主题").selectOption("dark");
@@ -421,13 +400,22 @@ try {
   await page.keyboard.press("ArrowRight");
   await settings.getByLabel("输入框最大高度").focus();
   await page.keyboard.press("ArrowRight");
-  await settings.getByRole("button", { name: "聊天排版" }).click();
+  // Search and @modified filter find the edited settings immediately.
+  const searchBox = settings.getByRole("searchbox", { name: "搜索设置" });
+  await searchBox.fill("预览页签");
+  await settings.locator('[data-setting-id="previewTabs"]').waitFor();
+  await searchBox.fill("");
+  await settings.getByRole("button", { name: /仅看已修改/ }).click();
+  await settings.locator('[data-setting-id="theme"]').waitFor();
+  await settings.locator('[data-setting-id="fontSize"]').waitFor();
+  await settings.getByRole("button", { name: /仅看已修改/ }).click();
+  await settings.locator("nav").getByRole("button", { name: "聊天排版", exact: true }).click();
   await checkChatLayout("primary", defaultLayout);
   const preview = settings.locator(".pref-preview-column");
   await waitForStableLayout(preview);
   const initialPreviewWidth = (await preview.boundingBox()).width;
   await settings.getByRole("slider", { name: "对话行高" }).press("Home");
-  await checkChatLayout("secondary", { ...defaultLayout, chat: 120 });
+  await checkChatLayout("primary", { ...defaultLayout, chat: 120 });
   await settings.getByRole("slider", { name: "输入框行高" }).press("End");
   await settings.getByRole("slider", { name: "工具提示字号" }).press("End");
   await settings.getByRole("slider", { name: "对话正文宽度" }).press("Home");
@@ -435,8 +423,8 @@ try {
   assert.ok((await preview.boundingBox()).width < initialPreviewWidth);
   assert.equal(await preview.locator("summary").evaluate(el => getComputedStyle(el).fontSize), "18px");
   await checkChatLayout("primary", customLayout);
-  await checkChatLayout("secondary", customLayout);
   // UI v3 (V08, T04): a switch stays a checkbox (its role, check() and uncheck()), drawn by the app.
+  await settings.locator("nav").getByRole("button", { name: "侧栏与页签", exact: true }).click();
   const previewTabs = settings.getByRole("checkbox", { name: "预览页签", exact: true });
   const savedPreviewTabs = () => page.evaluate(() => JSON.parse(localStorage.getItem("lectern.desktop.preferences.v1")).previewTabs);
   assert.equal(await previewTabs.evaluate(el => getComputedStyle(el).appearance), "none");
@@ -445,23 +433,16 @@ try {
   assert.equal(await savedPreviewTabs(), false);
   await previewTabs.check();
   assert.equal(await savedPreviewTabs(), true);
-  // V17: a page switched to rises in, at once with reduced motion; never under the dialog's own entrance (data-ready).
-  await page.locator(".desktop-preferences[data-ready]").waitFor();
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  assert.deepEqual(await pageAnimations(settings.getByRole("button", { name: "文件预览", exact: true })), ["pref-page-in"]);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.deepEqual(await pageAnimations(settings.getByRole("button", { name: "聊天排版", exact: true })), [], "pages switch at once with reduced motion");
-  await page.emulateMedia({ reducedMotion: null });
-  await settings.getByRole("button", { name: "SSH 连接", exact: true }).click();
+  await settings.locator("nav").getByRole("button", { name: "机器与项目", exact: true }).click();
   await settings.getByRole("button", { name: "添加 SSH 连接" }).click();
   await settings.getByLabel("连接名称").fill("开发主机");
   await settings.getByLabel("SSH 主机", { exact: true }).fill("dev-lab");
   await settings.getByLabel("端口").fill("2222");
   await settings.getByRole("button", { name: "保存连接" }).click();
-  await settings.getByRole("button", { name: "项目目录", exact: true }).click();
   assert.ok(await settings.getByRole("heading", { name: "本地", exact: true }).isVisible());
   await settings.getByRole("button", { name: "上移 开发笔记" }).click();
   await settings.getByRole("button", { name: "关闭设置" }).click();
+  await checkChatLayout("secondary", customLayout);
   assert.equal(
     await page
       .locator(".workspace-row")
@@ -476,7 +457,6 @@ try {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const addFolder = machine.getByRole("button", { name: "在 开发主机 添加项目文件夹", exact: true });
   assertOpaqueEntry(await openingAnimations(addFolder, ".workspace-modal"));
-  assertOpaqueEntry(settingsMotion);
   await page.emulateMedia({ reducedMotion: null });
   const dialog = page.getByRole("dialog", { name: "添加项目文件夹" });
   assert.equal(await dialog.locator(".machine-endpoint").innerText(), "开发主机");
@@ -557,9 +537,11 @@ try {
       { chat: 130, composer: 150, tool: 18, width: 800 });
   }
   await page.getByRole("button", { name: "界面与连接设置" }).click();
-  const layoutSettings = page.getByRole("dialog", { name: "设置", exact: true });
-  await layoutSettings.getByRole("button", { name: "聊天排版" }).click();
-  await layoutSettings.getByRole("button", { name: "恢复默认排版" }).click();
+  const layoutSettings = page.getByRole("region", { name: "设置", exact: true });
+  await layoutSettings.locator("nav").getByRole("button", { name: "聊天排版", exact: true }).click();
+  const chatLayoutCard = layoutSettings.locator('[data-setting-id="chatLayout"]');
+  await chatLayoutCard.hover();
+  await chatLayoutCard.getByRole("button", { name: "恢复默认", exact: true }).click();
   await layoutSettings.getByRole("button", { name: "关闭设置" }).click();
   await page.reload();
   await expectText("primary", 0);
@@ -569,7 +551,7 @@ try {
   // vertical padding grow or shrink with it, its text line and every font size stay.
   await savePrefs({ fontSize: 18, rowSpacing: 100 });
   const spacing = await measureSpacing();
-  assert.deepEqual([spacing.root, spacing.slider, spacing.session, spacing.setting, spacing.menuPad], [18, 100, 30, 46, 12],
+  assert.deepEqual([spacing.root, spacing.slider, spacing.session, spacing.setting, spacing.menuPad], [18, 100, 30, 30, 12],
     "100% keeps the rows' pixels");
   assert.equal(spacing.session, defaultRows.session);
   for (const [percent, font] of [[80, 20], [80, 18], [150, 18], [150, 15]]) {
@@ -585,27 +567,26 @@ try {
     near(at.menu - at.menuPad, (spacing.menu - spacing.menuPad) * scale, `menu item text line ${what}`);
     near(at.line, defaultRows.line * scale, `reply text line ${what}`);
   }
-  // The slider applies at once; Restore default appearance returns it to 100%.
+  // The slider applies at once; single-item Reset returns font size and row spacing to defaults.
   await page.getByRole("button", { name: "界面与连接设置" }).click();
-  const appearance = page.getByRole("dialog", { name: "设置", exact: true });
-  await appearance.getByRole("button", { name: "外观", exact: true }).click();
+  const appearance = page.getByRole("region", { name: "设置", exact: true });
   const slider = appearance.getByRole("slider", { name: "界面行距" });
   await slider.press("Home");
   assert.equal(await slider.getAttribute("aria-valuetext"), "80%");
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ui-spacing")), "0.8");
   near(await row(0).evaluate(el => el.getBoundingClientRect().height), spacing.session * 15 / 18 * 0.8, "row at 80% after the slider");
   await page.screenshot({ path: path.join(output, "row-spacing-80.png") });
-  await appearance.getByRole("button", { name: "恢复默认外观" }).click();
+  for (const id of ["fontSize", "rowSpacing"]) {
+    const card = appearance.locator(`[data-setting-id="${id}"]`);
+    await card.hover();
+    await card.getByRole("button", { name: "恢复默认", exact: true }).click();
+  }
   assert.equal(await slider.evaluate(el => el.valueAsNumber), 100);
   await appearance.getByRole("button", { name: "关闭设置" }).click();
   await page.reload();
   await expectText("primary", 0);
   assert.equal(await row(0).evaluate(el => el.getBoundingClientRect().height), spacing.session);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("lectern.desktop.preferences.v1")).rowSpacing), 100);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.deepEqual(await openingAnimations(openSettings(), ".desktop-preferences"), [], "Settings honors reduced motion");
-  await page.emulateMedia({ reducedMotion: null });
-  await appearance.getByRole("button", { name: "关闭设置" }).click();
   results.rowSpacing = true;
   results.chatLayout = true;
   results.fontPreferences = true;

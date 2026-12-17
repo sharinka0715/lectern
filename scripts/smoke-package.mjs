@@ -60,7 +60,7 @@ try {
     await page.keyboard.press('Escape');
   }
   await page.getByRole('button', { name: '添加SSH远程连接', exact: true }).click();
-  await page.getByRole('dialog', { name: '设置', exact: true }).getByLabel('SSH 主机', { exact: true }).fill('devbox');
+  await page.getByRole('region', { name: '设置', exact: true }).getByLabel('SSH 主机', { exact: true }).fill('devbox');
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   // Do not save or connect: packaging validation must not reach a real machine.
   assert.equal(await page.evaluate(async () => (await window.desktop.listWorkspaces()).length), 0);

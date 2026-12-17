@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Code, Copy, Download, File, FileCode, FileImage, FileJson, FileQuestion, FileText, Loader2, Paperclip, RefreshCw, TextSelect, WrapText, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, Code, Copy, Download, File, FileCode, FileImage, FileJson, FileQuestion, FileText, Loader2, Maximize2, Paperclip, RefreshCw, TextSelect, WrapText, X } from 'lucide-react';
 import { fileKind, type FileKind } from './file-kind';
 import { copyWithToast, showContextMenu, type MenuEntry } from './ContextMenu';
 import { pointedContent, selectionWithin } from './message-menus';
 import type { ArtifactPreview, MessageAttachment, Workspace } from '../shared/types';
 import { ArtifactMarkdown } from './ArtifactLinks';
+import { ImagePreviewDialog } from './ChatImage';
 import { CodePreview } from './CodePreview';
 import { useDesktopState } from './desktop-state';
 import { isRelativePath, parentPath, pathBasename, type LineRange, type OpenPath } from './artifact-paths';
@@ -33,7 +34,7 @@ function sizeLabel(size: number) {
 const kinds = { directory: 'files.kindDirectory', markdown: 'files.kindMarkdown', code: 'files.kindCode', text: 'files.kindText', document: 'files.kindDocument',
   image: 'files.kindImage', pdf: 'files.kindPdf', video: 'files.kindVideo', audio: 'files.kindAudio', binary: 'files.kindBinary' } as const;
 
-function MediaPreview({ preview }: { preview: ArtifactPreview }) {
+function MediaPreview({ preview, onExpand }: { preview: ArtifactPreview; onExpand?: () => void }) {
   const [url, setUrl] = useState('');
   const [failed, setFailed] = useState(false);
   const playable = preview.kind === 'video' || preview.kind === 'audio';
@@ -65,7 +66,12 @@ function MediaPreview({ preview }: { preview: ArtifactPreview }) {
   if (preview.kind === 'audio') return <div className="artifact-audio">
     <audio src={url} controls preload="metadata" aria-label={t('files.audioLabel', { name: preview.name })} onError={() => setFailed(true)} />
   </div>;
-  return <div className="artifact-image"><img src={url} alt={preview.name} onError={() => setFailed(true)} /></div>;
+  return <div className="artifact-image">
+    <button type="button" className="artifact-image-open" aria-label={t('files.zoomName', { name: preview.name })}
+      title={t('files.zoom')} onClick={onExpand}>
+      <img src={url} alt={preview.name} draggable={false} onError={() => setFailed(true)} />
+    </button>
+  </div>;
 }
 
 
@@ -96,6 +102,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [chosenSource, setSource] = useState<boolean>();
+  const [imageExpanded, setImageExpanded] = useState(false);
   const prefs = useDesktopState();
   const [chosenWrap, setWrap] = useState<boolean>();
   const wrap = chosenWrap ?? prefs.previewWrap;
@@ -116,7 +123,14 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
     request.current.value.then(value => { if (active) setPreview(value); }, error => { if (active) setError(errorText(error)); });
     return () => { active = false; };
   }, [workspace.id, sessionId, identity, attempt, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setImageExpanded(false); }, [identity]);
   const reload = () => { setPreview(undefined); setError(''); setAttempt(value => value + 1); };
+  const canExpandImage = preview?.kind === 'image' && !!preview.data;
+  const readCurrentImage = useCallback(() => Promise.resolve(preview!), [preview]);
+  const downloadOriginal = useCallback(() => 'path' in target
+    ? window.desktop.downloadArtifact(workspace.id, preview?.path ?? target.path)
+    : window.desktop.downloadMessageAttachment(workspace.id, sessionId ?? '', target.attachment.id),
+    [workspace.id, sessionId, preview?.path, target]);
   const path = preview?.path ?? ('path' in target ? target.path : target.attachment.name);
   const title = path === '.' ? workspace.name : preview?.name || pathBasename(path);
   const open: OpenPath = (next, nextLines) => onOpen(next, nextLines, {});
@@ -143,6 +157,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
       !!text && { label: t('files.copyContent'), icon: <Copy size={14} />, onSelect: () => copyWithToast(text, t(preview?.truncated ? 'files.copiedPartial' : 'files.copied')) },
       !!filePath && { label: t('files.copyPath'), icon: <Copy size={14} />, onSelect: () => copyWithToast(filePath) },
       { label: t('files.copyName'), icon: <Copy size={14} />, onSelect: () => copyWithToast(title) },
+      canExpandImage && { label: t('files.zoom'), icon: <Maximize2 size={14} />, onSelect: () => setImageExpanded(true) },
       !!preview && preview.kind !== 'directory' && { label: t('files.downloadOriginal'), icon: <Download size={14} />, onSelect: download },
       'separator',
       preview?.kind === 'markdown' && preview.text !== undefined && { label: t(source ? 'files.showRendered' : 'files.showSource'), icon: <Code size={14} />, onSelect: () => setSource(!source) },
@@ -169,6 +184,8 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
         {textual && <button type="button" className="side-tool" aria-pressed={wrap} aria-label={t('files.wrap')} title={t('files.wrap')} onClick={() => setWrap(!wrap)}><WrapText /></button>}
         {preview?.kind === 'markdown' && preview.text !== undefined && <button type="button" className="side-tool" aria-pressed={source} data-view-switch
           aria-label={t(source ? 'files.showRendered' : 'files.showSource')} title={t(source ? 'files.showRendered' : 'files.showSource')} onClick={() => setSource(!source)}><Code /></button>}
+        {canExpandImage && <button type="button" className="side-tool" aria-label={t('files.zoom')} title={t('files.zoom')}
+          onClick={() => setImageExpanded(true)}><Maximize2 /></button>}
         {preview && preview.kind !== 'directory' && <button type="button" className="side-tool" disabled={saving} aria-label={t('files.downloadOriginal')}
           title={t(saving ? 'files.saving' : saved ? 'files.saved' : 'files.downloadOriginal')} onClick={() => void download()}>{saved ? <Check /> : <Download />}</button>}
       </span>
@@ -194,12 +211,14 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
           : preview.text !== undefined && preview.kind !== 'document' ? <CodePreview className="artifact-text" text={preview.text} name={preview.name}
             highlight={prefs.previewHighlight && preview.kind !== 'text' && preview.size <= TEXT_OPEN_BYTES} lineNumbers={prefs.previewLineNumbers} wrap={wrap} focus={lines} />
           : preview.text !== undefined ? <pre className="artifact-text artifact-document" data-wrap={wrap}>{preview.text}</pre>
-          : (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'video' || preview.kind === 'audio') && preview.data ? <MediaPreview preview={preview} />
+          : (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'video' || preview.kind === 'audio') && preview.data ? <MediaPreview preview={preview} onExpand={() => setImageExpanded(true)} />
           : <div className="artifact-unavailable"><FileQuestion size={29} /><strong>{t(preview.truncated ? 'files.tooLarge' : 'files.unsupported')}</strong>
             <p>{t('files.downloadToOpen')}</p></div>}
         {preview.truncated && preview.text !== undefined && !preview.notice && <p className="artifact-note">{t('files.partial')}</p>}
       </>}
     </div>
+    {imageExpanded && canExpandImage && <ImagePreviewDialog name={preview.name} readOriginal={readCurrentImage} download={downloadOriginal}
+      onClose={() => setImageExpanded(false)} />}
   </div>;
 }
 

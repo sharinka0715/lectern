@@ -262,8 +262,8 @@ try {
   results.restart = true;
   // Settings › Chat layout › Preview tabs off: the preview tab is kept at once, and a single click opens to keep.
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  await settings.getByRole('button', { name: '聊天排版' }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  await settings.locator('nav').getByRole('button', { name: '侧栏与页签', exact: true }).click();
   await settings.getByRole('checkbox', { name: '预览页签', exact: true }).uncheck();
   await settings.getByRole('button', { name: '关闭设置' }).click();
   await expectPreview(page, 'primary', null);
@@ -314,12 +314,20 @@ try {
   await page.keyboard.press(modW);
   await page.waitForFunction(() => !document.querySelector('.desk-pane[data-view="secondary"]'));
   await expectTabs('primary', ['05', '03'], '03', 'closing last secondary tab via Ctrl/Cmd+W collapses split');
-  // Behind a modal dialog, Ctrl/Cmd+W closes no tab.
+  // Settings opens as an editor tab; Ctrl/Cmd+W closes the Settings tab and returns to the chat tab.
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  await page.getByRole('dialog', { name: '设置', exact: true }).waitFor();
+  await page.getByRole('region', { name: '设置', exact: true }).waitFor();
+  await page.keyboard.press(modW);
+  await page.getByRole('region', { name: '设置', exact: true }).waitFor({ state: 'detached' });
+  await expectTabs('primary', ['05', '03'], '03', 'Ctrl/Cmd+W closes the Settings tab');
+  // Behind a modal dialog, Ctrl/Cmd+W closes no tab.
+  await page.getByRole('button', { name: '使用说明' }).click();
+  const helpDialog = page.getByRole('dialog', { name: '使用说明' });
+  await helpDialog.waitFor();
   await page.keyboard.press(modW);
   await page.waitForTimeout(200);
-  await page.getByRole('dialog', { name: '设置', exact: true }).getByRole('button', { name: '关闭设置' }).click();
+  await page.keyboard.press('Escape');
+  await helpDialog.waitFor({ state: 'detached' });
   await expectTabs('primary', ['05', '03'], '03', 'Ctrl/Cmd+W does not close tabs while a modal dialog is open');
   // Closing every remaining tab and pressing Ctrl/Cmd+W again keeps the window open and visible.
   await page.keyboard.press(modW);

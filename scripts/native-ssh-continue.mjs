@@ -191,7 +191,7 @@ try {
   await page.evaluate(() => { window.__snapshots = []; window.desktop.onSnapshot(snapshot => { window.__snapshot = snapshot; window.__snapshots.push(snapshot); }); });
   // Add the machine (saving a new machine closes the settings dialog), then the folder on it.
   await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('SSH 主机', { exact: true }).fill(host);
   await settings.getByRole('button', { name: '保存连接' }).click();
   await settings.waitFor({ state: 'detached' });

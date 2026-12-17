@@ -6,12 +6,12 @@ import assert from 'node:assert/strict';
 export const DIALOG_HOOKS = process.env.LECTERN_E2E_DIALOG_HOOKS === '1';
 export const HOOKS_LABEL = '用 Claude Code hooks 识别问答和权限框';
 
-/** Opens Settings → Session; returns the dialog. */
+/** Opens Settings → Session; returns the region. */
 async function openSession(page) {
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  const settings = page.getByRole('dialog', { name: '设置' });
+  const settings = page.getByRole('region', { name: '设置' });
   await settings.waitFor();
-  await settings.locator('nav').getByRole('button', { name: '会话', exact: true }).click();
+  await settings.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
   return settings;
 }
 
@@ -21,7 +21,7 @@ export async function setDialogHooks(page, on) {
   const box = settings.getByRole('checkbox', { name: HOOKS_LABEL });
   await box.setChecked(on);
   await page.waitForFunction(want => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').dialogHooks === want, on);
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await settings.waitFor({ state: 'detached' });
 }
 
@@ -35,7 +35,7 @@ export async function hookStatus(page, want, timeout = 20_000, screenshot) {
     if (screenshot) { await status.scrollIntoViewIfNeeded(); await settings.screenshot({ path: screenshot }); }
     return { state: await status.getAttribute('data-hook-state'), text: await status.innerText() };
   } finally {
-    await page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     await settings.waitFor({ state: 'detached' });
   }
 }

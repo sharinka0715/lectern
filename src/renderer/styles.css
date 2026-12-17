@@ -255,7 +255,6 @@
 
 /* Inside the rail, surfaces read one cream deeper; text and state colors stay. */
 .sidebar,
-.pref-layout > nav,
 .window-titlebar,
 .activity-bar {
   --surface: var(--rail);

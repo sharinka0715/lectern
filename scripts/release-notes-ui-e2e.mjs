@@ -19,10 +19,21 @@ try {
   app = await _electron.launch({ executablePath, args: executablePath ? demo : ['.', ...demo], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
-  // The version is in the hover card of the activity bar's release notes button.
+  // The version is shown at the very bottom of the activity bar and in the release notes button's hover card.
   await page.locator(`.activity-bar [data-tip-detail$="v${version}"]`).waitFor();
-  await page.getByRole('button', { name: '更新说明', exact: true }).click();
+  const versionBadge = page.locator('.activity-bar .activity-bar-version');
+  assert.equal((await versionBadge.innerText()).trim(), `v${version}`, 'activity bar displays the version at the bottom');
+  const [notesBox, versionBox] = await Promise.all([
+    page.locator('.activity-bar').getByRole('button', { name: '更新说明', exact: true }).boundingBox(),
+    versionBadge.boundingBox(),
+  ]);
+  assert.ok(notesBox && versionBox && versionBox.y >= notesBox.y + notesBox.height - 1, 'version sits below the bottom buttons');
+  await versionBadge.click();
   const dialog = page.getByRole('dialog', { name: '更新说明' });
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '更新说明', exact: true }).click();
   await dialog.waitFor();
   const headings = await dialog.locator('.release-note h3').allTextContents();
   // At most one pending entry (next release, version not bumped yet) may precede it.

@@ -179,7 +179,7 @@ try {
     await row(kept).waitFor();
     assert.equal(await row(archived).count(), 0);
     await page.getByRole('button', { name: '界面与连接设置' }).click();
-    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const settings = page.getByRole('region', { name: '设置', exact: true });
     await settings.getByRole('button', { name: '回收站' }).click();
     const entry = settings.locator(`[data-archived-session="${archived}"]`);
     assert.match(await entry.innerText(), /归档这条|新对话|对话/);
@@ -215,7 +215,7 @@ try {
     assert.equal(await page.locator('.message-assistant').nth(2).locator('.message-interrupted').innerText(), '已中断');
     for (const box of await labels.evaluateAll(nodes => nodes.map(node => [node.scrollWidth, node.clientWidth]))) assert.ok(box[0] <= box[1], 'the label is not cut off');
 
-    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const settings = page.getByRole('region', { name: '设置', exact: true });
     const openSettings = () => page.getByRole('button', { name: '界面与连接设置' }).click();
     const closeSettings = () => settings.getByRole('button', { name: '关闭设置' }).click();
     const shot = async name => {
@@ -230,6 +230,7 @@ try {
     await shot('turn-timing-light');
     // The same zone as the 7d reset: another one moves the clock and its offset.
     await openSettings();
+    await settings.locator('nav').getByRole('button', { name: '消息与状态栏', exact: true }).click();
     await settings.getByLabel('时间显示的时区').selectOption('Etc/GMT-9');
     await closeSettings();
     const tokyo = clock(timing.ends[1], 'Etc/GMT-9');
@@ -237,7 +238,9 @@ try {
     assert.match(await labels.nth(1).innerText(), new RegExp(`^(?:昨天 |\\d+/\\d+ )?${escape(tokyo.time)} · 用时 3分12秒$`));
     assert.match(await labels.nth(1).getAttribute('title'), /（UTC\+9）/u);
     await openSettings();
+    await settings.locator('nav').getByRole('button', { name: '消息与状态栏', exact: true }).click();
     await settings.getByLabel('时间显示的时区').selectOption('');
+    await settings.locator('nav').getByRole('button', { name: '常用设置', exact: true }).click();
     await settings.getByLabel('界面主题').selectOption('dark');
     await closeSettings();
     await shot('turn-timing-dark');
@@ -313,7 +316,7 @@ try {
       return style;
     }
 
-    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const settings = page.getByRole('region', { name: '设置', exact: true });
     const toggle = settings.getByRole('checkbox', { name: '将思考展示为正文' });
     const theme = settings.getByLabel('界面主题');
     const openSettings = () => page.getByRole('button', { name: '界面与连接设置' }).click();
@@ -397,12 +400,12 @@ try {
 
       await openSettings();
       await settings.getByRole('slider', { name: '界面字号' }).press('End');
-      await settings.getByRole('button', { name: '聊天排版' }).click();
+      await settings.locator('nav').getByRole('button', { name: '聊天排版', exact: true }).click();
       await settings.getByRole('slider', { name: '对话行高' }).press('End');
       const larger = await assertThoughtStyle('dark');
       assert.ok(larger.font > dark.font, 'thinking follows the interface font size');
       assert.ok(larger.lineHeight > dark.lineHeight, 'thinking follows the chat line height');
-      await settings.getByRole('button', { name: '外观' }).click();
+      await settings.locator('nav').getByRole('button', { name: '消息与状态栏', exact: true }).click();
       await toggle.uncheck();
       // Individual rows still show the thought folded, and the sed command as an edit.
       await settings.getByLabel('回复详细程度').selectOption('individual');

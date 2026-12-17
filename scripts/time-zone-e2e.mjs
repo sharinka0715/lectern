@@ -95,10 +95,14 @@ try {
   await timing('primary').waitFor();
   await timing('secondary').waitFor();
   await reset('secondary').waitFor();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   const zonePicker = settings.getByLabel('时间显示的时区');
-  const choose = async value => {
+  const openZoneSettings = async () => {
     await page.getByRole('button', { name: '界面与连接设置' }).click();
+    await settings.locator('nav').getByRole('button', { name: '消息与状态栏', exact: true }).click();
+  };
+  const choose = async value => {
+    await openZoneSettings();
     await zonePicker.selectOption(value);
     await settings.getByRole('button', { name: '关闭设置' }).click();
   };
@@ -113,7 +117,7 @@ try {
   };
 
   // The menu: this computer's zone, each machine's own, then UTC−12 to UTC+12; no regions.
-  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  await openZoneSettings();
   const options = await zonePicker.locator('option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent]));
   assert.equal(options.length, 27);
   assert.deepEqual(options[0], ['', `本机时区（${clock(now).offset}）`]);
@@ -178,7 +182,7 @@ try {
   };
   await saved('Asia/Tokyo');
   await expect('primary', 'Asia/Tokyo', 'UTC+9');
-  await page.getByRole('button', { name: '界面与连接设置' }).click();
+  await openZoneSettings();
   assert.equal(await zonePicker.inputValue(), 'Etc/GMT-9');
   await settings.getByRole('button', { name: '关闭设置' }).click();
   await saved('Asia/Kolkata');

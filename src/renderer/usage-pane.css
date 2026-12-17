@@ -1,0 +1,45 @@
+/* Standalone Usage editor tab (UsagePane.tsx): roomy paper canvas for charts and tables. */
+.usage-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.usage-pane-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(22 * var(--ui-px)) 32px calc(36 * var(--ui-px));
+}
+.usage-pane-inner {
+  position: relative;
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 0;
+  overflow: visible;
+}
+.usage-pane-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.usage-pane-actions .icon-button {
+  width: calc(28 * var(--ui-px));
+  height: calc(28 * var(--ui-px));
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-full);
+  color: var(--muted);
+}
+.usage-pane-actions .icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+@media (max-width: 640px) {
+  .usage-pane-scroll {
+    padding: calc(14 * var(--ui-px)) 16px calc(24 * var(--ui-px));
+  }
+}

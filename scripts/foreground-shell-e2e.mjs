@@ -145,7 +145,8 @@ try {
   };
   const theme = async (name, mode) => {
     await page.getByRole('button', { name: '界面与连接设置' }).click();
-    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const settings = page.getByRole('region', { name: '设置', exact: true });
+    await settings.locator('nav').getByRole('button', { name: '外观与界面', exact: true }).click();
     await settings.getByLabel('界面主题').selectOption(mode);
     await settings.getByRole('radio', { name, exact: true }).click();
     await settings.getByRole('button', { name: '关闭设置' }).click();

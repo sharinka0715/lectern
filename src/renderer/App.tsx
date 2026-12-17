@@ -1,17 +1,19 @@
 import { SettingsFileEditor, SettingsOverrideDialog, type OverrideDecision } from './ConversationSettingsDialog';
 import type { SettingsOverrideSource } from '../shared/conversation-settings';
-import { PreferencesDialog } from "./PreferencesDialog";
+import { SettingsPane } from "./SettingsPane";
+import { UsagePane } from "./UsagePane";
+import { focusSettingsSearch, openSettingsTab, openUsageTab } from "./settings-navigation";
 import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, isSpecialTab, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, SPECIAL_TAB_WORKSPACE, specialTabKind, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
 import { closedSide } from "./tabs/side-layout";
 import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections } from "./sidebar-merge";
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
 import { compareSidebarSessions } from "./sidebar-status";
 import { tabTitle } from "./chat-tabs";
-import { Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
+import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
 import { ActivityBar } from "./ActivityBar";
 import { ServerPlusIcon } from "./ServerPlusIcon";
@@ -263,8 +265,7 @@ function ChatPane({ view, resumes, setResume }: {
   // The merged sidebar (sidebar-merge.ts): every CLI's machines, folders and conversations in one tree. Not chosen yet:
   // shown apart while the first-launch question asks (SidebarLayoutPrompt.tsx).
   const merged = sidebarMerged(prefs);
-  const [preferencesOpen,setPreferencesOpen] = useState<boolean | "new-machine" | "pet" | "cliPaths">(false);
-  const [petSettingsRequest, setPetSettingsRequest] = useState(0);
+  const specialTab = specialTabKind(prefs.panes[view]);
   const [filter,setFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
   const [loaded,setLoaded] = useState(false);
@@ -433,7 +434,7 @@ function ChatPane({ view, resumes, setResume }: {
   const [followingLatest, setFollowingLatest] = useState(true);
   const [rewindScope, setRewindScope] = useState<string>();
   const rewindOpen = rewindScope === JSON.stringify([workspaceId, sessionId]) && !!sessionId;
-  const readingChat = !handoffOpen && !rewindOpen && followingLatest && !preferencesOpen && !workspaceModal && !historyImportOpen && !helpOpen && !diagnosticsOpen && !bindingOpen && !releaseNotesOpen;
+  const readingChat = !specialTab && !handoffOpen && !rewindOpen && followingLatest && !workspaceModal && !historyImportOpen && !helpOpen && !diagnosticsOpen && !bindingOpen && !releaseNotesOpen;
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const composerContext = useRef<HTMLDivElement>(null);
   const workspacesRef = useRef(workspaces);
@@ -450,7 +451,7 @@ function ChatPane({ view, resumes, setResume }: {
   } = useWorkspaceTree(workspaces, sidebarOpen, primary,
     readingChat && snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && prefs.active === view ? snapshot : undefined,
     // The folders of the chats on screen are read first after launch.
-    [workspaceId || prefs.panes.primary?.workspaceId, prefs.split ? prefs.panes.secondary?.workspaceId : undefined].filter((id): id is string => !!id));
+    [workspaceId || prefs.panes.primary?.workspaceId, prefs.split ? prefs.panes.secondary?.workspaceId : undefined].filter((id): id is string => !!id && id !== SPECIAL_TAB_WORKSPACE));
   const discovery = workspaceStates[workspaceId]?.data;
   const workspaceError = workspaceStates[workspaceId]?.error;
   const loading = workspaceStates[workspaceId]?.loading ?? false;
@@ -942,7 +943,7 @@ function ChatPane({ view, resumes, setResume }: {
         // Tabs of folders removed meanwhile close; the demo's folders are not the user's, it leaves them.
         if (!appInfo.demo) closeTabsOutside(known);
         let restored = desktopState().panes[view];
-        if (restored && !known.has(restored.workspaceId)) {
+        if (restored && !isSpecialTab(restored) && !known.has(restored.workspaceId)) {
           const other = desktopState().tabs[view].find(tab => known.has(tab.workspaceId));
           if (other) openChat(view, other, { keep: false });
           restored = other ? desktopState().panes[view] : null;
@@ -950,12 +951,14 @@ function ChatPane({ view, resumes, setResume }: {
         const restoredWorkspace = list.find(w => w.id === restored?.workspaceId);
         // The sidebar opens as it was left; only a fresh profile opens the restored chat's folder.
         const reveal = !sidebarFoldsKept;
-        if (restored && restoredWorkspace) {
+        if (restored && isSpecialTab(restored)) {
+          workspacesRef.current = list;
+        } else if (restored && restoredWorkspace) {
           workspacesRef.current = list;
           if (restored.sessionId) void openSession(restored.workspaceId, restored.sessionId, { reveal });
           else if (restored.draft) enterDraft(restoredWorkspace, reveal);
           else selectWorkspace(restoredWorkspace, reveal);
-        } else if (primary && list.length) {
+        } else if (primary && list.length && !isSpecialTab(desktopState().panes[view])) {
           openChat(view, { workspaceId: list[0].id, sessionId: "", title: "" });
           selectWorkspace(list[0], reveal);
         }
@@ -1048,7 +1051,7 @@ function ChatPane({ view, resumes, setResume }: {
       // The sidebar layout's question first: the menu opens no dialog over it (SidebarLayoutPrompt.tsx).
       if (document.querySelector("dialog.sidebar-layout-prompt[open]") && action !== "togglePet" && action !== "hidePet") return;
       if (action === "closeTab") closeFocusedTab();
-      if(action==="preferences")setPreferencesOpen(true);
+      if(action==="preferences")openSettingsTab();
       if(action==="help")setHelpOpen(true);
       if(action==="checkForUpdates")checkForUpdatesFromMenu();
       if (action === "togglePet" || action === "hidePet") {
@@ -1056,8 +1059,7 @@ function ChatPane({ view, resumes, setResume }: {
         setDesktop({ pet: { ...pet, enabled: action === "togglePet" && !pet.enabled } });
       }
       if (action === "petSettings") {
-        setPetSettingsRequest(request => request + 1);
-        setPreferencesOpen("pet");
+        openSettingsTab({ section: "appearance.pet" });
       }
     });
   },[primary]);
@@ -1118,12 +1120,18 @@ function ChatPane({ view, resumes, setResume }: {
       if (primary && commandKey(event, "w") && !event.shiftKey) {
         event.preventDefault(); closeFocusedTab(); return;
       }
+      if (primary && commandKey(event, ",") && !event.shiftKey) {
+        event.preventDefault(); openSettingsTab(); return;
+      }
       if (primary && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();setSidebarOpen(true);requestAnimationFrame(()=>filterRef.current?.focus());return;
       }
       if (desktopState().active !== view) return;
-      // Find in this pane's conversation (ConversationSearch.tsx).
-      if (commandKey(event, "f") && !event.shiftKey && transcript.current?.openSearch()) { event.preventDefault(); return; }
+      // Find in Settings search or this pane's conversation (ConversationSearch.tsx).
+      if (commandKey(event, "f") && !event.shiftKey) {
+        if (specialTabKind(desktopState().panes[view]) === "settings") { event.preventDefault(); focusSettingsSearch(); return; }
+        if (transcript.current?.openSearch()) { event.preventDefault(); return; }
+      }
       if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === "n" &&
@@ -1172,14 +1180,14 @@ function ChatPane({ view, resumes, setResume }: {
     const first = merged ? open ?? orderProjects(workspaces, desktopState().projectOrder)[0] : undefined;
     const target = merged ? first && draftFolder(first) : open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
     if (target) openDraft(target, prefs.active);
-    else if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
+    else if (!info.demo) { if (sshOnly(info.platform)) openSettingsTab({ section: "manage.projects", newMachine: true }); else addLocalFolder(); }
   }
   /** "New chat" anywhere: a draft in that folder. No tmux pane or Claude process
    * starts until its first message is sent (sendFromDraft). */
   function openDraft(target = workspace ?? (!primary ? primaryWorkspace : undefined), destination: ChatView = view, { keep = true }: ChatOpen = {}) {
     if (!target) {
       // No folder yet: add one on this computer, or (on Windows) add an SSH machine first.
-      if (!info.demo) { if (sshOnly(info.platform)) setPreferencesOpen("new-machine"); else addLocalFolder(); }
+      if (!info.demo) { if (sshOnly(info.platform)) openSettingsTab({ section: "manage.projects", newMachine: true }); else addLocalFolder(); }
       return;
     }
     markNavigated();
@@ -1785,7 +1793,7 @@ function ChatPane({ view, resumes, setResume }: {
     platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent, merged,
     addFolder: machine => setWorkspaceModal({ machine }),
     login: machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name),
-    editConnections: () => setPreferencesOpen(true),
+    editConnections: () => openSettingsTab({ section: "manage.projects" }),
     importHistory: machine => {
       const { endpoint } = machine;
       // A remote machine not connected: the dialog's machine step can connect it first.
@@ -1991,10 +1999,11 @@ function ChatPane({ view, resumes, setResume }: {
         () => window.dispatchEvent(new CustomEvent(bindTmuxEvent, { detail: prefs.active })))] : [],
       ...info.demo ? [] : [
         action("discover", t('app.discoverLocal'), History, () => setHistoryImport({})),
-        action("add-ssh", t('app.addSshMachine'), Server, () => setPreferencesOpen("new-machine")),
+        action("add-ssh", t('app.addSshMachine'), Server, () => openSettingsTab({ section: "manage.projects", newMachine: true })),
         ...sshOnly(info.platform) ? [] : [action("add-folder", t('workbench.addLocalFolder'), FolderPlus, addLocalFolder)],
       ],
-      action("settings", t('app.settingsTitle'), Settings2, () => setPreferencesOpen(true), `${key},`),
+      action("usage", t('usage.tab'), ChartColumn, () => openUsageTab()),
+      action("settings", t('app.settingsTitle'), Settings2, () => openSettingsTab(), `${key},`),
       ...(["light", "dark", "system"] as const).map(theme => action(`theme:${theme}`,
         t('workbench.themeAction', { name: t(theme === "light" ? 'prefs.themeLight' : theme === "dark" ? 'prefs.themeDark' : 'prefs.themeSystem') }),
         theme === "light" ? Sun : theme === "dark" ? Moon : SunMoon, () => setDesktop({ theme }), prefs.theme === theme ? current : undefined)),
@@ -2242,7 +2251,7 @@ function ChatPane({ view, resumes, setResume }: {
                 {t('app.addLocalFolder')}
               </button>
               </>}
-              <button className={sshOnly(info.platform) ? "primary-button" : "secondary-button"} onClick={() => setPreferencesOpen("new-machine")} disabled={info.demo}>
+              <button className={sshOnly(info.platform) ? "primary-button" : "secondary-button"} onClick={() => openSettingsTab({ section: "manage.projects", newMachine: true })} disabled={info.demo}>
                 <Server size={17} />
                 {t('app.addSsh')}
               </button>
@@ -2275,9 +2284,13 @@ function ChatPane({ view, resumes, setResume }: {
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
-      {primary && <ActivityBar agent={tab} merged={merged} sidebarOpen={sidebarOpen} version={info.version} onSelect={chooseView}
+      {primary && <ActivityBar agent={tab} merged={merged} sidebarOpen={sidebarOpen}
+        settingsOpen={specialTabKind(visibleSelection) === "settings"}
+        usageOpen={specialTabKind(visibleSelection) === "usage"}
+        version={info.version} onSelect={chooseView}
         onAll={() => setDesktop({ sidebarOpen: !prefs.sidebarOpen })}
-        onSettings={() => setPreferencesOpen(true)} onGuide={() => setHelpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)}
+        onUsage={() => openUsageTab()}
+        onSettings={() => openSettingsTab()} onGuide={() => setHelpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)}
         onReleaseNotes={() => setReleaseNotesOpen(true)} />}
       {primary && <ResizableSidebar>
         {/* VS Code's side bar header: the view's name and its actions. */}
@@ -2301,7 +2314,7 @@ function ChatPane({ view, resumes, setResume }: {
               {...tip(t('app.discoverLocal'), info.demo ? t('app.discoverDemo') : t('app.discoverTitle', agentWords(tab)))}
               onClick={() => setHistoryImport({})}><History size={16} /></button>
             <button type="button" className="icon-button machine-create" aria-label={t('app.addSshMachine')} {...tip(t('app.addSshMachine'))}
-              disabled={info.demo} onClick={() => setPreferencesOpen("new-machine")}><ServerPlusIcon size={16} /></button>
+              disabled={info.demo} onClick={() => openSettingsTab({ section: "manage.projects", newMachine: true })}><ServerPlusIcon size={16} /></button>
             <SidebarSortButton mode={prefs.sidebarSort} />
             <button type="button" className="icon-button" aria-label={t('workbench.collapseAll')} {...tip(t('workbench.collapseAll'))}
               onClick={collapseSidebar}><CollapseAllIcon size={16} /></button>
@@ -2317,8 +2330,8 @@ function ChatPane({ view, resumes, setResume }: {
           states={workspaceStates}
           projectsLoaded={loaded}
           expanded={expandedWorkspaces}
-          workspaceId={visibleSelection?.workspaceId ?? workspaceId}
-          sessionId={visibleSelection?.sessionId ?? sessionId}
+          workspaceId={visibleSelection && !isSpecialTab(visibleSelection) ? visibleSelection.workspaceId : ""}
+          sessionId={visibleSelection && !isSpecialTab(visibleSelection) ? visibleSelection.sessionId : ""}
           snapshot={snapshot}
           otherSnapshot={prefs.split && prefs.panes.secondary?.sessionId === otherSnapshot?.sessionId && prefs.panes.secondary?.workspaceId === otherSnapshot?.workspaceId ? otherSnapshot : undefined}
           busy={busy}
@@ -2370,7 +2383,7 @@ function ChatPane({ view, resumes, setResume }: {
         <div className="editor-tabbar">
         <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
           origin={item => `${item.name} · ${machineName(item, info.platform, prefs.connections)}`} />
-          <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
+          {!specialTab && <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
             {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
               onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /><span>{t('app.handoff')}</span></button>}
             {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-pressed={panel.api.listShown("activity")}
@@ -2399,8 +2412,28 @@ function ChatPane({ view, resumes, setResume }: {
                 )}
               </>
             )}
-          </div>
+          </div>}
         </div>
+        {specialTab === "settings" && (
+          <SettingsPane
+            workspaces={workspaces}
+            agent={tab}
+            platform={info.platform}
+            demo={info.demo}
+            hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}
+            onClose={() => { const shown = desktopState().panes[view]; if (shown) closeChatTab(view, shown); }}
+          />
+        )}
+        {specialTab === "usage" && (
+          <UsagePane
+            platform={info.platform}
+            demo={info.demo}
+            connections={prefs.connections}
+            workspaces={workspaces}
+            onClose={() => { const shown = desktopState().panes[view]; if (shown) closeChatTab(view, shown); }}
+          />
+        )}
+        <div className="conversation-surface" hidden={!!specialTab}>
         {/* VS Code's breadcrumbs: machine › folder › conversation (the machine and the folder find conversations there),
             and the pane's connection state at the right. */}
         <nav className="editor-breadcrumbs" aria-label={t('workbench.breadcrumbs')}>
@@ -2497,7 +2530,7 @@ function ChatPane({ view, resumes, setResume }: {
           </div>
         )}
         {!disconnected && workspace && hostStatus && <HostToolsNotice machineKey={machineKey(workspace)} machine={hostName} status={hostStatus} agents={[cliOf(workspace)]} onRecheck={() => recheckHost(workspace)}
-          onLocate={info.demo ? undefined : () => setPreferencesOpen("cliPaths")}/>}
+          onLocate={info.demo ? undefined : () => openSettingsTab({ section: "session.cliPaths" })}/>}
         {/* A connection problem shows as the machine's own prompt; anything else that stopped the check is said here. */}
         {!disconnected && workspace && hostStatus?.state === "failed" && hostConnection !== "login" && hostConnection !== "unreachable" && hostConnection !== "unsupported" &&
           <HostCheckFailed machine={hostName} message={hostStatus.message} onRecheck={() => recheckHost(workspace)} agent={workspace.agent}/>}
@@ -2806,6 +2839,7 @@ function ChatPane({ view, resumes, setResume }: {
             }} onSelect={async uuid => { setRewindScope(undefined); await actOnTurn({kind:'rewindTo', uuid}); }}/>}
         </div>
         </div>
+        </div>
       </main>
       </SplitWorkspace>
       {/* The window's side panel, right of the conversations (one for both panes). */}
@@ -2851,10 +2885,6 @@ function ChatPane({ view, resumes, setResume }: {
       )}
       {settingsEditor && <SettingsFileEditor {...settingsEditor} />}
       {overrides && <SettingsOverrideDialog {...overrides} />}
-      {preferencesOpen && <PreferencesDialog key={preferencesOpen === "pet" ? petSettingsRequest : "preferences"}
-        workspaces={workspaces} agent={tab} platform={info.platform} demo={info.demo} newMachine={preferencesOpen === "new-machine"} onClose={()=>setPreferencesOpen(false)}
-        initialTab={preferencesOpen === "pet" || preferencesOpen === "cliPaths" ? preferencesOpen : undefined}
-        hookStatus={snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.dialogHooks : undefined}/>}
       {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} />}
       {releaseNotesOpen && <ReleaseNotesDialog current={info.version} onClose={() => setReleaseNotesOpen(false)} />}
       {primary && loaded && !layoutAsked && <SidebarLayoutPrompt onChoose={layout => setDesktop({ sidebarLayout: layout })} />}

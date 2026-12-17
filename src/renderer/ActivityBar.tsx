@@ -1,4 +1,4 @@
-import { Bug, CircleHelp, MessagesSquare, Settings, Sparkles } from "lucide-react";
+import { Bug, ChartColumn, CircleHelp, MessagesSquare, Settings, Sparkles } from "lucide-react";
 import type { AgentKind } from "./desktop-state";
 import { SHOWN_CLIS } from "../shared/cli-kinds";
 import { agentLabel } from "./agents";
@@ -15,21 +15,24 @@ interface Props {
   /** The merged sidebar (sidebar-merge.ts): one view, all conversations, instead of a view per CLI. */
   merged?: boolean;
   sidebarOpen: boolean;
+  settingsOpen?: boolean;
+  usageOpen?: boolean;
   version: string;
   /** A view's icon: shows that CLI's machines and folders in the side bar; the shown one again hides the side bar. */
   onSelect(agent: AgentKind): void;
   /** The merged view's icon: shows or hides the side bar. */
   onAll?(): void;
+  onUsage(): void;
   onSettings(): void;
   onGuide(): void;
   onDiagnostics(): void;
   onReleaseNotes(): void;
 }
 
-/** The narrow column at the far left, as in VS Code: the side bar's two views (Claude Code and Antigravity, each
- * with its own machines, folders and conversations) at the top; settings, the guide, diagnostics and the release
- * notes at the bottom. The views are a vertical tab list (arrow keys move between them). */
-export function ActivityBar({ agent, merged = false, sidebarOpen, version, onSelect, onAll, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
+/** The narrow column at the far left, as in VS Code: the side bar's views at the top; usage, settings, the guide,
+ * diagnostics, release notes and the app version at the bottom. The views are a vertical tab list (arrow keys move
+ * between them). */
+export function ActivityBar({ agent, merged = false, sidebarOpen, settingsOpen = false, usageOpen = false, version, onSelect, onAll, onUsage, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
   return (
     <nav className="activity-bar" aria-label={t('workbench.activityBar')}>
       {merged ? <div className="activity-bar-views" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}>
@@ -58,7 +61,11 @@ export function ActivityBar({ agent, merged = false, sidebarOpen, version, onSel
         ))}
       </div>}
       <div className="activity-bar-bottom">
-        <button type="button" className="activity-bar-item" aria-label={t('app.settingsTitle')} {...tip(t('app.settings'), t('app.settingsTitle'))}
+        <button type="button" className="activity-bar-item activity-bar-utility" data-open={usageOpen || undefined}
+          aria-label={t('usage.tab')} {...tip(t('usage.tab'), t('app.usageTitle'))}
+          onClick={onUsage}><ChartColumn size={20} /></button>
+        <button type="button" className="activity-bar-item activity-bar-utility" data-open={settingsOpen || undefined}
+          aria-label={t('app.settingsTitle')} {...tip(t('app.settings'), t('app.settingsTitle'))}
           onClick={onSettings}><Settings size={21} /></button>
         <button type="button" className="activity-bar-item" aria-label={t('app.guide')} {...tip(t('app.guide'))}
           onClick={onGuide}><CircleHelp size={21} /></button>
@@ -67,6 +74,9 @@ export function ActivityBar({ agent, merged = false, sidebarOpen, version, onSel
         <button type="button" className="activity-bar-item" aria-label={t('app.releaseNotes')}
           {...tip(t('app.releaseNotes'), [t('app.releaseNotesTitle'), version && t('workbench.versionTip', { version })].filter(Boolean).join("\n"))}
           onClick={onReleaseNotes}><Sparkles size={20} /></button>
+        {version && <button type="button" className="activity-bar-version" aria-label={t('workbench.versionTip', { version })}
+          {...tip(t('workbench.versionTip', { version }), t('app.releaseNotesTitle'))}
+          onClick={onReleaseNotes}><span>v{version}</span></button>}
       </div>
     </nav>
   );

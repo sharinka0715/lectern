@@ -150,7 +150,7 @@ try {
 
   const composer = page.getByRole('textbox', { name: '发送给 Claude 的消息', exact: true });
   await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('连接名称').fill('示例 SSH 机器');
   await settings.getByLabel('SSH 主机', { exact: true }).fill(host);
   await settings.getByLabel('端口', { exact: true }).fill('70000');

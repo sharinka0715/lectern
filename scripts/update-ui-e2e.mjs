@@ -95,7 +95,7 @@ try {
     session = await launch({ LECTERN_UPDATE_API: fake.LECTERN_UPDATE_API, LECTERN_UPDATE_DELAY_MS: '200', LECTERN_UPDATE_REPOSITORY: 'OWNER/lectern' });
     await session.app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap(item => item.submenu?.items ?? [])
       .find(item => item.label === '设置…').click());
-    const settings = session.page.getByRole('dialog', { name: '设置', exact: true });
+    const settings = session.page.getByRole('region', { name: '设置', exact: true });
     await settings.getByRole('button', { name: '更新', exact: true }).click();
     await settings.getByText('此版本未配置更新源，无法检查更新。').waitFor();
     assert.equal(await settings.getByRole('button', { name: '检查更新', exact: true }).count(), 0);
@@ -153,7 +153,7 @@ try {
   // 5. Settings → 更新: the skipped version, automatic checks off, up to date.
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap(item => item.submenu?.items ?? [])
     .find(item => item.label === '设置…').click());
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByRole('button', { name: '更新', exact: true }).click();
   await settings.getByText('已跳过版本 99.0.1，手动检查时仍会显示。').waitFor();
   const auto = settings.getByRole('checkbox', { name: '自动检查更新' });

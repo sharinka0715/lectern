@@ -71,8 +71,8 @@ const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?
 /** Settings › Project folders › Sidebar layout. */
 async function chooseLayout(label) {
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  const settings = page.locator('dialog.desktop-preferences[open]');
-  await settings.getByRole('button', { name: '项目目录', exact: true }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  await settings.locator('nav').getByRole('button', { name: '侧栏与页签', exact: true }).click();
   await settings.getByLabel('侧栏显示方式', { exact: true }).selectOption({ label });
   await settings.getByRole('button', { name: '关闭设置', exact: true }).click();
   await settings.waitFor({ state: 'detached' });

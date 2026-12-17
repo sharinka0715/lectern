@@ -112,8 +112,8 @@ try {
 
   // Settings and the folder dialog list both machines, though none is a saved connection.
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  await settings.getByRole('button', { name: 'SSH 连接', exact: true }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  await settings.locator('nav').getByRole('button', { name: '机器与项目', exact: true }).click();
   assert.deepEqual(await settings.locator('[data-ssh-machine]').evaluateAll(rows => rows.map(row => row.dataset.sshMachine)), ['alpha-host', 'beta-host']);
   assert.match(await settings.locator('[data-ssh-machine="beta-host"]').innerText(), /未登录/);
   await settings.getByRole('button', { name: '关闭设置', exact: true }).click();

@@ -36,6 +36,7 @@ export const app = {
   addSshMachine: ['添加 SSH 机器', 'Add SSH machine'],
   settingsTitle: ['界面与连接设置', 'Interface and connection settings'],
   settings: ['设置', 'Settings'],
+  usageTitle: ['查看各机器的 Token 用量与估算费用', 'View token usage and estimated cost across machines'],
   guide: ['使用说明', 'User guide'],
   diagnostics: ['诊断日志', 'Diagnostic logs'],
   diagnosticsTitle: ['诊断日志（保存在本机）', 'Diagnostic logs (kept on this computer)'],

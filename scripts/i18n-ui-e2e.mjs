@@ -103,35 +103,33 @@ try {
   await notes.waitFor({ state: 'detached' });
 
   console.log('stage: release notes');
-  // Settings: every tab is in English.
+  // Settings: every section is in English.
   await page.getByRole('button', { name: 'Interface and connection settings' }).click();
-  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const settings = page.getByRole('region', { name: 'Settings' });
   await settings.waitFor();
   await page.waitForTimeout(400);
   const language = settings.getByRole('combobox', { name: 'Interface language' });
   assert.equal(await language.inputValue(), 'system', 'LECTERN_LOCALE does not change the saved choice');
-  for (const tab of ['Appearance', 'Chat layout', 'File preview', 'Chat history', 'Session', 'Project folders', 'SSH connections', 'Trash']) {
+  for (const tab of ['Commonly Used', 'Appearance & UI', 'Chat & Preview', 'Session & CLIs', 'Machines & Projects', 'Accounts', 'Trash', 'Updates']) {
     await settings.locator('nav').getByRole('button', { name: tab, exact: true }).click();
-    // Folder and SSH pages name the sidebar tab's CLI after the title ("Project folders · Claude Code").
-    await settings.getByRole('heading', { name: new RegExp(`^${tab}(?: · .+)?$`) }).first().waitFor();
     await noChinese(settings, `Settings › ${tab}`);
-    if (tab === 'Appearance') await page.screenshot({ path: path.join(shots, 'en-settings.png') });
-    if (tab === 'Session') await page.screenshot({ path: path.join(shots, 'en-settings-session.png') });
+    if (tab === 'Appearance & UI') await page.screenshot({ path: path.join(shots, 'en-settings.png') });
+    if (tab === 'Session & CLIs') await page.screenshot({ path: path.join(shots, 'en-settings-session.png') });
   }
   await page.screenshot({ path: path.join(shots, 'en-settings-trash.png') });
 
   console.log('stage: settings tabs');
-  // Switch to Chinese live: the open dialog, the workbench and the menu follow at once.
-  await settings.locator('nav').getByRole('button', { name: 'Appearance', exact: true }).click();
+  // Switch to Chinese live: the open settings tab, the workbench and the menu follow at once.
+  await settings.locator('nav').getByRole('button', { name: 'Commonly Used', exact: true }).click();
   await language.selectOption('zh-CN');
   await page.waitForFunction(() => document.documentElement.lang === 'zh-CN');
-  const zhSettings = page.getByRole('dialog', { name: '设置' });
-  await zhSettings.getByRole('heading', { name: '外观', exact: true }).waitFor();
+  const zhSettings = page.getByRole('region', { name: '设置' });
+  await zhSettings.getByRole('heading', { name: '常用设置', exact: true }).waitFor();
   assert.equal(await zhSettings.getByRole('combobox', { name: '界面语言' }).inputValue(), 'zh-CN');
   await page.locator('.sidebar').getByRole('button', { name: /新建对话/ }).first().waitFor();
   assert.ok((await menuLabels(app)).includes('编辑'), 'the application menu was rebuilt in Chinese');
   await page.screenshot({ path: path.join(shots, 'zh-settings.png') });
-  await page.keyboard.press('Escape');
+  await zhSettings.getByRole('button', { name: '关闭设置' }).click();
   await zhSettings.waitFor({ state: 'detached' });
   const input = page.getByRole('textbox', { name: '发送给 Claude 的消息' });
   assert.equal(await input.inputValue(), draft, 'switching language keeps the typed draft (no remount)');
@@ -146,10 +144,10 @@ try {
   console.log('stage: switched to Chinese');
   // And back to English, keeping what is on screen.
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  await page.getByRole('dialog', { name: '设置' }).getByRole('combobox', { name: '界面语言' }).selectOption('en');
+  await page.getByRole('region', { name: '设置' }).getByRole('combobox', { name: '界面语言' }).selectOption('en');
   await page.waitForFunction(() => document.documentElement.lang === 'en-US');
-  await page.getByRole('dialog', { name: 'Settings' }).getByRole('heading', { name: 'Appearance', exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await page.getByRole('region', { name: 'Settings' }).getByRole('heading', { name: 'Commonly Used', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Close settings' }).click();
   assert.ok((await menuLabels(app)).includes('Edit'), 'the application menu is English again');
   await page.waitForTimeout(500);
   await noChinese(page.locator('.sidebar'), 'the sidebar after switching back');
@@ -163,7 +161,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en-US', 'the saved choice survives a restart');
   assert.deepEqual(await page.evaluate(() => window.desktop.localeState()), { locale: 'en', preference: 'en', system: 'zh-CN' });
   await page.getByRole('button', { name: 'Interface and connection settings' }).click();
-  await page.getByRole('dialog', { name: 'Settings' }).getByRole('combobox', { name: 'Interface language' }).selectOption('system');
+  await page.getByRole('region', { name: 'Settings' }).getByRole('combobox', { name: 'Interface language' }).selectOption('system');
   await page.waitForFunction(() => document.documentElement.lang === 'zh-CN');
   assert.equal(JSON.parse(await readFile(path.join(profile, 'locale-settings.json'), 'utf8')).preference, 'system', '“System” follows the OS again');
   console.log('PASS: English workbench, settings, release notes and menu; live switch to Chinese and back; the choice survives a restart.');

@@ -183,8 +183,11 @@ async function verifyToolGroups(page, row, appendRows) {
   await summary(shells).click();
   await reply.screenshot({ path: path.join(results, 'desktop-mixed-activities.png') });
 
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  const openSettings = () => page.getByRole('button', { name: '界面与连接设置' }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '界面与连接设置' }).click();
+    await settings.locator('nav').getByRole('button', { name: '消息与状态栏', exact: true }).click();
+  };
   const closeSettings = () => settings.getByRole('button', { name: '关闭设置' }).click();
   const detail = settings.getByLabel('回复详细程度');
   const individual = [...compact.flat(), end];
@@ -200,7 +203,9 @@ async function verifyToolGroups(page, row, appendRows) {
   assert.equal(await reply.locator('details[open]').count(), 0);
   await openSettings();
   assert.equal(await detail.inputValue(), 'individual');
-  await settings.getByRole('button', { name: '恢复默认外观' }).click();
+  const detailCard = settings.locator('[data-setting-id="replyDetail"]');
+  await detailCard.hover();
+  await detailCard.getByRole('button', { name: '恢复默认', exact: true }).click();
   assert.equal(await detail.locator('option:checked').textContent(), '精简（汇总连续操作）');
   await closeSettings();
   assert.deepEqual(await layout(), [...compact, end]);
@@ -734,6 +739,30 @@ try {
   };
   await pickEntry('pixel.gif');
   await page.waitForFunction(() => document.querySelector('aside.side-panel .artifact-image img')?.naturalWidth === 2);
+  // Clicking the side-panel image preview opens the unified lightbox with Ctrl+wheel zoom and mouse drag pan.
+  await side.locator('.artifact-image-open').click();
+  const sideLightbox = page.getByRole('dialog', { name: '图片预览 · pixel.gif' });
+  const sideCanvas = sideLightbox.locator('.chat-image-canvas');
+  const sideImg = sideLightbox.getByRole('img', { name: 'pixel.gif', exact: true });
+  await sideImg.evaluate(async img => { await img.decode(); });
+  await sideLightbox.locator('.chat-image-stage[data-ready="true"]').waitFor();
+  const fitZoom = Number(await sideCanvas.getAttribute('data-zoom'));
+  const stageBox = await sideLightbox.locator('.chat-image-stage').boundingBox();
+  await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up('Control');
+  await page.waitForFunction(prev => Number(document.querySelector('.chat-image-canvas')?.getAttribute('data-zoom')) > prev, fitZoom);
+  // Dragging moves the image position.
+  await page.mouse.down();
+  await page.mouse.move(stageBox.x + stageBox.width / 2 + 80, stageBox.y + stageBox.height / 2 + 50, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await sideCanvas.getAttribute('data-pan'), '0,0', 'dragging pans the lightbox image');
+  await sideCanvas.getByRole('button', { name: '原始尺寸' }).click();
+  assert.equal(await sideCanvas.getAttribute('data-actual-size'), 'true');
+  assert.equal(await sideCanvas.getAttribute('data-pan'), '0,0');
+  await sideLightbox.getByRole('button', { name: '关闭图片预览' }).click();
+  await sideLightbox.waitFor({ state: 'detached' });
   // Real VP8, H.264 and MP3 files play from memory in the native player.
   for (const [name, tag] of [['tiny.webm', 'video'], ['tiny.mp4', 'video'], ['tiny.mp3', 'audio']]) {
     await pickEntry(name);

@@ -100,18 +100,19 @@ try {
   await expand('新加的目录');
   await group('新加的目录').getByText('稍后扫描的对话 A', { exact: true }).waitFor();
 
-  // Settings → 项目目录 → 侧栏: change default visible count (3) and "展开更多" step (4).
+  // Settings → 常用设置 / 侧栏与页签: change default visible count (3) and "展开更多" step (4).
   await expand('很多对话');
+  await group('很多对话').getByText('对话 17', { exact: true }).waitFor();
   await page.getByRole('button', { name: '收起 很多对话 的对话', exact: true }).click();
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  const prefsDialog = page.locator('dialog.desktop-preferences[open]');
-  await prefsDialog.getByRole('button', { name: '项目目录', exact: true }).click();
-  const initialInput = prefsDialog.getByRole('spinbutton', { name: '每个目录默认显示对话数', exact: true });
-  const moreInput = prefsDialog.getByRole('spinbutton', { name: '「展开更多」每次展开数量', exact: true });
+  const prefsPane = page.getByRole('region', { name: '设置', exact: true });
+  await prefsPane.locator('nav').getByRole('button', { name: '侧栏与页签', exact: true }).click();
+  const initialInput = prefsPane.getByRole('spinbutton', { name: '每个目录默认显示对话数', exact: true });
+  const moreInput = prefsPane.getByRole('spinbutton', { name: '「展开更多」每次展开数量', exact: true });
   await initialInput.fill('3');
   await moreInput.fill('4');
-  await prefsDialog.getByRole('button', { name: '关闭设置', exact: true }).click();
-  await prefsDialog.waitFor({ state: 'detached' });
+  await prefsPane.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await prefsPane.waitFor({ state: 'detached' });
 
   assert.deepEqual(await shown('很多对话'), ['对话 17', '对话 16', '对话 15'], 'default count updates immediately to 3');
   assert.match(await more().innerText(), /还有 14 个/);

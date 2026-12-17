@@ -17,6 +17,8 @@ export { normalizedSide };
 import { closedOtherTabs, closedPane, closedTab, keptTab, normalizedTabs, openedTab, placedTab, planChatDrop, replacedTab, retitledTabs, splitLayout,
   tabIn, type LayoutPatch } from "./chat-tabs";
 
+export const SPECIAL_TAB_WORKSPACE = "__lectern__";
+export type SpecialTabKind = "settings" | "usage";
 export interface ChatTarget {
   workspaceId: string;
   sessionId: string;
@@ -27,7 +29,20 @@ export interface ChatTarget {
   /** VS Code's preview tab (UI v3 T02): opened with a single click, replaced by the next one. At most one per pane
    * (normalizedTabs); a property of the tab in `tabs[view]`, not of `panes[view]`. Kept across restarts. */
   preview?: true;
+  /** Non-conversation editor tab (Settings or Usage), shown in the pane's tab strip. */
+  special?: SpecialTabKind;
 }
+export function specialTabKind(tab: ChatTarget | null | undefined): SpecialTabKind | undefined {
+  if (!tab || tab.workspaceId !== SPECIAL_TAB_WORKSPACE) return undefined;
+  return tab.sessionId === "settings" || tab.sessionId === "usage" ? tab.sessionId : undefined;
+}
+export const isSpecialTab = (tab: ChatTarget | null | undefined): boolean => specialTabKind(tab) !== undefined;
+export const specialTabTarget = (kind: SpecialTabKind, title = ""): ChatTarget => ({
+  workspaceId: SPECIAL_TAB_WORKSPACE,
+  sessionId: kind,
+  title,
+  special: kind,
+});
 /** Whose a side panel tab is: a conversation (UI v3 T03). Its tabs go when the conversation has no tab in either pane. */
 export interface SideOwner { workspaceId: string; sessionId: string }
 export const sideTabKinds = ["activity", "files", "file", "attachment", "agent", "shell", "monitor", "schedule"] as const;
@@ -177,7 +192,7 @@ export const previewToggles = [
   { key: "previewHighlight", label: "prefs.previewHighlight" },
 ] as const;
 type PreviewSettings = typeof defaultPreview;
-interface DesktopState extends ChatLayout, PreviewSettings {
+export interface DesktopState extends ChatLayout, PreviewSettings {
   theme: "system" | "light" | "dark";
   colorTheme: string;
   /** Lectern's own fonts (packaged, the same on every platform), the computer's, or installed families of one's choosing
@@ -331,6 +346,8 @@ function target(value: unknown): ChatTarget | null {
         ...(row.draft === true && row.sessionId === "" && { draft: true as const }),
         // Tabs saved before preview tabs have none: they all stay (T04).
         ...(row.preview === true && { preview: true as const }),
+        ...(row.workspaceId === SPECIAL_TAB_WORKSPACE && (row.sessionId === "settings" || row.sessionId === "usage")
+          && { special: row.sessionId as SpecialTabKind }),
       }
     : null;
 }
@@ -633,6 +650,21 @@ const applyLayout = (patch: LayoutPatch) => { if (Object.keys(patch).length) set
  */
 export function showChat(view: ChatView, chat: ChatTarget | null) {
   const shown = state.panes[view];
+  // Never let an asynchronous conversation/folder update hijack an active special tab (Settings / Usage).
+  if (shown && isSpecialTab(shown) && chat && !isSpecialTab(chat)) {
+    const ret = specialTabReturn[view];
+    if (ret && !isSpecialTab(ret)) {
+      const idx = state.tabs[view].findIndex(item => sameChat(item, ret));
+      const updated: ChatTarget = { ...chat, title: chat.title || ret.title, ...(state.tabs[view][idx]?.preview && { preview: true }) };
+      specialTabReturn[view] = updated;
+      if (idx >= 0) {
+        const nextTabs = state.tabs[view].slice();
+        nextTabs[idx] = updated;
+        applyLayout({ tabs: { ...state.tabs, [view]: nextTabs } });
+      }
+    }
+    return;
+  }
   if (sameTarget(shown, chat) && (!chat || shown?.title === chat.title || !chat.title)) return;
   applyLayout(replacedTab(state, view, chat));
 }
@@ -643,6 +675,19 @@ export function showChat(view: ChatView, chat: ChatTarget | null) {
  */
 export function openChat(view: ChatView, chat: ChatTarget, { keep = true }: { keep?: boolean } = {}) {
   applyLayout(openedTab(state, view, chat, { keep: keep || !state.previewTabs }));
+}
+/** Remembers the tab that was active in each pane before a special tab opened, so closing it returns there. */
+const specialTabReturn: Record<ChatView, ChatTarget | null> = { primary: null, secondary: null };
+
+/** Opens (or focuses if already open) a special editor tab such as Settings or Usage. */
+export function openSpecialTab(kind: SpecialTabKind, title = "") {
+  const tab = specialTabTarget(kind, title);
+  const existing = tabIn(state, tab);
+  const view: ChatView = existing ?? (state.split ? state.active : "primary");
+  const current = state.panes[view];
+  if (current && !isSpecialTab(current)) specialTabReturn[view] = current;
+  openChat(view, tab, { keep: true });
+  focusChat(view);
 }
 /** The preview tab of `chat` in `view` stays (double-clicked, Keep Open, or worked in); nothing for a kept tab. */
 export function keepChatTab(view: ChatView, chat: ChatTarget) {
@@ -658,7 +703,19 @@ export const isPreviewTab = (layout: Pick<DesktopState, "tabs">, view: ChatView,
   !!chat && !!layout.tabs[view].find(tab => sameChat(tab, chat))?.preview;
 export function closeChatTab(view: ChatView, chat: ChatTarget) {
   markNavigated();
-  applyLayout(closedTab(state, view, chat));
+  const closingShownSpecial = isSpecialTab(chat) && sameChat(state.panes[view], chat);
+  const returnTo = closingShownSpecial ? specialTabReturn[view] : null;
+  if (closingShownSpecial) specialTabReturn[view] = null;
+  const patch = closedTab(state, view, chat);
+  if (returnTo && patch.panes && patch.tabs) {
+    const remaining = patch.tabs[view];
+    const targetTab = remaining.find(tab => sameChat(tab, returnTo));
+    if (targetTab) {
+      applyLayout({ ...patch, panes: { ...patch.panes, [view]: targetTab } });
+      return;
+    }
+  }
+  applyLayout(patch);
 }
 export function closeOtherChatTabs(view: ChatView, keep: ChatTarget, which: "others" | "right") {
   markNavigated();
@@ -808,7 +865,7 @@ function withoutTabs(gone: (tab: ChatTarget) => boolean): Pick<DesktopState, "pa
 }
 /** Closes the tabs of folders not in `known` (removed while Lectern was closed). */
 export function closeTabsOutside(known: ReadonlySet<string>) {
-  const patch = withoutTabs(tab => !known.has(tab.workspaceId));
+  const patch = withoutTabs(tab => !isSpecialTab(tab) && !known.has(tab.workspaceId));
   if (patch.tabs !== state.tabs || patch.panes.primary !== state.panes.primary || patch.panes.secondary !== state.panes.secondary) setDesktop(patch);
 }
 /** Closes the tabs of a conversation taken out of the sidebar (archived). */

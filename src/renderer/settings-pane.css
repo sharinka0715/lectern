@@ -1,0 +1,613 @@
+/* VS Code-style Settings editor tab (SettingsPane.tsx): top search & @modified bar,
+   left collapsible two-level TOC + management tools, right scrollable settings stream. */
+/* Keep the active conversation DOM (drafts, scroll, live terminal) mounted while a special tab is shown. */
+.conversation-surface {
+  display: contents;
+}
+.conversation-surface[hidden] {
+  display: none;
+}
+
+.desktop-settings {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Top search & filter bar */
+.settings-topbar {
+  flex: none;
+  padding: calc(14 * var(--ui-px)) 28px calc(10 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--ui-px));
+}
+.settings-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-search-box {
+  flex: 1;
+  min-width: 0;
+  height: calc(36 * var(--ui-px));
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 12px;
+  gap: 8px;
+  transition: border-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+.settings-search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.settings-search-box > svg {
+  flex: none;
+  color: var(--muted);
+}
+.settings-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-label);
+}
+.settings-search-box input::placeholder {
+  color: var(--muted);
+}
+.settings-search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+.settings-search-count {
+  flex: none;
+  padding: calc(2 * var(--ui-px)) 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.settings-search-clear {
+  flex: none;
+  width: calc(22 * var(--ui-px));
+  height: calc(22 * var(--ui-px));
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-full);
+  color: var(--muted);
+}
+.settings-search-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.settings-modified-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(34 * var(--ui-px));
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--secondary-text);
+  font-size: var(--text-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease, color var(--dur-1) ease;
+}
+.settings-modified-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.settings-modified-chip[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.settings-modified-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
+  display: inline-grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.settings-close-btn {
+  flex: none;
+  width: calc(30 * var(--ui-px));
+  height: calc(30 * var(--ui-px));
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-full);
+  color: var(--muted);
+}
+.settings-close-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.settings-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+/* Main body: Left TOC tree + Right stream */
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+/* Left collapsible TOC tree */
+.settings-toc {
+  padding: calc(12 * var(--ui-px)) 10px calc(20 * var(--ui-px)) 14px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--ui-px));
+  background: var(--surface);
+}
+.settings-toc-label {
+  padding: calc(10 * var(--ui-px)) 10px calc(4 * var(--ui-px));
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
+  letter-spacing: .04em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.settings-toc-divider {
+  height: 1px;
+  background: var(--line);
+  margin: calc(8 * var(--ui-px)) 10px calc(2 * var(--ui-px));
+}
+.settings-toc-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--r-sm);
+  transition: background-color var(--dur-1) ease;
+}
+.settings-toc-row:hover {
+  background: var(--hover);
+}
+.settings-toc-row[data-active="true"] {
+  background: var(--selected);
+}
+.settings-toc-chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: calc(30 * var(--ui-px));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.settings-toc-chevron:hover {
+  color: var(--text);
+}
+.settings-toc-btn {
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: calc(30 * var(--ui-px));
+  padding: calc(4 * var(--ui-px)) 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: var(--text-label);
+  text-align: left;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
+}
+.settings-toc-row > .settings-toc-btn {
+  flex: 1;
+  width: auto;
+  padding-left: 2px;
+}
+.settings-toc-btn:hover {
+  color: var(--text);
+}
+.settings-toc-btn:not(.settings-toc-row > *):hover {
+  background: var(--hover);
+}
+.settings-toc-btn[aria-current="page"],
+.settings-toc-row[data-active="true"] > .settings-toc-btn {
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+.settings-toc-btn:not(.settings-toc-row > *)[aria-current="page"] {
+  background: var(--selected);
+}
+.settings-toc-btn > svg {
+  flex: none;
+  color: var(--muted);
+}
+.settings-toc-btn[aria-current="page"] > svg,
+.settings-toc-row[data-active="true"] > .settings-toc-btn > svg {
+  color: var(--accent);
+}
+.settings-toc-btn > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.settings-toc-child {
+  padding-left: 28px;
+  min-height: calc(27 * var(--ui-px));
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.settings-toc-child[aria-current="location"],
+.settings-toc-child[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+.settings-toc-count {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.settings-toc-dot {
+  margin-left: auto;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+}
+
+/* Right scrollable stream */
+.settings-stream {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(18 * var(--ui-px)) 34px calc(40 * var(--ui-px)) 30px;
+}
+.settings-stream-inner {
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--ui-px));
+}
+.settings-stream-inner.wide {
+  max-width: 880px;
+}
+
+/* Group & subsection headings */
+.settings-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(4 * var(--ui-px)) 12px;
+  padding: calc(4 * var(--ui-px)) 0 calc(8 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+  margin-bottom: calc(6 * var(--ui-px));
+}
+.settings-group-head h3 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.settings-group-sub {
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.settings-subhead {
+  margin: calc(18 * var(--ui-px)) 0 calc(4 * var(--ui-px));
+  padding-bottom: calc(6 * var(--ui-px));
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-ui);
+  font-weight: var(--fw-semibold);
+  color: var(--secondary-text);
+  scroll-margin-top: calc(12 * var(--ui-px));
+}
+.settings-subhead:first-of-type {
+  margin-top: calc(6 * var(--ui-px));
+}
+
+/* VS Code vertical setting item */
+.vsc-item {
+  position: relative;
+  padding: calc(11 * var(--ui-px)) 14px calc(12 * var(--ui-px)) 16px;
+  border-radius: var(--r-md);
+  display: flex;
+  flex-direction: column;
+  gap: calc(5 * var(--ui-px));
+  transition: background-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+.vsc-item:hover,
+.vsc-item:focus-within {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.vsc-item[data-modified="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+}
+.vsc-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vsc-item-crumb {
+  font-size: var(--text-meta);
+  color: var(--muted);
+  font-weight: var(--fw-medium);
+}
+.vsc-item-title {
+  font-size: var(--text-label);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.vsc-mod-pill {
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--fw-semibold);
+}
+.vsc-reset-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(24 * var(--ui-px));
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--secondary-text);
+  font-size: var(--text-caption);
+  opacity: 0;
+  transition: opacity var(--dur-1) ease, background-color var(--dur-1) ease, color var(--dur-1) ease;
+}
+.vsc-item:hover .vsc-reset-btn,
+.vsc-item:focus-within .vsc-reset-btn,
+.vsc-reset-btn:focus-visible {
+  opacity: 1;
+}
+.vsc-reset-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.vsc-item-desc {
+  margin: 0;
+  font-size: var(--text-meta);
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 680px;
+}
+.vsc-item-control {
+  margin-top: calc(3 * var(--ui-px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.vsc-item-control input[type="range"] {
+  accent-color: var(--action);
+  width: 170px;
+}
+.vsc-item-control output {
+  min-width: 48px;
+  color: var(--secondary-text);
+  font-size: var(--text-meta);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.vsc-item-control input[type="number"] {
+  width: 78px;
+  height: var(--ctl-h);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--page-surface);
+  box-shadow: var(--field-ring);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+.vsc-item-control input[type="number"]:focus-visible {
+  outline: none;
+  box-shadow: var(--field-ring-focus);
+}
+.vsc-unit {
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.vsc-inline-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-meta);
+  color: var(--secondary-text);
+}
+.vsc-toggle-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: var(--text-label);
+  color: var(--text);
+}
+.vsc-ranges-grid {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--ui-px));
+  width: 100%;
+}
+.vsc-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 520px;
+  font-size: var(--text-label);
+  color: var(--secondary-text);
+}
+.vsc-range-row > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Embedded legacy subcomponents (ThemeSection, PetSettings, DefaultSettingsFiles, CliPaths, Accounts, SSH, Trash, Updates) */
+.settings-embedded.pref-section {
+  padding: 0;
+  overflow: visible;
+}
+/* The outer VS Code setting card already shows the section's title; keep the inner heading for accessibility only. */
+.settings-embedded.pref-section > h3:first-child,
+.settings-embedded.pref-section > :first-child > h3:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.settings-manage-page.pref-section {
+  padding: 0;
+  overflow: visible;
+}
+.settings-manage-page.pref-section > h3:first-child,
+.settings-manage-page.pref-section > :first-child > h3:first-child {
+  margin: 0 0 calc(12 * var(--ui-px));
+  padding-right: 0;
+}
+
+/* Search jump card for management tools */
+.settings-jump-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(11 * var(--ui-px)) 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+.settings-jump-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+.settings-jump-body {
+  flex: 1;
+  min-width: 0;
+}
+.settings-jump-btn {
+  flex: none;
+  margin-top: 0;
+}
+.settings-empty-state {
+  padding: calc(28 * var(--ui-px)) 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+.desktop-settings mark {
+  background: color-mix(in srgb, var(--signal) 26%, transparent);
+  color: var(--text);
+  padding: 0 2px;
+  border-radius: var(--r-xs);
+}
+
+@container (max-width: 680px) {
+  .settings-topbar {
+    padding: calc(10 * var(--ui-px)) 16px calc(8 * var(--ui-px));
+  }
+  .settings-body {
+    grid-template-columns: 168px minmax(0, 1fr);
+  }
+  .settings-toc {
+    padding: calc(10 * var(--ui-px)) 6px calc(16 * var(--ui-px)) 8px;
+  }
+  .settings-toc-child {
+    padding-left: 22px;
+  }
+  .settings-stream {
+    padding: calc(14 * var(--ui-px)) 16px calc(28 * var(--ui-px));
+  }
+}
+@container (max-width: 440px) {
+  .settings-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-toc {
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-height: 120px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: calc(6 * var(--ui-px)) 10px;
+  }
+  .settings-toc-label,
+  .settings-toc-divider {
+    display: none;
+  }
+  .settings-toc-btn,
+  .settings-toc-child {
+    width: auto;
+    padding: calc(4 * var(--ui-px)) 8px;
+  }
+}

@@ -89,8 +89,8 @@ const labels = view => pane(view).locator(".message .user-text, .message .markdo
 
 async function historySize(expected, value) {
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  await settings.getByRole('button', { name: '聊天记录', exact: true }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
+  await settings.locator('nav').getByRole('button', { name: '聊天记录', exact: true }).click();
   const input = settings.getByRole('spinbutton', { name: '向上翻页读取大小' });
   assert.equal(Number(await input.inputValue()), expected);
   if (value !== undefined) await input.fill(String(value));

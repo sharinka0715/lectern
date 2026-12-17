@@ -26,7 +26,7 @@ const skyLight = { surface: '#ffffff', accent: '#215ae8', terminal: '#f6f8fd' };
 const skyDarkSurface = '#1a1d23';
 const shell = () => page.locator('.desktop-window > .app-shell');
 const primaryPaneSelector = '.desktop-window > .app-shell .desk-pane[data-view="primary"]';
-const settings = () => shell().getByRole('dialog', { name: '设置', exact: true });
+const settings = () => shell().getByRole('region', { name: '设置', exact: true });
 const editor = () => settings().locator('.theme-editor');
 const schemes = () => settings().getByRole('radiogroup', { name: '配色方案', exact: true });
 const card = name => schemes().getByRole('radio', { name, exact: true });
@@ -72,6 +72,7 @@ async function openDemoChat() {
 async function openSettings() {
   await shell().getByRole('button', { name: '界面与连接设置', exact: true }).click();
   await settings().waitFor();
+  await settings().locator('nav').getByRole('button', { name: '外观与界面', exact: true }).click();
 }
 
 async function closeSettings() {
@@ -127,7 +128,7 @@ async function editAccent() {
 async function actions(name) {
   const container = schemes().locator('.theme-card').filter({ has: page.getByRole('radio', { name, exact: true }) });
   await container.getByRole('button', { name: '主题操作', exact: true }).click();
-  const menu = settings().getByRole('menu', { name: '主题操作', exact: true }).and(page.locator(':popover-open'));
+  const menu = page.getByRole('menu', { name: '主题操作', exact: true }).and(page.locator(':popover-open'));
   await menu.waitFor();
   return menu;
 }
@@ -339,17 +340,21 @@ try {
   await openSettings();
   await card('经典').click();
   await waitColor('rail-selected', '#ebebeb');
+  await closeSettings();
   await page.waitForFunction(expected => {
     const row = document.querySelector('.sidebar-tree .session-row.active');
     if (!row || document.documentElement.dataset.sidebarStyle !== 'flat') return false;
     const style = getComputedStyle(row);
     return style.backgroundColor === expected && style.boxShadow === 'none';
   }, rgb('#ebebeb'));
+  await openSettings();
   await card('纸张').click();
+  await closeSettings();
   await page.waitForFunction(() => {
     const row = document.querySelector('.sidebar-tree .session-row.active');
     return document.documentElement.dataset.sidebarStyle === 'card' && row && getComputedStyle(row).boxShadow !== 'none';
   });
+  await openSettings();
 
   await card('晴空').click();
   await waitColor('surface', skyLight.surface);
@@ -406,9 +411,9 @@ try {
   assert.equal(exportedText, JSON.stringify(expected, null, 2) + '\n');
 
   await writeFile(imported, JSON.stringify({ ...expected, light: { accent: 'url(x)' } }));
-  const importButton = settings().getByRole('button', { name: '导入…', exact: true });
+  const feedback = settings().locator('.theme-section').first();
+  const importButton = feedback.getByRole('button', { name: '导入…', exact: true });
   await importButton.click();
-  const feedback = settings().locator('.theme-section');
   const alert = feedback.getByRole('alert');
   await alert.waitFor();
   assert.match(await alert.textContent(), /不是有效颜色.*url\(x\)/);

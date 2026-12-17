@@ -37,7 +37,7 @@ try {
   assert.equal(await importButton.innerText(), '导入 3 台主机');
   await importButton.click();
   await list.waitFor({ state: 'detached' });
-  await page.getByRole('dialog', { name: '设置' }).waitFor({ state: 'detached' });
+  await page.getByRole('region', { name: '设置' }).waitFor({ state: 'detached' });
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}'));
   const hosts = (stored.connections ?? []).map(c => c.host).sort();
   assert.deepEqual(hosts, ['alpha', 'beta', 'work-box']);

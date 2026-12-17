@@ -76,7 +76,7 @@ try {
 
   // Saving a machine does not connect; login is the user's explicit step.
   await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('连接名称').fill('实验集群');
   await settings.getByLabel('SSH 主机', { exact: true }).fill('lab-alias');
   // A stray keystroke into the focused test window would change the host and reach the real ssh.
@@ -116,7 +116,7 @@ try {
 
   // Settings offers login per connection too; an existing master needs no prompt.
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  await settings.getByRole('button', { name: 'SSH 连接', exact: true }).click();
+  await settings.locator('nav').getByRole('button', { name: '机器与项目', exact: true }).click();
   await settings.getByRole('button', { name: '登录 实验集群', exact: true }).click();
   await login.getByText('这台机器已有可复用的连接', { exact: false }).waitFor();
   await login.waitFor({ state: 'detached' });
@@ -175,7 +175,7 @@ try {
   const commandsSince = async mark => (await sshCalls()).slice(mark).filter(line => line.endsWith('exec sh -s'));
   const check = () => page.evaluate(() => window.desktop.checkSshConnection({ host: 'lab-alias' }));
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  await settings.getByRole('button', { name: 'SSH 连接', exact: true }).click();
+  await settings.locator('nav').getByRole('button', { name: '机器与项目', exact: true }).click();
   const reuse = settings.getByLabel('复用已有的 SSH 连接', { exact: true });
   const keep = settings.getByLabel('退出后保留 SSH 连接', { exact: true });
   await page.waitForFunction(() => !document.querySelector('.pref-ssh-connection input')?.disabled);
@@ -250,7 +250,7 @@ try {
   // The choice is kept: reopening the settings shows it.
   await settings.getByRole('button', { name: '关闭设置', exact: true }).click();
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  await settings.getByRole('button', { name: 'SSH 连接', exact: true }).click();
+  await settings.locator('nav').getByRole('button', { name: '机器与项目', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.pref-ssh-connection input')?.disabled);
   assert.equal(await reuse.isChecked(), false);
   assert.equal(await keep.inputValue(), '900');

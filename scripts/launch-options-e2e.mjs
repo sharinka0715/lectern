@@ -193,13 +193,13 @@ try {
 
   console.log('全局设置：按 CLI 设置默认启动方式，按机器与 CLI 设置默认配置文件');
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  const prefsDialog = page.getByRole('dialog', { name: '设置', exact: true });
-  await prefsDialog.getByRole('button', { name: '会话', exact: true }).click();
-  const modeSelect = cli => prefsDialog.locator(`[data-default-launch-mode="${cli}"] select`);
+  const prefsPane = page.getByRole('region', { name: '设置', exact: true });
+  await prefsPane.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
+  const modeSelect = cli => prefsPane.locator(`[data-default-launch-mode="${cli}"] select`);
   for (const cli of ['claude', 'agy', 'codex']) assert.equal(await modeSelect(cli).inputValue(), 'normal');
   await modeSelect('claude').selectOption('bypass');
   assert.equal(await modeSelect('agy').inputValue(), 'normal', 'per-CLI launch defaults stay independent');
-  const localForm = prefsDialog.locator('[data-default-files-machine="local"]');
+  const localForm = prefsPane.locator('[data-default-files-machine="local"]');
   const claudeFileRow = localForm.locator('[data-default-file-cli="claude"]');
   await claudeFileRow.locator('input').fill('relative.json');
   await localForm.getByRole('button', { name: '保存', exact: true }).click();
@@ -209,7 +209,7 @@ try {
   await localForm.getByRole('button', { name: '保存', exact: true }).click();
   await localForm.locator('.pref-default-files-saved').waitFor();
   await screenshot('zh-06-session-defaults');
-  await prefsDialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await prefsPane.getByRole('button', { name: '关闭设置', exact: true }).click();
   const savedDefaults = JSON.parse(await readFile(path.join(profile, 'conversation-settings.json'), 'utf8'));
   assert.equal(savedDefaults.defaultSettingsFiles[0].files.claude, files.a);
 
@@ -241,13 +241,15 @@ try {
   await closeChat();
 
   await page.getByRole('button', { name: '界面与连接设置' }).click();
-  await prefsDialog.getByRole('button', { name: '会话', exact: true }).click();
-  await prefsDialog.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await prefsPane.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
+  const modeCard = prefsPane.locator('[data-setting-id="defaultLaunchMode"]');
+  await modeCard.hover();
+  await modeCard.getByRole('button', { name: '恢复默认', exact: true }).click();
   assert.equal(await modeSelect('claude').inputValue(), 'normal');
   await claudeFileRow.locator('input').fill('');
   await localForm.getByRole('button', { name: '保存', exact: true }).click();
   await localForm.locator('.pref-default-files-saved').waitFor();
-  await prefsDialog.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await prefsPane.getByRole('button', { name: '关闭设置', exact: true }).click();
   await draft();
   assert.equal(await launchMode(), 'normal');
   await page.locator('[data-setting-kind="file"]').getByText('默认配置').waitFor();

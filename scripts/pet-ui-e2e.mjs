@@ -112,8 +112,8 @@ async function launch() {
 
 async function settings(page) {
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  const dialog = page.locator('dialog.desktop-preferences[open]');
-  await dialog.getByRole('button', { name: '桌面宠物', exact: true }).click();
+  const dialog = page.getByRole('region', { name: '设置', exact: true });
+  await dialog.locator('nav').getByRole('button', { name: '桌面宠物', exact: true }).click();
   await dialog.locator('.pet-settings').waitFor();
   return dialog;
 }

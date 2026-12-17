@@ -290,12 +290,12 @@ try {
   {
     const run = await launch('c', { userData: await withQuitSettings(remembered) });
     await run.page.getByRole('button', { name: '界面与连接设置' }).click();
-    const settings = run.page.getByRole('dialog', { name: '设置', exact: true });
-    await settings.getByRole('button', { name: '会话', exact: true }).click();
+    const settings = run.page.getByRole('region', { name: '设置', exact: true });
+    await settings.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
     const choice = settings.getByRole('combobox', { name: '退出时仍有对话在运行' });
     await run.page.waitForFunction(() => !document.querySelector('select[aria-label="退出时仍有对话在运行"]')?.disabled);
     assert.equal(await choice.inputValue(), 'leave');
-    await run.page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     const before = await lecternPanes(run.socket);
     assert.equal(before.length, 1);
     await quitFromMain(run);
@@ -309,12 +309,12 @@ try {
   {
     const run = await launch('d', { userData: await withQuitSettings(remembered) });
     await run.page.getByRole('button', { name: '界面与连接设置' }).click();
-    const settings = run.page.getByRole('dialog', { name: '设置', exact: true });
-    await settings.getByRole('button', { name: '会话', exact: true }).click();
+    const settings = run.page.getByRole('region', { name: '设置', exact: true });
+    await settings.locator('nav').getByRole('button', { name: '会话与 CLI', exact: true }).click();
     await run.page.waitForFunction(() => !document.querySelector('select[aria-label="退出时仍有对话在运行"]')?.disabled);
     await settings.getByRole('combobox', { name: '退出时仍有对话在运行' }).selectOption('ask');
     await run.page.waitForFunction(async () => (await window.desktop.quitPreferences()).whenRunning === 'ask');
-    await run.page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     await addConversation(run, '数据清洗');
     await tmux(run.socket, 'new-session', '-d', '-s', 'my-own-shell', 'sleep 600');
     assert.equal((await lecternPanes(run.socket)).length, 2);

@@ -93,7 +93,7 @@ try {
   try {
     step('Settings → Accounts: the machine\'s Codex account (who, workspace, plan), a machine not connected, accounts known from before');
     await showAgentView(page, 'Codex');
-    const settings = page.getByRole('dialog', { name: '设置' });
+    const settings = page.getByRole('region', { name: '设置' });
     await page.getByRole('button', { name: '界面与连接设置' }).click();
     await settings.waitFor();
     await settings.locator('nav').getByRole('button', { name: '账号', exact: true }).click();
@@ -107,7 +107,7 @@ try {
     await settings.locator('.acct-machine[data-machine="local"] .acct-machine-row[data-cli="codex"]', { hasText: 'alice@example.com · Acme' }).waitFor();
     await shot('36-settings-machines', settings);
     await settings.getByRole('radio', { name: '按账号' }).click();
-    await page.keyboard.press('Escape');
+    await settings.getByRole('button', { name: '关闭设置' }).click();
     await settings.waitFor({ state: 'detached' });
 
     step('a new chat names the account and its usage; a conversation reports live usage on the status line');

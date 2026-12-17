@@ -3,9 +3,11 @@ import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import type { ChatView, Workspace } from "../shared/types";
 import {
   archiveKey,
+  isSpecialTab,
   orderProjects,
   sameChat,
   setDesktop,
+  specialTabKind,
   openChat,
   useDesktopState,
   type ChatTarget,
@@ -83,7 +85,7 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
     ) {
       const entry = trail.entries[i];
       if (entry.sessionId && otherTabs.some(tab => sameChat(tab, entry))) continue;
-      if (workspaces.some((w) => w.id === entry.workspaceId))
+      if (isSpecialTab(entry) || workspaces.some((w) => w.id === entry.workspaceId))
         return i;
     }
     return -1;
@@ -110,8 +112,10 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
   const back = nextIndex(-1);
   const forward = nextIndex(1);
   const sidebarLabel = state.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar');
-  // The box names the focused pane's conversation and its folder.
-  const chatTitle = selected?.sessionId ? states[selected.workspaceId]?.data?.sessions.find(s => s.id === selected.sessionId)?.title
+  // The box names the focused pane's conversation and its folder (or the special editor tab).
+  const special = specialTabKind(selected);
+  const chatTitle = special === "settings" ? t('prefs.title') : special === "usage" ? t('usage.tab')
+    : selected?.sessionId ? states[selected.workspaceId]?.data?.sessions.find(s => s.id === selected.sessionId)?.title
     || selected.title || tabTitle(state, selected) || t('app.newChat') : selected?.draft ? t('app.newChat') : undefined;
   const label = chatTitle ?? workspace?.name ?? t('workbench.commandCenterPlaceholder');
   const detail = chatTitle && workspace ? workspace.name : undefined;

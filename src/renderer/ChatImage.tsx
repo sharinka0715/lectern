@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Download, Image as ImageIcon, ImageOff, X } from 'lucide-react';
+import { Copy, Download, Image as ImageIcon, ImageOff, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react';
 import { showContextMenu } from './ContextMenu';
 import type { ArtifactPreview, MessageAttachment } from '../shared/types';
 import { useArtifactResolution, useArtifactScope } from './ArtifactReferenceScope';
 import { queueThumbnail } from './thumbnail-queue';
 import { staysBelow } from './artifact-paths';
+import { clampPan, computeFitScale, scaleBounds, stepZoomScale, wheelDeltaPx, wheelZoomFactor, zoomAtPoint, type Point, type Size } from './image-viewer-math';
 import { t } from '../shared/i18n';
 
 /** A file's extension as a short label (`PNG`), or nothing. */
@@ -95,24 +96,35 @@ async function copyImage(shown: HTMLImageElement | null, readOriginal: () => Pro
 }
 
 /**
- * An image's original in a modal over the window: fitted to it (a click shows the
- * actual size), with copy and download. Esc, the close button or a click beside the
- * image closes it and focus goes back where it was. The thumbnail shows while the
- * original loads; when it cannot be read or decoded the reason and "View file" show instead.
+ * Unified image lightbox modal: fitted by default, supports Ctrl/Cmd+wheel (and pinch) zoom
+ * anchored at the pointer, mouse drag panning, double-click zoom toggle, 1:1 / fit HUD, copy, and download.
  */
+type ZoomMode = 'fit' | 'actual' | 'custom';
+
 export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, onViewFile, onClose }: {
   name: string; thumbnail?: string; readOriginal: () => Promise<ArtifactPreview>; download: () => Promise<unknown>;
-  onViewFile: () => void; onClose: () => void;
+  onViewFile?: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const canvas = useRef<HTMLDivElement>(null);
   const fullImage = useRef<HTMLImageElement>(null);
   const [original, setOriginal] = useState('');
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [actualSize, setActualSize] = useState(false);
+  const [natural, setNatural] = useState<Size | null>(null);
+  const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
+  const [mode, setMode] = useState<ZoomMode>('fit');
+  const [customScale, setCustomScale] = useState(1);
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ pointerId: number; startX: number; startY: number; originPan: Point; moved: boolean } | null>(null);
+
   useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   useEffect(() => {
     let retired = false, url: string | undefined;
+    setNatural(null);
+    setMode('fit');
+    setPan({ x: 0, y: 0 });
     void readOriginal().then(preview => {
       if (retired) return;
       url = imageUrl(preview);
@@ -120,6 +132,107 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
     }).catch(error => { if (!retired) setLoadError(readable(error)); });
     return () => { retired = true; if (url) URL.revokeObjectURL(url); };
   }, [readOriginal]);
+
+  useLayoutEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const measure = () => setViewport({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const img = fullImage.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNatural({ width: img.naturalWidth, height: img.naturalHeight });
+    }
+  }, [original]);
+
+  const fitScale = natural && viewport.width > 0 && viewport.height > 0 ? computeFitScale(natural, viewport) : 1;
+  const scale = mode === 'fit' ? fitScale : mode === 'actual' ? 1 : customScale;
+  const actualSize = mode === 'actual';
+  const bounds = scaleBounds(fitScale);
+  const stateRef = useRef({ natural, viewport, fitScale, scale, pan, mode });
+  stateRef.current = { natural, viewport, fitScale, scale, pan, mode };
+
+  const resetToFit = useCallback(() => { setMode('fit'); setPan({ x: 0, y: 0 }); }, []);
+  const setActual = useCallback(() => { setMode('actual'); setPan({ x: 0, y: 0 }); }, []);
+  const stepZoom = useCallback((direction: 1 | -1) => {
+    const s = stateRef.current;
+    if (!s.natural || s.viewport.width <= 0) return;
+    const next = zoomAtPoint({ scale: s.scale, pan: s.pan }, stepZoomScale(s.scale, direction, s.fitScale), { x: 0, y: 0 }, s.natural, s.viewport, s.fitScale);
+    setMode('custom');
+    setCustomScale(next.scale);
+    setPan(next.pan);
+  }, []);
+
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      const s = stateRef.current, box = canvas.current?.getBoundingClientRect();
+      if (!s.natural || !box || box.width <= 0 || box.height <= 0) return;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const anchor = { x: event.clientX - (box.left + box.width / 2), y: event.clientY - (box.top + box.height / 2) };
+        const dy = wheelDeltaPx(event.deltaY, event.deltaMode, box.height);
+        const next = zoomAtPoint({ scale: s.scale, pan: s.pan }, s.scale * wheelZoomFactor(dy), anchor, s.natural, s.viewport, s.fitScale);
+        setMode('custom');
+        setCustomScale(next.scale);
+        setPan(next.pan);
+      } else if (s.natural.width * s.scale > s.viewport.width + 1 || s.natural.height * s.scale > s.viewport.height + 1) {
+        event.preventDefault();
+        const dx = wheelDeltaPx(event.deltaX, event.deltaMode, box.width);
+        const dy = wheelDeltaPx(event.deltaY, event.deltaMode, box.height);
+        setPan(clampPan({ x: s.pan.x - dx, y: s.pan.y - dy }, s.natural, s.viewport, s.scale));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !natural) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originPan: pan, moved: false };
+    setDragging(true);
+  }
+  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId || !natural) return;
+    const dx = event.clientX - current.startX, dy = event.clientY - current.startY;
+    if (!current.moved && Math.hypot(dx, dy) > 3) current.moved = true;
+    setPan(clampPan({ x: current.originPan.x + dx, y: current.originPan.y + dy }, natural, viewport, scale));
+  }
+  function endDrag(event: PointerEvent<HTMLDivElement>) {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    drag.current = null;
+    setDragging(false);
+  }
+  function onDoubleClick(event: MouseEvent<HTMLDivElement>) {
+    const box = canvas.current?.getBoundingClientRect();
+    if (!natural || !box) return;
+    if (mode !== 'fit') { resetToFit(); return; }
+    const targetScale = fitScale < 0.95 ? 1 : Math.max(2, fitScale * 2);
+    const anchor = { x: event.clientX - (box.left + box.width / 2), y: event.clientY - (box.top + box.height / 2) };
+    const next = zoomAtPoint({ scale, pan }, targetScale, anchor, natural, viewport, fitScale);
+    setMode(targetScale === 1 ? 'actual' : 'custom');
+    setCustomScale(next.scale);
+    setPan(next.pan);
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (!original || loadError) return;
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); stepZoom(1); }
+    else if (event.key === '-' || event.key === '_') { event.preventDefault(); stepZoom(-1); }
+    else if (event.key === '0') { event.preventDefault(); resetToFit(); }
+    else if (event.key === '1') { event.preventDefault(); setActual(); }
+  }
+
   async function act(action: ImageAction) {
     setActionError('');
     try {
@@ -135,19 +248,50 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
   }
   // An information dialog: a click outside closes it (closedby), and the focus starts on the dialog, not its close button.
   return createPortal(<dialog className="chat-image-dialog" ref={dialog} aria-label={t('files.imagePreview', { name })} closedby="any" tabIndex={-1}
+    onKeyDown={onKeyDown}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onClose={onClose}>
-    <div className="chat-image-dialog-bar"><span>{name}</span>
+    <div className="chat-image-dialog-bar">
+      <span className="chat-image-dialog-name">{name}</span>
+      {original && !loadError && <small className="chat-image-dialog-hint">{t('files.imageViewerHint')}</small>}
       <button type="button" className="icon-button" title={t('files.copyImage')} disabled={!original || !!loadError} onClick={() => void act('copy')}><Copy size={17} /></button>
       <button type="button" className="icon-button" title={t('files.downloadImage')} onClick={() => void act('download')}><Download size={17} /></button>
       <button type="button" className="icon-button" aria-label={t('files.closeImage')} onClick={() => dialog.current?.close()}><X size={19} /></button>
     </div>
-    <div className="chat-image-canvas" data-actual-size={actualSize}>
+    <div className="chat-image-canvas" ref={canvas} data-actual-size={actualSize} data-zoom={Math.round(scale * 100)}
+      data-pan={`${Math.round(pan.x)},${Math.round(pan.y)}`}>
       {loadError ? <span className="chat-image-status chat-image-failed" role="alert"><ImageOff size={40} aria-hidden="true" />
-        <span>{loadError} <button type="button" className="artifact-link" onClick={() => { dialog.current?.close(); onViewFile(); }}>{t('files.viewFile')}</button></span></span>
-        : original ? <button type="button" aria-label={t(actualSize ? 'files.fitWindow' : 'files.actualSize')} title={t(actualSize ? 'files.fitWindow' : 'files.actualSize')} onClick={() => setActualSize(!actualSize)} onContextMenu={contextMenu}>
-          <img ref={fullImage} src={original} alt={name} draggable={false} onError={() => setLoadError(t('files.decodeFailed'))} />
-        </button> : <span role="status" className="chat-image-status chat-image-loading">
+        <span>{loadError}{onViewFile && <> <button type="button" className="artifact-link" onClick={() => { dialog.current?.close(); onViewFile(); }}>{t('files.viewFile')}</button></>}</span></span>
+        : original ? <>
+          <div className="chat-image-stage" data-ready={natural ? 'true' : undefined} data-dragging={dragging ? 'true' : undefined}
+            onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
+            onDoubleClick={onDoubleClick} onContextMenu={contextMenu}>
+            <img ref={fullImage} className="chat-image-media" src={original} alt={name} draggable={false}
+              style={natural ? { width: `${natural.width}px`, height: `${natural.height}px`,
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})` } : undefined}
+              onLoad={event => {
+                const img = event.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
+              }}
+              onError={() => setLoadError(t('files.decodeFailed'))} />
+          </div>
+          <div className="chat-image-hud" role="toolbar" aria-label={t('files.imageActions')}
+            onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+            <button type="button" className="icon-button" aria-label={t('files.zoomOut')} title={t('files.zoomOut')}
+              disabled={!natural || scale <= bounds.min + 1e-4} onClick={() => stepZoom(-1)}><Minus size={15} /></button>
+            <button type="button" className="chat-image-zoom-readout" aria-label={t('files.resetZoom')} title={t('files.resetZoom')}
+              disabled={!natural} onClick={resetToFit}>{Math.round(scale * 100)}%</button>
+            <button type="button" className="icon-button" aria-label={t('files.zoomIn')} title={t('files.zoomIn')}
+              disabled={!natural || scale >= bounds.max - 1e-4} onClick={() => stepZoom(1)}><Plus size={15} /></button>
+            <span className="chat-image-hud-sep" aria-hidden="true" />
+            <button type="button" className="chat-image-size-toggle" aria-label={t(actualSize ? 'files.fitWindow' : 'files.actualSize')}
+              title={t(actualSize ? 'files.fitWindow' : 'files.actualSize')} disabled={!natural}
+              onClick={actualSize ? resetToFit : setActual}>
+              {actualSize ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+              <span>{actualSize ? t('files.fitWindow') : '1:1'}</span>
+            </button>
+          </div>
+        </> : <span role="status" className="chat-image-status chat-image-loading">
           {thumbnail && <img src={thumbnail} alt="" draggable={false} />}{t('files.loadingOriginal')}
         </span>}
     </div>

@@ -88,7 +88,7 @@ async function cliLocations(page) {
   await showAgentView(page, 'Codex');
   await page.locator('.sidebar .workspace-row[data-workspace-id="codex-folder"] .workspace-select').click();
   const codexNotice = page.locator('.host-tools-notice[data-machine-key="local"][data-missing="codex"]');
-  const settings = page.getByRole('dialog', { name: '设置' }), form = settings.locator('[data-cli-paths-machine="local"]');
+  const settings = page.getByRole('region', { name: '设置' }), form = settings.locator('[data-cli-paths-machine="local"]');
   const field = form.getByRole('textbox', { name: 'Codex CLI 的位置（本机）' }), row = form.locator('label[data-cli="codex"]');
   const save = async value => { await field.fill(value); await form.getByRole('button', { name: '保存并检查' }).click(); };
   const open = async () => { await codexNotice.getByRole('button', { name: '设置 CLI 位置' }).click(); await field.waitFor(); };
@@ -102,7 +102,7 @@ async function cliLocations(page) {
   assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), [], 'nothing invalid was saved');
   await save(path.join(root, 'nowhere', 'codex'));
   await row.locator('.pref-cli-result[data-state="problem"]', { hasText: '文件不存在' }).waitFor();
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await codexNotice.locator('.host-tools-problem', { hasText: `${path.join(root, 'nowhere', 'codex')}：文件不存在` }).waitFor();
   await open();
   await save(` ${codexPath} `);
@@ -110,7 +110,7 @@ async function cliLocations(page) {
   assert.equal(await field.inputValue(), codexPath, 'saved as entered, without the spaces');
   assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), [{ kind: 'local', paths: { codex: codexPath } }]);
   await page.screenshot({ path: path.join(results, 'host-check-cli-paths-zh-CN.png') });
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await codexNotice.waitFor({ state: 'detached' });
   const check = await page.evaluate(() => window.desktop.checkHost({ kind: 'local' }));
   assert.equal(check.tools.codex.configured, codexPath);
@@ -118,8 +118,8 @@ async function cliLocations(page) {
   await page.getByRole('button', { name: '界面与连接设置' }).click();
   await settings.locator('nav').getByRole('button', { name: 'CLI 位置', exact: true }).click();
   await save('');
+  await settings.getByRole('button', { name: '关闭设置' }).click();
   await codexNotice.waitFor();
-  await page.keyboard.press('Escape');
   assert.deepEqual(await page.evaluate(() => window.desktop.cliPaths()), []);
   await showAgentView(page, 'Claude Code');
   await sessionRow(page).click();

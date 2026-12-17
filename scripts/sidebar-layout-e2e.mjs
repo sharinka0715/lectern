@@ -203,8 +203,7 @@ async function checkBackgroundRow(row, withOrigin, size) {
 
 async function setFontSize(size) {
   await page.getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  const settings = page.getByRole('dialog', { name: '设置', exact: true });
-  await settings.getByRole('button', { name: '外观', exact: true }).click();
+  const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('界面字号').focus();
   await page.keyboard.press('Home');
   for (let step = 14; step < size; step++) await page.keyboard.press('ArrowRight');
