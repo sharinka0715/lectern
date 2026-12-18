@@ -22,6 +22,7 @@ import { countsSummary } from '../core/background-work';
 import { completeLines } from '../agy/read';
 import { foldersExistScript } from '../agy/discovery';
 import { SendStarts } from '../agy/send-start';
+import { codexOpenRolloutsScript, parseOpenRollouts, pickOpenThread } from './discovery';
 import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
   codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
 import { ZST_COPY_MINUTES, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, turnStarts, zstSweep } from './read';
@@ -63,9 +64,10 @@ import { answerCodexAsync } from './async-answer';
 import { asyncWaiting } from './async-view';
 import { asyncQuestionKey, isAsyncAnswerText, type AsyncQuestionAction, type AsyncQuestionTarget, type AsyncSettled, type CodexAsyncSnapshot } from '../shared/codex-async';
 
-/** The status line Lectern starts Codex with (`-c tui.status_line=…`): what it reads of the running session, the
- * thread id last (36 characters: on a narrow pane it would push the others off). PLAN.md, research/tui.md §8. */
-export const CODEX_STATUS_ITEMS = ['model', 'reasoning', 'run-state', 'context-used', 'five-hour-limit', 'weekly-limit', 'approval-mode', 'permissions', 'fast-mode', 'thread-id'];
+/** The status line Lectern starts Codex with (`-c tui.status_line=…`): what it reads of the running session. The thread
+ * id comes right after the run state: a line cut with "…" loses its last items, and without the whole id a new chat
+ * never finds its rollout (a cut one is read from the process's open files: identifyThread). PLAN.md, research/tui.md §8. */
+export const CODEX_STATUS_ITEMS = ['model', 'reasoning', 'run-state', 'thread-id', 'context-used', 'five-hour-limit', 'weekly-limit', 'approval-mode', 'permissions', 'fast-mode'];
 export const CODEX_STATUS_LINE = `tui.status_line=${JSON.stringify(CODEX_STATUS_ITEMS)}`;
 /** No tips: the startup help and tips, and the turn tips Codex draws under the busy row after 30 s and under some
  * replies (app/turn_tips.rs). Only Lectern's own processes: `-c` overrides the user's config.toml and profiles there. */
@@ -105,6 +107,8 @@ interface ReadState {
 const MAX_OLDER_PAGE = 16 * 1024 * 1024;
 /** How long Codex has after `/quit` to leave its pane before Lectern closes the pane itself. */
 const QUIT_MS = 5000;
+/** How often an unbound pane's open rollout files are read (identifyThread). */
+const IDENTIFY_INTERVAL_MS = 5000;
 
 /** The terminal view: the pane's visible rows, with colours, as the poll captured them. */
 function frame(pane: CodexPane, capture: string): TerminalFrame {
@@ -154,6 +158,8 @@ export class CodexBackend implements CliBackend {
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
   private readonly questionMemos = new Map<string, CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
+  /** When an unbound pane's open rollouts may be read again (identifyThread), by workspace, pane and pid. */
+  private readonly identifyTries = new Map<string, number>();
   /** Settings → Session's "Codex CLI: allow non-blocking questions" (on by default since 2026-12-14; off: only blocking
    * ones, blocking-questions.ts); for launches from now on. */
   private asyncQuestions = true;
@@ -230,10 +236,13 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
   }
   /** The thread a live pane's status line names (thread-id), when it shows; a new chat's pane learns it here. */
   private async follow(workspace: Workspace, pane: CodexPane, screen: CodexScreen | undefined, capture = ''): Promise<string | undefined> {
-    const reported = screen?.statusLine?.threadId?.toLowerCase();
-    if (!pane.sessionId || !codexAlive(pane) || !reported || !UUID.test(reported)) return pane.threadId;
+    const shown = screen?.statusLine?.threadId?.toLowerCase();
+    if (!pane.sessionId || !codexAlive(pane) || !screen) return pane.threadId;
     // A side conversation or a subagent shown in the pane names its own thread there: the pane's stays.
-    if (otherThreadView(capture, screen!)) return pane.threadId;
+    if (otherThreadView(capture, screen)) return pane.threadId;
+    // An unbound pane whose status line shows no whole id (cut with "…" on a narrow pane): its process's own rollout.
+    const reported = shown && UUID.test(shown) ? shown : !pane.threadId ? await this.identifyThread(workspace, pane, screen.statusLine?.threadIdPrefix) : undefined;
+    if (!reported) return pane.threadId;
     if (!pane.threadId) {
       await this.rebind(workspace, pane.id, pane.sessionId, reported);
       this.alias(pane.sessionId, reported);
@@ -246,6 +255,22 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
     pane.sessionId = pane.threadId ? reported : pane.sessionId;
     pane.threadId = reported;
     return reported;
+  }
+  /** The thread an unbound pane's Codex process holds open (discovery.ts pickOpenThread), at most every few seconds a
+   * pane: never by a name's start, a folder or a time alone. */
+  private async identifyThread(workspace: Workspace, pane: CodexPane, prefix: string | undefined): Promise<string | undefined> {
+    const key = `${workspace.id}:${pane.id}:${pane.pid}`, now = Date.now();
+    if ((this.identifyTries.get(key) ?? 0) > now) return;
+    this.identifyTries.set(key, now + IDENTIFY_INTERVAL_MS);
+    try {
+      const { stdout } = await this.transport.run(workspace, codexOpenRolloutsScript(pane.pid), { tag: 'codex.identify', timeoutMs: 15_000 });
+      const open = parseOpenRollouts(stdout.toString('utf8')), thread = pickOpenThread(open, prefix);
+      diagnostic.event('codex.identify', { workspaceId: workspace.id, paneId: pane.id, sessionId: pane.sessionId, prefix, open: open.length, thread });
+      if (thread) this.identifyTries.delete(key);
+      return thread;
+    } catch (error) {
+      diagnostic.event('codex.identify.failed', { workspaceId: workspace.id, paneId: pane.id, error: String(error) }, 'warn');
+    }
   }
   /** The model list a session's status row reads: the one read with its settings file, else the machine's. */
   private sessionCatalog(workspace: Workspace, sessionId: string): ModelCatalog | undefined {
@@ -654,7 +679,9 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         diagnostic.event('codex.read.first_line_pending', { workspaceId: workspace.id, sessionId, size: window.size });
         window = { ...window, same: true, data: Buffer.alloc(0) };
       }
-      const reset = !window.same && (!state || window.missing || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
+      // No file where none was read (a thread not identified yet, a new chat's rollout not written): nothing to rebuild
+      // from, so not a reset, which would clear the turns shown on every poll. A file read before and gone is one.
+      const reset = !window.same && (window.missing ? !!state : !state || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
       let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0;
       if (!window.missing && !window.same) {
         if (reset || !state) {
@@ -699,13 +726,17 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       // No box and no dialog (a full-screen view such as the Agent Command Center a declined folder trust goes back to, a
       // panel, a frame between two of them): nothing can be sent until the box is back, as discovery reads it (paneState).
       const boxless = live && shown === 'unknown' && nativeStatus !== 'busy';
+      // A live pane not bound to its thread whose records are found nowhere (its id cut on screen, its process holding
+      // no one file): the chat says its history is not synced rather than show the pane idle over an old preview.
+      const unlocated = live && !pane!.threadId && window.missing && !loading && !boxless;
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
         : loading || boxless ? 'unknown' : 'idle';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
-          mapping: pane ? 'exact' : 'unbound', status, ...(loading && { statusDetail: t('codex.loading') }) },
+          mapping: pane ? 'exact' : 'unbound', status,
+          ...(loading ? { statusDetail: t('codex.loading') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
         screen: '', viewport: '', jsonl, reset, active: live,
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),

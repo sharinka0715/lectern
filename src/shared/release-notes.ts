@@ -35,6 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.5',
+    features: [],
+    fixes: [
+      ['Codex 状态栏截断线程 ID 时，从窗格进程打开的记录文件识别线程并补齐聊天记录，识别不到时提示历史未同步。',
+        "When Codex's status line cuts the thread ID short, Lectern finds the thread from the file the pane's process holds open and fills in the history."],
+      ['在终端接管并释放 Codex 会话后，Codex 一空闲聊天区就恢复同步，不必再发消息。',
+        'After a released terminal takeover, a Codex chat syncs again as soon as Codex is idle, without another message.'],
+    ],
+  },
+  {
     version: '0.5.4',
     features: [
       ['设置重构为主面板内的 VS Code 风格独立页签，支持实时搜索、「仅看已修改」筛选、两级目录与单项恢复默认。',

@@ -185,3 +185,35 @@ export function codexHistoryProjects(threads: CodexThread[], exists: (folder: st
   return { projects: [...projects.values()].sort((a, b) => (b.latestAt ?? '').localeCompare(a.latestAt ?? '') || a.cwd.localeCompare(b.cwd)),
     scannedFiles: scanned, skippedFiles: 0, truncated: threads.length >= 2000, claudeDir: '~/.codex' };
 }
+
+/** The rollout files a pane's Codex process (its pid and every process under it: npm's launcher runs the native binary
+ * as its child) holds open, one path a line. Codex keeps its thread's rollout open to append to it, so this names the
+ * pane's own thread even when the status line cut its id short (a narrow pane, an older status line order). Linux reads
+ * /proc, macOS lsof. */
+export function codexOpenRolloutsScript(pid: number): string {
+  if (!Number.isInteger(pid) || pid <= 0) return ':';
+  return `lectern_pids=$(ps -A -o pid= -o ppid= 2>/dev/null | awk -v root=${pid} '{ parent[$1] = $2 }
+  END { keep[root] = 1; more = 1; while (more) { more = 0; for (c in parent) if (!(c in keep) && (parent[c] in keep)) { keep[c] = 1; more = 1 } } for (p in keep) print p }')
+[ -n "$lectern_pids" ] || lectern_pids=${pid}
+for lectern_pid in $lectern_pids; do
+  if [ -d "/proc/$lectern_pid/fd" ]; then
+    for lectern_fd in /proc/"$lectern_pid"/fd/*; do readlink "$lectern_fd" 2>/dev/null; done
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -nP -a -p "$lectern_pid" -Fn 2>/dev/null | sed -n 's/^n//p'
+  fi
+done | grep '/rollout-[^/]*\\.jsonl$' | LC_ALL=C sort -u
+:`;
+}
+const OPEN_ROLLOUT = /\/rollout-[^/]*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/iu;
+/** The threads of the open rollout files (codexOpenRolloutsScript), each once. */
+export function parseOpenRollouts(text: string): string[] {
+  return [...new Set(text.split('\n').flatMap(line => { const match = OPEN_ROLLOUT.exec(line.trim()); return match ? [match[1].toLowerCase()] : []; }))];
+}
+/** The pane's thread among the threads its process holds open: the one the status line's cut id starts (`prefix`), or
+ * with no id on screen the only one. Never a guess: two candidates (a subagent's rollout, two ids with the same start)
+ * name none. */
+export function pickOpenThread(threads: readonly string[], prefix?: string): string | undefined {
+  const start = prefix?.toLowerCase();
+  const candidates = start ? threads.filter(thread => thread.startsWith(start)) : threads;
+  return candidates.length === 1 ? candidates[0] : undefined;
+}

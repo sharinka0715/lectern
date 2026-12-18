@@ -1113,6 +1113,17 @@ export class Controller extends EventEmitter {
         hasMore: result.hasMore, skippedHistoryRecords: result.skippedHistoryRecords,
         active: result.active, paneId: result.session.paneId, panePid: result.panePid, rewindStartedAt: result.rewindStartedAt });
       if (!applyScreen) diagnostic.event('controller.screen.skipped', { reason: settingsOverlap ? 'native-input-transaction' : 'history-draining', screenCaptureId: watch.screenCaptureId });
+      // Another CLI's taken-over turn is over: control released, its backend and its screen both say idle at the box, the
+      // records read through. The screen is the conversation's again (an idle box holds no dialog to mistake for prose),
+      // so a turn whose records are not found (a Codex thread not identified yet) does not stay a streaming preview until
+      // the next chat send. Claude Code's panes keep recovery until then (their idle box is read more loosely).
+      if (watch.manualRecovery && cli && !watch.snapshot.terminalControl && !composerOverlap && observedStatus === 'idle'
+          && result.nativeStatus === 'idle' && result.active && !result.hasMore) {
+        watch.manualRecovery = false; this.manualRecoveries.delete(turnKey); this.settingRevision++;
+        diagnostic.event('controller.manual_recovery.settled', { watchId: watch.id, sessionId: watch.sessionId });
+        // The screen of this read was skipped: the next one applies it at once.
+        this.pollSoon = true;
+      }
       watch.display.activity.samples(result.activitySamples ?? []);
       watch.shellSamples?.apply(result.activitySamples ?? [], shownSubagentShells(watch));
       // A viewport belongs to the latest turn. Do not attach it to an older history page.
@@ -2138,7 +2149,8 @@ export class Controller extends EventEmitter {
         if (watch.settingsHandle) this.settingsCache.invalidateSelection(watch.settingsHandle, 'model');
         const control = { token: randomUUID(), paneId };
         // Keep this turn JSONL-only even after release: unknown native dialogs
-        // must not become assistant prose. A new regular chat send clears it.
+        // must not become assistant prose. A new regular chat send clears it, and
+        // for another CLI (Codex) also its idle box once released (pollOnce).
         watch.manualRecovery = true;
         this.manualRecoveries.add(this.recoveryKey(watch.workspace, sessionId));
         this.settingRevision++;
