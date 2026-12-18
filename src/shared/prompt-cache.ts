@@ -1,3 +1,5 @@
+import { autoCompactThresholdsOf, type AutoCompactThresholds } from './compact-threshold';
+
 /** A prompt-cache lifetime Claude Code takes for its requests (2.1.242+ accepts only these). */
 export type PromptCacheTtl = '5m' | '1h';
 /** The prompt-cache lifetimes chosen in Settings → Session: 'default' leaves both to Claude
@@ -44,14 +46,17 @@ export interface LaunchPreferences {
   /** Codex CLI: leave its non-blocking questions (request_user_input_async) on, as Codex has them; on unless turned off
    * (false: the sessions Lectern starts ask with blocking questions only, codex/blocking-questions.ts). */
   codexAsyncQuestions?: boolean;
+  /** Per-CLI custom auto-compact thresholds passed on newly started or reopened conversations (empty = CLI default). */
+  autoCompactThresholds?: Partial<AutoCompactThresholds>;
 }
 
 /** Received preferences with every unknown value at its default. */
-export function launchPreferences(value: Partial<LaunchPreferences> | undefined): Required<LaunchPreferences> {
+export function launchPreferences(value: Partial<LaunchPreferences> | undefined): Required<Omit<LaunchPreferences, 'autoCompactThresholds'>> & { autoCompactThresholds: AutoCompactThresholds } {
   return {
     enableWorkflows: value?.enableWorkflows !== false,
     promptCacheTtlPreset: promptCacheTtlPreset(value?.promptCacheTtlPreset),
     dialogHooks: value?.dialogHooks === true,
     codexAsyncQuestions: value?.codexAsyncQuestions !== false,
+    autoCompactThresholds: autoCompactThresholdsOf(value?.autoCompactThresholds),
   };
 }

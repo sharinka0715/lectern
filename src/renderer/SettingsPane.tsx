@@ -15,6 +15,8 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
+import type { CliKind } from "../shared/cli-kinds";
+import { autoCompactEffectPreview, autoCompactThresholdProblem } from "../shared/compact-threshold";
 import type { DialogHookStatus } from "../shared/dialog-hooks";
 import { MAX_HISTORY_PAGE_MIB, MIN_HISTORY_PAGE_MIB } from "../shared/history-paging";
 import { t, type LocalePreference, type MessageKey } from "../shared/i18n";
@@ -28,6 +30,7 @@ import { useDefaultSettingsFiles } from "./default-settings-files";
 import {
   chatLayoutRanges,
   composerLineRange,
+  desktopState,
   maxConversationWidth,
   previewRanges,
   previewToggles,
@@ -108,6 +111,69 @@ function highlightText(text: string, terms: readonly string[]): ReactNode {
   const parts = text.split(pattern);
   if (parts.length === 1) return text;
   return parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part));
+}
+
+function AutoCompactInput({
+  cli,
+  saved,
+  resetEpoch,
+  ariaLabel,
+  descId,
+  placeholder,
+}: {
+  cli: CliKind;
+  saved: string;
+  resetEpoch: number;
+  ariaLabel: string;
+  descId: string;
+  placeholder: string;
+}) {
+  const [draft, setDraft] = useState(saved);
+  const [showError, setShowError] = useState(false);
+  useEffect(() => { setDraft(saved); setShowError(false); }, [saved, resetEpoch]);
+  const problem = autoCompactThresholdProblem(cli, draft);
+  const preview = autoCompactEffectPreview(cli, draft);
+  const save = (next: string) => {
+    const trimmed = next.trim();
+    if (!autoCompactThresholdProblem(cli, trimmed)) {
+      setDesktop({ autoCompactThresholds: { ...desktopState().autoCompactThresholds, [cli]: trimmed } });
+    }
+  };
+  return (
+    <div className="vsc-compact-field">
+      <input
+        type="text"
+        className="vsc-text-input"
+        data-auto-compact-cli={cli}
+        aria-label={ariaLabel}
+        aria-describedby={descId}
+        aria-invalid={showError && problem ? true : undefined}
+        placeholder={placeholder}
+        value={draft}
+        onChange={e => {
+          const next = e.currentTarget.value;
+          setDraft(next);
+          if (!autoCompactThresholdProblem(cli, next)) {
+            setShowError(false);
+            save(next);
+          }
+        }}
+        onBlur={() => {
+          const trimmed = draft.trim();
+          if (!autoCompactThresholdProblem(cli, trimmed)) {
+            setDraft(trimmed);
+            setShowError(false);
+            save(trimmed);
+          } else {
+            setShowError(true);
+          }
+        }}
+        onKeyDown={e => { if (e.key === "Enter" && problem) setShowError(true); }}
+      />
+      {preview && <code className="vsc-compact-preview">{preview}</code>}
+      {showError && problem && <span className="vsc-field-error" role="alert">{t(problem)}</span>}
+    </div>
+  );
 }
 
 export function SettingsPane({
@@ -730,6 +796,36 @@ export function SettingsPane({
             </label>
           ),
         };
+      case "claudeAutoCompact":
+        return {
+          descId: "claude-auto-compact-help",
+          desc: highlightText(t("prefs.autoCompactClaudeHelp"), terms),
+          control: (
+            <AutoCompactInput
+              cli="claude"
+              saved={settings.autoCompactThresholds.claude}
+              resetEpoch={resetEpoch}
+              ariaLabel={`${t("prefs.subClaude")} — ${t("prefs.autoCompactTitle")}`}
+              descId="claude-auto-compact-help"
+              placeholder={t("prefs.autoCompactPlaceholderTokensOrPct")}
+            />
+          ),
+        };
+      case "agyAutoCompact":
+        return {
+          descId: "agy-auto-compact-help",
+          desc: highlightText(t("prefs.autoCompactAgyHelp"), terms),
+          control: (
+            <AutoCompactInput
+              cli="agy"
+              saved={settings.autoCompactThresholds.agy}
+              resetEpoch={resetEpoch}
+              ariaLabel={`${t("prefs.subAgy")} — ${t("prefs.autoCompactTitle")}`}
+              descId="agy-auto-compact-help"
+              placeholder={t("prefs.autoCompactPlaceholderTokensOrPct")}
+            />
+          ),
+        };
       case "codexAsyncQuestions":
         return {
           descId: "codex-async-questions-help",
@@ -746,6 +842,21 @@ export function SettingsPane({
               />
               <span>{t("prefs.codexAsyncQuestions")}</span>
             </label>
+          ),
+        };
+      case "codexAutoCompact":
+        return {
+          descId: "codex-auto-compact-help",
+          desc: highlightText(t("prefs.autoCompactCodexHelp"), terms),
+          control: (
+            <AutoCompactInput
+              cli="codex"
+              saved={settings.autoCompactThresholds.codex}
+              resetEpoch={resetEpoch}
+              ariaLabel={`${t("prefs.subCodex")} — ${t("prefs.autoCompactTitle")}`}
+              descId="codex-auto-compact-help"
+              placeholder={t("prefs.autoCompactPlaceholderTokensOnly")}
+            />
           ),
         };
       case "cliPaths":

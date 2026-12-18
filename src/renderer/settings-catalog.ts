@@ -8,6 +8,7 @@ import {
   defaultChatLayout,
   defaultPreview,
   defaultSessionOptions,
+  desktopState,
   setDesktop,
   type DesktopState,
 } from "./desktop-state";
@@ -56,6 +57,7 @@ export const PREFERENCE_TREE: readonly CategoryMeta[] = [
       { id: "session.defaults", category: "session", labelKey: "prefs.subDefaults" },
       { id: "session.interaction", category: "session", labelKey: "prefs.subInteraction" },
       { id: "session.claude", category: "session", labelKey: "prefs.subClaude" },
+      { id: "session.agy", category: "session", labelKey: "prefs.subAgy" },
       { id: "session.codex", category: "session", labelKey: "prefs.subCodex" },
       { id: "session.cliPaths", category: "session", labelKey: "cliPaths.tab" },
     ],
@@ -125,7 +127,10 @@ export type SettingItemId =
   | "promptCacheTtl"
   | "dialogHooks"
   | "enableWorkflows"
+  | "claudeAutoCompact"
+  | "agyAutoCompact"
   | "codexAsyncQuestions"
+  | "codexAutoCompact"
   | "cliPaths";
 
 export interface SettingsCheckContext {
@@ -460,6 +465,30 @@ export const SETTING_ITEMS: readonly SettingItemMeta[] = [
     isModified: s => s.enableWorkflows !== defaultSessionOptions.enableWorkflows,
     reset: () => setDesktop({ enableWorkflows: defaultSessionOptions.enableWorkflows }),
   },
+  {
+    id: "claudeAutoCompact",
+    category: "session",
+    subsection: "session.claude",
+    common: true,
+    titleKey: "prefs.autoCompactTitle",
+    descKeys: ["prefs.autoCompactClaudeHelp"],
+    keywords: ["claude", "compact", "autocompact", "threshold", "context", "window", "token", "override", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"],
+    isModified: s => !!s.autoCompactThresholds.claude,
+    reset: () => setDesktop({ autoCompactThresholds: { ...desktopState().autoCompactThresholds, claude: "" } }),
+  },
+
+  // Session & CLIs -> Antigravity
+  {
+    id: "agyAutoCompact",
+    category: "session",
+    subsection: "session.agy",
+    common: true,
+    titleKey: "prefs.autoCompactTitle",
+    descKeys: ["prefs.autoCompactAgyHelp"],
+    keywords: ["antigravity", "agy", "compact", "autocompact", "threshold", "context", "window", "token", "override", "AGY_CLI_AUTO_COMPACT_OVERRIDE"],
+    isModified: s => !!s.autoCompactThresholds.agy,
+    reset: () => setDesktop({ autoCompactThresholds: { ...desktopState().autoCompactThresholds, agy: "" } }),
+  },
 
   // Session & CLIs -> Codex
   {
@@ -471,6 +500,17 @@ export const SETTING_ITEMS: readonly SettingItemMeta[] = [
     keywords: ["codex", "async", "question", "non-blocking", "blocking", "request_user_input"],
     isModified: s => s.codexAsyncQuestions !== defaultSessionOptions.codexAsyncQuestions,
     reset: () => setDesktop({ codexAsyncQuestions: defaultSessionOptions.codexAsyncQuestions }),
+  },
+  {
+    id: "codexAutoCompact",
+    category: "session",
+    subsection: "session.codex",
+    common: true,
+    titleKey: "prefs.autoCompactTitle",
+    descKeys: ["prefs.autoCompactCodexHelp"],
+    keywords: ["codex", "compact", "autocompact", "threshold", "context", "window", "token", "limit", "model_auto_compact_token_limit"],
+    isModified: s => !!s.autoCompactThresholds.codex,
+    reset: () => setDesktop({ autoCompactThresholds: { ...desktopState().autoCompactThresholds, codex: "" } }),
   },
 
   // Session & CLIs -> CLI Paths

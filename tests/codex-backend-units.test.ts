@@ -72,10 +72,12 @@ test('codex threads list: what codex resume lists, by folder; rows read with the
 test('codex panes: Lectern options, the title last (it may hold anything), Codex or its npm launcher alive', () => {
   const SEP = '|~lectern~|';
   const row = ['%3', '123', '/home/user/project', 'lectern-codex-abc', 'codex', '0', '0A2B0000-0000-4000-8000-000000000001', '01a2699b-ae0d-7603-a4dd-5beaef55e1ff',
-    '/home/user/project', '120', '40', '0', '30', '1', '1', `⠋ a title ${SEP} with the separator`].join(SEP);
+    '/home/user/project', '120', '40', '0', '30', '1', '1', '200000', `⠋ a title ${SEP} with the separator`].join(SEP);
   const [pane] = parseCodexPanes(row);
-  assert.deepEqual([pane.sessionId, pane.threadId, pane.bypass, pane.title, codexAlive(pane)],
-    ['0a2b0000-0000-4000-8000-000000000001', '01a2699b-ae0d-7603-a4dd-5beaef55e1ff', true, `⠋ a title ${SEP} with the separator`, true]);
+  assert.deepEqual([pane.sessionId, pane.threadId, pane.bypass, pane.compactLimit, pane.title, codexAlive(pane)],
+    ['0a2b0000-0000-4000-8000-000000000001', '01a2699b-ae0d-7603-a4dd-5beaef55e1ff', true, 200_000, `⠋ a title ${SEP} with the separator`, true]);
+  const [plain] = parseCodexPanes(row.replace(`${SEP}200000${SEP}`, `${SEP}${SEP}`));
+  assert.equal(plain.compactLimit, undefined);
   assert.equal(codexAlive({ ...pane, command: 'node' }), true);
   assert.equal(codexAlive({ ...pane, command: 'sh' }), false);
   assert.equal(codexAlive({ ...pane, dead: true }), false);

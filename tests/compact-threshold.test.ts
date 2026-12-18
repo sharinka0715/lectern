@@ -1,7 +1,22 @@
 // Where Claude Code and Antigravity CLI compact on their own (src/shared/compact-threshold.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agyCompactOverride, agyCompactThreshold, agyModelCompactThreshold, agyObservedCompactThreshold, agyReportsCompactShare, claudeCompactThreshold } from '../src/shared/compact-threshold';
+import {
+  agyCompactOverride,
+  agyCompactThreshold,
+  agyModelCompactThreshold,
+  agyObservedCompactThreshold,
+  agyReportsCompactShare,
+  autoCompactEffectPreview,
+  autoCompactThresholdProblem,
+  autoCompactThresholdsOf,
+  claudeAutoCompactEnv,
+  claudeCompactThreshold,
+  parseAgyAutoCompact,
+  parseClaudeAutoCompact,
+  parseCodexAutoCompact,
+} from '../src/shared/compact-threshold';
+import { defaultSessionOptions, loadDesktopState } from '../src/renderer/desktop-state';
 
 test('Claude Code compacts 33,000 tokens short of its auto-compact window (67,000 with 100,000, measured)', () => {
   assert.deepEqual(claudeCompactThreshold(100000, 'window'), { tokens: 67000, source: 'window' });
@@ -68,4 +83,43 @@ test('AGY_CLI_AUTO_COMPACT_OVERRIDE is read as agy reads it, and what agy ignore
   assert.deepEqual(agyCompactThreshold('Gemini 4 Neon (High)', 1000000, '300K'), { tokens: 300000, source: 'override', override: '300K' });
   assert.deepEqual(agyCompactThreshold('Gemini 4 Neon (High)', 1000000, 'abc'), { tokens: 512000, source: 'model' });
   assert.deepEqual(agyCompactThreshold('my-custom-model', 1000000), { tokens: 256000, source: 'model' });
+});
+
+test('Settings auto-compact threshold parsing, validation, preview, and persistence for all three CLIs', () => {
+  // Claude Code: token counts >= 100,000 → CLAUDE_CODE_AUTO_COMPACT_WINDOW; percentages 1–100% → CLAUDE_AUTOCOMPACT_PCT_OVERRIDE.
+  assert.deepEqual(parseClaudeAutoCompact('200K'), { kind: 'window', tokens: 200_000 });
+  assert.deepEqual(parseClaudeAutoCompact('0.5M'), { kind: 'window', tokens: 500_000 });
+  assert.deepEqual(parseClaudeAutoCompact('100000'), { kind: 'window', tokens: 100_000 });
+  assert.deepEqual(parseClaudeAutoCompact('80%'), { kind: 'percent', percent: '80' });
+  assert.deepEqual(claudeAutoCompactEnv('200K'), { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' });
+  assert.deepEqual(claudeAutoCompactEnv('75%'), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '75' });
+  for (const bad of ['', '99999', '0%', '0.5%', '101%', 'abc', '-200K']) {
+    assert.equal(parseClaudeAutoCompact(bad), undefined, bad);
+    assert.equal(claudeAutoCompactEnv(bad), undefined, bad);
+  }
+  assert.equal(autoCompactThresholdProblem('claude', ''), undefined);
+  assert.equal(autoCompactThresholdProblem('claude', '50K'), 'prefs.autoCompactClaudeInvalid');
+  assert.equal(autoCompactEffectPreview('claude', '200K'), 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000');
+  assert.equal(autoCompactEffectPreview('claude', '80%'), 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80');
+
+  // Antigravity CLI: AGY_CLI_AUTO_COMPACT_OVERRIDE tokens or percentage (<= 100%).
+  for (const good of ['300K', '50k', '0.5M', '500000', '80%', '12.5%']) assert.equal(parseAgyAutoCompact(` ${good} `), good);
+  for (const bad of ['', '0', '0%', '101%', 'abc', '5 K']) assert.equal(parseAgyAutoCompact(bad), undefined, bad);
+  assert.equal(autoCompactThresholdProblem('agy', '150%'), 'prefs.autoCompactAgyInvalid');
+  assert.equal(autoCompactEffectPreview('agy', '300K'), 'AGY_CLI_AUTO_COMPACT_OVERRIDE=300K');
+
+  // Codex CLI: integer tokens >= 1,000 for -c model_auto_compact_token_limit (no percentages).
+  assert.equal(parseCodexAutoCompact('200K'), 200_000);
+  assert.equal(parseCodexAutoCompact('0.25M'), 250_000);
+  assert.equal(parseCodexAutoCompact('1000'), 1_000);
+  for (const bad of ['', '999', '0', '80%', 'abc']) assert.equal(parseCodexAutoCompact(bad), undefined, bad);
+  assert.equal(autoCompactThresholdProblem('codex', '80%'), 'prefs.autoCompactCodexInvalid');
+  assert.equal(autoCompactEffectPreview('codex', '200K'), '-c model_auto_compact_token_limit=200000');
+
+  // Normalization & desktop-state persistence drop invalid entries while keeping valid ones.
+  assert.deepEqual(autoCompactThresholdsOf({ claude: ' 200K ', agy: '80%', codex: '150K' }), { claude: '200K', agy: '80%', codex: '150K' });
+  assert.deepEqual(autoCompactThresholdsOf({ claude: '50K', agy: '150%', codex: '80%' }), { claude: '', agy: '', codex: '' });
+  assert.deepEqual(defaultSessionOptions.autoCompactThresholds, { claude: '', agy: '', codex: '' });
+  const loaded = loadDesktopState({ getItem: () => JSON.stringify({ autoCompactThresholds: { claude: '80%', agy: '300K', codex: 'bad' } }) });
+  assert.deepEqual(loaded.autoCompactThresholds, { claude: '80%', agy: '300K', codex: '' });
 });

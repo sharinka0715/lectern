@@ -71,6 +71,22 @@ test("filterSettingsCatalog searches across categories, highlights @modified, an
   assert.equal(desktopState().fontSize, 16);
   SETTING_ITEMS.find(item => item.id === "fontSize")!.reset!();
   assert.equal(desktopState().fontSize, defaultAppearance.fontSize);
+
+  // Per-CLI auto-compact threshold settings: session.agy subsection, search hit for all 3 CLIs, independent @modified & reset.
+  assert.ok(PREFERENCE_TREE.flatMap(c => c.children).some(sub => sub.id === "session.agy"));
+  const compactHit = filterSettingsCatalog("压缩", false, base);
+  assert.deepEqual(
+    compactHit.items.map(i => i.id).filter(id => id.endsWith("AutoCompact")).sort(),
+    ["agyAutoCompact", "claudeAutoCompact", "codexAutoCompact"],
+  );
+  const compactState = { ...base, autoCompactThresholds: { claude: "200K", agy: "300K", codex: "" } };
+  assert.equal(countModifiedSettings(compactState), 2);
+  setDesktop({ autoCompactThresholds: { claude: "200K", agy: "300K", codex: "180K" } });
+  SETTING_ITEMS.find(item => item.id === "agyAutoCompact")!.reset!();
+  assert.deepEqual(desktopState().autoCompactThresholds, { claude: "200K", agy: "", codex: "180K" });
+  SETTING_ITEMS.find(item => item.id === "claudeAutoCompact")!.reset!();
+  SETTING_ITEMS.find(item => item.id === "codexAutoCompact")!.reset!();
+  assert.deepEqual(desktopState().autoCompactThresholds, { claude: "", agy: "", codex: "" });
 });
 
 test("special tabs (settings and usage) survive closeTabsOutside and open cleanly", () => {

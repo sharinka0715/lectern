@@ -148,6 +148,13 @@ test('the status row: the ring full at the auto-compact threshold, two bars on h
   const custom = codexObservation({ sessionId: 's', line: lineOf('quota/daily.txt'), sample: sampleOf('daily'),
     catalog: catalog('subscription', { autoCompactLimit: 100_000, configured: true }) })!;
   assert.match(tipOf(renderCodex({ statusLineManaged: true, statusLine: custom }), context, 'data-tip-detail')!, /model_auto_compact_token_limit = 100000/);
+  // A per-pane `-c model_auto_compact_token_limit=...` override takes precedence over catalog/config, still capped at 90% of W.
+  const perPane = codexObservation({ sessionId: 's', line: lineOf('quota/daily.txt'), sample: sampleOf('daily'),
+    catalog: catalog('subscription', { autoCompactLimit: 150_000, configured: true }), compactLimit: 120_000 })!;
+  assert.deepEqual(perPane.compactThreshold, { tokens: 120_000, source: 'override', setting: 'model_auto_compact_token_limit = 120000' });
+  const capped = codexObservation({ sessionId: 's', line: lineOf('quota/daily.txt'), sample: sampleOf('daily'),
+    catalog: catalog('subscription'), compactLimit: 900_000 })!;
+  assert.deepEqual(capped.compactThreshold, { tokens: 180_000, source: 'model' });
 });
 
 test('the status row: the weekly window alone, no windows, a gateway', () => {

@@ -38,7 +38,7 @@ import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-t
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
 import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveSegmentsScript, agyStepAnchorScript, ancestorTipBefore, findLineInLineage, parseAgyParentRefs, parseAncestorTail, parseResolvedSegments, planAncestorTail, primeSegment, singleAgyLineage, type AgyForkParent, type AgyLineage } from './lineage';
 import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
-import { agyCompactOverride, agyObservedCompactThreshold } from '../shared/compact-threshold';
+import { agyCompactOverride, agyObservedCompactThreshold, parseAgyAutoCompact } from '../shared/compact-threshold';
 import { countsSummary } from '../core/background-work';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
@@ -144,6 +144,9 @@ export class AgyBackend implements CliBackend {
   /** Dynamically observed auto-compact thresholds (`total_input_tokens / used_percentage` on agy >= 1.5.30),
    * keyed by target + normalized model name, so 0% new chats and 100%-clamped samples reuse the measured limit. */
   private readonly compactThresholds = new Map<string, number>();
+  /** Custom AGY_CLI_AUTO_COMPACT_OVERRIDE from Settings → Session (empty = leave to agy / shell env). */
+  private compactOverride = '';
+  setCompactThreshold(value: string): void { this.compactOverride = parseAgyAutoCompact(value) ?? ''; }
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -379,8 +382,9 @@ export class AgyBackend implements CliBackend {
         // exec: when agy exits the pane goes with it, never back to an interactive shell. Before that the pane notes
         // whether its environment, which agy gets, names an enterprise model gateway.
         const gateway = `case "\${AGY_LLM_GATEWAY_URL:-}" in ('') ;; (*) tmux set-option -p -t "$TMUX_PANE" ${PANE_GATEWAY} 1 ;; esac`;
+        const compact = this.compactOverride ? `AGY_CLI_AUTO_COMPACT_OVERRIDE=${q(this.compactOverride)}; export AGY_CLI_AUTO_COMPACT_OVERRIDE; ` : '';
         // The pane's PATH is the tmux server's own: it sets the one Lectern's commands use (where agy is, transport.ts).
-        const shell = `${this.transport.environment(workspace)}${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
+        const shell = `${this.transport.environment(workspace)}${compact}${register}; ${gateway}; exec ${argv.map(q).join(' ')}`;
         const name = `${AGY_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
         const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(conversation ? [[PANE_CONVERSATION, conversation]] : []),
           ...(model ? [[PANE_MODEL, model]] : []), ...(choices.effort ? [[PANE_EFFORT, choices.effort]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]

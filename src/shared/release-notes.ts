@@ -37,6 +37,8 @@ export const releaseNotes: ReleaseNote[] = [
   {
     version: '0.5.5',
     features: [
+      ['会话设置新增 Claude Code、Antigravity 与 Codex 自动压缩阈值配置，新建或重新打开对话时动态覆盖生效。',
+        'Added per-CLI auto-compact threshold settings for Claude Code, Antigravity, and Codex, applied dynamically when starting or reopening conversations.'],
       ['文件树与预览右上角及右键菜单新增「在 VS Code 中打开」（仅本机已安装时显示），支持本地路径、行号定位与 SSH 远程打开。',
         'Added "Open in VS Code" to file tree and preview toolbars and context menus when installed, supporting local files, line jumping, and SSH Remote paths.'],
     ],

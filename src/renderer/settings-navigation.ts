@@ -5,7 +5,7 @@ export type SettingsCategoryId = "common" | "appearance" | "chat" | "session" | 
 export type SettingsSubsectionId =
   | "appearance.theme" | "appearance.density" | "appearance.sidebar" | "appearance.pet"
   | "chat.layout" | "chat.messages" | "chat.preview" | "chat.history"
-  | "session.defaults" | "session.interaction" | "session.claude" | "session.codex" | "session.cliPaths";
+  | "session.defaults" | "session.interaction" | "session.claude" | "session.agy" | "session.codex" | "session.cliPaths";
 export type SettingsSectionId = SettingsCategoryId | SettingsSubsectionId;
 
 export interface SettingsNavRequest {

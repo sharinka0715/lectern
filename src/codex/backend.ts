@@ -23,8 +23,9 @@ import { completeLines } from '../agy/read';
 import { foldersExistScript } from '../agy/discovery';
 import { SendStarts } from '../agy/send-start';
 import { codexOpenRolloutsScript, parseOpenRollouts, pickOpenThread } from './discovery';
-import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
+import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_COMPACT, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
   codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
+import { parseCodexAutoCompact } from '../shared/compact-threshold';
 import { ZST_COPY_MINUTES, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, turnStarts, zstSweep } from './read';
 import { FIRST_EXTRA_BYTES, FIRST_SCREEN, MAX_EXTRA_BYTES, firstScreenPart, historyPage, screenCount, screenFull, type PageLine, type TurnPage } from './first-screen';
 import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
@@ -167,6 +168,9 @@ export class CodexBackend implements CliBackend {
    * those Codex dropped while their turn ran (shared/codex-async.ts AsyncSettled), by asyncQuestionKey. */
   private readonly asyncMemos = new Map<string, { pid: number; settled: Map<string, AsyncSettled>; emptyReads: number }>();
   setAsyncQuestions(allowed: boolean): void { this.asyncQuestions = allowed; }
+  /** Custom model_auto_compact_token_limit from Settings → Session (undefined = leave to Codex config/catalog). */
+  private compactLimit?: number;
+  setCompactThreshold(value: string): void { this.compactLimit = parseCodexAutoCompact(value); }
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly command = 'codex',
     /** Refuses with what to install when the machine lacks tmux or Codex CLI (Backend.requireTools). */
@@ -462,8 +466,11 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         // Blocking questions answer in Default mode too (Codex offers request_user_input there either way and answers it
         // "unavailable" without the feature); the non-blocking ones go only when the user turned them off.
         const blocking = !this.asyncQuestions;
+        const compact = this.compactLimit;
         const argv = [this.command, ...(thread ? ['resume', thread] : []), ...codexLaunchArgs(true), ...(profile ? ['--profile', profile.name] : []), ...(model ? ['-m', model] : []),
-          ...(choices.effort ? ['-c', `model_reasoning_effort="${choices.effort}"`] : []), ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : [])];
+          ...(choices.effort ? ['-c', `model_reasoning_effort="${choices.effort}"`] : []),
+          ...(compact ? ['-c', `model_auto_compact_token_limit=${compact}`] : []),
+          ...(bypass ? ['--dangerously-bypass-approvals-and-sandbox'] : [])];
         const watch = profile ? codexProfileWatch(profile, t('codexSettings.notStarted')) : '';
         // Blocking questions only: the catalog copy's `-c model_catalog_json=…` comes in "$@" (blocking-questions.ts).
         const catalog = blocking ? codexCatalogPrelude({ command: this.command, ...(profile && { profileFile: profile.copy ? q(profile.copy)
@@ -471,7 +478,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         // The pane's PATH is the tmux server's own: it sets the one Lectern's commands use (where codex is, transport.ts).
         const shell = `${this.transport.environment(workspace)}${watch}${catalog}COLORTERM=truecolor; export COLORTERM; exec ${argv.map(q).join(' ')} "$@"`;
         const name = `${CODEX_SESSION_PREFIX}${sessionId.slice(0, 8)}-${randomUUID().slice(0, 6)}`;
-        const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(thread ? [[PANE_THREAD, thread]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : [])]
+        const options = [[PANE_SESSION, sessionId], [PANE_CWD, location.cwd], ...(thread ? [[PANE_THREAD, thread]] : []), ...(bypass ? [[PANE_BYPASS, '1']] : []),
+          ...(compact ? [[PANE_COMPACT, String(compact)]] : [])]
           .flatMap(([option, value]) => [';', 'set-option', '-p', '-t', `${name}:`, option, value]);
         const { stdout } = await this.transport.run(workspace, this.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', name,
           '-c', location.cwd, `sh -c ${q(shell)}`, ...options), { tag: 'codex.launch' });
@@ -717,7 +725,8 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const nativeWaitingFor = nativeStatus === 'waiting' ? waitingFor(screen!) ?? 'dialog open' : undefined;
       // Model, level, context against where Codex compacts, quota (observation.ts), with the machine's list once read.
       const catalog = this.sessionCatalog(workspace, sessionId);
-      const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog }) : undefined;
+      const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog,
+        ...(pane?.compactLimit && { compactLimit: pane.compactLimit }) }) : undefined;
       const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
       const asyncState = live ? this.asyncState(pane!, screen!, state?.topology.turn) : undefined;
       // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message

@@ -255,7 +255,8 @@ export class Backend {
   /** The backend of each CLI other than Claude Code, which this class runs itself (cli-backend.ts): its folders'
    * operations go there (cli). A CLI without one is refused. */
   private readonly cliBackends: { readonly [K in CliAgent]?: CliBackend };
-  /** For Settings → Session's Codex CLI option (setLaunchPreferences). */
+  /** For Settings → Session's per-CLI options (setLaunchPreferences). */
+  private readonly agyBackend: AgyBackend;
   private readonly codexBackend: CodexBackend;
   /** Codex and Antigravity account switching on a machine (backend/accounts.ts). */
   readonly accounts: AccountOps;
@@ -287,6 +288,7 @@ export class Backend {
           settingsFile: (workspace, session) => memory.get(workspace, session)?.settingsFile,
           saveSettingsFile: (workspace, session, file, inherit) => memory.save(workspace, session, file, inherit) } : undefined);
     this.cliBackends = { agy, codex };
+    this.agyBackend = agy;
     this.codexBackend = codex;
     this.accounts = new AccountOps(this.transport, { codex: options.codexCommand ?? 'codex', agy: options.agyCommand ?? 'agy' }, options.accountsKeychain);
   }
@@ -317,7 +319,9 @@ export class Backend {
   /** Applies to processes Lectern starts from now on; running ones keep theirs. */
   setLaunchPreferences(preferences: Partial<LaunchPreferences>): void {
     this.launchPreferences = launchPreferences(preferences);
+    this.agyBackend.setCompactThreshold(this.launchPreferences.autoCompactThresholds.agy);
     this.codexBackend.setAsyncQuestions(this.launchPreferences.codexAsyncQuestions);
+    this.codexBackend.setCompactThreshold(this.launchPreferences.autoCompactThresholds.codex);
   }
   /** Whether processes started from now on get the recording hooks (dialog-hooks.ts). */
   dialogHooksEnabled(): boolean { return this.launchPreferences.dialogHooks; }

@@ -293,9 +293,11 @@ function ChatPane({ view, resumes, setResume }: {
   }, [primary, prefs.theme]);
   useEffect(() => {
     if (primary) void window.desktop?.setLaunchPreferences?.({ enableWorkflows: prefs.enableWorkflows,
-      promptCacheTtlPreset: prefs.promptCacheTtlPreset, dialogHooks: prefs.dialogHooks, codexAsyncQuestions: prefs.codexAsyncQuestions })
+      promptCacheTtlPreset: prefs.promptCacheTtlPreset, dialogHooks: prefs.dialogHooks, codexAsyncQuestions: prefs.codexAsyncQuestions,
+      autoCompactThresholds: prefs.autoCompactThresholds })
       .catch(error => reportActionError(error, "同步会话启动选项失败"));
-  }, [primary, prefs.enableWorkflows, prefs.promptCacheTtlPreset, prefs.dialogHooks, prefs.codexAsyncQuestions]);
+  }, [primary, prefs.enableWorkflows, prefs.promptCacheTtlPreset, prefs.dialogHooks, prefs.codexAsyncQuestions,
+    prefs.autoCompactThresholds.claude, prefs.autoCompactThresholds.agy, prefs.autoCompactThresholds.codex]);
   useLayoutEffect(() => {
     if (!primary) return;
     return window.desktop?.onPetFallback?.(key => {

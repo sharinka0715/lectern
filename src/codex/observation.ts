@@ -73,6 +73,8 @@ export interface CodexObservationInput {
   sample?: CodexTokenSample;
   /** The machine's list (codexModelCatalog), for the model's slug, window and auto-compact limit. */
   catalog?: ModelCatalog;
+  /** Per-pane `-c model_auto_compact_token_limit=<tokens>` passed by Lectern at launch (overrides catalog/config). */
+  compactLimit?: number;
   /** Seconds since the epoch (tests). */
   now?: number;
 }
@@ -87,11 +89,14 @@ export interface CodexObservationInput {
  * reply the status line's "Context N% used" stands in (Codex counts it past a fixed 12,000-token baseline).
  */
 export function codexObservation(input: CodexObservationInput): NativeStatusLineObservation | undefined {
-  const { sessionId, line, sample, catalog, now = Date.now() / 1000 } = input;
+  const { sessionId, line, sample, catalog, compactLimit, now = Date.now() / 1000 } = input;
   const row = line?.model !== undefined ? catalog?.models.find(item => item.label === line.model || item.value === line.model) : undefined;
   const modelId = row?.value ?? line?.model;
   if (!modelId) return;
-  const context = catalog?.codex?.context[modelId];
+  const baseContext = catalog?.codex?.context[modelId];
+  const context = compactLimit !== undefined && compactLimit > 0
+    ? { ...baseContext, autoCompactLimit: compactLimit, configured: true }
+    : baseContext;
   const capacity = sample?.windowTokens ?? codexReportedWindow(context);
   const threshold = codexCompactThreshold(context, capacity);
   const route: CodexRoute | undefined = catalog?.codex?.route;

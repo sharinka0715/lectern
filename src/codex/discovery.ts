@@ -23,10 +23,12 @@ export const PANE_SESSION = '@lectern_codex_session';
 export const PANE_THREAD = '@lectern_codex_thread';
 export const PANE_CWD = '@lectern_codex_cwd';
 export const PANE_BYPASS = '@lectern_codex_bypass';
+/** Custom model_auto_compact_token_limit Lectern passed with `-c` when starting this pane. */
+export const PANE_COMPACT = '@lectern_codex_compact';
 // The title last: Codex sets it (its activity, the thread's name), which may hold anything.
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}',
   `#{${PANE_SESSION}}`, `#{${PANE_THREAD}}`, `#{${PANE_CWD}}`, '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{cursor_flag}',
-  `#{${PANE_BYPASS}}`, '#{pane_title}'].join(SEP);
+  `#{${PANE_BYPASS}}`, `#{${PANE_COMPACT}}`, '#{pane_title}'].join(SEP);
 
 export interface CodexPane {
   id: string; pid: number; cwd: string; sessionName: string; command: string; dead: boolean;
@@ -38,6 +40,8 @@ export interface CodexPane {
   width: number; height: number; cursorX: number; cursorY: number; cursorVisible: boolean;
   /** Started with --dangerously-bypass-approvals-and-sandbox. */
   bypass: boolean;
+  /** Started with -c model_auto_compact_token_limit=<tokens> from Settings → Session. */
+  compactLimit?: number;
   /** The terminal title Codex sets (a spinner while it works, "[ ! ] Action Required" while it waits). */
   title: string;
 }
@@ -49,12 +53,13 @@ export function codexPaneProbe(tmux: (...args: string[]) => string): string {
 export function parseCodexPanes(text: string): CodexPane[] {
   return text.split('\n').flatMap(line => {
     const parts = line.split(SEP);
-    if (parts.length < 16 || !/^%\d+$/.test(parts[0])) return [];
-    const [id, pid, cwd, sessionName, command, dead, session, thread, boundCwd, width, height, cursorX, cursorY, cursorFlag, bypass] = parts;
+    if (parts.length < 17 || !/^%\d+$/.test(parts[0])) return [];
+    const [id, pid, cwd, sessionName, command, dead, session, thread, boundCwd, width, height, cursorX, cursorY, cursorFlag, bypass, compact] = parts;
+    const compactLimit = /^\d+$/.test(compact) && +compact > 0 ? +compact : undefined;
     return [{ id, pid: +pid, cwd, sessionName, command, dead: dead === '1',
       ...(UUID.test(session) && { sessionId: session.toLowerCase() }), ...(UUID.test(thread) && { threadId: thread.toLowerCase() }),
       ...(boundCwd && { boundCwd }), width: +width, height: +height, cursorX: +cursorX, cursorY: +cursorY, cursorVisible: cursorFlag === '1',
-      bypass: bypass === '1', title: parts.slice(15).join(SEP) }];
+      bypass: bypass === '1', ...(compactLimit && { compactLimit }), title: parts.slice(16).join(SEP) }];
   });
 }
 /** Codex runs as the pane's process (the launch shell execs it; npm's launcher execs the native binary where Node can,

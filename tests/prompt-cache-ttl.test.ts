@@ -21,9 +21,11 @@ test('the prompt-cache setting is one of four presets; anything else is the defa
   assert.deepEqual(promptCacheTtls('both-1h'), { main: '1h', other: '1h' });
   assert.deepEqual(promptCacheTtls('main-1h-other-5m'), { main: '1h', other: '5m' });
   assert.equal(promptCacheTtls('main-5m-other-1h'), undefined);
-  assert.deepEqual(launchPreferences(undefined), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true });
-  assert.deepEqual(launchPreferences({ enableWorkflows: false, promptCacheTtlPreset: 'both-1h' }), { enableWorkflows: false, promptCacheTtlPreset: 'both-1h', dialogHooks: false, codexAsyncQuestions: true });
-  assert.deepEqual(launchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'x' as never }), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true });
+  const emptyCompact = { claude: '', agy: '', codex: '' };
+  assert.deepEqual(launchPreferences(undefined), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true, autoCompactThresholds: emptyCompact });
+  assert.deepEqual(launchPreferences({ enableWorkflows: false, promptCacheTtlPreset: 'both-1h' }), { enableWorkflows: false, promptCacheTtlPreset: 'both-1h', dialogHooks: false, codexAsyncQuestions: true, autoCompactThresholds: emptyCompact });
+  assert.deepEqual(launchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'x' as never }), { enableWorkflows: true, promptCacheTtlPreset: 'default', dialogHooks: false, codexAsyncQuestions: true, autoCompactThresholds: emptyCompact });
+  assert.deepEqual(launchPreferences({ enableWorkflows: true, autoCompactThresholds: { claude: '200K', agy: '300K', codex: '150K' } }).autoCompactThresholds, { claude: '200K', agy: '300K', codex: '150K' });
   // The recording hooks are off unless turned on with exactly true.
   for (const value of [undefined, 'true', 1, null, {}]) assert.equal(launchPreferences({ enableWorkflows: true, dialogHooks: value as never }).dialogHooks, false);
   assert.equal(launchPreferences({ enableWorkflows: true, dialogHooks: true }).dialogHooks, true);
@@ -131,6 +133,20 @@ test('new and resumed chats get the chosen preset\'s cache lifetimes in --settin
     backend.setLaunchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'both-5m' });
     const short = await backend.createSession(workspace);
     assert.deepEqual((await launches(short.id, 1))[0].settings.env, { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m', CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: '5m' });
+    // Auto-compact threshold merges cleanly into --settings env on create and resume, and disappears when cleared.
+    backend.setLaunchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'both-5m', autoCompactThresholds: { claude: '200K' } });
+    const withWindow = await backend.createSession(workspace);
+    assert.deepEqual((await launches(withWindow.id, 1))[0].settings.env, {
+      CLAUDE_CODE_PROMPT_CACHE_TTL: '5m',
+      CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: '5m',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000',
+    });
+    backend.setLaunchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'default', autoCompactThresholds: { claude: '80%' } });
+    await resume(withWindow.id);
+    assert.deepEqual((await launches(withWindow.id, 2))[1].settings.env, { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '80' });
+    backend.setLaunchPreferences({ enableWorkflows: true, promptCacheTtlPreset: 'default', autoCompactThresholds: { claude: '' } });
+    await resume(withWindow.id);
+    assert.equal('env' in (await launches(withWindow.id, 3))[2].settings, false);
   } finally {
     await backend.dispose();
     privateServer.cleanup();

@@ -459,9 +459,43 @@
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
 }
-.vsc-item-control input[type="number"]:focus-visible {
+.vsc-item-control input[type="number"]:focus-visible,
+.vsc-item-control .vsc-text-input:focus-visible {
   outline: none;
   box-shadow: var(--field-ring-focus);
+}
+.vsc-item-control .vsc-text-input {
+  width: 210px;
+  height: var(--ctl-h);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--page-surface);
+  box-shadow: var(--field-ring);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--text-label);
+}
+.vsc-item-control .vsc-text-input[aria-invalid="true"] {
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.vsc-compact-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vsc-compact-preview {
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--secondary-text);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+}
+.vsc-field-error {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--danger);
 }
 .vsc-unit {
   font-size: var(--text-meta);

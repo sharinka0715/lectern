@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ChatView } from "../shared/types";
 import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
+import { autoCompactThresholdsOf, defaultAutoCompactThresholds, type AutoCompactThresholds } from "../shared/compact-threshold";
 import { defaultLaunchModes, defaultLaunchModesOf, type DefaultLaunchModes } from "../shared/launch-defaults";
 import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
 import { DEFAULT_SIDEBAR_INITIAL_COUNT, DEFAULT_SIDEBAR_MORE_COUNT, sidebarInitialCount, sidebarMoreCount } from '../shared/sidebar-paging';
@@ -227,6 +228,8 @@ export interface DesktopState extends ChatLayout, PreviewSettings {
   codexQuestionsRev: number;
   /** Default launch mode for new chats, per CLI (normal vs full access; Settings → Session). */
   defaultLaunchMode: DefaultLaunchModes;
+  /** Custom auto-compact threshold per CLI passed on launch/reopen (empty = CLI default; Settings → Session). */
+  autoCompactThresholds: AutoCompactThresholds;
   warnSettingsOverrides: boolean;
   historyPageMiB: number;
   showCacheTtl: boolean;
@@ -292,7 +295,7 @@ export const defaultAppearance = {
   showSubscriptionQuota: true,
   quotaTimeZone: "",
 } as const;
-export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true, defaultLaunchMode: defaultLaunchModes() } as const;
+export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true, defaultLaunchMode: defaultLaunchModes(), autoCompactThresholds: defaultAutoCompactThresholds() } as const;
 const defaults: DesktopState = {
   ...defaultAppearance,
   ...defaultSessionOptions,
@@ -490,6 +493,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       codexAsyncQuestions: Number.isInteger(p.codexQuestionsRev) && p.codexQuestionsRev >= codexQuestionsRevision ? p.codexAsyncQuestions !== false : true,
       codexQuestionsRev: codexQuestionsRevision,
       defaultLaunchMode: defaultLaunchModesOf(p.defaultLaunchMode),
+      autoCompactThresholds: autoCompactThresholdsOf(p.autoCompactThresholds),
       warnSettingsOverrides: p.warnSettingsOverrides !== false,
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,

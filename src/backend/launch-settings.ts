@@ -1,3 +1,4 @@
+import { claudeAutoCompactEnv, type AutoCompactThresholds } from '../shared/compact-threshold';
 import { promptCacheTtls, type PromptCacheTtlPreset } from '../shared/prompt-cache';
 import type { ExecutionMode } from '../core/session-telemetry';
 
@@ -9,13 +10,16 @@ export type DefaultPermissionMode = Exclude<ExecutionMode, 'bypassPermissions' |
  * Without a custom file, Claude Code receives this layer as inline JSON. */
 export function launchSettings(options: {
   statusLine?: object; enableWorkflows: boolean; promptCacheTtlPreset?: PromptCacheTtlPreset;
+  /** Per-CLI custom auto-compact thresholds; only the Claude Code entry applies here. */
+  autoCompactThresholds?: Partial<AutoCompactThresholds>;
   /** Recording hooks for question and permission dialogs (dialog-hooks.ts), only when the user
    * turned them on, and only for a conversation's own process: none otherwise, not even a key. */
   hooks?: object;
   /** Permission mode to preserve when resuming a forked original conversation (defaults to 'auto'). */
   defaultMode?: DefaultPermissionMode;
 }): Record<string, unknown> {
-  const env = promptCacheEnv(options.promptCacheTtlPreset);
+  const env = { ...promptCacheEnv(options.promptCacheTtlPreset), ...claudeAutoCompactEnv(options.autoCompactThresholds?.claude) };
+  const hasEnv = Object.keys(env).length > 0;
   return {
     ...options.statusLine,
     // Pro plans start with dynamic workflows off, which hides /effort's Ultracode.
@@ -27,14 +31,8 @@ export function launchSettings(options: {
     // with permissions.disableAutoMode in user, project or managed settings)
     // Claude Code starts in manual mode and tool permissions show as cards.
     permissions: { defaultMode: options.defaultMode ?? 'auto' },
-    // `env` carries only the prompt-cache lifetimes the user chose in Lectern. Auto
-    // mode's safety check stays where Claude Code puts it (on the server, free of
-    // charge, with a direct Anthropic connection). Through a gateway that does not pass
-    // it through, Claude Code says so in a dialog (the billing notice in 2.1.300–2.1.310,
-    // "Auto mode can't check actions" from 2.1.321), which Lectern shows as a card
-    // (core/auto-mode-screen.ts). A user who wants the local check sets
-    // CLAUDE_CODE_AUTO_MODE_SERVER=0 in their shell or settings themselves.
-    ...(env && { env }),
+    // `env` carries only the prompt-cache lifetimes and auto-compact threshold the user chose in Lectern.
+    ...(hasEnv && { env }),
     ...(options.hooks && { hooks: options.hooks }),
   };
 }

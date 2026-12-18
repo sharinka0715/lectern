@@ -582,6 +582,33 @@ try {
     await card.getByRole("button", { name: "恢复默认", exact: true }).click();
   }
   assert.equal(await slider.evaluate(el => el.valueAsNumber), 100);
+  // Per-CLI auto-compact thresholds: search all 3, preview env/flag, validate invalid Codex %, persist & reset.
+  const search = appearance.getByRole("searchbox", { name: "搜索设置" });
+  await search.fill("自动压缩阈值");
+  for (const id of ["claudeAutoCompact", "agyAutoCompact", "codexAutoCompact"])
+    await appearance.locator(`[data-setting-id="${id}"]`).waitFor();
+  const claudeCompact = appearance.locator('[data-auto-compact-cli="claude"]');
+  const agyCompact = appearance.locator('[data-auto-compact-cli="agy"]');
+  const codexCompact = appearance.locator('[data-auto-compact-cli="codex"]');
+  await claudeCompact.fill("200K");
+  assert.equal(await appearance.locator('[data-setting-id="claudeAutoCompact"] .vsc-compact-preview').innerText(), "CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000");
+  await agyCompact.fill("300K");
+  assert.equal(await appearance.locator('[data-setting-id="agyAutoCompact"] .vsc-compact-preview').innerText(), "AGY_CLI_AUTO_COMPACT_OVERRIDE=300K");
+  await codexCompact.fill("80%");
+  await codexCompact.blur();
+  await appearance.locator('[data-setting-id="codexAutoCompact"] [role="alert"]').waitFor();
+  await codexCompact.fill("180K");
+  assert.equal(await appearance.locator('[data-setting-id="codexAutoCompact"] .vsc-compact-preview').innerText(), "-c model_auto_compact_token_limit=180000");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("lectern.desktop.preferences.v1")).autoCompactThresholds),
+    { claude: "200K", agy: "300K", codex: "180K" });
+  for (const id of ["claudeAutoCompact", "agyAutoCompact", "codexAutoCompact"]) {
+    const card = appearance.locator(`[data-setting-id="${id}"]`);
+    await card.hover();
+    await card.getByRole("button", { name: "恢复默认", exact: true }).click();
+  }
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("lectern.desktop.preferences.v1")).autoCompactThresholds),
+    { claude: "", agy: "", codex: "" });
+  await search.fill("");
   await appearance.getByRole("button", { name: "关闭设置" }).click();
   await page.reload();
   await expectText("primary", 0);
