@@ -35,6 +35,17 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.5',
+    features: [
+      ['文件树与预览右上角及右键菜单新增「在 VS Code 中打开」（仅本机已安装时显示），支持本地路径、行号定位与 SSH 远程打开。',
+        'Added "Open in VS Code" to file tree and preview toolbars and context menus when installed, supporting local files, line jumping, and SSH Remote paths.'],
+    ],
+    fixes: [
+      ['Antigravity CLI 1.5.30 及以上改为从状态栏比例动态精确反推并缓存自动压缩阈值，同步更新 1.6.0 模型兜底表。',
+        'Dynamically derives and caches the auto-compact threshold from the Antigravity CLI 1.5.30+ status line and updates the 1.6.0 model fallback table.'],
+    ],
+  },
+  {
     version: '0.5.4',
     features: [
       ['设置重构为主面板内的 VS Code 风格独立页签，支持实时搜索、「仅看已修改」筛选、两级目录与单项恢复默认。',
