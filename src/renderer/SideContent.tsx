@@ -5,6 +5,7 @@ import type { Workspace } from "../shared/types";
 import { ActivityList, findTask, useTaskGroups, type TaskOpen } from "./ActivityList";
 import { Tally } from "./ActivityPanel";
 import type { LineRange } from "./artifact-paths";
+import { showToast } from "./ContextMenu";
 import { chatTabIn, focusChat, openChat, updateSidePanel, useDesktopState, type SideOwner, type SideTab } from "./desktop-state";
 import { FileTree } from "./FileTree";
 import { FileView } from "./FileView";
@@ -15,6 +16,7 @@ import { closedSide, patchedSide, sideShows, type SideOpenOptions } from "./tabs
 import { tabTitle } from "./chat-tabs";
 import type { TaskEntry } from "./task-entries";
 import { TaskOutputDetail } from "./TaskOutputDetail";
+import { VsCodeIcon } from "./VsCodeIcon";
 import { localeTag, t } from "../shared/i18n";
 
 /** A task tab's activity: its id is the task column's key (a subagent's may be `agent:<agent id>`). */
@@ -94,23 +96,34 @@ function TaskTab({ tab, owner, chat, title }: { tab: SideTab; owner: SideOwner; 
 }
 
 /** A conversation's 文件 tab: its working folder as a tree; its open folders kept with the tab. */
-function FilesTab({ tab, owner, workspace, title, platform, demo }: { tab: SideTab; owner: SideOwner; workspace?: Workspace; title: string; platform: string; demo: boolean }) {
+function FilesTab({ tab, owner, workspace, title, platform, demo, vscode }: { tab: SideTab; owner: SideOwner; workspace?: Workspace; title: string; platform: string; demo: boolean; vscode: boolean }) {
   const two = useDesktopState().side.groups.length > 1;
   const [refresh, setRefresh] = useState(0);
   const [count, setCount] = useState<number>();
   const expanded = tab.expanded ?? [];
   const setExpanded = useCallback((paths: string[]) => updateSidePanel(panel => patchedSide(panel, tab.key, { expanded: paths })), [tab.key]);
+  const openInVsCode = async () => {
+    if (!workspace) return;
+    try {
+      await window.desktop.openArtifactInVsCode(workspace.id, ".", { kind: "directory" });
+    } catch (error) {
+      const msg = String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+      showToast(msg, 4500);
+    }
+  };
   return <div className="side-slot side-files">
     <div className="side-crumbs"><div className="side-path"><ChatCrumb owner={owner} title={title} />
       <span title={workspace?.cwd}><span>{workspace?.name ?? ""}</span></span></div>
       {count !== undefined && <span className="side-facts">{t("files.itemCount", { count })}</span>}
       <span className="side-tools">
+        {vscode && workspace && <button type="button" className="side-tool" disabled={demo} aria-label={t("files.openInVsCode")}
+          title={t(workspace.kind === "ssh" ? "files.openInVsCodeSshHint" : "files.openInVsCode")} onClick={() => void openInVsCode()}><VsCodeIcon /></button>}
         <button type="button" className="side-tool" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={() => setRefresh(value => value + 1)}><RefreshCw /></button>
         <button type="button" className="side-tool" aria-label={t("files.collapseAll")} title={t("files.collapseAll")} disabled={!expanded.length}
           onClick={() => setExpanded([])}><ListCollapse /></button>
       </span>
     </div>
-    {workspace ? <FileTree workspaceId={workspace.id} local={workspace.kind === "local"} platform={platform} demo={demo} expanded={expanded} onExpanded={setExpanded} refresh={refresh} onCount={setCount}
+    {workspace ? <FileTree workspaceId={workspace.id} local={workspace.kind === "local"} platform={platform} demo={demo} vscode={vscode} expanded={expanded} onExpanded={setExpanded} refresh={refresh} onCount={setCount}
       onOpen={(path, how) => openFile(workspace, tab.key)(path, undefined, { ...how, beside: how.beside || two })} /> : <p className="side-note">{t("files.reading")}</p>}
   </div>;
 }
@@ -131,7 +144,7 @@ export function SideContent({ tab }: { tab: SideTab; group: 0 | 1 }) {
   const workspace = chat?.workspace ?? feed.workspaces.find(item => item.id === owner.workspaceId);
   if (tab.kind === "attachment") return workspace ? <FileView workspace={workspace} sessionId={owner.sessionId} target={{ attachment: { id: tab.path ?? "", name: tab.title } }}
     owner={{ name: title, show: () => showChat(owner, title) }} onOpen={openFile(workspace, tab.key)} onClose={close} /> : null;
-  if (tab.kind === "files") return <FilesTab tab={tab} owner={owner} workspace={workspace} title={title} platform={feed.platform} demo={feed.demo} />;
+  if (tab.kind === "files") return <FilesTab tab={tab} owner={owner} workspace={workspace} title={title} platform={feed.platform} demo={feed.demo} vscode={feed.vscode} />;
   if (tab.kind === "activity") return <ActivityTab tab={tab} owner={owner} chat={chat} title={title} />;
   return <TaskTab tab={tab} owner={owner} chat={chat} title={title} />;
 }

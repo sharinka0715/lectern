@@ -716,6 +716,8 @@ export interface SessionSettingSnapshot {
 }
 export interface AppInfo {
   platform: string; version: string; demo: boolean;
+  /** Whether stable VS Code is installed on this computer (for "Open in VS Code" buttons). */
+  vscode?: boolean;
   /** Chromium composites on the GPU, as confirmed by its GPU process (false until then); later changes come through
    * DesktopAPI.onGpuCompositing (a crashed GPU process can leave software compositing). */
   gpuCompositing: boolean;
@@ -867,6 +869,8 @@ export interface DesktopAPI {
   downloadArtifact(workspaceId: string, path: string): Promise<boolean>;
   /** Show a local (this computer) file or folder in Finder / Explorer / the file manager. */
   revealArtifact(workspaceId: string, path: string): Promise<void>;
+  /** Open a local or SSH file/folder in VS Code (only offered when VS Code is installed). */
+  openArtifactInVsCode(workspaceId: string, path: string, options?: { kind?: 'file' | 'directory'; line?: number }): Promise<void>;
   /** Undefined means the scan was superseded by a change to this folder or its bindings. */
   discover(workspaceId: string, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery | undefined>;
   /** A new conversation. Model and effort apply to this session only; validateMessage is checked, never sent. */

@@ -21,6 +21,7 @@ import { Controller } from './controller';
 import { SessionViews } from './session-views';
 import { WorkspaceStore } from './store';
 import { ArtifactAccess } from './artifact-access';
+import { assertVsCodeSshPortCompatible, buildVsCodeArgs, detectVsCode, launchVsCode } from './vscode';
 import { SessionSettingsCache } from './session-settings-cache';
 import { SessionSettingsDiskStore } from './session-settings-disk-store';
 import { attachmentBytes, attachmentPreview, AttachmentThumbnails } from './message-attachment';
@@ -513,6 +514,15 @@ async function boot() {
       if (demo) throw new Error(t('main.revealLocalItemOnly'));
       shell.showItemInFolder(path.resolve(fullPath));
     },
+    openInVsCode: async target => {
+      if (demo) throw new Error(t('main.vsCodeDemoOnly'));
+      const executable = await detectVsCode();
+      if (!executable) throw new Error(t('main.vsCodeNotFound'));
+      if (target.transport === 'ssh') {
+        await assertVsCodeSshPortCompatible(target.host, target.port);
+      }
+      await launchVsCode(executable, buildVsCodeArgs(target));
+    },
   });
   const attachmentThumbnails = new AttachmentThumbnails();
   function openedAttachment(ws: string, sid: string, id: string) {
@@ -614,7 +624,7 @@ async function boot() {
   };
   const methods: Record<string, (...args: any[]) => unknown> = {
     ...petMethods,
-    info: () => ({ platform: process.platform, version: app.getVersion(), demo, gpuCompositing: gpuCompositing(),
+    info: async () => ({ platform: process.platform, version: app.getVersion(), demo, vscode: !!(await detectVsCode()), gpuCompositing: gpuCompositing(),
       glass: glassOverride(process.env, silentWindows),
       ...(process.env.LECTERN_SIDEBAR_LAYOUT === 'separate' || process.env.LECTERN_SIDEBAR_LAYOUT === 'merged') && { sidebarLayout: process.env.LECTERN_SIDEBAR_LAYOUT } }),
     localeState: () => localeState(),
@@ -711,6 +721,14 @@ async function boot() {
     previewArtifact: (id, reference, whole) => artifactAccess.preview(id, reference, whole === true),
     downloadArtifact: (id, reference) => artifactAccess.download(id, reference),
     revealArtifact: (id, reference) => artifactAccess.reveal(id, reference),
+    openArtifactInVsCode: (id, reference, options) => artifactAccess.openInVsCode(
+      id,
+      reference,
+      options && typeof options === 'object' ? {
+        kind: options.kind === 'directory' || options.kind === 'file' ? options.kind : undefined,
+        line: typeof options.line === 'number' && Number.isInteger(options.line) && options.line > 0 ? options.line : undefined,
+      } : undefined,
+    ),
     saveWorkspace: w => {
       if (demo) throw new Error(t('main.demoIsolatedOnly'));
       validateWorkspace(w);

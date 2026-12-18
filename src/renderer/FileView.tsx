@@ -12,6 +12,7 @@ import { isRelativePath, parentPath, pathBasename, type LineRange, type OpenPath
 import { ArtifactReferenceScope } from './ArtifactReferenceScope';
 import { FileTree, type TreeOpen } from './FileTree';
 import { useSideFeed } from './side-feed';
+import { VsCodeIcon } from './VsCodeIcon';
 import { t } from '../shared/i18n';
 import { LARGE_TEXT_BYTES, TEXT_OPEN_BYTES } from '../shared/preview-limits';
 import './artifacts.css';
@@ -103,6 +104,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
   const [saveError, setSaveError] = useState('');
   const [chosenSource, setSource] = useState<boolean>();
   const [imageExpanded, setImageExpanded] = useState(false);
+  const { demo, vscode } = useSideFeed();
   const prefs = useDesktopState();
   const [chosenWrap, setWrap] = useState<boolean>();
   const wrap = chosenWrap ?? prefs.previewWrap;
@@ -144,6 +146,17 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
     } catch (error) { setSaveError(errorText(error)); }
     finally { setSaving(false); }
   }
+  const canOpenInVsCode = vscode && 'path' in target && !!preview;
+  async function openInVsCode() {
+    if (!('path' in target) || !preview) return;
+    setSaveError('');
+    try {
+      await window.desktop.openArtifactInVsCode(workspace.id, preview.path ?? target.path, {
+        kind: preview.kind === 'directory' ? 'directory' : 'file',
+        line: lines?.start,
+      });
+    } catch (error) { setSaveError(errorText(error)); }
+  }
   function menu(event: React.MouseEvent<HTMLElement>) {
     const selected = selectionWithin(event.currentTarget).trim(), linked = pointedContent(event.target).file;
     const filePath = 'path' in target ? (path === '.' ? workspace.cwd : path) : undefined;
@@ -158,6 +171,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
       !!filePath && { label: t('files.copyPath'), icon: <Copy size={14} />, onSelect: () => copyWithToast(filePath) },
       { label: t('files.copyName'), icon: <Copy size={14} />, onSelect: () => copyWithToast(title) },
       canExpandImage && { label: t('files.zoom'), icon: <Maximize2 size={14} />, onSelect: () => setImageExpanded(true) },
+      canOpenInVsCode && { label: t('files.openInVsCode'), icon: <VsCodeIcon size={14} />, disabled: demo, onSelect: () => void openInVsCode() },
       !!preview && preview.kind !== 'directory' && { label: t('files.downloadOriginal'), icon: <Download size={14} />, onSelect: download },
       'separator',
       preview?.kind === 'markdown' && preview.text !== undefined && { label: t(source ? 'files.showRendered' : 'files.showSource'), icon: <Code size={14} />, onSelect: () => setSource(!source) },
@@ -186,6 +200,8 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
           aria-label={t(source ? 'files.showRendered' : 'files.showSource')} title={t(source ? 'files.showRendered' : 'files.showSource')} onClick={() => setSource(!source)}><Code /></button>}
         {canExpandImage && <button type="button" className="side-tool" aria-label={t('files.zoom')} title={t('files.zoom')}
           onClick={() => setImageExpanded(true)}><Maximize2 /></button>}
+        {canOpenInVsCode && <button type="button" className="side-tool" disabled={demo} aria-label={t('files.openInVsCode')}
+          title={t(workspace.kind === 'ssh' ? 'files.openInVsCodeSshHint' : 'files.openInVsCode')} onClick={() => void openInVsCode()}><VsCodeIcon /></button>}
         {preview && preview.kind !== 'directory' && <button type="button" className="side-tool" disabled={saving} aria-label={t('files.downloadOriginal')}
           title={t(saving ? 'files.saving' : saved ? 'files.saved' : 'files.downloadOriginal')} onClick={() => void download()}>{saved ? <Check /> : <Download />}</button>}
       </span>
@@ -225,6 +241,6 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
 /** A folder opened in its own tab (a link to it): a tree of it, its folders opening in place. */
 function FolderTree({ workspace, root, onOpen }: { workspace: Workspace; root: string; onOpen(path: string, how: TreeOpen): void }) {
   const [expanded, setExpanded] = useState<string[]>([]);
-  const { platform, demo } = useSideFeed();
-  return <FileTree workspaceId={workspace.id} local={workspace.kind === 'local'} platform={platform} demo={demo} root={root} expanded={expanded} onExpanded={setExpanded} onOpen={onOpen} refresh={0} />;
+  const { platform, demo, vscode } = useSideFeed();
+  return <FileTree workspaceId={workspace.id} local={workspace.kind === 'local'} platform={platform} demo={demo} vscode={vscode} root={root} expanded={expanded} onExpanded={setExpanded} onOpen={onOpen} refresh={0} />;
 }

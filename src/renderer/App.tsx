@@ -2843,7 +2843,7 @@ function ChatPane({ view, resumes, setResume }: {
       </main>
       </SplitWorkspace>
       {/* The window's side panel, right of the conversations (one for both panes). */}
-      {primary && <RightPanel workspaces={workspaces} platform={info.platform} demo={!!info.demo} />}
+      {primary && <RightPanel workspaces={workspaces} platform={info.platform} demo={!!info.demo} vscode={!!info.vscode} />}
       </div>
       {handoffOpen && workspace && session?.historySourceIds?.length ? <HandoffHistoryDialog key={activityScope} workspace={workspace} tipId={sessionId} view={view}
         sources={session.historySourceIds} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}

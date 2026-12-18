@@ -3,11 +3,13 @@ import { stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { within, type AuthorizeArtifact, type WorkspaceArtifacts } from '../backend/artifacts';
 import { t } from '../shared/i18n';
+import type { VsCodeOpenTarget } from './vscode';
 
 interface Dialogs {
   allowOutside(workspace: Workspace, path: string): Promise<boolean>;
   saveAs(name: string): Promise<string | undefined>;
   reveal?(path: string): Promise<void> | void;
+  openInVsCode?(target: VsCodeOpenTarget): Promise<void> | void;
 }
 
 /** Permission is attached to the approved target and window, never its parent. */
@@ -123,5 +125,29 @@ export class ArtifactAccess {
     request.check();
     if (!this.dialogs.reveal) throw new Error(t('main.revealLocalItemOnly'));
     await this.dialogs.reveal(target.absolute);
+  }
+  async openInVsCode(id: string, path: string, options: { kind?: 'file' | 'directory'; line?: number } = {}) {
+    const request = this.context(id);
+    if (!this.dialogs.openInVsCode) throw new Error(t('main.vsCodeNotFound'));
+    const target = await this.artifacts.locate(request.workspace, path);
+    request.check();
+    if (target.external) await request.authorize(target.absolute);
+    request.check();
+    if (request.workspace.kind === 'local') {
+      const info = await stat(target.absolute).catch(() => { throw new Error(t('artifacts.pathMissing')); });
+      request.check();
+      const kind = info.isDirectory() ? 'directory' : 'file';
+      await this.dialogs.openInVsCode({ transport: 'local', kind, path: target.absolute, line: options.line });
+      return;
+    }
+    if (!request.workspace.host) throw new Error(t('main.invalidSshMachine'));
+    const kind = options.kind ?? (path === '.' ? 'directory' : 'file');
+    await this.dialogs.openInVsCode({
+      transport: 'ssh',
+      host: request.workspace.host,
+      port: request.workspace.port,
+      kind,
+      path: target.absolute,
+    });
   }
 }

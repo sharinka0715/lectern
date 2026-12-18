@@ -149,6 +149,7 @@ const api: DesktopAPI = {
   previewArtifact: (id, path, whole) => ipcRenderer.invoke('lectern:previewArtifact', id, path, whole),
   downloadArtifact: (id, path) => ipcRenderer.invoke('lectern:downloadArtifact', id, path),
   revealArtifact: (id, path) => ipcRenderer.invoke('lectern:revealArtifact', id, path),
+  openArtifactInVsCode: (id, path, options) => ipcRenderer.invoke('lectern:openArtifactInVsCode', id, path, options),
   discover: (id, baselines) => ipcRenderer.invoke('lectern:discover', id, baselines),
   createSession: (id, options) => ipcRenderer.invoke('lectern:createSession', id, options),
   modelCatalog: (id, retry, file) => ipcRenderer.invoke('lectern:modelCatalog', id, retry, file),

@@ -112,6 +112,15 @@ test('file tree menus reveal local files and folders in the system file manager 
   assert.deepEqual(downloaded, ['w:src/app.ts']);
   const sshDir = fileTreeMenu(dir, { ...base, local: false, platform: 'darwin' });
   assert.deepEqual(labels(sshDir), ['展开', '—', '复制路径', '复制名称']);
+  const openedVsCode: string[] = [];
+  const vsBase = { ...base, vscode: true, onOpenInVsCode: (id: string, p: string, k: string) => { openedVsCode.push(`${id}:${k}:${p}`); } };
+  const sshDirVs = fileTreeMenu(dir, { ...vsBase, local: false, platform: 'darwin' });
+  assert.deepEqual(labels(sshDirVs), ['展开', '—', '复制路径', '复制名称', '在 VS Code 中打开']);
+  item(sshDirVs, '在 VS Code 中打开').onSelect();
+  const localFileVs = fileTreeMenu(file, { ...vsBase, local: true, platform: 'linux' });
+  assert.ok(labels(localFileVs).includes('在 VS Code 中打开'));
+  item(localFileVs, '在 VS Code 中打开').onSelect();
+  assert.deepEqual(openedVsCode, ['w:directory:src', 'w:file:src/app.ts']);
 });
 
 test('text fields get the native edit menu; selected text gets copy; elsewhere nothing', () => {

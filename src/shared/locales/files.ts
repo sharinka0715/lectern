@@ -143,6 +143,8 @@ export const files = {
   collapseFolder: ['折叠', 'Collapse'],
   keepOpen: ['保持打开', 'Keep Open'],
   openBeside: ['在另一组打开', 'Open in the other group'],
+  openInVsCode: ['在 VS Code 中打开', 'Open in VS Code'],
+  openInVsCodeSshHint: ['在 VS Code 中打开（配了 ~/.ssh/config 的 ControlMaster 时自动复用连接）', 'Open in VS Code (reuses the SSH connection when ControlMaster is configured in ~/.ssh/config)'],
   itemCount: ['{count} 项', '{count} items'],
   closeTab: ['关闭', 'Close'],
   closeOthers: ['关闭其他', 'Close others'],
