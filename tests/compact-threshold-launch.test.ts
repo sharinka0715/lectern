@@ -63,10 +63,6 @@ setInterval(() => {}, 10_000);
     const flagIndex = codexArgs.indexOf('model_auto_compact_token_limit=200000');
     assert.ok(flagIndex > 0 && codexArgs[flagIndex - 1] === '-c', `expected -c model_auto_compact_token_limit=200000 in ${JSON.stringify(codexArgs)}`);
     assert.equal(await paneOption(codexCustom.paneId!, PANE_COMPACT), '200000');
-
-    // Cleanly close panes we created before teardown.
-    for (const s of [agyPlain, agyCustom]) await backend.closeSession(agyWs, s.id).catch(() => {});
-    for (const s of [codexPlain, codexCustom]) await backend.closeSession(codexWs, s.id).catch(() => {});
   } finally {
     await backend.dispose();
     privateServer.cleanup();

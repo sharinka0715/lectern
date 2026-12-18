@@ -4,6 +4,7 @@
 // queue, and refuses no key. Skipped where codex is not installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { Transport } from '../src/backend/transport';
 import { codexRead } from '../src/codex/adapter';
 import { codexPreview } from '../src/codex/preview';
@@ -11,9 +12,7 @@ import { codexWorld, skipWithoutCodex, until } from './helpers/codex-sandbox';
 import { harness, started } from './helpers/codex-commands';
 
 const plans = {
-  // With animations off (macOS CI), Codex 0.179.0 stops timer-only redraws of "Working (Ns)" until a content or input
-  // redraw arrives (status_indicator_widget.rs): send one chunk at 32 s so the elapsed clock updates while the gate holds.
-  hold: [{ chunks: [{ text: 'Still working.\n', delay: 32_000 }, { text: 'Held reply done.', gate: 'hold' }] }],
+  hold: [{ gate: 'hold', text: 'Held reply done.' }],
   quota: [{ text: 'Quota reply.' }],
   hold2: [{ gate: 'hold2', text: 'Second held reply done.' }],
   stream: [{ chunks: [{ text: 'Streaming the first line.\n' }, { text: 'A second line arrives.\n', delay: 300 }, { text: 'Never shown.\n', delay: 60_000 }] }],
@@ -30,9 +29,24 @@ test('codex usage notice backend: no tips; the usage notice is no reply text and
     const { id } = await started(h);
     // A turn past 30 s: Codex would add "└ Tip: …" under its busy row; Lectern's start turns tips off.
     await h.backend.sendMessage(h.workspace, id, 'hold me cx:hold');
-    await h.busy(id, 'the held reply');
+    const busyPane = await h.busy(id, 'the held reply');
     await new Promise(resolve => setTimeout(resolve, 31_000));
-    const held = await until(async () => { const read = await h.read(id); return /Working \(3\d+s/u.test(codexRead(read)?.display ?? '') ? read : undefined; }, 'Working past 30 s', 15_000);
+    // With animations off (macOS CI Reduced Motion), Codex 0.179.0 stops timer-only ticks of "Working (Ns)" until
+    // a viewport redraw (SIGWINCH) arrives; nudging the tmux window width forces a redraw without emitting reply text.
+    const redraw = async () => {
+      if (!world.tmux || !busyPane.session.paneId) return;
+      execFileSync('tmux', world.tmux.args('resize-window', '-t', busyPane.session.paneId, '-x', '119'));
+      await new Promise(resolve => setTimeout(resolve, 100));
+      execFileSync('tmux', world.tmux.args('resize-window', '-t', busyPane.session.paneId, '-x', '120'));
+    };
+    await redraw();
+    let polls = 0;
+    const held = await until(async () => {
+      const read = await h.read(id);
+      if (/Working \(3\d+s/u.test(codexRead(read)?.display ?? '')) return read;
+      if (++polls % 4 === 0) await redraw();
+      return undefined;
+    }, 'Working past 30 s', 15_000);
     assert.match(codexRead(held)!.display!, /Working \(3\d+s/u);
     assert.doesNotMatch(codexRead(held)!.display!, /└ Tip: /u);
     assert.equal(codexRead(held)!.screen.busy?.detail, undefined);

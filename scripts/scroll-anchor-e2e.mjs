@@ -264,8 +264,13 @@ try {
 
   // A poll snapshot landing between a window resize and ResizeObserver must not lose the bottom anchor.
   await resize(1320, 840);
-  await settle();
-  await page.evaluate(() => { const v = document.querySelector(".conversation-scroll"); v.scrollTop = v.scrollHeight / 2; });
+  await app.evaluate(({ BrowserWindow }, snap) => BrowserWindow.getAllWindows()[0].webContents.send("lectern:snapshot", { ...snap, messages: [...snap.messages] }), base);
+  await new Promise(resolve => setTimeout(resolve, 320));
+  await page.evaluate(() => {
+    const v = document.querySelector(".conversation-scroll");
+    v.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 0 }));
+    v.scrollTop = v.scrollHeight / 2;
+  });
   await settle();
   const beforeRace = await bottomLine();
   await app.evaluate(({ BrowserWindow }, snap) => {

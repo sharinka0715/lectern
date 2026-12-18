@@ -83,7 +83,7 @@ interface ScrollAnchor {
 interface ShownBlock { element: Element; offset: number; message?: Element; within?: number }
 
 /** A line near the bottom edge of the visible conversation, and its distance above that edge. */
-interface BottomAnchor { element: Element; offset: number; viewTop: number; viewWidth: number; viewHeight: number }
+interface BottomAnchor { element: Element; offset: number; viewTop: number; viewBottom: number; viewWidth: number; viewHeight: number }
 
 function replyLayoutChanged(previous: Props, current: Props) {
   return previous.replyDetail !== current.replyDetail || previous.showThinkingAsText !== current.showThinkingAsText;
@@ -357,7 +357,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     while (element && element.parentElement && element.parentElement !== viewport && getComputedStyle(element).display.startsWith("inline"))
       element = element.parentElement;
     this.bottomAnchor = element
-      ? { element, offset: element.getBoundingClientRect().top - bottom, viewTop: box.top, viewWidth: box.width, viewHeight: box.height }
+      ? { element, offset: element.getBoundingClientRect().top - bottom, viewTop: box.top, viewBottom: bottom, viewWidth: box.width, viewHeight: box.height }
       : undefined;
   }
 
@@ -370,10 +370,11 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const anchor = this.topAnchor(), id = anchor?.message.getAttribute("data-message-id");
     if (!anchor) return null;
     const viewport = this.viewport.current!;
-    const box = viewport.getBoundingClientRect(), ba = this.bottomAnchor;
+    const box = viewport.getBoundingClientRect(), bottom = this.visibleBottom(box), ba = this.bottomAnchor;
     const viewportResized = !!ba?.element.isConnected && ba.viewWidth > 0 && ba.viewHeight > 0
-      && (Math.abs(box.width - ba.viewWidth) > 0.5 || Math.abs(box.height - ba.viewHeight) > 0.5 || Math.abs(box.top - ba.viewTop) > 0.5);
-    const preResizeShift = viewportResized ? (ba.element.getBoundingClientRect().top - this.visibleBottom(box)) - ba.offset : undefined;
+      && (Math.abs(box.width - ba.viewWidth) > 0.5 || Math.abs(box.height - ba.viewHeight) > 0.5
+        || Math.abs(box.top - ba.viewTop) > 0.5 || Math.abs(bottom - ba.viewBottom) > 0.5);
+    const preResizeShift = viewportResized ? (ba.element.getBoundingClientRect().top - bottom) - ba.offset : undefined;
     return id ? { ...anchor, preResizeShift, position: readingAnchor(previous.messages ?? [], id, anchor.offset) } : { ...anchor, preResizeShift };
   }
 
