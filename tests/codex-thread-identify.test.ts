@@ -24,7 +24,6 @@ const THREAD = '01a2694f-167a-7912-9b62-2f5d9cc2d3b6';
 /** Another thread whose id starts the same for the 23 characters the status line shows. */
 const TWIN = '01a2694f-167a-7912-9b62-000000000001';
 const SHOWN = THREAD.slice(0, 23);
-const SLEEP = ['/bin/sleep', '/usr/bin/sleep'].find(file => { try { readFileSync(file); return true; } catch { return false; } });
 const hasTmux = (() => { try { execFileSync('tmux', ['-V']); return true; } catch { return false; } })();
 
 /** Codex 0.177.3's idle screen (the recorded idle-after-reply), its status line one row cut after the thread id's
@@ -64,7 +63,7 @@ test('open rollouts: the pane process\'s own thread, never a guess between two',
   assert.equal(codexOpenRolloutsScript(0), ':');
 });
 
-test('codex: an unbound live pane with a cut thread id reads its whole history from the file its process holds', { skip: (!hasTmux || !SLEEP) && 'tmux or sleep missing', timeout: 60_000 }, async () => {
+test('codex: an unbound live pane with a cut thread id reads its whole history from the file its process holds', { skip: !hasTmux && 'tmux missing', timeout: 60_000 }, async () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'lt-cxid-')));
   const home = path.join(root, 'codex-home'), work = path.join(root, 'work'), bin = path.join(root, 'bin');
   const day = path.join(home, 'sessions', '2026', '12', '12');
@@ -75,7 +74,11 @@ test('codex: an unbound live pane with a cut thread id reads its whole history f
   writeFileSync(rollout, original);
   writeFileSync(twin, original.replaceAll(THREAD, TWIN).replaceAll('Ready.', 'Twin ready.'));
   // A process named codex (what tmux shows as the pane's command), holding a rollout open as Codex does.
-  symlinkSync(SLEEP!, path.join(bin, 'codex'));
+  // Node under the name codex (what tmux shows as the pane's command, as for npm's launcher): it shows the screen and
+  // holds the rollouts it is given open, as Codex holds its thread's.
+  symlinkSync(process.execPath, path.join(bin, 'codex'));
+  const hold = `const fs = require('fs'); process.stdout.write(fs.readFileSync(process.argv[1], 'utf8'));
+for (const file of process.argv.slice(2)) fs.openSync(file, 'a'); setInterval(() => {}, 1000);`;
   const screen = path.join(root, 'screen.txt');
   writeFileSync(screen, idleScreen());
   const saved = process.env.CODEX_HOME;
@@ -83,10 +86,11 @@ test('codex: an unbound live pane with a cut thread id reads its whole history f
   const tmux = isolateTmux('cxident');
   const label = 'cxident';
   const run = (...args: string[]) => execFileSync('tmux', ['-L', label, ...args], { env: process.env }).toString().trim();
+  // A session of its own keeps the server up, and a pane that ends stays to say why (the probe lists lectern-codex-* only).
+  run('new-session', '-d', '-s', 'keep', ';', 'set-option', '-g', 'remain-on-exit', 'on');
   const pane = (sessionId: string, files: string[]) => {
-    const opens = files.map((file, index) => `exec ${index + 3}>>${q(file)}`).join('; ');
     const id = run('new-session', '-d', '-P', '-F', '#{pane_id}', '-x', '120', '-y', '40', '-s', `lectern-codex-${sessionId.slice(-6)}`, '-c', work,
-      `cat ${q(screen)}; ${opens}; exec ${q(path.join(bin, 'codex'))} 600`);
+      [path.join(bin, 'codex'), '-e', hold, screen, ...files].map(q).join(' '));
     run('set-option', '-p', '-t', id, PANE_SESSION, sessionId, ';', 'set-option', '-p', '-t', id, PANE_CWD, work);
     return id;
   };
@@ -99,10 +103,13 @@ test('codex: an unbound live pane with a cut thread id reads its whole history f
     const firstPane = pane(first, [rollout]), secondPane = pane(second, [twin]);
     const until = async <T>(read: () => Promise<T | undefined>, what: string) => {
       for (let i = 0; i < 50; i++) { const value = await read(); if (value !== undefined) return value; await new Promise(resolve => setTimeout(resolve, 100)); }
-      throw new Error(`timed out: ${what}`);
+      throw new Error(`timed out: ${what}; ${run('list-panes', '-a', '-F', '#{pane_id} #{pane_current_command} dead=#{pane_dead} status=#{pane_dead_status}')}`);
     };
-    await until(async () => run('display-message', '-p', '-t', firstPane, '#{pane_current_command}') === 'codex' || undefined, 'the codex process');
-    await until(async () => run('display-message', '-p', '-t', secondPane, '#{pane_current_command}') === 'codex' || undefined, 'the second codex process');
+    /** The pane's process is the codex one and has drawn its screen. */
+    const drawn = (id: string, what: string) => until(async () => run('display-message', '-p', '-t', id, '#{pane_current_command}') === 'codex'
+      && run('capture-pane', '-p', '-t', id).includes('Ask Codex to do anything') || undefined, what);
+    await drawn(firstPane, 'the codex process');
+    await drawn(secondPane, 'the second codex process');
 
     // The first read binds the pane by its process's file and reads the four turns at once.
     const display = new MessageDisplay(first);
@@ -143,7 +150,7 @@ test('codex: an unbound live pane with a cut thread id reads its whole history f
 
     // A process holding both: no binding, a status that says the history is not synced, and no reset on every read.
     const bothPane = pane(both, [rollout, twin]);
-    await until(async () => run('display-message', '-p', '-t', bothPane, '#{pane_current_command}') === 'codex' || undefined, 'the third codex process');
+    await drawn(bothPane, 'the third codex process');
     for (let i = 0; i < 3; i++) {
       const unbound = await backend.readSession(workspace, both);
       assert.equal(unbound.reset, false);
