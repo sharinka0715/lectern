@@ -269,6 +269,14 @@ test('Antigravity CLI 1.5.30: its used_percentage is of where it compacts; the w
   const html = renderAgy({ statusLineManaged: true, statusLine: line });
   const context = /<span[^>]*session-context-usage[^>]*>/;
   assert.match(attribute(html, context, 'data-tip-detail'), /\n自动压缩阈值 512,000 tokens，已用 2.53%\n模型窗口 1,048,576 tokens，已用 1.24%$/);
+
+  // agy 1.6.0 renamed "Gemini 4 Neon" -> "Gemini Neon" and also supports dynamically deriving unseen models' thresholds.
+  const neon160 = Buffer.from(JSON.stringify({ conversation_id: '79b8729e-f219-4232-a8e5-a19147b248c5', agent_state: 'working', version: '1.6.0',
+    model: { id: 'Gemini Neon (XHigh)', display_name: 'Gemini Neon (XHigh)', effort: 'xhigh' },
+    context_window: { total_input_tokens: 479842, context_window_size: 1048576, used_percentage: 479842 * 100 / 512000 } })).toString('base64');
+  const neonHtml = renderAgy({ statusLineManaged: true, statusLine: agyStatusObservation(decodeAgyStatus(`${'0'.repeat(32)},4242,${neon160}`)!)! });
+  assert.match(attribute(neonHtml, context, 'data-tip-detail'), /\n自动压缩阈值 512,000 tokens，已用 93.72%\n模型窗口 1,048,576 tokens，已用 45.76%$/);
+  assert.doesNotMatch(neonHtml, /约/);
 });
 
 test('an Antigravity subscription shows the current model\'s quota group, and both groups on hover', () => {

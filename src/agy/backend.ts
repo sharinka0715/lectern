@@ -38,6 +38,7 @@ import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-t
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
 import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveSegmentsScript, agyStepAnchorScript, ancestorTipBefore, findLineInLineage, parseAgyParentRefs, parseAncestorTail, parseResolvedSegments, planAncestorTail, primeSegment, singleAgyLineage, type AgyForkParent, type AgyLineage } from './lineage';
 import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
+import { agyCompactOverride, agyObservedCompactThreshold } from '../shared/compact-threshold';
 import { countsSummary } from '../core/background-work';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
@@ -140,6 +141,9 @@ export class AgyBackend implements CliBackend {
   /** Messages Lectern sent while a reply ran (agy queued them), by pane and its process, oldest first: the text "Back
    * to the box" returns (agy's queue rows show only first lines). The latest QUEUED_KEPT. */
   private readonly queuedSent = new Map<string, { pid: number; texts: string[] }>();
+  /** Dynamically observed auto-compact thresholds (`total_input_tokens / used_percentage` on agy >= 1.5.30),
+   * keyed by target + normalized model name, so 0% new chats and 100%-clamped samples reuse the measured limit. */
+  private readonly compactThresholds = new Map<string, number>();
   constructor(private readonly transport: Transport, private readonly tmux: (...args: string[]) => string,
     private readonly socket?: string, private readonly command = 'agy',
     /** Refuses with what to install when the machine lacks tmux or agy (Backend.requireTools). */
@@ -604,7 +608,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       : screen.tasks ? 'shell' : 'idle';
     const nativeStartedAt = live ? agyProcessStart(age) : undefined;
     const nativeWaitingFor = nativeStatus !== 'waiting' ? undefined : screen.dialog?.kind === 'question' ? 'input needed' : screen.dialog?.kind === 'trust' ? 'dialog open' : 'permission prompt';
-    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }, live ? compactOverride.trim() || undefined : undefined) : undefined;
+    const overrideValue = live ? compactOverride.trim() || undefined : undefined;
+    const cachedCompact = status ? this.rememberCompactThreshold(workspace, status, overrideValue) : undefined;
+    const line = status && conversation ? agyStatusObservation({ ...status, conversationId: sessionId }, overrideValue, cachedCompact) : undefined;
     const launch = live ? pane!.launch : undefined;
     const observation = line && launch?.gateway ? agyGatewayObservation(line, launch) : line;
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
@@ -618,6 +624,23 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       screenCapturedAt: new Date().toISOString(), cli: { kind: 'agy', read: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
         ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } } };
     });
+  }
+  private rememberCompactThreshold(workspace: Workspace, status: AgyStatus, compactOverride?: string): number | undefined {
+    const model = (status.modelName ? agyModelName(status.modelName).base : undefined) || status.modelId;
+    if (!model) return undefined;
+    const target = workspace.kind === 'ssh' ? `ssh:${workspace.host ?? ''}:${workspace.port ?? ''}` : 'local';
+    const cacheKey = `${target}\0${model.trim().toLowerCase()}`;
+    const hasOverride = compactOverride !== undefined && agyCompactOverride(compactOverride, status.contextWindowSize) !== undefined;
+    if (!hasOverride) {
+      const observed = agyObservedCompactThreshold(status, status.contextWindowSize);
+      if (observed !== undefined) {
+        this.compactThresholds.delete(cacheKey);
+        this.compactThresholds.set(cacheKey, observed);
+        if (this.compactThresholds.size > 256) this.compactThresholds.delete(this.compactThresholds.keys().next().value!);
+        return observed;
+      }
+    }
+    return this.compactThresholds.get(cacheKey);
   }
   private cacheLineage(key: string, lineage: AgyLineage): AgyLineage {
     this.lineages.delete(key);

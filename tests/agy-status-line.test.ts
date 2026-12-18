@@ -106,6 +106,34 @@ test('agy status line: each quota group counts on its own; the model picks the s
   assert.deepEqual(orchestrator.agyQuota?.groups['3p']?.fiveHour, { usedPercentage: 0 });
 });
 
+test('agy status line: dynamically derives compactThreshold on agy >= 1.5.30 and falls back to cached value at 0% / 100%', () => {
+  const renamed = agyStatusObservation(decodeAgyStatus(frame({
+    ...payload,
+    version: '1.6.0',
+    model: { id: 'Gemini Neon (XHigh)', display_name: 'Gemini Neon (XHigh)', effort: 'xhigh' },
+    context_window: { total_input_tokens: 175923, context_window_size: 1048576, used_percentage: 34.3599609375 },
+  }))!)!;
+  assert.deepEqual(renamed.compactThreshold, { tokens: 512000, source: 'model' });
+
+  // Novel future model not in the static fallback table: dynamically detected from used_percentage.
+  const novel = agyStatusObservation(decodeAgyStatus(frame({
+    ...payload,
+    version: '1.6.0',
+    model: { id: 'Gemini Future (High)', display_name: 'Gemini Future (High)', effort: 'high' },
+    context_window: { total_input_tokens: 150000, context_window_size: 1048576, used_percentage: 150000 * 100 / 768000 },
+  }))!)!;
+  assert.deepEqual(novel.compactThreshold, { tokens: 768000, source: 'model' });
+
+  // At 100% clamped or 0% brand-new chat, the cached dynamic threshold prevents falling back to 256,000.
+  const clamped = agyStatusObservation(decodeAgyStatus(frame({
+    ...payload,
+    version: '1.6.0',
+    model: { id: 'Gemini Future (High)', display_name: 'Gemini Future (High)', effort: 'high' },
+    context_window: { total_input_tokens: 790000, context_window_size: 1048576, used_percentage: 100 },
+  }))!, undefined, 768000)!;
+  assert.deepEqual(clamped.compactThreshold, { tokens: 768000, source: 'model' });
+});
+
 test('agy status line: the permission mode reads as Claude Code\'s, in the user\'s language', async () => {
   const { agyExecutionMode } = await import('../src/agy/status-line');
   const { setLocale } = await import('../src/shared/i18n');

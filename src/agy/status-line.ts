@@ -160,11 +160,17 @@ function quotaWindows(status: AgyStatus): Pick<NativeStatusLineObservation, 'fiv
   return { ...groups[current], agyQuota: { current, groups } };
 }
 /** The status line observation Lectern shows for Claude Code (model, effort, context window, quota), and where agy
- * compacts (`compactOverride`: AGY_CLI_AUTO_COMPACT_OVERRIDE in its environment). */
-export function agyStatusObservation(status: AgyStatus, compactOverride?: string): NativeStatusLineObservation | undefined {
+ * compacts (`compactOverride`: AGY_CLI_AUTO_COMPACT_OVERRIDE in its environment; `cachedCompactThreshold`: last
+ * dynamically observed threshold for this model on this target, for 0% / 100%-clamped samples). */
+export function agyStatusObservation(status: AgyStatus, compactOverride?: string, cachedCompactThreshold?: number): NativeStatusLineObservation | undefined {
   if (!status.conversationId || !status.modelId) return;
   const family = status.modelName ? agyModelFamily(status.modelName) : undefined;
-  const compactThreshold = agyCompactThreshold(`${status.modelId} ${status.modelName ?? ''}`, status.contextWindowSize, compactOverride);
+  const compactThreshold = agyCompactThreshold(`${status.modelId} ${status.modelName ?? ''}`, status.contextWindowSize, compactOverride, {
+    version: status.version,
+    inputTokens: status.inputTokens,
+    usedPercentage: status.usedPercentage,
+    cachedTokens: cachedCompactThreshold,
+  });
   return { sessionId: status.conversationId, modelId: status.modelId, ...quotaWindows(status), ...(status.effort && { effort: status.effort }),
     ...(status.modelName && { modelName: status.modelName }), ...(family && { modelFamily: family }), ...(status.version && { version: status.version }),
     ...(status.contextWindowSize && { contextWindowSize: status.contextWindowSize }),

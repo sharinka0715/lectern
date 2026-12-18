@@ -60,7 +60,9 @@ function contextDisplay({
       // Where the CLI compacts on its own (compact-threshold.ts): the ring is full there.
       // Any other CLI: what its backend reports (NativeStatusLineObservation.compactThreshold; Codex CLI's is min(its
       // auto-compact limit, 90% of the model's window), the capacity the window it reports, 95% of it).
-      const threshold = agy ? statusLine.compactThreshold ?? agyCompactThreshold(`${statusLine.modelId} ${statusLine.modelName ?? ''}`, capacity)
+      const threshold = agy ? statusLine.compactThreshold ?? agyCompactThreshold(`${statusLine.modelId} ${statusLine.modelName ?? ''}`, capacity, undefined, {
+        version: statusLine.version, inputTokens, usedPercentage,
+      })
         : !claude ? statusLine.compactThreshold
         : autoWindow ? claudeCompactThreshold(estimate ?? Math.round(inputTokens! * 100 / usedPercentage!), 'estimate')
         : capacity ? claudeCompactThreshold(capacity, 'window') : undefined;

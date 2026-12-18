@@ -19,15 +19,54 @@ export function claudeCompactThreshold(window: number, source: 'window' | 'estim
   return window > CLAUDE_COMPACT_RESERVE ? { tokens: window - CLAUDE_COMPACT_RESERVE, source } : undefined;
 }
 
-/** Antigravity CLI 1.5.29's built-in thresholds (its model_profiles, CASCADE_USE_EXPERIMENT_CHECKPOINTER's
- * max_token_limit), by the model it runs: Gemini 4 Neon and Carbon 512,000, every other model (Gemini 4 Hydrogen and
- * Argon, the Gemini 3.x models, Claude, GPT-OSS, an Orchestrator, a model agy does not know) 256,000. Measured offline
- * through an enterprise gateway, each model on its own; agy names a known model by id ("gemini-4-neon") or by its
- * display name ("Gemini 4 Neon (High)"). */
+/** Antigravity CLI 1.6.0's built-in fallback thresholds (used before a live status-line share is observed, or on agy
+ * <= 1.5.29). Measured offline through the loopback gateway against every model in `agy models`:
+ * - Claude Opus 5.5 / Sonnet 5.5: 840,000
+ * - Gemini Neon / Carbon (with or without "4", renamed in 1.6.0) and Neon/Carbon Orchestrators: 512,000
+ * - Gemini Helium, Gemini Hydrogen, Gemini 4 Argon, Gemini 3.x, GPT-OSS, unknown models: 256,000. */
 export const AGY_COMPACT_DEFAULT = 256_000;
-const AGY_COMPACT_MODELS: [RegExp, number][] = [[/\bgemini[- ]4[- ](?:neon|carbon)\b/iu, 512_000]];
+const AGY_COMPACT_MODELS: [RegExp, number][] = [
+  [/\bclaude[- ](?:opus|sonnet)[- ]5[.-]5\b/iu, 840_000],
+  [/\bgemini[- ](?:4[- ])?(?:neon|carbon)\b/iu, 512_000],
+  [/\borchestrator\s*\(\s*(?:neon|carbon)\s*\)/iu, 512_000],
+  [/\bgemini-pro-orchestrator(?:-neon)?(?=$|[^a-z0-9-])/iu, 512_000],
+];
 export function agyModelCompactThreshold(model: string): number {
   return AGY_COMPACT_MODELS.find(([pattern]) => pattern.test(model))?.[1] ?? AGY_COMPACT_DEFAULT;
+}
+
+export interface AgyCompactObservation {
+  version?: string;
+  inputTokens?: number;
+  usedPercentage?: number;
+  cachedTokens?: number;
+}
+
+/** From agy 1.5.30 onward, `context_window.used_percentage` is `total_input_tokens / auto_compact_threshold * 100`
+ * (unrounded float64). Earlier versions divided by `context_window_size` instead. */
+export function agyReportsCompactShare(version?: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? '');
+  if (!match) return false;
+  const major = Number(match[1]), minor = Number(match[2]), patch = Number(match[3]);
+  return major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 30)));
+}
+
+/** Derives the exact auto-compact threshold from an agy >= 1.5.30 status-line sample (`0 < usedPercentage < 100`). */
+export function agyObservedCompactThreshold(
+  observation: Pick<AgyCompactObservation, 'version' | 'inputTokens' | 'usedPercentage'>,
+  window?: number,
+): number | undefined {
+  if (!agyReportsCompactShare(observation.version)) return undefined;
+  const { inputTokens, usedPercentage } = observation;
+  if (inputTokens === undefined || usedPercentage === undefined) return undefined;
+  if (!Number.isSafeInteger(inputTokens) || inputTokens <= 0) return undefined;
+  if (!Number.isFinite(usedPercentage) || usedPercentage <= 0 || usedPercentage >= 100) return undefined;
+  const raw = inputTokens * 100 / usedPercentage;
+  const tokens = Math.round(raw);
+  if (!Number.isSafeInteger(tokens) || tokens <= 0) return undefined;
+  if (window !== undefined && window > 0 && tokens > window) return undefined;
+  if (Math.abs(raw - tokens) > 1e-2) return undefined;
+  return tokens;
 }
 
 /** AGY_CLI_AUTO_COMPACT_OVERRIDE as agy reads it: a token count ("700000"), with k, K or M ("50k", "0.5M"), or a share
@@ -41,10 +80,23 @@ export function agyCompactOverride(value: string, window?: number): number | und
   return tokens > 0 && (!window || tokens <= window) ? tokens : undefined;
 }
 
-/** Antigravity CLI's threshold: the override when agy runs with one it takes, else its value for the model. */
-export function agyCompactThreshold(model: string, window?: number, override?: string): CompactThreshold {
+/** Antigravity CLI's threshold: explicit override when valid, else dynamically derived from agy >= 1.5.30's
+ * unrounded status-line share, else the last observed value cached for that model, else the static fallback table. */
+export function agyCompactThreshold(
+  model: string,
+  window?: number,
+  override?: string,
+  observation?: AgyCompactObservation,
+): CompactThreshold {
   const tokens = override === undefined ? undefined : agyCompactOverride(override, window);
-  return tokens !== undefined ? { tokens, source: 'override', override: override!.trim() } : { tokens: agyModelCompactThreshold(model), source: 'model' };
+  if (tokens !== undefined) return { tokens, source: 'override', override: override!.trim() };
+  const observed = observation ? agyObservedCompactThreshold(observation, window) : undefined;
+  if (observed !== undefined) return { tokens: observed, source: 'model' };
+  const cached = observation?.cachedTokens;
+  if (cached !== undefined && Number.isSafeInteger(cached) && cached > 0 && (!window || cached <= window)) {
+    return { tokens: cached, source: 'model' };
+  }
+  return { tokens: agyModelCompactThreshold(model), source: 'model' };
 }
 
 /** Codex CLI 0.177.3 (protocol/src/openai_models.rs auto_compact_token_limit, core/src/session/context_window.rs): it
