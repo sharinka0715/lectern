@@ -3,6 +3,7 @@ export const codex = {
   listUnavailable: ['读不到 Codex CLI 的会话列表（目标机上没有 sqlite3 或 Python 3 可读 state_5.sqlite，会话目录也读不出），只列出正在运行的对话。',
     "Can't read Codex CLI's conversation list (no sqlite3 or Python 3 on the machine to read state_5.sqlite, and its sessions folder could not be read); only running conversations are listed."],
   startFailed: ['Codex CLI 没能启动：{reason}', "Codex CLI didn't start: {reason}"],
+  historyUnlocated: ['尚未识别这个 Codex 会话的记录文件，聊天记录暂未同步；识别后会自动补齐。', 'The record file of this Codex conversation is not identified yet, so the chat history is not synced; it fills in once it is.'],
   loading: ['Codex CLI 还在启动，就绪后才能发送消息。', 'Codex CLI is still starting; messages can go in once it is ready.'],
   draftInBox: ['Codex CLI 的输入框里已有内容（或补全列表、shell 模式开着），Lectern 不会覆盖。请在终端里处理后再发送。',
     "Codex CLI's input box isn't empty (or a completion list or shell mode is open), and Lectern won't type over it. Deal with it in the terminal, then send again."],

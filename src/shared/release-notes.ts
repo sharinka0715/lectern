@@ -43,6 +43,10 @@ export const releaseNotes: ReleaseNote[] = [
     fixes: [
       ['Antigravity CLI 1.5.30 及以上改为从状态栏比例动态精确反推并缓存自动压缩阈值，同步更新 1.6.0 模型兜底表。',
         'Dynamically derives and caches the auto-compact threshold from the Antigravity CLI 1.5.30+ status line and updates the 1.6.0 model fallback table.'],
+      ['Codex 状态栏截断线程 ID 时，从窗格进程打开的记录文件识别线程并补齐聊天记录，识别不到时提示历史未同步。',
+        "When Codex's status line cuts the thread ID short, Lectern finds the thread from the file the pane's process holds open and fills in the history."],
+      ['在终端接管并释放 Codex 会话后，Codex 一空闲聊天区就恢复同步，不必再发消息。',
+        'After a released terminal takeover, a Codex chat syncs again as soon as Codex is idle, without another message.'],
     ],
   },
   {

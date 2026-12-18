@@ -35,6 +35,9 @@ export interface CodexStatusLine {
   /** "5.03K used": every token of the thread so far (input + output, not the context), compact. */
   usedTokens?: { text: string; tokens: number };
   threadId?: string;
+  /** The start of a thread id the "…" cut short (lowercase, at least its first group): not an id, only what is left of
+   * one. Lectern never binds a thread by it alone (backend.ts identifyThread: it narrows the pane process's own files). */
+  threadIdPrefix?: string;
   fiveHour?: CodexLimitWindow;
   weekly?: CodexLimitWindow;
   /** Limit windows of other lengths ("daily 30% left", "usage 80% left"). */
@@ -55,6 +58,8 @@ const APPROVALS = new Set(['Ask for approval', 'Approve for me', 'untrusted', 'o
 const PERMISSIONS = new Set(['Read Only', 'Workspace', 'Full Access', 'Custom permissions', 'Permissions unknown']);
 const TIERS = new Set(['Standard', 'Fast', 'Flex', 'Priority']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+/** A thread id cut short: its first group whole, then any part of the rest. */
+const UUID_START = /^[0-9a-f]{8}(?:-[0-9a-f]{1,4}(?:-[0-9a-f]{0,4}(?:-[0-9a-f]{0,4}(?:-[0-9a-f]{0,12})?)?)?|-)?$/iu;
 const CONTEXT = /^Context (\d{1,3})% (used|left)$/u;
 const TOKENS = /^(\d+(?:\.\d+)?)([KMBT]?) used$/u;
 const LIMIT = /^(5h|daily|weekly|monthly|annual|usage|secondary usage) (\d{1,3})% left$/u;
@@ -89,7 +94,11 @@ export function parseCodexStatusLine(rows: string[] | string): CodexStatusLine {
   const result: CodexStatusLine = { items, truncated, unknown: [] };
   for (const [index, item] of items.entries()) {
     // A cut last item is not read for its value (its number may be cut short).
-    if (cut && index === items.length - 1) { result.unknown.push(item); continue; }
+    if (cut && index === items.length - 1) {
+      if (UUID_START.test(item)) result.threadIdPrefix = item.toLowerCase();
+      result.unknown.push(item);
+      continue;
+    }
     let match: RegExpExecArray | null;
     if (UUID.test(item)) result.threadId ??= item.toLowerCase();
     else if ((match = CONTEXT.exec(item))) {
