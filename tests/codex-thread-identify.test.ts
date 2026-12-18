@@ -105,8 +105,8 @@ for (const file of process.argv.slice(2)) fs.openSync(file, 'a'); setInterval(()
       for (let i = 0; i < 50; i++) { const value = await read(); if (value !== undefined) return value; await new Promise(resolve => setTimeout(resolve, 100)); }
       throw new Error(`timed out: ${what}; ${run('list-panes', '-a', '-F', '#{pane_id} #{pane_current_command} dead=#{pane_dead} status=#{pane_dead_status}')}`);
     };
-    /** The pane's process is the codex one and has drawn its screen. */
-    const drawn = (id: string, what: string) => until(async () => run('display-message', '-p', '-t', id, '#{pane_current_command}') === 'codex'
+    /** The pane's process is the codex/node one (macOS reports the symlink target `node`) and has drawn its screen. */
+    const drawn = (id: string, what: string) => until(async () => /^(?:codex|node)$/.test(run('display-message', '-p', '-t', id, '#{pane_current_command}'))
       && run('capture-pane', '-p', '-t', id).includes('Ask Codex to do anything') || undefined, what);
     await drawn(firstPane, 'the codex process');
     await drawn(secondPane, 'the second codex process');

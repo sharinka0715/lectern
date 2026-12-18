@@ -24,7 +24,7 @@ export interface Quota {
 export interface CodexStep {
   /** The assistant message, streamed in pieces (or `chunks` with their own delays). */
   text?: string;
-  chunks?: { text: string; delay?: number }[];
+  chunks?: { text: string; delay?: number; gate?: string }[];
   phase?: 'commentary' | 'final_answer';
   /** A reasoning summary, streamed before the text (an array: several parts); `reasoningMs` between pieces. */
   reasoning?: string | string[];

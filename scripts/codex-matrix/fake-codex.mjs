@@ -226,7 +226,7 @@ async function answer(res, step, { id, callPrefix, chunkMs, headers, gates }) {
   if (chunks.length) {
     const mid = `msg_${id}`;
     send(ev.added({ ...item.message(mid, '', step.phase), status: 'in_progress', content: [] }, index));
-    for (const chunk of chunks) { await pause(chunk.delay ?? chunkMs); send(ev.textDelta(mid, chunk.text, index)); }
+    for (const chunk of chunks) { if (chunk.gate) await gates(chunk.gate); await pause(chunk.delay ?? chunkMs); send(ev.textDelta(mid, chunk.text, index)); }
     send(ev.done(item.message(mid, chunks.map(chunk => chunk.text).join(''), step.phase), index++));
   }
   if (step.compaction !== undefined) {

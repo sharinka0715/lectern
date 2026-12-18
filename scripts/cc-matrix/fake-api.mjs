@@ -86,15 +86,15 @@ function kindOf(body) {
   return 'side';
 }
 
-// Claude Code 2.1.352+ quotes the parent prompt inside <system-reminder> when resuming a subagent;
-// ignore reminder blocks except Stop hook feedback (which /goal scenarios carry their markers in).
-const stripReminders = text => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, block => block.includes('Stop hook feedback:') ? block : '');
-
 /** The newest user message with a marker; its script and the step within it. */
-function locate(messages) {
+function locate(messages, kind) {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role !== 'user') continue;
-    const markers = [...stripReminders(textOf(messages[i].content)).matchAll(MARKER)].map(match => match[1]);
+    const text = textOf(messages[i].content);
+    // In Claude Code 2.1.352+, a subagent resuming on a <task-notification> can quote the parent prompt;
+    // keep its own script from earlier messages (main still matches <task-notification> for btw-fork).
+    if (kind === 'agent' && text.includes('<task-notification>')) continue;
+    const markers = [...text.matchAll(MARKER)].map(match => match[1]);
     if (!markers.length) continue;
     return { name: markers.at(-1), index: i, step: messages.slice(i + 1).filter(message => message.role === 'assistant').length };
   }
@@ -155,7 +155,7 @@ export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
   async function respond(req, res, body) {
     const kind = kindOf(body);
     const messages = body.messages ?? [];
-    const found = kind === 'main' || kind === 'agent' ? locate(messages) : undefined;
+    const found = kind === 'main' || kind === 'agent' ? locate(messages, kind) : undefined;
     const script = found && scripts.get(found.name);
     const entry = { id: ++sequence, kind, model: body.model, stream: !!body.stream, script: found?.name, step: found?.step, tools: (body.tools ?? []).map(tool => tool.name), maxTokens: body.max_tokens, thinking: body.thinking?.type, effort: body.output_config?.effort, beta: req.headers['anthropic-beta'],
       images: imagesSinceReply(messages), cacheTtl: cacheTtls(body), at: Date.now() };

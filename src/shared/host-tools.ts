@@ -19,7 +19,7 @@ export const PROBED_CLIS: readonly CliKind[] = ['claude', 'agy', 'codex'];
  * each release; an older Claude Code only gets a notice (the user's choice, 2026-12-11). */
 export const OLDEST_TESTED_CLAUDE = '2.1.345';
 /** The Antigravity CLI release Lectern's tests ran with (only the latest is tested; CI warns when it installs another). */
-export const TESTED_AGY = '1.6.0';
+export const TESTED_AGY = '1.6.1';
 /** The Codex CLI release Lectern's tests ran with (only npm's latest is tested; CI warns when it installs another). */
 export const TESTED_CODEX = '0.179.0';
 

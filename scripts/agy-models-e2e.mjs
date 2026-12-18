@@ -143,7 +143,15 @@ try {
     const figure = re => Number(re.exec(hover)?.[1]?.replaceAll(',', ''));
     const [counted, threshold, toCompact, window, share] = [/本次上下文输入 ([\d,]+) tokens/, /自动压缩阈值 ([\d,]+) tokens/,
       /自动压缩阈值 [\d,]+ tokens，已用 (\d+(?:\.\d+)?)%/, /模型窗口 ([\d,]+) tokens/, /模型窗口 [\d,]+ tokens，已用 (\d+\.\d+)%/].map(figure);
-    assert.equal(threshold, 512000, hover);
+    // agy 1.6.0 used 512,000 for Gemini 4 Neon, 1.6.1 uses 256,000; Lectern derives it dynamically from agy's status line.
+    assert.ok(threshold >= 100_000 && threshold <= window, hover);
+    const liveStatus = (() => {
+      const pane = privateServer.tmux('list-panes', '-a', '-F', '#{pane_id}').trim().split('\n')[0];
+      const option = privateServer.tmux('show-options', '-p', '-t', pane).split('\n').find(line => line.startsWith('@lectern_agy_status_'));
+      try { return option && JSON.parse(Buffer.from(option.split(' ').pop(), 'base64').toString()); } catch { return undefined; }
+    })();
+    const livePct = liveStatus?.context_window?.used_percentage;
+    if (typeof livePct === 'number' && livePct > 0) assert.ok(Math.abs(toCompact - livePct) <= 0.1, `derived ${toCompact}% vs agy ${livePct}%: ${hover}`);
     assert.ok(share > 1 && share < 2, hover);
     // The hover gives two decimals: the count over the window, and over the threshold, rounds to each.
     assert.ok(Math.abs(counted / window * 100 - share) <= 0.005 + 1e-9, `the count over the window is the share: ${hover}`);

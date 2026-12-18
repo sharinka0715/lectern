@@ -17,6 +17,7 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const sameContext = (a: TrustContext, b: TrustContext) => a.targetKey === b.targetKey && a.sessionId === b.sessionId;
 /** True when `target` is `root` itself or inside `root` (POSIX or Windows path boundary). */
 function containsPath(root: string, target: string): boolean {
+  if (!root || !target) return false;
   if (root === target) return true;
   const posix = root.endsWith('/') || root.endsWith('\\') ? root : `${root}/`;
   const win = root.endsWith('\\') ? root : `${root}\\`;
@@ -62,7 +63,7 @@ export class NativeDirectoryTrust {
     }
     this.discard(context);
     while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!);
-    const cwd = observation.cwdAliases.includes(dialog.cwd) ? dialog.cwd
+    const cwd = dialog.kind === 'bypass' || observation.cwdAliases.includes(dialog.cwd) ? dialog.cwd
       : (observation.cwdAliases.find(alias => containsPath(dialog.cwd, alias)) ?? dialog.cwd);
     const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure, ...(dialog.reach && { reach: dialog.reach }), ...(dialog.blocked && { blocked: dialog.blocked }) };
     this.tickets.set(snapshot.token, { context, snapshot, dialog, expires: Date.now() + this.tokenLifetimeMs });

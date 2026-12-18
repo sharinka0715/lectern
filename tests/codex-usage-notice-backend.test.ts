@@ -11,7 +11,10 @@ import { codexWorld, skipWithoutCodex, until } from './helpers/codex-sandbox';
 import { harness, started } from './helpers/codex-commands';
 
 const plans = {
-  hold: [{ gate: 'hold', text: 'Held reply done.' }],
+  // With animations off (macOS CI), Codex 0.179.0 stops timer-only redraws of "Working (Ns)" until a content or input
+  // redraw arrives (status_indicator_widget.rs): send one chunk at 32 s so the elapsed clock updates while the gate holds.
+  hold: [{ chunks: [{ text: 'Still working.\n', delay: 32_000 }, { text: 'Held reply done.', gate: 'hold' }] }],
+  quota: [{ text: 'Quota reply.' }],
   hold2: [{ gate: 'hold2', text: 'Second held reply done.' }],
   stream: [{ chunks: [{ text: 'Streaming the first line.\n' }, { text: 'A second line arrives.\n', delay: 300 }, { text: 'Never shown.\n', delay: 60_000 }] }],
 };
@@ -38,7 +41,7 @@ test('codex usage notice backend: no tips; the usage notice is no reply text and
     await h.idle(id, 'idle after the held reply');
     // The quota past its threshold: the next answer's headers bring the notice.
     world.fake.setQuota(LOW);
-    await h.backend.sendMessage(h.workspace, id, 'quota now');
+    await h.backend.sendMessage(h.workspace, id, 'quota now cx:quota');
     await until(async () => NOTICE.test(await shown(id)) || undefined, 'the usage notice');
     await h.idle(id, 'idle with the notice');
     // A reply streaming under it: the preview is the reply's text alone.
