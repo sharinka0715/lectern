@@ -2378,8 +2378,8 @@ export const SCENARIOS = [
     async run(ctx) {
       const { ui, page, api, folders, check } = ctx;
       const card = page.locator(sel.question), perm = page.locator(sel.permission), answers = {};
-      // 30 rows of question, three options with descriptions: taller than the 40-row pane.
-      const items = Array.from({ length: 30 }, (_, i) => `- Step ${i + 1}: one more row that makes this dialog taller than the pane.`);
+      // 30 rows of question (~930 chars, under 2.1.353's 2000-char limit), three options: taller than the 40-row pane.
+      const items = Array.from({ length: 30 }, (_, i) => `- Step ${i + 1}: tall question row.`);
       const tall = { header: 'Plan', multiSelect: false, question: ['Which plan should run tonight?', '', ...items].join('\n'), options: [
         { label: 'Plan A', description: 'Run the full suite on every target, then publish the report.' },
         { label: 'Plan B', description: 'Run only the quick checks this time.' },

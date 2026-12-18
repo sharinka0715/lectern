@@ -38,7 +38,11 @@ const rule = /^[─━═▔╌┄-]{5,}$/u;
 /** 2.1.347: before "Security guide", on the same line when both fit. */
 const FILES_RUN = 'Files here can run code and change settings without asking.';
 const SECURITY_GUIDE = 'Security guide';
+/** 2.1.353+: compact trust prompt ("Trust this folder?" / "Trust this repository?"). */
+const COMPACT_FILES_RUN = 'Files here can run code without asking. Learn more';
+const HOME_SESSION_NOTE = 'This is your home folder, so Yes lasts for this session only.';
 const ACCEPT_REPOSITORY = 'Yes, I trust this folder and its repository';
+const ACCEPT_REPOSITORY_COMPACT = 'Yes, I trust this repository';
 const REPOSITORY_HEAD = 'This folder is part of the repository at:';
 /** The block after "Security guide" (2.1.345+) when the folder is in a git repository (a linked worktree's
  * is its main one, a bare repository's its .git folder): this heading, the repository's path, Claude
@@ -53,7 +57,7 @@ const REACH_FORMS: readonly { kind: TrustReach['kind']; head: string; note?: str
   { kind: 'repository', head: 'Trust the whole repository:' },
   { kind: 'home-repository', head: 'Trust repo and home folder:' },
 ];
-const optionPattern = /^(❯\s*)?(?:(\d+)\.\s*)?(Yes, I trust this (?:folder|directory)(?: and its repository)?|No, (?:exit|continue without these permissions))$/;
+const optionPattern = /^(❯\s*)?(?:(\d+)\.\s*)?(Yes, I trust this (?:(?:folder|directory)(?: and its repository)?|repository)|No, (?:exit|continue without these permissions))$/;
 const WARNING_ENDING = 'These will apply without asking. Only proceed if you trust this configuration.';
 const isAbsolute = (text: string) => /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\)/.test(text);
 const joined = (lines: readonly string[]) => lines.join(' ').replace(/\s+/g, ' ');
@@ -117,13 +121,66 @@ function validWarnings(warnings: readonly string[]): boolean {
   return !open;
 }
 
+/** Removes 2.1.353's compact warning sentence at the end of `body`, however it wraps. */
+function takeCompactFilesRun(body: string[]): boolean {
+  for (let count = 1; count <= Math.min(body.length, 4); count++) {
+    if (joined(body.slice(-count)) === COMPACT_FILES_RUN) { body.splice(-count); return true; }
+  }
+  return false;
+}
+
+/** Claude Code 2.1.353+: compact "Trust this folder?" / "Trust this repository?" prompt. */
+function parseCompactTrust(lines: readonly string[], start: number, isRepo: boolean): DirectoryTrustDialog | undefined {
+  const before = lines.slice(0, start).filter(Boolean);
+  if (before.length && !rule.test(before.at(-1)!)) return;
+  if (inTranscriptExample(before)) return;
+  const section = lines.slice(start + 1).filter(Boolean);
+  if (!onlyHints(section.at(-1) ?? '', 'Enter to confirm', 'Esc to cancel')) return;
+  const cwd = section[0];
+  if (!cwd || !isAbsolute(cwd)) return;
+  const firstOption = section.findIndex(line => optionPattern.test(line));
+  if (firstOption < 2) return;
+  const body = section.slice(1, firstOption);
+  if (!takeCompactFilesRun(body)) return;
+  const disclosureStart = body.findIndex(line => /^Trusting this (?:folder|directory|repository) loads /.test(line));
+  const disclosure = disclosureStart >= 0 ? joined(body.splice(disclosureStart)) : undefined;
+  if (disclosure !== undefined && !/^Trusting this (?:folder|directory|repository) loads [^❯⏺●⎿⚠`]{1,600}\.$/u.test(disclosure)) return;
+  const warningStart = body.findIndex(line => /^(?:⚠️?\s*)?This folder (?:pre-approves|adds|runs commands to mint|configures (?:hooks|plugins)|changes where memory)/u.test(line));
+  const warnings = warningStart >= 0 ? body.splice(warningStart) : undefined;
+  if (warnings && !validWarnings(warnings)) return;
+  const rest = joined(body);
+  if (rest !== '' && rest !== HOME_SESSION_NOTE) return;
+  const scope = rest === HOME_SESSION_NOTE ? 'session' as const : 'unspecified' as const;
+  const optionLines = section.slice(firstOption, -1);
+  if (optionLines.length !== 2) return;
+  const choices = optionLines.map(line => optionPattern.exec(line));
+  if (choices.some(choice => !choice)) return;
+  const acceptIndex = choices.findIndex(choice => choice![3].startsWith('Yes, I trust this '));
+  const cancelIndex = choices.findIndex(choice => choice![3].startsWith('No, '));
+  if (acceptIndex < 0 || cancelIndex < 0 || choices.filter(choice => !!choice![1]).length !== 1) return;
+  const accept = choices[acceptIndex]!, cancel = choices[cancelIndex]!;
+  if (!!accept[2] !== !!cancel[2]) return;
+  if (isRepo ? accept[3] !== ACCEPT_REPOSITORY_COMPACT : !/^Yes, I trust this (?:folder|directory)$/.test(accept[3])) return;
+  const acceptOrdinal = accept[2] ? Number(accept[2]) : undefined, cancelOrdinal = cancel[2] ? Number(cancel[2]) : undefined;
+  if (acceptOrdinal !== undefined && (!Number.isSafeInteger(acceptOrdinal) || !Number.isSafeInteger(cancelOrdinal)
+    || acceptOrdinal < 1 || cancelOrdinal! < 1 || acceptOrdinal === cancelOrdinal)) return;
+  const cancelDecision = cancel[3] === 'No, exit' ? 'exit' as const : 'continue' as const;
+  const reach = isRepo ? { kind: 'repository' as const, root: cwd } : undefined;
+  const value = { cwd, scope, warnings, disclosure, ...(reach && { reach }), cancelDecision, acceptLabel: accept[3], cancelLabel: cancel[3], focused: accept[1] ? 'trust' as const : cancelDecision,
+    acceptIndex, cancelIndex, acceptOrdinal, cancelOrdinal, confirmKey: 'Enter' as const, cancelKey: 'Escape' as const };
+  return { ...value, signature: JSON.stringify(value) };
+}
+
 /** Recognize the complete native directory-trust dialog, never a generic permission menu. */
 export function parseDirectoryTrust(viewport: string): DirectoryTrustDialog | undefined {
   const lines = stripTerminalEscapes(viewport).split('\n').map(line => line.trim());
   while (lines.length && !lines.at(-1)) lines.pop();
   let start = -1;
-  for (let index = lines.length - 1; index >= 0; index--) if (lines[index] === 'Accessing workspace:') { start = index; break; }
+  for (let index = lines.length - 1; index >= 0; index--) {
+    if (lines[index] === 'Accessing workspace:' || lines[index] === 'Trust this folder?' || lines[index] === 'Trust this repository?') { start = index; break; }
+  }
   if (start < 0) return parseClippedTrust(lines);
+  if (lines[start] !== 'Accessing workspace:') return parseCompactTrust(lines, start, lines[start] === 'Trust this repository?');
   const before = lines.slice(0, start).filter(Boolean);
   if (before.length && !rule.test(before.at(-1)!)) return;
   if (inTranscriptExample(before)) return;
@@ -160,7 +217,7 @@ export function parseDirectoryTrust(viewport: string): DirectoryTrustDialog | un
   const accept = choices[acceptIndex]!, cancel = choices[cancelIndex]!;
   if (!!accept[2] !== !!cancel[2]) return;
   // The repository's Yes comes with its block, and only with it.
-  if (!!reach !== (accept[3] === ACCEPT_REPOSITORY)) return;
+  if (accept[3] === ACCEPT_REPOSITORY_COMPACT || !!reach !== (accept[3] === ACCEPT_REPOSITORY)) return;
   const acceptOrdinal = accept[2] ? Number(accept[2]) : undefined;
   const cancelOrdinal = cancel[2] ? Number(cancel[2]) : undefined;
   if (acceptOrdinal !== undefined && (!Number.isSafeInteger(acceptOrdinal) || !Number.isSafeInteger(cancelOrdinal)
@@ -186,7 +243,7 @@ function parseClippedTrust(lines: readonly string[]): DirectoryTrustDialog | und
   const body = section.slice(0, firstOption);
   if (!choices.length || choices.length > 2 || takeReach(body) === false) return;
   const guide = body.at(-1);
-  if (guide !== SECURITY_GUIDE && guide !== `${FILES_RUN} ${SECURITY_GUIDE}` || inTranscriptExample(body)) return;
+  if (guide !== SECURITY_GUIDE && guide !== `${FILES_RUN} ${SECURITY_GUIDE}` && guide !== COMPACT_FILES_RUN || inTranscriptExample(body)) return;
   const acceptIndex = choices.findIndex(choice => choice[3].startsWith('Yes, '));
   const cancelIndex = choices.findIndex(choice => choice[3] === 'No, exit');
   if (cancelIndex < 0 || choices.length !== (acceptIndex < 0 ? 1 : 2) || choices.some(choice => choice[2]) || choices.filter(choice => choice[1]).length !== 1) return;

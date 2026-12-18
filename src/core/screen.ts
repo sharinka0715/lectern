@@ -204,16 +204,19 @@ function classifyLines(allLines: string[]): SessionScreenClassification {
     return { status: 'waiting', detail: t('core.waitingTerminalNotice') };
   }
   // A narrow pane wraps the safety text; a short one scrolls it off, "Security guide" (2.1.347: after
-  // "Files here can run code…") stays. 2.1.345+ says "Yes, I trust this folder and its repository" in a repository.
+  // "Files here can run code…") stays. 2.1.345+ says "Yes, I trust this folder and its repository" in a repository;
+  // 2.1.353+ says "Trust this folder?" / "Trust this repository?" with "Files here can run code without asking. Learn more".
   // Under about ten rows there is no Yes at all.
-  const securityGuide = has(28, /^\s*(?:.*\.\s+)?Security guide\s*$/);
-  const trustSelector = (has(64, /^\s*Quick safety check: Is this a project\b/i) || securityGuide)
-    && (securityGuide || has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)(?: and its repository)?\s*$/i))
+  const securityGuide = has(28, /^\s*(?:.*\.\s+)?(?:Security guide|Files here can run code without asking\. Learn more)\s*$/);
+  const compactTrustHead = has(28, /^\s*Trust this (?:folder|repository)\?\s*$/);
+  const trustYes = /^\s*(?:❯\s*)?(?:\d+\.\s*)?Yes, I trust this (?:(?:folder|directory)(?: and its repository)?|repository)\s*$/i;
+  const trustSelector = (has(64, /^\s*Quick safety check: Is this a project\b/i) || securityGuide || compactTrustHead)
+    && (securityGuide || has(28, trustYes))
     && has(28, /^\s*(?:❯\s*)?(?:\d+\.\s*)?No, (?:exit|continue without these permissions)\s*$/i)
-    && has(28, /^\s*❯\s*(?:\d+\.\s*)?(?:No, (?:exit|continue without these permissions)|Yes, I trust this (?:folder|directory)(?: and its repository)?)\s*$/i)
+    && has(28, /^\s*❯\s*(?:\d+\.\s*)?(?:No, (?:exit|continue without these permissions)|Yes, I trust this (?:(?:folder|directory)(?: and its repository)?|repository))\s*$/i)
     && has(10, line => onlyHints(line, 'Enter to confirm', 'Esc to cancel'));
   if (trustSelector) return { status: 'waiting', detail: t('core.waitingTrust') };
-  if (has(28, /^\s*❯\s*(?:\d+\.\s*)?Yes, I trust this (?:folder|directory)(?: and its repository)?\s*$/i)) return { status: 'waiting', detail: t('core.waitingTrust') };
+  if (has(28, /^\s*❯\s*(?:\d+\.\s*)?Yes, I trust this (?:(?:folder|directory)(?: and its repository)?|repository)\s*$/i)) return { status: 'waiting', detail: t('core.waitingTrust') };
   if (has(28, /^\s*(?:Do you (?:want to (?:proceed|allow)|trust)|Allow (?:this|Claude)|Permission required|(?:❯\s*)?1\. Yes\b)/i)) return { status: 'waiting', detail: t('core.waitingConfirmation') };
   if (has(14, activity) || has(14, retrying) || has(14, /^\s*(?:esc|Esc) to interrupt\s*$/)) return { status: 'working', detail: t('core.generating') };
   const run = lines.findIndex((line, index) => index >= lines.length - 14 && native[index] && running.test(line));

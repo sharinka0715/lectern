@@ -175,7 +175,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-status') === 'idle', null, { timeout: 30000 });
     await ownWords('the side panel');
     // Codex's own side closed (archived): the main box is back whole, nothing of the side or its question left.
-    const mainBack = screen => !/Ask a follow-up question|This will remove it from Side chats/u.test(screen) && /^─{60,}/mu.test(screen);
+    const mainBack = screen => !/Ask a follow-up question|This will remove it from Side chats|Archive this session\?/u.test(screen) && /^─{60,}/mu.test(screen);
     for (const end = Date.now() + 15000; !mainBack(tmux('capture-pane', '-p', '-t', pane())); await page.waitForTimeout(250))
       if (Date.now() > end) throw new Error('Codex\'s side is still open in its pane');
     await panel.locator('button.btw-close').click();

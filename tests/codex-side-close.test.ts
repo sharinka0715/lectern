@@ -21,7 +21,7 @@ const rows = (frame: string, span: { top: number; footer: number }) => frame.rep
 const running = (frame: string) => frame.replace('This will remove it from Side chats.', 'This will stop the running turn and')
   .replace('Archive “Fake title”?', 'remove it from Side chats. Archive');
 type State = keyof typeof FRAMES;
-function simulated({ lag = 0, between = 0, frames = FRAMES } = {}) {
+function simulated({ lag = 0, between = 0, frames = FRAMES, toggleKey = 'Right' as SideKey } = {}) {
   const FRAMES = frames;
   let clock = 0, state: State = 'side';
   const shows: { at: number; frame: string }[] = [{ at: 0, frame: FRAMES.side }], pressed: SideKey[] = [];
@@ -38,7 +38,7 @@ function simulated({ lag = 0, between = 0, frames = FRAMES } = {}) {
         if (state === 'side' && key === 'C-c') {
           if (between) shows.push({ at: clock + lag, frame: BETWEEN });
           become('cancel');
-        } else if ((state === 'cancel' || state === 'archive') && key === 'Right') become(state === 'cancel' ? 'archive' : 'cancel');
+        } else if ((state === 'cancel' || state === 'archive') && key === toggleKey) become(state === 'cancel' ? 'archive' : 'cancel');
         else if (key === 'Enter' && (state === 'cancel' || state === 'archive')) become(state === 'archive' ? 'main' : 'side');
         const before = rows(shown(), { top: 0, footer: 99 }).join('\n');
         for (let waited = 0; waited < 800 && rows(shown(), { top: 0, footer: 99 }).join('\n') === before; waited += 20) clock += 20;
@@ -97,4 +97,49 @@ test('codex side close: the question asked while Codex still runs the side turn 
   const pane = simulated({ frames, lag: 300 });
   assert.equal((await closeCodexSide(pane.driver)).closed, true);
   assert.deepEqual([pane.pressed, pane.state()], [['C-c', 'Right', 'Enter'], 'main']);
+});
+
+/** Codex 0.179.0 centered archive popup over the split (the side's empty box still shows below it). */
+function centeredArchivePopup(focused: boolean, subtitle = ['This will remove it from Side chats.']) {
+  const base = FRAMES.side.split('\n');
+  const overlay = [
+    '• Wo                  Archive this session?',
+    ...subtitle.map(line => `                      ${line}`),
+    '',
+    `                    ${focused ? '  ' : '› '}1. No, don't archive  Return to the current session`,
+    `                    ${focused ? '› ' : '  '}2. Yes, archive       Archive this session now`,
+    '',
+    '                      enter select · esc back',
+  ];
+  return [...base.slice(0, 12), ...overlay, ...base.slice(12 + overlay.length)].join('\n');
+}
+
+test('codex side close: 0.179.0 centered archive popup (↓ to Yes, archive, Enter; box still visible below)', async () => {
+  const frames = { ...FRAMES, cancel: centeredArchivePopup(false), archive: centeredArchivePopup(true) };
+  assert.deepEqual(codexSideView(frames.cancel).archive, { top: 12, bottom: 18, focused: false, move: 'Down' });
+  assert.deepEqual(codexSideView(frames.archive).archive, { top: 12, bottom: 18, focused: true, move: 'Down' });
+  for (const lag of [0, 300, 1200, 1900]) {
+    const pane = simulated({ frames, lag, toggleKey: 'Down' });
+    const result = await closeCodexSide(pane.driver);
+    assert.equal(result.closed, true, `lag ${lag}: ${JSON.stringify(result)}`);
+    assert.deepEqual([pane.pressed, pane.state()], [['C-c', 'Down', 'Enter'], 'main'], `lag ${lag}`);
+  }
+  const wrapped = centeredArchivePopup(false, ['This will stop the running turn and', 'remove it from Side chats.']);
+  assert.deepEqual(codexSideView(wrapped).archive, { top: 12, bottom: 19, focused: false, move: 'Down' });
+});
+
+test('codex side close: main-session /archive confirmation popup is never mistaken for a side archive', () => {
+  const mainIdle = [
+    '      Archive this session?',
+    '› As  Are you sure? This will archive the current session',
+    '',
+    '  GP',
+    "    › 1. No, don't archive  Return to the current session",
+    '      2. Yes, archive       Archive this session now',
+    '',
+    '      enter select · esc back',
+  ].join('\n');
+  const mainBusy = mainIdle.replace('Are you sure? This will archive the current session', 'This will stop the current turn and archive the session.');
+  assert.equal(codexSideView(mainIdle).archive, undefined);
+  assert.equal(codexSideView(mainBusy).archive, undefined);
 });

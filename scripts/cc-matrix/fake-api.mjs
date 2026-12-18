@@ -78,18 +78,23 @@ function kindOf(body) {
   if (/progress label for a background agent/.test(systemOf(body)) || /Describe (?:your|the agent's) most recent action in 3-5 words/.test(lastText)) return 'progress';
   // This fork inherits the main loop's tools and appends its own user prompt.
   if (lastText.startsWith('[SUGGESTION MODE: Suggest what the user might naturally type next into Claude Code.]')) return 'suggestion';
-  // Subagents cannot start subagents: only the main loop is offered Agent (Task before).
+  // Subagents in 2.1.352+ also carry Agent + SubagentHandback; classify them as agents before main.
+  if (tools.includes('SubagentHandback')) return 'agent';
   if (tools.includes('Agent') || tools.includes('Task')) return 'main';
   if (tools.length) return 'agent';
   if (body.max_tokens === 1) return 'quota';
   return 'side';
 }
 
+// Claude Code 2.1.352+ quotes the parent prompt inside <system-reminder> when resuming a subagent;
+// ignore reminder blocks except Stop hook feedback (which /goal scenarios carry their markers in).
+const stripReminders = text => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, block => block.includes('Stop hook feedback:') ? block : '');
+
 /** The newest user message with a marker; its script and the step within it. */
 function locate(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role !== 'user') continue;
-    const markers = [...textOf(messages[i].content).matchAll(MARKER)].map(match => match[1]);
+    const markers = [...stripReminders(textOf(messages[i].content)).matchAll(MARKER)].map(match => match[1]);
     if (!markers.length) continue;
     return { name: markers.at(-1), index: i, step: messages.slice(i + 1).filter(message => message.role === 'assistant').length };
   }

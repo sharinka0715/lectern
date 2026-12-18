@@ -41,8 +41,11 @@ test('a successful trust result must confirm the specific decision, pane and ses
 
 test("a repository's Yes comes with the repository it trusts, and a too-short window's prompt only with No", () => {
   const repository = { ...prompt, scope: 'unspecified' as const, acceptLabel: 'Yes, I trust this folder and its repository', reach: { kind: 'repository' as const, root: '/Users/example/repo' } };
+  const compactRepo = { ...repository, acceptLabel: 'Yes, I trust this repository' };
   const state = (directoryTrust: DirectoryTrustSnapshot) => activeDirectoryTrust({ ...snapshot, directoryTrust });
   assert.equal(state(repository), repository);
+  assert.equal(state(compactRepo), compactRepo);
+  assert.equal(state({ ...compactRepo, reach: undefined }), undefined, '2.1.353 repository Yes without reach');
   assert.equal(state({ ...repository, reach: { kind: 'home-repository', root: '/Users/example' } })?.reach?.kind, 'home-repository');
   assert.equal(state({ ...repository, reach: undefined }), undefined, 'the repository Yes without what it trusts');
   assert.equal(state({ ...prompt, reach: repository.reach }), undefined, "the folder's Yes with a repository");

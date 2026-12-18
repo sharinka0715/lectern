@@ -144,7 +144,7 @@ const only = (option('--variants') ?? '').split(',').filter(Boolean);
 const variants = only.length ? allVariants.filter(variant => only.includes(variant.id)) : allVariants;
 
 const tidy = screen => screen.split('\n').map(row => row.trimEnd()).join('\n').replace(/\n+$/, '');
-const composerReady = screen => /^❯\s*$/m.test(screen) && /^\s*─{20,}/m.test(screen) && !/Accessing workspace/.test(screen);
+const composerReady = screen => /^❯\s*$/m.test(screen) && /^\s*─{20,}/m.test(screen) && !/Accessing workspace|Trust this (?:folder|repository)\?/.test(screen);
 const settled = screen => /to confirm/i.test(screen) || /window taller/.test(screen) || composerReady(screen);
 /** Distinct screens until `until(screen)` held for `still` ms, or the time runs out. */
 async function sample(sandbox, pane, ms, until, still = 1200) {

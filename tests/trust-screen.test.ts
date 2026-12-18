@@ -346,3 +346,40 @@ test('wrapped key hints or a wrapped folder path are never read as a trust promp
     for (const name of ['narrow-30.txt', 'long-path.txt']) assert.equal(parseDirectoryTrust(sample(version, name)), undefined, `${version} ${name}`);
   }
 });
+
+test('2.1.353 compact trust prompts: folder and repository, wrapped line, negative tamper checks', () => {
+  const folder = [
+    '────────────────────────────────────────────────────────────────────────────────',
+    ' Trust this folder?', '', ' /tmp/ccm/fresh-work', '',
+    ' Files here can run code without asking. Learn more', '',
+    ' ❯ No, exit', '   Yes, I trust this folder', '',
+    ' enter to confirm · esc to cancel',
+  ].join('\n');
+  const repo = [
+    '────────────────────────────────────────────────────────────────────────────────',
+    ' Trust this repository?', '', ' /tmp/ccm/trust-repo', '',
+    ' Files here can run code without asking. Learn more', '',
+    ' ❯ No, exit', '   Yes, I trust this repository', '',
+    ' enter to confirm · esc to cancel',
+  ].join('\n');
+  const f = parseDirectoryTrust(folder);
+  assert.ok(f);
+  assert.deepEqual([f.cwd, f.acceptLabel, f.cancelLabel, f.focused, f.cancelIndex, f.acceptIndex, f.reach],
+    ['/tmp/ccm/fresh-work', 'Yes, I trust this folder', 'No, exit', 'exit', 0, 1, undefined]);
+  assert.deepEqual(classifySessionScreen(folder), { status: 'waiting', detail: t('core.waitingTrust') });
+  const r = parseDirectoryTrust(repo);
+  assert.ok(r);
+  assert.deepEqual([r.cwd, r.acceptLabel, r.cancelLabel, r.focused, r.reach],
+    ['/tmp/ccm/trust-repo', 'Yes, I trust this repository', 'No, exit', 'exit', { kind: 'repository', root: '/tmp/ccm/trust-repo' }]);
+  assert.deepEqual(classifySessionScreen(repo), { status: 'waiting', detail: t('core.waitingTrust') });
+  const wrapped = folder.replace('Files here can run code without asking. Learn more', 'Files here can run code\n without asking. Learn more');
+  assert.equal(parseDirectoryTrust(wrapped)?.cwd, '/tmp/ccm/fresh-work');
+  assert.deepEqual(classifySessionScreen(wrapped), { status: 'waiting', detail: t('core.waitingTrust') });
+  for (const altered of [
+    folder.replace('Yes, I trust this folder', 'Yes, I trust this repository'),
+    repo.replace('Yes, I trust this repository', 'Yes, I trust this folder'),
+    folder.replace('Learn more', 'Learn less'),
+    folder.replace('/tmp/ccm/fresh-work', 'relative/work'),
+    sample('2.1.347', 'plain.txt').replace('Yes, I trust this folder', 'Yes, I trust this repository'),
+  ]) assert.equal(parseDirectoryTrust(altered), undefined, altered);
+});

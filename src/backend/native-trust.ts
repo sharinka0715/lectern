@@ -15,6 +15,13 @@ export interface TrustDriver {
 interface Ticket { context: TrustContext; snapshot: DirectoryTrustSnapshot; dialog: DirectoryTrustDialog; expires: number }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const sameContext = (a: TrustContext, b: TrustContext) => a.targetKey === b.targetKey && a.sessionId === b.sessionId;
+/** True when `target` is `root` itself or inside `root` (POSIX or Windows path boundary). */
+function containsPath(root: string, target: string): boolean {
+  if (root === target) return true;
+  const posix = root.endsWith('/') || root.endsWith('\\') ? root : `${root}/`;
+  const win = root.endsWith('\\') ? root : `${root}\\`;
+  return target.startsWith(posix) || target.startsWith(win);
+}
 export class DirectoryTrustError extends Error {
   constructor(message: string) { super(message); this.name = 'DirectoryTrustError'; }
 }
@@ -39,7 +46,10 @@ export class NativeDirectoryTrust {
     if (!observation.active || !observation.paneId) return;
     const dialog = parseDirectoryTrust(observation.viewport);
     if (!dialog) return parseBypassConsent(observation.viewport);
-    if (!observation.cwdAliases.includes(dialog.cwd)) return;
+    const matched = observation.cwdAliases.includes(dialog.cwd)
+      || dialog.reach?.kind === 'repository' && dialog.acceptLabel === 'Yes, I trust this repository'
+        && observation.cwdAliases.some(alias => containsPath(dialog.cwd, alias));
+    if (!matched) return;
     return dialog;
   }
   /** Pure: use the already captured readSession viewport, without more SSH I/O. */
@@ -52,7 +62,9 @@ export class NativeDirectoryTrust {
     }
     this.discard(context);
     while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!);
-    const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd: dialog.cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure, ...(dialog.reach && { reach: dialog.reach }), ...(dialog.blocked && { blocked: dialog.blocked }) };
+    const cwd = observation.cwdAliases.includes(dialog.cwd) ? dialog.cwd
+      : (observation.cwdAliases.find(alias => containsPath(dialog.cwd, alias)) ?? dialog.cwd);
+    const snapshot: DirectoryTrustSnapshot = { ...(dialog.kind && { kind: dialog.kind }), token: randomUUID(), sessionId: context.sessionId, paneId: observation.paneId!, cwd, observedAt: new Date().toISOString(), acceptLabel: dialog.acceptLabel, cancelLabel: dialog.cancelLabel, scope: dialog.scope, cancelDecision: dialog.cancelDecision, warnings: dialog.warnings, disclosure: dialog.disclosure, ...(dialog.reach && { reach: dialog.reach }), ...(dialog.blocked && { blocked: dialog.blocked }) };
     this.tickets.set(snapshot.token, { context, snapshot, dialog, expires: Date.now() + this.tokenLifetimeMs });
     diagnostic.event('directory_trust.observed', { workspaceId: context.workspaceId, sessionId: context.sessionId, paneId: snapshot.paneId, kind: dialog.kind ?? 'folder', cwd: snapshot.cwd, scope: snapshot.scope, reach: dialog.reach?.kind, reachRoot: dialog.reach?.root, blocked: dialog.blocked, focused: dialog.focused, automaticInput: false });
     return snapshot;
@@ -124,7 +136,7 @@ export class NativeDirectoryTrust {
           const closed = decision === 'exit' ? !observation.active : observation.active
             && observation.paneId === paneId && !!plain.trim()
             && (decision !== 'continue' || isIdleEmptyComposer(observation.viewport))
-            && !parseDirectoryTrust(observation.viewport) && !/^\s*Accessing workspace:\s*$/m.test(plain)
+            && !parseDirectoryTrust(observation.viewport) && !/^\s*(?:Accessing workspace:|Trust this (?:folder|repository)\?)\s*$/m.test(plain)
             && !parseBypassConsent(observation.viewport) && !/^\s*WARNING: Claude Code running in Bypass Permissions mode\s*$/m.test(plain);
           streak = closed ? streak + 1 : 0;
           if (streak >= 2) {

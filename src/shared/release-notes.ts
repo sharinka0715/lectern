@@ -47,6 +47,10 @@ export const releaseNotes: ReleaseNote[] = [
         "When Codex's status line cuts the thread ID short, Lectern finds the thread from the file the pane's process holds open and fills in the history."],
       ['在终端接管并释放 Codex 会话后，Codex 一空闲聊天区就恢复同步，不必再发消息。',
         'After a released terminal takeover, a Codex chat syncs again as soon as Codex is idle, without another message.'],
+      ['适配 Codex CLI 0.179.0 的居中 /side 归档确认弹窗，关闭侧栏会话不再超时。',
+        'Supports Codex CLI 0.179.0 centered /side archive confirmation popup so closing side conversations no longer times out.'],
+      ['适配 Claude Code 2.1.353 新版目录/仓库信任弹窗与 2.1.352+ 子代理启动时间排序。',
+        'Supports Claude Code 2.1.353 compact folder/repository trust prompts and 2.1.352+ subagent launch ordering.'],
     ],
   },
   {

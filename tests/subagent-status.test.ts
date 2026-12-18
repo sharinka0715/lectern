@@ -238,6 +238,14 @@ test('the session poll lists the subagent folder in the same command, and nothin
   await writeFile(join(folder, 'agent-anew.jsonl'), first('anew', 59));
   const added = (await poll()).subagents!;
   assert.equal(added.files.find(f => f.agentId === 'anew')?.startedAt, at(59));
+  // 2.1.352+: copied session-start attachments and isMeta user rows precede the subagent's own prompt.
+  await writeFile(join(folder, 'agent-a352.meta.json'), meta('a352'));
+  const attach = JSON.stringify({ type: 'attachment', agentId: 'a352', timestamp: at(1), attachment: { type: 'session_start' } }) + '\n';
+  const metaUser = JSON.stringify({ type: 'user', isMeta: true, agentId: 'a352', timestamp: at(1), message: { role: 'user', content: 'preamble' } }) + '\n';
+  await writeFile(join(folder, 'agent-a352.jsonl'), attach.repeat(10) + metaUser + first('a352', 58));
+  const added352 = (await poll()).subagents!;
+  assert.equal(added352.files.find(f => f.agentId === 'a352')?.startedAt, at(58));
+  await rm(join(folder, 'agent-a352.jsonl'));
   // Gone: gone from the list.
   await rm(join(folder, 'agent-anew.jsonl'));
   assert.equal((await poll()).subagents!.files.some(f => f.agentId === 'anew'), false);

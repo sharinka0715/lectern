@@ -192,7 +192,7 @@ done
 printf '\\0'
 [ -z "$lectern_read" ] || LC_ALL=C grep -a -H '' $lectern_read 2>/dev/null | head -c 4194304 | base64
 printf '\\0'
-[ -z "$lectern_heads" ] || head -n 1 $lectern_heads /dev/null 2>/dev/null | LC_ALL=C grep -a -o -e '^==> agent-[A-Za-z0-9_-]*\\.jsonl <==$' -e '"timestamp":"[0-9T:.Z+-]*"'
+[ -z "$lectern_heads" ] || for lectern_f in $lectern_heads; do printf '==> %s <==\\n' "$lectern_f"; head -n 128 "$lectern_f" 2>/dev/null | LC_ALL=C awk 'match($0, /"timestamp":"[0-9T:.Z+-]*"/) { t = substr($0, RSTART, RLENGTH); if (!first) first = t; if (index($0, "\\"type\\":\\"user\\"") && !index($0, "\\"isMeta\\":true") && !index($0, "\\"type\\":\\"attachment\\"")) { found = t; exit } } END { if (found) print found; else if (first) print first }'; done
 printf '\\0')`)}
 )`;
 }

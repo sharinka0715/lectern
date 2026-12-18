@@ -346,3 +346,26 @@ test('a prompt the window is too short for (2.1.347) refuses Yes without a key, 
     assert.equal(fixture.active, false);
   }
 });
+
+test('2.1.353 compact trust: folder exact match and repository root matched from a workspace subfolder', async () => {
+  const make = (repo: boolean, path: string, yes = false) => [
+    '────────────────────────────────────────────────────────────────────────────────',
+    repo ? ' Trust this repository?' : ' Trust this folder?', '', ` ${path}`, '',
+    ' Files here can run code without asking. Learn more', '',
+    `${yes ? '  ' : ' ❯'} No, exit`, `${yes ? ' ❯' : '  '} Yes, I trust this ${repo ? 'repository' : 'folder'}`, '',
+    ' enter to confirm · esc to cancel',
+  ].join('\n');
+  const root = '/tmp/ccm-sandbox/trust-repo', sub = `${root}/sub`;
+  const engine = new NativeDirectoryTrust();
+  const repoFix = new SampleFixture({ exit: make(true, root, false), trust: make(true, root, true) }, sub);
+  const snap = await engine.get(repoFix, context);
+  assert.ok(snap);
+  assert.equal(snap.cwd, sub);
+  assert.deepEqual(snap.reach, { kind: 'repository', root });
+  assert.equal(snap.acceptLabel, 'Yes, I trust this repository');
+  assert.equal((await engine.respond(repoFix, context, snap.token, 'trust')).closed, true);
+  assert.deepEqual(repoFix.keys, ['Down', 'Enter']);
+  // Prefix lookalike (/trust-repo-other) is never treated as inside /trust-repo, nor is a folder-only prompt.
+  assert.equal(engine.observe(context, { paneId: '%3', active: true, cwdAliases: ['/tmp/ccm-sandbox/trust-repo-other/sub'], viewport: make(true, root) }), undefined);
+  assert.equal(engine.observe(context, { paneId: '%3', active: true, cwdAliases: [sub], viewport: make(false, root) }), undefined);
+});

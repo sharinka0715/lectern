@@ -28,8 +28,8 @@ test('codex usage notice backend: no tips; the usage notice is no reply text and
     // A turn past 30 s: Codex would add "└ Tip: …" under its busy row; Lectern's start turns tips off.
     await h.backend.sendMessage(h.workspace, id, 'hold me cx:hold');
     await h.busy(id, 'the held reply');
-    await new Promise(resolve => setTimeout(resolve, 33_000));
-    const held = await h.read(id);
+    await new Promise(resolve => setTimeout(resolve, 31_000));
+    const held = await until(async () => { const read = await h.read(id); return /Working \(3\d+s/u.test(codexRead(read)?.display ?? '') ? read : undefined; }, 'Working past 30 s', 15_000);
     assert.match(codexRead(held)!.display!, /Working \(3\d+s/u);
     assert.doesNotMatch(codexRead(held)!.display!, /└ Tip: /u);
     assert.equal(codexRead(held)!.screen.busy?.detail, undefined);

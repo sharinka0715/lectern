@@ -28,9 +28,11 @@ export function activeDirectoryTrust(snapshot?: SessionSnapshot) {
     !["session", "unspecified"].includes(prompt.scope)
   )
     return undefined;
-  // Yes is the folder's, or (2.1.345+) its whole repository's, named on the card.
+  // Yes is the folder's, or (2.1.345+ / 2.1.353+) its whole repository's, named on the card.
   const reach = prompt.reach;
-  if ((prompt.acceptLabel === "Yes, I trust this folder and its repository") !== !!reach
+  const repositoryAccept = prompt.acceptLabel === "Yes, I trust this folder and its repository"
+    || prompt.acceptLabel === "Yes, I trust this repository";
+  if (repositoryAccept !== !!reach
     || reach && (!["repository", "home-repository"].includes(reach.kind) || !reach.root))
     return undefined;
   return prompt;

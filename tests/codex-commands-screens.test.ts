@@ -72,6 +72,10 @@ test('codex side conversation on screen: split or whole, its box focused, the ar
   assert.equal(otherThreadView(screen('side-80-ctrl-slash-1'), parseCodexScreen(screen('side-80-ctrl-slash-1'))), false);
   assert.deepEqual(codexSideView(screen('side-120-ctrl-c-dialog')).archive?.focused, false);
   assert.deepEqual(codexSideView(screen('side-120-ctrl-c-archive-selected')).archive?.focused, true);
+  // 0.179.0 narrow-screen hint ("Side from main · ...") is still recognized as a side conversation.
+  const narrow179 = screen('side-80-done').replace('Side from main thread', 'Side from main');
+  assert.equal(codexSideView(narrow179).open, true);
+  assert.equal(otherThreadView(narrow179, parseCodexScreen(narrow179)), true);
   const closed = screen('side-120-after-archive');
   assert.deepEqual(codexSideView(closed), { open: false });
   assert.equal(otherThreadView(closed, parseCodexScreen(closed)), false);

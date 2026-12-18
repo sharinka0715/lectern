@@ -2,11 +2,12 @@
 // of the thread that answers from it while the main turn goes on. A pane 100 columns or wider splits: the main thread on
 // the left, a "│", the side on the right (its tab strip on the first row, its box "› Ask a follow-up question" focused,
 // its status line cut short: only the main thread's id shows whole). Narrower, the side takes the whole screen: its
-// status line names the side thread with " · Agent", the hint row says "Side from main thread · ^/ to switch · ^c to
+// status line names the side thread with " · Agent", the hint row says "Side from main [thread] · ^/ to switch · ^c to
 // archive". Lectern's panes are 120 wide. The answer is read from the side's own rollout (Attached: Codex's choice for
 // a paginated thread with its workspace on; thread_source "tui_side_chat", forked_from_id the main thread): its
-// task_complete's last_agent_message. Ctrl+C in the side's empty box asks "Archive “<name>”?" (Cancel focused; → then
-// Enter archives it and closes the side); a Temporary side (not saved) closes at once.
+// task_complete's last_agent_message. Ctrl+C in the side's empty box asks to archive it: in 0.177.3–0.178.0 inline
+// "Archive “<name>”?" (Cancel focused; → then Enter); from 0.179.0 a centered "Archive this session?" popup over the
+// split (1. No, don't archive / 2. Yes, archive; ↓ then Enter). A Temporary side (not saved) closes at once.
 import { quoteShell as q } from '../backend/transport';
 import { styledRows } from '../core/screen-styles';
 import { CODEX_HOME, UUID } from './discovery';
@@ -19,19 +20,17 @@ const SIDE_BOX = /(?:^|│)› Ask a follow-up question\s*$/u;
  * conversation (split or whole screen), or a subagent's view ("· Mencius", "· Robie [explorer]"). */
 export function otherThreadView(capture: string, screen: CodexScreen): boolean {
   if (plain(capture).some(row => SIDE_BOX.test(row.trimEnd()))) return true;
-  if (screen.hints?.text.includes('Side from main thread')) return true;
+  if (screen.hints?.text.includes('Side from main')) return true;
   return (screen.statusLine?.unknown ?? []).some(item => item === 'Agent' || /^[A-Z][a-z]+(?: \[[^\]]+\])?$/u.test(item) && !/^Main \[/u.test(item));
 }
 /** Where the side is on the screen: open (split or whole), its box empty and focused (`box`: that row), the archive
- * question (`archive`: its rows, and whether "Archive" is the focused choice). */
-export interface CodexSideView { open: boolean; box?: number; archive?: { top: number; bottom: number; focused: boolean } }
+ * question (`archive`: its rows, whether Archive is focused, and `move`: 'Down' for 0.179.0's popup, else 'Right'). */
+export interface CodexSideView { open: boolean; box?: number; archive?: { top: number; bottom: number; focused: boolean; move?: 'Down' } }
 export function codexSideView(capture: string): CodexSideView {
   const rows = plain(capture), view: CodexSideView = { open: false };
   rows.forEach((row, index) => { if (SIDE_BOX.test(row.trimEnd())) view.box = index; });
-  // The question (sidebar_close.rs): "This will <losses joined by “and”>." then "Archive “<name>”?", wrapped to the side's
-  // width: "This will remove it from Side chats." over "Archive “…”?"; with the side's turn still running in Codex (its
-  // rollout already ended: a slow machine), "This will stop the running turn and" / "remove it from Side chats. Archive" /
-  // "“…”?" (macOS CI). Read as the side column's text (right of "│") over the "Cancel  Archive" row, joined.
+  // The inline question (0.177.3–0.178.0, sidebar_close.rs): "This will <losses joined by “and”>." then "Archive “<name>”?"
+  // wrapped to the side column (right of "│") over "Cancel  Archive", joined.
   const choices = rows.findIndex(row => /\bCancel {2,}Archive\b/u.test(row));
   const column = (row: string) => (row.includes('│') ? row.slice(row.lastIndexOf('│') + 1) : row).trim();
   let question = -1;
@@ -42,12 +41,29 @@ export function codexSideView(capture: string): CodexSideView {
   if (question >= 0) {
     const styled = styledRows(capture)[choices], at = styled?.text.lastIndexOf('Archive') ?? -1;
     view.archive = { top: question, bottom: Math.min(rows.length - 1, choices + 2), focused: at >= 0 && !!styled?.cells[at]?.inverse };
+  } else {
+    // 0.179.0+ centered composer popup (slash_dispatch.rs show_archive_confirmation, sidebar_close.rs confirm_archive):
+    // require "Side chats" or "temporary chat" in its subtitle so a main-thread /archive popup is never answered.
+    const noRow = rows.findIndex(row => /\b1\.\s*No,\s*don't archive\b/u.test(row));
+    const yesRow = noRow >= 0 ? rows.findIndex((row, index) => index > noRow && index <= noRow + 4 && /\b2\.\s*Yes,\s*archive\b/u.test(row)) : -1;
+    let titleRow = -1;
+    for (let index = noRow - 1; yesRow > 0 && index >= Math.max(0, noRow - 10); index--) {
+      if (/\bArchive this session\?/u.test(rows[index])) { titleRow = index; break; }
+    }
+    if (titleRow >= 0) {
+      const col = Math.max(0, rows[titleRow].indexOf('Archive this session?') - 2);
+      const subtitle = rows.slice(titleRow + 1, noRow).map(row => row.slice(col).trim()).filter(Boolean).join(' ');
+      if (/\bThis will\b/u.test(subtitle) && /\b(?:Side chats|temporary chat)\b/u.test(subtitle) && !/\barchive the (?:current )?session\b/u.test(subtitle)) {
+        const focused = /›\s*2\.\s*Yes,\s*archive\b/u.test(rows[yesRow]) && !/›\s*1\.\s*No,\s*don't archive\b/u.test(rows[noRow]);
+        view.archive = { top: titleRow, bottom: Math.min(rows.length - 1, yesRow + 2), focused, move: 'Down' };
+      }
+    }
   }
-  view.open = view.box !== undefined || !!view.archive || rows.some(row => /Side from main thread/u.test(row) || /│.* × .*\+ {2}›\s*$/u.test(row));
+  view.open = view.box !== undefined || !!view.archive || rows.some(row => /Side from main\b/u.test(row) || /│.* × .*\+ {2}›\s*$/u.test(row));
   return view;
 }
 
-export type SideKey = 'C-c' | 'Right' | 'Enter';
+export type SideKey = 'C-c' | 'Right' | 'Down' | 'Enter';
 /** Keys to the pane for closeCodexSide (CodexBackend: capture, the guarded keyCommand, the clock). */
 export interface SideCloseDriver {
   capture(): Promise<string>;
@@ -83,9 +99,10 @@ export async function closeCodexSide(driver: SideCloseDriver) {
     const fresh = !!last && now - last.at < SIDE_KEY_MS;
     let key: SideKey | undefined, span: { top: number; footer: number } | undefined;
     if (view.archive) {
+      const move = view.archive.move ?? 'Right';
       span = { top: view.archive.top, footer: view.archive.bottom };
-      const waiting = fresh && (last!.key === 'Enter' || last!.key === 'Right' && last!.focused === view.archive.focused);
-      if (!waiting) key = view.archive.focused ? 'Enter' : 'Right';
+      const waiting = fresh && (last!.key === 'Enter' || last!.key === move && last!.focused === view.archive.focused);
+      if (!waiting) key = view.archive.focused ? 'Enter' : move;
     } else if (view.box !== undefined && !(fresh && last!.key === 'C-c')) {
       span = { top: Math.max(0, view.box - 1), footer: view.box + 1 };
       key = 'C-c';

@@ -157,12 +157,12 @@ export async function unansweredThroughTurn(w: World, id: string, plan: string) 
     if (state === 'working') held = Math.max(held, codexRead(await w.read(id))?.async?.held ?? 0);
     if (Date.now() > end) throw new Error(`the turn's end in the sidebar: ${states.join(' → ')}`);
   }
-  // The turn's final answer is written a few ms before its task_complete, while Codex still draws its spinner (a slow
-  // machine sees it: CI, 2026-12-15): "working unread" then, just before the end, the reply done being that final
-  // answer (idle has the task_complete after it). Never earlier: the questions are no reply.
-  const early = states.indexOf('working unread'), finalAt = finalAnswerEnd(w);
+  // The turn's final answer (and, on a slow machine, its task_complete too) is written to the rollout before Codex clears
+  // its spinner (CI, 2026-12-15 / macOS): "working unread" then, just before the end, at finalAt or the end-of-turn
+  // offset. Never earlier: the questions are no reply.
+  const early = states.indexOf('working unread'), finalAt = finalAnswerEnd(w), endAt = through[states.length - 1];
   assert.ok(states.includes('working') && states.indexOf('idle unread') === states.length - 1
-    && (early < 0 || early === states.length - 2 && through[early] === finalAt), JSON.stringify({ states, through, finalAt }));
+    && (early < 0 || early === states.length - 2 && (through[early] === finalAt || through[early] === endAt)), JSON.stringify({ states, through, finalAt }));
   assert.equal(held, 2, 'Codex held both while it worked');
   await reply(w, id, 'Worked on without answers.');
   await w.idle(id);
