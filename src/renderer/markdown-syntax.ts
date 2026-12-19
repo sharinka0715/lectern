@@ -16,12 +16,109 @@ function withoutPositions<T>(node: T): T {
   return node;
 }
 
+const cjkLetter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
+// CJK and fullwidth punctuation, curly quotes and the ellipsis: visual boundaries in CJK prose and bare links.
+const cjkPunctuation = /[\u2018-\u201f\u2026\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+const unicodePunctuation = /\p{P}|\p{S}/u;
+const unicodeWhitespace = /\s/u;
+
+type MicromarkToken = { type: string; _open?: boolean; _close?: boolean };
+type MicromarkState = (code: number | null) => MicromarkState | undefined;
+type MicromarkEffects = {
+  enter(type: string): MicromarkToken;
+  consume(code: number | null): void;
+  exit(type: string): MicromarkToken;
+};
+type MicromarkContext = {
+  previous: number | null;
+  parser: {
+    constructs: {
+      attentionMarkers: { null?: number[] };
+      insideSpan: { null?: MicromarkConstruct[] };
+    };
+  };
+};
+type MicromarkConstruct = {
+  name?: string;
+  tokenize(this: MicromarkContext, effects: MicromarkEffects, ok: MicromarkState): MicromarkState;
+  resolveAll?(events: unknown[], context: MicromarkContext): unknown[];
+};
+
+function classifyCode(code: number | null): 0 | 1 | 2 {
+  if (code === null || code < 0 || code === 32) return 1;
+  const ch = String.fromCodePoint(code);
+  if (unicodeWhitespace.test(ch)) return 1;
+  if (unicodePunctuation.test(ch)) return 2;
+  return 0;
+}
+function isCjkCode(code: number | null): boolean {
+  return code !== null && code >= 0 && cjkLetter.test(String.fromCodePoint(code));
+}
+function isCjkPunctCode(code: number | null): boolean {
+  return code !== null && code >= 0 && cjkPunctuation.test(String.fromCodePoint(code));
+}
+
 /**
- * Reply Markdown as models write it, after GFM and math parsing, in this order: a bare link ends at
- * CJK punctuation (autolinkEnds), one `$` is a formula only as Pandoc reads it (dollarMath), and
- * `~` is never a strikethrough (keepTildes). Text read again goes through all three.
+ * CJK-friendly `*` / `**` flanking rules (CommonMark leaves `测的是**“泛化 + 动态”**(` and
+ * `用了**100%**的精力` unparsed because a punctuation-adjacent `*` requires whitespace or
+ * punctuation on its outer side). Only `*` (42) is relaxed; `_` stays strict CommonMark.
+ */
+const cjkAsteriskAttention: MicromarkConstruct = {
+  name: 'cjkAsteriskAttention',
+  resolveAll(events, context) {
+    const core = context.parser.constructs.insideSpan.null?.find(item => item.name === 'attention');
+    return core?.resolveAll ? core.resolveAll(events, context) : events;
+  },
+  tokenize(effects, ok) {
+    const markers = this.parser.constructs.attentionMarkers.null ?? [];
+    const previous = this.previous;
+    const before = classifyCode(previous);
+    const beforeCjk = isCjkCode(previous);
+    const beforeCjkPunct = isCjkPunctCode(previous);
+    const start: MicromarkState = code => {
+      effects.enter('attentionSequence');
+      return inside(code);
+    };
+    const inside: MicromarkState = code => {
+      if (code === 42) {
+        effects.consume(code);
+        return inside;
+      }
+      const token = effects.exit('attentionSequence');
+      const after = classifyCode(code);
+      const afterCjk = isCjkCode(code);
+      const afterCjkPunct = isCjkPunctCode(code);
+      token._open = Boolean(
+        !after
+        || (after === 2 && (before !== 0 || beforeCjk || afterCjkPunct))
+        || (code !== null && markers.includes(code) && code !== 42 && code !== 95),
+      );
+      token._close = Boolean(
+        !before
+        || (before === 2 && (after !== 0 || afterCjk || beforeCjkPunct))
+        || (previous !== null && markers.includes(previous) && previous !== 42 && previous !== 95),
+      );
+      return ok(code);
+    };
+    return start;
+  },
+};
+
+/** Remark plugin enabling CJK-friendly `*` / `**` emphasis without changing `_` or ASCII rules. */
+export function cjkEmphasis(this: Processor) {
+  const data = this.data() as { micromarkExtensions?: unknown[] };
+  const extensions = data.micromarkExtensions ?? (data.micromarkExtensions = []);
+  extensions.push({ text: { [42]: cjkAsteriskAttention } });
+}
+
+/**
+ * Reply Markdown as models write it, after GFM and math parsing, in this order: CJK-friendly `*`
+ * emphasis during parsing, then a bare link ends at CJK punctuation (autolinkEnds), one `$` is a
+ * formula only as Pandoc reads it (dollarMath), and `~` is never a strikethrough (keepTildes).
+ * Text read again goes through all of them.
  */
 export function replySyntax(this: Processor) {
+  cjkEmphasis.call(this);
   const processor = this, steps: Step[] = [autolinkEnds, dollarMath, keepTildes];
   const run = (tree: Root, source: string) => { for (const step of steps) step(tree, source, read); };
   // Read as the middle of a line: a zero-width space first (as a character reference, so it counts
@@ -41,7 +138,7 @@ export function replySyntax(this: Processor) {
 }
 
 // CJK and fullwidth punctuation, curly quotes and the ellipsis: where linkify-it ends a bare link.
-const linkStop = /[\u2018-\u201f\u2026\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+const linkStop = cjkPunctuation;
 /** GFM's own end of a bare link: no trailing ?!.,:*_~ or quote, no unmatched closing parenthesis. */
 function trimLink(text: string) {
   for (;;) {

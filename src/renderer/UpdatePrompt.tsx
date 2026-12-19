@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { cjkEmphasis } from './markdown-syntax';
 import { X } from 'lucide-react';
 import type { UpdateState } from '../shared/update-check';
 import { updateText, type UpdateTextKey } from '../shared/update-strings';
@@ -49,7 +50,7 @@ function errorText(state: UpdateState, t: ReturnType<typeof textFor>) {
 /** Release notes from the GitHub release body (Markdown), without images or links that navigate. */
 function ReleaseNotesText({ notes, empty }: { notes: string; empty: string }) {
   if (!notes.trim()) return <p className="update-notes-empty">{empty}</p>;
-  return <div className="update-notes"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}
+  return <div className="update-notes"><ReactMarkdown remarkPlugins={[remarkGfm, cjkEmphasis]} skipHtml disallowedElements={['img']}
     components={{ a: ({ children }) => <span>{children}</span> }}>{notes}</ReactMarkdown></div>;
 }
 
