@@ -35,6 +35,20 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.6',
+    features: [],
+    fixes: [
+      ['修复 Antigravity 开启多个子代理后状态栏数据超长，导致上下文、模型、推理强度与权限全部显示未知的问题。',
+        'Fixes Antigravity status-line payloads overflowing with long subagent prompts so context usage, model, effort, and permissions stay visible.'],
+      ['修复 Antigravity 对已回退过的父对话执行 /fork 后，新分支错误截断到早期回退点而非实际分叉时刻的问题。',
+        'Fixes Antigravity /fork conversations branching from rewound parents truncating to an earlier rewind point instead of the actual fork step.'],
+      ['优化输入框打字渲染与回流隔离，修复刚打开或续接对话时在输入框打字卡顿延迟的问题。',
+        'Isolates composer typing from workbench re-renders and forced layout reflows to eliminate input lag right after opening or resuming a chat.'],
+      ['修复 Markdown 中文标点紧邻星号加粗（如 **“…”**）时未能正确渲染加粗的问题。',
+        'Fixes Markdown bold syntax adjacent to CJK punctuation (such as quotes or brackets) failing to render as bold.'],
+    ],
+  },
+  {
     version: '0.5.5',
     features: [
       ['会话设置新增 Claude Code、Antigravity 与 Codex 自动压缩阈值配置，新建或重新打开对话时动态覆盖生效。',
