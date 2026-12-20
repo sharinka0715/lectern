@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAX_TEXT_EDITS, TEXT_FADE_MS, alignShown, alignWork, graphemeEdge, planTextFades, visibleOffsets, visibleText, type Fading } from '../src/renderer/text-fade';
+import { MAX_TEXT_EDITS, TEXT_FADE_MS, alignShown, alignWork, graphemeEdge, isArtifactLinkMutation, planTextFades, visibleOffsets, visibleText, type Fading } from '../src/renderer/text-fade';
 
 // What fades when the visible text went from `before` to `after` (both as rendered, whitespace and all).
 const fresh = (before: string, after: string, fading: Fading[] = [], now = 1000) => {
@@ -92,6 +92,17 @@ test('texts too different to tell apart show as they are', () => {
   assert.equal(alignWork.units, before, 'text added at the end: no diff at all');
   assert.deepEqual(fresh(long + '**落盘', long + '落盘后'), ['后']);
   assert.equal(alignWork.units - before, '**落盘'.length + '落盘后'.length, 'its Markdown changed at the end: only that tail is diffed');
+});
+
+test('isArtifactLinkMutation ignores pending FileLink unwraps whose visible text is unchanged', () => {
+  const link = (text: string) => ({ textContent: text, classList: { contains: (c: string) => c === 'artifact-link' } });
+  const span = (text: string) => ({ textContent: text, classList: { contains: () => false } });
+  const textNode = (text: string) => ({ textContent: text });
+  assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [link('foo.ts')], addedNodes: [textNode('foo.ts')] }), true);
+  assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [link('a.ts/b.ts')], addedNodes: [link('a.ts'), textNode('/'), link('b.ts')] }), true);
+  assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [link('foo.ts')], addedNodes: [textNode('bar.ts')] }), false);
+  assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [span('foo.ts')], addedNodes: [textNode('foo.ts')] }), false);
+  assert.equal(isArtifactLinkMutation({ type: 'characterData', removedNodes: [link('foo.ts')], addedNodes: [textNode('foo.ts')] }), false);
 });
 
 test('the stylesheet fades text for as long as the code expects, only its opacity', () => {

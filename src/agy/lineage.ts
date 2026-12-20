@@ -71,7 +71,8 @@ export function parseAgyParentRefs(text: string, selfConversation?: string): Agy
   const ordered = rows
     .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
     .sort((a, b) => (Number(a.idx) || 0) - (Number(b.idx) || 0));
-  const seen = new Set<string>(selfConversation ? [selfConversation.toLowerCase()] : []);
+  const self = selfConversation?.toLowerCase();
+  const seen = new Set<string>();
   const out: AgyForkParent[] = [];
   for (const row of ordered) {
     if (typeof row.d !== 'string' || !/^(?:[0-9a-f]{2})+$/i.test(row.d)) continue;
@@ -84,7 +85,17 @@ export function parseAgyParentRefs(text: string, selfConversation?: string): Agy
     const endStep = fields.get(2), rawConv = fields.get(6);
     if (typeof endStep !== 'number' || !Number.isSafeInteger(endStep) || endStep < 0 || !(rawConv instanceof Uint8Array)) continue;
     const conversation = Buffer.from(rawConv).toString('utf8').trim().toLowerCase();
-    if (!UUID.test(conversation) || seen.has(conversation)) continue;
+    if (!UUID.test(conversation) || conversation === self) continue;
+    // agy also records a fork-type row in parent_references on every in-conversation rewind, so an ancestor that
+    // rewound before being forked appears consecutively (e.g. A@250, A@254, A@3190). Collapse consecutive rows for
+    // the same ancestor to the last one (the actual branch point), while still skipping non-consecutive repeats
+    // (A -> B -> A) as cycles.
+    const prev = out.at(-1);
+    if (prev?.conversation === conversation) {
+      prev.endStep = endStep;
+      continue;
+    }
+    if (seen.has(conversation)) continue;
     seen.add(conversation);
     out.push({ conversation, endStep });
   }

@@ -132,11 +132,35 @@ test('parseAgyParentRefs: decodes single, chained, non-fork, non-fork ref types,
     { idx: 0, d: encodeParentRef(CONV_A, 3, 2).toString('hex') },
     { idx: 2, d: encodeParentRef(CONV_C, 7, 2).toString('hex') }, // self: skipped
     { idx: 3, d: encodeParentRef(CONV_B0, 9, 1).toString('hex') }, // refType !== 2: skipped
-    { idx: 4, d: encodeParentRef(CONV_A, 11, 2).toString('hex') }, // duplicate: skipped
+    { idx: 4, d: encodeParentRef(CONV_A, 11, 2).toString('hex') }, // non-consecutive cycle: skipped
   ]);
   assert.deepEqual(parseAgyParentRefs(rows, CONV_C), [
     { conversation: CONV_A, endStep: 3 },
     { conversation: CONV_B, endStep: 5 },
+  ]);
+
+  // Consecutive rows for the same ancestor come from in-conversation rewinds before the fork (e.g. A@250, A@254,
+  // A@3190); keep the last consecutive entry so the fork loads through the actual branch point.
+  const rewoundRows = JSON.stringify([
+    { idx: 0, d: encodeParentRef(CONV_A, 250, 2).toString('hex') },
+    { idx: 1, d: encodeParentRef(CONV_A, 254, 2).toString('hex') },
+    { idx: 2, d: encodeParentRef(CONV_A, 3190, 2).toString('hex') },
+  ]);
+  assert.deepEqual(parseAgyParentRefs(rewoundRows, CONV_B), [
+    { conversation: CONV_A, endStep: 3190 },
+  ]);
+
+  // Chained fork where both A and B rewound before being forked, plus a rewind inside self C.
+  const chainedRewound = JSON.stringify([
+    { idx: 0, d: encodeParentRef(CONV_A, 50, 2).toString('hex') },
+    { idx: 1, d: encodeParentRef(CONV_A, 100, 2).toString('hex') },
+    { idx: 2, d: encodeParentRef(CONV_B, 120, 2).toString('hex') },
+    { idx: 3, d: encodeParentRef(CONV_B, 200, 2).toString('hex') },
+    { idx: 4, d: encodeParentRef(CONV_C, 210, 2).toString('hex') },
+  ]);
+  assert.deepEqual(parseAgyParentRefs(chainedRewound, CONV_C), [
+    { conversation: CONV_A, endStep: 100 },
+    { conversation: CONV_B, endStep: 200 },
   ]);
 });
 
@@ -413,6 +437,55 @@ test('agyOlderTarget: handles exact segment boundaries', () => {
   assert.deepEqual(agyOlderTarget(lineage, 150), { segmentIndex: 1, segment: lineage.segments[1], before: 50 });
   assert.deepEqual(agyOlderTarget(lineage, 100), { segmentIndex: 0, segment: lineage.segments[0], before: 100 });
   assert.deepEqual(agyOlderTarget(lineage, 40), { segmentIndex: 0, segment: lineage.segments[0], before: 40 });
+});
+
+test('AgyBackend: fork of a parent with earlier rewind parent_references loads through the latest fork step, not the earlier rewind', { skip }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lectern-agy-rewind-fork-'));
+  const savedHome = process.env.HOME;
+  process.env.HOME = root;
+  const transport = new Transport(undefined, {});
+  try {
+    const aLines = [
+      userLine(0, 'A turn 1', '2026-12-18T10:00:00Z'),
+      replyLine(1, 'A reply 1', '2026-12-18T10:00:05Z'),
+      userLine(2, 'A abandoned turn 2', '2026-12-18T10:01:00Z'),
+      replyLine(3, 'A abandoned reply 2', '2026-12-18T10:01:05Z'),
+      userLine(2, 'A kept turn 2', '2026-12-18T11:00:00Z'),
+      replyLine(3, 'A kept reply 2', '2026-12-18T11:00:05Z'),
+      userLine(4, 'A late turn 3 right before fork', '2026-12-20T12:00:00Z'),
+      replyLine(5, 'A late reply 3 right before fork', '2026-12-20T12:00:05Z'),
+    ];
+    writeTranscript(root, CONV_A, aLines);
+    // Parent A had rewound at step 1 before continuing to step 5 and being forked into B.
+    createAgyDb(root, CONV_B, [
+      { idx: 0, created: '2026-12-18T10:00:00Z' },
+      { idx: 1, created: '2026-12-18T10:00:05Z' },
+      { idx: 2, created: '2026-12-18T11:00:00Z' },
+      { idx: 3, created: '2026-12-18T11:00:05Z' },
+      { idx: 4, created: '2026-12-20T12:00:00Z' },
+      { idx: 5, created: '2026-12-20T12:00:05Z' },
+    ], [
+      { conversation: CONV_A, endStep: 1 },
+      { conversation: CONV_A, endStep: 5 },
+    ]);
+    const backend = new AgyBackend(transport, (...args) => ['tmux', ...args.map(q)].join(' '));
+    const workspace: Workspace = { id: 'w-rf', name: 'w-rf', kind: 'local', cwd: root, agent: 'agy' };
+    const first = await backend.readSession(workspace, CONV_B);
+    const display = new MessageDisplay(CONV_B);
+    display.ingestJsonl(first.jsonl, first.reset, !!first.olderCursor);
+    assert.deepEqual(display.getMessages().map(m => `${m.role}:${m.text}`), [
+      'user:A turn 1',
+      'assistant:A reply 1',
+      'user:A kept turn 2',
+      'assistant:A kept reply 2',
+      'user:A late turn 3 right before fork',
+      'assistant:A late reply 3 right before fork',
+    ]);
+  } finally {
+    await transport.dispose();
+    process.env.HOME = savedHome;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('agyParentRefsScript: missing DB prints none so lineageOf does not permanently cache non-fork', { skip }, () => {

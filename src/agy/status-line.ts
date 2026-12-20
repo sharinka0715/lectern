@@ -14,12 +14,17 @@ import { quoteShell as q } from '../backend/transport';
  * the latest object, base64-encoded, in a tmux option of its own pane; the session poll reads it.
  * The user's settings.json is not touched, and agy processes Lectern did not start are not affected.
  */
-const limit = 24 * 1024;
-const encodedLimit = Math.ceil(limit / 3) * 4;
+const slimThreshold = 24 * 1024;
+const limit = 192 * 1024;
+const maxInput = 2 * 1024 * 1024;
+export const agyStatusEncodedLimit = Math.ceil(limit / 3) * 4;
+const encodedLimit = agyStatusEncodedLimit;
 export const agyLaunchMarker = '@lectern_agy_launch';
 const samplePrefix = '@lectern_agy_status_';
 const noncePattern = /^[0-9a-f]{32}$/;
 const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const statusFields = ['product', 'conversation_id', 'conversation_title', 'cwd', 'model', 'version', 'context_window',
+  'agent_state', 'tool_confirmation_pending', 'pending_input_count', 'cycle_mode', 'plan_tier', 'quota'] as const;
 
 /** Shell run before `exec agy` in the pane (marks the pane and the process), and the --settings value. */
 export function agyStatusLineLaunch(nonce: string, tmuxVersion: string) {
@@ -33,12 +38,26 @@ export function agyStatusLineLaunch(nonce: string, tmuxVersion: string) {
     trap 'rm -f "$tmp"' EXIT
     trap 'exit 0' HUP INT TERM
     status_record > "$tmp" && tmux source-file "$tmp"`;
+  // agy 1.6.1+ copies every subagent's full prompt into `subagents[].role`, which can push the status JSON far past
+  // 24 KiB. Keep the zero-overhead path for normal payloads; when larger, project only the fields decodeAgyStatus reads.
+  const jqFilter = `if type=="object" then {${statusFields.join(',')}}|with_entries(select(.value!=null)) else empty end`;
+  const pyKeys = statusFields.map(k => `"${k}"`).join(',');
+  const pyFilter = `import json,sys;d=json.loads(sys.stdin.buffer.read().decode("utf-8"));isinstance(d,dict) and print(json.dumps({k:d[k] for k in (${pyKeys}) if k in d and d[k] is not None},separators=(",",":")))`;
+  const nodeFilter = `const fs=require("fs"),d=JSON.parse(fs.readFileSync(0,"utf8"));if(d&&typeof d==="object"&&!Array.isArray(d)){const o={};for(const k of[${pyKeys}])if(d[k]!=null)o[k]=d[k];process.stdout.write(JSON.stringify(o))}`;
   const command = `(
     export LC_ALL=C
     pane=\${TMUX_PANE:-}
     case "$pane" in (%*) ;; (*) exit 0;; esac
     case "\${pane#%}" in (''|*[!0-9]*) exit 0;; esac
-    sample=$(head -c ${limit + 1} | base64 | tr -d '\\r\\n')
+    raw=$(head -c ${maxInput + 1})
+    if [ "\${#raw}" -gt ${slimThreshold} ]; then
+      slim=
+      if command -v jq >/dev/null 2>&1; then slim=$(printf '%s' "$raw" | jq -c ${q(jqFilter)} 2>/dev/null); fi
+      if [ -z "$slim" ] && command -v python3 >/dev/null 2>&1; then slim=$(printf '%s' "$raw" | python3 -c ${q(pyFilter)} 2>/dev/null); fi
+      if [ -z "$slim" ] && command -v node >/dev/null 2>&1; then slim=$(printf '%s' "$raw" | node -e ${q(nodeFilter)} 2>/dev/null); fi
+      [ -n "$slim" ] && raw=$slim
+    fi
+    sample=$(printf '%s' "$raw" | head -c ${limit + 1} | base64 | tr -d '\\r\\n')
     if [ -z "$sample" ] || [ "\${#sample}" -gt ${encodedLimit} ]; then sample=invalid; fi
     status_record() { printf 'set-option -p -t %s ${option} %s\\n' "$pane" "$sample"; }
     ${publish}

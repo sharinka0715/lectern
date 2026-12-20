@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ChartColumn, Settings } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
@@ -48,7 +48,7 @@ interface Props {
 
 /** The conversations open in a pane, as tabs above it (like a browser's): click to show, ×, the middle
  * button or the menu to close, drag to reorder, to the other pane, or to an edge to split. */
-export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Props) {
+export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Props) {
   const prefs = useDesktopState();
   const observations = useObservations();
   const byId = new Map(workspaces.map(item => [item.id, item]));
@@ -138,4 +138,4 @@ export function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Pr
         if (chat) placeChatTab(chat, view, indexOf(at));
       },
     }} />;
-}
+});

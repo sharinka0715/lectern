@@ -37,7 +37,7 @@ import { SendStarts } from './send-start';
 import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
 import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveSegmentsScript, agyStepAnchorScript, ancestorTipBefore, findLineInLineage, parseAgyParentRefs, parseAncestorTail, parseResolvedSegments, planAncestorTail, primeSegment, singleAgyLineage, type AgyForkParent, type AgyLineage } from './lineage';
-import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
+import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusEncodedLimit, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { agyCompactOverride, agyObservedCompactThreshold, parseAgyAutoCompact } from '../shared/compact-threshold';
 import { countsSummary } from '../core/background-work';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
@@ -476,7 +476,7 @@ printf '%s\\0' "$lectern_panes"
 p=$(printf '%s\\n' "$lectern_panes" | awk -F '[|]~lectern~[|]' -v s=${q(sessionId)} 'tolower($7) == s {print $1; exit}')
 if [ -n "$p" ]; then
   marker=$(${show(agyLaunchMarker)} | head -c 128); nonce=\${marker%%,*}
-  case "$nonce" in (*[!0-9a-f]*|'') ;; (*) [ "\${#nonce}" -eq 32 ] && { printf '%s,' "$marker"; ${show('"@lectern_agy_status_$nonce"')} | head -c 40000; } ;; esac
+  case "$nonce" in (*[!0-9a-f]*|'') ;; (*) [ "\${#nonce}" -eq 32 ] && { printf '%s,' "$marker"; ${show('"@lectern_agy_status_$nonce"')} | head -c ${agyStatusEncodedLimit + 9}; } ;; esac
 fi
 printf '\\0'
 if [ -n "$p" ]; then ${this.tmux('capture-pane', '-p', '-e', '-J', '-S', '-150', '-t')} "$p" 2>/dev/null; fi

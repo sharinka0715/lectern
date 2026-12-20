@@ -7,6 +7,8 @@ import type { ArtifactTarget } from "./ArtifactDrawer";
 import type { LineRange } from "./artifact-paths";
 import { ArtifactReferenceScope } from "./ArtifactReferenceScope";
 import { MessageDisplay } from "./MessageDisplay";
+import { RewindEnabledContext, RewindHandlerRefContext } from "./rewind-scope";
+import { shouldTranscriptUpdate } from "./transcript-update";
 import { ConversationSearch } from "./ConversationSearch";
 import { ConversationTaskList } from './ConversationTaskList';
 import { ScrollHold } from './scroll-hold';
@@ -52,6 +54,9 @@ interface Props {
   /** Changes when the input area gets what opening the conversation brings (a saved chat's resume bar once the
    * first read and the folder list are in, late on a slow machine): what comes with it shows as it is. */
   dockQuiet?: string;
+  /** Changes whenever cards/bars in the dock enter or leave so `shouldComponentUpdate` can skip pure composer typing
+   * renders without missing dock fade/measure cycles. */
+  dockKey?: string;
   children: ReactNode;
 }
 
@@ -731,12 +736,18 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
 
   // Stable for the memoized messages: the props are new functions on every render of the window.
   private rewind = (uuid: string) => this.props.onRewind?.(uuid);
+  private rewindRef: { current: ((uuid: string) => void) | undefined } = { current: undefined };
   private quote = (text: string) => this.props.onQuote?.(text);
   private openPath = (path: string, lines?: LineRange) => this.props.openArtifact({ path, lines });
   private openAttachment = (attachment: MessageAttachment) =>
     this.props.openArtifact(attachment.path ? { path: attachment.path } : { attachment });
 
+  shouldComponentUpdate(nextProps: Props, nextState: State): boolean {
+    return nextState !== this.state || shouldTranscriptUpdate(this.props, nextProps);
+  }
+
   render() {
+    this.rewindRef.current = this.props.onRewind ? this.rewind : undefined;
     const { workspace, messages, historyPage, children } = this.props;
     const cwd = workspace?.cwd ?? "";
     const error = this.state.error?.cursor === historyPage?.cursor ? this.state.error?.message : undefined;
@@ -776,14 +787,16 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
               {error && <span className="history-page-error" role="alert">{error}</span>}
             </div>}
             <ScrollHold.Provider value={this.holdPlace}><ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
+              <RewindHandlerRefContext.Provider value={this.rewindRef}><RewindEnabledContext.Provider value={!!this.props.onRewind}>
               {/* One flat list of keyed siblings: nested arrays would be keyed by position, and loading older messages
                   (which moves every position) would mount every message again. */}
               {messages?.flatMap(message => {
                 const shown = <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
-                  onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onRewind={this.props.onRewind && this.rewind} onQuote={this.props.onQuote && this.quote} />;
+                  onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onQuote={this.props.onQuote && this.quote} />;
                 return this.props.turnTasks?.id === message.id
                   ? [shown, <ConversationTaskList key={`${message.id}#tasks`} tasks={this.props.turnTasks.tasks} turn />] : [shown];
               })}
+              </RewindEnabledContext.Provider></RewindHandlerRefContext.Provider>
             </ArtifactReferenceScope></ScrollHold.Provider>
             <ConversationTaskList tasks={this.props.tasks} />
             <div className="conversation-end" />

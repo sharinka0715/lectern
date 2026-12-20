@@ -53,6 +53,7 @@ import type {
   AppInfo,
   HistoryProject,
   HistoryTarget,
+  MessageAttachment,
   SessionInfo,
   ChatMessage,
   SessionSnapshot,
@@ -64,7 +65,7 @@ import { ActivityFloat } from "./ActivityFloat";
 import { imeOwnsKey, isEnterKey } from "./enter-key";
 import { useComposerAttachments } from "./useComposerAttachments";
 import { messageFileNames } from "../shared/attachments";
-import { liveShells as foregroundShells, panelActivities, shellScreenLines } from "../shared/activity";
+import { liveShells as foregroundShells, panelActivities, shellScreenLines, type ActivityKind, type SessionActivity } from "../shared/activity";
 import { LiveShells } from "./LiveShellCard";
 import { CodexAsyncContext, asyncRecords, sameScope, type CodexAsyncScope } from "./codex-async-scope";
 import type { AsyncQuestionAction, AsyncQuestionTarget } from "../shared/codex-async";
@@ -1906,9 +1907,12 @@ function ChatPane({ view, resumes, setResume }: {
   const paneAgent = workspace ? workspaceAgent(workspace) : tab;
   const words = agentWords(paneAgent);
   // Antigravity's step list belongs to its turn: under the conversation while that turn runs, then at its end.
-  const taskPlaces = taskPlacement(shownMessages, snapshot?.tasks, CLI_DISPLAY[paneAgent].turnTasks, activeStatus === "working" || activeStatus === "waiting");
+  const taskWorking = activeStatus === "working" || activeStatus === "waiting";
+  const taskPlaces = useMemo(() => taskPlacement(shownMessages, snapshot?.tasks, CLI_DISPLAY[paneAgent].turnTasks, taskWorking),
+    [shownMessages, snapshot?.tasks, paneAgent, taskWorking]);
   // Merged, the sidebar shows every CLI's (sidebar-merge.ts).
-  const tabWorkspaces = merged ? workspaces : agentWorkspaces(workspaces, tab), tabConnections = merged ? prefs.connections : agentConnections(prefs.connections, tab);
+  const tabWorkspaces = useMemo(() => merged ? workspaces : agentWorkspaces(workspaces, tab), [merged, workspaces, tab]);
+  const tabConnections = useMemo(() => merged ? prefs.connections : agentConnections(prefs.connections, tab), [merged, prefs.connections, tab]);
   // "Discover conversations" reads one CLI's history: the tab's, or (merged, where the activity bar has no tabs) the
   // one picked in the dialog.
   const discoverCli = merged ? discoverAgent ?? tab : tab;
@@ -2180,21 +2184,114 @@ function ChatPane({ view, resumes, setResume }: {
     // The error above already names this machine and offers its login.
     && !(bannerText && (!quietBanner || errorInPlace) && sshConnectionError(bannerText) && bannerOrigin?.kind === "ssh"
       && sshMachineKey(bannerOrigin.host ?? "", bannerOrigin.port) === machinePrompt.key) ? promptStatus : undefined;
+  const paneRef = useRef({
+    loadEarlierMessages, loadThroughTurn, actOnTurn, quoteIntoComposer, chooseActivity,
+    chooseView, openUsageTab, openSettingsTab, setHelpOpen, setDiagnosticsOpen, setReleaseNotesOpen,
+    setWorkspaceModal, navigateTo, toggleWorkspace, expandWorkspace, selectFromTree, openDraft, draftFolder,
+    renameTreeSession, refresh, editFolder, loginTo, scanHistory, paletteActions, menuActions,
+    workspaceId, sessionId, expandedWorkspaces, info, prefs,
+  });
+  paneRef.current = {
+    loadEarlierMessages, loadThroughTurn, actOnTurn, quoteIntoComposer, chooseActivity,
+    chooseView, openUsageTab, openSettingsTab, setHelpOpen, setDiagnosticsOpen, setReleaseNotesOpen,
+    setWorkspaceModal, navigateTo, toggleWorkspace, expandWorkspace, selectFromTree, openDraft, draftFolder,
+    renameTreeSession, refresh, editFolder, loginTo, scanHistory, paletteActions, menuActions,
+    workspaceId, sessionId, expandedWorkspaces, info, prefs,
+  };
+  const stableHandlers = useMemo(() => ({
+    loadEarlier: (cursor: string) => paneRef.current.loadEarlierMessages(cursor),
+    loadThroughTurn: (uuid: string) => paneRef.current.loadThroughTurn(uuid),
+    turnIndex: () => window.desktop.turnIndex(paneRef.current.workspaceId, paneRef.current.sessionId),
+    onRewind: (uuid: string) => void paneRef.current.actOnTurn({ kind: 'rewindTo', uuid }),
+    onQuote: (text: string) => paneRef.current.quoteIntoComposer(text),
+    onActivityChoice: (open: boolean) => paneRef.current.chooseActivity(open),
+    onActivityPath: (path: string) => openArtifact({ path }),
+    onActivityAttachment: (file: MessageAttachment) => openArtifact(file.path ? { path: file.path } : { attachment: file }),
+    onActivityTask: (item?: SessionActivity, group?: ActivityKind) => openInPanel({ kind: "task", item, group }),
+    onViewSelect: (agent: AgentKind) => paneRef.current.chooseView(agent),
+    onAllSidebar: () => setDesktop({ sidebarOpen: !paneRef.current.prefs.sidebarOpen }),
+    onUsage: () => paneRef.current.openUsageTab(),
+    onSettings: () => paneRef.current.openSettingsTab(),
+    onGuide: () => paneRef.current.setHelpOpen(true),
+    onDiagnostics: () => paneRef.current.setDiagnosticsOpen(true),
+    onReleaseNotes: () => paneRef.current.setReleaseNotesOpen(true),
+    onAddFolder: (machine: WorkspaceMachine) => paneRef.current.setWorkspaceModal({ machine }),
+    onToggle: (target: Workspace) => { paneRef.current.navigateTo(target); paneRef.current.toggleWorkspace(target); },
+    onToggleGroup: (members: Workspace[], open: boolean) => {
+      paneRef.current.navigateTo(members[0]);
+      for (const member of members) if (open ? paneRef.current.expandedWorkspaces.has(member.id) : true) {
+        if (open) paneRef.current.toggleWorkspace(member); else paneRef.current.expandWorkspace(member, "always");
+      }
+    },
+    onSelect: (w: Workspace, id: string, options?: ChatOpen) => void paneRef.current.selectFromTree(w, id, options),
+    onNavigateMachine: (machine: WorkspaceMachine) => paneRef.current.navigateTo(machine.endpoint),
+    onOpenDraft: (target: Workspace) => { paneRef.current.navigateTo(target); paneRef.current.openDraft(paneRef.current.draftFolder(target), paneRef.current.prefs.active, { keep: false }); },
+    onOpenMachine: (machine: WorkspaceMachine) => {
+      if (machine.folders.length) paneRef.current.openDraft(paneRef.current.draftFolder(machine.folders[0]), paneRef.current.prefs.active, { keep: false });
+      else if (!paneRef.current.info.demo) paneRef.current.setWorkspaceModal({ machine });
+    },
+    onRename: async (id: string, chat: string, title: string) => {
+      keepChatTabs({ workspaceId: id, sessionId: chat, title: "" });
+      try { await paneRef.current.renameTreeSession(id, chat, title); } catch (error) { throw new Error(errorText(error)); }
+    },
+    onRefresh: (id: string) => { void paneRef.current.refresh(id); },
+    onNew: (target: Workspace) => { paneRef.current.navigateTo(target); paneRef.current.openDraft(paneRef.current.draftFolder(target), paneRef.current.prefs.active); },
+    onEdit: (target: Workspace) => paneRef.current.setWorkspaceModal(paneRef.current.editFolder(target)),
+    onLogin: (machine: WorkspaceMachine) => { if (machine.endpoint.host) paneRef.current.loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name); },
+    onScanHistory: (target: Workspace) => void paneRef.current.scanHistory(target),
+    tabOrigin: (item: Workspace) => `${item.name} · ${machineName(item, paneRef.current.info.platform, paneRef.current.prefs.connections)}`,
+    titleMachine: (item: Workspace) => machineName(item, paneRef.current.info.platform, paneRef.current.prefs.connections),
+    titleActions: () => paneRef.current.paletteActions(),
+    titleOpenChat: (target: Workspace, id: string) => void paneRef.current.selectFromTree(target, id, { keep: true }),
+  }), [openArtifact, openInPanel]);
+  const stableMenuActions = useMemo<SidebarMenuActions>(() => ({
+    platform: info.platform, demo: !!info.demo, busy, connections: prefs.connections, agent: prefs.sidebarAgent, merged,
+    addFolder: m => paneRef.current.menuActions.addFolder(m),
+    login: m => paneRef.current.menuActions.login(m),
+    editConnections: () => paneRef.current.menuActions.editConnections(),
+    importHistory: m => paneRef.current.menuActions.importHistory(m),
+    newSession: target => paneRef.current.menuActions.newSession(target),
+    refresh: target => paneRef.current.menuActions.refresh(target),
+    scanHistory: target => paneRef.current.menuActions.scanHistory(target),
+    editWorkspace: target => paneRef.current.menuActions.editWorkspace(target),
+    saveWorkspace: next => paneRef.current.menuActions.saveWorkspace(next),
+    removeWorkspace: id => paneRef.current.menuActions.removeWorkspace(id),
+    open: (target, id) => paneRef.current.menuActions.open(target, id),
+    openBeside: (target, chat) => paneRef.current.menuActions.openBeside(target, chat),
+    reload: (target, id) => paneRef.current.menuActions.reload(target, id),
+    archiveSession: (target, chat) => paneRef.current.menuActions.archiveSession(target, chat),
+    editConversationSettings: (target, chat) => paneRef.current.menuActions.editConversationSettings(target, chat),
+  }), [info.platform, info.demo, busy, prefs.connections, prefs.sidebarAgent, merged]);
+  const activityMachineName = workspace ? machineName(workspace, info.platform, prefs.connections) : "";
+  const activityRemote = workspace?.kind === "ssh";
+  const activityMachine = useMemo(() => ({ name: activityMachineName, remote: activityRemote }), [activityMachineName, activityRemote]);
+  const activityOverlay = useMemo(() => sessionId && workspace ? (
+    <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
+      attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
+      machine={activityMachine} terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity}
+      onChoice={stableHandlers.onActivityChoice} onShownChange={setActivityShown}
+      onOpenPath={stableHandlers.onActivityPath} onOpenAttachment={stableHandlers.onActivityAttachment}
+      onOpenTask={stableHandlers.onActivityTask} />
+  ) : undefined, [activityScope, workspace, items, activityAttachments, sessionId, activityRefresh, activityAsked, snapshot?.cliVersion,
+    activityMachine, terminalOpen, manuallyExpandedActivity, stableHandlers]);
+  const dockKey = [
+    terminalOpen ? 1 : 0, question ? 1 : 0, permission ? 1 : 0, directoryTrust ? 1 : 0,
+    launch && launch.phase !== "creating" && launch.sessionId === sessionId ? launch.phase : "",
+    snapshot?.pendingFork ? 1 : 0, savedSessionReady ? 1 : 0, controls?.queued.length ?? 0,
+    controls?.rewind ? 1 : 0, snapshot?.btw?.open ? 1 : 0, snapshot?.goal ? 1 : 0,
+    snapshot?.turnProgress ? 1 : 0, activeStatus === "working" ? 1 : 0, rewindOpen ? 1 : 0,
+  ].join("|");
   // The shown conversation's transcript (kept for its tab when another one shows: TranscriptSlots.tsx).
   const transcriptElement = (
-    <ConversationTranscript ref={transcript} dock={composerDock} dockQuiet={dockQuiet} workspace={workspace} sessionId={snapshot?.sessionId}
+    <ConversationTranscript ref={transcript} dock={composerDock} dockQuiet={dockQuiet} dockKey={dockKey} workspace={workspace} sessionId={snapshot?.sessionId}
       chat={workspaceId && sessionId ? { workspaceId, sessionId } : undefined} resume={resumedSelection.current === selectionGeneration}
       replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
-      tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage} loadEarlier={loadEarlierMessages} openArtifact={openArtifact}
-      turnIndex={workspaceId && sessionId ? () => window.desktop.turnIndex(workspaceId, sessionId) : undefined} loadThroughTurn={loadThroughTurn}
-      onRewind={canRewind ? uuid => void actOnTurn({ kind: 'rewindTo', uuid }) : undefined}
-      onQuote={snapshot?.sessionId ? quoteIntoComposer : undefined}
-      overlay={sessionId && workspace ? <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
-        attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
-        machine={{ name: machineName(workspace, info.platform, prefs.connections), remote: workspace.kind === "ssh" }}
-        terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity} onChoice={chooseActivity} onShownChange={setActivityShown}
-        onOpenPath={path => openArtifact({ path })} onOpenAttachment={file => openArtifact(file.path ? { path: file.path } : { attachment: file })}
-        onOpenTask={(item, group) => openInPanel({ kind: "task", item, group })} /> : undefined}>
+      tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage}
+      loadEarlier={stableHandlers.loadEarlier} openArtifact={openArtifact}
+      turnIndex={workspaceId && sessionId ? stableHandlers.turnIndex : undefined} loadThroughTurn={stableHandlers.loadThroughTurn}
+      onRewind={canRewind ? stableHandlers.onRewind : undefined}
+      onQuote={snapshot?.sessionId ? stableHandlers.onQuote : undefined}
+      overlay={activityOverlay}>
         {load ? <TranscriptLoadView key={`${load.state}\n${transcriptKey}`} load={load} onRetry={retryOpen}
           login={load.state === "failed" && workspace?.kind === "ssh" && workspace.host && needsSshLogin(load.message)
             ? { label: t('app.login', { machine: machineLabel(workspace) }), run: () => loginTo({ host: workspace.host!, port: workspace.port }) } : undefined} />
@@ -2289,11 +2386,11 @@ function ChatPane({ view, resumes, setResume }: {
       {primary && <ActivityBar agent={tab} merged={merged} sidebarOpen={sidebarOpen}
         settingsOpen={specialTabKind(visibleSelection) === "settings"}
         usageOpen={specialTabKind(visibleSelection) === "usage"}
-        version={info.version} onSelect={chooseView}
-        onAll={() => setDesktop({ sidebarOpen: !prefs.sidebarOpen })}
-        onUsage={() => openUsageTab()}
-        onSettings={() => openSettingsTab()} onGuide={() => setHelpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)}
-        onReleaseNotes={() => setReleaseNotesOpen(true)} />}
+        version={info.version} onSelect={stableHandlers.onViewSelect}
+        onAll={stableHandlers.onAllSidebar}
+        onUsage={stableHandlers.onUsage}
+        onSettings={stableHandlers.onSettings} onGuide={stableHandlers.onGuide} onDiagnostics={stableHandlers.onDiagnostics}
+        onReleaseNotes={stableHandlers.onReleaseNotes} />}
       {primary && <ResizableSidebar>
         {/* VS Code's side bar header: the view's name and its actions. */}
         <div className="sidebar-header">
@@ -2325,7 +2422,7 @@ function ChatPane({ view, resumes, setResume }: {
         <label className="project-filter"><Search size={14}/><input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){setFilter("");e.currentTarget.blur();}}}/></label>
         <SidebarTree
           platform={info.platform}
-          onAddFolder={machine => setWorkspaceModal({ machine })}
+          onAddFolder={stableHandlers.onAddFolder}
           filter={filter}
           workspaces={tabWorkspaces}
           connections={tabConnections}
@@ -2338,43 +2435,22 @@ function ChatPane({ view, resumes, setResume }: {
           otherSnapshot={prefs.split && prefs.panes.secondary?.sessionId === otherSnapshot?.sessionId && prefs.panes.secondary?.workspaceId === otherSnapshot?.workspaceId ? otherSnapshot : undefined}
           busy={busy}
           demo={info.demo}
-          onToggle={target => { navigateTo(target); toggleWorkspace(target); }}
+          onToggle={stableHandlers.onToggle}
           merged={merged}
-          onToggleGroup={(members, open) => {
-            navigateTo(members[0]);
-            // Opened, every member is read and stays open; closed, all of them.
-            for (const member of members) if (open ? expandedWorkspaces.has(member.id) : true) {
-              if (open) toggleWorkspace(member); else expandWorkspace(member, "always");
-            }
-          }}
-          onSelect={selectFromTree}
-          onNavigateMachine={machine => navigateTo(machine.endpoint)}
-          onOpenDraft={target => { navigateTo(target); openDraft(draftFolder(target), prefs.active, { keep: false }); }}
-          onOpenMachine={machine => {
-            if (machine.folders.length) openDraft(draftFolder(machine.folders[0]), prefs.active, { keep: false });
-            else if (!info.demo) setWorkspaceModal({ machine });
-          }}
+          onToggleGroup={stableHandlers.onToggleGroup}
+          onSelect={stableHandlers.onSelect}
+          onNavigateMachine={stableHandlers.onNavigateMachine}
+          onOpenDraft={stableHandlers.onOpenDraft}
+          onOpenMachine={stableHandlers.onOpenMachine}
           draftWorkspaceId={visibleSelection?.draft ? visibleSelection.workspaceId : undefined}
           splitOpen={unfocusedChat(prefs)}
-          onRename={async (id, chat, title) => {
-            keepChatTabs({ workspaceId: id, sessionId: chat, title: "" });
-            try {
-              await renameTreeSession(id, chat, title);
-            } catch (error) {
-              throw new Error(errorText(error));
-            }
-          }}
-          onRefresh={(id) => {
-            void refresh(id);
-          }}
-          onNew={(target) => {
-            navigateTo(target);
-            openDraft(draftFolder(target), prefs.active);
-          }}
-          onEdit={target => setWorkspaceModal(editFolder(target))}
-          onLogin={machine => machine.endpoint.host && loginTo({ host: machine.endpoint.host, port: machine.endpoint.port }, machine.name)}
-          onScanHistory={target => void scanHistory(target)}
-          menuActions={menuActions}
+          onRename={stableHandlers.onRename}
+          onRefresh={stableHandlers.onRefresh}
+          onNew={stableHandlers.onNew}
+          onEdit={stableHandlers.onEdit}
+          onLogin={stableHandlers.onLogin}
+          onScanHistory={stableHandlers.onScanHistory}
+          menuActions={stableMenuActions}
         />
       </ResizableSidebar>}
 
@@ -2384,7 +2460,7 @@ function ChatPane({ view, resumes, setResume }: {
         {/* VS Code's editor title: the pane's tabs, its actions at the right end. */}
         <div className="editor-tabbar">
         <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
-          origin={item => `${item.name} · ${machineName(item, info.platform, prefs.connections)}`} />
+          origin={stableHandlers.tabOrigin} />
           {!specialTab && <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
             {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
               onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /><span>{t('app.handoff')}</span></button>}
@@ -2572,7 +2648,7 @@ function ChatPane({ view, resumes, setResume }: {
         <TranscriptSlotsView slots={slots.current} keep={snapshotShown}
           live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
             element: keptTranscript ? cloneElement(keptTranscript, { resume: resumedSelection.current === selectionGeneration,
-              loadEarlier: loadEarlierMessages, loadThroughTurn }) : transcriptElement }}
+              loadEarlier: stableHandlers.loadEarlier, loadThroughTurn: stableHandlers.loadThroughTurn }) : transcriptElement }}
           kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
         </CodexAsyncContext.Provider>
         </LiveShells.Provider>
@@ -2918,8 +2994,8 @@ function ChatPane({ view, resumes, setResume }: {
   if (!primary) return provided;
   return (
     <div className="desktop-window">
-      <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates} actions={paletteActions()}
-        machine={item => machineName(item, info.platform, prefs.connections)} onOpenChat={(target, id) => void selectFromTree(target, id, { keep: true })} />
+      <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates} actions={stableHandlers.titleActions}
+        machine={stableHandlers.titleMachine} onOpenChat={stableHandlers.titleOpenChat} />
       {provided}
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />

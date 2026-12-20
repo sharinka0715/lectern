@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { Workspace } from "../shared/types";
 import { sidePanel, updateSidePanel, useDesktopState, type SidePanel } from "./desktop-state";
 import { markPanelEntrance } from "./panel-entrance";
@@ -41,7 +41,7 @@ function useRoom(panel: React.RefObject<HTMLElement | null>) {
  * The window's side panel (UI v3, T03): right of the conversations, one or two groups of tabs. Shown while it is open
  * and has tabs; Ctrl+Alt+B hides it or shows it again.
  */
-export function RightPanel({ workspaces, platform = "", demo = false, vscode = false }: { workspaces: readonly Workspace[]; platform?: string; demo?: boolean; vscode?: boolean }) {
+export const RightPanel = memo(function RightPanel({ workspaces, platform = "", demo = false, vscode = false }: { workspaces: readonly Workspace[]; platform?: string; demo?: boolean; vscode?: boolean }) {
   const state = useDesktopState(), panel = sidePanel(state);
   useLayoutEffect(() => feedWorkspaces(workspaces, platform, demo, vscode), [workspaces, platform, demo, vscode]);
   useEffect(() => {
@@ -65,7 +65,7 @@ export function RightPanel({ workspaces, platform = "", demo = false, vscode = f
     return () => window.removeEventListener("keydown", toggle);
   }, []);
   return panel.open ? <OpenPanel panel={panel} /> : null;
-}
+});
 
 function OpenPanel({ panel }: { panel: SidePanel }) {
   const node = useRef<HTMLElement>(null);

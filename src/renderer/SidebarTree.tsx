@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { cliOf } from "../shared/cli-kinds";
 import { folderGroups, groupListed, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from "./sidebar-merge";
@@ -348,7 +348,7 @@ function SortGroup<Row extends GlobalRow>({ group, rows, folds, listed, moreCoun
   </div>;
 }
 
-export function SidebarTree({
+export const SidebarTree = memo(function SidebarTree({
   workspaces,
   connections,
   platform,
@@ -506,7 +506,9 @@ export function SidebarTree({
       }] : [];
     })));
     petPublisher.update(entries, { focusedChats: focusedChats.filter((chat): chat is ChatTarget => !!chat) }, foldersAvailable);
-  });
+  }, [petPublisher, prefs.pet.enabled, projectsLoaded, readable, workspaces, states, observations, snapshot, otherSnapshot,
+    workspaceId, sessionId, prefs.panes.primary, prefs.panes.secondary, prefs.split, prefs.archivedSessions,
+    prefs.projectOrder, connections, platform, demo, merged]);
   const matchesResumed = (workspace: Workspace, session: SessionInfo) =>
     !resumedOnly || isResumedSidebarSession(session, displayState(workspace, session));
   const visible = machines.flatMap(machine => {
@@ -760,4 +762,4 @@ export function SidebarTree({
       )}
     </nav>
   );
-}
+});

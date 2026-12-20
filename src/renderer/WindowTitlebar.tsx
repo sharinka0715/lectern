@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import type { ChatView, Workspace } from "../shared/types";
 import {
@@ -43,13 +43,13 @@ interface Props {
   /** The folders' conversations, for the command center. */
   states: Record<string, WorkspaceDiscoveryState>;
   machine(workspace: Workspace): string;
-  actions: PickAction[];
+  actions: PickAction[] | (() => PickAction[]);
   onOpenChat(workspace: Workspace, sessionId: string): void;
 }
 
 /** The window's title bar, as in VS Code: back and forward beside the command center in the middle, the sidebar
  * toggle at the right; the system's window buttons keep their corner (macOS left, Windows and Linux right). */
-export function WindowTitlebar({ workspaces, platform, states, machine, actions, onOpenChat }: Props) {
+export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platform, states, machine, actions, onOpenChat }: Props) {
   const state = useDesktopState();
   const selected = state.panes[state.active];
   const workspace = workspaces.find((w) => w.id === selected?.workspaceId);
@@ -147,4 +147,4 @@ export function WindowTitlebar({ workspaces, platform, states, machine, actions,
       </div>
     </header>
   );
-}
+});

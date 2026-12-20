@@ -176,6 +176,20 @@ function replyText(message: Element) {
   return { text, runs };
 }
 
+/** True when a childList mutation only replaces pending `.artifact-link` element(s) with identical visible text
+ * (e.g. a background file check resolving a link to plain text or split sub-links), so no reply text changed. */
+export function isArtifactLinkMutation(record: { type: string; addedNodes: ArrayLike<{ textContent: string | null }>; removedNodes: ArrayLike<{ textContent: string | null; classList?: { contains(name: string): boolean } }> }): boolean {
+  if (record.type !== 'childList' || !record.removedNodes.length || !record.addedNodes.length) return false;
+  let removedText = '', addedText = '';
+  for (let i = 0; i < record.removedNodes.length; i++) {
+    const node = record.removedNodes[i];
+    if (!node.classList?.contains('artifact-link')) return false;
+    removedText += node.textContent ?? '';
+  }
+  for (let i = 0; i < record.addedNodes.length; i++) addedText += record.addedNodes[i].textContent ?? '';
+  return removedText === addedText;
+}
+
 /** The text fades of one conversation (see the top of this file), driven by content-fade.ts. */
 export class TextFades {
   private ledgers = new WeakMap<Element, Ledger>();
@@ -199,6 +213,7 @@ export class TextFades {
     }
     for (const record of records) {
       if (record.type === 'characterData') { const split = this.splits.get(record.target as Text); if (split) split.changed = true; }
+      if (!this.splits.size && isArtifactLinkMutation(record as unknown as Parameters<typeof isArtifactLinkMutation>[0])) continue;
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
       if (!target?.classList.contains('conversation')) { const message = target?.closest('.message'); if (message) touched.add(message); }
       // A new message: what it shows now fades in with it, what comes later fades as text.
@@ -222,6 +237,7 @@ export class TextFades {
     if (!message.isConnected || message.hasAttribute('data-leaving') || (!ledger && !live)) return;
     const { text, runs } = replyText(message);
     if (!ledger || !live) { this.ledgers.set(message, { shown: text, fading: [] }); return; }
+    if (ledger.shown === text && !ledger.fading.length) return;
     const plan = planTextFades(ledger.shown, text, ledger.fading, now);
     ledger.shown = text;
     ledger.fading = this.wrap(runs, plan, now);

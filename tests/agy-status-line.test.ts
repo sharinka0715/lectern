@@ -53,6 +53,55 @@ test('agy status line: the launch command keeps the latest sample in its own pan
     assert.equal(status?.nonce, nonce);
     const panePid = execFileSync('tmux', ['-L', 'agystatus', 'display-message', '-p', '-t', pane, '#{pane_pid}']).toString().trim();
     assert.equal(String(status?.pid), panePid);
+
+    // Oversized payload (> 24 KiB, as agy 1.6.1 emits when subagent prompts populate `subagents[].role`) must be
+    // slimmed instead of overwritten with `invalid`, preserving UTF-8 title/cwd, model, effort, mode, context and quota.
+    const big = {
+      ...payload,
+      conversation_title: '测试多子代理状态栏',
+      cwd: '/tmp/中文路径',
+      model: { id: 'Gemini Neon (XHigh)', display_name: 'Gemini Neon (XHigh)', effort: 'xhigh' },
+      cycle_mode: 'auto',
+      agent_state: 'working',
+      subagents: Array.from({ length: 7 }, (_, i) => ({
+        name: `agent-${i}`,
+        role: `Prompt ${i}: ${'很长的子代理提示词内容 '.repeat(260)}`,
+        model: 'Gemini Neon',
+        status: 'running',
+      })),
+    };
+    const bigJson = JSON.stringify(big);
+    assert.ok(Buffer.byteLength(bigJson, 'utf8') > 40_000, 'fixture must exceed old 24 KiB cap');
+    execFileSync('sh', ['-c', `TMUX_PANE=${q(pane)} sh -c ${q(command.replace(/\btmux\b/g, 'tmux -L agystatus'))}`], { input: bigJson });
+    const rawStored = execFileSync('tmux', ['-L', 'agystatus', 'show-options', '-pqv', '-t', pane, `@lectern_agy_status_${nonce}`]).toString().trim();
+    assert.notEqual(rawStored, 'invalid');
+    assert.ok(rawStored.length < 4096, `expected slimmed payload < 4 KiB base64, got ${rawStored.length}`);
+    const bigOut = execFileSync('sh', ['-c', readAgyStatusSample(pane, 'agystatus')]).toString();
+    const decoded = decodeAgyStatus(bigOut.replace(/\0$/, ''))!;
+    assert.equal(decoded.title, '测试多子代理状态栏');
+    assert.equal(decoded.cwd, '/tmp/中文路径');
+    assert.equal(decoded.modelName, 'Gemini Neon (XHigh)');
+    assert.equal(decoded.effort, 'xhigh');
+    assert.equal(decoded.mode, 'auto');
+    assert.equal(decoded.state, 'working');
+    assert.equal(decoded.inputTokens, 13057);
+
+    // Without jq/python3/node in PATH, a 48 KiB payload still survives via the raised 192 KiB raw fallback limit.
+    const minimalBin = execFileSync('mktemp', ['-d']).toString().trim();
+    try {
+      for (const tool of ['sh', 'head', 'base64', 'tr', 'tmux']) {
+        const resolved = execFileSync('sh', ['-c', `command -v ${tool}`]).toString().trim();
+        execFileSync('ln', ['-sf', resolved, `${minimalBin}/${tool}`]);
+      }
+      execFileSync('sh', ['-c', `PATH=${q(minimalBin)} TMUX_PANE=${q(pane)} sh -c ${q(command.replace(/\btmux\b/g, 'tmux -L agystatus'))}`], { input: bigJson });
+      const fallbackOut = execFileSync('sh', ['-c', readAgyStatusSample(pane, 'agystatus')]).toString();
+      const fallbackDecoded = decodeAgyStatus(fallbackOut.replace(/\0$/, ''))!;
+      assert.equal(fallbackDecoded.modelName, 'Gemini Neon (XHigh)');
+      assert.equal(fallbackDecoded.effort, 'xhigh');
+      assert.equal(fallbackDecoded.mode, 'auto');
+    } finally {
+      execFileSync('rm', ['-rf', minimalBin]);
+    }
   } finally { tmux.cleanup(); }
 });
 

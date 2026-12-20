@@ -1,4 +1,5 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { RewindEnabledContext, RewindHandlerRefContext } from "./rewind-scope";
 import { ScrollHold } from './scroll-hold';
 import { useLocale } from './i18n';
 import { ReplyCwd, useArtifactResolutions, useArtifactScope } from "./ArtifactReferenceScope";
@@ -257,6 +258,16 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
   return <><MessageAttachmentCards cards={layout.row} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />{content}</>;
 }
 
+function MessageRewindButton({ uuid, steer, onRewind }: { uuid: string; steer?: boolean; onRewind?: (uuid: string) => void }) {
+  const enabled = useContext(RewindEnabledContext);
+  const handlerRef = useContext(RewindHandlerRefContext);
+  const trigger = onRewind ?? (enabled ? handlerRef.current : undefined);
+  if (!trigger) return null;
+  return <button type="button" className="message-rewind" disabled={steer}
+    title={t(steer ? 'codexCommands.rewindSteerReason' : 'chat.rewindHereTitle')}
+    onClick={() => trigger(uuid)}><CornerDownLeft size={13}/>{t('chat.rewindHere')}</button>;
+}
+
 /** Memoized: a long conversation renders again on every key typed and every snapshot; a message renders only
  * when its object changes (unchanged messages keep theirs, stable-messages.ts) or its options do. */
 export const MessageDisplay = memo(function MessageDisplay({ message, replyDetail, showThinkingAsText, onOpenPath, onOpenAttachment, onRewind, onQuote }: ReplyProps & {
@@ -268,6 +279,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
   const agent = useAgent();
   const [copied, setCopied] = useState(false);
   const scope = useArtifactScope();
+  const rewindRef = useContext(RewindHandlerRefContext);
   const isUser = message.role === "user";
   const compact = replyDetail === 'compact';
   // Activity verbs and summaries are written in the current language.
@@ -301,7 +313,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
       data-source={message.source}
       data-role={message.role}
       data-process-folds={CLI_DISPLAY[agent].processFolds && !isUser ? '' : undefined}
-      onContextMenu={event => showContextMenu(event, messageMenu(event, message, { markdown, workspaceId: scope?.workspaceId, onOpenPath, onRewind, onQuote }), t('chat.messageActions'))}
+      onContextMenu={event => showContextMenu(event, messageMenu(event, message, { markdown, workspaceId: scope?.workspaceId, onOpenPath, onRewind: onRewind ?? rewindRef.current, onQuote }), t('chat.messageActions'))}
     >
       {!isUser && (
         <div className="message-heading" data-reply={reply || undefined}>
@@ -330,9 +342,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
               onClick={() => onOpenAttachment(ref)}><Paperclip size={13} />{ref.name}</button>)}
         </div>}
       </div>
-      {isUser && onRewind && message.rewindUuid && <button type="button" className="message-rewind" disabled={message.steer}
-        title={t(message.steer ? 'codexCommands.rewindSteerReason' : 'chat.rewindHereTitle')}
-        onClick={() => onRewind(message.rewindUuid!)}><CornerDownLeft size={13}/>{t('chat.rewindHere')}</button>}
+      {isUser && message.rewindUuid && <MessageRewindButton uuid={message.rewindUuid} steer={message.steer} onRewind={onRewind} />}
       {!isUser && (markdown || message.timing) && (
         <div className="message-footer">
           {message.status === "streaming" && (

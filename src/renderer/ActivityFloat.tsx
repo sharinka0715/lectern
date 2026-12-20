@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Activity, Bot, CalendarClock, ChevronDown, FileDiff, FileImage, GitBranch, Laptop, Loader2, Minus, PanelRight, Paperclip, Radio, RefreshCw, Server, Terminal } from "lucide-react";
 import { runOrder, type ActivityKind, type SessionActivity } from "../shared/activity";
 import type { GitChange, GitChangesResult, MessageAttachment } from "../shared/types";
@@ -108,7 +108,7 @@ interface Props {
  * split pane): the repository's changes, subagents, background shells, monitors
  * and attachments. Each part opens in place; the card folds into a small pill.
  */
-export function ActivityFloat(props: Props) {
+export const ActivityFloat = memo(function ActivityFloat(props: Props) {
   const agent = useAgent(), words = agentWords(agent);
   const { items, attachments, terminalOpen, manuallyExpanded } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -275,4 +275,4 @@ export function ActivityFloat(props: Props) {
       {!hasContent && !git.loading && <p className="activity-float-empty">{t('activity.empty')}</p>}
     </aside>
   </div>;
-}
+});

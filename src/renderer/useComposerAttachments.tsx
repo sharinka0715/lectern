@@ -153,10 +153,13 @@ export function useComposerAttachments(options: Options) {
   /** The text and draft after a change made here rather than typed; `caret` goes in place once it is shown. */
   function commit(next: string, caret?: number) {
     const draft = draftFromDisplay(next, chipMention, knownChip);
+    const sameDraft = draft === latest.current.draft;
     view.current = { draft, text: next };
     caretAfter.current = caret;
     latest.current.setDraft(() => draft);
-    refresh();
+    // When `draft` changed, `setDraft` already schedules a re-render; only force-refresh when chip display changed
+    // without changing the underlying draft text (e.g. uploading chips).
+    if (sameDraft) refresh();
   }
   useLayoutEffect(() => {
     const caret = caretAfter.current, input = options.inputRef.current;

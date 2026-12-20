@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Bug, ChartColumn, CircleHelp, MessagesSquare, Settings, Sparkles } from "lucide-react";
 import type { AgentKind } from "./desktop-state";
 import { SHOWN_CLIS } from "../shared/cli-kinds";
@@ -32,7 +33,7 @@ interface Props {
 /** The narrow column at the far left, as in VS Code: the side bar's views at the top; usage, settings, the guide,
  * diagnostics, release notes and the app version at the bottom. The views are a vertical tab list (arrow keys move
  * between them). */
-export function ActivityBar({ agent, merged = false, sidebarOpen, settingsOpen = false, usageOpen = false, version, onSelect, onAll, onUsage, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
+export const ActivityBar = memo(function ActivityBar({ agent, merged = false, sidebarOpen, settingsOpen = false, usageOpen = false, version, onSelect, onAll, onUsage, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
   return (
     <nav className="activity-bar" aria-label={t('workbench.activityBar')}>
       {merged ? <div className="activity-bar-views" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}>
@@ -80,4 +81,4 @@ export function ActivityBar({ agent, merged = false, sidebarOpen, settingsOpen =
       </div>
     </nav>
   );
-}
+});

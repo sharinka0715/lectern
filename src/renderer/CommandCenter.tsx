@@ -25,7 +25,7 @@ function ago(time: number) {
 
 interface Props {
   sources: Omit<PickSources, "actions">;
-  actions: PickAction[];
+  actions: PickAction[] | (() => PickAction[]);
   /** What the box shows: the focused pane's conversation and folder. */
   label: string;
   detail?: string;
@@ -86,7 +86,7 @@ export function CommandCenter({ sources, actions, label, detail, mac, onOpenChat
     return () => { window.removeEventListener("pointerdown", outside, true); window.removeEventListener("blur", blur); };
   }, [open]);
 
-  const groups: PickGroup[] = useMemo(() => open ? pickGroups(query, { ...sources, actions }) : [], [open, query, sources, actions]);
+  const groups: PickGroup[] = useMemo(() => open ? pickGroups(query, { ...sources, actions: typeof actions === "function" ? actions() : actions }) : [], [open, query, sources, actions]);
   const items = groups.flatMap(group => group.items);
   const at = Math.max(0, Math.min(active, items.length - 1));
   useLayoutEffect(() => {
