@@ -7,7 +7,10 @@ import { asyncQuestionKey, asyncReplyEnvelope, asyncReplyText, isAsyncAnswerText
 import { asyncQuestionState, asyncRecords, type CodexAsyncScope } from '../src/renderer/codex-async-scope';
 import type { ChatMessage } from '../src/shared/types';
 import { spawnSync } from 'node:child_process';
-import { REPLY_AWK } from '../src/codex/backend';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { REPLY_AWK, REPLY_PROGRESS } from '../src/codex/backend';
 import { quoteShell as q } from '../src/backend/transport';
 
 const WRITTEN = '<send_user_message_question_reply>\n[{"answer":"large","question":"Pick a size?","questionItemId":"[\\"request_user_input_async\\",\\"cx_aq3_0_0\\",2]"}]\n</send_user_message_question_reply>';
@@ -57,4 +60,38 @@ test('codex async records: the questions mark no reply done for the sidebar; the
   const ends = (text: string) => spawnSync('/bin/sh', ['-c', `LC_ALL=C awk -v o=0 -v skip=0 ${q(REPLY_AWK)}`], { input: text, encoding: 'utf8' }).stdout.trim();
   assert.equal(ends(`${ASKED}\n`), '-');
   assert.equal(Number(ends(`${ASKED}\n${ENDED}\n`)), Buffer.byteLength(`${ASKED}\n${ENDED}\n`));
+});
+
+test('codex async records: REPLY_PROGRESS refreshes file size when a final answer lands between wc -c and tail|awk', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lectern-rp-'));
+  try {
+    const file = join(dir, 'rollout.jsonl'), bin = join(dir, 'bin'), mark = join(dir, 'grew');
+    const finalLine = '{"timestamp":"2026-12-14T13:08:41.000Z","ordinal":21,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer","content":[{"type":"Text","text":"Done."}]}}}';
+    writeFileSync(file, `${ASKED}\n`);
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'wc'), `#!/bin/sh
+real=$(PATH="$REAL_PATH" command -v wc)
+out=$("$real" "$@")
+if [ ! -f "$GROW_MARK" ]; then
+  : > "$GROW_MARK"
+  printf '%s\\n' "$GROW_LINE" >> "$GROW_FILE"
+fi
+printf '%s\\n' "$out"
+`);
+    chmodSync(join(bin, 'wc'), 0o755);
+    const id = '01a274ab-4af5-7373-94d5-f94d148926ac';
+    const res = spawnSync('/bin/sh', ['-c', `${REPLY_PROGRESS}\nlectern_progress ${id} ${q(file)} 0`], {
+      encoding: 'utf8',
+      env: { ...process.env, REAL_PATH: process.env.PATH ?? '/usr/bin:/bin', PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, GROW_MARK: mark, GROW_FILE: file, GROW_LINE: finalLine },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const [gotId, inode, size, done] = res.stdout.trim().split(' ');
+    const expected = Buffer.byteLength(`${ASKED}\n${finalLine}\n`);
+    assert.equal(gotId, id);
+    assert.match(inode, /^\d+$/);
+    assert.equal(Number(size), expected, 'size refreshed after file grew mid-scan');
+    assert.equal(Number(done), expected, 'completedThrough not clamped to stale pre-scan size');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

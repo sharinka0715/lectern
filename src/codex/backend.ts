@@ -1625,7 +1625,10 @@ export const REPLY_AWK = `NR == 1 && skip { o += length($0) + 1; next }
     && (index($0, "\\"phase\\":\\"final_answer\\"") || index($0, "\\"delivery\\":\\"async\\"")) && !index($0, "\\"questions\\":[{")) last = e
   o = e }
 END { if (last) print last; else print "-" }`;
-const REPLY_PROGRESS = `lectern_progress() {
+/** Reads each rollout's inode, byte size, and latest finished reply offset past baseline. If the file grows between the
+ * initial `wc -c` and `tail | awk` so `done > size`, re-measure size so `Math.min(done, size)` never clamps a real
+ * completed reply down to the stale pre-scan size. */
+export const REPLY_PROGRESS = `lectern_progress() {
   f=$2
   [ -f "$f" ] || return 0
   set -- "$1" "$3" "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
@@ -1633,6 +1636,7 @@ const REPLY_PROGRESS = `lectern_progress() {
   if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
     if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi
     done=$(tail -c +$((s + 1)) "$f" | LC_ALL=C awk -v o="$s" -v skip="$([ "$2" -gt 0 ] && echo 1 || echo 0)" ${q(REPLY_AWK)})
+    case "$done" in ''|-|*[!0-9]*) ;; *) if [ "$done" -gt "$4" ]; then set -- "$1" "$2" "$3" "$(wc -c < "$f" | tr -d ' ')"; fi ;; esac
   fi
   printf '%s %s %s %s\\n' "$1" "$3" "$4" "$done"
 }`;

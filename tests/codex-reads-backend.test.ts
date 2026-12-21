@@ -69,7 +69,8 @@ test('codex reads backend: the first read after a rewind, a quiet background com
     await until(async () => (await h.backend.listSubagents(h.workspace, id)).find(file => file.agentId === helper.agentId && file.finished), 'the helper done');
     await h.idle(id, 'idle after the helper');
     await h.backend.sendMessage(h.workspace, id, 'and now');
-    await until(async () => (await h.read(id), h.replied('and now') || undefined), 'the next reply');
+    // Codex writes the subagent's FINAL_ANSWER after the turn's AgentMessage and before task_complete: wait for the turn's end.
+    await until(async () => (await h.read(id), h.replied('and now') && h.display().getMessages().at(-1)?.timing ? true : undefined), 'the next reply');
     const card = h.display().activity.snapshot(true).find(item => item.kind === 'agent' && item.taskId === helper.agentId)!;
     assert.deepEqual([card.status, card.summary], ['completed', 'Child result text.']);
     assert.ok(h.display().getMessages().some(message => message.taskNotifications?.some(entry => entry.text === 'Agent "/root/helper" finished\n\nChild result text.')));
