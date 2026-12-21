@@ -176,6 +176,10 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       if (this.area.current) this.fade = new FadeController(this.area.current, transcriptFades, { subtree: true, text: true, onLeave: this.noteFading });
       this.observeContent();
       this.observeDock();
+      if (this.followLatest) {
+        viewport.scrollTop = viewport.scrollHeight;
+        this.lastScrollTop = viewport.scrollTop;
+      }
     }
     window.addEventListener("pointerup", this.releasePointer);
     window.addEventListener("pointercancel", this.releasePointer);
@@ -240,16 +244,19 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       this.resize.observe(dock, { box: "border-box" });
       this.dockFade = new FadeController(dock, dockFades, { subtree: false, pinned: element => this.dockBoxes.get(element), onLeave: this.easeDock });
       this.dockFade.settle();
-    } else this.fitDock();
+    }
+    this.fitDock();
   }
 
   /** Room under the last message for the input area (and the jump button above it). */
-  private fitDock() {
+  private fitDock(): boolean {
     const area = this.area.current, viewport = this.viewport.current;
-    if (!area || !viewport) return;
+    if (!area || !viewport) return false;
     const box = viewport.getBoundingClientRect();
-    const inset = Math.max(0, box.bottom - this.visibleBottom(box));
-    area.style.setProperty("--dock-inset", `${inset}px`);
+    const inset = `${Math.max(0, box.bottom - this.visibleBottom(box))}px`;
+    if (area.style.getPropertyValue("--dock-inset") === inset) return false;
+    area.style.setProperty("--dock-inset", inset);
+    return true;
   }
 
   /** The bottom edge of the visible conversation: the top of the input area floating over it. */
@@ -539,9 +546,19 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const page = previous.historyPage, now = this.props.historyPage;
     if ((page?.cursor ?? "") !== (now?.cursor ?? "") || !!page?.hasOlder !== !!now?.hasOlder) this.readTurnIndex();
     const viewport = this.viewport.current;
-    if (!viewport || (previous.messages === this.props.messages && !layoutChanged && previousState.error === this.state.error)) return;
+    if (!viewport) return;
+    if (previous.messages === this.props.messages && !layoutChanged && previousState.error === this.state.error) {
+      if (this.followLatest && this.fitDock()) {
+        viewport.scrollTop = viewport.scrollHeight;
+        this.lastScrollTop = viewport.scrollTop;
+      }
+      return;
+    }
     this.observeContent();
-    if (this.followLatest) viewport.scrollTop = viewport.scrollHeight;
+    if (this.followLatest) {
+      this.fitDock();
+      viewport.scrollTop = viewport.scrollHeight;
+    }
     else if (anchor?.message.isConnected) {
       const kept = this.processAnchor(anchor), element = kept?.element ?? anchor.message;
       const box = viewport.getBoundingClientRect();
