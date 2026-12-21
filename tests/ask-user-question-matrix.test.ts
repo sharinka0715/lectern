@@ -5,11 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import nodeModule from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { isolateTmux } from './helpers/private-tmux';
 import { agyPermissionScreen, agyScreenStatus, parseAgyScreen, writeInField } from '../src/agy/screen';
 import { answerAgyDialog, writeInMatches, writeInSpan, type AgyDialogDriver } from '../src/agy/dialog-keys';
 import { spanDigest } from '../src/agy/backend';
@@ -187,25 +186,24 @@ test('agy: long write-in exceeding 3-row EditArea height passes scrolled-tail co
   assert.deepEqual(deaf.state.keys, ['text:hello'], 'must not press Enter when echo is unconfirmed');
 });
 
-test('agy: real tmux send-keys -l -- delivers leading-dash, trailing-semicolon, and UTF-8 Chinese cleanly', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'lectern-wi-matrix-'));
-  const sock = path.join(dir, 'tmux.sock');
-  try {
-    execFileSync('tmux', ['-u', '-S', sock, 'new-session', '-d', '-s', 's', '-x', '100', '-y', '12', 'cat']);
-    const sample = '- --flag 中文测试；末尾分号;';
-    execFileSync('tmux', ['-u', '-S', sock, 'send-keys', '-l', '-t', 's:0.0', '--', tmuxLiteral(sample)]);
-    let captured = '';
-    for (let i = 0; i < 20; i++) {
-      captured = execFileSync('tmux', ['-u', '-S', sock, 'capture-pane', '-p', '-t', 's:0.0'], { encoding: 'utf8' });
-      if (captured.includes(sample)) break;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+test('agy: real tmux send-keys -l -- delivers leading-dash, trailing-semicolon, and UTF-8 Chinese cleanly',
+  { skip: process.platform === 'win32' && 'tmux does not run on Windows' }, () => {
+    const tmux = isolateTmux('wi-matrix');
+    try {
+      execFileSync('tmux', ['-u', '-L', 'wi-matrix', 'new-session', '-d', '-s', 's', '-x', '100', '-y', '12', 'cat']);
+      const sample = '- --flag 中文测试；末尾分号;';
+      execFileSync('tmux', ['-u', '-L', 'wi-matrix', 'send-keys', '-l', '-t', 's:0.0', '--', tmuxLiteral(sample)]);
+      let captured = '';
+      for (let i = 0; i < 20; i++) {
+        captured = execFileSync('tmux', ['-u', '-L', 'wi-matrix', 'capture-pane', '-p', '-t', 's:0.0'], { encoding: 'utf8' });
+        if (captured.includes(sample)) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+      assert.ok(captured.includes(sample), `expected tmux capture to contain ${JSON.stringify(sample)}, got ${JSON.stringify(captured)}`);
+    } finally {
+      tmux.cleanup();
     }
-    assert.ok(captured.includes(sample), `expected tmux capture to contain ${JSON.stringify(sample)}, got ${JSON.stringify(captured)}`);
-  } finally {
-    try { execFileSync('tmux', ['-S', sock, 'kill-server'], { stdio: 'ignore' }); } catch { /* ignore */ }
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+  });
 
 test('claude code: 2.1.340+ review parses wrapped multi-line answers, all-unanswered reviews, and scrolled hook reviews', () => {
   const rule = '─'.repeat(80);
