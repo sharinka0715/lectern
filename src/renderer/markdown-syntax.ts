@@ -1,5 +1,6 @@
 import type { Link, Parent, PhrasingContent, Root, RootContent } from 'mdast';
 import type { Processor } from 'unified';
+import { codeSpanTable } from './markdown-table';
 
 /** One fix-up of a parsed reply. `read` parses inline text again, every fix-up applied. */
 type Step = (tree: Root, source: string, read: (text: string) => PhrasingContent[] | undefined) => void;
@@ -119,6 +120,7 @@ export function cjkEmphasis(this: Processor) {
  */
 export function replySyntax(this: Processor) {
   cjkEmphasis.call(this);
+  codeSpanTable.call(this);
   const processor = this, steps: Step[] = [autolinkEnds, dollarMath, keepTildes];
   const run = (tree: Root, source: string) => { for (const step of steps) step(tree, source, read); };
   // Read as the middle of a line: a zero-width space first (as a character reference, so it counts
