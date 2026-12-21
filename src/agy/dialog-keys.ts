@@ -1,7 +1,7 @@
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
 import { WRITE_IN_LIMIT, type NativePermissionScreen, type PermissionAction } from '../shared/native-permission';
 import { t } from '../shared/i18n';
-import { parseAgyScreen, sameDialog, writeInField, type AgyDialog } from './screen';
+import { parseAgyScreen, sameDialog, writeInField, writeInQuestionTop, type AgyDialog } from './screen';
 
 /**
  * Answering an Antigravity CLI dialog from its card (permission, question, folder trust) with one round trip a key
@@ -30,13 +30,22 @@ const changed = () => new Error(t('agy.dialogChanged'));
 const squash = (text: string) => text.replace(/\s+/gu, '');
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The write-in field's rows: from the question's row to agy's "enter Submit" hint below "Your answer:". */
+/** The write-in field's rows: from the question's first row (single-line or wrapped multi-line) to agy's "enter Submit" hint. */
 export function writeInSpan(screen: string, question: string): AgyDialog['span'] | undefined {
   const rows = screen.replace(/\n$/, '').split('\n');
-  const last = (test: (row: string) => boolean) => { for (let i = rows.length - 1; i >= 0; i--) if (test(rows[i])) return i; return -1; };
-  const footer = last(row => /^\s*enter Submit\b/u.test(row)), label = last(row => /^\s*Your answer:\s*$/u.test(row));
-  const top = last(row => row.trim() === question);
-  return top >= 0 && top < label && label < footer ? { top, footer } : undefined;
+  const last = (test: (row: string) => boolean, from = rows.length - 1) => { for (let i = from; i >= 0; i--) if (test(rows[i])) return i; return -1; };
+  const footer = last(row => /^\s*enter Submit\b/u.test(row));
+  const label = footer > 0 ? last(row => /^\s*Your answer:\s*$/u.test(row), footer - 1) : -1;
+  if (label < 0 || footer <= label) return undefined;
+  const top = writeInQuestionTop(rows, label, question);
+  return top >= 0 && top < label ? { top, footer } : undefined;
+}
+
+/** Whether agy's 3-row "Your answer:" textarea shows `expected`: whole, or its scrolled bottom tail when > 3 rows. */
+export function writeInMatches(shown: string | undefined, expected: string): boolean {
+  if (shown === undefined) return false;
+  const got = squash(shown), want = squash(expected);
+  return got === want || (shown.includes('\n') && got.length > 0 && want.endsWith(got));
 }
 
 export interface AgyDialogAnswer { closed: boolean; question: string; choice?: string }
@@ -97,36 +106,67 @@ export async function answerAgyDialog(driver: AgyDialogDriver, card: NativePermi
     if (parsed.dialog) return sameDialog(parsed.dialog, card) ? undefined : 'next' as const;
     return parsed.composer ? 'closed' as const : undefined;
   });
+  /** Exit an already-open "Your answer:" field with Esc (which clears its draft and returns to the options list). */
+  const leaveWriteIn = async (): Promise<'closed' | 'next' | undefined> => {
+    await press({ keys: ['Escape'] }, dialog!.span);
+    const back = await settle(screen => {
+      if (!screen.trim()) return 'closed' as const;
+      const parsed = parseAgyScreen(screen);
+      if (parsed.dialog) {
+        if (!sameDialog(parsed.dialog, card)) return 'next' as const;
+        return parsed.dialog.writeInOpen ? undefined : parsed.dialog;
+      }
+      return parsed.composer ? 'closed' as const : undefined;
+    });
+    if (!back) throw new PermissionInputUnconfirmed();
+    awaiting = false;
+    if (back === 'closed' || back === 'next') return back;
+    dialog = back;
+    return undefined;
+  };
   try {
     if (action.kind === 'cancel') {
+      if (dialog.writeInOpen) {
+        const left = await leaveWriteIn();
+        if (left) return { closed: left === 'closed', question };
+      }
       await press({ keys: ['Escape'] }, dialog.span);
       const result = await outcome();
       if (!result) throw new PermissionInputUnconfirmed();
       return { closed: result === 'closed', question };
     }
-    let focused = dialog.options.findIndex(option => option.focused);
-    while (focused !== target) {
-      const want = focused + (target > focused ? 1 : -1);
-      await press({ keys: [target > focused ? 'Down' : 'Up'] }, dialog.span);
-      const moved = await settle(screen => {
-        const now = parseAgyScreen(screen).dialog;
-        if (!now || !sameDialog(now, card)) throw changed();
-        return now.options[want].focused ? now : undefined;
-      });
-      if (!moved) throw changed();
-      dialog = moved;
-      focused = want;
-      awaiting = false;
+    const alreadyReadyWriteIn = action.kind === 'write' && !!dialog.writeInOpen && dialog.options[target]?.focused && writeInField(frame) === '';
+    if (dialog.writeInOpen && !alreadyReadyWriteIn) {
+      const left = await leaveWriteIn();
+      if (left) throw changed();
     }
     const choice = dialog.options[target].label;
-    await press({ keys: ['Enter'] }, dialog.span);
+    if (!alreadyReadyWriteIn) {
+      let focused = dialog.options.findIndex(option => option.focused);
+      while (focused !== target) {
+        const want = focused + (target > focused ? 1 : -1);
+        await press({ keys: [target > focused ? 'Down' : 'Up'] }, dialog.span);
+        const moved = await settle(screen => {
+          const now = parseAgyScreen(screen).dialog;
+          if (!now || !sameDialog(now, card)) throw changed();
+          return now.options[want].focused ? now : undefined;
+        });
+        if (!moved) throw changed();
+        dialog = moved;
+        focused = want;
+        awaiting = false;
+      }
+      await press({ keys: ['Enter'] }, dialog.span);
+    }
     if (action.kind === 'write') {
       // agy opens its "Your answer:" field: the answer is typed, seen there, then submitted.
       const field = () => writeInSpan(frame, question);
-      if (await settle(screen => writeInField(screen) === '' && field() ? true : undefined) === undefined) throw new Error(t('agy.writeInUnconfirmed'));
+      if (!alreadyReadyWriteIn && await settle(screen => writeInField(screen) === '' && field() ? true : undefined) === undefined) throw new Error(t('agy.writeInUnconfirmed'));
+      const openSpan = field();
+      if (!openSpan) throw new Error(t('agy.writeInUnconfirmed'));
       awaiting = false;
-      await press({ text: action.text }, field()!, false);
-      if (await settle(screen => squash(writeInField(screen) ?? '') === squash(action.text) && field() ? true : undefined) === undefined)
+      await press({ text: action.text }, openSpan, false);
+      if (await settle(screen => writeInMatches(writeInField(screen), action.text) && field() ? true : undefined) === undefined)
         throw new Error(t('agy.writeInUnconfirmed'));
       await press({ keys: ['Enter'] }, field()!, false);
     }

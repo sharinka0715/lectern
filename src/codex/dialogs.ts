@@ -72,8 +72,20 @@ const TITLES: [CodexDialogKind, RegExp][] = [
   ['update', /^Update available\b/u],
 ];
 const ASKS = new Set<CodexDialogKind>(['exec', 'patch', 'network', 'permissions', 'mcp', 'question', 'unanswered', 'trust', 'hooks', 'model-migration', 'task-running', 'plan', 'cwd', 'other']);
-/** How far above the choices a dialog's title may be (an approval's command, the trust text). */
-const TITLE_ROWS = 24;
+/** How far above the choices a dialog's title may be (an approval's command, a long wrapped question, the trust text). */
+const TITLE_ROWS = 60;
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
+/** Joins terminal-wrapped rows of one question: preserves spaces across ASCII word wraps, omits them across CJK wraps. */
+function joinWrapped(rows: readonly string[]): string {
+  let out = '';
+  for (const raw of rows) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!out) { out = part; continue; }
+    out += CJK.test(out.slice(-1)) && CJK.test(part[0]) ? part : ` ${part}`;
+  }
+  return out;
+}
 const OPTION = /^( *)(?:(›) +| +)?(\d+)\. (\S.*)$/u;
 const UNNUMBERED = /^(›)?( +)(\S.*)$/u;
 const SCROLL = /^\s*([↑↓])$/u;
@@ -166,7 +178,7 @@ function inputField(screen: ScreenRows, end: number): { top: number; text: strin
 function unruledField(screen: ScreenRows, end: number): { top: number; text: string; placeholder: boolean } | undefined {
   const { lines } = screen;
   let top = end;
-  while (top > 0 && top > end - 6 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
+  while (top > 0 && top > end - 12 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
   if (!/^ {2}›(?: |$)/u.test(lines[top] ?? '') || OPTION.test(lines[top]) || !isBlank(lines[top - 1])) return undefined;
   let above = top - 1;
   while (above > 0 && isBlank(lines[above])) above--;
@@ -180,7 +192,7 @@ const FIELD_PLACEHOLDERS = ['Type your answer', 'Type your answer (optional)', '
 function textField(screen: ScreenRows, end: number): { top: number; text: string; placeholder: boolean } | undefined {
   const { lines, rows } = screen;
   let top = end;
-  while (top > 0 && top > end - 6 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
+  while (top > 0 && top > end - 12 && !/^ {2}›(?: |$)/u.test(lines[top]) && !isBlank(lines[top - 1])) top--;
   const first = /^ {2}›(?: (.*))?$/u.exec(lines[top] ?? '');
   if (!first) return undefined;
   const body = [first[1] ?? '', ...lines.slice(top + 1, end + 1).map(line => line.trim())].join(' ').trim();
@@ -236,7 +248,7 @@ export function readCodexDialog(screen: ScreenRows): CodexDialog | undefined {
   else if (field) dialog.input = { text: field.text, placeholder: field.placeholder };
   const question = /^Question (\d+)\/(\d+)(?: \((\d+) unanswered\))?/u.exec(title);
   if (question) dialog.question = { index: Number(question[1]), total: Number(question[2]),
-    ...(question[3] && { unanswered: Number(question[3]) }), text: content.join(' ') };
+    ...(question[3] && { unanswered: Number(question[3]) }), text: joinWrapped(content) };
   return dialog;
 }
 

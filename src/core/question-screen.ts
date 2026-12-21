@@ -223,7 +223,7 @@ export function previewRows(lines:string[],chat:string,footer:string,hasAnswer:b
       const aligned = left.startsWith(' '.repeat(column));
       const note = aligned ? /^Notes: (.+)$/u.exec(left.slice(column)) : null;
       if (note && notes === undefined) { notes = note[1]; continue; }
-      if (notes !== undefined && aligned) { notes += ' ' + left.trim(); continue; }
+      if (notes !== undefined && aligned) { notes = joinWrapped([notes, left.trim()]); continue; }
     }
     if (!right && (column === undefined || terminalCells(left) >= column)) return;
     labels.push(left);
@@ -273,8 +273,8 @@ function askActiveTab(styled: string, tabs: { label: string }[]): number | undef
   const index = tabs.findIndex(tab => tab.label === label);
   return index >= 0 ? index : undefined;
 }
-/** 2.1.340's review page: "Header:  answer" rows ("Not answered" for the rest), then "1. Submit answers", "2. Cancel". */
-function askReview(section: string[]): (Pick<NativeQuestionScreen, 'options' | 'review'> & { incomplete: boolean }) | undefined {
+/** 2.1.340's review page: "Header:  answer" rows (with wrapped answer continuations; "Not answered" for the rest), then "1. Submit answers", "2. Cancel". */
+export function askReview(section: string[]): (Pick<NativeQuestionScreen, 'options' | 'review'> & { incomplete: boolean }) | undefined {
   const options: NativeQuestionOption[] = [];
   const rows = trimBlank(section);
   const [submit, cancel] = rows.slice(-2).map(line => numberRow.exec(line));
@@ -282,17 +282,26 @@ function askReview(section: string[]): (Pick<NativeQuestionScreen, 'options' | '
   options.push({ number: 1, label: 'Submit answers', kind: 'submit', focused: submit[1] === '❯ ' }, { number: 2, label: 'Cancel', kind: 'cancel', focused: cancel[1] === '❯ ' });
   if (options.filter(option => option.focused).length !== 1) return;
   const answers: NonNullable<NativeQuestionScreen['review']> = [];
-  let incomplete = false;
+  let incomplete = false, sawRow = false, lastUnanswered = false;
   for (const line of trimBlank(rows.slice(0, -2))) {
     if (!line.trim()) continue;
-    if (/^⚠\s/u.test(line)) { incomplete = true; continue; }
+    if (/^⚠\s/u.test(line)) { incomplete = true; sawRow = true; lastUnanswered = false; continue; }
     const row = /^(\S.*?):\s{2,}(\S.*)$/u.exec(line) ?? /^(\S.*?):\s+(\S.*)$/u.exec(line);
-    if (!row) return;
-    // An unanswered question is listed too ("Not answered"): the review is the answers given, as before.
-    if (row[2] === 'Not answered') { incomplete = true; continue; }
-    answers.push({ question: row[1], answer: row[2] });
+    if (row) {
+      sawRow = true;
+      // An unanswered question is listed too ("Not answered"): the review is the answers given, as before.
+      if (row[2] === 'Not answered') { incomplete = true; lastUnanswered = true; continue; }
+      lastUnanswered = false;
+      answers.push({ question: row[1], answer: row[2] });
+      continue;
+    }
+    if (/^ {2,}\S/u.test(line) && !lastUnanswered && answers.length) {
+      answers[answers.length - 1].answer = joinWrapped([answers[answers.length - 1].answer, line.trim()]);
+      continue;
+    }
+    return;
   }
-  return answers.length ? { options, review: answers, incomplete } : undefined;
+  return sawRow ? { options, review: answers, incomplete } : undefined;
 }
 /**
  * 2.1.340's AskUserQuestion dialog: a full-width rule, the tab row (askStrip), then everything indented two:

@@ -6,6 +6,7 @@ import { parseCodexScreen } from './screen';
 import type { CodexDialog } from './dialogs';
 import { CodexKeyNotSent, KEY_EFFECT_MS, type CodexDialogDriver } from './dialog-keys';
 import { codexQuestionPage, codexQuestionScreen, sameQuestionScreen, type CodexQuestionMemo } from './questions';
+import { LARGE_PASTE } from './send';
 
 /**
  * A click on Codex CLI's question card as keys in Codex (questions.ts has the dialog's keys), as Claude Code's and
@@ -27,6 +28,16 @@ export interface CodexQuestionDriver extends CodexDialogDriver {
 const changed = () => new Error(t('codex.dialogChanged'));
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const squash = (text: string) => text.replace(/\s+/gu, '');
+/** Whether Codex's notes/text field shows `expected`: whole, folded as a large paste, or its scrolled bottom tail. */
+export function codexQuestionPasteShown(shown: string, expected: string): boolean {
+  const chars = [...expected].length;
+  if (chars > LARGE_PASTE) {
+    const folded = /^\[Pasted Content (\d+) chars\](?: #\d+)?$/u.exec(shown.trim());
+    if (folded?.[1] === String(chars)) return true;
+  }
+  const got = squash(shown), want = squash(expected);
+  return got === want || (shown.includes('\n') && got.length > 0 && want.endsWith(got));
+}
 /** A page of the set: the question (or field) by its place and words, or the unanswered confirmation. */
 const pageOf = (dialog: CodexDialog | undefined) => !dialog ? undefined : dialog.kind === 'unanswered' ? 'review'
   : codexQuestionPage(dialog) ? `${codexQuestionPage(dialog)!.index}|${dialog.question?.text ?? dialog.content.join('\n')}` : undefined;
@@ -172,7 +183,7 @@ export async function answerCodexQuestion(driver: CodexQuestionDriver, card: Nat
         if (dialog.input?.text) await step(['C-u'], now => !!now.input && !now.input.text);
         if (action.text) {
           await press({ text: action.text });
-          const shown = await settle(screen => { const now = samePage(screen); return now.input && squash(now.input.text) === squash(action.text) ? now : undefined; });
+          const shown = await settle(screen => { const now = samePage(screen); return now.input && codexQuestionPasteShown(now.input.text, action.text) ? now : undefined; });
           if (!shown) throw new QuestionInputUnconfirmed();
           dialog = shown;
         }

@@ -38,6 +38,10 @@ export interface AgyDialog {
   /** Where the dialog is on the screen read (row indices): its title row (or its first row) and its key hint row.
    * A key sent to it is bound to these rows (AgyBackend.dialogKey). */
   span: { top: number; footer: number };
+  /** True when agy's "Your answer:" write-in field is already open under the options ("enter Submit · esc Back"). */
+  writeInOpen?: boolean;
+  /** Text currently visible inside the open "Your answer:" field (empty string when blank). */
+  writeInText?: string;
 }
 export interface AgyScreen {
   composer?: AgyComposer;
@@ -284,6 +288,8 @@ export function parseAgyScreen(screen: string): AgyScreen {
 }
 
 const FOOTER = /↑\/↓ Navigate\b/u;
+const WRITE_IN_LABEL = /^\s*Your answer:\s*$/u;
+const WRITE_IN_FOOTER = /^\s*enter Submit\b/u;
 const QUESTION_HEADER = /^Question \d+\/\d+:/u;
 const QUESTION_END = /[?？]$/u;
 /** The row a dialog asks its question in. */
@@ -322,13 +328,23 @@ function dialogKind(question: string): AgyDialog['kind'] {
   return 'other';
 }
 
-/** A dialog in place of the box: options with a focus marker above agy's key hint row. */
+/** A dialog in place of the box: options with a focus marker above agy's key hint row (or an open "Your answer:" write-in field). */
 export function readDialog(lines: string[]): AgyDialog | undefined {
-  let footerAt = -1;
+  let footerAt = -1, writeInOpen = false, writeInText: string | undefined;
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--) if (FOOTER.test(lines[i])) { footerAt = i; break; }
-  if (footerAt < 0) return undefined;
+  let optionsEnd = footerAt - 1;
+  if (footerAt < 0) {
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--) if (WRITE_IN_FOOTER.test(lines[i])) { footerAt = i; break; }
+    if (footerAt < 0) return undefined;
+    let labelAt = -1;
+    for (let i = footerAt - 1; i >= Math.max(0, footerAt - 12); i--) if (WRITE_IN_LABEL.test(lines[i])) { labelAt = i; break; }
+    if (labelAt < 0) return undefined;
+    writeInOpen = true;
+    writeInText = lines.slice(labelAt + 1, footerAt).map(row => row.trim()).join('\n').trim();
+    optionsEnd = labelAt - 1;
+  }
   const options: AgyDialogOption[] = [];
-  let at = footerAt - 1;
+  let at = optionsEnd;
   while (at >= 0 && !lines[at].trim()) at--;
   // A long option wraps onto rows of its own at the left edge ("…sleep" / "1; done'"): such rows count as the rest of
   // the option above them; those with none above are the dialog's (notes). The question ends the options.
@@ -372,7 +388,8 @@ export function readDialog(lines: string[]): AgyDialog | undefined {
   const resolvedTitle = ruleAt > 0 ? lines[ruleAt - 1].trim() : '';
   return { kind: dialogKind(question), title: resolvedTitle, content: lines.slice(start, questionAt).filter(line => line.trim()),
     question, notes, options, footer: lines[footerAt].trim(),
-    span: { top: ruleAt > 0 ? ruleAt - 1 : start, footer: footerAt } };
+    span: { top: ruleAt > 0 ? ruleAt - 1 : start, footer: footerAt },
+    ...(writeInOpen && { writeInOpen: true, writeInText }) };
 }
 
 // eslint-disable-next-line no-control-regex
@@ -437,10 +454,32 @@ export function agyPermissionScreen(dialog: AgyDialog): NativePermissionScreen {
 /** agy's answer field after Enter on "Write-in...": "Your answer:" and what is typed below it, above "enter Submit". */
 export function writeInField(screen: string): string | undefined {
   const rows = screen.replace(/\n$/, '').split('\n');
-  const last = (test: RegExp) => { for (let i = rows.length - 1; i >= 0; i--) if (test.test(rows[i])) return i; return -1; };
-  const label = last(/^\s*Your answer:\s*$/u), footer = last(/^\s*enter Submit\b/u);
+  const last = (test: RegExp, from = rows.length - 1) => { for (let i = from; i >= 0; i--) if (test.test(rows[i])) return i; return -1; };
+  const footer = last(WRITE_IN_FOOTER), label = footer > 0 ? last(WRITE_IN_LABEL, footer - 1) : -1;
   if (label < 0 || footer <= label) return;
   return rows.slice(label + 1, footer).map(row => row.trim()).join('\n').trim();
+}
+/** Finds the starting row of `question` (single-line or wrapped multi-line Question N/M block) above `label` in a write-in screen. */
+export function writeInQuestionTop(rows: readonly string[], label: number, question: string): number {
+  for (let i = label - 1; i >= 0; i--) if (rows[i].trim() === question) return i;
+  let at = label - 1;
+  while (at >= 0 && !rows[at].trim()) at--;
+  let wrapped = 0;
+  for (; at >= 0; at--) {
+    if (OPTION.test(rows[at]) && !RULE.test(rows[at].trim())) { wrapped = 0; continue; }
+    if (/^\S/u.test(rows[at]) && !RULE.test(rows[at]) && !QUESTION.test(rows[at].trim()) && wrapped < 20) { wrapped++; continue; }
+    break;
+  }
+  at += wrapped;
+  while (at >= 0 && !rows[at].trim()) at--;
+  if (at < 0) return -1;
+  let ruleAt = -1;
+  for (let i = at; i >= Math.max(0, at - 60); i--) if (RULE.test(rows[i])) { ruleAt = i; break; }
+  const floor = ruleAt >= 0 ? ruleAt + 1 : Math.max(0, at - 20);
+  for (let i = at; i >= floor; i--) {
+    if (QUESTION_HEADER.test(rows[i].trim()) && joinParagraphs(rows.slice(i, at + 1)) === question) return i;
+  }
+  return -1;
 }
 /** Whether a dialog on screen is still the one a card was made from. */
 export function sameDialog(dialog: AgyDialog, screen: Pick<NativePermissionScreen, 'question' | 'options'>): boolean {

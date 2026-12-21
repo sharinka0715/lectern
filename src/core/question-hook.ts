@@ -1,6 +1,6 @@
 import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/native-question';
 import { hasAnyHint, hasHints, keyHints } from './key-hints';
-import { firstQuestionOption, footerPattern, insideQuestionFence, parseQuestionScreen, previewRows, questionLines, questionReview, ruler, standardRows, tabStrip, trimBlank } from './question-screen';
+import { askReview, firstQuestionOption, footerPattern, insideQuestionFence, parseQuestionScreen, previewRows, questionLines, questionReview, ruler, standardRows, tabStrip, trimBlank } from './question-screen';
 import { terminalCells } from './screen';
 
 /** One question of an AskUserQuestion call's input, as Claude Code handed it to the PreToolUse hook. */
@@ -151,28 +151,53 @@ function askFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestion
   return withAsked({ kind: 'question', tabs: [], ...data, footer }, asked, found[0], answered);
 }
 
-/** An intact review body can still be associated with its call after the tabs scroll away. */
+/** An intact review body can still be associated with its call after the tabs scroll away (both legacy and 2.1.340+ layouts). */
 function reviewFromBottom(viewport: string, asked: AskedQuestion[]): NativeQuestionScreen | undefined {
   if (asked.length === 1 && !asked[0].multiSelect) return;
   const lines = questionLines(viewport), start = lines.indexOf('Review your answers');
-  if (start < 0 || insideQuestionFence(lines.slice(0, start))) return;
-  const data = questionReview(lines.slice(start).filter(line => !moreLines.test(line)), Infinity);
-  if (!data?.review.length || data.incomplete !== (data.review.length < asked.length)) return;
-  // Without the tab strip, every visible question must identify one asked page, in order.
+  if (start >= 0) {
+    if (insideQuestionFence(lines.slice(0, start))) return;
+    const data = questionReview(lines.slice(start).filter(line => !moreLines.test(line)), Infinity);
+    if (!data?.review.length || data.incomplete !== (data.review.length < asked.length)) return;
+    const answered = asked.map(() => false);
+    let previous = -1;
+    for (const row of data.review) {
+      const matches = asked.flatMap((q, i) => compact(q.question) === compact(row.question) ? [i] : []);
+      if (matches.length !== 1 || matches[0] <= previous) return;
+      previous = matches[0];
+      answered[previous] = true;
+      row.question = asked[previous].question;
+    }
+    const strip = tabStrip(trimBlank(lines.slice(0, start)).at(-1) ?? '');
+    if (strip && (!strip.hasReview || strip.tabs.length !== asked.length ||
+        strip.tabs.some((tab, i) => !sameTab(tab.label, asked[i].header) || tab.answered !== answered[i]))) return;
+    return { kind: 'review', tabs: asked.map((q, i) => ({ label: q.header, answered: answered[i] })),
+      activeTab: asked.length, options: data.options, review: data.review, footer: '' };
+  }
+  // 2.1.340+ review page whose top tab row scrolled off-screen ("↑ N more lines" above the footer).
+  let end = lines.length - 1;
+  const footer = /^ {2}(\S.*)$/u.exec(lines[end] ?? '')?.[1];
+  if (!footer || !hasHints(footer, 'Esc to cancel') || !hasAnyHint(footer, 'Enter to select', 'Enter to submit', 'Enter to confirm')) return;
+  end--;
+  while (end >= 0 && (!lines[end].trim() || moreLines.test(lines[end]))) end--;
+  let top = end;
+  while (top > 0 && (!lines[top - 1] || lines[top - 1].startsWith('  ')) && !ruler.test(lines[top - 1])) top--;
+  if (insideQuestionFence(lines.slice(0, top))) return;
+  const body = lines.slice(top, end + 1);
+  if (body.some(line => line && !line.startsWith('  '))) return;
+  const data = askReview(body.map(line => line.slice(2)));
+  if (!data || data.incomplete !== (data.review!.length < asked.length)) return;
   const answered = asked.map(() => false);
   let previous = -1;
-  for (const row of data.review) {
-    const matches = asked.flatMap((q, i) => compact(q.question) === compact(row.question) ? [i] : []);
+  for (const row of data.review!) {
+    const matches = asked.flatMap((q, i) => sameTab(row.question, q.header) ? [i] : []);
     if (matches.length !== 1 || matches[0] <= previous) return;
     previous = matches[0];
     answered[previous] = true;
     row.question = asked[previous].question;
   }
-  const strip = tabStrip(trimBlank(lines.slice(0, start)).at(-1) ?? '');
-  if (strip && (!strip.hasReview || strip.tabs.length !== asked.length ||
-      strip.tabs.some((tab, i) => !sameTab(tab.label, asked[i].header) || tab.answered !== answered[i]))) return;
   return { kind: 'review', tabs: asked.map((q, i) => ({ label: q.header, answered: answered[i] })),
-    activeTab: asked.length, options: data.options, review: data.review, footer: '' };
+    activeTab: asked.length, options: data.options, review: data.review, footer };
 }
 
 /**

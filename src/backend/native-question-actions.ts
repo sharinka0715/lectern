@@ -74,7 +74,9 @@ function nextPage(before: NativeQuestionScreen, after: NativeQuestionScreen, del
 }
 function inputChanged(before: NativeQuestionScreen, after: NativeQuestionScreen, text: string) {
   const a = before.input, b = after.input;
-  if (!a?.focused || !b?.focused || a.kind !== b.kind || a.number !== b.number || b.value !== text || !sameRows(before, after)
+  const squash = (value: string) => value.replace(/\s+/gu, '');
+  const matched = !!b && (b.value === text || (!!text && squash(b.value) === squash(text)));
+  if (!a?.focused || !b?.focused || a.kind !== b.kind || a.number !== b.number || !matched || !sameRows(before, after)
       || focusedIndex(before) !== focusedIndex(after) || before.preview !== after.preview || before.footer !== after.footer) return false;
   if (!before.multiSelect) return equal(before.tabs, after.tabs) && after.options.every((o, i) => {
     const old = before.options[i];

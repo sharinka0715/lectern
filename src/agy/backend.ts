@@ -1035,7 +1035,7 @@ ${stepEndsScript(conversation, byteRange(String(start), String(before - start), 
     const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
     const refused = `LECTERN_AGY_NOT_SENT_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
     const key = 'commands' in send ? send.commands.join('\n')
-      : 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
+      : 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, '--', tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
     // `settle`: the screen changed is not enough while this shell test (on $lectern_now) holds.
     const { stdout } = await this.transport.run(workspace, `[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || { printf '%s' ${q(refused)}; exit 0; }
 lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
