@@ -1636,7 +1636,7 @@ export const REPLY_PROGRESS = `lectern_progress() {
   if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
     if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi
     done=$(tail -c +$((s + 1)) "$f" | LC_ALL=C awk -v o="$s" -v skip="$([ "$2" -gt 0 ] && echo 1 || echo 0)" ${q(REPLY_AWK)})
-    case "$done" in ''|-|*[!0-9]*) ;; *) if [ "$done" -gt "$4" ]; then set -- "$1" "$2" "$3" "$(wc -c < "$f" | tr -d ' ')"; fi ;; esac
+    case "$done" in (''|-|*[!0-9]*) ;; (*) if [ "$done" -gt "$4" ]; then set -- "$1" "$2" "$3" "$(wc -c < "$f" | tr -d ' ')"; fi ;; esac
   fi
   printf '%s %s %s %s\\n' "$1" "$3" "$4" "$done"
 }`;
