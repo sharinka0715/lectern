@@ -60,7 +60,7 @@ try {
   await mkdir(path.dirname(mock));
   await symlink(path.resolve('scripts/mock-claude.mjs'), mock);
   const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-  await writeFile(path.join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.346 (Claude Code)"; exit 0;; auth) exit 0;; esac\nexec ${quote(process.execPath)} ${quote(mock)} --fixture-config "$CLAUDE_CONFIG_DIR" "$@"\n`, { mode: 0o700 });
+  await writeFile(path.join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.352 (Claude Code)"; exit 0;; auth) exit 0;; esac\nexec ${quote(process.execPath)} ${quote(mock)} --fixture-config "$CLAUDE_CONFIG_DIR" "$@"\n`, { mode: 0o700 });
   await writeWorkspaces({ profile }, [project]);
   app = await _electron.launch({ args: ['.', '--disable-background-networking'], env: { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile }, timeout: 60_000 });
   page = await app.firstWindow();

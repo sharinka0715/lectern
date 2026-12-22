@@ -66,7 +66,8 @@ export interface AgyScreen {
   survey?: AgySurvey;
 }
 
-const SPINNER = /^[\u2800-\u28ff]\s{2}(\S.*)$/u;
+/** agy ≤1.6.1 put two spaces after the braille spinner; agy 1.6.2+ puts one space ("⣾ Generating..."). */
+const SPINNER = /^[\u2800-\u28ff]\s{1,2}(\S.*)$/u;
 const QUEUED = /^▸ (.*?)\s*\(alt\+m to send immediately\)$/u;
 /** agy 1.5.29 puts the alt+m hint on the last queued message only; the ones above are a bare "▸ text" (a message of
  * several lines shows its first, a long one ends in "..."), as are all of them once alt+m sent them, with

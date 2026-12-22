@@ -25,6 +25,9 @@ test('agy screen: the input box, empty or holding a draft', () => {
 
 test('agy screen: the busy row, queued messages and an interrupted turn', () => {
   assert.deepEqual(parseAgyScreen(screen('streaming')).busy, { label: 'Generating...' });
+  // agy 1.6.2+ separates the braille spinner and label with a single space instead of two.
+  const rule = '─'.repeat(120);
+  assert.deepEqual(parseAgyScreen(['> hi', '', '  replying', '⣾ Generating...', rule, '>', rule, ''].join('\n')).busy, { label: 'Generating...' });
   const queued = parseAgyScreen(screen('queued'));
   assert.deepEqual(queued.queued, ['queued while busy']);
   assert.equal(queued.busy?.label, 'Generating...');
