@@ -35,6 +35,24 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.7',
+    features: [],
+    changes: [
+      ['已适配并测试 Claude Code 2.1.352+、Antigravity CLI 1.6.2 与 Codex CLI 0.179.0。',
+        'Tested with Claude Code 2.1.352+, Antigravity CLI 1.6.2, and Codex CLI 0.179.0.'],
+    ],
+    fixes: [
+      ['适配 Antigravity CLI 1.6.2 单空格状态行，修复回复运行状态无法识别的问题。',
+        'Supports Antigravity CLI 1.6.2 single-space spinner rows so active replies are reliably detected as working.'],
+      ['加固三家 CLI 问答弹窗的自由输入、复核解析及中文输入法回车防误触。',
+        'Hardens AskUserQuestion write-in input, review parsing, and IME Enter handling across Antigravity, Claude Code, and Codex.'],
+      ['修复 Markdown 表格行内代码包含未转义竖线时整张表格无法解析的问题。',
+        'Fixes GFM Markdown tables failing to parse when inline code spans contain unescaped pipe characters.'],
+      ['修复打开历史对话时底部续接栏引发的消息跳动，以及 Codex 并发写入时未读偏移偏小的问题。',
+        'Fixes archived chats shifting on first open while waiting for the resume bar inset, and prevents Codex unread offsets from clamping on concurrent writes.'],
+    ],
+  },
+  {
     version: '0.5.6',
     features: [],
     fixes: [
