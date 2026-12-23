@@ -154,9 +154,12 @@ f=$(find "$h/sessions" -type f -name 'rollout-*.jsonl' \\( -newer "$m" -o -mmin 
 done | LC_ALL=C sort | tail -n 1)
 [ -n "$f" ] || exit 0
 printf '%s\\n' "$f"
-done_line=$(grep -E '"type":"event_msg","payload":\\{"type":"(task_complete|turn_aborted)"' "$f" | tail -n 1)
-printf '%s\\n' "$done_line"
-case "$done_line" in (*'"last_agent_message":null'*) grep -F '"type":"item_completed"' "$f" | grep -F '"type":"AgentMessage"' | tail -n 1 ;; esac`;
+awk '
+  index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"task_started\\"") { s=1; d=""; m=""; next }
+  s && (index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"task_complete\\"") || index($0, "\\"type\\":\\"event_msg\\",\\"payload\\":{\\"type\\":\\"turn_aborted\\"")) { d=$0 }
+  s && index($0, "\\"type\\":\\"item_completed\\"") && index($0, "\\"type\\":\\"AgentMessage\\"") { m=$0 }
+  END { if (d != "") { print d; if (index(d, "\\"last_agent_message\\":null") && m != "") print m } }
+' "$f"`;
 }
 /** The answer sideAnswerScript found: the side's rollout, its answer once done (null: ended empty), its API error, or aborted. */
 export function parseSideAnswer(output: string): { file?: string; answer?: string | null; error?: string; aborted?: boolean } {

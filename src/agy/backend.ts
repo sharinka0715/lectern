@@ -213,7 +213,7 @@ export class AgyBackend implements CliBackend {
       const row = conversation ? rows.get(conversation) : undefined;
       listed.add(sessionId);
       if (conversation) listed.add(conversation);
-      sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), titleSource: row?.title ? 'ai' : undefined,
+      sessions.push({ id: sessionId, title: row?.title || row?.preview || t('backend.newConversation'), titleSource: row?.title ? 'ai' : row?.preview ? 'prompt' : undefined,
         ...(conversation && { path: `agy:${conversation}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
         paneId: pane.id, mapping: 'exact', ...(agyAlive(pane) ? { status: 'unknown', ...states.get(pane.id) } : { status: 'history' }) });
     }
@@ -1380,8 +1380,8 @@ exit 0`, { tag: 'agy.dialog_key' });
     const rows = new Map((index ?? []).map(row => [row.id, row]));
     const states = await this.paneStates(workspace, panes);
     return panes.map(pane => {
-      const conversation = this.conversationOf(pane.sessionId!, pane), title = conversation ? rows.get(conversation)?.title : undefined;
-      return { id: pane.sessionId!, title: title || t('backend.newConversation'), ...(title && { titleSource: 'ai' as const }), paneId: pane.id, panePid: pane.pid,
+      const conversation = this.conversationOf(pane.sessionId!, pane), row = conversation ? rows.get(conversation) : undefined;
+      return { id: pane.sessionId!, title: row?.title || row?.preview || t('backend.newConversation'), ...(row?.title ? { titleSource: 'ai' as const } : row?.preview ? { titleSource: 'prompt' as const } : {}), paneId: pane.id, panePid: pane.pid,
         mapping: 'exact' as const, status: 'unknown' as const, ...states.get(pane.id) };
     });
   }

@@ -3,7 +3,8 @@
 // dynamic viewport heights, retry-from-top, API errors, approval dialogs, and mid-flight cancellation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -210,14 +211,39 @@ test('codex side: approval dialog detection, 256KiB header scan, POSIX ERE, erro
   assert.ok(dialog && dialog.top === 1 && dialog.bottom === 7, JSON.stringify(dialog));
   // Normal side box is NOT a dialog
   assert.equal(codexSideDialog('›                                                                              │› Ask a follow-up question\n'), undefined);
-  // Script uses 256KiB header, -newer "$m", baseline skip, and POSIX ERE (no PCRE `(?:`)
+  // Script uses 256KiB header, -newer "$m", baseline skip, and task_started-gated awk (ignores pre-turn forked turn_aborted)
   const main = '01a2a146-732b-7ac1-a07c-0021242e3f72';
   const script = sideAnswerScript(main, '/tmp/m');
   assert.match(script, /head -c 262144/);
   assert.match(script, /-newer "\$m"/);
   assert.match(script, /grep -Fxq "\$x" "\$m"/);
+  assert.match(script, /task_started/);
   assert.doesNotMatch(script, /\(\?:/);
   assert.match(sideMarkScript(), /-mmin -10/);
+  if (process.platform !== 'win32') {
+    const home = path.join(tmpdir(), `lectern-side-awk-${process.pid}-${Date.now()}`);
+    const sessions = path.join(home, 'sessions', '2026', '12', '23');
+    mkdirSync(sessions, { recursive: true });
+    const mark = path.join(home, 'mark');
+    writeFileSync(mark, '');
+    const rollout = path.join(sessions, 'rollout-2026-12-23T13-00-00-01a2a146-0000-7000-8000-000000000001.jsonl');
+    const pre = [
+      `{"type":"session_meta","payload":{"thread_source":"tui_side_chat","forked_from_id":"${main}"}}`,
+      '{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}',
+      '{"type":"event_msg","payload":{"type":"task_started"}}',
+    ];
+    writeFileSync(rollout, pre.join('\n') + '\n');
+    const run = () => execFileSync('/bin/sh', ['-c', sideAnswerScript(main, mark)], { env: { ...process.env, CODEX_HOME: home } }).toString('utf8');
+    // Pre-task_started turn_aborted (inherited from a forked parent turn like /review) must NOT trigger aborted
+    assert.deepEqual(parseSideAnswer(run()), { file: rollout });
+    // Once task_complete arrives after task_started, answer is returned
+    writeFileSync(rollout, [...pre, '{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Side ok"}}'].join('\n') + '\n');
+    assert.deepEqual(parseSideAnswer(run()), { file: rollout, answer: 'Side ok' });
+    // If turn_aborted occurs AFTER task_started, aborted IS reported
+    writeFileSync(rollout, [...pre, '{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}'].join('\n') + '\n');
+    assert.deepEqual(parseSideAnswer(run()), { file: rollout, aborted: true });
+    void rm(home, { recursive: true, force: true });
+  }
   // parseSideAnswer: error, aborted, AgentMessage fallback, empty null
   assert.deepEqual(parseSideAnswer('/r.jsonl\n{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"500 boom"}}}\n'),
     { file: '/r.jsonl', error: '500 boom' });

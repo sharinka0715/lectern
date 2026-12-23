@@ -299,7 +299,7 @@ export const DEFAULT_QUOTA = QUOTAS.both;
 const MODEL_PATH = /\/models$/, RESPONSES_PATH = /\/responses$/, USAGE_PATH = /\/(?:wham|api\/codex)\/usage$/;
 /** ChatGPT endpoints Codex 0.177.3 asks for at startup whose 404 has no visible effect (testing.md 3.2): recorded in
  * `others` (absent: true), not `unknown`. */
-const ABSENT_PATH = /\/(?:ps\/plugins\/suggested\/[^/]+|wham\/settings\/user|wham\/security-setup|wham\/rate-limit-reset-credits)$/;
+const ABSENT_PATH = /\/(?:ps\/plugins\/suggested\/[^/]+|wham\/settings\/user|wham\/security-setup|wham\/rate-limit-reset-credits|wham\/statsig\/bootstrap|wham\/workspace-messages)$/;
 /** Start the fake on 127.0.0.1 (see fake-codex.d.mts for the options and what it records). `tls: true` makes a
  * throwaway CA (codexCertificates) for the 'chatgpt' sign-in: `fake.ca`, removed by close(). */
 export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = DEFAULT_QUOTA, usage, chunkMs = 0, tls, logFile, log = () => {}, modelsDelayMs = 0,
