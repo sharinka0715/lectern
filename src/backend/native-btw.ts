@@ -69,27 +69,47 @@ export async function performBtwStep(driver: TurnDriver, pane: string, pid: numb
     if (!panel) return { gone: true };
     if (!showsQuestion(panel, step.question) || panel.selected !== panel.questions.length - 1) throw changed();
     if (panel.answering) return { answering: true };
+    // If already scrolled down (e.g. a retry after a failed mid-scroll read), jump back to the top first.
+    if (panel.up) {
+      const topObserved = await key('home', onPanel(panel));
+      frame = await waitFor(f => {
+        const next = panelOf(f);
+        return !!next && showsQuestion(next, step.question) && next.selected === next.questions.length - 1 && !next.up;
+      }, topObserved ?? undefined, [60, 120, 250, 400]).catch(() => { throw changed(); });
+      panel = panelOf(frame)!;
+    }
     const rows: StyledRow[] = [...panel.rows], width = panel.width;
     // More below: the ↓ arrow (2.1.326+), or a tall panel of a version without arrows. Each Down
     // scrolls three rows; a step scrolls less than the rows shown, so two reads always overlap.
     const arrows = panel.indent < 4;
     let more = arrows ? panel.down : panel.rows.length >= TALL_PANEL;
-    const presses = Math.max(1, Math.floor((panel.rows.length - 3) / 3));
     for (let page = 0; more && page < 400; page++) {
       const before = panel, texts = before.rows.map(row => row.text);
+      // On a uniform/repetitive window, step 1 Down (3 rows) at a time to bound shift ambiguity.
+      const uniform = texts.length > 0 && texts.every(row => row === texts[0]);
+      const repetitive = texts.length >= 6 && new Set(texts).size <= 2;
+      const presses = repetitive ? 1 : Math.max(1, Math.floor((before.rows.length - 3) / 3));
       const observed = await key('down', onPanel(before), presses);
-      // The rows moved and lined up with the last read (a slow repaint is read again).
-      let shift = -1, next: BtwPanel | undefined;
+      let shift = -1, next: BtwPanel | undefined, zeroOverlap = false;
       frame = await waitFor(f => {
         next = panelOf(f);
         if (!next || !showsQuestion(next, step.question) || next.selected !== next.questions.length - 1) throw changed();
-        shift = btwScrollShift(texts, next.rows.map(row => row.text), presses * 3);
+        const afterTexts = next.rows.map(row => row.text);
+        shift = btwScrollShift(texts, afterTexts, presses * 3, arrows && !next.down);
+        // Tiny viewport (<=3 rows) where 1 Down scrolls 3 rows with no overlapping rows left.
+        if (shift < 0 && presses === 1 && before.rows.length <= 3 && next.up && afterTexts.join('\n') !== texts.join('\n')) {
+          zeroOverlap = true;
+          return true;
+        }
+        // Completely uniform screen (e.g. >24 identical lines) scrolling past identical content while still not at bottom.
+        if (shift === 0 && uniform && arrows && next.down && next.up) { shift = presses * 3; return true; }
         return shift > 0 || shift === 0 && !(arrows && next.down);
       }, observed ?? undefined, [60, 120, 250, 400]).catch(() => { throw changed(); });
       panel = next!;
-      if (shift < 0) throw changed();
-      rows.push(...panel.rows.slice(panel.rows.length - shift));
-      more = shift > 0 && (arrows ? panel.down : true);
+      if (zeroOverlap) rows.push(...panel.rows);
+      else if (shift < 0) throw changed();
+      else if (shift > 0) rows.push(...panel.rows.slice(Math.max(0, before.rows.length - shift)));
+      more = (zeroOverlap || shift > 0) && (arrows ? panel.down : true);
     }
     if (more) throw changed();
     await key('close', onPanel(panel));

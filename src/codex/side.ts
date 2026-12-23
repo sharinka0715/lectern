@@ -115,24 +115,64 @@ export async function closeCodexSide(driver: SideCloseDriver) {
 }
 /** The target command, before the side opens: a marker file (its time is when Lectern asked). Prints its path. */
 export const SIDE_MARK = `mktemp "\${TMPDIR:-/tmp}/lectern-codex-side.XXXXXX"`;
-/** The side's rollout and answer: the rollout files newer than `mark` forked from `main` as side chats; the newest one's
- * path, then its last task_complete line (or nothing yet). */
+/** Create a marker file and record currently-recent rollout paths in it so same-second mtime never hides a new side rollout. */
+export function sideMarkScript(): string {
+  return `h=${CODEX_HOME}; m=$(${SIDE_MARK})
+[ -f "$m" ] || exit 1
+find "$h/sessions" -type f -name 'rollout-*.jsonl' -mmin -10 2>/dev/null > "$m"
+printf '%s\\n' "$m"`;
+}
+/** Detect an interactive approval or question dialog inside an open Codex side pane (returns its row span for Esc). */
+export function codexSideDialog(capture: string): { top: number; bottom: number } | undefined {
+  const view = codexSideView(capture);
+  if (!view.open || view.archive || view.box !== undefined) return undefined;
+  const rows = plain(capture), split = rows.some(row => row.includes('│'));
+  const col = rows.map(row => split ? (row.includes('│') ? row.slice(row.lastIndexOf('│') + 1) : '') : row);
+  const direct = parseCodexScreen(col.join('\n')).dialog;
+  if (direct?.asks) return { top: direct.span.top, bottom: direct.span.footer };
+  const joined = col.map(row => row.trim()).filter(Boolean).join(' ');
+  const hasPrompt = /\b(?:Would you like to (?:run the following|make the following|grant these|approve)|Question \d+\/\d+)\b/u.test(joined);
+  const hasFooter = /\b(?:Press enter to confirm or esc to cancel|enter to (?:submit|confirm).*esc to (?:cancel|dismiss))\b/iu.test(joined);
+  const hasChoice = col.some(row => /^\s*›\s*\d+\.\s+\S/u.test(row));
+  if (!hasPrompt && !(hasFooter && hasChoice)) return undefined;
+  let bottom = col.length - 1;
+  while (bottom > 0 && !col[bottom].trim()) bottom--;
+  let top = Math.max(0, bottom - 20);
+  for (let i = bottom; i >= top; i--) if (/Would you like to|Question \d+\/\d+/u.test(col[i])) { top = i; break; }
+  return { top, bottom };
+}
+/** The side's rollout and answer: the newest rollout forked from `main` as a side chat not present before `mark`;
+ * prints its path, its last task_complete/turn_aborted line, and (when last_agent_message is null) its last AgentMessage. */
 export function sideAnswerScript(main: string, mark: string): string {
   if (!UUID.test(main)) throw new Error('Invalid Codex CLI thread id');
   return `h=${CODEX_HOME}; m=${q(mark)}
 [ -f "$m" ] || exit 0
-f=$(find "$h/sessions" -type f -name 'rollout-*.jsonl' -newer "$m" 2>/dev/null | while IFS= read -r x; do
-  l=$(head -c 16384 "$x" | head -n 1)
+f=$(find "$h/sessions" -type f -name 'rollout-*.jsonl' \\( -newer "$m" -o -mmin -2 \\) 2>/dev/null | while IFS= read -r x; do
+  grep -Fxq "$x" "$m" 2>/dev/null && continue
+  l=$(head -c 262144 "$x" | head -n 1)
   case "$l" in (*'"thread_source":"tui_side_chat"'*) case "$l" in (*${q(`"forked_from_id":"${main.toLowerCase()}"`)}*) printf '%s\\n' "$x" ;; esac ;; esac
 done | LC_ALL=C sort | tail -n 1)
 [ -n "$f" ] || exit 0
 printf '%s\\n' "$f"
-grep -F '"type":"event_msg","payload":{"type":"task_complete"' "$f" | tail -n 1`;
+done_line=$(grep -E '"type":"event_msg","payload":\\{"type":"(task_complete|turn_aborted)"' "$f" | tail -n 1)
+printf '%s\\n' "$done_line"
+case "$done_line" in (*'"last_agent_message":null'*) grep -F '"type":"item_completed"' "$f" | grep -F '"type":"AgentMessage"' | tail -n 1 ;; esac`;
 }
-/** The answer sideAnswerScript found: the side's rollout, and its answer once its turn ended (null: ended with none). */
-export function parseSideAnswer(output: string): { file?: string; answer?: string | null } {
-  const [file = '', line = ''] = output.split('\n');
+/** The answer sideAnswerScript found: the side's rollout, its answer once done (null: ended empty), its API error, or aborted. */
+export function parseSideAnswer(output: string): { file?: string; answer?: string | null; error?: string; aborted?: boolean } {
+  const [file = '', line = '', fallback = ''] = output.split('\n');
   if (!file.startsWith('/')) return {};
-  try { const done = JSON.parse(line) as { payload?: { last_agent_message?: unknown } }; const said = done.payload?.last_agent_message;
-    return { file, answer: typeof said === 'string' ? said : null }; } catch { return { file }; }
+  try {
+    const done = JSON.parse(line) as { payload?: { type?: unknown; last_agent_message?: unknown; error?: { message?: unknown } } };
+    if (done.payload?.type === 'turn_aborted') return { file, aborted: true };
+    const err = typeof done.payload?.error?.message === 'string' && done.payload.error.message.trim() ? done.payload.error.message.trim() : undefined;
+    if (err) return { file, error: err };
+    if (typeof done.payload?.last_agent_message === 'string') return { file, answer: done.payload.last_agent_message };
+    if (fallback) {
+      const msg = JSON.parse(fallback) as { payload?: { item?: { content?: { text?: unknown }[] } } };
+      const text = (msg.payload?.item?.content ?? []).map(p => typeof p.text === 'string' ? p.text : '').join('\n').trim();
+      if (text) return { file, answer: text };
+    }
+    return { file, answer: null };
+  } catch { return { file }; }
 }

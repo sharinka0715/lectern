@@ -1574,28 +1574,106 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
     }
     return false;
   }
-  /** agy's /btw: the side question typed and entered, its answer read once complete (expanded with Tab), then
-   * dismissed with Esc. The main turn goes on meanwhile. */
-  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
+  /** Wait `ms` ms, resolving early if `signal` aborts. */
+  private waitStep(ms: number, signal?: AbortSignal) {
+    if (!signal) return new Promise<void>(resolve => setTimeout(resolve, ms));
+    if (signal.aborted) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); resolve(); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  /** Dismiss an open /btw overlay on `paneId` and wait briefly until it disappears. */
+  private async dismissBtw(workspace: Workspace, paneId: string) {
+    if (!parseAgyBtw(await this.capture(workspace, paneId))) return;
+    await this.keys(workspace, paneId, 'Escape');
+    for (let i = 0; i < 12; i++) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (!parseAgyBtw(await this.capture(workspace, paneId))) return;
+    }
+  }
+  /** Scroll through an expanded, scrollable agy /btw overlay using its exact 1-based `(start-end of total)` range. */
+  private async collectAgyBtwScroll(workspace: Workspace, paneId: string, initial: AgyBtw, signal?: AbortSignal): Promise<string[]> {
+    const initWin = initial.scroll!.end - initial.scroll!.start + 1;
+    // Pinned tool-summary header rows ("Called N tool (...)" + blank) sit above the scrolled body and are excluded from agy's (start-end of total).
+    const prefix = initial.answer.slice(0, Math.max(0, initial.answer.length - initWin));
+    const collected: (string | undefined)[] = Array(initial.scroll!.total);
+    const record = (block: AgyBtw) => {
+      const s = block.scroll!, win = s.end - s.start + 1;
+      const body = block.answer.slice(Math.max(0, block.answer.length - win));
+      const count = Math.min(body.length, win);
+      for (let i = 0; i < count; i++) collected[s.start - 1 + i] = body[i];
+    };
+    record(initial);
+    let cur = initial;
+    for (let page = 0; cur.scroll && cur.scroll.end < cur.scroll.total && page < 400; page++) {
+      if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+      const { start, end, total: curTotal } = cur.scroll;
+      const step = Math.min(curTotal - end, Math.max(1, end - start - 1), 50);
+      await this.keys(workspace, paneId, ...Array<string>(step).fill('Down'));
+      let moved: AgyBtw | undefined;
+      for (let wait = 0; wait < 20; wait++) {
+        await this.waitStep(150, signal);
+        if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+        const next = parseAgyBtw(await this.capture(workspace, paneId));
+        if (!next) throw new Error(t('composer.btwCancelled'));
+        if (next.scroll && (next.scroll.start > start || next.scroll.end >= next.scroll.total)) { moved = next; break; }
+      }
+      if (!moved?.scroll) break;
+      if (moved.scroll.total > collected.length) collected.length = moved.scroll.total;
+      record(moved);
+      cur = moved;
+    }
+    const out = [...prefix, ...collected.map(row => row ?? '')];
+    while (out.length && !out.at(-1)!.trim()) out.pop();
+    return out;
+  }
+  /** agy's /btw: the side question typed and entered, its answer read once complete (expanded with Tab, scrolled when
+   * taller than the viewport), then dismissed with Esc. The main turn goes on meanwhile. */
+  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string, signal?: AbortSignal): Promise<string[]> {
+    if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const rawBefore = await this.capture(workspace, pane.id);
+    const existing = parseAgyBtw(rawBefore);
+    if (existing?.answering) throw new Error(t('controller.btwAnswering', agentWords('agy')));
+    if (existing) await this.dismissBtw(workspace, pane.id);
     const before = await this.boxScreen(workspace, sessionId, pane);
     if (!before.composer?.empty || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
     const line = question.replace(/\s+/gu, ' ').trim();
-    await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, '-l', `/btw ${line}`), { tag: 'agy.btw' });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await this.keys(workspace, pane.id, 'Enter');
-    let last: AgyBtw | undefined, stable = 0, expanded = false;
-    for (let attempt = 0; attempt < 600 && stable < 2; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 250));
-      const block = parseAgyBtw(await this.capture(workspace, pane.id));
-      if (!block?.complete) { stable = 0; last = block; continue; }
-      if (!block.expanded && !expanded) { expanded = true; await this.keys(workspace, pane.id, 'Tab'); stable = 0; continue; }
-      stable = last && JSON.stringify(last.answer) === JSON.stringify(block.answer) ? stable + 1 : 0;
-      last = block;
+    const cmd = `/btw ${line}`;
+    await this.paste(workspace, pane.id, cmd);
+    const want = squash(cmd);
+    for (let i = 0; i < 15; i++) {
+      const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
+      if (box && (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0))) break;
+      await this.waitStep(100, signal);
     }
-    if (!last?.complete) throw new Error(t('controller.btwNoAnswer'));
-    await this.keys(workspace, pane.id, 'Escape');
-    return last.answer;
+    if (signal?.aborted) { await this.discardDraft(workspace, pane.id).catch(() => {}); throw new Error(t('composer.btwCancelled')); }
+    await this.keys(workspace, pane.id, 'Enter');
+    let last: AgyBtw | undefined, stable = 0, expanded = false, opened = false, missing = 0;
+    const started = Date.now();
+    try {
+      while (stable < 2) {
+        await this.waitStep(250, signal);
+        if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+        const block = parseAgyBtw(await this.capture(workspace, pane.id));
+        if (block) { opened = true; missing = 0; }
+        else if (opened) { if (++missing >= 3) throw new Error(t('composer.btwCancelled')); continue; }
+        else if (Date.now() - started > 15_000) { await this.discardDraft(workspace, pane.id).catch(() => {}); throw new Error(t('agy.btwNotOpened')); }
+        else continue;
+        if (Date.now() - started > 600_000) throw new Error(t('composer.btwFailed'));
+        if (!block.complete) { stable = 0; last = block; continue; }
+        if (block.error) throw new Error(block.error);
+        if (block.truncated && !expanded) { expanded = true; await this.keys(workspace, pane.id, 'Tab'); stable = 0; last = undefined; continue; }
+        stable = last && JSON.stringify(last.answer) === JSON.stringify(block.answer) && JSON.stringify(last.scroll) === JSON.stringify(block.scroll) ? stable + 1 : 0;
+        last = block;
+      }
+      if (!last?.complete) throw new Error(t('composer.btwFailed'));
+      return last.scroll ? await this.collectAgyBtwScroll(workspace, pane.id, last, signal) : last.answer;
+    } finally {
+      await this.dismissBtw(workspace, pane.id).catch(() => {});
+    }
   }
 }
 

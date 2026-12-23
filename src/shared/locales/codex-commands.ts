@@ -52,5 +52,8 @@ export const codexCommands = {
   reviewConfidence: ['置信度 {confidence}', 'Confidence {confidence}'],
   sideBeforeFirstMessage: ['这段对话还没有发出第一条消息，Codex CLI 不能旁问。', "This conversation has no message yet, so Codex CLI can't take a side question."],
   sideNotOpened: ['Codex CLI 没有打开旁问，请在终端里查看。', "Codex CLI didn't open the side conversation. Check the terminal."],
+  sideEmptyAnswer: ['Codex CLI 旁问已结束，但没有返回文本内容。', 'The Codex CLI side conversation ended without a text answer.'],
+  sideNeedsApproval: ['Codex CLI 旁问请求了需要审批的工具权限，已取消；请改在原生终端中操作或直接向主对话提问。',
+    'The Codex CLI side conversation requested tool approval and was cancelled; use the terminal or ask in the main conversation instead.'],
   skillsUnreadable: ['Codex CLI 没有给出技能列表。', 'Codex CLI gave no skill list.'],
 };

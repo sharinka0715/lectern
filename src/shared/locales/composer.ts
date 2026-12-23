@@ -63,6 +63,8 @@ export const composer = {
   btwFailed: ['没能问到或读到这条旁问的回答。', 'The side question could not be asked or its answer read.'],
   btwCancelled: ['回答前就关闭了，没有回答。', 'Closed before it was answered: no answer.'],
   btwHint: ['只依据当前对话回答，不能运行工具，也不会写进对话。', 'Answered from the conversation alone, without tools; nothing of it goes into the conversation.'],
+  btwHintAgy: ['依据当前对话回答（可使用只读工具），不会写进对话。', 'Answered from the conversation (read-only tools allowed); nothing of it goes into the conversation.'],
+  btwHintCodex: ['在独立旁问分支中回答，不会写进主对话。', 'Answered in an isolated side chat; nothing of it goes into the main conversation.'],
   btwForked: ['已分叉为后台子代理，结果会回到对话里。', 'Forked into a background agent: its result comes back into the conversation.'],
   btwCopy: ['复制', 'Copy'],
   btwFork: ['分叉', 'Fork'],

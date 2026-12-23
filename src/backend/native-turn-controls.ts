@@ -24,7 +24,7 @@ export interface TurnDriver {
   typeForTurn?(text: string): Promise<TurnFrame>;
   /** A key in Claude Code's /btw panel (Esc, Down `count` times, f, x), bound to the panel as read
    * (`footerOnly`: its hints, while the answer's spinner turns); the frame after `observeAfter` ms. */
-  btwKey?(key: 'close' | 'down' | 'fork' | 'clear', count: number, footerOnly: boolean, observeAfter?: number): Promise<TurnFrame | void>;
+  btwKey?(key: 'close' | 'down' | 'home' | 'fork' | 'clear', count: number, footerOnly: boolean, observeAfter?: number): Promise<TurnFrame | void>;
   rewindBatch?: {
     move(key: 'up' | 'down', count: number): Promise<RewindObservation>;
     observe(): Promise<RewindObservation>;

@@ -1757,8 +1757,10 @@ export class Controller extends EventEmitter {
     if (action.kind === 'btwOpen' || action.kind === 'btwClose') {
       if (!memory) return;
       memory.open = action.kind === 'btwOpen';
-      // Closed while Claude Code still answers: its panel goes too, and the answer with it.
-      if (action.kind === 'btwClose' && pending?.status === 'answering' && !memory.reading && !this.sending) {
+      // Closed while still answering: cancel an in-flight agy/codex askBtw, or close Claude Code's panel.
+      if (action.kind === 'btwClose' && memory.abort) {
+        memory.abort.abort();
+      } else if (action.kind === 'btwClose' && pending?.status === 'answering' && !memory.reading && !this.sending) {
         this.sending = this.turnBusy = true;
         try { await this.closeBtwForInput(watch, pane, pid); }
         finally { this.sending = this.turnBusy = false; }
@@ -1781,12 +1783,20 @@ export class Controller extends EventEmitter {
     try {
       const restored = watch.snapshot.turnControls?.restoredDraft;
       if (cliOf(watch.workspace) !== 'claude') {
-        // Another CLI (agy) answers above its box; the whole exchange is read in one step (no fork or clearing there).
+        // Another CLI (agy / codex) answers in one request; wire an AbortController so btwClose cancels it.
         if (action.kind !== 'btw') throw new Error(t('backend.notSupported', agentWords(watch.workspace.agent)));
-        const answer = await this.backend.askBtw(watch.workspace, watch.sessionId, pane, pid, question!);
-        Object.assign(exchange!, { status: 'done', answer: answer.map(text => ({ indent: /^ */u.exec(text)![0].length, runs: [{ text: text.trimStart() }] })) });
-        diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind, agy: true });
-        return;
+        const abort = new AbortController();
+        memory!.abort = abort;
+        Object.assign(exchange!, { status: 'answering' });
+        this.publishBtw(watch, memory);
+        try {
+          const answer = await this.backend.askBtw(watch.workspace, watch.sessionId, pane, pid, question!, abort.signal);
+          Object.assign(exchange!, { status: 'done', answer: answer.map(text => ({ indent: /^ */u.exec(text)![0].length, runs: [{ text: text.trimStart() }] })) });
+          diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind, agy: true });
+          return;
+        } finally {
+          if (memory!.abort === abort) memory!.abort = undefined;
+        }
       }
       await this.backend.btwStep(watch.workspace, watch.sessionId, pane, pid, action.kind === 'btw' ? { kind: 'ask', question: question!, ...(restored !== undefined && { restored }) }
         : { kind: action.kind === 'btwFork' ? 'fork' : 'clear', question: question! });
@@ -1798,7 +1808,11 @@ export class Controller extends EventEmitter {
       diagnostic.event('controller.btw.step', { watchId: watch.id, sessionId: watch.sessionId, kind: action.kind });
     } catch (error) {
       if (action.kind !== 'btw') throw error;
-      Object.assign(exchange!, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
+      if (error instanceof Error && error.message === t('composer.btwCancelled')) {
+        Object.assign(exchange!, { status: 'cancelled', error: undefined });
+      } else {
+        Object.assign(exchange!, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
+      }
       diagnostic.event('controller.btw.askFailed', { watchId: watch.id, sessionId: watch.sessionId, error: errorDetails(error) }, 'warn');
     } finally {
       memory!.busy = undefined;

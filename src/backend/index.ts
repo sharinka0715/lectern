@@ -2106,8 +2106,8 @@ ${after}`;
   }
   /** Another CLI's /btw: ask a side question and read its answer in one step (CliBackend.askBtw); Claude Code's
    * goes step by step (btwStep). */
-  askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string) {
-    return this.cliOnly(workspace).askBtw(workspace, sessionId, paneId, panePid, question);
+  askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string, signal?: AbortSignal) {
+    return this.cliOnly(workspace).askBtw(workspace, sessionId, paneId, panePid, question, signal);
   }
   /** Another CLI's rewind: to the first of `prompts` (the rest are the prompts after it) in its own menu
    * (CliBackend.rewindTo); Claude Code's is a turn action (rewindTo) checked against its records. */
@@ -2442,7 +2442,7 @@ END {
         const tail = btwGuardLines(viewport, footerOnly);
         if (tail === undefined || !Number.isInteger(count) || count < 1 || count > 60) throw new Error(t('backend.nativeScreenUnchecked'));
         const [binding, keys] = key === 'close' ? ['Escape', ['Escape']] : key === 'down' ? ['Down', Array<string>(count).fill('Down')]
-          : key === 'fork' ? ['f', ['f']] : ['x', ['x']];
+          : key === 'home' ? ['Home', ['Home']] : key === 'fork' ? ['f', ['f']] : ['x', ['x']];
         // The panel takes no keybinding context of its own: only a global rebinding of the key refuses it.
         const frame = await input(pane.id, binding, [], afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...keys), observeAfter), false, tail, false, false, false);
         if (observeAfter) return turnFrame(frame);

@@ -72,7 +72,7 @@ export interface CliBackend {
   /** Rewind to the first of `prompts` (the rest are the prompts after it); the prompt goes back into the CLI's box. */
   rewindTo(workspace: Workspace, sessionId: string, paneId: string, panePid: number, prompts: string[]): Promise<{ restoredDraft: string }>;
   /** A /btw side question and its answer's lines. */
-  askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]>;
+  askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string, signal?: AbortSignal): Promise<string[]>;
   /** Switch the running conversation's model or effort to `value` (`label` as its menu shows it). */
   switchSetting(workspace: Workspace, sessionId: string, expectedPid: number | undefined, kind: 'model' | 'effort', value: string, label: string): Promise<void>;
 

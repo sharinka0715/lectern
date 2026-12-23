@@ -54,7 +54,7 @@ import { codexStartsTurn } from '../shared/codex-commands';
 import { codexSendsCommand, commandReady, longCommandLanded, longCommandParts, threadLocked } from './commands';
 import { codexTitleScript, namedAs, parseCodexTitle, renameSavedThread } from './rename';
 import { normalizeSessionTitle } from '../shared/session-title';
-import { SIDE_MARK, closeCodexSide, codexSideView, otherThreadView, parseSideAnswer, sideAnswerScript } from './side';
+import { closeCodexSide, codexSideDialog, codexSideView, otherThreadView, parseSideAnswer, sideAnswerScript, sideMarkScript } from './side';
 import { codexRewindable, promptRestored, selectedPrompt, selectionIs, steerRefused } from './rewind';
 import { CodexQueueMemory, CodexQueueStopped, holdsStoppedQueue, queuedOriginal, withdrawCodexQueue, type CodexQueueKeys } from './queue';
 import { spanDigest } from '../agy/backend';
@@ -986,31 +986,63 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
    * side's own rollout once its turn ends, then the side closed (Ctrl+C in its empty box, "Archive" chosen in Codex's
    * question: Lectern's panel keeps the answer). The main turn goes on meanwhile.
    */
-  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string): Promise<string[]> {
+  async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string, signal?: AbortSignal): Promise<string[]> {
+    if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
     const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
     const main = pane.threadId ?? this.threadOf(sessionId);
     if (!main) throw new Error(t('codexCommands.sideBeforeFirstMessage'));
-    const mark = (await this.transport.run(workspace, SIDE_MARK, { tag: 'codex.side.mark' })).stdout.toString('utf8').trim();
-    if (!mark.startsWith('/')) throw new Error(t('controller.btwNoAnswer'));
+    const mark = (await this.transport.run(workspace, sideMarkScript(), { tag: 'codex.side.mark' })).stdout.toString('utf8').trim();
+    if (!mark.startsWith('/')) throw new Error(t('composer.btwFailed'));
+    const sleep = (ms: number) => !signal ? delay(ms) : signal.aborted ? Promise.resolve() : new Promise<void>(resolve => {
+      const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); resolve(); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const readSide = async () => parseSideAnswer((await this.transport.run(workspace, sideAnswerScript(main, mark), { tag: 'codex.side.answer' })).stdout.toString('utf8'));
+    let opened = false, dialogTicks = 0, closedTicks = 0;
     try {
       await this.sendMessage(workspace, sessionId, `/side ${question.replace(/\s+/gu, ' ').trim()}`, 'command', true);
-      let answer: string | null | undefined, opened = false;
-      for (const started = Date.now(); answer === undefined; await delay(250)) {
-        const found = parseSideAnswer((await this.transport.run(workspace, sideAnswerScript(main, mark), { tag: 'codex.side.answer' })).stdout.toString('utf8'));
-        if (found.answer !== undefined) { answer = found.answer; break; }
-        if (!opened) {
-          const frame = await this.capture(workspace, pane.id, true);
-          opened = !!found.file || codexSideView(frame).open;
-          // Codex refused it ("■ '/side' is unavailable until the current conversation has started…"): said as it says it.
-          const refusal = !opened && Date.now() - started > 3000 ? /^■ ('\/side' .*)$/mu.exec(frame.replace(SGR, ''))?.[1] : undefined;
-          if (refusal || (!opened && Date.now() - started > 10_000)) throw new Error(refusal ?? t('codexCommands.sideNotOpened'));
+      let outcome: ReturnType<typeof parseSideAnswer> | undefined, poll = 0;
+      for (const started = Date.now(); !outcome; await sleep(250), poll++) {
+        if (signal?.aborted) {
+          await this.transport.run(workspace, this.tmux('send-keys', '-t', pane.id, 'Escape'), { tag: 'codex.side.abort' }).catch(() => {});
+          await delay(300);
+          await this.closeSide(workspace, pane);
+          throw new Error(t('composer.btwCancelled'));
         }
-        if (Date.now() - started > 600_000) throw new Error(t('controller.btwNoAnswer'));
+        const found = await readSide();
+        if (found.answer !== undefined || found.error || found.aborted) { outcome = found; break; }
+        if (found.file) opened = true;
+        if (!opened || poll % 4 === 3) {
+          const frame = await this.capture(workspace, pane.id, true), view = codexSideView(frame);
+          if (view.open) { opened = true; closedTicks = 0; }
+          else if (opened) {
+            if (++closedTicks >= 2) {
+              const again = await readSide();
+              if (again.answer !== undefined || again.error || again.aborted) { outcome = again; break; }
+              throw new Error(t('composer.btwCancelled'));
+            }
+          } else {
+            const refusal = Date.now() - started > 3000 ? /^■ ('\/side' .*)$/mu.exec(frame.replace(SGR, ''))?.[1] : undefined;
+            if (refusal || Date.now() - started > 10_000) throw new Error(refusal ?? t('codexCommands.sideNotOpened'));
+          }
+          const dialog = view.open ? codexSideDialog(frame) : undefined;
+          if (dialog && ++dialogTicks >= 2) {
+            await this.keyCommand(workspace, pane, frame, { top: dialog.top, footer: dialog.bottom }, ['Escape']).catch(() => {});
+            await delay(400);
+            await this.closeSide(workspace, pane);
+            throw new Error(t('codexCommands.sideNeedsApproval'));
+          }
+          if (!dialog) dialogTicks = 0;
+        }
+        if (Date.now() - started > 600_000) { await this.closeSide(workspace, pane); throw new Error(t('composer.btwFailed')); }
       }
       await this.closeSide(workspace, pane);
-      if (!answer) throw new Error(t('controller.btwNoAnswer'));
-      diagnostic.event('codex.side.answered', { workspaceId: workspace.id, sessionId, paneId: pane.id, lines: answer.split('\n').length });
-      return answer.split('\n');
+      if (outcome.error) throw new Error(outcome.error);
+      if (outcome.aborted) throw new Error(t('composer.btwCancelled'));
+      if (!outcome.answer || !outcome.answer.trim()) throw new Error(t('codexCommands.sideEmptyAnswer'));
+      diagnostic.event('codex.side.answered', { workspaceId: workspace.id, sessionId, paneId: pane.id, lines: outcome.answer.split('\n').length });
+      return outcome.answer.split('\n');
     } finally {
       await this.transport.run(workspace, `rm -f ${q(mark)}`, { tag: 'codex.side.unmark' }).catch(() => undefined);
     }

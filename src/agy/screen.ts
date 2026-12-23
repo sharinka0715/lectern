@@ -546,24 +546,65 @@ export function rewindRowIs(label: string, text: string): boolean {
 }
 export const rewindCommandRow = (label: string) => /^\/compact(?:\s|…|$)/u.test(label);
 
-export interface AgyBtw { question: string; answer: string[]; expanded: boolean; complete: boolean }
-/** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question", a blank bar row, the answer
- * (indented two more), then "┃ Tab to expand · Enter/Esc to dismiss" once it is there. */
+export interface AgyBtw {
+  question: string;
+  answer: string[];
+  expanded: boolean;
+  complete: boolean;
+  /** True while agy is actively generating or running tools ("<spinner> ... (Enter/Esc to cancel)"). */
+  answering?: boolean;
+  /** True when agy collapsed a long answer ("... (truncated) — Tab to expand ..."). */
+  truncated?: boolean;
+  /** Exact 1-based line range when an expanded answer scrolls ("↑/↓ to scroll (start-end of total)"). */
+  scroll?: { start: number; end: number; total: number };
+  /** Error message when agy failed ("Error: ..." + "Press Enter/Esc to dismiss"). */
+  error?: string;
+}
+const AGY_BTW_ANSWERING = /^[\u2800-\u28ff]\s+\S.*\(Enter\/Esc to cancel\)$/u;
+const AGY_BTW_SCROLL = /^↑\/↓ to scroll \((\d+)-(\d+) of (\d+)\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
+const AGY_BTW_TRUNCATED = /^\.\.\.\s*\(truncated\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
+const AGY_BTW_TAB = /^Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
+const AGY_BTW_DISMISS = /^Press Enter\/Esc to dismiss$/u;
+/** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question" (which may wrap), a blank bar row,
+ * the answer (indented two more, or "Error: ..."), then a status/key-hint footer row. */
 export function parseAgyBtw(screen: string): AgyBtw | undefined {
   const lines = screenLines(screen);
   let start = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (/^ ┃ \/btw\b/u.test(lines[i])) { start = i; break; }
   if (start < 0) return undefined;
-  const rows: string[] = [];
-  let footer: string | undefined;
+  const rawRows: string[] = [];
+  let answering = false, expanded = false, truncated = false, hasDismiss = false, scroll: AgyBtw['scroll'];
   for (const line of lines.slice(start + 1)) {
     if (!/^ ┃/u.test(line)) break;
-    const body = line.replace(/^ ┃ ?/u, '');
-    if (/^Tab to (?:expand|collapse) · Enter\/Esc to dismiss$/u.test(body.trim())) { footer = body.trim(); break; }
-    rows.push(body);
+    const body = line.replace(/^ ┃ ?/u, ''), trimmed = body.trim();
+    if (AGY_BTW_ANSWERING.test(trimmed)) { answering = true; break; }
+    const scrollMatch = AGY_BTW_SCROLL.exec(trimmed);
+    if (scrollMatch) {
+      hasDismiss = true; expanded = scrollMatch[4] === 'collapse';
+      scroll = { start: +scrollMatch[1], end: +scrollMatch[2], total: +scrollMatch[3] };
+      break;
+    }
+    const truncMatch = AGY_BTW_TRUNCATED.exec(trimmed);
+    if (truncMatch) { hasDismiss = true; truncated = truncMatch[1] === 'expand'; expanded = truncMatch[1] === 'collapse'; break; }
+    const tabMatch = AGY_BTW_TAB.exec(trimmed);
+    if (tabMatch) { hasDismiss = true; expanded = tabMatch[1] === 'collapse'; break; }
+    if (AGY_BTW_DISMISS.test(trimmed)) { hasDismiss = true; break; }
+    rawRows.push(body);
   }
-  while (rows.length && !rows[0].trim()) rows.shift();
-  const answer = rows.map(row => row.replace(/^ {2}/u, ''));
-  while (answer.length && !answer.at(-1)!.trim()) answer.pop();
-  return { question: lines[start].replace(/^ ┃ \/btw\s*/u, '').trim(), answer, expanded: !!footer && footer.startsWith('Tab to collapse'), complete: !!footer && answer.length > 0 };
+  const questionParts = [lines[start].replace(/^ ┃ \/btw\s*/u, '').trimEnd()];
+  let bodyStart = 0;
+  while (bodyStart < rawRows.length && rawRows[bodyStart].trim() && !rawRows[bodyStart].startsWith('  ') && !/^Error:/u.test(rawRows[bodyStart])) {
+    questionParts.push(rawRows[bodyStart].trimEnd());
+    bodyStart++;
+  }
+  if (bodyStart < rawRows.length && !rawRows[bodyStart].trim()) bodyStart++;
+  const answer = rawRows.slice(bodyStart).map(row => row.replace(/^ {2}/u, ''));
+  if (!scroll) while (answer.length && !answer.at(-1)!.trim()) answer.pop();
+  const joined = answer.join('\n').trim();
+  const error = hasDismiss && /^Error:\s*/u.test(joined) ? joined.replace(/^Error:\s*/u, '') : undefined;
+  const question = questionParts.map(p => p.trim()).filter(Boolean).join(' ');
+  return {
+    question, answer, expanded, complete: hasDismiss && (!!error || answer.length > 0),
+    ...(answering && { answering }), ...(truncated && { truncated }), ...(scroll && { scroll }), ...(error && { error }),
+  };
 }

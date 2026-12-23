@@ -4,7 +4,7 @@ import { btwText, type BtwLine, type BtwRun, type BtwState } from '../shared/btw
 import type { TurnAction } from '../shared/turn-controls';
 import { copyWithToast } from './ContextMenu';
 import { t } from '../shared/i18n';
-import { useAgentWords } from './agents';
+import { useAgent, useAgentWords } from './agents';
 import './btw-panel.css';
 
 const runClass = (run: BtwRun) => ['btw-run', run.bold && 'b', run.italic && 'i', run.underline && 'u', run.dim && 'dim', run.code && 'code',
@@ -25,7 +25,7 @@ function AnswerLine({ line }: { line: BtwLine }) {
  * the earlier ones. The conversation goes on meanwhile; nothing of this goes into it.
  */
 export function BtwPanel({ state, busy, act }: { state?: BtwState; busy: boolean; act: (action: TurnAction) => void }) {
-  const words = useAgentWords();
+  const agent = useAgent(), words = useAgentWords();
   const exchanges = state?.exchanges ?? [];
   const [index, setIndex] = useState(exchanges.length - 1);
   // A new side question shows at once.
@@ -61,7 +61,7 @@ export function BtwPanel({ state, busy, act }: { state?: BtwState; busy: boolean
         : <div className="btw-lines">{(exchange.answer ?? []).map((line, i) => <AnswerLine key={i} line={line}/>)}</div>}
     </div>
     <footer>
-      <span className="btw-hint">{exchange.forked ? t('composer.btwForked') : t('composer.btwHint')}</span>
+      <span className="btw-hint">{exchange.forked ? t('composer.btwForked') : t(agent === 'agy' ? 'composer.btwHintAgy' : agent === 'codex' ? 'composer.btwHintCodex' : 'composer.btwHint')}</span>
       {exchange.status === 'done' && <button type="button" onClick={() => void copyWithToast(btwText(exchange.answer ?? []))}><Copy size={13}/>{t('composer.btwCopy')}</button>}
       {canFork && <button type="button" disabled={busy} title={t('composer.btwForkTip')} onClick={() => act({ kind: 'btwFork' })}>
         {state.busy === 'fork' ? <Loader2 size={13} className="rotating"/> : <GitFork size={13}/>}{t('composer.btwFork')}</button>}

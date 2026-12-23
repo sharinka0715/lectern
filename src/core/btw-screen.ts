@@ -58,13 +58,19 @@ function sliceRow(row: StyledRow, from: number, to?: number): StyledRow {
 
 export function readBtw(view: string): BtwPanel | undefined {
   const lines = plainOf(view);
-  let footer = lines.length - 1;
-  while (footer > 0 && !lines[footer]) footer--;
-  const hintRow = /^( {2,4})(\S.*)$/u.exec(lines[footer] ?? '');
-  if (!hintRow) return;
-  const parts = hintRow[2].split(' · ');
-  const hints = parts.map(hintOf);
-  if (hints.at(-1) !== 'close' || hints.some(hint => !hint)) return;
+  let footerLast = lines.length - 1;
+  while (footerLast > 0 && !lines[footerLast]) footerLast--;
+  // On narrow panes (e.g. 80 cols with all 6 hints), the hint footer wraps onto 2–3 rows at the same indent.
+  let footer = footerLast, hintIndent = '', hints: BtwHint[] | undefined;
+  for (let span = Math.min(3, footerLast + 1); span >= 1; span--) {
+    const first = footerLast - span + 1;
+    const matched = lines.slice(first, footerLast + 1).map(row => /^( {2,4})(\S.*)$/u.exec(row));
+    if (matched.some(m => !m) || matched.some(m => m![1] !== matched[0]![1])) continue;
+    const parts = matched.map(m => m![2]).join(' ').replace(/\s*·\s*/gu, ' · ').trim().split(' · ');
+    const parsed = parts.map(hintOf);
+    if (parsed.at(-1) === 'close' && parsed.every(Boolean)) { footer = first; hintIndent = matched[0]![1]; hints = parsed as BtwHint[]; break; }
+  }
+  if (!hints) return;
   let top = footer - 1;
   while (top >= 0 && !/^▔{8,}/u.test(lines[top]) && footer - top < 400) top--;
   if (top < 0 || !/^▔{8,}/u.test(lines[top])) return;
@@ -80,17 +86,20 @@ export function readBtw(view: string): BtwPanel | undefined {
     questions.push(match[2]);
     questionAt.push(at);
   }
-  if (indent === undefined || !questions.length || lines[at] !== '' || indent !== hintRow[1]) return;
+  if (indent === undefined || !questions.length || indent !== hintIndent) return;
   const answerIndent = indent.length + 2, width = terminalCells(lines[top]);
+  // Tight panes omit the blank line between the question list and the answer body.
+  const bodyStart = lines[at] === '' ? at + 1 : lines[at] && /^ */u.exec(lines[at])![0].length >= answerIndent ? at : -1;
+  if (bodyStart < 0) return;
   const end = lines[footer - 1] === '' ? footer - 1 : footer;
   const styled = styledRows(view);
   let up = false, down = false;
   const rows: StyledRow[] = [];
-  for (let row = at + 1; row < end; row++) {
+  for (let row = bodyStart; row < end; row++) {
     let text = lines[row];
     // A scroll arrow at the right edge, on the first or last row shown.
     const arrow = /^(.*?)\s*([↑↓])$/u.exec(text);
-    if (arrow && terminalCells(text) >= width - 3 && (row === at + 1 || row === end - 1)) {
+    if (arrow && terminalCells(text) >= width - 3 && (row === bodyStart || row === end - 1)) {
       if (arrow[2] === '↑') up = true; else down = true;
       text = arrow[1];
     }
@@ -130,15 +139,20 @@ export function btwMainWorking(view: string, panel = readBtw(view)): boolean {
  * How far the answer scrolled between two reads of the panel (`max` rows at most): the largest
  * shift that lines the rows up, 0 when nothing moved, -1 when they do not line up at all.
  */
-export function btwScrollShift(before: string[], after: string[], max: number): number {
+export function btwScrollShift(before: string[], after: string[], max: number, preferSmallest = false): number {
   if (before.length === after.length && before.every((row, i) => row === after[i])) return 0;
-  for (let shift = Math.min(max, before.length - 1); shift > 0; shift--) {
+  const hi = Math.min(max, before.length - 1);
+  const matches = (shift: number) => {
     const overlap = before.length - shift;
-    if (overlap > after.length) continue;
-    let same = true;
-    for (let i = 0; i < overlap && same; i++) same = after[i] === before[i + shift];
-    if (same) return shift;
+    if (overlap > after.length) return false;
+    for (let i = 0; i < overlap; i++) if (after[i] !== before[i + shift]) return false;
+    return true;
+  };
+  if (preferSmallest) {
+    for (let shift = 1; shift <= hi; shift++) if (matches(shift)) return shift;
+    return -1;
   }
+  for (let shift = hi; shift > 0; shift--) if (matches(shift)) return shift;
   return -1;
 }
 

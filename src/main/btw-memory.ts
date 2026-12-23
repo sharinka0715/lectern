@@ -15,6 +15,8 @@ export interface BtwMemory {
   /** Reads of an answer that failed, and polls that did not see the panel of one being answered. */
   failures?: number;
   missing?: number;
+  /** In-flight single-step /btw request (Antigravity / Codex) so closing the panel cancels it. */
+  abort?: AbortController;
 }
 /** How many side questions Lectern keeps per conversation. */
 const KEPT = 50;
@@ -31,11 +33,12 @@ export function btwState(memory: BtwMemory | undefined): BtwState | undefined {
 export function btwFor(memories: Map<string, BtwMemory>, key: string, pane: string, pid: number, create: boolean): BtwMemory | undefined {
   let memory = memories.get(key);
   if (memory && (memory.pane !== pane || memory.pid !== pid)) {
+    memory.abort?.abort();
     for (const exchange of memory.exchanges) {
       exchange.native = false;
       if (exchange.status === 'asking' || exchange.status === 'answering') exchange.status = 'cancelled';
     }
-    Object.assign(memory, { pane, pid, busy: undefined, reading: false, failures: 0, missing: 0 });
+    Object.assign(memory, { pane, pid, busy: undefined, reading: false, failures: 0, missing: 0, abort: undefined });
   }
   if (!memory && create) memories.set(key, memory = { pane, pid, exchanges: [], open: false });
   return memory;
