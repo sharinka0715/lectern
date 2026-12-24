@@ -34,13 +34,18 @@ const identityOf = (record: AccountRecord): AccountIdentity =>
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 300);
 
 /** Why the machine's sign-in cannot be switched by Lectern, as far as its check tells. */
-export function unsupportedReason(endpoint: WorkspaceEndpoint, cli: AccountCli, status: Pick<CliStatus, 'active' | 'system' | 'store'>): AccountUnsupported | undefined {
+export function unsupportedReason(endpoint: WorkspaceEndpoint, cli: AccountCli, status: Pick<CliStatus, 'active' | 'system' | 'store' | 'route' | 'items'>): AccountUnsupported | undefined {
   if (status.active === 'symlink') return 'symlink';
   const remoteMac = status.system === 'Darwin' && endpoint.kind !== 'local';
-  if (cli === 'agy') return remoteMac ? 'agy-remote-mac' : undefined;
+  if (cli === 'agy') {
+    if (remoteMac) return 'agy-remote-mac';
+    if (status.route === 'account' && status.active === 'absent' && !status.items.length) return 'elsewhere';
+    return undefined;
+  }
   if (status.store === 'keyring' && status.system !== 'Darwin') return 'keyring-linux';
   // Its value (a long JSON) cannot go back through `security -i` without its arguments (account-scripts.ts KEYCHAIN_VALUE_MAX).
   if ((status.store === 'keyring' || status.store === 'auto') && status.system === 'Darwin') return 'keyring-mac';
+  if (status.route === 'account' && status.active === 'absent' && !status.items.length) return 'elsewhere';
   return undefined;
 }
 
@@ -169,7 +174,12 @@ export class AccountsService {
         if (from) this.store.markBeforeSwitch(from.key);
         this.step(op, 'usage', 'done');
         step = 'stash'; this.step(op, 'stash', 'running');
-        if (from && (status.active === 'present' || status.items.length)) {
+        if (from) {
+          if (status.active !== 'present' && !status.items.length) {
+            this.markElsewhere(endpoint, cli);
+            this.step(op, 'stash', 'failed', 'elsewhere');
+            return { ok: false, failedStep: 'stash', reason: 'unsupported', detail: 'elsewhere', restored: true };
+          }
           const stashed = await this.ops.stash(endpoint, identityOf(from), 'switch', toSlot);
           if (!stashed.ok) return this.stashFailed(op, endpoint, cli, stashed);
         }
@@ -254,7 +264,12 @@ export class AccountsService {
         if (from) this.store.markBeforeSwitch(from.key);
         this.step(op, 'usage', 'done');
         step = 'stash'; this.step(op, 'stash', 'running');
-        if (from && (status.active === 'present' || status.items.length)) {
+        if (from) {
+          if (status.active !== 'present' && !status.items.length) {
+            this.markElsewhere(endpoint, cli);
+            this.step(op, 'stash', 'failed', 'elsewhere');
+            return { ok: false, failedStep: 'stash', reason: 'unsupported', detail: 'elsewhere', restored: true };
+          }
           const stashed = await this.ops.stash(endpoint, identityOf(from), 'login');
           if (!stashed.ok) return this.stashFailed(op, endpoint, cli, stashed);
         }

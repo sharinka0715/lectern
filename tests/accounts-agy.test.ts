@@ -23,15 +23,22 @@ const local = { kind: 'local' as const };
 let google: FakeGoogle, root: string, home: string, service: AccountsService, store: AccountsStore;
 const saved = new Map<string, string | undefined>(), replies: string[] = [], secrets = new Set<string>();
 const tokenFile = () => path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+const unifiedTokenFile = () => path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified');
+const unifiedMarkerFile = () => path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session');
 const keyOf = (email: string) => accountKey({ cli: 'agy', email });
-const slotFile = (email: string) => path.join(home, '.lectern', 'accounts', 'agy', slotName(keyOf(email)), 'token');
+const slotFile = (email: string, name = 'token') => path.join(home, '.lectern', 'accounts', 'agy', slotName(keyOf(email)), name);
 const entry = () => store.cli('local', 'agy');
-/** A Google sign-in saved as agy saves one (the user signing in in a terminal). */
-function signIn(email: string, refresh: string) {
+/** A Google sign-in saved as agy saves one (legacy, or unified + 0-byte session marker). */
+function signIn(email: string, refresh: string, unified = false) {
   const content = googleToken({ email, refresh });
   const parsed = JSON.parse(content) as { token: Record<string, string>; id_token: string };
   for (const value of [parsed.token.access_token!, parsed.token.refresh_token!, parsed.id_token]) secrets.add(value);
-  writeFileSync(tokenFile(), content, { mode: 0o600 });
+  if (unified) {
+    writeFileSync(unifiedTokenFile(), content, { mode: 0o600 });
+    writeFileSync(unifiedMarkerFile(), '', { mode: 0o600 });
+  } else {
+    writeFileSync(tokenFile(), content, { mode: 0o600 });
+  }
 }
 const refreshOf = (file: string) => (JSON.parse(readFileSync(file, 'utf8')) as { token: { refresh_token: string } }).token.refresh_token;
 const setEnv = (values: Record<string, string | undefined>) => {
@@ -109,6 +116,41 @@ test('a refused sign-in is undone: the earlier account back, the target marked t
   google.revoked.delete('carol-refresh');
 });
 
+test('unified OAuth sign-in (antigravity-oauth-token-unified + marker): switches with legacy and other unified accounts cleanly', { skip }, async () => {
+  // Sign in a unified account (eve) while legacy (dave) is active
+  assert.equal((await service.beginLogin('login-u1', local, 'agy')).ok, true);
+  signIn('eve@example.com', 'eve-refresh', true);
+  assert.deepEqual(await service.checkLogin(local, 'agy'), { state: 'signed-in', identity: { cli: 'agy', email: 'eve@example.com' }, known: false, same: false });
+  assert.match(entry()?.stamp ?? '', /^u:\d+:\d+:\d+$/, 'unified sign-in reports u: fingerprint instead of absent');
+  // Switch from unified (eve) -> legacy (dave): marker must be stashed away so agy reads legacy dave
+  assert.deepEqual(await service.switchTo('switch-u2l', local, 'agy', keyOf('dave@example.com')), { ok: true, identity: { cli: 'agy', email: 'dave@example.com' } });
+  assert.equal(existsSync(unifiedMarkerFile()), false, 'no leftover unified-session marker breaks legacy account');
+  assert.equal(existsSync(unifiedTokenFile()), false);
+  assert.equal(refreshOf(slotFile('eve@example.com', 'token-unified')), 'eve-refresh');
+  assert.equal(existsSync(slotFile('eve@example.com', 'token-unified-session')), true);
+  // Switch back legacy (dave) -> unified (eve): both token-unified and marker come back
+  assert.deepEqual(await service.switchTo('switch-l2u', local, 'agy', keyOf('eve@example.com')), { ok: true, identity: { cli: 'agy', email: 'eve@example.com' } });
+  assert.equal(existsSync(unifiedMarkerFile()), true);
+  assert.equal(refreshOf(unifiedTokenFile()), 'eve-refresh');
+  // Sign in a second unified account (frank): eve MUST be stashed into its slot, never overwritten
+  assert.equal((await service.beginLogin('login-u2', local, 'agy')).ok, true);
+  assert.equal(existsSync(unifiedTokenFile()), false);
+  assert.equal(existsSync(unifiedMarkerFile()), false);
+  assert.equal(refreshOf(slotFile('eve@example.com', 'token-unified')), 'eve-refresh');
+  signIn('frank@example.com', 'frank-refresh', true);
+  assert.deepEqual(await service.checkLogin(local, 'agy'), { state: 'signed-in', identity: { cli: 'agy', email: 'frank@example.com' }, known: false, same: false });
+  assert.ok(entry()?.saved.includes(keyOf('eve@example.com')), `eve stayed saved: ${JSON.stringify(entry()?.saved)}`);
+  // Switch frank -> eve -> frank, plus rollback on revoked unified token
+  assert.deepEqual(await service.switchTo('switch-u2u-1', local, 'agy', keyOf('eve@example.com')), { ok: true, identity: { cli: 'agy', email: 'eve@example.com' } });
+  assert.equal(refreshOf(slotFile('frank@example.com', 'token-unified')), 'frank-refresh');
+  google.revoked.add('frank-refresh');
+  const rejected = await service.switchTo('switch-u2u-revoked', local, 'agy', keyOf('frank@example.com'));
+  assert.deepEqual([rejected.ok, rejected.reason, rejected.restored], [false, 'rejected', true], JSON.stringify(rejected));
+  assert.equal(refreshOf(unifiedTokenFile()), 'eve-refresh', 'eve restored cleanly with marker');
+  assert.equal(existsSync(unifiedMarkerFile()), true);
+  google.revoked.delete('frank-refresh');
+});
+
 test('an enterprise gateway or ADC: no account to switch', { skip }, async () => {
   setEnv({ AGY_LLM_GATEWAY_URL: 'http://127.0.0.1:9/never-used' });
   try {
@@ -117,7 +159,7 @@ test('an enterprise gateway or ADC: no account to switch', { skip }, async () =>
   } finally { setEnv({ AGY_LLM_GATEWAY_URL: undefined }); }
   setEnv({ AGY_ADC_AUTH: '1' });
   try { assert.equal((await service.check(local, 'agy')).route, 'adc'); } finally { setEnv({ AGY_ADC_AUTH: undefined }); }
-  assert.equal(refreshOf(tokenFile()), 'dave-refresh', 'nothing moved');
+  assert.equal(refreshOf(unifiedTokenFile()), 'eve-refresh', 'nothing moved');
   assert.ok(!replies.join('\n').includes('never-used'), 'the gateway address is not reported');
 });
 

@@ -18,7 +18,7 @@ const bob: AccountIdentity = { cli: 'codex', email: 'bob@example.com', plan: 'pl
 const local: WorkspaceEndpoint = { kind: 'local' }, gpu: WorkspaceEndpoint = { kind: 'ssh', host: 'gpu-box' };
 
 /** A machine's CLI: the identity whose sign-in is in place, the slots, the marker; `fail` throws at a step once. */
-interface Machine { active?: AccountIdentity; slots: Map<string, AccountIdentity>; pending?: CliStatus['pending']; fail?: string; stamp?: string; statuses?: number }
+interface Machine { active?: AccountIdentity; slots: Map<string, AccountIdentity>; pending?: CliStatus['pending']; fail?: string; stamp?: string; statuses?: number; activeState?: CliStatus['active']; route?: CliStatus['route'] }
 function fakeOps(machines: Map<string, Machine>) {
   const of = (endpoint: WorkspaceEndpoint) => machines.get(endpointKey(endpoint))!;
   const trip = (machine: Machine, step: string) => { if (machine.fail === step) { machine.fail = undefined; throw new Error('SSH connection lost'); } };
@@ -27,7 +27,9 @@ function fakeOps(machines: Map<string, Machine>) {
       const machine = of(endpoint);
       machine.statuses = (machine.statuses ?? 0) + 1;
       trip(machine, 'status');
-      return { system: 'Linux', ...(machine.stamp && { stamp: machine.stamp }), route: machine.active ? 'account' : 'signed-out', ...(machine.active && { identity: machine.active }), active: machine.active ? 'present' : 'absent',
+      const route = machine.route ?? (machine.active ? 'account' : 'signed-out');
+      return { system: 'Linux', ...(machine.stamp && { stamp: machine.stamp }), route, ...(route === 'account' && machine.active && { identity: machine.active }),
+        active: machine.activeState ?? (machine.active ? 'present' : 'absent'),
         items: [], slots: [...machine.slots].map(([slot, identity]) => ({ slot, holds: true, identity })), ...(machine.pending && { pending: machine.pending }) };
     },
     async scan() { return []; },
@@ -188,5 +190,27 @@ test('unprompted, the CLI is asked again only for a machine never checked or whe
     poll('12:0:1');
     await settle();
     assert.equal(machine.statuses, 3, 'a failed check is not retried for the same fingerprint');
+  } finally { await cleanup(); }
+});
+
+test('signed-in CLI with no tracked credential file or keychain item is refused as elsewhere instead of silently skipping stash', async () => {
+  const carol: AccountIdentity = { cli: 'agy', email: 'carol@example.com' };
+  const dave: AccountIdentity = { cli: 'agy', email: 'dave@example.com' };
+  const remote: Machine = { active: carol, activeState: 'absent', slots: new Map([[slotName(accountKey(dave)), dave]]) };
+  const { store, service, cleanup } = setup(new Map([[endpointKey(gpu), remote]]));
+  try {
+    const checked = await service.check(gpu, 'agy');
+    assert.equal(checked.route, 'account');
+    assert.equal(checked.reason, 'elsewhere');
+    const login = await service.beginLogin('op-login', gpu, 'agy');
+    assert.deepEqual([login.ok, login.reason, login.detail], [false, 'unsupported', 'elsewhere']);
+    const sw = await service.switchTo('op-switch', gpu, 'agy', accountKey(dave));
+    assert.deepEqual([sw.ok, sw.reason, sw.detail], [false, 'unsupported', 'elsewhere']);
+    // Even if verification temporarily returns unverified while active is absent, stash is refused rather than skipped
+    store.setMachine(endpointKey(gpu), gpu, 'agy', { route: 'account', current: accountKey(carol), saved: [accountKey(dave)], checkedAt: Date.now() });
+    remote.route = 'unverified';
+    const unverifiedLogin = await service.beginLogin('op-unverified', gpu, 'agy');
+    assert.deepEqual([unverifiedLogin.ok, unverifiedLogin.failedStep, unverifiedLogin.reason, unverifiedLogin.detail], [false, 'stash', 'unsupported', 'elsewhere']);
+    assert.equal(store.cli(endpointKey(gpu), 'agy')?.reason, 'elsewhere');
   } finally { await cleanup(); }
 });

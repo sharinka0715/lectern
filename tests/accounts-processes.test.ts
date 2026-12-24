@@ -83,6 +83,12 @@ test('the sign-in file\'s fingerprint the polls read: inode, size and mtime, or 
     assert.equal(parseCredentialStamp(await stamp('agy')), expected(token));
     writeFileSync(token, '{"token":{"refresh_token":"another"}}');
     assert.equal(parseCredentialStamp(await stamp('agy')), expected(token), 'a new sign-in changes it');
+    const marker = path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session');
+    const unified = path.join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified');
+    writeFileSync(marker, '');
+    assert.equal(parseCredentialStamp(await stamp('agy')), 'u:absent');
+    writeFileSync(unified, '{"token":{"refresh_token":"u1"}}');
+    assert.equal(parseCredentialStamp(await stamp('agy')), `u:${expected(unified)}`);
     const codexHome = path.join(home, 'codex');
     mkdirSync(codexHome);
     writeFileSync(path.join(codexHome, 'auth.json'), '{}');

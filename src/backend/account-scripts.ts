@@ -8,7 +8,8 @@
 // also its keychain item (service "Codex Auth", account "cli|" + the first 16 hex digits of the SHA-256 of
 // CODEX_HOME's real path: codex-rs login/src/auth/storage.rs compute_store_key). Who: `codex login status`, then with
 // ChatGPT `codex app-server`'s account/read (email, planType, workspaceName).
-// Antigravity CLI: ~/.gemini/antigravity-cli/antigravity-oauth-token; on this Mac also the keychain items service
+// Antigravity CLI: ~/.gemini/antigravity-cli/antigravity-oauth-token (legacy), or antigravity-oauth-token-unified paired
+// with the 0-byte antigravity-oauth-token-unified-session mode marker; on this Mac also the keychain items service
 // "gemini", accounts "antigravity" and "antigravity-unified" (go-keyring's "go-keyring-base64:" values, moved as they
 // are). Who: `agy login --status` ("Signed in as <email> (Google OAuth)."); it checks the token with Google first.
 // Keychain items are updated in place (`add-generic-password -U`, no -A/-T: their access list stays, so the
@@ -30,11 +31,27 @@ export interface AccountScriptOptions {
   keychain?: string;
 }
 
-/** Where each CLI keeps its sign-in, and the file names in a slot. */
+/** Where each CLI keeps its sign-in, and the file names in a slot. `markers`: 0-byte mode selectors moved alongside the
+ * sign-in (agy's `-unified-session` tells agy to read `-unified` instead of the legacy token, on Linux and macOS alike). */
 const STORES = {
-  codex: { active: '"$lectern_home/auth.json"', file: 'auth.json', items: [{ service: 'Codex Auth', account: '"$(lectern_codex_key)"', file: 'kc-codex' }] },
-  agy: { active: '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"', file: 'token', items: [
-    { service: 'gemini', account: 'antigravity', file: 'kc-antigravity' }, { service: 'gemini', account: 'antigravity-unified', file: 'kc-antigravity-unified' }] },
+  codex: {
+    files: [{ active: '"$lectern_home/auth.json"', file: 'auth.json' }],
+    markers: [] as readonly { active: string; file: string }[],
+    items: [{ service: 'Codex Auth', account: '"$(lectern_codex_key)"', file: 'kc-codex' }],
+  },
+  agy: {
+    files: [
+      { active: '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"', file: 'token' },
+      { active: '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"', file: 'token-unified' },
+    ],
+    markers: [
+      { active: '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"', file: 'token-unified-session' },
+    ],
+    items: [
+      { service: 'gemini', account: 'antigravity', file: 'kc-antigravity' },
+      { service: 'gemini', account: 'antigravity-unified', file: 'kc-antigravity-unified' },
+    ],
+  },
 } as const;
 
 /** The longest keychain value written back (characters). It goes to `security -i` on its standard input, one command
@@ -163,14 +180,18 @@ function whoScript(cli: AccountCli): string {
 function items(cli: AccountCli, body: (svc: string, acct: string, file: string) => string): string {
   return STORES[cli].items.map(item => body(q(item.service), item.account.startsWith('"') ? item.account : q(item.account), q(item.file))).join('\n');
 }
-const slotFiles = (cli: AccountCli) => [STORES[cli].file, ...STORES[cli].items.map(item => item.file)].map(q).join(' ');
+const diskEntries = (cli: AccountCli) => [...STORES[cli].files, ...STORES[cli].markers];
+const slotFiles = (cli: AccountCli) => [...STORES[cli].files.map(entry => entry.file), ...STORES[cli].items.map(item => item.file)].map(q).join(' ');
+const allSlotFiles = (cli: AccountCli) => [...diskEntries(cli).map(entry => entry.file), ...STORES[cli].items.map(item => item.file)].map(q).join(' ');
 
 /** The slots (`slot=<name> <1: holds a sign-in>`, `slot_id=<name> <identity JSON>`), the unfinished step's marker
  * (`pending=<switch|login> <from> <to>`), and where the CLI's own sign-in is (`active=…`, `item=<file>` per keychain item). */
 function listing(cli: AccountCli): string {
-  return `lectern_active=${STORES[cli].active}
-lectern_field stamp "$(${credentialStampScript(cli)})"
-if [ -L "$lectern_active" ]; then lectern_field active symlink; elif [ -e "$lectern_active" ]; then lectern_field active present; else lectern_field active absent; fi
+  return `lectern_field stamp "$(${credentialStampScript(cli)})"
+lectern_active_state=absent
+${STORES[cli].files.map(entry => `[ -e ${entry.active} ] && lectern_active_state=present`).join('\n')}
+${diskEntries(cli).map(entry => `[ -L ${entry.active} ] && lectern_active_state=symlink`).join('\n')}
+lectern_field active "$lectern_active_state"
 if [ "$lectern_kc_on" = 1 ]; then
 ${items(cli, (svc, acct, file) => ` lectern_kc_has ${svc} ${acct} && lectern_field item ${file}`)}
 fi
@@ -208,17 +229,23 @@ export function accountStatusScript(options: AccountScriptOptions): string {
 export function accountStashScript(options: AccountScriptOptions, step: { slot: string; id: string; kind: 'switch' | 'login'; to?: string }): string {
   const { cli } = options, slot = checkSlot(step.slot), to = step.to ? checkSlot(step.to) : '-';
   if (/[\r\n]/.test(step.id)) throw new Error('An identity is one line');
-  return `${prelude(options)}${whoScript(cli)}lectern_active=${STORES[cli].active}
-lectern_dir ${slot} || ${stop}
-if [ -L "$lectern_active" ]; then lectern_field error symlink; ${stop}; fi
+  const all = diskEntries(cli);
+  const restoreDisk = (indent: string) => all.map(entry => `${indent}[ -f "$V/${slot}/${entry.file}" ] && [ ! -e ${entry.active} ] && mv "$V/${slot}/${entry.file}" ${entry.active}`).join('\n');
+  const moveDisk = (entry: { active: string; file: string }, credential: boolean) => `rm -f "$V/${slot}/${entry.file}"
+if [ -e ${entry.active} ]; then
+ if mv ${entry.active} "$V/${slot}/${entry.file}"; then chmod 600 "$V/${slot}/${entry.file}"${credential ? '; lectern_moved=1' : ''}
+ else
+${restoreDisk('  ')}
+  rm -f "$V/.pending"; lectern_field error move; ${stop}
+ fi
+fi`;
+  return `${prelude(options)}${whoScript(cli)}lectern_dir ${slot} || ${stop}
+${all.map(entry => `if [ -L ${entry.active} ]; then lectern_field error symlink; ${stop}; fi`).join('\n')}
 printf '%s\\n' ${q(`${step.kind} ${slot} ${to}`)} > "$V/.pending"
 printf '%s\\n' ${q(step.id)} > "$V/${slot}/id"
 lectern_moved=0 lectern_kc=0
-if [ -e "$lectern_active" ]; then
- rm -f "$V/${slot}/${STORES[cli].file}"
- if mv "$lectern_active" "$V/${slot}/${STORES[cli].file}"; then chmod 600 "$V/${slot}/${STORES[cli].file}"; lectern_moved=1
- else rm -f "$V/.pending"; lectern_field error move; ${stop}; fi
-fi
+${STORES[cli].files.map(entry => moveDisk(entry, true)).join('\n')}
+${STORES[cli].markers.map(entry => moveDisk(entry, false)).join('\n')}
 if [ "$lectern_kc_on" = 1 ]; then
 ${items(cli, (svc, acct, file) => ` rm -f "$V/${slot}/"${file}
  if lectern_kc_has ${svc} ${acct}; then
@@ -230,7 +257,7 @@ ${items(cli, (svc, acct, file) => ` rm -f "$V/${slot}/"${file}
   lectern_safe=1
 ${items(cli, (_svc, _acct, file) => `  [ -f "$V/${slot}/"${file} ] && { lectern_kc_fits "$V/${slot}/"${file} || lectern_safe=0; }`)}
   if [ "$lectern_safe" = 0 ]; then
-   [ -f "$V/${slot}/${STORES[cli].file}" ] && [ ! -e "$lectern_active" ] && mv "$V/${slot}/${STORES[cli].file}" "$lectern_active"
+${restoreDisk('   ')}
 ${items(cli, (_svc, _acct, file) => `   rm -f "$V/${slot}/"${file}`)}
    rm -f "$V/.pending"; lectern_field error keychain-value; ${stop}
   fi
@@ -242,7 +269,8 @@ if [ ${q(step.kind)} = login ] || [ "$lectern_kc" = 0 ]; then
  lectern_r=$(lectern_who | sed -n 's/^route=//p')
  case $lectern_r in
   (signed-out|missing) ;;
-  (*) [ -f "$V/${slot}/${STORES[cli].file}" ] && [ ! -e "$lectern_active" ] && mv "$V/${slot}/${STORES[cli].file}" "$lectern_active"
+  (*)
+${restoreDisk('   ')}
    if [ "$lectern_kc_on" = 1 ]; then
 ${items(cli, (svc, acct, file) => `    [ -f "$V/${slot}/"${file} ] && lectern_kc_write ${svc} ${acct} "$V/${slot}/"${file} && rm -f "$V/${slot}/"${file}`)}
    fi
@@ -254,28 +282,34 @@ ${end}`;
 
 /** Move `slot`'s sign-in to where the CLI keeps it (the machine must have none there now: `error=occupied`). */
 export function accountPlaceScript(options: AccountScriptOptions, slotName: string): string {
-  const { cli } = options, slot = checkSlot(slotName), file = STORES[cli].file;
-  return `${prelude(options)}lectern_active=${STORES[cli].active}
-lectern_dir || ${stop}
+  const { cli } = options, slot = checkSlot(slotName), all = diskEntries(cli);
+  const placeFile = (entry: { active: string; file: string }) => `if [ -f "$V/${slot}/${entry.file}" ]; then
+ mkdir -p "$(dirname ${entry.active})" && mv "$V/${slot}/${entry.file}" ${entry.active} && chmod 600 ${entry.active} || { lectern_field error move; ${stop}; }
+fi`;
+  const placeMarker = (entry: { active: string; file: string }) => `if [ -f "$V/${slot}/${entry.file}" ]; then
+ mkdir -p "$(dirname ${entry.active})" && mv "$V/${slot}/${entry.file}" ${entry.active} && chmod 600 ${entry.active} || { lectern_field error move; ${stop}; }
+else
+ rm -f ${entry.active}
+fi`;
+  return `${prelude(options)}lectern_dir || ${stop}
 lectern_any=0
 for lectern_f in ${slotFiles(cli)}; do [ -f "$V/${slot}/$lectern_f" ] && lectern_any=1; done
 if [ -L "$V/${slot}" ] || [ "$lectern_any" = 0 ]; then lectern_field error missing-slot; ${stop}; fi
-if [ -f "$V/${slot}/${file}" ]; then
- if [ -L "$lectern_active" ]; then lectern_field error symlink; ${stop}; fi
- if [ -e "$lectern_active" ]; then lectern_field error occupied; ${stop}; fi
- mkdir -p "$(dirname "$lectern_active")" && mv "$V/${slot}/${file}" "$lectern_active" && chmod 600 "$lectern_active" || { lectern_field error move; ${stop}; }
-fi
+${all.map(entry => `if [ -L ${entry.active} ]; then lectern_field error symlink; ${stop}; fi`).join('\n')}
+${STORES[cli].files.map(entry => `if [ -e ${entry.active} ]; then lectern_field error occupied; ${stop}; fi`).join('\n')}
+${STORES[cli].files.map(placeFile).join('\n')}
+lectern_kc_err=0
 if [ "$lectern_kc_on" = 1 ]; then
-${items(cli, (svc, acct, item) => ` if [ -f "$V/${slot}/"${item} ]; then lectern_kc_write ${svc} ${acct} "$V/${slot}/"${item} && rm -f "$V/${slot}/"${item} || lectern_field error keychain; fi`)}
+${items(cli, (svc, acct, item) => ` if [ -f "$V/${slot}/"${item} ]; then lectern_kc_write ${svc} ${acct} "$V/${slot}/"${item} && rm -f "$V/${slot}/"${item} || { lectern_field error keychain; lectern_kc_err=1; }; fi`)}
 fi
-lectern_field placed 1
+${STORES[cli].markers.length ? `if [ "$lectern_kc_err" = 0 ]; then\n${STORES[cli].markers.map(placeMarker).join('\n')}\nfi\n` : ''}lectern_field placed 1
 ${end}`;
 }
 
 /** The step is done: the marker goes, and `drop` (a slot whose sign-in is older than the one now in use: the same
  * account signed in again) loses its sign-in. */
 export function accountCommitScript(options: AccountScriptOptions, drop?: string): string {
-  const files = slotFiles(options.cli);
+  const files = allSlotFiles(options.cli);
   return `${prelude(options)}[ -L "$V" ] || rm -f "$V/.pending"
 ${drop ? `[ -d "$V/${checkSlot(drop)}" ] && [ ! -L "$V/${drop}" ] && for lectern_f in ${files}; do rm -f "$V/${drop}/$lectern_f"; done\n` : ''}lectern_field committed 1
 ${end}`;
@@ -283,10 +317,9 @@ ${end}`;
 
 /** Remove the sign-in the CLI has now (a new sign-in the user does not keep): its file and keychain items. */
 export function accountDiscardScript(options: AccountScriptOptions): string {
-  const { cli } = options;
-  return `${prelude(options)}lectern_active=${STORES[cli].active}
-if [ -L "$lectern_active" ]; then lectern_field error symlink; ${stop}; fi
-rm -f "$lectern_active"
+  const { cli } = options, all = diskEntries(cli);
+  return `${prelude(options)}${all.map(entry => `if [ -L ${entry.active} ]; then lectern_field error symlink; ${stop}; fi`).join('\n')}
+${all.map(entry => `rm -f ${entry.active}`).join('\n')}
 if [ "$lectern_kc_on" = 1 ]; then
 ${items(cli, (svc, acct) => ` lectern_kc_has ${svc} ${acct} && lectern_kc_del ${svc} ${acct}`)}
 fi
@@ -346,14 +379,21 @@ export function elapsedSeconds(etime: string): number | undefined {
   return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
 }
 
-/** Where each CLI keeps its sign-in file (shell expressions). */
-export const CREDENTIAL_FILES: Record<AccountCli, string> = { codex: STORES.codex.active.replace('$lectern_home', '${CODEX_HOME:-$HOME/.codex}'), agy: STORES.agy.active };
-/** The sign-in file's fingerprint (`inode:size:mtime`, `absent` without one), as one shell command printing it. Read in
- * the conversation polls Lectern runs anyway (no command of its own): a changed fingerprint means the machine's account
- * may have changed, the only time Lectern asks the CLI again unprompted (accounts-service.ts observe). */
+/** Where each CLI keeps its primary sign-in file (shell expressions). */
+export const CREDENTIAL_FILES: Record<AccountCli, string> = {
+  codex: STORES.codex.files[0].active.replace('$lectern_home', '${CODEX_HOME:-$HOME/.codex}'),
+  agy: STORES.agy.files[0].active,
+};
+const statFile = (file: string) => `if [ -e ${file} ]; then stat -c '%i:%s:%Y' ${file} 2>/dev/null || stat -f '%i:%z:%m' ${file} 2>/dev/null || printf present; else printf absent; fi`;
+/** The sign-in file's fingerprint (`inode:size:mtime`, `absent` without one; `u:` prefix when agy's unified-session
+ * marker is present), as one shell command printing it. Read in the conversation polls Lectern runs anyway (no command
+ * of its own): a changed fingerprint means the machine's account may have changed. */
 export function credentialStampScript(cli: AccountCli): string {
-  const file = CREDENTIAL_FILES[cli];
-  return `if [ -e ${file} ]; then stat -c '%i:%s:%Y' ${file} 2>/dev/null || stat -f '%i:%z:%m' ${file} 2>/dev/null || printf present; else printf absent; fi`;
+  if (cli === 'agy') {
+    const marker = STORES.agy.markers[0].active, unified = STORES.agy.files[1].active, legacy = STORES.agy.files[0].active;
+    return `if [ -e ${marker} ]; then printf 'u:'; ${statFile(unified)}; else ${statFile(legacy)}; fi`;
+  }
+  return statFile(CREDENTIAL_FILES[cli]);
 }
 /** Parse a fingerprint as printed (a line). */
-export const parseCredentialStamp = (text: string): string | undefined => /^(?:\d+:\d+:\d+|absent|present)$/.test(text.trim()) ? text.trim() : undefined;
+export const parseCredentialStamp = (text: string): string | undefined => /^(?:u:)?(?:\d+:\d+:\d+|absent|present)$/.test(text.trim()) ? text.trim() : undefined;

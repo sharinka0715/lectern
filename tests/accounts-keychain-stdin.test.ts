@@ -116,3 +116,25 @@ test('a keychain value that cannot be written back safely is never replaced or d
     assert.equal(readFileSync(path.join(box.slot(carol), 'kc-antigravity'), 'utf8').trim(), value('carol'));
   } finally { box.cleanup(); }
 });
+
+test('macOS keychain switching moves agy\'s unified-session marker alongside keychain items', { skip: !posix && 'POSIX only' }, async () => {
+  const box = setup();
+  try {
+    const marker = path.join(box.home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session');
+    mkdirSync(path.dirname(marker), { recursive: true });
+    box.setItem('antigravity-unified', value('carol-u'));
+    writeFileSync(marker, '', { mode: 0o600 });
+    assert.deepEqual(await box.ops.stash(local, carol, 'switch', slotName(accountKey(dave))), { ok: true, moved: true });
+    assert.equal(existsSync(marker), false, 'unified marker moved into carol\'s slot');
+    assert.equal(existsSync(path.join(box.slot(carol), 'token-unified-session')), true);
+    // Place legacy dave (no marker): disk stays marker-free
+    box.keep(dave, value('dave-legacy'));
+    assert.deepEqual(await box.ops.place(local, 'agy', slotName(accountKey(dave))), { ok: true });
+    assert.equal(existsSync(marker), false);
+    // Switch back to unified carol: marker is restored on disk alongside kc-antigravity-unified
+    assert.equal((await box.ops.stash(local, dave, 'switch', slotName(accountKey(carol)))).ok, true);
+    assert.equal((await box.ops.place(local, 'agy', slotName(accountKey(carol)))).ok, true);
+    assert.equal(existsSync(marker), true);
+    assert.equal(box.items()['gemini\tantigravity-unified'], value('carol-u'));
+  } finally { box.cleanup(); }
+});
