@@ -35,6 +35,24 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.8',
+    features: [],
+    changes: [
+      ['已适配并测试 Claude Code 2.1.352+、Antigravity CLI 1.6.4 与 Codex CLI 0.180.0。',
+        'Tested with Claude Code 2.1.352+, Antigravity CLI 1.6.4, and Codex CLI 0.180.0.'],
+    ],
+    fixes: [
+      ['支持 Antigravity 新版 unified OAuth 凭证与会话标记，修复远程切号跳过备份导致原账号丢失的问题。',
+        'Supports Antigravity unified OAuth credential files and session markers, fixing remote switches skipping stash and overwriting accounts.'],
+      ['当 CLI 凭证位于未知存储位置时明确拦截切号并提示，不再静默跳过备份覆盖原账号。',
+        'Explicitly blocks account switching when CLI credentials live in an unrecognized location instead of silently skipping stash.'],
+      ['加固三家 CLI 的 /btw 旁问：支持长回复展开滚动、只读工具、窄窗折行、审批检测与关闭即中断。',
+        'Hardens /btw (and Codex /side) across all three CLIs: long scrollable replies, read-only tools, narrow layouts, approval checks, and abort on close.'],
+      ['修复 Codex 在 /review 后旁问误判取消，以及 Antigravity 活跃对话未生成标题时不显示首句预览的问题。',
+        'Fixes Codex /side mistaking pre-turn aborts after /review for cancellation, and falls back active Antigravity titles to prompt previews.'],
+    ],
+  },
+  {
     version: '0.5.7',
     features: [],
     changes: [
