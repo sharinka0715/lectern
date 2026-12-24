@@ -57,7 +57,9 @@ before(async () => {
   mkdirSync(path.join(home, '.gemini', 'antigravity-cli', 'cache'), { recursive: true });
   writeFileSync(path.join(home, '.gemini', 'antigravity-cli', 'cache', 'onboarding.json'),
     JSON.stringify({ consumerOnboardingComplete: true, enterpriseOnboardingComplete: true, onboardingComplete: true }));
-  setEnv({ HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', AGY_LLM_GATEWAY_URL: undefined, AGY_LLM_GATEWAY_API_KEY: undefined, AGY_ADC_AUTH: undefined,
+  // Force file-based token storage so real agy uses the sandbox files (legacy and unified) on non-container VM runners
+  // (ubuntu-latest / macos-latest) too; real macOS keychain switching is covered by tests/accounts-keychain.test.ts.
+  setEnv({ HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true', AGY_LLM_GATEWAY_URL: undefined, AGY_LLM_GATEWAY_API_KEY: undefined, AGY_ADC_AUTH: undefined,
     GOOGLE_APPLICATION_CREDENTIALS: undefined, GEMINI_API_KEY: undefined, ...google.env });
   diagnostics = mkdtempSync(path.join(tmpdir(), 'lectern-agy-accounts-diag-'));
   userData = mkdtempSync(path.join(tmpdir(), 'lectern-agy-accounts-store-'));
