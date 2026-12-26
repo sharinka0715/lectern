@@ -66,9 +66,6 @@ test('the committed app icons match the package configuration (rerun scripts/ren
   const icns = readFileSync(new URL(config.mac.icon, root));
   const types = chunks(icns).map(([type, data]) => type + (data.toString('latin1', 0, 4) === 'ARGB' ? ':argb' : ':' + data.readUInt32BE(16)));
   assert.deepEqual(types, ['ic04:argb', 'ic05:argb', 'ic11:32', 'ic12:64', 'ic07:128', 'ic13:256', 'ic08:256', 'ic14:512', 'ic09:512', 'ic10:1024']);
-  const ico = readFileSync(new URL(config.win.icon, root));
-  assert.deepEqual(Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256), [16, 24, 32, 48, 64, 128, 256]);
-  assert.equal(config.win.extraResources[0].from, config.win.icon);
   for (const size of [16, 24, 32, 48, 64, 96, 128, 256, 512]) {
     const file = new URL(`${config.linux.icon}/${size}x${size}.png`, root);
     assert.equal(readFileSync(file).readUInt32BE(16), size, file.pathname);

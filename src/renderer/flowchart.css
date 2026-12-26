@@ -105,7 +105,7 @@
   padding: 16px;
   border-radius: var(--r-lg);
   background: var(--surface-sunken);
-  box-shadow: 0 10px 36px rgba(0, 0, 0, .28);
+  box-shadow: var(--shadow-modal);
   transform-origin: center center;
   will-change: transform;
 }
