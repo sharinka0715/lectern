@@ -16,7 +16,7 @@ Lectern is a desktop client for the original Claude Code terminal app. The machi
 ## Development setup
 
 - Node.js 22.12 or later and npm (CI uses Node.js 24).
-- macOS or Linux with tmux for the demo, the integration tests and the desktop end-to-end tests. On Windows you can type check, run the unit tests that do not need tmux, and build.
+- macOS or Linux with tmux for the demo, the integration tests and the desktop end-to-end tests.
 - Linux without a display: `xvfb-run` (package `xvfb`). The scripts use it automatically.
 - Optional: python3 with Pillow on Linux for image thumbnails in the workspace; without it, a few end-to-end tests check placeholders instead. An installed `claude` for the three end-to-end tests that drive the real CLI against a local fake model (`foreground-shell-e2e`, `permission-ui-e2e`, `background-work-e2e`).
 
@@ -43,7 +43,7 @@ npm run demo    # offline demo: real tmux, a simulated Claude (scripts/mock-clau
 
 ## Testing
 
-- **Run the tests related to your change locally.** That is usually the unit tests for the module you touched and the end-to-end test of the feature. The full suite (`npm run test:all` on Linux and macOS, with the type check on Linux only; the unit tests and the end-to-end tests that apply on Windows; and the compatibility matrix against the Claude Code releases the npm `stable`, `latest` and `next` tags point at) runs on GitHub Actions before every release; maintainers can also start it by hand.
+- **Run the tests related to your change locally.** That is usually the unit tests for the module you touched and the end-to-end test of the feature. The full suite (`npm run test:all` on Linux and macOS, with the type check on Linux only; and the compatibility matrix against the Claude Code releases the npm `stable`, `latest` and `next` tags point at) runs on GitHub Actions before every release; maintainers can also start it by hand.
 - **Unit tests** live in `tests/*.test.ts` and run with `node:test` through `tsx`. Some use a real tmux server or a loopback OpenSSH server. Recorded Claude Code screens and JSONL samples for parser tests are in `tests/fixtures/`.
 - **Desktop end-to-end tests** are the scripts in `scripts/` that `npm run test:all -- --list` shows after `build`. They start the built app with Playwright, mostly in demo mode, and use a private tmux socket and temporary profiles, so your own tmux sessions and Claude Code history are never touched. Windows started by Playwright are transparent and do not take focus; set `LECTERN_SHOW_TEST_WINDOWS=1` to see them while debugging. Screenshots and logs go to `test-results/`.
 - **No real model requests.** Tests use the simulated Claude of the demo or a loopback fake Anthropic API (the compatibility matrix in `scripts/cc-matrix/` runs real Claude Code releases against one). The only exceptions are the `npm run test:native*` scripts, which use your own Claude Code sign-in and send small real requests; run them only when you mean to.
@@ -112,7 +112,7 @@ The diagnostics log (bottom left of the window) records what Lectern read and di
 
 ## Releases
 
-Maintainers publish a release by updating the version in `package.json` and `package-lock.json`, turning the pending release notes entry into that version, and pushing a `vX.Y.Z` tag. The Release workflow then runs all tests and the compatibility matrix, builds the installers for macOS, Windows and Linux, writes `SHA256SUMS` and publishes the GitHub Release.
+Maintainers publish a release by updating the version in `package.json` and `package-lock.json`, turning the pending release notes entry into that version, and pushing a `vX.Y.Z` tag. The Release workflow then runs all tests and the compatibility matrix, builds the installers for macOS and Linux, writes `SHA256SUMS` and publishes the GitHub Release.
 
 ## License
 

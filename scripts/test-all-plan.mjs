@@ -1,7 +1,7 @@
 // How `npm run test:all` (scripts/test-all.mjs) splits its steps across CI jobs
 // (`--shard i/n`) and which steps apply on which platform. Kept apart from the
 // step list itself so adding, merging or renaming an e2e needs no change here:
-// an unknown step costs `defaultSeconds` and runs on every platform but Windows.
+// an unknown step costs `defaultSeconds` and runs on macOS and Linux.
 // Importing this module runs nothing.
 import { readFileSync } from 'node:fs';
 
@@ -84,21 +84,11 @@ export function unitPart(files, index, count, platform = process.platform) {
 /** Steps every shard runs (the e2e need dist/); all others go to exactly one shard. */
 export const everyShard = new Set(['build']);
 
-/** Windows connects only over SSH (README): no local sessions, no tmux, no `--demo`
- * (its fixture is a local tmux session; on Windows the demo never opens a window), no
- * in-app SSH login. Only these steps run there. The other e2e open local folders or
- * local history, start the demo or tmux, drive Claude Code in tmux, or log in over SSH
- * through a scripted POSIX `ssh` (CI run 45228678404 tried every one on Windows). */
-export const windowsSteps = new Set([
-  'typecheck', 'unit', 'build',
-  'ssh-status-ui-e2e', 'ssh-config-import-e2e', 'update-ui-e2e', 'release-notes-ui-e2e', 'composer-completion-ui',
-]);
-
 /** With --jobs, steps that use the system clipboard (one per desktop session, also under
  * Xvfb) never run beside each other. Add a new e2e here when it copies or pastes. */
 export const oneAtATime = new Set([
   'e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'host-check-e2e', 'sidebar-split-e2e', 'manual-ui-e2e',
-  'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'session-rename-ui-e2e', 'context-menu-e2e', 'attachment-ui-e2e',
+  'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'flowchart-ui-e2e', 'session-rename-ui-e2e', 'context-menu-e2e', 'attachment-ui-e2e',
   'composer-chips-e2e', 'content-fade-e2e', 'saved-history-ui-e2e',
 ]);
 
@@ -114,7 +104,6 @@ const skipped = { darwin: {}, linux: {} };
 
 /** Why `step` does not run on `platform` (undefined when it does). */
 export function skipReason(platform, step) {
-  if (platform === 'win32') return windowsSteps.has(step) ? undefined : 'Windows connects only over SSH: no local sessions, tmux or demo';
   return skipped[platform]?.[step];
 }
 

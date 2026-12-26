@@ -2,15 +2,13 @@
 # each platform: on Linux (xvfb) in three shards and on macOS in four shards, split by step time
 # (`--shard i/n`, times in scripts/test-all-plan.mjs; build runs in every shard, and each
 # shard runs its share of the unit tests, cut by file time; the
-# slower macOS runner runs two steps at a time, `--jobs 2`); on Windows unit tests,
-# build and the e2e that need no local session, tmux or demo (Windows connects only
-# over SSH; the list is in test-all-plan.mjs). The types are checked once, on Linux
+# slower macOS runner runs two steps at a time, `--jobs 2`). The types are checked once, on Linux
 # (the same compiler and sources everywhere; Linux paths are case-sensitive): the
-# builds only bundle (`npm run bundle`) and macOS and Windows skip the typecheck step
+# builds only bundle (`npm run bundle`) and macOS skips the typecheck step
 # (`--skip-typecheck`). The first Linux shard
 # also runs the private-information guard and a dependency audit. A Linux or macOS
 # shard takes about 15 minutes. Optionally a packaging smoke test of the unpacked app
-# on every platform (on macOS and Linux also the SSH login's askpass relay in the
+# on macOS and Linux (including the SSH login's askpass relay in the
 # packaged app). Nothing here talks to a real model or SSH host. npm's download
 # cache is cached; tmux (Homebrew, apt) and the pinned Claude Code install in the
 # background while npm ci runs.
@@ -54,7 +52,7 @@ env:
 
 jobs:
   test:
-    # Linux: three shards; macOS: four shards; Windows: a subset (see the top). At most five macOS jobs
+    # Linux: three shards; macOS: four shards. At most five macOS jobs
     # at once with the package smoke test (GitHub allows five; release.yml disables the package smoke job).
     name: Tests (${{ matrix.name }})
     strategy:
@@ -72,7 +70,6 @@ jobs:
           - { name: macOS 2/4, id: macos-2, os: macos-latest, shard: 2/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
           - { name: macOS 3/4, id: macos-3, os: macos-latest, shard: 3/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
           - { name: macOS 4/4, id: macos-4, os: macos-latest, shard: 4/4, jobs: 2, args: --skip-typecheck, timeout: 40 }
-          - { name: Windows, id: windows, os: windows-latest, shard: 1/1, args: --skip-typecheck }
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
     env:
@@ -92,7 +89,6 @@ jobs:
       # the step before the tests waits for them. This hides them better than caches did
       # (restoring Claude Code took 6-7 s on macOS, more than installing it).
       - name: Install tmux (Homebrew, apt), Claude Code, Antigravity CLI and Codex CLI in the background
-        if: runner.os != 'Windows'
         env:
           PREFIX: ${{ runner.temp }}/claude-code
         run: |
@@ -143,7 +139,6 @@ jobs:
         if: matrix.id == 'linux-1'
         run: npm audit --audit-level=high || echo "::warning::npm audit reports high-severity advisories"
       - name: Wait for tmux, Claude Code, agy and Codex (no model requests; e2e point them at loopback fakes)
-        if: runner.os != 'Windows'
         run: |
           for name in tools claude agy codex; do
             until [ -f "$RUNNER_TEMP/$name.exit" ]; do sleep 1; done
@@ -199,8 +194,6 @@ jobs:
             target: --linux
           - os: macos-latest
             target: --mac
-          - os: windows-latest
-            target: --win
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -236,10 +229,8 @@ jobs:
       # SSH login prompts go through an askpass relay run as Node: on macOS in the app's
       # LSUIElement helper (the app's own executable would flash a second Dock icon).
       - name: Askpass relay in the packaged app (macOS helper, no Dock icon)
-        if: runner.os != 'Windows'
         run: node scripts/smoke-askpass-helper.mjs test-results/package
       - name: In-app SSH login through the packaged app (scripted ssh, no real host)
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then

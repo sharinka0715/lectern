@@ -11,8 +11,8 @@ export const help = {
 
   startTitle: ['开始使用', 'Getting started'],
   start1: ['准备目标机器', 'Prepare the machine'],
-  start1How: ['装好 tmux 和要用的 CLI，并在那台机器上用它自己登录一次。Windows 版只能经 SSH 连接 macOS 或 Linux。',
-    'Install tmux and the CLI you use, and sign in once with that CLI on the machine itself. Lectern for Windows connects to macOS or Linux over SSH only.'],
+  start1How: ['装好 tmux 和要用的 CLI，并在那台机器上用它自己登录一次。',
+    'Install tmux and the CLI you use, and sign in once with that CLI on the machine itself.'],
   start2: ['添加项目', 'Add a project'],
   start2How: ['在侧栏的机器上点文件夹加号选目录，或点「发现会话」把已有历史的目录找出来。',
     'Click the folder plus on a machine in the sidebar and pick a folder, or click "Discover conversations" to find the folders that already have history.'],

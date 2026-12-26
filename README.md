@@ -12,7 +12,7 @@
   <a href="https://github.com/sharinka0715/lectern/releases/latest"><img src="https://img.shields.io/github/v/release/sharinka0715/lectern?label=release" alt="Latest release"></a>
   <a href="https://github.com/sharinka0715/lectern/actions/workflows/release.yml"><img src="https://github.com/sharinka0715/lectern/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sharinka0715/lectern" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows and Linux">
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="macOS and Linux">
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 
 ## Features
 
-- **This computer and SSH machines.** The sidebar groups conversations by machine and project folder. SSH uses your `~/.ssh/config`, keys, agent and jump hosts, and on macOS and Linux you can enter passwords or one-time codes right in the app.
+- **This computer and SSH machines.** The sidebar groups conversations by machine and project folder. SSH uses your `~/.ssh/config`, keys, agent and jump hosts, and you can enter passwords or one-time codes right in the app.
 - **A chat view of the real Claude Code.** Replies appear while Claude writes them, with Markdown, code, tables, edit diffs and a one-line summary of each run of tool calls. The raw terminal is one click away, and you can take it over when you need to.
 - **Antigravity CLI.** Tabs at the top of the sidebar switch between Claude Code and Antigravity. Antigravity CLI conversations start, resume, show live, answer permissions and questions, and switch model and effort too, each CLI with its own machines and folders.
 - **Codex CLI.** Codex has its own tab too, with its own machines and folders. Codex CLI conversations start, resume, show live, stop and queue, answer approvals and questions (also those Codex asks while it keeps working, right on their cards), switch model and reasoning effort and show context and quota; mentioned images are attached as images.
@@ -67,10 +67,9 @@ Nothing extra is installed on the remote machine. Claude Code there keeps its ow
 
 ## Requirements
 
-- **Lectern** runs on macOS (Apple silicon or Intel), Windows 10 or later (x64) and Linux (x64).
+- **Lectern** runs on macOS (Apple silicon or Intel) and Linux (x64).
 - **Each machine that runs sessions**, whether this computer or an SSH machine, needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing) and [Claude Code](https://code.claude.com/docs/en/setup). Run `claude` once in an ordinary terminal there to sign in and finish the first-run setup. Claude Code 2.1.352 or later is recommended: Lectern is tested on Claude Code's stable, latest and next releases, and 2.1.352 was the stable release when this version came out. Machines used with Antigravity also need Antigravity CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash`); run `agy` once in a terminal there to sign in. Lectern is tested with its latest release. Machines used with Codex need Codex CLI (`npm i -g @openai/codex`); run `codex` once in a terminal there to sign in (or set up an API key or model provider in its `config.toml`). Lectern is tested with its latest release (0.180.0 when this version came out).
 - **SSH** uses the system's OpenSSH client and your existing configuration. Nothing else is installed on the remote side.
-- **Windows:** Lectern for Windows connects only to macOS or Linux machines over SSH; it has no local sessions and does not use WSL. It has no in-app SSH sign-in either, so use key-based authentication and connect once in a terminal to accept a new host key.
 
 ## Install
 
@@ -80,13 +79,11 @@ Download the installer for your system from the [latest release](https://github.
 | --- | --- |
 | macOS, Apple silicon | `lectern-<version>-mac-arm64.dmg` |
 | macOS, Intel | `lectern-<version>-mac-x64.dmg` |
-| Windows | `lectern-<version>-win-x64.exe` |
 | Linux | `lectern-<version>-linux-x86_64.AppImage` or `lectern-<version>-linux-amd64.deb` |
 
 The installers are not signed with a developer certificate yet, so your system asks before opening Lectern the first time:
 
 - **macOS:** open the DMG and drag Lectern to Applications. If macOS says it cannot verify the app, open **System Settings › Privacy & Security** and click **Open Anyway**. Alternatively run `xattr -dr com.apple.quarantine /Applications/Lectern.app` once.
-- **Windows:** if SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
 - **Linux:** make the AppImage executable (`chmod +x lectern-*.AppImage`) and run it, or install the DEB with `sudo apt install ./lectern-<version>-linux-amd64.deb`.
 
 To verify a download, put it in the same folder as `SHA256SUMS` from the release and run:
@@ -95,8 +92,6 @@ To verify a download, put it in the same folder as `SHA256SUMS` from the release
 shasum -a 256 -c SHA256SUMS --ignore-missing   # macOS
 sha256sum -c SHA256SUMS --ignore-missing       # Linux
 ```
-
-On Windows, compare the output of `Get-FileHash .\lectern-<version>-win-x64.exe` with the line for that file in `SHA256SUMS`.
 
 Lectern checks for new versions after it starts and every few hours (Settings › Updates turns this off). It asks before downloading, and you install the new version yourself.
 
@@ -117,7 +112,7 @@ Host devbox
   IdentityFile ~/.ssh/id_ed25519
 ```
 
-On macOS and Linux, SSH connections opened by Lectern stay available for one hour by default after their last SSH session ends, including when you quit and reopen the app. In **Settings → SSH connections**, choose a duration or disconnect on quit. A new duration applies to new connections. Disconnect on quit closes every connection Lectern owns at quit.
+SSH connections opened by Lectern stay available for one hour by default after their last SSH session ends, including when you quit and reopen the app. In **Settings → SSH connections**, choose a duration or disconnect on quit. A new duration applies to new connections. Disconnect on quit closes every connection Lectern owns at quit.
 
 Use a machine’s sidebar context menu or **Settings → SSH connections** to disconnect a connection Lectern owns. This pauses background reads for that machine until you choose **Connect**, open a conversation, or send a message. Remote tmux and Claude Code keep running. Your own SSH connections follow your OpenSSH configuration.
 

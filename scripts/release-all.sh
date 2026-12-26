@@ -52,14 +52,13 @@ else
   package mac arm64 mac
 fi
 codesign --verify --deep --strict "$bundle/mac/mac-arm64/$product.app"
-package win x64 windows
 package linux x64 linux
 
 (
   cd "$bundle"
   # Asset names follow build.artifactName in package.json (the same as GitHub Releases).
   shasum -a 256 "mac/$name-$version-mac-arm64.dmg" "mac/$name-$version-mac-arm64.zip" \
-    "windows/$name-$version-win-x64.exe" "linux/$name-$version-linux-x86_64.AppImage" "linux/$name-$version-linux-amd64.deb" > SHA256SUMS
+    "linux/$name-$version-linux-x86_64.AppImage" "linux/$name-$version-linux-amd64.deb" > SHA256SUMS
   shasum -a 256 -c SHA256SUMS
 )
 node scripts/smoke-package.mjs "$bundle/mac/mac-arm64/$product.app/Contents/MacOS/$product"

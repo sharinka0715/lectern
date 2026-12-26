@@ -12,7 +12,7 @@
   <a href="https://github.com/sharinka0715/lectern/releases/latest"><img src="https://img.shields.io/github/v/release/sharinka0715/lectern?label=release" alt="最新版本"></a>
   <a href="https://github.com/sharinka0715/lectern/actions/workflows/release.yml"><img src="https://github.com/sharinka0715/lectern/actions/workflows/release.yml/badge.svg" alt="发行工作流"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sharinka0715/lectern" alt="MIT 许可证"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows 和 Linux">
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="macOS 和 Linux">
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 
 ## 功能
 
-- **本机和 SSH 机器。** 侧栏按机器和项目文件夹归类对话。SSH 沿用你的 `~/.ssh/config`、密钥、agent 和跳板机，在 macOS 和 Linux 上，需要密码或动态验证码时可以直接在应用里输入。
+- **本机和 SSH 机器。** 侧栏按机器和项目文件夹归类对话。SSH 沿用你的 `~/.ssh/config`、密钥、agent 和跳板机，需要密码或动态验证码时可以直接在应用里输入。
 - **原版 Claude Code 的聊天视图。** 回复边写边显示，支持 Markdown、代码、表格、编辑差异，连续的工具调用汇总成一行。原始终端画面随时可看，需要时还可以接管终端直接操作。
 - **Antigravity CLI。** 侧栏顶部切换 Claude Code 和 Antigravity，Antigravity CLI 的对话同样可以新建、续接、实时查看、回答权限和提问、切换模型与推理强度，两边的机器和文件夹各自管理。
 - **Codex CLI。** Codex 也有自己的页签，机器和文件夹单独管理。Codex CLI 的对话可以新建、续接、实时查看、停止和排队，回答审批和提问（它边工作边问的问题也能直接在卡片上作答），切换模型与推理强度，查看上下文和额度；引用的图片作为图片附上。
@@ -67,10 +67,9 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 
 ## 系统要求
 
-- **Lectern 本身**可运行在 macOS（Apple 芯片或 Intel）、Windows 10 及以上（x64）和 Linux（x64）。
+- **Lectern 本身**可运行在 macOS（Apple 芯片或 Intel）和 Linux（x64）。
 - **运行会话的机器**（本机或 SSH 机器）需要是 macOS 或 Linux，带 POSIX shell，并已安装 [tmux](https://github.com/tmux/tmux/wiki/Installing) 和 [Claude Code](https://code.claude.com/docs/en/setup)。请先在那台机器的普通终端里运行一次 `claude`，完成登录和首次设置。建议使用 Claude Code 2.1.352 或更新版本：Lectern 针对 Claude Code 的 stable、latest 和 next 版本测试，2.1.352 是本版发布时的 stable 版本。使用 Antigravity 的机器还需安装 Antigravity CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash`），并在终端里运行一次 `agy` 完成登录；Lectern 跟随它的最新版测试。使用 Codex 的机器还需安装 Codex CLI（`npm i -g @openai/codex`），并在终端里运行一次 `codex` 完成登录（或在它的 `config.toml` 里配置 API key、模型提供方）；Lectern 跟随它的最新版测试（本版发布时是 0.180.0）。
 - **SSH** 使用系统自带的 OpenSSH 客户端和你现有的配置，远端无需安装其他东西。
-- **Windows：** Windows 版只能通过 SSH 连接 macOS 或 Linux 机器，没有本机会话，也不使用 WSL。Windows 版暂不支持在应用内登录 SSH，请使用密钥认证，并先在终端里连接一次以确认新主机的指纹。
 
 ## 下载安装
 
@@ -80,13 +79,11 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 | --- | --- |
 | macOS（Apple 芯片） | `lectern-<版本>-mac-arm64.dmg` |
 | macOS（Intel） | `lectern-<版本>-mac-x64.dmg` |
-| Windows | `lectern-<版本>-win-x64.exe` |
 | Linux | `lectern-<版本>-linux-x86_64.AppImage` 或 `lectern-<版本>-linux-amd64.deb` |
 
 安装包暂未使用开发者证书签名，第一次打开时系统会询问：
 
 - **macOS：** 打开 DMG，把 Lectern 拖进「应用程序」。如果提示无法验证该应用，打开「系统设置 → 隐私与安全性」，点「仍要打开」；也可以执行一次 `xattr -dr com.apple.quarantine /Applications/Lectern.app`。
-- **Windows：** 如果 SmartScreen 提示「Windows 已保护你的电脑」，点「更多信息」，再点「仍要运行」。
 - **Linux：** 给 AppImage 加上执行权限（`chmod +x lectern-*.AppImage`）后直接运行，或用 `sudo apt install ./lectern-<版本>-linux-amd64.deb` 安装 DEB。
 
 校验下载的文件：把它和同一发行版中的 `SHA256SUMS` 放在同一个文件夹，然后运行：
@@ -95,8 +92,6 @@ Lectern 在本机或通过 SSH 连接的机器上，用 tmux 运行原版 Claude
 shasum -a 256 -c SHA256SUMS --ignore-missing   # macOS
 sha256sum -c SHA256SUMS --ignore-missing       # Linux
 ```
-
-Windows 上可以把 `Get-FileHash .\lectern-<版本>-win-x64.exe` 的输出与 `SHA256SUMS` 中对应的一行比对。
 
 Lectern 启动后和之后每隔几小时检查一次新版本（可在「设置 → 更新」关闭）。下载前会先询问，新版本由你自己安装。
 
@@ -117,7 +112,7 @@ Host devbox
   IdentityFile ~/.ssh/id_ed25519
 ```
 
-在 macOS 和 Linux 上，Lectern 自己建立的 SSH 连接默认在最后一个 SSH 会话结束后空闲保留 1 小时，重新打开 Lectern 时可以复用。可以在「设置 → SSH 连接」选择时长或改成退出时断开。新时长适用于之后建立的连接，选择退出时断开会在退出时关闭 Lectern 的所有连接。
+Lectern 自己建立的 SSH 连接默认在最后一个 SSH 会话结束后空闲保留 1 小时，重新打开 Lectern 时可以复用。可以在「设置 → SSH 连接」选择时长或改成退出时断开。新时长适用于之后建立的连接，选择退出时断开会在退出时关闭 Lectern 的所有连接。
 
 在侧栏机器的右键菜单或「设置 → SSH 连接」可手动断开 Lectern 自己的连接。断开后本次运行会暂停该机器的后台读取，可以点「连接」，或打开对话、发送消息来恢复。远端 tmux 和 Claude Code 会继续运行，你自己的 SSH 连接仍由 SSH 配置管理。
 

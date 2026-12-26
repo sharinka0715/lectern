@@ -2,16 +2,15 @@
 # Pushing a tag is the only automatic trigger of any workflow in this repository.
 # The run first calls the full tests (ci.yml) and the Claude Code compatibility
 # matrix (claude-code-compat.yml); only when both pass does it build installers on
-# macOS (DMG/ZIP, arm64 and x64), Windows (NSIS x64) and Linux (AppImage and DEB
-# x64), write SHA256SUMS and publish a GitHub Release (not a draft, so the in-app
+# macOS (DMG/ZIP, arm64 and x64) and Linux (AppImage and DEB x64),
+# write SHA256SUMS and publish a GitHub Release (not a draft, so the in-app
 # update check finds it) whose body is that version's entry in
 # src/shared/release-notes.ts. The installers also stay as Actions artifacts.
 #
 # Optional signing secrets (without them the run still succeeds: macOS gets an ad
-# hoc signature without notarization and Windows stays unsigned):
+# hoc signature without notarization):
 #   MAC_CERTIFICATE, MAC_CERTIFICATE_PASSWORD   Developer ID Application .p12 (base64) and its password
 #   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID   notarization (used only with MAC_CERTIFICATE)
-#   WIN_CERTIFICATE, WIN_CERTIFICATE_PASSWORD   Authenticode .pfx (base64) and its password
 name: Release
 
 on:
@@ -108,9 +107,6 @@ jobs:
           - name: macOS
             os: macos-latest
             target: --mac --arm64 --x64
-          - name: Windows
-            os: windows-latest
-            target: --win --x64
           - name: Linux
             os: ubuntu-latest
             target: --linux --x64
@@ -141,8 +137,6 @@ jobs:
           NOTARIZE_APPLE_ID: ${{ secrets.APPLE_ID }}
           NOTARIZE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           NOTARIZE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CERTIFICATE: ${{ secrets.WIN_CERTIFICATE }}
-          WIN_CERTIFICATE_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
         run: bash scripts/ci-package.sh ${{ matrix.target }}
       - name: Launch the packaged app
         shell: bash
@@ -153,7 +147,6 @@ jobs:
             node scripts/smoke-package.mjs release-out
           fi
       - name: Askpass relay in the packaged app (macOS helper, no Dock icon)
-        if: runner.os != 'Windows'
         run: node scripts/smoke-askpass-helper.mjs release-out
       - uses: actions/upload-artifact@v7
         with:

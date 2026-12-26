@@ -32,7 +32,7 @@ export const e2eScripts = [
   'e2e', 'conversation-settings-e2e', 'launch-options-e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'history-resume-bar-e2e', 'history-e2e',
   'history-images-e2e', 'handoff-history-ui-e2e', 'ssh-ui-e2e', 'ssh-status-ui-e2e', 'ssh-login-ui-e2e', 'ssh-persistence-ui-e2e', 'host-check-e2e',
   'ssh-config-import-e2e', 'sidebar-notifications-e2e', 'sidebar-paging-e2e', 'sidebar-layout-e2e', 'sidebar-split-e2e', 'chat-tabs-e2e', 'chat-tabs-reading-e2e', 'sidebar-folds-e2e', 'merged-sidebar-e2e',
-  'titlebar-ui-e2e', 'manual-ui-e2e', 'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'settings-e2e',
+  'titlebar-ui-e2e', 'manual-ui-e2e', 'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'flowchart-ui-e2e', 'settings-e2e',
   'question-ui-e2e', 'permission-early-e2e', 'trust-ui-e2e', 'session-rename-ui-e2e', 'saved-history-ui-e2e', 'conversation-load-e2e', 'release-notes-ui-e2e',
   'update-ui-e2e', 'i18n-ui-e2e', 'composer-completion-ui', 'file-index-e2e', 'conversation-progress-ui', 'goal-status-ui-e2e', 'context-menu-e2e',
   'scroll-anchor-e2e', 'conversation-search-e2e', 'turn-rail-e2e', 'bang-command-e2e', 'content-fade-e2e', 'attachment-ui-e2e', 'composer-chips-e2e', 'composer-focus-e2e',
@@ -90,8 +90,8 @@ if (flag('--help') || flag('-h')) {
   --shard i/n          run only shard i of n: build in each, the unit tests cut by file time
                        into n parts (one in each), the other steps split by their usual time
                        (scripts/test-all-plan.mjs), the same every run
-  --all-platforms      also run steps that do not apply on this platform (Windows runs
-                       only a subset, see scripts/test-all-plan.mjs; --only implies it)
+  --all-platforms      also run steps skipped on this platform (see scripts/test-all-plan.mjs;
+                       --only implies it)
   --jobs n             run up to n steps at a time (default 1); e2e wait for the build
   --list               print the steps and exit`);
   process.exit(0);

@@ -139,18 +139,6 @@
         ]
       }
     },
-    "win": {
-      "target": [
-        "nsis"
-      ],
-      "icon": "build/lectern.ico",
-      "extraResources": [
-        {
-          "from": "build/lectern.ico",
-          "to": "lectern.ico"
-        }
-      ]
-    },
     "linux": {
       "target": [
         "AppImage",
@@ -189,12 +177,6 @@
         ]
       }
     ],
-    "nsis": {
-      "installerLanguages": [
-        "zh_CN"
-      ],
-      "language": "2052"
-    },
     "electronLanguages": [
       "zh-CN"
     ],

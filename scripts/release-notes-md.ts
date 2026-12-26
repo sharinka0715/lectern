@@ -26,8 +26,8 @@ list('New features', note.features, 'en');
 list('Changes', note.changes ?? [], 'en');
 list('Fixes', note.fixes, 'en');
 lines.push('---', '',
-  '安装包未经过平台签名时，macOS 需在「系统设置 → 隐私与安全性」中允许打开，Windows SmartScreen 需选择「仍要运行」。', '',
-  'Without platform signing, allow the app under System Settings › Privacy & Security on macOS, and choose "Run anyway" in Windows SmartScreen.', '',
+  '安装包未经过平台签名时，macOS 需在「系统设置 → 隐私与安全性」中允许打开。', '',
+  'Without platform signing, allow the app under System Settings › Privacy & Security on macOS.', '',
   '用 `SHA256SUMS` 校验下载：`shasum -a 256 -c SHA256SUMS --ignore-missing`（Linux 用 `sha256sum`）。', '',
   'Verify downloads with `SHA256SUMS`: `shasum -a 256 -c SHA256SUMS --ignore-missing` (on Linux, `sha256sum`).', '');
 process.stdout.write(lines.join('\n'));
