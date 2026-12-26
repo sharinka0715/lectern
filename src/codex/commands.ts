@@ -4,19 +4,18 @@
 // Enter then runs that command, so it is pressed only while the focused row is the one typed.
 import { codexCommandPolicy } from '../shared/codex-commands';
 import { slashCommandName } from '../shared/native-commands';
+import { stripTerminalEscapes } from '../core/screen';
 import type { CodexScreen } from './screen';
 import { LARGE_PASTE, codexPasteLanded } from './send';
 
 /** A built-in Lectern types for Codex to run (not a prompt). */
 export const codexSendsCommand = (text: string) => codexCommandPolicy(text).kind === 'send';
 
-// eslint-disable-next-line no-control-regex
-const SGR = /\x1b\[[0-9;:]*m/g;
 /** The `/` list's focused row right above the box: its command's name (undefined: no list, or none focused). */
 export function slashPopupFocus(capture: string, screen: CodexScreen): string | undefined {
   const box = screen.composer;
   if (!box || box.popup !== 'slash') return undefined;
-  const lines = capture.replace(SGR, '').split('\n');
+  const lines = stripTerminalEscapes(capture).split('\n');
   for (let row = box.span.top - 1; row >= Math.max(0, box.span.top - 10); row--) {
     const match = /^› \/([\w-]+)(?:\s{2,}\S.*)?\s*$/u.exec(lines[row]?.trimEnd() ?? '');
     if (match) return match[1];

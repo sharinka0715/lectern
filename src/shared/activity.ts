@@ -153,7 +153,10 @@ export function liveShellDuration(ms: number, wholeMinutes = false): string {
  * The count follows the last displayed command line, which may end in "…". */
 export function shellScreenLines(viewport: string, command: string): number | undefined {
   const [first, ...continuation] = command.split('\n').map(line => line.trim());
-  const rows = viewport.replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  const rows = viewport
+    .replace(/\x1b\](?:[^\x07\x1b\x9c]|\x1b(?!\\))*(?:\x07|\x1b\\|\x9c)/g, '')
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split('\n');
   const countAt = (row: string, expected: string) => {
     const match = /^(.+?) \([^()]*· (\d+) lines?\)$/u.exec(row);
     if (!match) return;

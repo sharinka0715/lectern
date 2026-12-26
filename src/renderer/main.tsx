@@ -9,6 +9,7 @@ import "katex/dist/katex.min.css";
 import { installFormulaCopy } from "./markdown-math";
 import "./fonts/fonts.css";
 import "./styles.css";
+import "./flowchart.css";
 import { bundledFontsReady, installThemeRuntime } from "./theme/runtime";
 import { checkSavedFonts } from "./theme/local-fonts";
 

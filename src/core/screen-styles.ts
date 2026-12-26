@@ -48,9 +48,9 @@ function applySgr(style: CellStyle, params: string): CellStyle {
   return next;
 }
 
-// The same escapes stripTerminalEscapes drops: OSC (hyperlinks) up to BEL or ST, CSI (SGR is
-// applied, the rest dropped), charset selection; other control characters are dropped too.
-const osc = /\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)/y;
+// The same escapes stripTerminalEscapes drops: OSC (hyperlinks) up to BEL or ST (7-bit/8-bit),
+// CSI (SGR is applied, the rest dropped), charset selection; other control characters are dropped too.
+const osc = /\x1b\](?:[^\x07\x1b\x9c]|\x1b(?!\\))*(?:\x07|\x1b\\|\x9c)/y;
 const csi = /\x1b\[([0-?]*)[ -/]*([@-~])/y;
 const charset = /\x1b[()][0-2A-Z]/y;
 const control = /[\x00-\x08\x0b-\x1f\x7f]/;

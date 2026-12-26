@@ -30,7 +30,7 @@ export function mergeTyping(a: LeasedInput, b: LeasedInput): LeasedInput | undef
  * queries, mouse events or input modes based on text from the remote screen. */
 export function paintFrame(frame: TerminalFrame): string {
   const text = frame.ansi
-    .replace(/\x1b(?:\]|P|_|\^|X)[\s\S]*?(?:\x07|\x1b\\|$)/g, '')
+    .replace(/\x1b(?:\]|P|_|\^|X)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)/g, '')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, value => /^\x1b\[[\d;:]*m$/.test(value) ? value : '');
   return '\x1b[?7l\x1b[0m\x1b[2J\x1b[H' + text.split('\n').slice(0, frame.rows).join('\r\n') +
     `\x1b[0m\x1b[${frame.cursorY + 1};${frame.cursorX + 1}H\x1b[?25${frame.cursorVisible ? 'h' : 'l'}`;

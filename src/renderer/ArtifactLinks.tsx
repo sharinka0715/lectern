@@ -15,6 +15,8 @@ import { adjacentFileNames, artifactPath, citedLines, findPathReferences, pathBa
 
 import { useArtifactResolution } from './ArtifactReferenceScope';
 import { WorkspaceImage, type ImageSize } from './ChatImage';
+import { FlowchartBlock } from './FlowchartBlock';
+import { isFlowchartLanguage, parseFlowchart } from './flowchart-parse';
 import { t } from '../shared/i18n';
 
 export function FileLink({ path, lines, onOpen, children, prose = false, inline = false }: { path: string; lines?: LineRange; onOpen: OpenPath; children: ReactNode; explicit?: boolean; prose?: boolean; inline?: boolean }) {
@@ -66,12 +68,30 @@ function split<T>(text: string, refs: PathReference[], plain: (value: string) =>
   return nodes;
 }
 
+/** Extract the fenced language (`language-xxx`) from a HAST `<code>` node. */
+function codeFenceLanguage(node: Element): string | undefined {
+  const classes = node.properties.className;
+  if (!Array.isArray(classes)) return undefined;
+  for (const item of classes) {
+    const match = /^language-([A-Za-z0-9_-]+)$/.exec(String(item));
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+function hastText(node: ElementContent): string {
+  if (node.type === 'text') return node.value;
+  if (node.type === 'element') return node.children.map(hastText).join('');
+  return '';
+}
+
 /** Work on the parsed tree so code blocks, existing links and Markdown punctuation stay intact. */
 function linkFileText() {
   return (root: Root) => {
     function walk(parent: Root | Element) {
       // A formula's text is TeX output, not prose that names files.
       if (parent.type === 'element' && isKatex(parent)) return;
+      if (parent.type === 'element' && parent.tagName === 'code' && isFlowchartLanguage(codeFenceLanguage(parent))) return;
       if (parent.type === 'element' && parent.tagName === 'a') {
         for (const child of parent.children) {
           if (child.type === 'element' && child.tagName === 'img') child.properties.dataLinkImage = true;
@@ -136,7 +156,16 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
   const locale = useLocale();
   // 末尾正文持续写入时，已经展示的图片沿用同一组件和同一次读取。
   const components = useMemo<Components>(() => ({
-      pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+      pre: ({ node, children }) => {
+        const codeChild = node?.children.find((child): child is Element => child.type === 'element' && child.tagName === 'code');
+        const lang = codeChild ? codeFenceLanguage(codeChild) : undefined;
+        if (codeChild && isFlowchartLanguage(lang)) {
+          const source = hastText(codeChild);
+          const parsed = parseFlowchart(source, lang);
+          if (parsed) return <FlowchartBlock parsed={parsed} source={source}>{children}</FlowchartBlock>;
+        }
+        return <CodeBlock>{children}</CodeBlock>;
+      },
       img: ({ src, alt, node }) => {
         if (node?.properties.dataLinkImage) return <span><ImageIcon size={13} /> {alt || t('files.image')}</span>;
         const path = typeof src === 'string' && artifactPath(src, true);

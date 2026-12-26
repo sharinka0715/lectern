@@ -80,9 +80,9 @@ export function parseAutoModeNudge(viewport: string): AutoModeNudge | undefined 
 
 export function stripTerminalEscapes(text: string): string {
   return text
-    // OSC (e.g. OSC-8 hyperlinks) ends at BEL or ST and never contains ESC. A greedy
-    // payload once ran from one link to the last ST on screen, erasing the rows between.
-    .replace(/\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)/g, '')
+    // OSC (e.g. OSC-8 hyperlinks) ends at BEL, 7-bit ST (ESC \) or 8-bit ST (0x9c) and never contains ESC.
+    // A greedy payload once ran from one link to the last ST on screen, erasing the rows between.
+    .replace(/\x1b\](?:[^\x07\x1b\x9c]|\x1b(?!\\))*(?:\x07|\x1b\\|\x9c)/g, '')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[()][0-2A-Z]/g, '')
     .replace(/\r/g, '')

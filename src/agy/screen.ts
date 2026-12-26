@@ -1,4 +1,4 @@
-import type { ScreenPreview } from '../core/screen';
+import { stripTerminalEscapes, type ScreenPreview } from '../core/screen';
 import type { NativePermissionScreen } from '../shared/native-permission';
 /**
  * Antigravity CLI's terminal, read from a tmux capture (plain text, one row per line).
@@ -393,9 +393,6 @@ export function readDialog(lines: string[]): AgyDialog | undefined {
     ...(writeInOpen && { writeInOpen: true, writeInText }) };
 }
 
-// eslint-disable-next-line no-control-regex
-const SGR = /\x1b\[[0-9;:]*m/gu;
-function stripStyles(line: string): string { return line.replace(SGR, ''); }
 /** agy draws history prompt rows bold blue; reply rows have no style of their own. */
 function promptStyled(line: string): boolean {
   // eslint-disable-next-line no-control-regex
@@ -416,7 +413,7 @@ export interface AgyTurnOnScreen {
 /** The last turn above the busy row and the box, read from a capture with styles (-e). */
 export function agyLastTurn(styled: string): AgyTurnOnScreen | undefined {
   const raw = styled.replace(/\r/g, '').split('\n');
-  const plain = raw.map(line => stripStyles(line).replace(/\s+$/u, ''));
+  const plain = raw.map(line => stripTerminalEscapes(line).replace(/\s+$/u, ''));
   const parsed = parseAgyScreen(plain.join('\n'));
   // The turn ends above the busy row, queued rows and the box's top rule (or the dialog).
   let end = plain.length;

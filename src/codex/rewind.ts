@@ -7,6 +7,7 @@
 // rollout file whose history_base names the part kept (none when rewound to the first prompt). Prompts are the
 // conversation's user messages: not `!` commands, slash commands or Codex's own context; a steer is listed but Codex
 // refuses to rewind to it ("■ Failed to edit the selected prompt: the selected prompt is a steer …").
+import { stripTerminalEscapes } from '../core/screen';
 import { styledRows } from '../core/screen-styles';
 import { codexCommandPolicy } from '../shared/codex-commands';
 import type { CodexScreen } from './screen';
@@ -38,7 +39,7 @@ export function selectionIs(selected: { text: string; top: boolean } | undefined
   return shown.length > 0 && (selected.top ? whole.endsWith(shown) : shown === whole);
 }
 /** Codex refused the rewind: the prompt chosen was a steer (it put its text into the box). */
-export const steerRefused = (capture: string) => /^■ Failed to edit the selected prompt\b/mu.test(capture.replace(/\x1b\[[0-9;:]*m/g, ''));
+export const steerRefused = (capture: string) => /^■ Failed to edit the selected prompt\b/mu.test(stripTerminalEscapes(capture));
 /** The box holds the prompt the rewind put back (Codex wraps long rows; a long paste shows folded). */
 export function promptRestored(screen: CodexScreen, prompt: string): boolean {
   const box = screen.composer;

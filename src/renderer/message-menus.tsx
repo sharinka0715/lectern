@@ -20,7 +20,8 @@ export function pointedContent(target: EventTarget | null) {
   const element = typeof Element !== "undefined" && target instanceof Element ? target : null;
   const file = element?.closest("[data-file-path]")?.getAttribute("data-file-path") ?? undefined;
   const href = element?.closest("a[href]")?.getAttribute("href") ?? undefined;
-  const code = element?.closest(".code-block")?.querySelector("pre")?.textContent ?? element?.closest("pre")?.textContent ?? undefined;
+  const codeBlock = element?.closest(".code-block");
+  const code = codeBlock?.getAttribute("data-code-source") ?? codeBlock?.querySelector("pre")?.textContent ?? element?.closest("pre")?.textContent ?? undefined;
   return { file, href: href && /^(?:https?|mailto):/i.test(href) ? href : undefined, code };
 }
 

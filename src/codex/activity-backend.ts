@@ -16,6 +16,7 @@ import { rolloutOf, segmentContext } from './lineage';
 import { codexSubagentFile, codexSubagentsScript, parseCodexStops, parseCodexSubagents, type CodexSubagentRow, type StopScan } from './subagents';
 import { parsePsView, psEntry, textOutput, type PsEntry } from './terminals';
 import { parseCodexScreen } from './screen';
+import { stripTerminalEscapes } from '../core/screen';
 import { codexBoxRefusal } from './send';
 import { CodexKeyNotSent } from './dialog-keys';
 
@@ -29,8 +30,6 @@ export interface CodexPaneAccess {
  * parent's history copied in before it gives no records: transcript.ts historyStart). */
 interface AgentRead { file: string; inode: string; offset: number; pending: Buffer; context: CodexTranslateContext; topology: CodexTopology; own: number }
 
-// eslint-disable-next-line no-control-regex
-const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const unxml = (value: string) => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 /** /ps at most this often for one pane: each prints into Codex's own history. */
@@ -292,7 +291,7 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
       return last?.entries;
     }
     for (let attempt = 0; attempt < 15; attempt++) {
-      const plain = after.replace(SGR, ''), shown = parseCodexScreen(plain);
+      const plain = stripTerminalEscapes(after), shown = parseCodexScreen(plain);
       // The conversation's rows only: Codex's usage notice right above the box would read as a further output row.
       const entries = shown.composer?.empty ? parsePsView(plain.split('\n').slice(0, shown.conversationEnd).join('\n')) : undefined;
       if (entries) { this.ps.set(pane.id, { at: Date.now(), entries }); diagnostic.event('codex.ps', { sessionId, paneId: pane.id, terminals: entries.length }); return entries; }

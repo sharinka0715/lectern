@@ -9,12 +9,12 @@
 // "Archive “<name>”?" (Cancel focused; → then Enter); from 0.179.0 a centered "Archive this session?" popup over the
 // split (1. No, don't archive / 2. Yes, archive; ↓ then Enter). A Temporary side (not saved) closes at once.
 import { quoteShell as q } from '../backend/transport';
+import { stripTerminalEscapes } from '../core/screen';
 import { styledRows } from '../core/screen-styles';
 import { CODEX_HOME, UUID } from './discovery';
 import { parseCodexScreen, type CodexScreen } from './screen';
 
-// eslint-disable-next-line no-control-regex
-const plain = (capture: string) => capture.replace(/\x1b\[[0-9;:]*m/g, '').split('\n');
+const plain = (capture: string) => stripTerminalEscapes(capture).split('\n');
 const SIDE_BOX = /(?:^|│)› Ask a follow-up question\s*$/u;
 /** The screen shows a thread other than the pane's own one, so its status line's id is not the pane's: a side
  * conversation (split or whole screen), or a subagent's view ("· Mencius", "· Robie [explorer]"). */

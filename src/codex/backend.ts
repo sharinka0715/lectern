@@ -19,6 +19,7 @@ import { PermissionInputUnconfirmed } from '../backend/native-permission-actions
 import { agentWords, t } from '../shared/i18n';
 import { diagnostic } from '../diagnostics';
 import { countsSummary } from '../core/background-work';
+import { stripTerminalEscapes } from '../core/screen';
 import { completeLines } from '../agy/read';
 import { foldersExistScript } from '../agy/discovery';
 import { SendStarts } from '../agy/send-start';
@@ -77,8 +78,6 @@ export const CODEX_NO_TIPS = 'tui.show_tooltips=false';
  * `questions`: blocking questions in Default mode too (blocking-questions.ts: every conversation Lectern starts; the
  * catalog copy that leaves out the non-blocking ones comes from the pane's shell). */
 export const codexLaunchArgs = (questions = false) => ['--no-daemon', '-c', CODEX_STATUS_LINE, '-c', CODEX_NO_TIPS, ...(questions ? ['-c', CODEX_DEFAULT_MODE_QUESTIONS] : [])];
-// eslint-disable-next-line no-control-regex
-const SGR = /\x1b\[[0-9;:]*m/g;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** How long a start waits on a box Codex drew while still loading (screen.ts codexLoading; waitForStartup). */
 const LOADING_BOX_MS = 20_000;
@@ -742,7 +741,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         : loading || boxless ? 'unknown' : 'idle';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
-        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
+        ...(live && { display: stripTerminalEscapes(capture).replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
           mapping: pane ? 'exact' : 'unbound', status,
           ...(loading ? { statusDetail: t('codex.loading') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
@@ -1023,7 +1022,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
               throw new Error(t('composer.btwCancelled'));
             }
           } else {
-            const refusal = Date.now() - started > 3000 ? /^■ ('\/side' .*)$/mu.exec(frame.replace(SGR, ''))?.[1] : undefined;
+            const refusal = Date.now() - started > 3000 ? /^■ ('\/side' .*)$/mu.exec(stripTerminalEscapes(frame))?.[1] : undefined;
             if (refusal || Date.now() - started > 10_000) throw new Error(refusal ?? t('codexCommands.sideNotOpened'));
           }
           const dialog = view.open ? codexSideDialog(frame) : undefined;
@@ -1305,7 +1304,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
   /** Open Codex's /model picker in the idle, empty box (it fetches the model list), then close it with Esc once it shows
    * (bound to its rows). True when the picker came and went. */
   private async fetchModelList(workspace: Workspace, pane: CodexPane): Promise<boolean> {
-    const plain = (frame: string) => frame.replace(SGR, '').split('\n');
+    const plain = (frame: string) => stripTerminalEscapes(frame).split('\n');
     let frame = await this.capture(workspace, pane.id, true);
     const screen = parseCodexScreen(frame), box = screen.composer;
     if (!box?.empty || screen.busy || screen.pending || codexBoxRefusal(screen)) return false;
@@ -1620,7 +1619,7 @@ function turnEnded(records: JsonRecord[]): boolean {
  * blanks off) against the ones read, by digest; `refuse` when they differ. The row codexGuardGap names (Codex's usage
  * notice above the box) is blanked on both ends: the notice changing with the quota refuses no key. */
 export function codexSpanGuard(capture: string, frame: string, span: { top: number; footer: number }, refuse: string): string {
-  const gap = codexGuardGap(frame, span), rows = frame.replace(SGR, '').replace(/\n$/, '').split('\n');
+  const gap = codexGuardGap(frame, span), rows = stripTerminalEscapes(frame).replace(/\n$/, '').split('\n');
   if (gap !== undefined && gap < rows.length) rows[gap] = '';
   const blank = gap === undefined ? '' : `-e '${gap + 1}s/.*//' `;
   return `lectern_digest=$(${capture} | sed -n ${blank}-e '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })

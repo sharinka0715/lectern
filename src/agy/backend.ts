@@ -40,6 +40,7 @@ import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveS
 import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusEncodedLimit, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
 import { agyCompactOverride, agyObservedCompactThreshold, parseAgyAutoCompact } from '../shared/compact-threshold';
 import { countsSummary } from '../core/background-work';
+import { stripTerminalEscapes } from '../core/screen';
 import { AGY_COMPACT_OVERRIDE, AGY_PROCESS_AGE, AGY_SESSION_PREFIX, PANE_BYPASS, PANE_CONVERSATION, PANE_CWD, PANE_EFFORT, PANE_GATEWAY, PANE_MODEL, PANE_SESSION, agyAlive, agyProcessStart, agyConversationsScript, agyPaneProbe, agyReplyProgressScript, agySubagentsScript, agyTranscriptPath,
   agyHistoryProjects, foldersExistScript, parseAgyConversations, parseAgyPanes, parseAgyReplyProgress, parseAgySubagents, type AgyConversation, type AgyLaunch, type AgyPane, type AgyReplyProgress, type AgySubagent } from './discovery';
 
@@ -60,8 +61,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const squash = (text: string) => text.replace(/\s+/gu, '');
 const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
-// eslint-disable-next-line no-control-regex
-const SGR = /\x1b\[[0-9;:]*m/g;
 /** The terminal view: the pane's visible rows, with colours, as the poll captured them. */
 function frame(pane: AgyPane, capture: string): TerminalFrame {
   const rows = capture.replace(/\n$/, '').split('\n');
@@ -594,7 +593,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // from asking again (it lists about once a second), so a subagent agy never said had gone idle stayed running.
     const listed = listSubagents && conversation && subagentRows !== undefined ? parseAgySubagents(subagentRows) : undefined;
     const subagents = listed && this.subagentListing(key, listed);
-    const screen = parseAgyScreen(capture.replace(SGR, ''));
+    const screen = parseAgyScreen(stripTerminalEscapes(capture));
     // agy's feedback survey over the box goes at once (dismissSurvey); a later read shows the box.
     if (live && screen.survey) await this.dismissSurvey(workspace, sessionId, { paneId: pane!.id, pid: pane!.pid })
       .catch(error => diagnostic.event('agy.survey.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
@@ -626,7 +625,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       ...(observation && { statusLine: observation, statusLineManaged: true }), ...(live && { terminalFrame: frame(pane!, capture) }), ...(subagents && { subagents }),
       ...(accountStamp && { accountStamp }),
       screenCapturedAt: new Date().toISOString(), cli: { kind: 'agy', read: { screen, ...(lastTurn && { lastTurn }), ...(status && { status }), ...(conversation && { conversationId: conversation }), ...(launch && { launch }),
-        ...(live && { display: capture.replace(SGR, '').replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } } };
+        ...(live && { display: stripTerminalEscapes(capture).replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) } } };
     });
   }
   private rememberCompactThreshold(workspace: Workspace, status: AgyStatus, compactOverride?: string): number | undefined {
@@ -858,7 +857,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       this.capture(workspace, pane.id).catch(() => ''),
     ]);
     const beforeStatus = decodeAgyStatus(statusOut.stdout.toString('utf8').split('\0')[0]);
-    const beforeMode = agyExecutionMode(beforeStatus, false, parseAgyScreen(screenOut.replace(SGR, '')))?.mode;
+    const beforeMode = agyExecutionMode(beforeStatus, false, parseAgyScreen(stripTerminalEscapes(screenOut)))?.mode;
     const agyMode = beforeMode === 'auto' ? 'auto' : beforeMode === 'acceptEdits' ? 'accept-edits' : beforeMode === 'plan' ? 'plan' : undefined;
     const bypass = pane.launch.bypass;
     const saved = this.memory?.agyLaunch?.(workspace, sessionId);
