@@ -35,6 +35,21 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.9',
+    features: [
+      ['支持在回复和 Markdown 预览中直接渲染 Mermaid 流程图，并可切换源码、复制和缩放拖拽查看。',
+        'Renders Mermaid flowcharts inline in replies and Markdown previews with source toggle, copy, and zoomable pan view.'],
+    ],
+    changes: [
+      ['不再构建和发布 Windows 安装包，后续仅在 macOS 与 Linux 平台测试和发行。',
+        'Drops Windows builds and CI targets; future releases target macOS and Linux only.'],
+    ],
+    fixes: [
+      ['修复 Codex 输入框和原生终端未清理 OSC 8 超链接转义，导致粘贴网页链接报输入框已变更或显示乱码的问题。',
+        'Fixes OSC 8 terminal hyperlinks leaking into Codex input guards and read-only screens when pasting URLs.'],
+    ],
+  },
+  {
     version: '0.5.8',
     features: [],
     changes: [
