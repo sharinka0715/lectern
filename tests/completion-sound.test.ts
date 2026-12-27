@@ -11,7 +11,9 @@ import {
 import { backgroundCounts, countsSummary } from "../src/core/background-work";
 import { paneNavigationStatus } from "../src/backend/session-status";
 import { sessionSidebarState } from "../src/renderer/sidebar-status";
+import { snapshotCompletionMeta } from "../src/shared/completion-meta";
 import type { SessionActivity } from "../src/shared/activity";
+import type { SessionSnapshot } from "../src/shared/types";
 import { defaultAppearance, loadDesktopState } from "../src/renderer/desktop-state";
 import { SETTING_ITEMS } from "../src/renderer/settings-catalog";
 
@@ -258,4 +260,111 @@ test("all background task kinds across Claude, Agy and Codex suppress chimes, an
   );
   assert.equal(monNav.status, "idle");
   assert.equal(monNav.background, "1 个监控仍在运行");
+});
+
+test("rewind, active /goal loops, compact, clear, stop-restored, and non-reply actions never chime; goal met/paused does", () => {
+  const mkSnap = (patch: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
+    workspaceId: "w1", sessionId: "s1", paneId: "%1", status: "idle", screen: "",
+    transcriptPosition: { inode: "i1", offset: 2000 },
+    messages: [
+      { id: "u1", role: "user", text: "hi", tools: [], source: "jsonl", status: "complete" },
+      { id: "a1", role: "assistant", text: "first reply", tools: [], source: "jsonl", status: "complete" },
+    ],
+    ...patch,
+  });
+  const fromSnap = (snap: SessionSnapshot, extra: Partial<CompletionTrackInput> = {}): CompletionTrackInput => {
+    const meta = snapshotCompletionMeta(snap);
+    return item("w1\ns1", "claude", snap.status === "working" ? working() : snap.status === "waiting" ? waiting() : idle(), {
+      hasSnapshot: true,
+      transcriptPosition: snap.transcriptPosition,
+      completedReplyOffset: meta.completedReplyOffset,
+      interrupted: meta.interrupted,
+      goalActive: meta.goalActive,
+      goalNeedsAttention: meta.goalNeedsAttention,
+      nonReplyIdle: meta.nonReplyIdle,
+      replyKey: meta.replyKey,
+      ...extra,
+    });
+  };
+
+  // 1. Rewind back to earlier reply (restoredDraft + new offset/inode/reset) must NEVER chime.
+  const tracker = new CompletionSoundTracker();
+  const turn1 = mkSnap();
+  const turn2 = mkSnap({
+    transcriptPosition: { inode: "i1", offset: 4000 },
+    messages: [
+      ...turn1.messages,
+      { id: "u2", role: "user", text: "second", tools: [], source: "jsonl", status: "complete" },
+      { id: "a2", role: "assistant", text: "second reply", tools: [], source: "jsonl", status: "complete" },
+    ],
+  });
+  tracker.observe([fromSnap(turn1)], { enabled: true, ready: true, now: 1000 });
+  tracker.observe([fromSnap(mkSnap({ status: "working" }))], { enabled: true, ready: true, now: 2000 });
+  assert.equal(tracker.observe([fromSnap(turn2)], { enabled: true, ready: true, now: 3000 }).length, 1, "normal reply chimes");
+  // Rewind opens picker (waiting), runs rewind (working), lands on turn1 with restoredDraft + bumped offset or rotated inode.
+  tracker.observe([fromSnap(mkSnap({ status: "waiting", turnControls: { running: false, canStop: false, queued: [], rewind: { stage: "checkpoint", signature: "x", focused: 0, rows: [] } } }))], { enabled: true, ready: true, now: 20_000 });
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({
+    transcriptPosition: { inode: "i2", offset: 4500 },
+    turnControls: { running: false, canStop: false, queued: [], restoredDraft: "second" },
+  }), { progress: { inode: "i2", offset: 4500, completedThrough: 4500, reset: true } })], { enabled: true, ready: true, now: 21_000 }), [], "rewind must not chime");
+  // Clearing restoredDraft without sending a new reply stays silent too.
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({ transcriptPosition: { inode: "i2", offset: 4500 } }))], { enabled: true, ready: true, now: 22_000 }), [], "clearing restored draft must not chime");
+
+  // 2. Non-reply transitions: /compact, stop-with-restoredDraft, /clear, model switch -> all silent!
+  tracker.observe([fromSnap(mkSnap({ status: "working", turnControls: { running: true, canStop: true, queued: [], compacting: true } }))], { enabled: true, ready: true, now: 30_000 });
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({ lastCompact: { id: "c1", trigger: "manual" }, transcriptPosition: { inode: "i2", offset: 5000 } }))], { enabled: true, ready: true, now: 31_000 }), [], "/compact must not chime");
+  tracker.observe([fromSnap(mkSnap({ status: "working" }))], { enabled: true, ready: true, now: 35_000 });
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({ turnControls: { running: false, canStop: false, queued: [], restoredDraft: "aborted" } }))], { enabled: true, ready: true, now: 36_000 }), [], "stop restoring prompt must not chime");
+  tracker.observe([fromSnap(mkSnap({ status: "working" }))], { enabled: true, ready: true, now: 40_000 });
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({ messages: [], transcriptPosition: { inode: "i3", offset: 100 } }))], { enabled: true, ready: true, now: 41_000 }), [], "/clear must not chime");
+  tracker.observe([fromSnap(mkSnap({ status: "working", settingBusy: true }))], { enabled: true, ready: true, now: 45_000 });
+  assert.deepEqual(tracker.observe([fromSnap(mkSnap({ settingBusy: false }))], { enabled: true, ready: true, now: 46_000 }), [], "model/effort switch must not chime");
+
+  // 3. /goal active loop stays silent across continuations, chimes ONLY on met/paused/failed, never on manual /goal clear.
+  const goalTracker = new CompletionSoundTracker();
+  goalTracker.observe([fromSnap(turn1)], { enabled: true, ready: true, now: 1000 });
+  for (const phase of ["set", "not-met", "checking", "deferred", "retrying"] as const) {
+    const snap = mkSnap({
+      transcriptPosition: { inode: "i1", offset: 6000 },
+      goal: { status: "active", phase, condition: "all tests pass", checks: 1, source: "transcript" },
+      messages: [...turn1.messages, { id: `g-${phase}`, role: "assistant", text: `step ${phase}`, tools: [], source: "jsonl", status: "complete" }],
+    });
+    assert.deepEqual(goalTracker.observe([fromSnap(snap)], { enabled: true, ready: true, now: 2000 }), [], `/goal active (${phase}) must not chime`);
+  }
+  // Goal reaches met -> chimes once!
+  const goalMet = mkSnap({
+    transcriptPosition: { inode: "i1", offset: 7000 },
+    goal: { status: "met", condition: "all tests pass", checks: 2, source: "transcript" },
+    messages: [...turn1.messages, { id: "g-final", role: "assistant", text: "All green!", tools: [], source: "jsonl", status: "complete" }],
+  });
+  assert.equal(goalTracker.observe([fromSnap(goalMet)], { enabled: true, ready: true, now: 3000 }).length, 1, "/goal met must chime once");
+  // Next active goal paused -> chimes once to ask user to intervene!
+  const goalActive2 = mkSnap({
+    transcriptPosition: { inode: "i1", offset: 7500 },
+    goal: { status: "active", phase: "set", condition: "deploy", checks: 0, source: "transcript" },
+    messages: [...goalMet.messages, { id: "g-pause", role: "assistant", text: "Need credentials", tools: [], source: "jsonl", status: "complete" }],
+  });
+  assert.deepEqual(goalTracker.observe([fromSnap(goalActive2)], { enabled: true, ready: true, now: 20_000 }), []);
+  assert.equal(goalTracker.observe([fromSnap({
+    ...goalActive2,
+    goal: { status: "active", phase: "paused", condition: "deploy", checks: 0, source: "transcript" },
+  })], { enabled: true, ready: true, now: 21_000 }).length, 1, "/goal paused must chime once");
+  // Active goal manually cleared (/goal clear) -> silent!
+  const goalActive3 = mkSnap({
+    transcriptPosition: { inode: "i1", offset: 8000 },
+    goal: { status: "active", phase: "set", condition: "cancel me", checks: 0, source: "transcript" },
+    messages: [...goalActive2.messages],
+  });
+  goalTracker.observe([fromSnap(goalActive3)], { enabled: true, ready: true, now: 40_000 });
+  assert.deepEqual(goalTracker.observe([fromSnap({
+    ...goalActive3,
+    goal: { status: "cleared", condition: "cancel me", checks: 0, source: "transcript" },
+  })], { enabled: true, ready: true, now: 41_000 }), [], "/goal clear must not chime");
+  // Discovery-only Claude screen with active /goal indicator suppresses chimes too.
+  const rule = "─".repeat(80);
+  const goalNav = paneNavigationStatus(
+    { id: "%1", active: true, dead: false, native: { sessionId: "11111111-1111-1111-1111-111111111111", procStart: "1", status: "idle" } },
+    { screen: `◎ /goal active (12s)\n${rule}\n❯ \n${rule}\n` },
+  );
+  assert.equal(goalNav.goalActive, true);
 });

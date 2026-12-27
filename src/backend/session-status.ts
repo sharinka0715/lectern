@@ -1,5 +1,6 @@
 import { classifySessionScreen, isEditorRule, stripTerminalEscapes } from '../core/screen';
 import { countsSummary } from '../core/background-work';
+import { parseGoalIndicator } from '../core/goal-screen';
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { btwMainWorking, readBtw } from '../core/btw-screen';
 import type { NativePresence } from './native-presence';
@@ -16,7 +17,7 @@ export interface PaneStatusEvidence {
   identityError?: string;
 }
 export interface ViewportObservation { screen?: string; styled?: string; error?: string }
-export interface NavigationStatus { status: NavigationSessionStatus; statusDetail?: string; background?: string }
+export interface NavigationStatus { status: NavigationSessionStatus; statusDetail?: string; background?: string; goalActive?: boolean }
 
 /** Claude Code 2.1.348+ lists running monitors and background/scheduled tasks in the footer under the composer
  * ("⏵⏵ accept edits on · 1 monitor · …" / "· 2 background tasks · …"): fallback when native presence still says idle. */
@@ -63,24 +64,26 @@ export function paneNavigationStatus(pane: PaneStatusEvidence | undefined, obser
     classified = { status: 'idle', detail: t('core.waitingMessage') };
   if (classified?.status === 'error') return { status: 'error', statusDetail: classified.detail };
   if (!pane.active) return { status: 'unknown', statusDetail: t('backend.paneWithoutClaude') };
+  const goalActive = !!screen && parseGoalIndicator(screen)?.state === 'active';
+  const withGoal = (result: NavigationStatus): NavigationStatus => goalActive ? { ...result, goalActive: true } : result;
   switch (native?.status) {
-    case 'waiting': return { status: 'waiting', statusDetail: native.waitingFor ? t('backend.waitingFor', { what: native.waitingFor }) : t('backend.waitingInput') };
+    case 'waiting': return withGoal({ status: 'waiting', statusDetail: native.waitingFor ? t('backend.waitingFor', { what: native.waitingFor }) : t('backend.waitingInput') });
     case 'busy':
       // Claude Code also reports busy after its reply while background subagents
       // or workflows run; its screen then shows the empty prompt again.
-      if (classified?.status === 'idle') return { status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundAgents') };
-      return { status: 'working', statusDetail: t('backend.processingRequest') };
+      if (classified?.status === 'idle') return withGoal({ status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundAgents') });
+      return withGoal({ status: 'working', statusDetail: t('backend.processingRequest') });
     case 'shell':
     case 'idle':
       // A concrete dialog/error can appear before delayed native state catches up.
-      if (classified?.status === 'waiting' || classified?.status === 'working') return { status: classified.status, statusDetail: classified.detail };
+      if (classified?.status === 'waiting' || classified?.status === 'working') return withGoal({ status: classified.status, statusDetail: classified.detail });
       // "shell": idle, with background shells still running.
-      if (native.status === 'shell') return { status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundShell') };
+      if (native.status === 'shell') return withGoal({ status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundShell') });
       const footerBackground = claudeFooterBackground(screen);
-      return footerBackground ? { status: 'idle', statusDetail: t('backend.repliedCanType'), background: footerBackground }
-        : { status: 'idle', statusDetail: t('backend.claudeIdle') };
+      return withGoal(footerBackground ? { status: 'idle', statusDetail: t('backend.repliedCanType'), background: footerBackground }
+        : { status: 'idle', statusDetail: t('backend.claudeIdle') });
   }
   if (observation?.error) return { status: 'unknown', statusDetail: observation.error };
   if (!classified) return { status: 'unknown', statusDetail: t('backend.statusUnread') };
-  return { status: classified.status, statusDetail: classified.detail };
+  return withGoal({ status: classified.status, statusDetail: classified.detail });
 }

@@ -148,6 +148,7 @@ import { defaultSettingsFilesState, loadDefaultSettingsFiles, useDefaultSettings
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
 import { CompletionSoundTracker, playCompletionSound, type CompletionTrackInput } from "./completion-sound";
+import { snapshotCompletionMeta } from "../shared/completion-meta";
 import { markLiveCompletionUnread, syncTreeReceiptsFromStorage } from "./sidebar-receipts";
 import { HistoryImportDialog } from "./HistoryImportDialog";
 import type { DiscoverMachine } from "./DiscoverMachinePicker";
@@ -1178,11 +1179,13 @@ function ChatPane({ view, resumes, setResume }: {
       const liveSnap = visibleSnaps.find(item => item?.workspaceId === ws.id && item.sessionId === session.id);
       const observation = soundObservations.get(key);
       const state = sessionSidebarState(session, { snapshot: liveSnap, observation, scanError, unread, agent: ws.agent });
-      const lastMessage = liveSnap?.messages?.at(-1);
-      const interrupted = (lastMessage?.role === "assistant" && lastMessage.interrupted === true) || observation?.interrupted === true;
-      const liveCompletedOffset = liveSnap && liveSnap.status === "idle" && !liveSnap.background && !interrupted
-        && lastMessage?.role === "assistant" && lastMessage.status !== "streaming" && liveSnap.transcriptPosition
-        ? liveSnap.transcriptPosition.offset : observation?.completedReplyOffset;
+      const liveMeta = liveSnap ? snapshotCompletionMeta(liveSnap) : undefined;
+      const interrupted = liveMeta?.interrupted ?? observation?.interrupted === true;
+      const goalActive = liveMeta?.goalActive ?? observation?.goalActive ?? session.goalActive === true;
+      const goalNeedsAttention = liveMeta?.goalNeedsAttention ?? observation?.goalNeedsAttention === true;
+      const nonReplyIdle = liveMeta?.nonReplyIdle ?? observation?.nonReplyIdle === true;
+      const replyKey = liveMeta ? liveMeta.replyKey : observation?.replyKey;
+      const liveCompletedOffset = liveMeta ? liveMeta.completedReplyOffset : observation?.completedReplyOffset;
       const isSettling = settlingChatRef.current === key;
       if (isSettling && liveSnap && liveSnap.status !== "connecting") settledKey = key;
       // Suppress chimes when switching into an existing session or receiving a freshly attached reader's initial state.
@@ -1195,6 +1198,11 @@ function ChatPane({ view, resumes, setResume }: {
         transcriptPosition: liveSnap?.transcriptPosition ?? observation?.transcriptPosition,
         completedReplyOffset: liveCompletedOffset,
         interrupted,
+        goalActive,
+        goalNeedsAttention,
+        nonReplyIdle,
+        hasSnapshot: !!(liveSnap || observation),
+        replyKey,
         suppressTransition,
       });
     };
@@ -1930,6 +1938,9 @@ function ChatPane({ view, resumes, setResume }: {
   }
   async function actOnTurn(action: TurnAction) {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || sending || question || questionBusy) return;
+    if (action.kind === 'rewindTo' || action.kind === 'openRewind' || action.kind === 'checkpoint' || action.kind === 'restore' || action.kind === 'cancelRewind') {
+      settlingChatRef.current = archiveKey(workspace.id, sessionId);
+    }
     keepShownChat();
     setSending(true);
     setError("");

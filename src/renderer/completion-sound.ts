@@ -1,7 +1,7 @@
 import type { CliKind } from "../shared/cli-kinds";
 import type { SidebarSessionState } from "./sidebar-status";
 
-export type SoundPhase = "working" | "sleeping" | "waiting" | "background" | "idle" | "history" | "error" | "unknown";
+export type SoundPhase = "working" | "goal" | "sleeping" | "waiting" | "background" | "idle" | "history" | "error" | "unknown";
 
 export interface CompletionTrackInput {
   key: string;
@@ -15,6 +15,16 @@ export interface CompletionTrackInput {
   completedReplyOffset?: number;
   /** True when the latest assistant message on an active snapshot was interrupted by the user. */
   interrupted?: boolean;
+  /** True while an autonomous /goal loop is continuing (not met, failed, paused, or cleared). */
+  goalActive?: boolean;
+  /** True when a /goal ended or paused in a state requiring user intervention (met, failed, or paused). */
+  goalNeedsAttention?: boolean;
+  /** True when idle resulted from a non-reply action (rewind/stop restored draft, compact, model switch, trust, takeover). */
+  nonReplyIdle?: boolean;
+  /** True when backed by a live reader snapshot or SidebarStatusObservation (enables replyKey verification). */
+  hasSnapshot?: boolean;
+  /** Stable identity of the newest completed non-interrupted assistant reply on the snapshot. */
+  replyKey?: string;
   /** True when the session was just selected/switched to or received a reader's initial snapshot (sync state silently, never chime). */
   suppressTransition?: boolean;
 }
@@ -30,17 +40,27 @@ interface SessionRecord {
   phase: SoundPhase;
   inode?: string;
   seenCompleted: number;
+  seenReplyKeys: Set<string>;
   lastChimedAt?: number;
 }
 
 const DISCOVERY_CATCHUP_MS = 15_000;
 const AUTO_PLAY_COOLDOWN_MS = 250;
+const MAX_SEEN_REPLY_KEYS = 64;
 
-export function soundPhaseOf(state: CompletionTrackInput["state"]): SoundPhase {
+function rememberReplyKey(keys: Set<string>, replyKey: string | undefined) {
+  if (!replyKey) return;
+  keys.delete(replyKey);
+  keys.add(replyKey);
+  while (keys.size > MAX_SEEN_REPLY_KEYS) keys.delete(keys.values().next().value!);
+}
+
+export function soundPhaseOf(state: CompletionTrackInput["state"], goalActive = false): SoundPhase {
   if (state.loading) return "unknown";
   if (state.dot === "error" || state.kind === "error") return "error";
   if (state.dot === "waiting" || state.kind === "waiting") return "waiting";
   if (state.sleeping) return "sleeping";
+  if (goalActive && (state.kind === "working" || (state.kind === "idle" && state.live === true))) return "goal";
   if (state.kind === "working") return "working";
   if (state.kind === "idle" && state.live === true) return state.background ? "background" : "idle";
   if (state.kind === "history") return "history";
@@ -69,7 +89,7 @@ export class CompletionSoundTracker {
 
     for (const input of inputs) {
       present.add(input.key);
-      const phase = soundPhaseOf(input.state);
+      const phase = soundPhaseOf(input.state, input.goalActive);
       const prev = this.sessions.get(input.key);
       const inode = input.progress?.inode ?? input.transcriptPosition?.inode;
       const completed = Math.max(input.progress?.completedThrough ?? -1, input.completedReplyOffset ?? -1);
@@ -78,9 +98,12 @@ export class CompletionSoundTracker {
       const snapOffset = input.transcriptPosition?.offset;
 
       if (!prev) {
-        // Seed with all bytes already present on disk/snapshot so existing replies never false-fire later.
+        // Seed with all bytes and reply keys already present on disk/snapshot so existing replies never false-fire later.
+        // Leave replyKey unseeded while in an active /goal loop so its final met/paused answer can chime when it ends.
         const initialCompleted = Math.max(completedOffset ?? 0, eofOffset);
-        this.sessions.set(input.key, { phase, inode, seenCompleted: initialCompleted });
+        const seenReplyKeys = new Set<string>();
+        if (phase !== "goal") rememberReplyKey(seenReplyKeys, input.replyKey);
+        this.sessions.set(input.key, { phase, inode, seenCompleted: initialCompleted, seenReplyKeys });
         continue;
       }
 
@@ -89,15 +112,22 @@ export class CompletionSoundTracker {
       if (phase === "unknown") continue;
 
       const sameInode = !prev.inode || !inode || prev.inode === inode;
+      // File truncation/rewind (progress.reset === true) is never a completed reply.
       const progressAdvanced = completedOffset !== undefined
-        && ((sameInode && completedOffset > prev.seenCompleted) || (!sameInode && input.progress?.reset === true));
+        && input.progress?.reset !== true
+        && sameInode && completedOffset > prev.seenCompleted;
       const inCatchupWindow = prev.lastChimedAt !== undefined && now - prev.lastChimedAt >= 0 && now - prev.lastChimedAt < DISCOVERY_CATCHUP_MS;
+      const hasNewSnapshotReply = !input.hasSnapshot || (input.replyKey !== undefined && !prev.seenReplyKeys.has(input.replyKey));
 
       let fired = false;
-      if (canEmit && phase === "idle" && !input.interrupted && !input.suppressTransition) {
+      if (canEmit && phase === "idle" && !input.interrupted && !input.nonReplyIdle && !input.suppressTransition && hasNewSnapshotReply) {
         if (prev.phase === "working") {
           fired = true;
+        } else if (prev.phase === "goal" && input.goalNeedsAttention === true) {
+          fired = true;
         } else if (progressAdvanced && !inCatchupWindow && (prev.phase === "idle" || prev.phase === "waiting" || prev.phase === "background")) {
+          fired = true;
+        } else if (input.hasSnapshot && prev.phase === "background" && !inCatchupWindow) {
           fired = true;
         }
       }
@@ -111,17 +141,18 @@ export class CompletionSoundTracker {
       const nextInode = inode ?? prev.inode;
       const baseCompleted = nextInode && prev.inode && nextInode !== prev.inode ? 0 : prev.seenCompleted;
       // On entering background, record the turn's EOF so cancelling/clearing background work without a new reply
-      // never false-chimes on the earlier turn; while staying in background, keep seenCompleted frozen so a fast
-      // wakeup reply whose transcript lands one poll before the finished task clears off screen still chimes.
+      // never false-chimes on the earlier turn; while staying in background or active /goal, keep seen state frozen
+      // so a fast wakeup reply or final goal reply still chimes once it lands cleanly.
       const stayingBackground = phase === "background" && prev.phase === "background";
       const enteringBackground = phase === "background" && prev.phase !== "background";
       const nextCompleted = Math.max(
         baseCompleted,
-        stayingBackground ? 0 : (completedOffset ?? 0),
+        stayingBackground || phase === "goal" ? 0 : (completedOffset ?? 0),
         phase === "idle" || enteringBackground ? eofOffset : 0,
       );
-      const nextChimedAt = fired ? now : phase === "working" ? undefined : prev.lastChimedAt;
-      this.sessions.set(input.key, { phase, inode: nextInode, seenCompleted: nextCompleted, lastChimedAt: nextChimedAt });
+      if (phase === "idle" || enteringBackground) rememberReplyKey(prev.seenReplyKeys, input.replyKey);
+      const nextChimedAt = fired ? now : (phase === "working" || phase === "goal") ? undefined : prev.lastChimedAt;
+      this.sessions.set(input.key, { phase, inode: nextInode, seenCompleted: nextCompleted, seenReplyKeys: prev.seenReplyKeys, lastChimedAt: nextChimedAt });
     }
 
     if (options.ready) {

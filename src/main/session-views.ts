@@ -1,4 +1,5 @@
 import { isValidViewSlot, type ResumeOptions, type SessionSnapshot, type SidebarStatusUpdate, type TerminalFrameEvent, type ViewSlot } from '../shared/types';
+import { snapshotCompletionMeta } from '../shared/completion-meta';
 import { Controller } from './controller';
 import { t } from '../shared/i18n';
 
@@ -101,18 +102,18 @@ export class SessionViews {
     // When its screen was read: the sidebar weighs it against discovery's own reading of the screen (sidebar-status.ts).
     // A CLI whose screen is read through its adapter (Codex CLI) leaves screenCapturedAt out: now, just after that read.
     const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
-    const lastMessage = snapshot.messages.at(-1);
-    const interrupted = lastMessage?.role === 'assistant' && lastMessage.interrupted === true;
-    const completedReplyOffset = status === 'idle' && !background && !interrupted
-      && lastMessage?.role === 'assistant' && lastMessage.status !== 'streaming' && snapshot.transcriptPosition
-      ? snapshot.transcriptPosition.offset : undefined;
+    const meta = snapshotCompletionMeta(snapshot);
     const isInitial = !reader.hasEmittedStatus;
     const observation = paneId && status !== 'connecting' && status !== 'offline'
       ? { paneId, status, navigationStatus, navigationStatusDetail, ...(sleeping && { sleeping: true }), background,
         ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }),
-        ...(interrupted && { interrupted: true }),
+        ...(meta.interrupted && { interrupted: true }),
+        ...(meta.goalActive && { goalActive: true }),
+        ...(meta.goalNeedsAttention && { goalNeedsAttention: true }),
+        ...(meta.nonReplyIdle && { nonReplyIdle: true }),
+        ...(meta.replyKey && { replyKey: meta.replyKey }),
         ...(isInitial && { initial: true }),
-        ...(completedReplyOffset !== undefined && { completedReplyOffset }),
+        ...(meta.completedReplyOffset !== undefined && { completedReplyOffset: meta.completedReplyOffset }),
         ...(snapshot.transcriptPosition && { transcriptPosition: snapshot.transcriptPosition }),
         error, at } : undefined;
     const previous = reader.sidebarStatus?.observation;
@@ -123,6 +124,10 @@ export class SessionViews {
         previous?.sleeping === observation?.sleeping &&
         previous?.background === observation?.background && previous?.error === observation?.error &&
         previous?.interrupted === observation?.interrupted &&
+        previous?.goalActive === observation?.goalActive &&
+        previous?.goalNeedsAttention === observation?.goalNeedsAttention &&
+        previous?.nonReplyIdle === observation?.nonReplyIdle &&
+        previous?.replyKey === observation?.replyKey &&
         previous?.completedReplyOffset === observation?.completedReplyOffset &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&

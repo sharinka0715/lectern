@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { draftMember, editMember, folderGroupKey, folderGroups, groupListed, groupOf, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from '../src/renderer/sidebar-merge';
-import { loadDesktopState, orderProjects, reorderedWithin, type ConnectionProfile } from '../src/renderer/desktop-state';
+import { desktopState, loadDesktopState, moveMachine, moveProject, orderMachines, orderProjects, reorderedWithin, setDesktop, type ConnectionProfile } from '../src/renderer/desktop-state';
 import { workspaceMachines } from '../src/renderer/workspace-machines';
 import type { SessionInfo, Workspace } from '../src/shared/types';
 
@@ -47,8 +47,33 @@ test('dragging a row moves its whole group; each group\'s folders end up togethe
   const [app, others, far] = groups.map(group => group.key);
   assert.deepEqual(movedGroupOrder(ordered, groups, app, others), ['other', 'cc', 'ag', 'cx', 'remote'], 'down: after the target');
   assert.deepEqual(movedGroupOrder(ordered, groups, far, app), ['remote', 'cc', 'ag', 'cx', 'other'], 'up: before the target');
+  // Explicit drop edge matches visual insertion line whether dragging up or down.
+  assert.deepEqual(movedGroupOrder(ordered, groups, far, others, 'after'), ['cc', 'ag', 'cx', 'other', 'remote'], 'up onto bottom half: below target');
+  assert.deepEqual(movedGroupOrder(ordered, groups, far, others, 'before'), ['cc', 'ag', 'cx', 'remote', 'other'], 'up onto top half: above target');
+  assert.deepEqual(movedGroupOrder(ordered, groups, app, others, 'before'), ['cc', 'ag', 'cx', 'other', 'remote'], 'down onto top half: above target');
+  assert.deepEqual(movedGroupOrder(ordered, groups, app, others, 'after'), ['other', 'cc', 'ag', 'cx', 'remote'], 'down onto bottom half: below target');
   assert.equal(movedGroupOrder(ordered, groups, app, app), undefined);
   assert.equal(movedGroupOrder(ordered, groups, app, 'missing'), undefined);
+});
+
+test('explicit before/after drop edges place folders and machines exactly where the indicator line sits', () => {
+  setDesktop({ projectOrder: ['a', 'b', 'c', 'd'], machineOrder: ['m1', 'm2', 'm3'] });
+  // Dragging d (below) onto bottom half of b places d right AFTER b, not above b.
+  moveProject(['a', 'b', 'c', 'd'], 'd', 'b', 'after');
+  assert.deepEqual(desktopState().projectOrder, ['a', 'b', 'd', 'c']);
+  // Dragging d onto top half of b places d right BEFORE b.
+  moveProject(['a', 'b', 'd', 'c'], 'd', 'b', 'before');
+  assert.deepEqual(desktopState().projectOrder, ['a', 'd', 'b', 'c']);
+  // Dragging a (above) onto top half of c places a BEFORE c; bottom half places a AFTER c.
+  moveProject(['a', 'd', 'b', 'c'], 'a', 'c', 'before');
+  assert.deepEqual(desktopState().projectOrder, ['d', 'b', 'a', 'c']);
+  moveProject(['d', 'b', 'a', 'c'], 'd', 'c', 'after');
+  assert.deepEqual(desktopState().projectOrder, ['b', 'a', 'c', 'd']);
+  // Machines obey the exact same edge placement and persistence.
+  moveMachine(['m1', 'm2', 'm3'], 'm3', 'm1', 'after');
+  assert.deepEqual(desktopState().machineOrder, ['m1', 'm3', 'm2']);
+  assert.deepEqual(orderMachines([{ key: 'm1' }, { key: 'm2' }, { key: 'm3' }], desktopState().machineOrder).map(m => m.key), ['m1', 'm3', 'm2']);
+  assert.deepEqual(loadDesktopState({ getItem: () => JSON.stringify({ machineOrder: ['m3', 'm1'] }) }).machineOrder, ['m3', 'm1']);
 });
 
 test('a new chat starts in the current CLI\'s folder, else the one with the newest conversation, else the first', () => {

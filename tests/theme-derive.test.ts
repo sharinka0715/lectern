@@ -44,7 +44,7 @@ for (const id of presetIds) {
 
 test('classic and sky apply the prescribed tweaks and sky keeps the send button color', () => {
   const classic = resolveTheme(presetDefinition('classic'));
-  assert.equal(classic.light['rail-selected'], '#ebebeb');
+  assert.equal(classic.light['rail-selected'], '#d1d1d1');
   for (const mode of modes) assert.equal(classic[mode]['rail-ice'], classic[mode].text);
   const sky = resolveTheme(presetDefinition('sky'));
   assert.equal(sky.light['rail-selected'], '#f8fbfe');

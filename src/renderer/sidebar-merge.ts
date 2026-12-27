@@ -68,11 +68,12 @@ export function mergedConnections(connections: readonly ConnectionProfile[]): Co
  * group's folders end up side by side. `ordered`: every folder's id in the sidebar's order; `groups`: every group, in
  * that order. Undefined when there is nothing to move.
  */
-export function movedGroupOrder(ordered: readonly string[], groups: readonly FolderGroup[], from: string, to: string): string[] | undefined {
+export function movedGroupOrder(ordered: readonly string[], groups: readonly FolderGroup[], from: string, to: string, edge?: "before" | "after"): string[] | undefined {
   const keys = groups.map(group => group.key);
   if (from === to || !keys.includes(from) || !keys.includes(to)) return;
   const next = keys.filter(key => key !== from);
-  next.splice(keys.indexOf(to), 0, from);
+  const at = edge ? next.indexOf(to) + (edge === "after" ? 1 : 0) : keys.indexOf(to);
+  next.splice(at, 0, from);
   const byKey = new Map(groups.map(group => [group.key, group]));
   const rank = new Map(ordered.map((id, index) => [id, index]));
   const position = (workspace: Workspace) => rank.get(workspace.id) ?? Infinity;

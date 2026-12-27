@@ -350,14 +350,14 @@ try {
   await openDemoChat();
   await openSettings();
   await card('经典').click();
-  await waitColor('rail-selected', '#ebebeb');
+  await waitColor('rail-selected', '#d1d1d1');
   await closeSettings();
   await page.waitForFunction(expected => {
     const row = document.querySelector('.sidebar-tree .session-row.active');
     if (!row || document.documentElement.dataset.sidebarStyle !== 'flat') return false;
     const style = getComputedStyle(row);
     return style.backgroundColor === expected && style.boxShadow === 'none';
-  }, rgb('#ebebeb'));
+  }, rgb('#d1d1d1'));
   await openSettings();
   await card('纸张').click();
   await closeSettings();

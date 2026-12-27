@@ -148,6 +148,10 @@
   margin-bottom: -1px;
   background: var(--page-surface);
   color: var(--page-text);
+  font-weight: var(--fw-medium);
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--rail-edge) 80%, transparent),
+    inset -1px 0 0 color-mix(in srgb, var(--rail-edge) 80%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--rail-edge) 80%, transparent);
 }
 /* Split-pair secondary active tab: quiet warm blend + 12px split glyph (no loud blue fill). */
 .window-tabs .chat-tab[data-split-secondary] {

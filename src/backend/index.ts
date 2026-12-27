@@ -500,7 +500,7 @@ ${presenceReadScript(location.claudeDir)}`;
       if (!selections.has(session.id)) continue;
       const pane = selections.get(session.id), cached = pane && fresh.get(pane.id);
       const observed = cached ?? paneNavigationStatus(pane, pane ? viewports.get(pane.id) : undefined);
-      Object.assign(session, { background: undefined }, observed);
+      Object.assign(session, { background: undefined, goalActive: undefined }, observed);
       if (pane && !cached && viewports.get(pane.id)?.screen !== undefined) this.rememberNavigation(workspace, pane, observed, now);
     }
     diagnostic.event('backend.navigation_status.result', { workspaceId: workspace.id, sessionCount: sessions.length, states: sessions.map(session => ({ sessionId: session.id, paneId: session.paneId, status: session.status, statusDetail: session.statusDetail, background: session.background })) }, 'debug');
@@ -1800,8 +1800,8 @@ ${after}`;
     }
     if (this.physicalPages.get(key)?.key !== layout?.key) throw new Error(t('backend.resumedHistoryChanged'));
     if (this.readGenerations.get(key) === generation) this.cursors.set(key, { offset: nextOffset, inode, skipPartial, stamp: window.stamp, guard: window.guard });
-    const currentSession: SessionInfo = { ...session, paneId: pane?.active ? pane.id : undefined, mapping: pane?.active ? (pane.managed ? 'exact' : 'manual') : 'unbound', background: undefined, ...paneNavigationStatus(pane, pane ? { screen: viewport, styled: styledViewport, error: viewportError } : undefined) };
-    if (pane && capturedAt && !viewportError) this.rememberNavigation(workspace, pane, { status: currentSession.status!, statusDetail: currentSession.statusDetail, background: currentSession.background }, capturedAt);
+    const currentSession: SessionInfo = { ...session, paneId: pane?.active ? pane.id : undefined, mapping: pane?.active ? (pane.managed ? 'exact' : 'manual') : 'unbound', background: undefined, goalActive: undefined, ...paneNavigationStatus(pane, pane ? { screen: viewport, styled: styledViewport, error: viewportError } : undefined) };
+    if (pane && capturedAt && !viewportError) this.rememberNavigation(workspace, pane, { status: currentSession.status!, statusDetail: currentSession.statusDetail, background: currentSession.background, ...(currentSession.goalActive && { goalActive: true }) }, capturedAt);
     diagnostic.event('backend.jsonl.read', { workspaceId: workspace.id, sessionId, path: session.path ?? candidates[0], pathInferred: !session.path, inode, offset, windowBytes: window.data.length, selectedBytes: jsonl.length, fileSize: size, olderBefore: page?.olderCursor?.before, ...summarize(jsonl), reset, hasMore: nextOffset < size, generation, cursorCommitted: this.readGenerations.get(key) === generation }, 'debug');
     if (this.sessions.get(key) === session) this.sessions.set(key, currentSession);
     const directoryTrust = this.directoryTrust.observe({ workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${this.configRevision(workspace.id)}` }, { paneId: pane?.id, active: !!pane?.active && !viewportError, viewport, cwdAliases: location.cwdAliases });

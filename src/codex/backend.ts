@@ -35,6 +35,7 @@ import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentC
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
 import { codexBoxHolds, codexGuardGap, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
+import { codexGoalIndicator } from './goal';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexExecutionMode, codexObservation } from './observation';
 import { credentialStampScript, parseCredentialStamp } from '../backend/account-scripts';
@@ -295,13 +296,14 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
   }
   /** A running pane's state by its screen (a dialog waits, the busy row works), with the background terminals Codex lists
    * over its box (`background`, as Claude Code's discovery gives it: the sidebar shows it for a conversation not open). */
-  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background'> {
+  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background' | 'goalActive'> {
     if (!codexAlive(pane)) return { status: 'history' };
     if (!capture?.trim()) return { status: 'unknown' };
     const screen = parseCodexScreen(capture), status = codexScreenStatus(screen, pane.title);
     const sleeping = status === 'working' && screen.hints?.persistent === 'sleeping';
     const background = status === 'idle' ? countsSummary({ shells: screen.backgroundTerminals ?? 0, agents: 0, monitors: 0, workflows: 0 }) : undefined;
-    return { status, ...(sleeping && { sleeping: true }), ...(background && { background }) };
+    const goalActive = codexGoalIndicator(screen).indicator?.state === 'active';
+    return { status, ...(sleeping && { sleeping: true }), ...(background && { background }), ...(goalActive && { goalActive: true }) };
   }
   /** Idle live conversations whose subagents still run: the sidebar's background count with the screen's terminals
    * (`shells`, by pane), as the open conversation's (activity-backend.ts runningSubagents). */

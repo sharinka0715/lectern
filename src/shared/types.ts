@@ -118,6 +118,8 @@ export interface SessionInfo {
   statusDetail?: string;
   /** Codex CLI: Persistent turn currently paused in a timed wait (clock.sleep / ∞ Sleeping), not actively generating. */
   sleeping?: boolean;
+  /** Live /goal loop is autonomously continuing (not met, failed, paused, or cleared); suppresses completion chimes. */
+  goalActive?: boolean;
   /** The reply is done but background shells, subagents, monitors or workflows still run. */
   background?: string;
   /** When discovery read the screen `status` comes from (ms, this machine's clock; Codex CLI): the sidebar takes it over
@@ -620,6 +622,14 @@ export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId'
   at?: number;
   /** True when the latest assistant message was interrupted by the user (Esc / refused permission). */
   interrupted?: boolean;
+  /** True while a /goal loop is autonomously continuing (not met, failed, paused, or cleared). */
+  goalActive?: boolean;
+  /** True when a /goal explicitly ended or paused and needs user attention (met, failed, or paused). */
+  goalNeedsAttention?: boolean;
+  /** True when idle resulted from a non-reply action (rewind/stop restored draft, compact, model switch, trust, takeover). */
+  nonReplyIdle?: boolean;
+  /** Stable identity of the newest completed non-interrupted assistant reply (prevents false chimes on rewind/bookkeeping). */
+  replyKey?: string;
   /** True on the first non-connecting observation of a freshly created reader (not a live state transition). */
   initial?: boolean;
   /** Transcript EOF offset of a proven finished, non-interrupted reply (aligned with unread receipts & completion chimes). */

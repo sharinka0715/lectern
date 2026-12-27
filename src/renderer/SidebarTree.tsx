@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
 import { cliOf } from "../shared/cli-kinds";
 import { folderGroups, groupListed, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from "./sidebar-merge";
@@ -6,7 +6,7 @@ import { agentMarks } from "./agent-marks";
 import { agentLabel } from "./agents";
 import { Laptop, FolderPlus, LogIn } from "lucide-react";
 import "./machine-tree.css";
-import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, maxPinnedSessions, moveProject, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
+import { archiveKey, beginChatDrag, collapseGroup, collapseMachine, endChatDrag, listFolder, listGroup, machineDragType, maxPinnedSessions, moveMachine, moveProject, orderMachines, orderProjects, pinSession, setDesktop, unpinSession, useDesktopState, workspaceDragType, type ConnectionProfile,
   type ChatTarget, type SidebarFolds, type SidebarGroup, type SidebarSortMode } from "./desktop-state";
 import {
   Activity,
@@ -62,9 +62,23 @@ export function SidebarSortButton({ mode }: { mode: SidebarSortMode }) {
   </button>;
 }
 
-function MachineSection({ machine, searchOpen, demo, add, login, menu, connection, onNavigate, onOpen, children }: {
+type DropEdge = "before" | "after";
+function dropEdgeOf(event: DragEvent<HTMLElement>, fallback?: DropEdge): DropEdge {
+  const rect = event.currentTarget.getBoundingClientRect();
+  if (event.clientY > 0 || rect.height === 0) return event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+  return fallback ?? "after";
+}
+
+function MachineSection({ machine, searchOpen, demo, add, login, menu, connection, onNavigate, onOpen, dragOver, onDragStart, onDragOver, onDragLeave, onDragEnd, onDrop, children }: {
   machine: WorkspaceMachine; searchOpen: boolean; demo: boolean; add(): void; login?(): void; menu?: SidebarMenuActions;
-  connection?: MachineConnection; onNavigate?(): void; onOpen?(): void; children: ReactNode;
+  connection?: MachineConnection; onNavigate?(): void; onOpen?(): void;
+  dragOver?: DropEdge;
+  onDragStart?(event: DragEvent<HTMLDivElement>): void;
+  onDragOver?(event: DragEvent<HTMLDivElement>): void;
+  onDragLeave?(event: DragEvent<HTMLDivElement>): void;
+  onDragEnd?(): void;
+  onDrop?(event: DragEvent<HTMLDivElement>): void;
+  children: ReactNode;
 }) {
   // Kept in the preferences: a machine stays folded across sort modes and restarts.
   const collapsed = useDesktopState().sidebarFolds.collapsedMachines.includes(machine.key);
@@ -80,8 +94,11 @@ function MachineSection({ machine, searchOpen, demo, add, login, menu, connectio
   const agents = [...new Set(machine.folders.map(cliOf))];
   const lacks = hostMissing(useHostTools()(machine.endpoint), agents.length ? agents : undefined);
   return <section className="machine-section" aria-label={machine.name} data-machine-key={machine.key} data-connection={remote ? connection?.state : undefined}
-    data-missing-tools={lacks.join(" ") || undefined}>
-    <div className="machine-heading" onContextMenu={menu && (event => {
+    data-missing-tools={lacks.join(" ") || undefined} data-drag-over={dragOver}
+    onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <div className="machine-heading" draggable
+      onDragStart={onDragStart} onDragEnd={onDragEnd}
+      onContextMenu={menu && (event => {
       const actions = { ...menu, addFolder: () => { setCollapsed(false); add(); } };
       const state = disconnected ? "disconnected" : undefined;
       const updated = remote && !demo && !disconnected
@@ -434,7 +451,10 @@ export const SidebarTree = memo(function SidebarTree({
 }) {
   const prefs = useDesktopState();
   const connectionOf = useMachineConnections();
-  const [over,setOver] = useState("");
+  const [over, setOver] = useState<{ id: string; edge: DropEdge } | null>(null);
+  const draggingFolder = useRef<{ id: string; machineKey: string } | null>(null);
+  const [overMachine, setOverMachine] = useState<{ key: string; edge: DropEdge } | null>(null);
+  const draggingMachine = useRef("");
   const [rename, setRename] = useState<{ workspaceId: string; session: SessionInfo } | null>(null);
   const resumedOnly = prefs.sidebarResumedOnly;
   const initialSessions = prefs.sidebarInitialCount;
@@ -469,7 +489,7 @@ export const SidebarTree = memo(function SidebarTree({
   const pinLimitReached = prefs.pinnedSessions.length >= maxPinnedSessions;
   const available = (workspace: Workspace) => (states[workspace.id]?.data?.sessions ?? []).filter(s => s.paneId || !archived.has(archiveKey(workspace.id, s.id)));
   const listed = (workspace: Workspace) => available(workspace).filter(s => !pinned.has(archiveKey(workspace.id, s.id)));
-  const machines = workspaceMachines(platform, demo ? [] : merged ? mergedConnections(connections) : connections, ordered);
+  const machines = orderMachines(workspaceMachines(platform, demo ? [] : merged ? mergedConnections(connections) : connections, ordered), prefs.machineOrder);
   // Every group in the sidebar's order (a drag reorders them all); a machine's are those of its folders. Apart, each
   // folder is a group of its own.
   const allGroups = merged ? folderGroups(ordered) : ordered.map(workspace => ({ key: workspace.id, members: [workspace], lead: workspace }));
@@ -574,7 +594,25 @@ export const SidebarTree = memo(function SidebarTree({
       </div> : visible.map(({ machine, groups: machineGroups, machineMatch }) => <MachineSection key={machine.key} machine={machine}
         searchOpen={!!query} demo={demo} add={() => onAddFolder(machine)} login={onLogin && (() => onLogin(machine))} menu={menuActions}
         connection={connectionOf(machine.key)} onNavigate={onNavigateMachine && (() => onNavigateMachine(machine))}
-        onOpen={onOpenMachine && (() => onOpenMachine(machine))}>
+        onOpen={onOpenMachine && (() => onOpenMachine(machine))}
+        dragOver={overMachine?.key === machine.key ? overMachine.edge : undefined}
+        onDragStart={e => { draggingMachine.current = machine.key; e.dataTransfer.setData(machineDragType, machine.key); e.dataTransfer.effectAllowed = "move"; }}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes(machineDragType) || draggingMachine.current === machine.key) return;
+          e.preventDefault(); e.dataTransfer.dropEffect = "move";
+          const edge = dropEdgeOf(e, overMachine?.key === machine.key ? overMachine.edge : undefined);
+          setOverMachine(cur => cur?.key === machine.key && cur.edge === edge ? cur : { key: machine.key, edge });
+        }}
+        onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOverMachine(cur => cur?.key === machine.key ? null : cur); }}
+        onDragEnd={() => { draggingMachine.current = ""; setOverMachine(null); }}
+        onDrop={e => {
+          if (!e.dataTransfer.types.includes(machineDragType)) return;
+          e.preventDefault();
+          const edge = dropEdgeOf(e, overMachine?.key === machine.key ? overMachine.edge : undefined);
+          const from = e.dataTransfer.getData(machineDragType) || draggingMachine.current;
+          draggingMachine.current = ""; setOverMachine(null);
+          if (from && from !== machine.key) moveMachine(machines.map(item => item.key), from, machine.key, edge);
+        }}>
         {machineGroups.map(group => {
         // Apart, the group is the one folder (and its row is drawn as it always was); merged, its CLIs' folders.
         const { members, lead: workspace } = group, ids = new Set(members.map(member => member.id));
@@ -617,7 +655,32 @@ export const SidebarTree = memo(function SidebarTree({
         const listing = members.filter(member => member.historyScan !== false && !states[member.id]?.error);
         const childrenId = `workspace-children-${workspace.id}`;
         return (
-          <div className="workspace-tree-group" key={group.key}>
+          <div
+            className="workspace-tree-group"
+            key={group.key}
+            data-drag-over={over?.id === workspace.id ? over.edge : undefined}
+            onDragOver={e => {
+              if (!e.dataTransfer.types.includes(workspaceDragType)) return;
+              if (draggingFolder.current && (draggingFolder.current.id === workspace.id || draggingFolder.current.machineKey !== machine.key)) return;
+              e.preventDefault(); e.dataTransfer.dropEffect = "move";
+              const edge = dropEdgeOf(e, over?.id === workspace.id ? over.edge : undefined);
+              setOver(cur => cur?.id === workspace.id && cur.edge === edge ? cur : { id: workspace.id, edge });
+            }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(cur => cur?.id === workspace.id ? null : cur); }}
+            onDrop={e => {
+              if (!e.dataTransfer.types.includes(workspaceDragType)) return;
+              e.preventDefault();
+              const edge = dropEdgeOf(e, over?.id === workspace.id ? over.edge : undefined);
+              const from = e.dataTransfer.getData(workspaceDragType) || draggingFolder.current?.id || "";
+              draggingFolder.current = null; setOver(null);
+              if (!from || from === workspace.id) return;
+              if (!merged) { if (machine.folders.some(w => w.id === from)) moveProject(ordered.map(w => w.id), from, workspace.id, edge); return; }
+              // Merged: the dragged row's whole group moves (sidebar-merge.ts movedGroupOrder), within its machine.
+              const dragged = groupsOf(machine).find(item => item.lead.id === from);
+              const order = dragged && movedGroupOrder(ordered.map(w => w.id), allGroups, dragged.key, group.key, edge);
+              if (order) setDesktop({ projectOrder: order });
+            }}
+          >
             <div
               className={`workspace-row${ids.has(workspaceId) ? " active" : ""}`}
               data-workspace-id={workspace.id}
@@ -626,14 +689,8 @@ export const SidebarTree = memo(function SidebarTree({
               data-status={folderStatus}
               data-split-open={splitMark}
               draggable
-              data-drag-over={over === workspace.id || undefined}
-              onDragStart={e=>{e.dataTransfer.setData(workspaceDragType,workspace.id);e.dataTransfer.effectAllowed="move";}}
-              onDragOver={e=>{if(e.dataTransfer.types.includes(workspaceDragType)){e.preventDefault();e.dataTransfer.dropEffect="move";setOver(workspace.id);}}}
-              onDragLeave={()=>setOver("")} onDragEnd={()=>setOver("")}
-              onDrop={e=>{if(e.dataTransfer.types.includes(workspaceDragType)){e.preventDefault();setOver("");const from=e.dataTransfer.getData(workspaceDragType);if(!merged){if(machine.folders.some(w=>w.id===from))moveProject(ordered.map(w=>w.id),from,workspace.id);return;}
-                // Merged: the dragged row's whole group moves (sidebar-merge.ts movedGroupOrder), within its machine.
-                const dragged=groupsOf(machine).find(item=>item.lead.id===from);
-                const order=dragged&&movedGroupOrder(ordered.map(w=>w.id),allGroups,dragged.key,group.key);if(order)setDesktop({projectOrder:order});}}}
+              onDragStart={e => { draggingFolder.current = { id: workspace.id, machineKey: machine.key }; e.dataTransfer.setData(workspaceDragType, workspace.id); e.dataTransfer.effectAllowed = "move"; }}
+              onDragEnd={() => { draggingFolder.current = null; setOver(null); }}
               onContextMenu={menuActions && (event => showContextMenu(event, folderMenu(workspace, open, { ...menuActions, toggle,
                 collapseSessions: collapsible ? collapseSessions : undefined }, merged ? members : undefined), workspace.name))}
             >

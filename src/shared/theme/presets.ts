@@ -98,7 +98,7 @@ export function paperPalette(mode: Mode): Palette {
 type BaseColors = readonly [string, string, string, string, string, string, string, string];
 const BASES = {
   classic: {
-    light: ['#ffffff', '#f9f9f9', '#0d0d0d', '#2d67c5', '#0d0d0d', '#16a34a', '#c27c0e', '#d93025'],
+    light: ['#ffffff', '#e5e5e5', '#0d0d0d', '#2d67c5', '#0d0d0d', '#16a34a', '#c27c0e', '#d93025'],
     dark: ['#212121', '#171717', '#ececec', '#7cacf8', '#ececec', '#4ade80', '#f0b54a', '#f87171'],
   },
   bamboo: {
@@ -119,17 +119,17 @@ type DerivedTokenName = Exclude<CssToken, BaseToken>;
 export const TWEAKS: Partial<Record<Exclude<PresetId, 'paper'>, Partial<Record<DerivedTokenName, Tweak>>>> = {
   classic: {
     'rail-ice': { copy: 'text', deps: ['text'] },
-    'rail-hover': { light: '#f0f0f0', deps: ['rail', 'text'] },
-    'rail-selected': { light: '#ebebeb', deps: ['rail', 'text'] },
-    'rail-line': { light: '#e6e6e6', deps: ['rail', 'text'] },
-    'rail-edge': { light: '#ececec', deps: ['rail', 'text'] },
+    'rail-hover': { light: '#dadada', deps: ['rail', 'text'] },
+    'rail-selected': { light: '#d1d1d1', deps: ['rail', 'text'] },
+    'rail-line': { light: '#cccccc', deps: ['rail', 'text'] },
+    'rail-edge': { light: '#d4d4d4', deps: ['rail', 'text'] },
     line: { light: '#ececec', deps: ['rail', 'text'] },
     'line-strong': { light: '#d9d9d9', deps: ['rail', 'text'] },
     hover: { light: '#f4f4f4', deps: ['rail', 'text'] },
     selected: { light: '#ececec', deps: ['rail', 'text'] },
     bubble: { light: '#f3f3f3', deps: ['rail', 'text'] },
     'surface-muted': { light: '#f7f7f7', deps: ['rail', 'text'] },
-    'surface-sunken': { light: '#f9f9f9', deps: ['rail'] },
+    'surface-sunken': { light: '#f5f5f5', deps: ['rail'] },
   },
   sky: {
     'rail-hover': { light: '#d1ddf1', deps: ['rail'] },

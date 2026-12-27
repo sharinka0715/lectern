@@ -269,6 +269,7 @@ export interface DesktopState extends ChatLayout, PreviewSettings {
   /** Each pane's open conversations, in tab order; `panes[view]` is the shown one (chat-tabs.ts). */
   tabs: Record<ChatView, ChatTarget[]>;
   projectOrder: string[];
+  machineOrder: string[];
   connections: ConnectionProfile[];
   /** Conversations hidden from the sidebar; restorable from Settings → 回收站. */
   archivedSessions: ArchivedSession[];
@@ -327,6 +328,7 @@ const defaults: DesktopState = {
   panes: { primary: null, secondary: null },
   tabs: { primary: [], secondary: [] },
   projectOrder: [],
+  machineOrder: [],
   connections: [],
   archivedSessions: [],
   pinnedSessions: [],
@@ -599,6 +601,9 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       })(),
       projectOrder: Array.isArray(p.projectOrder)
         ? p.projectOrder.filter((s: unknown) => typeof s === "string")
+        : [],
+      machineOrder: Array.isArray(p.machineOrder)
+        ? p.machineOrder.filter((s: unknown) => typeof s === "string")
         : [],
       connections: Array.isArray(p.connections)
         ? p.connections.filter(
@@ -968,6 +973,7 @@ export function endChatDrag() { draggedChat = null; }
 export const currentChatDrag = () => draggedChat;
 export const chatDragType = "application/x-lectern-chat";
 export const workspaceDragType = "application/x-lectern-workspace";
+export const machineDragType = "application/x-lectern-machine";
 export interface DraggedChatPayload { chat: ChatTarget; sourceWindowId?: string; sidePanel?: unknown; readingPosition?: { message: string; turn?: string; after: number; offset: number } }
 export function draggedChatPayload(text: string): DraggedChatPayload | null {
   try {
@@ -1065,17 +1071,30 @@ export function orderProjects<T extends { id: string }>(
     (a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity),
   );
 }
-/** Moves folder `from` to where `to` is among `ids` (one CLI's folders in their order). The other CLIs' folders keep
- * their places in the project order: the merged sidebar orders its groups by it. */
+/** Moves folder `from` to where `to` is among `ids` (one CLI's folders in their order). When `edge` is given,
+ * places `from` directly before or after `to` to match the drop indicator; otherwise keeps legacy swap semantics. */
 export function moveProject(
   ids: string[],
   from: string,
   to: string,
+  edge?: "before" | "after",
 ) {
   if (from === to || !ids.includes(from) || !ids.includes(to)) return;
   const next = ids.filter((id) => id !== from);
-  next.splice(ids.indexOf(to), 0, from);
+  const at = edge ? next.indexOf(to) + (edge === "after" ? 1 : 0) : ids.indexOf(to);
+  next.splice(at, 0, from);
   setDesktop({ projectOrder: reorderedWithin(state.projectOrder, ids, next) });
+}
+export function orderMachines<T extends { key: string }>(machines: T[], order: string[]) {
+  const rank = new Map(order.map((key, i) => [key, i]));
+  return [...machines].sort((a, b) => (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity));
+}
+export function moveMachine(keys: string[], from: string, to: string, edge?: "before" | "after") {
+  if (from === to || !keys.includes(from) || !keys.includes(to)) return;
+  const next = keys.filter((key) => key !== from);
+  const at = edge ? next.indexOf(to) + (edge === "after" ? 1 : 0) : keys.indexOf(to);
+  next.splice(at, 0, from);
+  setDesktop({ machineOrder: reorderedWithin(state.machineOrder, keys, next) });
 }
 /** The project order `order` with the places of `ids` (in that order there, the unranked ones after) refilled by `next`. */
 export function reorderedWithin(order: readonly string[], ids: readonly string[], next: readonly string[]): string[] {
