@@ -156,7 +156,7 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
   const background = backgroundWork(session, state, options);
   if (background) {
     const counts = options.snapshot?.backgroundWork;
-    const tasks = counts ? counts.shells + counts.monitors + counts.workflows : 0;
+    const tasks = counts ? counts.shells + counts.monitors + counts.workflows + (counts.schedules ?? 0) : 0;
     const categories = [
       counts?.agents ? t('sidebar.runningAgents', { count: counts.agents }) : '',
       tasks ? t('sidebar.runningTasks', { count: tasks }) : '',

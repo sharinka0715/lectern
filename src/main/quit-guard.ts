@@ -47,7 +47,7 @@ function activityOf(info: RunningInfo, snapshot?: SnapshotView): QuitActivity {
   return (['working', 'waiting', 'idle'] as const).find(state => seen.includes(state)) ?? 'unknown';
 }
 
-const hasWork = (counts?: SnapshotView['backgroundWork']) => !!counts && (counts.shells + counts.agents + counts.monitors + counts.workflows > 0 || !!counts.unknownShells);
+const hasWork = (counts?: SnapshotView['backgroundWork']) => !!counts && (counts.shells + counts.agents + counts.monitors + counts.workflows + (counts.schedules ?? 0) > 0 || !!counts.unknownShells);
 
 function firstPrompt(snapshot?: SnapshotView) {
   const text = snapshot?.messages.find(message => message.role === 'user' && message.source === 'jsonl' && message.text.trim())?.text;

@@ -25,18 +25,22 @@ export interface PendingBackground { agents: number; workflows: number; at?: str
  * page not loaded yet is in it and one killed with an earlier agy process (no end record) is not.
  */
 export function backgroundCounts(activity: readonly SessionActivity[], pending?: PendingBackground, native?: string, since?: number, listed = false,
-  nativeShells?: number): BackgroundCounts {
+  nativeShells?: number, nativeAgents?: number): BackgroundCounts {
   const current = (at?: string) => since === undefined || !at || Date.parse(at) >= since - 1000;
-  const running = activity.filter(item => item.status === 'running' && (item.kind === 'monitor' || item.background === true) && (listed && item.kind === 'agent' || current(runStart(item))));
+  const running = activity.filter(item => item.status === 'running' && (item.kind === 'monitor' || item.kind === 'schedule' || item.background === true) && (listed && item.kind === 'agent' || current(runStart(item))));
   const count = (kind: SessionActivity['kind']) => running.filter(item => item.kind === kind).length;
   const shellsAllowed = native !== 'idle', delegationAllowed = native !== 'idle' && native !== 'shell';
   const waiting = pending && current(pending.at) ? pending : undefined;
-  const shells = !shellsAllowed ? 0 : nativeShells ?? count('shell');
+  const schedules = count('schedule');
+  const shells = !shellsAllowed ? 0 : nativeShells !== undefined ? Math.max(0, nativeShells - schedules) : count('shell');
+  const transcriptAgents = listed ? count('agent') : delegationAllowed ? Math.max(count('agent'), waiting?.agents ?? 0) : 0;
+  const agents = Math.max(transcriptAgents, nativeAgents ?? 0);
   return {
     shells, monitors: count('monitor'),
-    agents: listed ? count('agent') : delegationAllowed ? Math.max(count('agent'), waiting?.agents ?? 0) : 0,
+    agents,
     workflows: delegationAllowed ? waiting?.workflows ?? 0 : 0,
-    ...(!shells && native === 'shell' && { unknownShells: true }),
+    ...(schedules && { schedules }),
+    ...(!shells && !schedules && native === 'shell' && { unknownShells: true }),
   };
 }
 

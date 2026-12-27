@@ -8,6 +8,10 @@ import {
   soundPhaseOf,
   type CompletionTrackInput,
 } from "../src/renderer/completion-sound";
+import { backgroundCounts, countsSummary } from "../src/core/background-work";
+import { paneNavigationStatus } from "../src/backend/session-status";
+import { sessionSidebarState } from "../src/renderer/sidebar-status";
+import type { SessionActivity } from "../src/shared/activity";
 import { defaultAppearance, loadDesktopState } from "../src/renderer/desktop-state";
 import { SETTING_ITEMS } from "../src/renderer/settings-catalog";
 
@@ -196,4 +200,62 @@ test("switching into an already-completed session never chimes even with stale w
   assert.deepEqual(tracker.observe([
     item("w1\nsB", "agy", idle(), { progress: { inode: "iB", offset: 54_000, completedThrough: 54_000 } }),
   ], { enabled: true, ready: true, now: 35_000 }), []);
+});
+
+test("all background task kinds across Claude, Agy and Codex suppress chimes, and cancelling them never false-chimes", () => {
+  const act = (id: string, kind: SessionActivity["kind"], extra: Partial<SessionActivity> = {}): SessionActivity =>
+    ({ id, kind, status: "running", title: id, background: true, events: [], ...extra });
+  const cases: { name: string; cli: "claude" | "agy" | "codex"; counts: ReturnType<typeof backgroundCounts> }[] = [
+    { name: "agy schedule with screen.tasks=1", cli: "agy", counts: backgroundCounts([act("s1", "schedule")], undefined, "shell", undefined, true, 1) },
+    { name: "agy schedule with screen.tasks=0 (no shell)", cli: "agy", counts: backgroundCounts([act("s1", "schedule")], undefined, "idle", undefined, true, 0) },
+    { name: "agy shell", cli: "agy", counts: backgroundCounts([act("sh1", "shell")], undefined, "shell", undefined, true, 1) },
+    { name: "agy subagent via listing", cli: "agy", counts: backgroundCounts([act("ag1", "agent")], undefined, "idle", undefined, true, 0) },
+    { name: "agy subagent via screen fallback", cli: "agy", counts: backgroundCounts([], undefined, "idle", undefined, true, 0, 1) },
+    { name: "claude shell", cli: "claude", counts: backgroundCounts([act("sh1", "shell")], undefined, "shell") },
+    { name: "claude subagent", cli: "claude", counts: backgroundCounts([act("ag1", "agent")], undefined, "busy", undefined, true) },
+    { name: "claude monitor (native idle)", cli: "claude", counts: backgroundCounts([act("m1", "monitor", { background: undefined })], undefined, "idle") },
+    { name: "claude workflow", cli: "claude", counts: backgroundCounts([], { agents: 0, workflows: 1 }, "busy") },
+    { name: "codex shell", cli: "codex", counts: backgroundCounts([act("sh1", "shell")], undefined, "shell", undefined, true, 1) },
+    { name: "codex subagent", cli: "codex", counts: backgroundCounts([act("ag1", "agent")], undefined, "idle", undefined, true, 0) },
+  ];
+  for (const tc of cases) {
+    const summary = countsSummary(tc.counts);
+    assert.ok(summary, `${tc.name} must produce background summary`);
+    const tracker = new CompletionSoundTracker();
+    const bgState = sessionSidebarState(
+      { id: "s1", title: "t", mapping: "exact", paneId: "%1", status: "idle" },
+      { snapshot: { paneId: "%1", status: "idle", navigationStatus: "idle", background: summary, backgroundWork: tc.counts, at: 2000 }, agent: tc.cli === "claude" ? undefined : tc.cli },
+    );
+    assert.equal(bgState.background, true, `${tc.name} sidebar state must be background`);
+    // Turn 1 finishes while background work is active -> silent.
+    tracker.observe([item("w\ns1", tc.cli, working(), { transcriptPosition: { inode: "i1", offset: 1000 } })], { enabled: true, ready: true, now: 1000 });
+    assert.deepEqual(tracker.observe([
+      item("w\ns1", tc.cli, bgState, { transcriptPosition: { inode: "i1", offset: 2000 }, progress: { inode: "i1", offset: 2000, completedThrough: 2000 } }),
+    ], { enabled: true, ready: true, now: 2000 }), [], `${tc.name}: Turn 1 with background work must not chime`);
+    // Turn 2 finishes while background work is still active -> still silent.
+    tracker.observe([item("w\ns1", tc.cli, working(), { transcriptPosition: { inode: "i1", offset: 2500 } })], { enabled: true, ready: true, now: 3000 });
+    assert.deepEqual(tracker.observe([
+      item("w\ns1", tc.cli, bgState, { transcriptPosition: { inode: "i1", offset: 3000 }, progress: { inode: "i1", offset: 3000, completedThrough: 3000 } }),
+    ], { enabled: true, ready: true, now: 4000 }), [], `${tc.name}: Turn 2 with background work must not chime`);
+    // Background task cancelled/ended with NO new reply (same offset 3000) -> must NOT false-chime!
+    assert.deepEqual(tracker.observe([
+      item("w\ns1", tc.cli, idle(), { transcriptPosition: { inode: "i1", offset: 3000 }, completedReplyOffset: 3000, progress: { inode: "i1", offset: 3000, completedThrough: 3000 } }),
+    ], { enabled: true, ready: true, now: 5000 }), [], `${tc.name}: background clearing without new reply must not false-chime`);
+    // Background task wakes the model and a brand-new reply finishes (offset 4200), even if background lingers for 1 poll -> chimes once!
+    tracker.observe([item("w\ns1", tc.cli, bgState, { transcriptPosition: { inode: "i1", offset: 3000 } })], { enabled: true, ready: true, now: 6000 });
+    assert.deepEqual(tracker.observe([
+      item("w\ns1", tc.cli, bgState, { transcriptPosition: { inode: "i1", offset: 4200 }, progress: { inode: "i1", offset: 4200, completedThrough: 4200 } }),
+    ], { enabled: true, ready: true, now: 6500 }), [], `${tc.name}: lingering background poll must stay silent`);
+    assert.deepEqual(tracker.observe([
+      item("w\ns1", tc.cli, idle(), { transcriptPosition: { inode: "i1", offset: 4200 }, completedReplyOffset: 4200, progress: { inode: "i1", offset: 4200, completedThrough: 4200 } }),
+    ], { enabled: true, ready: true, now: 7000 }), [{ key: "w\ns1", cli: tc.cli, position: { inode: "i1", offset: 4200 } }], `${tc.name}: wakeup reply must chime once background clears`);
+  }
+  // Claude discovery fallback: footer monitor / background task indicator suppresses chime even when native presence says idle.
+  const rule = "─".repeat(80);
+  const monNav = paneNavigationStatus(
+    { id: "%1", active: true, dead: false, native: { sessionId: "11111111-1111-1111-1111-111111111111", procStart: "1", status: "idle" } },
+    { screen: `${rule}\n❯ \n${rule}\n  ⏵⏵ accept edits on · 1 monitor · ← for agents · ↓ to manage\n` },
+  );
+  assert.equal(monNav.status, "idle");
+  assert.equal(monNav.background, "1 个监控仍在运行");
 });

@@ -580,14 +580,18 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       active: "primary",
       ...(() => {
         const primaryTabs = targets(p.tabs?.primary);
-        const secondaryTabs = targets(p.tabs?.secondary);
+        const secondaryTabs = p.split === true ? targets(p.tabs?.secondary) : [];
         const mergedTabs = [...primaryTabs];
-        for (const tab of secondaryTabs) {
-          if (!mergedTabs.some(existing => existing.workspaceId === tab.workspaceId && existing.sessionId === tab.sessionId)) {
-            mergedTabs.push(tab);
-          }
-        }
+        const pushUnique = (tab: ChatTarget | null, front = false) => {
+          if (!tab || mergedTabs.some(existing => existing.workspaceId === tab.workspaceId && existing.sessionId === tab.sessionId)) return;
+          if (front) mergedTabs.unshift(tab); else mergedTabs.push(tab);
+        };
+        for (const tab of secondaryTabs) pushUnique(tab);
         const primaryPane = target(p.panes?.primary) ?? target(p.panes?.secondary);
+        if (p.split === true) {
+          pushUnique(primaryPane, true);
+          pushUnique(target(p.panes?.secondary));
+        }
         return {
           panes: { primary: primaryPane, secondary: null },
           tabs: { primary: mergedTabs, secondary: [] },

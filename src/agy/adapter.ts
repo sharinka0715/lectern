@@ -17,6 +17,7 @@ export const agyScreenAdapter: CliScreenAdapter<AgyRead> = {
   settingsReady: read => !!read.screen.composer?.empty && !read.screen.busy && !read.screen.dialog,
   queued: read => read.screen.queued,
   tasks: read => read.screen.tasks ?? 0,
+  subagents: read => read.screen.subagents ?? 0,
   display: read => read.display,
   // Its busy row and queue, and a prompt a rewind put back while agy's box still holds it (folded or wrapped there);
   // other text in agy's box keeps Lectern from sending over it.

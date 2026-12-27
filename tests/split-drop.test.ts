@@ -38,11 +38,11 @@ test('the pane already showing a conversation', () => {
   assert.equal(shownIn({ split: true, panes: { primary: { workspaceId: 'w', sessionId: '', title: '', draft: true }, secondary: null } }, c), undefined);
 });
 
-test('a saved split layout restores both conversations and the active pane', () => {
+test('a saved legacy split layout migrates both conversations into primary tabs without data loss', () => {
   const read = (value: unknown) => loadDesktopState({ getItem: () => JSON.stringify(value) });
   const two = read({ split: true, active: 'secondary', panes: { primary: a, secondary: b } });
-  assert.deepEqual([two.split, two.active, two.panes.secondary?.sessionId], [true, 'secondary', 'b']);
-  assert.deepEqual(two.tabs, { primary: [a], secondary: [b] }, 'preferences from before the tabs: each pane gets its conversation as a tab');
+  assert.deepEqual([two.split, two.active, two.panes.primary?.sessionId, two.panes.secondary], [false, 'primary', 'a', null]);
+  assert.deepEqual(two.tabs, { primary: [a, b], secondary: [] }, 'legacy split panes merge cleanly into primary tabs');
   const tabbed = read({ split: false, panes: { primary: b }, tabs: { primary: [a, b, { sessionId: 1 }], secondary: [c] } });
   assert.deepEqual(tabbed.tabs, { primary: [a, b], secondary: [] }, 'malformed tabs dropped, a closed pane has none');
 });

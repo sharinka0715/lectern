@@ -126,7 +126,7 @@ export class SessionViews {
         previous?.completedReplyOffset === observation?.completedReplyOffset &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&
-        before?.unknownShells === after?.unknownShells) return;
+        before?.schedules === after?.schedules && before?.unknownShells === after?.unknownShells) return;
     if (observation) reader.hasEmittedStatus = true;
     const update = { workspaceId, sessionId, observation };
     reader.sidebarStatus = observation ? update : undefined;

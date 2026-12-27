@@ -110,10 +110,15 @@ export class CompletionSoundTracker {
 
       const nextInode = inode ?? prev.inode;
       const baseCompleted = nextInode && prev.inode && nextInode !== prev.inode ? 0 : prev.seenCompleted;
+      // On entering background, record the turn's EOF so cancelling/clearing background work without a new reply
+      // never false-chimes on the earlier turn; while staying in background, keep seenCompleted frozen so a fast
+      // wakeup reply whose transcript lands one poll before the finished task clears off screen still chimes.
+      const stayingBackground = phase === "background" && prev.phase === "background";
+      const enteringBackground = phase === "background" && prev.phase !== "background";
       const nextCompleted = Math.max(
         baseCompleted,
-        completedOffset ?? 0,
-        phase === "idle" ? eofOffset : 0,
+        stayingBackground ? 0 : (completedOffset ?? 0),
+        phase === "idle" || enteringBackground ? eofOffset : 0,
       );
       const nextChimedAt = fired ? now : phase === "working" ? undefined : prev.lastChimedAt;
       this.sessions.set(input.key, { phase, inode: nextInode, seenCompleted: nextCompleted, lastChimedAt: nextChimedAt });

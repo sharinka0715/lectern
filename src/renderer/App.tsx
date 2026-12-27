@@ -266,7 +266,7 @@ export default function App() {
  * confirming): messages queued, or background commands or subagents still running. */
 function relaunchBlocked(snapshot: SessionSnapshot | undefined | null): string | undefined {
   const work = snapshot?.backgroundWork;
-  return snapshot?.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.unknownShells)
+  return snapshot?.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.schedules || work.unknownShells)
     ? t('agy.relaunchBusy') : undefined;
 }
 function ChatPane({ view, resumes, setResume }: {

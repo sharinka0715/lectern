@@ -89,3 +89,22 @@ test('an Antigravity CLI background command started before the current agy proce
   // No process start known (the process not read): unchanged.
   assert.deepEqual(endedWithEarlierProcess([old], undefined).map(entry => entry.status), ['running']);
 });
+
+test('schedules and native subagent counts are tracked even without background shells', () => {
+  const at = '2026-11-20T10:00:00.000Z';
+  const sched = item('s1', 'schedule', { background: true, startedAt: at });
+  const shell = item('b1', 'shell', { background: true, startedAt: at });
+  // Only a schedule running: agy lists 1 task under the box -> counted as 1 schedule, 0 shells (no unknownShells).
+  assert.deepEqual(backgroundCounts([sched], undefined, 'shell', undefined, true, 1), { shells: 0, monitors: 0, agents: 0, workflows: 0, schedules: 1 });
+  assert.equal(backgroundSummary([sched], undefined, 'idle'), '1 个定时任务仍在运行');
+  // Even if screen.tasks transiently reads 0 / native is idle, a running schedule still keeps background work active.
+  assert.deepEqual(backgroundCounts([sched], undefined, 'idle', undefined, true, 0), { shells: 0, monitors: 0, agents: 0, workflows: 0, schedules: 1 });
+  // 1 shell + 1 schedule (screen.tasks = 2): split cleanly without double counting.
+  assert.deepEqual(backgroundCounts([shell, sched], undefined, 'shell', undefined, true, 2), { shells: 1, monitors: 0, agents: 0, workflows: 0, schedules: 1 });
+  // Schedule started before a process restart is ignored.
+  assert.deepEqual(backgroundCounts([sched], undefined, 'idle', Date.parse('2026-11-20T11:00:00.000Z'), true, 0), { shells: 0, monitors: 0, agents: 0, workflows: 0 });
+  // Native subagents count from screen supplements transcript listing before subagent poll catches up.
+  assert.equal(backgroundCounts([], undefined, 'idle', undefined, true, 0, 1).agents, 1);
+  // Close confirmation names running schedules.
+  assert.equal(closeConfirmation(false, { shells: 0, agents: 0, monitors: 0, workflows: 0, schedules: 1 }).detail, '回复完成。以下仍在运行，将被停止：1 个定时任务。');
+});

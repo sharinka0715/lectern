@@ -1,4 +1,5 @@
-import { classifySessionScreen } from '../core/screen';
+import { classifySessionScreen, isEditorRule, stripTerminalEscapes } from '../core/screen';
+import { countsSummary } from '../core/background-work';
 import { isIdleEmptyComposer } from '../core/settings-screen';
 import { btwMainWorking, readBtw } from '../core/btw-screen';
 import type { NativePresence } from './native-presence';
@@ -16,6 +17,25 @@ export interface PaneStatusEvidence {
 }
 export interface ViewportObservation { screen?: string; styled?: string; error?: string }
 export interface NavigationStatus { status: NavigationSessionStatus; statusDetail?: string; background?: string }
+
+/** Claude Code 2.1.348+ lists running monitors and background/scheduled tasks in the footer under the composer
+ * ("⏵⏵ accept edits on · 1 monitor · …" / "· 2 background tasks · …"): fallback when native presence still says idle. */
+function claudeFooterBackground(screen: string | undefined): string | undefined {
+  if (!screen) return;
+  const lines = stripTerminalEscapes(screen).split('\n');
+  while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+  let bottom = -1;
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 8); i--) {
+    if (isEditorRule(lines[i])) { bottom = i; break; }
+  }
+  if (bottom < 0) return;
+  for (const line of lines.slice(bottom + 1, bottom + 4)) {
+    const monitors = /·\s*(\d+)\s+monitors?\b/iu.exec(line);
+    if (monitors && Number(monitors[1]) > 0) return countsSummary({ shells: 0, agents: 0, monitors: Number(monitors[1]), workflows: 0 });
+    const tasks = /·\s*(\d+)\s+(?:background|scheduled)\s+tasks?\b/iu.exec(line);
+    if (tasks && Number(tasks[1]) > 0) return t('backend.backgroundShell');
+  }
+}
 
 /** Claude Code's /btw panel stands in for its input box (btw-screen.ts): the "dialog open" its own
  * record then says is no dialog waiting for the user. A dialog behind the panel still waits. */
@@ -55,7 +75,9 @@ export function paneNavigationStatus(pane: PaneStatusEvidence | undefined, obser
       // A concrete dialog/error can appear before delayed native state catches up.
       if (classified?.status === 'waiting' || classified?.status === 'working') return { status: classified.status, statusDetail: classified.detail };
       // "shell": idle, with background shells still running.
-      return native.status === 'shell' ? { status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundShell') }
+      if (native.status === 'shell') return { status: 'idle', statusDetail: t('backend.repliedCanType'), background: t('backend.backgroundShell') };
+      const footerBackground = claudeFooterBackground(screen);
+      return footerBackground ? { status: 'idle', statusDetail: t('backend.repliedCanType'), background: footerBackground }
         : { status: 'idle', statusDetail: t('backend.claudeIdle') };
   }
   if (observation?.error) return { status: 'unknown', statusDetail: observation.error };

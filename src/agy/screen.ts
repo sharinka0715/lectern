@@ -118,11 +118,24 @@ function statusRows(lines: string[], above: number): StatusRows {
   return { top: busy ?? index + 1, ...(busy !== undefined && { busy }), queued, ...(queueTop !== undefined && { queueTop }), ...(sending && { sending }), ...(attachments !== undefined && { attachments }), ...(steps && { steps }) };
 }
 /** agy's running background tasks, listed under the box above a rule of their own: "  ● [18:07:27] command running",
- * and "  ↓ 1 more" past the fourth; its running subagents the same way: "  ● Agent(self: Helper) · Model  Generating · 9s". */
-const TASK_ROW = /^ {2}[●○] \[\d{1,2}:\d{2}(?::\d{2})?\] \S/u;
+ * and "  ↓ 1 more" past the fourth; its running subagents the same way: "  ● Agent(self: Helper) · Model  Generating · 9s".
+ * Wrapped continuation lines of a task or subagent row stay inside the list rather than invalidating the whole box. */
+const TASK_ROW = /^ {2}[●○◷⏱↻] \[\d{1,2}:\d{2}(?::\d{2})?\] \S/u;
 const TASK_MORE = /^ {2}↓ \d+ more$/u;
 const SUBAGENT_ROW = /^ {2}\S Agent\([^)]*\)/u;
-const listRows = (rows: string[]) => rows.length > 0 && rows.every(row => TASK_ROW.test(row) || TASK_MORE.test(row) || SUBAGENT_ROW.test(row));
+const FOOTER_TASKS = /(?:^|·)\s*(\d+)\s+task(?:\(s\)|s)?\s*·\s*\/tasks\b/u;
+const FOOTER_SUBAGENTS = /(?:^|·)\s*(\d+)\s+subagent(?:\(s\)|s)?(?:\s*·\s*\/agents)?\b/u;
+function listRows(rows: string[]): boolean {
+  if (!rows.length || rows.some(row => /^>(?: |$)/u.test(row) || RULE.test(row))) return false;
+  let seenItem = false;
+  for (const row of rows) {
+    if (TASK_ROW.test(row) || SUBAGENT_ROW.test(row)) { seenItem = true; continue; }
+    if (TASK_MORE.test(row)) continue;
+    if (seenItem && row.trim() && !/^\s*(?:Keyboard:|Tasks$|Agent Backgrounded$)/u.test(row)) continue;
+    return false;
+  }
+  return seenItem;
+}
 /** The rows of the box's rules among the wide ones: the last two, or the two above the lists under the box; `listed`:
  * those lists' rows. */
 function boxRules(lines: string[], wide: number[]): { top: number; bottom: number; listed: string[] } {
@@ -263,6 +276,14 @@ export function parseAgyScreen(screen: string): AgyScreen {
     result.composer = readComposer(lines.slice(top + 1, bottom));
     if (result.composer) above = top;
     if (result.composer && completion) result.completion = true;
+  }
+  if (result.composer && last !== undefined) {
+    for (const line of lines.slice(last + 1)) {
+      const footerTasks = Number(FOOTER_TASKS.exec(line)?.[1] ?? 0);
+      const footerSubagents = Number(FOOTER_SUBAGENTS.exec(line)?.[1] ?? 0);
+      if (footerTasks > (result.tasks ?? 0)) result.tasks = footerTasks;
+      if (footerSubagents > (result.subagents ?? 0)) result.subagents = footerSubagents;
+    }
   }
   if (!result.composer) result.dialog = readDialog(lines);
   if (!result.composer && !result.dialog) {

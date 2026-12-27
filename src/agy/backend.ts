@@ -252,9 +252,11 @@ export class AgyBackend implements CliBackend {
   private async replyProgress(workspace: Workspace, sessions: SessionInfo[], rows: Map<string, AgyConversation>, baselines?: ReplyBaselines) {
     const entries = sessions.flatMap(session => session.path?.startsWith('agy:') ? [{ session, conversation: session.path.slice(4) }] : []);
     const cacheKey = (conversation: string) => `${workspace.id}:${conversation}`;
-    const stale = entries.filter(({ conversation }) => {
+    const stale = entries.filter(({ session, conversation }) => {
       const cached = this.progress.get(cacheKey(conversation)), updatedAt = rows.get(conversation)?.updatedAt;
-      return !cached || !updatedAt || cached.updatedAt !== updatedAt;
+      const baseline = baselines?.[session.id];
+      return !cached || !updatedAt || cached.updatedAt !== updatedAt || !!session.paneId
+        || (baseline?.inode === cached.value.inode && baseline.offset > cached.value.size);
     }).slice(0, 64);
     if (stale.length) {
       try {
@@ -285,7 +287,7 @@ export class AgyBackend implements CliBackend {
     const states = new Map<string, Pick<SessionInfo, 'status' | 'background'>>();
     if (!panes.length) return states;
     const separator = `__LECTERN_AGY_${randomUUID()}__`;
-    const script = panes.map(pane => `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null; printf '%s' ${q(separator)}`).join('\n');
+    const script = panes.map(pane => `${this.tmux('capture-pane', '-p', '-J', '-t', pane.id)} 2>/dev/null; printf '%s' ${q(separator)}`).join('\n');
     const { stdout } = await this.transport.run(workspace, script, { tag: 'agy.states' }).catch(() => ({ stdout: Buffer.alloc(0) }));
     stdout.toString('utf8').split(separator).forEach((screen, index) => {
       if (!panes[index] || !screen.trim()) return;

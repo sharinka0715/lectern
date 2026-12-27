@@ -350,6 +350,16 @@ test('agy screen: running subagents listed under the box leave the box readable 
   const both = parseAgyScreen(['> go', '  Working on it.', rule, '>', rule, '  ● [10:00:01] sleep 30 running', rule,
     '  ● Agent(self: Helper) · Fake Model  Generating · 3s', rule, '? for shortcuts'].join('\n'));
   assert.deepEqual([both.composer?.empty, both.tasks, both.subagents], [true, 1, 1]);
+  // Mixed schedule + wrapped continuation row + subagent in one box (agy 1.6.4) + footer fallback.
+  const wrapped = parseAgyScreen(['> go', '  Scheduled.', rule, '>', rule,
+    '  ● [23:02:41] cron (30 9 * * 1-5) running', '    continued description line',
+    '  ● Agent(research: Slow Worker) · Fake Model  Working · 1s', rule,
+    '? for shortcuts   Fake Model · 1 subagent · /agents · 2 task(s) · /tasks'].join('\n'));
+  assert.deepEqual([wrapped.composer?.empty, wrapped.tasks, wrapped.subagents], [true, 2, 1]);
+  // Footer-only task/subagent counts still report background work when rows under the box are not rendered yet.
+  const footerOnly = parseAgyScreen(['> go', '  Timer set.', rule, '>', rule,
+    '? for shortcuts   Fake Model · 1 subagent · /agents · 1 task(s) · /tasks'].join('\n'));
+  assert.deepEqual([footerOnly.composer?.empty, footerOnly.tasks, footerOnly.subagents], [true, 1, 1]);
 });
 
 test('agy screen: the empty box\'s permission mode hint, or nothing at all (the default mode)', () => {

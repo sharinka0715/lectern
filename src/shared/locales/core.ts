@@ -32,6 +32,7 @@ export const core = {
   subagents: ['{count} 个子代理', '{count, plural, one {# subagent} other {# subagents}}'],
   monitors: ['{count} 个监控', '{count, plural, one {# monitor} other {# monitors}}'],
   workflows: ['{count} 个工作流', '{count, plural, one {# workflow} other {# workflows}}'],
+  schedules: ['{count} 个定时任务', '{count, plural, one {# schedule} other {# schedules}}'],
   stillRunning: ['{what}仍在运行', '{what} still running'],
   stillRunningLatin: ['{what} 仍在运行', '{what} still running'],
   skippedRecords: ['已跳过 {count} 条无法解析或过大的 JSONL 记录；原文件未修改。', 'Skipped {count, plural, one {# JSONL record} other {# JSONL records}} that could not be parsed or were too large; the file is unchanged.'],

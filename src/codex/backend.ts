@@ -380,7 +380,9 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
     // read mid-way, its end not there yet, would stay so; its unread mark never came).
     const stale = entries.filter(({ session, thread }) => {
       const cached = this.progress.get(cacheKey(thread)), updatedAt = rows.get(thread)?.updatedAt;
-      return !cached || !updatedAt || cached.updatedAt !== updatedAt || !!session.paneId;
+      const baseline = baselines?.[session.id];
+      return !cached || !updatedAt || cached.updatedAt !== updatedAt || !!session.paneId
+        || (baseline?.inode === cached.value.inode && baseline.offset > cached.value.size);
     }).slice(0, 64);
     if (stale.length) {
       try {

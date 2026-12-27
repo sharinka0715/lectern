@@ -80,21 +80,24 @@ try {
   }, { folders, ended, resetsAt });
   for (const { id, kind, host, cwd } of folders)
     await page.evaluate(workspace => window.desktop.saveWorkspace(workspace), { id, name: `${id} 项目`, kind, ...host && { host }, cwd });
-  // Split: this computer's conversation on the left, the Kolkata machine's on the right.
+  // Open this computer's conversation and the Kolkata machine's as tabs in the primary window.
   await page.evaluate(({ folders }) => {
     const key = 'lectern.desktop.preferences.v1', prefs = JSON.parse(localStorage.getItem(key) || '{}');
     const chat = id => ({ workspaceId: id, sessionId: folders.find(folder => folder.id === id).session, title: '' });
-    localStorage.setItem(key, JSON.stringify({ ...prefs, split: true, active: 'primary', panes: { primary: chat('here'), secondary: chat('far') },
-      tabs: { primary: [chat('here')], secondary: [chat('far')] },
+    localStorage.setItem(key, JSON.stringify({ ...prefs, split: false, active: 'primary', panes: { primary: chat('here'), secondary: null },
+      tabs: { primary: [chat('here'), chat('far')], secondary: [] },
       sidebarFolds: { expandedFolders: folders.map(folder => folder.id), collapsedMachines: [], collapsedGroups: [], folderListed: {}, groupListed: {} } }));
   }, { folders });
   await page.reload();
-  const pane = view => page.locator(`.desk-pane[data-view="${view}"]`);
-  const timing = view => pane(view).locator('.message-assistant .turn-timing').first();
-  const reset = view => pane(view).locator('.session-quota-usage[data-quota-window="7d"] .quota-reset');
-  await timing('primary').waitFor();
-  await timing('secondary').waitFor();
-  await reset('secondary').waitFor();
+  const pane = page.locator('.desk-pane[data-view="primary"]');
+  const timing = pane.locator('.message-assistant .turn-timing').first();
+  const reset = pane.locator('.session-quota-usage[data-quota-window="7d"] .quota-reset');
+  await timing.waitFor();
+  await reset.waitFor();
+  const show = async id => {
+    await page.locator(`.sidebar [data-session-id="${folders.find(folder => folder.id === id).session}"]`).first().click();
+    await pane.locator('.message-assistant', { hasText: `${id} 的回复` }).waitFor();
+  };
   const settings = page.getByRole('region', { name: '设置', exact: true });
   const zonePicker = settings.getByLabel('时间显示的时区');
   const openZoneSettings = async () => {
@@ -106,14 +109,14 @@ try {
     await zonePicker.selectOption(value);
     await settings.getByRole('button', { name: '关闭设置' }).click();
   };
-  /** Each pane's end time (on the line and on hover) and 7d reset, in the zone expected there. */
-  const expect = async (view, zone, title) => {
+  /** The active conversation's end time (on the line and on hover) and 7d reset, in the zone expected there. */
+  const expect = async (zone, title) => {
     const at = clock(Date.parse(ended), zone), resets = clock(resetsAt * 1000, zone);
-    await page.waitForFunction(([view, title]) => document.querySelector(`.desk-pane[data-view="${view}"] .message-assistant .turn-timing`)?.getAttribute('title')?.includes(title),
-      [view, title]);
-    assert.match(await timing(view).innerText(), new RegExp(`^(?:昨天 )?${escape(at.time)} · 用时 45秒$`, 'u'));
-    assert.match(await timing(view).getAttribute('title'), new RegExp(`^结束于 \\d{4}/\\d{1,2}/\\d{1,2} \\S+ ${escape(at.time)}（${escape(title)}）\\n`, 'u'));
-    assert.match(await reset(view).innerText(), new RegExp(`${escape(resets.time)} ${escape(resets.offset)}$`, 'u'));
+    await page.waitForFunction(expected => document.querySelector('.desk-pane[data-view="primary"] .message-assistant .turn-timing')?.getAttribute('title')?.includes(expected),
+      title);
+    assert.match(await timing.innerText(), new RegExp(`^(?:昨天 )?${escape(at.time)} · 用时 45秒$`, 'u'));
+    assert.match(await timing.getAttribute('title'), new RegExp(`^结束于 \\d{4}/\\d{1,2}/\\d{1,2} \\S+ ${escape(at.time)}（${escape(title)}）\\n`, 'u'));
+    assert.match(await reset.innerText(), new RegExp(`${escape(resets.time)} ${escape(resets.offset)}$`, 'u'));
   };
 
   // The menu: this computer's zone, each machine's own, then UTC−12 to UTC+12; no regions.
@@ -132,18 +135,18 @@ try {
   await page.keyboard.press('Escape');
   if (await settings.isVisible()) await settings.getByRole('button', { name: '关闭设置' }).click();
 
-  // This computer's zone (the default) for both panes.
-  await expect('primary', undefined, `本机时区，${local.offset}`);
-  await expect('secondary', undefined, `本机时区，${local.offset}`);
+  // This computer's zone (the default) for both local and remote conversations.
+  await expect(undefined, `本机时区，${local.offset}`);
+  await show('far');
+  await expect(undefined, `本机时区，${local.offset}`);
 
   // Each machine's own: this computer's conversation keeps this computer's zone, the SSH one takes its machine's.
   await choose('machine');
   const kolkata = 'tz-kolkata 的系统时区 Asia/Kolkata，UTC+5:30';
-  await expect('primary', undefined, `本机时区，${local.offset}`);
-  await expect('secondary', 'Asia/Kolkata', kolkata);
+  await expect('Asia/Kolkata', kolkata);
   assert.ok((await app.evaluate(() => globalThis.__timeZone.checks)).includes('tz-kolkata'), 'the machine was checked');
   // The 7d card on hover says which zone, with its offset.
-  await reset('secondary').hover();
+  await reset.hover();
   const card = page.locator('.hover-tip[role="tooltip"]', { hasText: '7 天订阅额度' }).first();
   await card.waitFor();
   assert.ok((await card.innerText()).includes(kolkata), await card.innerText());
@@ -152,24 +155,21 @@ try {
   await page.mouse.move(1, 1);
   await page.screenshot({ path: path.join(results, 'time-zone-split.png') });
 
-  // Another SSH conversation in the right pane: a machine known by its offset only (+0545), then one that said nothing.
-  const show = async id => {
-    await pane('secondary').locator('.message-assistant').first().click();
-    await page.locator(`.sidebar [data-session-id="${folders.find(folder => folder.id === id).session}"]`).first().click();
-    await pane('secondary').locator('.message-assistant', { hasText: `${id} 的回复` }).waitFor();
-  };
+  // Other SSH conversations and back to local: offset-only (+0545), unread zone, and local.
   await show('nepal');
-  await expect('secondary', '+05:45', 'tz-offset 的系统时区，UTC+5:45');
+  await expect('+05:45', 'tz-offset 的系统时区，UTC+5:45');
   await show('dark');
-  await expect('secondary', undefined, `本机时区，${local.offset}；未读到 tz-unread 的时区`);
-  await expect('primary', undefined, `本机时区，${local.offset}`);
+  await expect(undefined, `本机时区，${local.offset}；未读到 tz-unread 的时区`);
+  await show('here');
+  await expect(undefined, `本机时区，${local.offset}`);
 
   // A UTC offset: every conversation alike.
   await choose('Etc/GMT-8');
-  await expect('primary', 'Etc/GMT-8', 'UTC+8');
-  await expect('secondary', 'Etc/GMT-8', 'UTC+8');
+  await expect('Etc/GMT-8', 'UTC+8');
+  await show('far');
+  await expect('Etc/GMT-8', 'UTC+8');
   await choose('Etc/GMT+5');
-  await expect('secondary', 'Etc/GMT+5', 'UTC−5');
+  await expect('Etc/GMT+5', 'UTC−5');
 
   // A region saved by an earlier version: its offset now when a whole hour (Tokyo: UTC+9), else this computer's zone.
   const saved = async zone => {
@@ -178,15 +178,15 @@ try {
       localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) || '{}'), quotaTimeZone: zone }));
     }, zone);
     await page.reload();
-    await timing('primary').waitFor();
+    await timing.waitFor();
   };
   await saved('Asia/Tokyo');
-  await expect('primary', 'Asia/Tokyo', 'UTC+9');
+  await expect('Asia/Tokyo', 'UTC+9');
   await openZoneSettings();
   assert.equal(await zonePicker.inputValue(), 'Etc/GMT-9');
   await settings.getByRole('button', { name: '关闭设置' }).click();
   await saved('Asia/Kolkata');
-  await expect('primary', undefined, `本机时区，${local.offset}`);
+  await expect(undefined, `本机时区，${local.offset}`);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, screenshots: ['time-zone-menu.png', 'time-zone-hover-machine.png', 'time-zone-split.png'] }));
 } finally {

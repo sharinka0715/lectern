@@ -16,8 +16,10 @@ const agy = findAgy();
 if (!agy) { console.log('SKIP agy-schedule-e2e: agy is not installed'); process.exit(0); }
 const prompt = 'TIMERFIRED check the job';
 const plans = {
-  // The timer's firing wakes the model on this plan's next step.
+  // The timer's firing wakes the model on this plan's next step; CRON + CHAT verify multi-turn silence while a cron runs.
   SCHED: [{ text: 'Setting a timer.', calls: [{ name: 'schedule', args: { DurationSeconds: 6, Prompt: prompt } }] }, { text: 'Timer set; waiting.' }, { text: 'Timer handled.' }],
+  CRON: [{ text: 'Setting a cron.', calls: [{ name: 'schedule', args: { CronExpression: '*/5 * * * *', Prompt: 'CRONCHECK periodic' } }] }, { text: 'Cron running.' }],
+  CHAT: [{ text: 'Replied during cron.' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-agy-sched-')));
 const gateway = await startGateway({ plans });
@@ -39,6 +41,16 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
+  await page.evaluate(() => {
+    const key = 'lectern.desktop.preferences.v1', prefs = JSON.parse(localStorage.getItem(key) || '{}');
+    localStorage.setItem(key, JSON.stringify({ ...prefs, completionSound: true }));
+  });
+  await page.reload();
+  await page.evaluate(() => {
+    window.__playedSounds = [];
+    const orig = HTMLAudioElement.prototype.play;
+    HTMLAudioElement.prototype.play = function () { window.__playedSounds.push(this.src); return orig.call(this).catch(() => {}); };
+  });
   await showAgentView(page, 'Antigravity');
   const input = page.locator('form.composer textarea');
   const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
@@ -62,10 +74,11 @@ try {
     await card.waitFor({ state: 'visible' });
     assert.equal(await card.getAttribute('data-activity-state'), 'running');
     assert.match(await card.innerText(), /6 秒后触发一次/);
-    // Waiting on the timer, the conversation has background work.
+    // Waiting on the timer, the conversation has background work and must NOT play the completion sound.
     await page.locator('.session-row.active[data-background] .session-background-label', { hasText: /^后台任务 1$/ }).waitFor({ timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => window.__playedSounds), [], 'no chime after turn 1 while timer runs');
 
-    step('it fires: the firing shows before the reply it woke, and the schedule is done');
+    step('it fires: the firing shows before the reply it woke, schedule completes, and completion sound fires once');
     const notice = page.locator('details.task-notice', { hasText: `Scheduled prompt fired: ${prompt}` });
     await notice.waitFor({ state: 'attached', timeout: 30000 });
     await waitReply('Timer handled.');
@@ -76,6 +89,25 @@ try {
     }, prompt);
     assert.ok(order[0] >= 0 && order[0] < order[1], `the firing shows before the reply it woke: ${order}`);
     await page.waitForFunction(text => [...document.querySelectorAll('article.activity-card')].some(el => el.innerText.includes(text) && el.getAttribute('data-activity-state') === 'completed'), prompt, { timeout: 15000 });
+    await page.waitForFunction(() => (window.__playedSounds ?? []).length >= 1, null, { timeout: 15000 });
+    const played = await page.evaluate(() => window.__playedSounds);
+    assert.equal(played.length, 1, `expected exactly one completion chime once timer finished, got ${JSON.stringify(played)}`);
+    assert.match(played[0], /agy-complete(?:-[^./]+)?\.wav$/);
+
+    step('a running cron (no terminal) suppresses completion sound across both its setup turn and follow-up turns');
+    await ready();
+    await input.fill('CRON start');
+    await page.locator('form.composer .send-button').click();
+    await waitReply('Cron running.');
+    await page.locator('.session-row.active[data-background] .session-background-label', { hasText: /^后台任务 1$/ }).waitFor({ timeout: 15000 });
+    await page.waitForTimeout(800);
+    assert.equal((await page.evaluate(() => window.__playedSounds)).length, 1, 'no chime after starting cron');
+    await ready();
+    await input.fill('CHAT check');
+    await page.locator('form.composer .send-button').click();
+    await waitReply('Replied during cron.');
+    await page.waitForTimeout(1000);
+    assert.equal((await page.evaluate(() => window.__playedSounds)).length, 1, 'no chime after follow-up turn while cron runs');
     await page.screenshot({ path: path.join(process.env.AGY_SCHEDULE_SHOTS ?? root, 'agy-schedule.png') });
   } catch (error) {
     console.error('FAILED', error?.message ?? error);

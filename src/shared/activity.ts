@@ -58,6 +58,8 @@ export interface SessionActivity {
 /** Background work of a live conversation (see core/background-work.ts). */
 export interface BackgroundCounts {
   shells: number; agents: number; monitors: number; workflows: number;
+  /** Running scheduled timers or crons (Antigravity CLI's schedule tool). */
+  schedules?: number;
   /** Claude Code reports background shells the transcript has no record of. */
   unknownShells?: boolean;
 }
@@ -66,7 +68,8 @@ export interface BackgroundCounts {
 export function backgroundParts(counts: BackgroundCounts | undefined): string[] {
   if (!counts) return [];
   const parts = [counts.shells && t('core.backgroundShells', { count: counts.shells }), counts.agents && t('core.subagents', { count: counts.agents }),
-    counts.monitors && t('core.monitors', { count: counts.monitors }), counts.workflows && t('core.workflows', { count: counts.workflows })]
+    counts.monitors && t('core.monitors', { count: counts.monitors }), counts.workflows && t('core.workflows', { count: counts.workflows }),
+    counts.schedules && t('core.schedules', { count: counts.schedules })]
     .filter((part): part is string => !!part);
   if (counts.unknownShells) parts.unshift(t('core.backgroundShell'));
   return parts;

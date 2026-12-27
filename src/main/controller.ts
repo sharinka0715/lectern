@@ -1280,7 +1280,7 @@ export class Controller extends EventEmitter {
           result.nativeStatus, result.session.status === 'error', delegated) : 'idle';
       // What closing this conversation would stop, during or after a reply; after it, the sidebar's and the banner's.
       const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed,
-        cli ? cli.tasks() : undefined) : undefined;
+        cli ? cli.tasks() : undefined, cli?.subagents?.()) : undefined;
       watch.afterTurn = status === 'idle' ? counts : undefined;
       // Codex CLI clock.sleep / ∞ Sleeping: paused in a timed wait (neither actively generating nor in the background).
       const lastAssistant = messages.at(-1)?.role === 'assistant' ? messages.at(-1) : undefined;
@@ -2039,7 +2039,7 @@ export class Controller extends EventEmitter {
   private async relaunchAgy(watch: Watch, handle: SessionSettingsHandle, menu: SessionSettingSnapshot, level: string): Promise<SessionSettingSnapshot> {
     const launch = watch.agyLaunch, work = watch.snapshot.backgroundWork, catalog = this.catalogs.get(watch.workspace, this.settingsFile(watch))?.catalog;
     if (!launch?.gateway || !isEffortLevel(level) || handle.panePid === undefined || !catalog) throw new Error(t('controller.nativeMenuChanged'));
-    if (watch.snapshot.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.unknownShells))
+    if (watch.snapshot.turnControls?.queued.length || work && (work.shells || work.agents || work.monitors || work.workflows || work.schedules || work.unknownShells))
       throw new Error(t('agy.relaunchBusy'));
     const index = currentModelIndex(catalog, undefined, watch.snapshot.statusLine);
     const model = index !== undefined ? catalog.models[index].value : launch.model;

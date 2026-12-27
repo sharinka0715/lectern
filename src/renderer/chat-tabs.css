@@ -170,7 +170,7 @@
   z-index: 12;
   background: var(--page-surface);
   color: var(--page-text);
-  box-shadow: 0 5px 16px color-mix(in srgb, #000 16%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--rail-edge));
+  box-shadow: 0 5px 16px rgb(var(--shadow-rgb) / 16%), 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--rail-edge));
   cursor: grabbing;
 }
 .window-tabs .chat-tab[data-dragging="true"] .chat-tab-main { cursor: grabbing; }
