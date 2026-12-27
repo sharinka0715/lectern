@@ -35,6 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.0-rc.4',
+    features: [],
+    fixes: [
+      ['修复 Antigravity 仅运行定时任务（无后台终端）时每轮结束仍误响提示音的问题，并补全三家后台子代理、终端、监控与定时任务的屏蔽与计数。',
+        'Fixed Antigravity playing completion chimes while only scheduled tasks run, and aligned chime suppression across subagents, shells, monitors, workflows, and schedules.'],
+      ['修复后台任务取消或无新回复结束时的提示音误触，以及 Codex/Antigravity 面板退出后旧进度缓存抹掉未读标记的问题。',
+        'Prevented false chimes when background work clears without a new reply and fixed stale progress caches wiping unread markers after a pane exits.'],
+    ],
+  },
+  {
     version: '0.6.0-rc.3',
     features: [
       ['页签拖拽改用 Chrome 原生交互：栏内跟手重排与弹簧让位、拖离即独立成窗、跨窗磁吸预留插槽并支持 Esc 取消。',
