@@ -35,6 +35,27 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.0-rc.2',
+    features: [
+      ['页签拖出为独立窗口时直接继承已加载内容与阅读位置；支持将任意页签拖入另一窗口页签栏合并并自动关闭空窗口。',
+        'Tearing off a tab inherits loaded messages and scroll position with zero reload; dragging any tab onto another window’s tab bar merges it and closes the empty window.'],
+      ['切换对话页签时后台缓存各对话的右侧活动、文件树与文件预览面板，切回无需重新加载。',
+        'Cached each open conversation’s right-side activity, file tree, and preview panels in the background so switching tabs does not reload them.'],
+      ['侧栏左下角由折叠菜单展开为 5 个直接图标按钮（用量统计、设置、使用说明、诊断日志、更新说明），并保留右侧版本号。',
+        'Expanded the sidebar footer into 5 direct utility buttons (Usage, Settings, User guide, Diagnostics, What’s new) alongside a clickable version badge.'],
+    ],
+    changes: [
+      ['恢复左侧导航栏默认宽度（304px）与范围（208–480px），设置页左侧目录共享宽度、支持拖动并统一侧栏样式。',
+        'Restored the main sidebar default width (304px) and range (208–480px), sharing persisted width, drag resizing, and rail styling with the Settings table of contents.'],
+    ],
+    fixes: [
+      ['修复侧边栏展开/收起按钮与对话左侧位置导航重叠的问题。',
+        'Fixed overlap between the sidebar collapse/expand handle and the conversation turn rail.'],
+      ['修复 Markdown 图片缩略图重置与放大浮窗轮询后自动关闭的问题，并为缺少 Pillow 的 Linux / SSH 环境补充 ffmpeg 缩略图回退。',
+        'Fixed Markdown inline images resetting and lightboxes self-closing during background polls, and added a target-side ffmpeg thumbnail fallback on Linux/SSH without Pillow.'],
+    ],
+  },
+  {
     version: '0.6.0-rc.1',
     features: [
       ['重构为类 Chrome 多窗口对话中心架构，支持将任意对话页签拖出为独立窗口、跨窗拖回合并，以及快捷键新建窗口。',
