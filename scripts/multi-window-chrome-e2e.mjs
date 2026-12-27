@@ -148,55 +148,87 @@ try {
   const shots = path.resolve('test-results/chrome-e2e');
   await mkdir(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, '1-main-wide.png') });
-  await resizeWindow(app, page, 1440, 900);
-  await page.locator('.window-titlebar .titlebar-end button[aria-pressed]').click();
-  await page.locator('.split-workspace.divided').waitFor();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] aside.side-panel')?.getAttribute('data-mode') === 'stack');
-  await page.screenshot({ path: path.join(shots, '2-split-1440-stack.png') });
+  // 6. Verify in-window split button is retired and pointer-driven inline tab reorder works without OS drag line!
+  assert.equal(await page.locator('.window-titlebar .titlebar-end button[aria-pressed]').count(), 0, 'in-window split toggle retired');
+  const beforeOrder = await page.locator('.window-tabs .chat-tab .chat-tab-title').allTextContents();
+  assert.equal(beforeOrder.length, 2, 'two tabs open before inline reorder');
+  const tab0Box = await page.locator('.window-tabs .chat-tab').nth(0).boundingBox();
+  const tab1Box = await page.locator('.window-tabs .chat-tab').nth(1).boundingBox();
+  await page.mouse.move(tab1Box.x + tab1Box.width / 2, tab1Box.y + tab1Box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tab1Box.x + tab1Box.width / 2 - 12, tab1Box.y + tab1Box.height / 2, { steps: 3 });
+  await page.mouse.move(tab0Box.x + tab0Box.width * 0.25, tab0Box.y + tab0Box.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(expectedFirst => document.querySelector('.window-tabs .chat-tab .chat-tab-title')?.textContent === expectedFirst, beforeOrder[1]);
+  assert.equal(await page.locator('.window-titlebar[data-tab-drop="true"]').count(), 0, 'no stuck blue drop bar on titlebar');
 
-  // Collapse sidebar and widen to 1920px -> side-by-side inside split pane!
-  await page.locator('button.nav-handle').click();
-  await resizeWindow(app, page, 1920, 900);
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] aside.side-panel')?.getAttribute('data-mode') === 'side');
-  await page.screenshot({ path: path.join(shots, '3-split-1920-side.png') });
-  // Exit split & expand sidebar back before multi-window tear-off test
-  await page.locator('.window-titlebar .titlebar-end button[aria-pressed="true"]').click();
-  await page.locator('button.nav-handle.nav-handle-collapsed').click();
-  await resizeWindow(app, page, 1360, 900);
+  // 7. Chrome-style instant real-window tear-off on drag out, reserved slot on hover, Escape cancel, then real detach + merge!
+  const win1Bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
+  // 7a. Start live drag tear-off for Chat B into open space, verify real window spawns immediately, hover back over Window 1 for reserved slot, then cancel!
+  const cancelWinPromise = app.waitForEvent('window');
+  await page.evaluate(async ({ x, y, chat }) => {
+    const [ws] = await window.desktop.listWorkspaces();
+    await window.desktop.tabDragStart({
+      tab: { workspaceId: ws.id, sessionId: chat.id, title: chat.title },
+      singleTab: false,
+      agent: 'claude',
+      tabWidth: 168,
+      grabOffsetX: 60,
+      grabOffsetY: 16,
+      screenX: x,
+      screenY: y,
+    });
+  }, { x: win1Bounds.x + 200, y: win1Bounds.y + 420, chat: chatB });
+  const tempWin = await cancelWinPromise;
+  const tempClosed = tempWin.waitForEvent('close');
+  // Hover back over Window 1's top Chrome tab bar -> reserved insertion slot (.chat-tab-placeholder) appears!
+  await page.evaluate(async ({ x, y }) => {
+    await window.desktop.tabDragMove({ screenX: x, screenY: y });
+  }, { x: win1Bounds.x + 220, y: win1Bounds.y + 22 });
+  await page.locator('.window-tabs .chat-tab-placeholder').waitFor();
+  const cancelRes = await page.evaluate(() => window.desktop.tabDragEnd({ cancel: true }));
+  assert.equal(cancelRes.action, 'canceled', 'Escape/cancel tears down temporary window and clears reserved slot');
+  await tempClosed;
+  await page.locator('.window-tabs .chat-tab-placeholder').waitFor({ state: 'detached' });
 
-  // 7. Real multi-window tear-off via tab context menu ("移到新窗口")
+  // 7b. Real multi-window tear-off via tab context menu ("移到新窗口") -> Window 2 opens with Chat B + beta-notes.txt side panel!
   const secondWindowPromise = app.waitForEvent('window');
   await page.locator('.window-tabs .chat-tab').filter({ hasText: chatB.title }).click({ button: 'right' });
   await page.locator('.context-menu').getByRole('menuitem', { name: '移到新窗口' }).click();
   const win2 = await secondWindowPromise;
   win2.setDefaultTimeout(20_000);
   await win2.waitForLoadState('domcontentloaded');
-  // Window 2 receives Chat B AND its beta-notes.txt side panel!
   await win2.locator('aside.side-panel .artifact-drawer[data-artifact-path="beta-notes.txt"]').waitFor();
   await win2.screenshot({ path: path.join(shots, '4-detached-win2.png') });
-  // Window 1's sidebar displays the cross-window badge for Chat B!
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor();
   const badgeText = await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).textContent();
   assert.match(badgeText ?? '', /窗口\s*2/);
   await page.screenshot({ path: path.join(shots, '5-win1-badge.png') });
 
-  // Drag-drop Window 2's sole tab onto Window 1's Chrome tab bar -> merges back into Window 1 & auto-closes Window 2!
-  const win1Bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
+  // 7c. Drag single-tab Window 2 over Window 1's tab bar -> Window 1 opens live reserved slot -> release merges & auto-closes Window 2!
   const win2Closed = win2.waitForEvent('close');
-  const mergeResult = await win2.evaluate(async ({ x, y, chat }) => {
+  await win2.evaluate(async ({ x, y, chat }) => {
     const [ws] = await window.desktop.listWorkspaces();
-    const res = await window.desktop.detachTabToWindow({
+    await window.desktop.tabDragStart({
       tab: { workspaceId: ws.id, sessionId: chat.id, title: chat.title },
+      singleTab: true,
+      agent: 'claude',
+      tabWidth: 168,
+      grabOffsetX: 60,
+      grabOffsetY: 16,
       screenX: x,
       screenY: y,
-      fromDrag: true,
-      singleTab: true,
     });
+  }, { x: win1Bounds.x + Math.round(win1Bounds.width * 0.6), y: win1Bounds.y + 22, chat: chatB });
+  await page.locator('.window-tabs .chat-tab-placeholder').waitFor();
+  const mergeResult = await win2.evaluate(async ({ x, y }) => {
+    const res = await window.desktop.tabDragEnd({ screenX: x, screenY: y });
     if (res.action === 'merged') await window.desktop.closeCurrentWindow();
     return res;
-  }, { x: win1Bounds.x + Math.round(win1Bounds.width * 0.6), y: win1Bounds.y + 20, chat: chatB });
-  assert.equal(mergeResult.action, 'merged', 'dropping onto another window tab bar merges instead of opening a new window');
+  }, { x: win1Bounds.x + Math.round(win1Bounds.width * 0.6), y: win1Bounds.y + 22 });
+  assert.equal(mergeResult.action, 'merged', 'dropping single-tab window onto Window 1 tab bar merges cleanly');
   await win2Closed;
+  await page.locator('.window-tabs .chat-tab-placeholder').waitFor({ state: 'detached' });
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor({ state: 'detached' });
   assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).count(), 1, 'Window 1 stays alive with Chat A');
   assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatB.title }).count(), 1, 'Chat B merged directly into Window 1 tab strip');

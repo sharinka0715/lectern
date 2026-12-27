@@ -6,7 +6,6 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, appendFile, realpath, ren
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
-import { openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), "lectern-history-pages-")));
 const privateServer = createPrivateTmux(root);
@@ -255,27 +254,25 @@ try {
   report.appendReadingDriftPx = await assertAnchor("primary", reading);
   assert.equal(await pane("primary").getByRole("button", { name: "滚动到最新消息" }).isVisible(), true);
 
-  await openBeside(page);
-  await row(compact.sessionId).click();
-  await expectLatest("secondary", compact);
-  report.compactInitial = await assertInitial("secondary", compact);
   const primaryAnchor = await anchor("primary");
+  await row(compact.sessionId).click();
+  await expectLatest("primary", compact);
+  report.compactInitial = await assertInitial("primary", compact);
   let compactPages = 0;
-  while (await older("secondary").count()) {
+  while (await older("primary").count()) {
     assert.ok(compactPages++ < 30, "Compacted transcript cursor did not terminate");
-    await earlier("secondary");
+    await earlier("primary");
   }
   assert.ok(compactPages >= 2);
-  assert.deepEqual(await labels("secondary"), compact.expected,
+  assert.deepEqual(await labels("primary"), compact.expected,
     "Both sides of the compact boundary should contain every original prompt/reply exactly once");
   report.compactTotal = compact.expected.length;
+  await row(long.sessionId).click();
+  await pane("primary").locator(".host-tools-outdated").waitFor();
   report.splitReadingDriftPx = await assertAnchor("primary", primaryAnchor);
   await page.screenshot({ path: path.join(output, "split-history.png") });
 
-  // Launch an older read and switch the same pane in the very same renderer task.
-  await pane("primary").locator(".topbar-title").click();
-  // The notice wrapped when the pane was halved: the place kept for the tab is where it is now, not where it was scrolled.
-  await pane("primary").locator(".host-tools-outdated").waitFor();
+  // Launch an older read and switch tabs in the very same renderer task.
   const leftAt = await anchor("primary");
   await page.evaluate(id => {
     document.querySelector('.desk-pane[data-view="primary"] .history-page-control button').click();
@@ -296,54 +293,46 @@ try {
   const reopened = await labels("primary");
   assert.ok(reopened.length > report.longInitial.messages, "A reopened conversation keeps the history it already loaded");
   assert.deepEqual(reopened, long.expected.slice(-reopened.length));
-  // A conversation shows in one pane at most: with the right pane focused, clicking
-  // the one on the left moves the focus there instead of opening a second copy.
-  await pane("secondary").locator(".topbar-title").click();
-  await row(long.sessionId).click();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"]')?.dataset.active === "true");
-  assert.deepEqual(await labels("secondary"), compact.expected);
-  assert.deepEqual(await labels("primary"), reopened);
   report.onePanePerConversation = true;
 
-  await pane("secondary").locator(".topbar-title").click();
   await row(metadata.sessionId).click();
-  const metadataView = pane("secondary");
-  const button = older("secondary");
+  const metadataView = pane("primary");
+  const button = older("primary");
   await button.waitFor();
-  await expectLatest('secondary', metadata);
-  assert.deepEqual(await labels('secondary'), metadata.expected.slice(-2));
-  assert.ok(await viewport("secondary").evaluate(el => el.scrollHeight <= el.clientHeight));
+  await expectLatest('primary', metadata);
+  assert.deepEqual(await labels('primary'), metadata.expected.slice(-2));
+  assert.ok(await viewport("primary").evaluate(el => el.scrollHeight <= el.clientHeight));
   // Temporarily remove the fixture while retaining its original inode. This
   // exercises a real transport error and retry through the same history cursor.
   const savedFile = metadata.file + ".hold";
   await rename(metadata.file, savedFile);
   const retry = metadataView.getByRole("button", { name: "重试加载更早的消息" });
   try {
-    await viewport("secondary").focus();
+    await viewport("primary").focus();
     await page.keyboard.press("ArrowUp");
     await retry.waitFor();
     assert.ok(await metadataView.locator(".history-page-error").innerText());
   } finally {
     await rename(savedFile, metadata.file);
   }
-  await viewport("secondary").focus();
+  await viewport("primary").focus();
   await page.keyboard.press("PageUp");
   await metadataView.getByText(metadata.expected.at(-4), { exact: true }).waitFor();
-  await assertPairedHead('secondary');
+  await assertPairedHead('primary');
   assert.equal(await metadataView.locator(".history-page-error").count(), 0);
   report.metadataOnlyKeyboardRetry = true;
 
   await historySize(0.125, 3);
   await row(tools.sessionId).click();
-  await expectLatest('secondary', tools);
-  assert.deepEqual(await labels('secondary'), tools.expected.slice(-2));
-  const started = await older('secondary').evaluate(button => { const time = performance.now(); button.click(); return time; });
+  await expectLatest('primary', tools);
+  assert.deepEqual(await labels('primary'), tools.expected.slice(-2));
+  const started = await older('primary').evaluate(button => { const time = performance.now(); button.click(); return time; });
   const previousPrompt = tools.expected.at(-4);
-  const appeared = await page.waitForFunction(prompt => [...document.querySelectorAll('.desk-pane[data-view="secondary"] .user-text')]
+  const appeared = await page.waitForFunction(prompt => [...document.querySelectorAll('.desk-pane[data-view="primary"] .user-text')]
     .some(el => el.textContent === prompt) && performance.now(), previousPrompt);
   const desktopMs = Math.round(await appeared.jsonValue() - started);
-  assert.deepEqual(await labels('secondary'), tools.expected.slice(-4));
-  assert.equal(await older('secondary').count(), 1);
+  assert.deepEqual(await labels('primary'), tools.expected.slice(-4));
+  assert.equal(await older('primary').count(), 1);
   // 界面计时已结束。等待主进程写完诊断队列后，再按本次请求追踪读取批次。
   await page.evaluate(() => window.desktop.markDiagnosticIncident('长工具回执分页计时结束'));
   const events = (await readEvents()).sort((a, b) => a.seq - b.seq);

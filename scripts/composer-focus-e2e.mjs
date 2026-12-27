@@ -242,32 +242,42 @@ try {
   assert.equal(await pane("primary").locator(".message-user").count(), 1, "only the first message was sent");
   await input.fill("");
 
-  step("split: the other pane's reply and permission card leave this pane's box alone");
+  step("another window's reply and permission card leave this window's box alone");
+  const winPromise = app.waitForEvent("window");
   await page.locator(`.session-row[data-session-id="${firstChat}"]`).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "在旁边分屏打开" }).click();
-  await pane("secondary").locator(".message-assistant").first().waitFor();
-  await page.waitForFunction(() => document.querySelector(".desk-pane[data-view='secondary'] form.composer textarea")?.getAttribute("aria-disabled") !== "true");
-  // The user writes on the left while the conversation on the right (sent from elsewhere) replies.
+  await page.getByRole("menuitem", { name: "在新窗口打开" }).click();
+  const win2 = await winPromise;
+  await win2.waitForLoadState("domcontentloaded");
+  await win2.locator('.desk-pane[data-view="primary"] .message-assistant').first().waitFor();
+  await win2.waitForFunction(() => document.querySelector(".desk-pane[data-view='primary'] form.composer textarea")?.getAttribute("aria-disabled") !== "true");
+  await page.bringToFront();
+  // The user writes in window 1 while the conversation in window 2 replies.
   await box("primary").click();
   await page.keyboard.type("左边在写");
-  before = await replies("secondary");
+  const win2RepliesBefore = await win2.locator('.desk-pane[data-view="primary"] .message-assistant').count();
   await page.evaluate(([workspaceId, sessionId]) => window.desktop.sendMessage(workspaceId, sessionId, "右边的消息"), [workspaceId, firstChat]);
-  await replied("secondary", before);
+  await win2.waitForFunction(n => {
+    const shown = document.querySelector('.desk-pane[data-view="primary"]'), all = shown?.querySelectorAll('.message-assistant') ?? [];
+    return all.length > n && all[all.length - 1].dataset.source === 'jsonl' && !shown.querySelector('.interrupt-button')
+      && shown.querySelector('form.composer textarea')?.getAttribute('aria-disabled') !== 'true';
+  }, win2RepliesBefore, { timeout: 30000 });
   await page.waitForTimeout(300);
-  assert.equal(await focusAt(), "primary", "the right pane's reply does not take the keyboard");
-  // Its permission card does not either: a digit typed on the left stays on the left.
+  assert.equal(await focusAt(), "primary", "the other window's reply does not take the keyboard");
+  // Its permission card does not either: a digit typed in window 1 stays in window 1.
   await page.evaluate(([workspaceId, sessionId]) => window.desktop.sendMessage(workspaceId, sessionId, "运行 permission-late:600000"), [workspaceId, firstChat]);
-  const rightCard = pane("secondary").locator("section.permission-card");
+  const rightCard = win2.locator('.desk-pane[data-view="primary"] section.permission-card');
   await rightCard.waitFor();
   await page.waitForTimeout(300);
-  assert.equal(await focusAt(), "primary", "the right pane's card does not take the keyboard");
+  assert.equal(await focusAt(), "primary", "the other window's card does not take the keyboard");
   await page.keyboard.type("1");
   assert.equal(await box("primary").inputValue(), "左边在写1");
   assert.equal(await rightCard.count(), 1, "the card is still waiting");
-  // Answered with a click, it hands the keyboard to its own pane's box.
+  // Answered with a click, it hands the keyboard to its own window's box.
   await rightCard.locator('[data-permission-option="1"]').click();
   await rightCard.waitFor({ state: "detached" });
-  await focusedOn("secondary");
+  await win2.waitForFunction(() => document.activeElement === document.querySelector('.desk-pane[data-view="primary"] form.composer textarea'));
+  await win2.close();
+  await page.bringToFront();
 
   step("a question card that replaced the box gives it back with its caret, unless the user went elsewhere");
   // The left pane's conversation now shows recorded snapshots only (as in question-ui-e2e).

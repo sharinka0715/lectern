@@ -13,6 +13,7 @@ import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnec
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
 import { compareSidebarSessions } from "./sidebar-status";
 import { tabLabel, tabTitle } from "./chat-tabs";
+import { computeHoverSlotIndex } from "./tabs/tab-drag-math";
 import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
 import { HarnessSwitch, type HarnessView } from "./HarnessSwitch";
@@ -1090,9 +1091,13 @@ function ChatPane({ view, resumes, setResume }: {
       if (payload.readingPosition) seedTransferredReading(payload.tab, payload.readingPosition);
       let insertIndex = payload.insertIndex;
       if (insertIndex === undefined && typeof payload.clientX === "number") {
-        const tabs = [...document.querySelectorAll<HTMLElement>(".window-tabs .chat-tab")];
-        const at = tabs.findIndex(tab => { const box = tab.getBoundingClientRect(); return payload.clientX! < box.left + box.width / 2; });
-        insertIndex = at < 0 ? desktopState().tabs.primary.length : at;
+        const strip = document.querySelector<HTMLElement>(".window-tabs");
+        const originLeft = strip ? strip.getBoundingClientRect().left - strip.scrollLeft : 0;
+        const placeholder = strip?.querySelector<HTMLElement>(".chat-tab-placeholder");
+        const placeholderSpan = placeholder ? placeholder.offsetWidth + 4 : 0;
+        const tabBoxes = [...(strip?.querySelectorAll<HTMLElement>(".chat-tab:not([data-torn-off='true'])") ?? [])]
+          .map(tab => ({ left: originLeft + tab.offsetLeft, width: tab.offsetWidth }));
+        insertIndex = computeHoverSlotIndex(payload.clientX, tabBoxes, undefined, placeholderSpan);
       }
       receiveTabState({ ...payload, insertIndex });
     });
@@ -2232,10 +2237,7 @@ function ChatPane({ view, resumes, setResume }: {
         undefined, () => setDesktop({ sidebarAgent: agent, sidebarOpen: true }), tab === agent ? current : undefined), image: agentMarks[agent] })),
       action("filter", t('workbench.filterSidebar'), Search, () => { setSidebarOpen(true); requestAnimationFrame(() => filterRef.current?.focus()); }, `${key}K`),
       action("sidebar", prefs.sidebarOpen ? t('workbench.collapseSidebar') : t('workbench.expandSidebar'), PanelLeft, () => setSidebarOpen(!prefs.sidebarOpen)),
-      // Splitting is also a drag of a tab or a conversation to an edge, or a tab's menu; a split pane closes with its last tab.
-      action("split", prefs.split ? t('workbench.closePane') : t('workbench.openSideBySide'), Columns2, toggleSplit),
-      ...prefs.split ? [action("direction", t('workbench.toggleDirection'), prefs.direction === "rows" ? Columns2 : Rows2,
-        () => setDesktop({ direction: prefs.direction === "rows" ? "columns" : "rows" }))] : [],
+      action("new-window", t('menu.newWindow'), Columns2, () => void window.desktop?.openNewWindow?.({ sidebarOpen: true }), `${key}⇧N`),
       // Bind a tmux pane to the focused pane's conversation (BindingDialog): Claude Code's only (another CLI's backend
       // refuses it: no session identity to check a pane by), so not offered for another's.
       ...bindable ? [action("bind-tmux", t('app.bindTmux'), Link2,
@@ -2775,8 +2777,7 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
       </ResizableSidebar>}
 
-      <SplitWorkspace view={view} second={primary && prefs.split
-        ? <ChatPane view="secondary" resumes={resumes} setResume={setResume} /> : null}>
+      <SplitWorkspace view={view}>
       <main className={`main-area${panel.shown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
         {specialTab === "settings" && (
           <SettingsPane

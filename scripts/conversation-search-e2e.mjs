@@ -287,33 +287,34 @@ try {
   await box().press("Escape");
   await bar().waitFor({ state: "detached" });
 
-  // 10. Split view: ⌘F / Ctrl+F searches the pane in use; each pane keeps its own search, both painted,
-  // and F3 steps only through the one of the pane in use.
-  const side = view => ({ bar: page.locator(`.desk-pane[data-view="${view}"] .conversation-search`),
-    count: page.locator(`.desk-pane[data-view="${view}"] .conversation-search-count`) });
+  // 10. Multi-window: ⌘F / Ctrl+F searches the focused window independently; each window keeps its own search,
+  // and F3 steps only through the focused window's matches.
+  const winPromise = app.waitForEvent("window");
   await row(archiveId).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "在旁边分屏打开" }).click();
-  await page.locator('.desk-pane[data-view="secondary"]').getByText("问题 59", { exact: true }).waitFor();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="secondary"]')?.dataset.active === "true");
-  await page.locator('.desk-pane[data-view="secondary"] .conversation-scroll').focus();
-  await page.keyboard.press(`${primary}+F`);
-  await side("secondary").bar.getByRole("textbox").fill(WORD);
-  // Opened again from the cache: all its pages are loaded since step 4 (and it shows where it was read in the
-  // other pane, so the match nearest to that place is the current one).
-  await page.waitForFunction(() => /^\d\/6$/.test(document.querySelector('.desk-pane[data-view="secondary"] .conversation-search-count')?.textContent ?? ""));
-  const secondaryCount = await side("secondary").count.textContent();
-  assert.equal(await side("primary").bar.count(), 0, "only the pane in use searches");
+  await page.getByRole("menuitem", { name: "在新窗口打开" }).click();
+  const win2 = await winPromise;
+  await win2.waitForLoadState("domcontentloaded");
+  await win2.locator('.desk-pane[data-view="primary"]').getByText("问题 59", { exact: true }).waitFor();
+  await win2.locator('.desk-pane[data-view="primary"] .conversation-scroll').focus();
+  await win2.keyboard.press(`${primary}+F`);
+  const win2BodyOnly = win2.getByRole("checkbox", { name: "只搜索正文" });
+  if (await win2BodyOnly.isChecked()) await win2BodyOnly.uncheck();
+  await win2.locator('.conversation-search').getByRole("textbox").fill(WORD);
+  await win2.waitForFunction(() => /^\d\/6$/.test(document.querySelector('.conversation-search-count')?.textContent ?? ""));
+  const win2Count = await win2.locator('.conversation-search-count').textContent();
+  assert.equal(await page.locator('.conversation-search').count(), 0, "only the focused window opens search");
+  await page.bringToFront();
   await page.locator('.desk-pane[data-view="primary"] .conversation-scroll').click({ position: { x: 20, y: 20 } });
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"]')?.dataset.active === "true");
   await page.keyboard.press(`${primary}+F`);
-  await side("primary").bar.getByRole("textbox").fill(WORD);
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .conversation-search-count')?.textContent === "1/2");
+  await page.locator('.conversation-search').getByRole("textbox").fill(WORD);
+  await page.waitForFunction(() => document.querySelector('.conversation-search-count')?.textContent === "1/2");
   report.split = await page.evaluate(() => CSS.highlights.get("lectern-search").size + CSS.highlights.get("lectern-search-current").size);
-  assert.equal(report.split, 8, "the six matches of one pane and the two of the other are all painted");
+  assert.equal(report.split, 2, "primary window highlights its own 2 matches");
   await page.keyboard.press("F3");
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] .conversation-search-count')?.textContent === "2/2");
-  assert.equal(await side("secondary").count.textContent(), secondaryCount, "the other pane's search did not move");
+  await page.waitForFunction(() => document.querySelector('.conversation-search-count')?.textContent === "2/2");
+  assert.equal(await win2.locator('.conversation-search-count').textContent(), win2Count, "the other window's search did not move");
   await page.screenshot({ path: path.join(output, "split.png") });
+  await win2.close();
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, report, output }));

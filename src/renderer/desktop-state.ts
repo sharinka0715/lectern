@@ -572,12 +572,27 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
       ...isSidebarLayout(p.sidebarLayout) && { sidebarLayout: p.sidebarLayout },
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),
-      split: p.split === true,
-      direction: p.direction === "rows" ? "rows" : "columns",
+      // In-window split has been retired in favor of Chrome-style multi-window splitting:
+      // migrate any persisted secondary pane tabs into primary so nothing is lost on upgrade.
+      split: false,
+      direction: "columns",
       ratio: bounded(p.ratio, 0.25, 0.75, 0.5),
-      active: p.split && p.active === "secondary" ? "secondary" : "primary",
-      panes: { primary: target(p.panes?.primary), secondary: target(p.panes?.secondary) },
-      tabs: { primary: targets(p.tabs?.primary), secondary: targets(p.tabs?.secondary) },
+      active: "primary",
+      ...(() => {
+        const primaryTabs = targets(p.tabs?.primary);
+        const secondaryTabs = targets(p.tabs?.secondary);
+        const mergedTabs = [...primaryTabs];
+        for (const tab of secondaryTabs) {
+          if (!mergedTabs.some(existing => existing.workspaceId === tab.workspaceId && existing.sessionId === tab.sessionId)) {
+            mergedTabs.push(tab);
+          }
+        }
+        const primaryPane = target(p.panes?.primary) ?? target(p.panes?.secondary);
+        return {
+          panes: { primary: primaryPane, secondary: null },
+          tabs: { primary: mergedTabs, secondary: [] },
+        };
+      })(),
       projectOrder: Array.isArray(p.projectOrder)
         ? p.projectOrder.filter((s: unknown) => typeof s === "string")
         : [],

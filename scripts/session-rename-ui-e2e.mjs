@@ -7,7 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
 import { refreshFolderUntil } from "./fixtures/sidebar-refresh.mjs";
-import { openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "trn-")));
 const privateServer = createPrivateTmux(root);
@@ -87,12 +86,15 @@ try {
   assert.equal((await readFile(archive, "utf8")).split("\n")[0], JSON.stringify(seed));
   report.checks.push("unselected archive renamed, title trimmed, history still offline, primary view preserved");
 
-  await openBeside(page);
-  await header("secondary").filter({ hasText: archiveTitle }).waitFor();
-  // The live chat is already on the left: clicking it focuses that pane, never a second copy.
-  await row(liveId).click();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"]')?.dataset.active === "true");
-  assert.equal(await header("secondary").innerText(), archiveTitle);
+  const winPromise = app.waitForEvent("window");
+  await row(archiveId).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "在新窗口打开" }).click();
+  const win2 = await winPromise;
+  await win2.waitForLoadState("domcontentloaded");
+  const win2Header = win2.locator('.window-tabs .chat-tab[data-shown] .chat-tab-title').first();
+  await win2Header.filter({ hasText: archiveTitle }).waitFor();
+  await page.bringToFront();
+  assert.equal(await activeId(), liveId);
   const screenState = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "screen-state");
   await writeFile(screenState, "waiting");
   await page.locator('.session-row.active[data-status="waiting"]').waitFor();
@@ -106,15 +108,15 @@ try {
   assert.equal(await field.inputValue(), requested);
   assert.equal(await row(liveId).locator(".session-title").innerText(), initialLiveTitle);
   assert.equal(await header("primary").innerText(), initialLiveTitle);
-  assert.equal(await header("secondary").innerText(), archiveTitle);
+  assert.equal(await win2Header.innerText(), archiveTitle);
   assert.equal(await activeId(), liveId);
   await writeFile(screenState, "ready");
   await page.locator('.session-row.active[data-status="idle"]').waitFor();
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   await header("primary").filter({ hasText: liveTitle }).waitFor();
-  assert.equal(await header("secondary").innerText(), archiveTitle);
-  assert.equal(await page.locator('.desk-pane[data-view="primary"]').getAttribute("data-active"), "true");
+  assert.equal(await win2Header.innerText(), archiveTitle);
+  await win2.close();
   report.checks.push("busy native prompt retains original titles, retry shows native collision suffix without switching focus");
   const directory = await page.evaluate(id => window.desktop.discover(id), workspace.id);
   for (const [id, expected] of [[archiveId, archiveTitle], [liveId, liveTitle]]) {
@@ -130,7 +132,6 @@ try {
   await filter.fill("");
   await page.reload();
   await header("primary").filter({ hasText: liveTitle }).waitFor();
-  await header("secondary").filter({ hasText: archiveTitle }).waitFor();
   await pencil(archiveTitle).waitFor();
   await page.screenshot({ path: path.join(output, "renamed-views.png") });
   report.checks.push("native-format files, fresh discovery, filtering and reloaded panes preserve both titles");

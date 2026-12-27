@@ -123,37 +123,16 @@ try {
   await expectTabs('primary', ['03', '02', '01'], '03', 'a dragged tab goes where it is dropped');
   results.reorder = true;
   await page.screenshot({ path: path.join(output, 'tabs.png') });
-  // A tab opens beside, in a pane of its own.
-  await tab('primary', '02').click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '在右侧分屏打开' }).click();
-  await expectTabs('secondary', ['02'], '02', 'opened beside');
-  await expectTabs('primary', ['03', '01'], '03', 'it left this pane');
-  await focusedPane('secondary');
-  // From the tab context menu: moves to the other split pane.
-  await tab('primary', '01').click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '移到另一侧分屏' }).click();
-  await expectTabs('secondary', ['02', '01'], '01', 'moved to the other pane');
-  await expectTabs('primary', ['03'], '03');
-  // From the sidebar onto a strip: a tab where it is dropped, and the split edges go away.
-  await drag(row('04'), paneTabs('secondary').nth(0), 0.2);
-  await expectTabs('secondary', ['04', '02', '01'], '04', 'dropped from the sidebar before the first tab');
-  await page.locator('.split-drop-zones').waitFor({ state: 'detached' });
-  await page.locator('.window-tabs .chat-tab[data-pane="secondary"][data-shown] .chat-tab-close').click();
-  await expectTabs('secondary', ['02', '01'], '02');
-  await tab('secondary', '01').click();
+  // From the sidebar onto the Chrome tab strip: opens at the drop position with no stuck drop line.
+  await drag(row('04'), paneTabs('primary').nth(0), 0.2);
+  await expectTabs('primary', ['04', '03', '02', '01'], '04', 'dropped from the sidebar before the first tab');
+  await page.locator('.window-tabs .chat-tab[data-pane="primary"][data-shown] .chat-tab-close').click();
+  await expectTabs('primary', ['03', '02', '01'], '03');
+  await tab('primary', '01').click();
   results.move = true;
-  // One tab per conversation: the sidebar shows it where it is.
-  await pane('primary').getByText(reply(chatTitle('03')), { exact: true }).click();
-  await focusedPane('primary');
-  await row('01').click();
-  await focusedPane('secondary');
-  await expectTabs('secondary', ['02', '01'], '01');
-  await expectTabs('primary', ['03'], '03', 'no copy in the focused pane');
-  await page.screenshot({ path: path.join(output, 'split.png') });
-  // The last tab of a pane closes the pane.
-  await paneTabs('primary').locator('.chat-tab-close').click({ force: true });
-  await pane('secondary').waitFor({ state: 'detached' });
-  await expectTabs('primary', ['02', '01'], '01', 'the other pane is the only one');
+  // Close 03 so we keep ['02', '01'] with '01' shown for the remaining draft & preview tests.
+  await tab('primary', '03').click({ button: 'middle' });
+  await expectTabs('primary', ['02', '01'], '01');
   results.lastTab = true;
   // A new chat is a tab too.
   await page.getByRole('button', { name: '新建对话' }).first().click();
@@ -298,15 +277,19 @@ try {
   assert.equal(menuCheck.closeTabAccel, 'CmdOrCtrl+W');
   assert.equal(menuCheck.closeWinAccel, 'CmdOrCtrl+Shift+W');
   await expectTabs('primary', ['05', '03', '04'], '04', 'File -> Close Tab closes one active tab');
-  // Secondary split pane focused: Ctrl/Cmd+W closes the secondary pane's tab and collapses the empty split.
+  // Detaching a tab opens a standalone window; Ctrl/Cmd+W in that window closes its tab and window cleanly.
+  const detachWindowPromise = app.waitForEvent('window');
   await tab('primary', '04').click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '在右侧分屏打开' }).click();
-  await expectTabs('primary', ['05', '03'], '03', 'primary after split for Ctrl/Cmd+W');
-  await expectTabs('secondary', ['04'], '04', 'secondary after split for Ctrl/Cmd+W');
-  await focusedPane('secondary');
-  await page.keyboard.press(modW);
-  await page.waitForFunction(() => !document.querySelector('.desk-pane[data-view="secondary"]'));
-  await expectTabs('primary', ['05', '03'], '03', 'closing last secondary tab via Ctrl/Cmd+W collapses split');
+  await page.getByRole('menuitem', { name: '移到新窗口' }).click();
+  const detachedWin = await detachWindowPromise;
+  await detachedWin.waitForLoadState('domcontentloaded');
+  await detachedWin.locator('.window-tabs .chat-tab', { hasText: chatTitle('04') }).waitFor();
+  await expectTabs('primary', ['05', '03'], '03', 'primary after moving 04 to new window');
+  await detachedWin.bringToFront();
+  const detachedClosed = detachedWin.waitForEvent('close');
+  await detachedWin.keyboard.press(modW).catch(() => {});
+  await detachedClosed;
+  await expectTabs('primary', ['05', '03'], '03', 'closing last tab in detached window leaves primary untouched');
   // Settings opens as an editor tab; Ctrl/Cmd+W closes the Settings tab and returns to the chat tab.
   await page.getByRole('button', { name: '界面与连接设置' }).click();
   await page.getByRole('region', { name: '设置', exact: true }).waitFor();

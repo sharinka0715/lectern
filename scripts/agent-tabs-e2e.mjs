@@ -142,32 +142,28 @@ try {
     await page.waitForFunction(() => document.querySelector('.session-row.active')?.textContent?.includes('Fake title'), null, { timeout: 30000 });
     const agyChat = await page.locator('.session-row.active').getAttribute('data-session-id');
 
-    step('a split: the saved Claude Code conversation beside it, the tab following the pane in front');
+    step('multi-CLI tabs: saved Claude Code tab alongside Antigravity, sidebar follows active tab');
     await tab('Claude Code').click();
-    await page.locator(`.session-row[data-session-id="${claudeChat}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: '在旁边分屏打开' }).click();
-    await pane('secondary').locator('article.message-assistant', { hasText: 'Saved reply from Claude Code.' }).waitFor();
-    assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
-    await pane('primary').locator('article.message-assistant').first().click();
+    await openKept(page, claudeChat);
+    await pane('primary').locator('article.message-assistant', { hasText: 'Saved reply from Claude Code.' }).waitFor();
+    await showTab('primary', 'agy');
     await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'agy');
-    await pane('secondary').locator('article.message-assistant').first().click();
+    assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
+    await showTab('primary', 'claude');
     await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'claude');
 
-    step('Claude Code resumed beside it: the offline fixture runs the saved conversation');
-    await pane('secondary').getByRole('button', { name: '续接会话', exact: true }).click();
-    // The first resume asks for a settings file.
+    step('Claude Code resumed alongside Antigravity: the offline fixture runs the saved conversation');
+    await pane('primary').getByRole('button', { name: '续接会话', exact: true }).click();
     const firstResume = page.getByRole('dialog', { name: '续接前设置配置文件', exact: true });
     await firstResume.waitFor();
     await firstResume.getByRole('button', { name: '续接', exact: true }).click();
-    await ready('secondary', 60000);
+    await ready('primary', 60000);
     assert.ok((await mockClaudeLaunches(claudeDir)).some(launch => launch.id === claudeChat && launch.args.includes('--resume')),
       JSON.stringify(await mockClaudeLaunches(claudeDir)));
     await page.waitForFunction(id => document.querySelector(`.session-row[data-session-id="${id}"]`)?.getAttribute('data-session-live') === 'true',
       claudeChat, { timeout: 30000 });
 
-    step('the split keeps each CLI\'s words, marks and commands to its own pane');
-    // Outside the tab strip (whose tabs may be either CLI's), the Antigravity pane names no Claude and the Claude Code
-    // pane no Antigravity: text, titles, labels and tooltips.
+    step('each CLI tab keeps its own words, marks and commands');
     const mentions = (view, word) => pane(view).evaluate((root, word) => {
       const hits = [], outside = node => !(node instanceof Element ? node : node.parentElement)?.closest('.chat-tabs');
       for (const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walker.nextNode();)
@@ -176,28 +172,25 @@ try {
         if (outside(element) && element.getAttribute(name)?.includes(word)) hits.push(`${name}: ${element.getAttribute(name).slice(0, 80)}`);
       return hits;
     }, word);
+    assert.deepEqual(await mentions('primary', 'Antigravity'), []);
+    await showTab('primary', 'agy');
     assert.deepEqual(await mentions('primary', 'Claude'), []);
-    assert.deepEqual(await mentions('secondary', 'Antigravity'), []);
-    // Each tab's mark (shown once the tabs are of both CLIs) is its own conversation's CLI.
-    const marks = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]:is([data-shown], [data-split-secondary]) .chat-tab-agent`).evaluateAll(images => images.map(image => image.dataset.agent));
-    assert.ok(['[]', '["agy"]'].includes(JSON.stringify(await marks('primary'))), JSON.stringify(await marks('primary')));
-    assert.ok(['[]', '["claude"]'].includes(JSON.stringify(await marks('secondary'))), JSON.stringify(await marks('secondary')));
-    // The command center offers to bind a tmux session to the Claude Code conversation only (Antigravity CLI's backend
-    // refuses it: it used to fail only once chosen).
+    const marks = await page.locator('.window-tabs .chat-tab .chat-tab-agent').evaluateAll(images => images.map(image => image.dataset.agent).sort());
+    assert.deepEqual(marks, ['agy', 'claude']);
     const quickPick = page.getByRole('dialog', { name: '命令中心', exact: true });
-    const offersBinding = async view => {
-      await pane(view).locator('article.message-assistant').first().click();
+    const offersBinding = async agent => {
+      await showTab('primary', agent);
+      await pane('primary').locator('article.message-assistant').first().click();
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
       await quickPick.waitFor();
       const labels = await quickPick.locator('[role="option"] .quick-pick-label').allTextContents();
-      // Escape is its input's (focused once it shows): pressed before, it went to the conversation and the list stayed.
       await page.waitForFunction(() => document.activeElement?.matches('.quick-pick-input'), null, { timeout: 5000 });
       await page.keyboard.press('Escape');
       await quickPick.waitFor({ state: 'hidden' });
       return labels.includes('绑定 tmux 会话');
     };
-    assert.equal(await offersBinding('primary'), false);
-    assert.equal(await offersBinding('secondary'), true);
+    assert.equal(await offersBinding('agy'), false);
+    assert.equal(await offersBinding('claude'), true);
 
     if (codex) {
       step('the Codex tab: its own folder of the same directory; one added there is Codex\'s');
@@ -219,79 +212,68 @@ try {
     }
 
     if (codex) {
-      step('new chat on the Codex tab, in the focused pane: an Antigravity conversation beside a Codex one');
+      step('new chat on the Codex tab: a Codex tab alongside Antigravity and Claude Code');
       await tab('Codex').click();
       await page.locator('.new-chat-button').click();
-      await page.waitForFunction(() => { const el = document.querySelector('.desk-pane[data-view="secondary"] form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
-      await pane('secondary').locator('form.composer textarea').fill('hello codex');
-      await pane('secondary').locator('form.composer .send-button').click();
-      // Codex's own start first, while Lectern holds the message ("…once Codex CLI is ready"): 0-4 s as a rule, but now
-      // and then 24-45 s on a macOS runner, before Codex has even opened its log store (3 of 39 starts in the debug runs
-      // after CI run 49637211381; `sample` of that Codex hung as well). The reply's 40 s count from the message handed over.
+      await page.waitForFunction(() => { const el = document.querySelector('.desk-pane[data-view="primary"] form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
+      await pane('primary').locator('form.composer textarea').fill('hello codex');
+      await pane('primary').locator('form.composer .send-button').click();
       await page.waitForFunction(() => {
-        const view = document.querySelector('.desk-pane[data-view="secondary"]');
+        const view = document.querySelector('.desk-pane[data-view="primary"]');
         window.firstBarSeen ||= !!view?.querySelector('.first-message-bar');
         return window.firstBarSeen && !view?.querySelector('.first-message-bar')
           || [...view?.querySelectorAll('article.message-assistant') ?? []].some(reply => reply.innerText.includes('REPLY to: hello codex'));
       }, null, { timeout: 90_000, polling: 100 });
-      await pane('secondary').locator('article.message-assistant', { hasText: 'REPLY to: hello codex' }).waitFor({ timeout: 40000 });
-      assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
-      // Each pane's tab shows its own CLI's mark; the side bar's tab follows the pane in front.
-      const mark = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]:is([data-shown], [data-split-secondary]) .chat-tab-agent`).getAttribute('data-agent');
-      assert.deepEqual([await mark('primary'), await mark('secondary')], ['agy', 'codex']);
-      await pane('primary').locator('article.message-assistant').first().click();
-      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'agy');
-      await pane('secondary').locator('article.message-assistant').first().click();
-      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'codex');
-      // Neither conversation names another CLI (the tab strip, which names them all to switch, aside).
-      for (const [view, words] of [['primary', ['Claude', 'Codex']], ['secondary', ['Claude', 'Antigravity']]])
-        for (const word of words) assert.deepEqual(await mentions(view, word), [], `${view}: ${word}`);
-    }
-
-    step(codex ? 'all three at work at once: Antigravity in one pane, Claude Code and Codex in the other\'s tabs'
-      : 'both at work at once: Antigravity and Claude Code side by side');
-    const agyText = 'Antigravity 回复进行中', claudeText = '你好！这是运行在真实', codexText = 'REPLY to: hello codex';
-    if (codex) {
-      // Claude Code's conversation as a tab beside Codex's again (the new chat took its tab's place), opened from the
-      // side bar into the pane in front.
+      await pane('primary').locator('article.message-assistant', { hasText: 'REPLY to: hello codex' }).waitFor({ timeout: 40000 });
       await showAgentView(page, 'Claude Code');
       await openKept(page, claudeChat);
-      await page.locator('.window-tabs .chat-tab[data-pane="secondary"][data-shown] .chat-tab-agent[data-agent="claude"]').waitFor();
-      assert.equal(await paneTabs('secondary').count(), 2);
+      await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-agent[data-agent="claude"]').waitFor();
+      const allMarks = await page.locator('.window-tabs .chat-tab .chat-tab-agent').evaluateAll(images => images.map(image => image.dataset.agent).sort());
+      assert.deepEqual(allMarks, ['agy', 'claude', 'codex']);
+      await showTab('primary', 'agy');
+      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'agy');
+      assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
+      for (const word of ['Claude', 'Codex']) assert.deepEqual(await mentions('primary', word), [], `agy: ${word}`);
+      await showTab('primary', 'codex');
+      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'codex');
+      for (const word of ['Claude', 'Antigravity']) assert.deepEqual(await mentions('primary', word), [], `codex: ${word}`);
     }
+
+    step(codex ? 'all three at work at once across the window\'s Chrome tabs'
+      : 'both at work at once across the window\'s Chrome tabs');
+    const agyText = 'Antigravity 回复进行中', claudeText = '你好！这是运行在真实', codexText = 'REPLY to: hello codex';
+    await showTab('primary', 'agy');
     await sendIn('primary', 'TABHOLD agy');
     await pane('primary').locator('article.message-assistant', { hasText: agyText }).waitFor({ timeout: 40000 });
     await interrupt('primary').waitFor();
-    // Claude Code's reply held after its first characters (mock-hold), Codex's before its first (its gate).
-    if (codex) await showTab('secondary', 'claude');
-    await sendIn('secondary', 'mock-hold 你好 claude');
-    await pane('secondary').locator('article.message-assistant', { hasText: claudeText }).waitFor({ timeout: 30000 });
-    await interrupt('secondary').waitFor();
+    await showTab('primary', 'claude');
+    await sendIn('primary', 'mock-hold 你好 claude');
+    await pane('primary').locator('article.message-assistant', { hasText: claudeText }).waitFor({ timeout: 30000 });
+    await interrupt('primary').waitFor();
     if (codex) {
-      await showTab('secondary', 'codex');
-      await sendIn('secondary', 'cx:tabhold codex');
-      await interrupt('secondary').waitFor({ timeout: 30000 });
+      await showTab('primary', 'codex');
+      await sendIn('primary', 'cx:tabhold codex');
+      await interrupt('primary').waitFor({ timeout: 30000 });
     }
-    const states = async () => [await atWork('primary'), await atWork('secondary')];
-    await settled('all at work, each tab with its own mark', states, [{ agy: true }, codex ? { claude: true, codex: true } : { claude: true }]);
-    // Each pane, and each tab shown in it, has its own conversation's text and its own CLI's words.
-    const holds = async (view, own, others) => {
-      const text = await pane(view).innerText();
-      for (const item of own) assert.ok(text.includes(item), `${view} shows ${item}`);
-      for (const item of others) assert.ok(!text.includes(item), `${view} does not show ${item}`);
+    const states = () => atWork('primary');
+    await settled('all at work, each tab with its own mark', states, codex ? { agy: true, claude: true, codex: true } : { agy: true, claude: true });
+    const holds = async (own, others) => {
+      const text = await pane('primary').innerText();
+      for (const item of own) assert.ok(text.includes(item), `shows ${item}`);
+      for (const item of others) assert.ok(!text.includes(item), `does not show ${item}`);
     };
-    const named = async (view, words) => { for (const word of words) assert.deepEqual(await mentions(view, word), [], `${view}: ${word}`); };
-    await holds('primary', [agyText], [claudeText, codexText, 'Saved reply from Claude Code.']);
-    await named('primary', ['Claude', 'Codex']);
+    const named = async words => { for (const word of words) assert.deepEqual(await mentions('primary', word), [], word); };
     if (codex) {
-      await holds('secondary', [codexText], [agyText, claudeText, 'Saved reply from Claude Code.']);
-      await named('secondary', ['Claude', 'Antigravity']);
-      // Back to Claude Code's tab: its reply still held there, still at work.
-      await showTab('secondary', 'claude');
-      await interrupt('secondary').waitFor();
+      await holds([codexText], [agyText, claudeText, 'Saved reply from Claude Code.']);
+      await named(['Claude', 'Antigravity']);
     }
-    await holds('secondary', [claudeText, 'Saved reply from Claude Code.'], [agyText, codexText]);
-    await named('secondary', ['Antigravity', 'Codex']);
+    await showTab('primary', 'agy');
+    await holds([agyText], [claudeText, codexText, 'Saved reply from Claude Code.']);
+    await named(['Claude', 'Codex']);
+    await showTab('primary', 'claude');
+    await interrupt('primary').waitFor();
+    await holds([claudeText, 'Saved reply from Claude Code.'], [agyText, codexText]);
+    await named(['Antigravity', 'Codex']);
     // Each CLI's view in the side bar has its own conversation at work (Codex's the only one in its view: its folder
     // opened, a folder whose conversation is not in front may be folded).
     const rows = [['Antigravity', agyChat], ['Claude Code', claudeChat], ...codex ? [['Codex']] : []];
@@ -315,26 +297,26 @@ try {
     };
     await sidebarStates({ Antigravity: 'working', 'Claude Code': 'working', Codex: 'working' });
     // Claude Code's reply ends where it shows; the others go on.
+    await showTab('primary', 'claude');
     await releaseMockClaude(claudeDir);
-    await pane('secondary').locator('article.message-assistant', { hasText: '你可以关闭窗口再回来' }).waitFor({ timeout: 30000 });
-    await settled('Claude Code done, the others at work', states, [{ agy: true }, codex ? { claude: false, codex: true } : { claude: false }]);
-    await ready('secondary');
-    await interrupt('primary').waitFor();
+    await pane('primary').locator('article.message-assistant', { hasText: '你可以关闭窗口再回来' }).waitFor({ timeout: 30000 });
+    await settled('Claude Code done, the others at work', states, codex ? { agy: true, claude: false, codex: true } : { agy: true, claude: false });
+    await ready('primary');
     if (codex) {
       // Codex's ends in the tab not shown: its tab says so; then its reply is there.
       codexFake.release('tabhold');
-      await settled('Codex done, Antigravity at work', states, [{ agy: true }, { claude: false, codex: false }]);
-      await showTab('secondary', 'codex');
-      await pane('secondary').locator('article.message-assistant', { hasText: 'Codex 回复完毕。' }).waitFor({ timeout: 30000 });
-      await holds('secondary', [codexText, 'Codex 回复完毕。'], [agyText, claudeText]);
+      await settled('Codex done, Antigravity at work', states, { agy: true, claude: false, codex: false });
+      await showTab('primary', 'codex');
+      await pane('primary').locator('article.message-assistant', { hasText: 'Codex 回复完毕。' }).waitFor({ timeout: 30000 });
+      await holds([codexText, 'Codex 回复完毕。'], [agyText, claudeText]);
     }
-    // Antigravity's, stopped: only its own pane stops.
+    // Antigravity's, stopped: its tab stops cleanly.
+    await showTab('primary', 'agy');
     await interrupt('primary').click();
-    await settled('all ended', states, [{ agy: false }, codex ? { claude: false, codex: false } : { claude: false }]);
+    await settled('all ended', states, codex ? { agy: false, claude: false, codex: false } : { agy: false, claude: false });
     await ready('primary');
     await sidebarStates({ Antigravity: 'idle', 'Claude Code': 'idle', Codex: 'idle' });
-    // The pane in front as before: the side bar on its CLI.
-    await pane('secondary').locator('article.message-assistant').first().click();
+    await showTab('primary', codex ? 'codex' : 'claude');
     await page.waitForFunction(view => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === view, codex ? 'codex' : 'claude');
 
     step('discover conversations on the Antigravity tab: Antigravity CLI\'s history');

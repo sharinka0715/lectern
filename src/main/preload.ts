@@ -246,6 +246,14 @@ const api: DesktopAPI = {
     return () => { ipcRenderer.removeListener('lectern:windows-changed', listener); };
   },
   detachTabToWindow: payload => ipcRenderer.invoke('lectern:detachTabToWindow', payload),
+  tabDragStart: payload => ipcRenderer.invoke('lectern:tabDragStart', payload),
+  tabDragMove: payload => ipcRenderer.invoke('lectern:tabDragMove', payload),
+  tabDragEnd: payload => ipcRenderer.invoke('lectern:tabDragEnd', payload),
+  onTabDragHover: callback => {
+    const listener = (_: Electron.IpcRendererEvent, event: Parameters<typeof callback>[0]) => callback(event);
+    ipcRenderer.on('lectern:tab-drag-hover', listener);
+    return () => { ipcRenderer.removeListener('lectern:tab-drag-hover', listener); };
+  },
   holdTabTransfer: (workspaceId, sessionId) => ipcRenderer.invoke('lectern:holdTabTransfer', workspaceId, sessionId),
   openNewWindow: options => ipcRenderer.invoke('lectern:openNewWindow', options),
   focusWindowTab: (windowId, workspaceId, sessionId) => ipcRenderer.invoke('lectern:focusWindowTab', windowId, workspaceId, sessionId),

@@ -20,7 +20,7 @@ test('missing layout settings take their defaults without changing other prefere
   assert.equal(state.replyDetail, previous.replyDetail);
   assert.equal(state.showThinkingAsText, false);
   assert.equal(state.composerMaxLines, previous.composerMaxLines);
-  assert.equal(state.split, previous.split);
+  assert.equal(state.split, false, 'legacy in-window split migrates cleanly to multi-window single-pane mode');
 });
 
 test('showing thinking as reply text is off by default and uses a persisted boolean', () => {

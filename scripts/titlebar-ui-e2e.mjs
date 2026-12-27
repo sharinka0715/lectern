@@ -6,7 +6,6 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
-import { closePane, openBeside } from './fixtures/split.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-titlebar-')));
 const privateServer = createPrivateTmux(root);
@@ -197,42 +196,27 @@ try {
   await checkLayout();
   await navHandle().click();
   await page.locator('.sidebar').waitFor();
-  await openBeside(page);
-  await pane('secondary').waitFor();
   await chooseProject(collaboration);
-  await activeProject('secondary', collaboration);
-  await pane('primary').getByText(development.reply, { exact: true }).click();
-  await activeProject('primary', development);
-  await pane('secondary').getByText(collaboration.reply, { exact: true }).click();
-  await activeProject('secondary', collaboration);
+  await activeProject('primary', collaboration);
   await page.locator('.session-row').filter({ hasText: '检查' + design.name }).click();
-  await activeProject('secondary', design);
+  await activeProject('primary', design);
   await chooseProject(collaboration);
-  await activeProject('secondary', collaboration);
+  await activeProject('primary', collaboration);
   await checkLayout();
   await page.screenshot({ path: path.join(output, 'split-projects.png') });
-  // Each pane owns its own per-conversation side panel inside its conversation surface.
+  // Each conversation owns its own per-conversation side panel inside its conversation surface.
   await button(pane('primary'), '浏览工作目录').click();
-  await pane('secondary').locator('.activity-float-pill').click();
   await pane('primary').locator('aside.side-panel .file-tree').waitFor();
-  await pane('secondary').locator('.activity-float').waitFor();
-  assert.equal(await page.locator('.activity-float').count(), 1, 'The primary pane keeps its own activity closed');
   const [pBox, panel] = await Promise.all([pane('primary').boundingBox(), pane('primary').locator('aside.side-panel').boundingBox()]);
   assert.ok(panel.x >= pBox.x - 1 && panel.x + panel.width <= pBox.x + pBox.width + 1, 'the side panel stays within its own pane');
-  const [outer, inner] = await Promise.all([pane('secondary').boundingBox(), pane('secondary').locator('.activity-float').boundingBox()]);
-  assert.ok(inner.x >= outer.x - 1 && inner.x + inner.width <= outer.x + outer.width + 1, 'the card stays within the secondary pane');
   await checkLayout();
   await page.screenshot({ path: path.join(output, 'split-side-panels.png') });
   await button(pane('primary'), '浏览工作目录').click();
   await page.locator('aside.side-panel').waitFor({ state: 'detached' });
-  // The activity card floats over its own chat; it folds from its own button.
-  await button(pane('secondary'), '收起会话活动').click();
-  await page.locator('.activity-float').waitFor({ state: 'detached' });
 
   await resizeWindow(app, page, 850, 600);
-  await page.locator('.split-workspace.divided[data-direction="rows"]').waitFor();
-  await activeProject('secondary', collaboration);
-  await button(pane('secondary'), '浏览工作目录').click();
+  await activeProject('primary', collaboration);
+  await button(pane('primary'), '浏览工作目录').click();
   await page.locator('aside.side-panel .file-tree').waitFor();
   const minimum = await checkLayout();
   await page.screenshot({ path: path.join(output, 'minimum-split-drawer.png') });
@@ -266,9 +250,8 @@ try {
   const added = page.getByRole('group', { name: `${newProject.name} 的会话`, exact: true });
   await added.getByText('尚未扫描此目录的对话', { exact: true }).waitFor();
   await button(added, '扫描所有对话').click();
-  await activeProject('secondary', newProject);
-  await pane('primary').getByText(development.reply, { exact: true }).waitFor();
-  await closePane(page, 'secondary');
+  await activeProject('primary', newProject);
+  await chooseProject(development);
   await activeProject('primary', development);
   await button(pane('primary'), '浏览工作目录').click();
   await page.locator('aside.side-panel .file-tree').waitFor();

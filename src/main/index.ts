@@ -41,8 +41,9 @@ import { SshSettings } from './ssh-settings';
 import { CliPathsStore } from './cli-paths-store';
 import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
-import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
+import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, TabDragMovePayload, TabDragStartPayload, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
 import { computeDetachedBounds, findTabBarDropTarget, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
+import { TabDragCoordinator } from './tab-drag';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
 import { sshOnly, sshOnlyMessage } from '../shared/supported-targets';
@@ -88,6 +89,7 @@ let controllers: SessionViews;
 let artifactAccess: ArtifactAccess;
 const windowCoordinator = new WindowCoordinator();
 const managedWindows = new Map<string, BrowserWindow>();
+let tabDrag: TabDragCoordinator | undefined;
 let window: BrowserWindow | undefined;
 let hideAfterFullScreen = false;
 let tray: Tray | undefined;
@@ -248,16 +250,18 @@ function windowReadable(win?: BrowserWindow) {
   return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
 }
 
-function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap; bounds?: WindowRect }) {
+function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap; bounds?: WindowRect; startHidden?: boolean }) {
   const primary = options?.bootstrap?.primary ?? (managedWindows.size === 0 && !managedWindows.has('main'));
   const windowId = options?.windowId ?? (primary ? 'main' : `win-${randomUUID().slice(0, 8)}`);
   const bootstrap: WindowBootstrap = options?.bootstrap ?? { windowId, primary };
   const bounds = options?.bounds;
+  const startHidden = options?.startHidden === true;
   const win = new BrowserWindow({
     // Automated runs show the window themselves, invisibly and without focus. They also
     // keep the size they ask for: macOS otherwise fits a window into the screen (1024×768
     // on the CI runner), and the e2e lay out against this size and resize it themselves.
-    ...(silentWindows && { show: false, enableLargerThanScreen: true }),
+    ...((silentWindows || startHidden) && { show: false }),
+    ...(silentWindows && { enableLargerThanScreen: true }),
     ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : { width: 1280, height: 880 }),
     minWidth: 850, minHeight: 600,
     title: 'Lectern', icon: appIcon, backgroundColor: currentWindowColors().background,
@@ -315,7 +319,7 @@ function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap
   win.webContents.on('did-finish-load', () => { diagnostic.event('renderer.loaded', { windowId }, 'info'); broadcastRoster(); });
   win.on('unresponsive', () => diagnostic.event('renderer.unresponsive', { windowId }, 'warn'));
   win.on('responsive', () => diagnostic.event('renderer.responsive', { windowId }, 'info'));
-  if (silentWindows) { win.show(); win.focus(); }
+  if (silentWindows && !startHidden) { win.show(); win.focus(); }
   const hideToTray = () => {
     win.hide();
     diagnostic.event('window.hidden_to_tray', { windowId }, 'info');
@@ -342,6 +346,7 @@ function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap
   win.on('closed', () => {
     managedWindows.delete(windowId);
     windowCoordinator.unregister(windowId);
+    tabDrag?.windowClosed(windowId);
     controllers?.releaseWindow(windowId);
     if (window === win) window = allManagedWindows()[0];
     diagnostic.event('window.closed', { windowId, remaining: managedWindows.size }, 'info');
@@ -1066,6 +1071,19 @@ async function boot() {
       offset: Math.round(item.offset),
     };
   };
+  tabDrag = new TabDragCoordinator({
+    platform: process.platform,
+    silentWindows,
+    getWindow: id => managedWindows.get(id),
+    listWindows: () => [...managedWindows.entries()],
+    focusedWindowId: () => windowCoordinator.focusedWindowId,
+    createDetachedWindow: opts => createWindow(opts),
+    bringForward,
+    holdTransfer: (ws, sid, ttlMs) => controllers.holdTransfer(ws, sid, ttlMs),
+    peekSnapshot: (ws, sid) => controllers.peekSnapshot(ws, sid),
+    sanitizeTab: sanitizeTabSummary,
+    sanitizeReading: sanitizeReadingPosition,
+  });
   const senderMethods: Record<string, (sender: ManagedWindowRecord, ...args: any[]) => unknown> = {
     windowReadable: sender => windowReadable(managedWindows.get(sender.windowId)),
     windowBootstrap: sender => sender.bootstrap,
@@ -1076,6 +1094,9 @@ async function boot() {
     holdTabTransfer: (_sender, workspaceId: string, sessionId: string) => {
       if (typeof workspaceId === 'string' && typeof sessionId === 'string') controllers.holdTransfer(workspaceId, sessionId);
     },
+    tabDragStart: (sender, payload: TabDragStartPayload) => tabDrag?.start(sender.windowId, payload) ?? null,
+    tabDragMove: (sender, payload?: TabDragMovePayload) => { tabDrag?.move(sender.windowId, payload); },
+    tabDragEnd: (sender, payload?: { cancel?: boolean; screenX?: number; screenY?: number }) => tabDrag?.end(sender.windowId, payload) ?? { action: 'canceled' as const },
     detachTabToWindow: (sender, payload: DetachedTabPayload) => {
       const tab = sanitizeTabSummary(payload?.tab);
       if (!tab) throw new Error('Invalid tab');

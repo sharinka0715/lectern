@@ -1,18 +1,15 @@
 import { memo, useEffect, useMemo, useState, type DragEvent } from "react";
-import { Columns2, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { SessionSnapshot, Workspace } from "../shared/types";
 import {
   archiveKey,
   chatDragType,
   currentWindowId,
   draggedChatPayload,
-  mergeSplit,
   orderProjects,
   placeChatTab,
   receiveTabState,
-  sameChat,
   specialTabKind,
-  splitChat,
   openChat,
   useDesktopState,
 } from "./desktop-state";
@@ -56,16 +53,6 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
     if (item.id !== workspace?.id)
       openChat(state.active, { workspaceId: item.id, sessionId: "", title: "" });
   }
-  function toggleSplit() {
-    if (state.split) {
-      mergeSplit();
-      return;
-    }
-    const candidate = state.tabs.primary.find(tab => !sameChat(tab, state.panes.primary));
-    if (candidate) splitChat(candidate, "right");
-    else if (workspace) splitChat({ workspaceId: workspace.id, sessionId: "", title: "", draft: true }, "right");
-    else if (ordered[0]) splitChat({ workspaceId: ordered[0].id, sessionId: "", title: "", draft: true }, "right");
-  }
 
   const special = specialTabKind(selected);
   const chatTitle = special === "settings" ? t('prefs.title') : special === "usage" ? t('usage.tab')
@@ -73,10 +60,9 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
     || selected.title || tabTitle(state, selected) || t('app.newChat') : selected?.draft ? t('app.newChat') : undefined;
   const label = chatTitle ?? workspace?.name ?? t('workbench.commandCenterPlaceholder');
   const detail = chatTitle && workspace ? workspace.name : undefined;
-  const canSplit = state.split || state.tabs.primary.length > 1 || ordered.length > 0;
-  const [barDropOver, setBarDropOver] = useState(false);
+  const [sidebarHoverX, setSidebarHoverX] = useState<number>();
   useEffect(() => {
-    const clear = () => setBarDropOver(false);
+    const clear = () => setSidebarHoverX(undefined);
     window.addEventListener(chatDroppedEvent, clear);
     window.addEventListener("dragend", clear);
     window.addEventListener("drop", clear);
@@ -90,17 +76,19 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
     if (!event.dataTransfer.types.includes(chatDragType)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
-    if (!barDropOver) setBarDropOver(true);
+    // When dragging over the titlebar runway outside .window-tabs, forward X so TabStrip opens the reserved slot at the end.
+    const inStrip = event.target instanceof Element && !!event.target.closest(".window-tabs");
+    setSidebarHoverX(inStrip ? undefined : event.clientX);
   };
   const titlebarDrop = (event: DragEvent<HTMLElement>) => {
-    setBarDropOver(false);
+    setSidebarHoverX(undefined);
     if (!event.dataTransfer.types.includes(chatDragType)) return;
     event.preventDefault();
     event.stopPropagation();
     window.dispatchEvent(new Event(chatDroppedEvent));
     const payload = draggedChatPayload(event.dataTransfer.getData(chatDragType));
     if (!payload) return;
-    const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>(".window-tabs .chat-tab")];
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>(".window-tabs .chat-tab:not([data-torn-off='true'])")];
     const at = tabs.findIndex(tab => { const box = tab.getBoundingClientRect(); return event.clientX < box.left + box.width / 2; });
     const insertIndex = at < 0 ? state.tabs.primary.length : at;
     if (payload.sourceWindowId && payload.sourceWindowId !== currentWindowId()) {
@@ -119,12 +107,13 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
       })();
       return;
     }
-    placeChatTab(payload.chat, state.split ? state.active : "primary", insertIndex);
+    placeChatTab(payload.chat, "primary", insertIndex);
   };
   return (
-    <header className="window-titlebar" data-platform={platform} data-tab-drop={barDropOver || undefined} aria-label={t('workbench.titlebar')}
+    <header className="window-titlebar" data-platform={platform} aria-label={t('workbench.titlebar')}
+      onDragEnter={titlebarDragOver}
       onDragOver={titlebarDragOver}
-      onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setBarDropOver(false); }}
+      onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setSidebarHoverX(undefined); }}
       onDrop={titlebarDrop}>
       <div className="window-titlebar-safe">
         <div className="titlebar-tabs-zone">
@@ -137,6 +126,7 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
             snapshot={snapshot}
             origin={origin}
             mac={platform === "darwin"}
+            titlebarHoverX={sidebarHoverX}
           />
           <button
             type="button"
@@ -160,18 +150,6 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
             onOpenChat={onOpenChat}
             onOpenFolder={openFolder}
           />
-          <button
-            type="button"
-            className="titlebar-button"
-            aria-label={state.split ? t('workbench.splitExit') : t('workbench.splitToggle')}
-            aria-pressed={state.split}
-            data-on={state.split || undefined}
-            disabled={!canSplit}
-            {...tip(state.split ? t('workbench.splitExit') : t('workbench.splitToggle'))}
-            onClick={toggleSplit}
-          >
-            <Columns2 size={15} />
-          </button>
         </div>
       </div>
     </header>

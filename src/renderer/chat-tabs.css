@@ -164,3 +164,67 @@
   background: color-mix(in srgb, var(--page-text) 9%, transparent);
   color: var(--page-text);
 }
+/* Chrome-style inline physical drag: lifted card tracking cursor directly without OS ghost image. */
+.window-tabs .chat-tab[data-dragging="true"] {
+  position: relative;
+  z-index: 12;
+  background: var(--page-surface);
+  color: var(--page-text);
+  box-shadow: 0 5px 16px color-mix(in srgb, #000 16%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--rail-edge));
+  cursor: grabbing;
+}
+.window-tabs .chat-tab[data-dragging="true"] .chat-tab-main { cursor: grabbing; }
+/* Torn-off tab stays mounted at 0px width so its pointer capture stays alive until pointerup. */
+.window-tabs .chat-tab[data-torn-off="true"] {
+  flex: 0 0 0px;
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: width 160ms var(--ease-out), min-width 160ms var(--ease-out), opacity 100ms ease;
+}
+/* Reserved insertion slot when another window's tab or a sidebar chat hovers over this tab bar. */
+.chat-tab-placeholder {
+  flex: 0 0 auto;
+  height: 34px;
+  min-width: 96px;
+  max-width: 220px;
+  padding: 0 10px;
+  margin: 0 2px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: color-mix(in srgb, var(--accent) 10%, var(--page-surface));
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+  border-bottom: 0;
+  color: var(--accent);
+  font-size: var(--text-label);
+  font-weight: var(--fw-medium);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: width 180ms var(--ease-out), opacity 140ms ease;
+}
+@starting-style {
+  .chat-tab-placeholder {
+    width: 0px !important;
+    min-width: 0px;
+    padding-inline: 0;
+    opacity: 0;
+  }
+}
+.chat-tab-placeholder-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .window-tabs .chat-tab[data-torn-off="true"],
+  .chat-tab-placeholder { transition: none; }
+}

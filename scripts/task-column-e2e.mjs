@@ -17,7 +17,6 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
-import { openBeside } from './fixtures/split.mjs';
 
 const results = path.resolve('test-results');
 await mkdir(results, { recursive: true });
@@ -475,15 +474,13 @@ try {
   };
   await expand();
   await layouts('single');
-  await openBeside(page);
-  await page.locator('.split-workspace.divided[data-direction="columns"]').waitFor();
-  await expand();
-  await layouts('split');
-  // The narrowest side-by-side split (770 px; narrower stacks the panes): each pane is under 520 px.
-  // Beside the sidebar and the activity bar.
-  const sidebarWidth = await page.evaluate(() => ['.sidebar'].reduce((sum, selector) => sum + (document.querySelector(selector)?.getBoundingClientRect().width ?? 0), 0));
-  await windowWidth(Math.ceil(sidebarWidth) + 790);
-  await page.locator('.split-workspace.divided[data-direction="columns"]').waitFor();
+  // A narrow pane (< 520 px beside a widened sidebar at min window width 850 px) gives the narrower 312 px activity card.
+  const sep = await page.locator('.sidebar-separator').boundingBox();
+  await page.mouse.move(sep.x + sep.width / 2, sep.y + sep.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sep.x + 100, sep.y + sep.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await windowWidth(850);
   await expand();
   assert.equal(await card.evaluate(node => Math.round(node.getBoundingClientRect().width)), 312, 'a pane under 520 px has the narrower card');
   await layouts('narrow-split', ['light']);

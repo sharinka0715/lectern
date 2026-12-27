@@ -26,7 +26,7 @@ export const stepSeconds = {
   'question-ui-e2e': 8, 'quit-dialog-e2e': 60, 'release-notes-ui-e2e': 3, 'saved-history-ui-e2e': 15,
   'scroll-anchor-e2e': 9, 'session-rename-ui-e2e': 12, 'settings-e2e': 15, 'side-panel-e2e': 6, 'sidebar-folds-e2e': 6,
   'sidebar-layout-e2e': 30, 'sidebar-notifications-e2e': 33, 'sidebar-paging-e2e': 5, 'sidebar-pins-e2e': 14,
-  'sidebar-split-e2e': 16, 'ssh-config-import-e2e': 3, 'ssh-login-ui-e2e': 26, 'ssh-persistence-ui-e2e': 2,
+  'ssh-config-import-e2e': 3, 'ssh-login-ui-e2e': 26, 'ssh-persistence-ui-e2e': 2,
   'ssh-status-ui-e2e': 7, 'ssh-ui-e2e': 25, 'subagent-column-e2e': 29, 'task-column-e2e': 21, 'theme-ui-e2e': 25,
   'time-zone-e2e': 7, 'titlebar-ui-e2e': 13, 'tray-ui-e2e': 10, 'trust-ui-e2e': 9, 'turn-rail-e2e': 17, typecheck: 10,
   unit: 573, 'update-ui-e2e': 13, 'workbench-ui-e2e': 27,
@@ -55,7 +55,7 @@ export const platformSeconds = {
     'question-ui-e2e': 10, 'quit-dialog-e2e': 157, 'release-notes-ui-e2e': 10, 'saved-history-ui-e2e': 19,
     'scroll-anchor-e2e': 31, 'session-rename-ui-e2e': 19, 'settings-e2e': 17, 'side-panel-e2e': 8, 'sidebar-folds-e2e':
     12, 'sidebar-layout-e2e': 38, 'sidebar-notifications-e2e': 38, 'sidebar-paging-e2e': 7, 'sidebar-pins-e2e': 15,
-    'sidebar-split-e2e': 16, 'ssh-config-import-e2e': 7, 'ssh-login-ui-e2e': 39, 'ssh-persistence-ui-e2e': 3,
+    'ssh-config-import-e2e': 7, 'ssh-login-ui-e2e': 39, 'ssh-persistence-ui-e2e': 3,
     'ssh-status-ui-e2e': 12, 'ssh-ui-e2e': 35, 'subagent-column-e2e': 30, 'task-column-e2e': 43, 'theme-ui-e2e': 65,
     'time-zone-e2e': 8, 'titlebar-ui-e2e': 23, 'tray-ui-e2e': 21, 'trust-ui-e2e': 28, 'turn-rail-e2e': 45, unit: 1833,
     'update-ui-e2e': 16, 'workbench-ui-e2e': 24,
@@ -87,7 +87,7 @@ export const everyShard = new Set(['build']);
 /** With --jobs, steps that use the system clipboard (one per desktop session, also under
  * Xvfb) never run beside each other. Add a new e2e here when it copies or pastes. */
 export const oneAtATime = new Set([
-  'e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'host-check-e2e', 'sidebar-split-e2e', 'manual-ui-e2e',
+  'e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'host-check-e2e', 'manual-ui-e2e',
   'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'flowchart-ui-e2e', 'session-rename-ui-e2e', 'context-menu-e2e', 'attachment-ui-e2e',
   'composer-chips-e2e', 'content-fade-e2e', 'saved-history-ui-e2e',
 ]);

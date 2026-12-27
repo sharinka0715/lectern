@@ -221,23 +221,26 @@ try {
     await atLatest('primary', 'a closed tab opened again');
     results.closedForgets = true;
 
-    // Moved to a pane of its own beside: the same message at the same offset there.
+    // Moved to a standalone window: the same message at the same offset there.
     await wheelUp('primary', 900);
     const moved = await settled('primary');
     assert.ok(moved.below > 200, JSON.stringify(moved));
+    const detachedPromise = app.waitForEvent('window');
     await tab(long).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: '在右侧分屏打开' }).click();
-    await tab(long, 'secondary').waitFor();
-    // The pane is narrower: the message comes back at the same offset, and while the text reflows the line at the
-    // bottom edge is kept (as on any resize), so the same message stays in view, near the top.
-    const there = await settled('secondary');
-    const inView = await pane('secondary').locator('.conversation-scroll').evaluate((viewport, text) => {
+    await page.getByRole('menuitem', { name: '移到新窗口' }).click();
+    const detachedWin = await detachedPromise;
+    await detachedWin.waitForLoadState('domcontentloaded');
+    await detachedWin.locator('.desk-pane[data-view="primary"] .message').first().waitFor({ timeout: 15000 });
+    await detachedWin.waitForTimeout(300);
+    const inView = await detachedWin.locator('.desk-pane[data-view="primary"] .conversation-scroll').evaluate((viewport, text) => {
       const box = viewport.getBoundingClientRect(), message = [...viewport.querySelectorAll('.message')].find(element => element.textContent.includes(text));
       const rect = message?.getBoundingClientRect();
-      // (A short prompt bubble may end a little above the edge once the input area settles.)
       return !!rect && rect.bottom > box.top - 150 && rect.top < box.top + box.height / 2;
     }, moved.message);
-    assert.ok(inView, `moved to the other pane: the same place (${JSON.stringify({ moved, there })})`);
+    assert.ok(inView, `moved to a new window: the same place (${JSON.stringify({ moved })})`);
+    await detachedWin.close();
+    await row(long).dblclick();
+    await tab(long).waitFor();
     results.moved = moved;
   } catch (error) {
     readingError = error;

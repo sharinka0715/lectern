@@ -179,24 +179,27 @@ try {
     await waitReply('REPLY to: after the terminal');
     assert.equal(await page.locator('article.message-user:not([data-leaving])', { hasText: 'typed in terminal' }).count(), 1);
 
-    step('a split with a Claude Code draft: each box lists its own CLI\'s commands');
+    step('switching between a Claude Code draft tab and an Antigravity tab: each box lists its own CLI\'s commands');
     await showAgentView(page, 'Claude Code');
     await page.getByRole('button', { name: '在 cc 项目 新建对话' }).click();
+    view = 'primary';
+    await typeFresh('/');
+    await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .composer-completion [role="option"]').length > 0);
+    await page.waitForTimeout(1500);
+    listed = await options();
+    assert.ok(listed.includes('/security-review') && !listed.includes('/grill-me'), `claude tab: ${listed}`);
+    await page.keyboard.press('Escape');
+    await input().fill('');
     await showAgentView(page, 'Antigravity');
-    await page.locator(`.session-row[data-session-id="${agyChat}"]`).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: '在旁边分屏打开' }).click();
-    await pane('secondary').locator('article.message-assistant', { hasText: 'REPLY to: after the terminal' }).waitFor();
-    for (const [side, mine, theirs] of [['primary', '/security-review', '/grill-me'], ['secondary', '/grill-me', '/security-review']]) {
-      view = side;
-      await typeFresh('/');
-      await page.waitForFunction(v => document.querySelectorAll(`.desk-pane[data-view="${v}"] .composer-completion [role="option"]`).length > 0, side);
-      // The list as the machine answered it, not only the box's own first guess.
-      await page.waitForTimeout(1500);
-      listed = await options();
-      assert.ok(listed.includes(mine) && !listed.includes(theirs), `${side}: ${listed}`);
-      await page.keyboard.press('Escape');
-      await input().fill('');
-    }
+    await page.locator(`.session-row[data-session-id="${agyChat}"]`).click();
+    await pane('primary').locator('article.message-assistant', { hasText: 'REPLY to: after the terminal' }).waitFor();
+    await typeFresh('/');
+    await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .composer-completion [role="option"]').length > 0);
+    await page.waitForTimeout(1500);
+    listed = await options();
+    assert.ok(listed.includes('/grill-me') && !listed.includes('/security-review'), `agy tab: ${listed}`);
+    await page.keyboard.press('Escape');
+    await input().fill('');
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     console.error('PANE\n' + screen().split('\n').filter(line => line.trim()).slice(-20).join('\n'));

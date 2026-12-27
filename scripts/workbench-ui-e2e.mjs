@@ -5,7 +5,6 @@ import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
-import { closePane, toggleDirection } from './fixtures/split.mjs';
 
 const root = await realpath(
   await mkdtemp(path.join(os.tmpdir(), "lectern-desk-")),
@@ -147,7 +146,7 @@ async function waitForStableLayout(locator) {
       const positions = [popup, el].map(node => node.getBoundingClientRect())
         .flatMap(rect => [rect.x, rect.y, rect.width, rect.height]);
       const animating = popup.getAnimations({ subtree: true })
-        .some(animation => animation.pending || animation.playState === "running");
+        .some(animation => animation.effect?.getComputedTiming().iterations !== Infinity && (animation.pending || animation.playState === "running"));
       if (!animating && previous?.every((value, index) => value === positions[index])) {
         clearTimeout(timeout);
         resolve();
@@ -297,66 +296,19 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.window-tabs .chat-tab').length === 1);
   }
   await expectText("primary", 0);
-  // One conversation on screen: dragging it cannot split off a copy of itself.
-  await dragChat(0, null, async () => {
-    assert.equal(await page.locator(".split-drop").count(), 0);
-    assert.match(await page.locator(".split-drop-hint").innerText(), /已经在显示/);
-    await page.screenshot({ path: path.join(output, "drop-itself.png") });
-  });
-  await page.locator(".split-drop-hint").waitFor({ state: "detached" });
-  assert.equal(await pane("secondary").count(), 0, "still one pane");
-  await dragChat(1, "right");
-  await expectText("primary", 0);
-  await expectText("secondary", 1);
-  // Two conversations: one of them on its own side changes nothing, on the other side merges back to it alone.
-  const zones = async () => page.locator(".split-drop").evaluateAll(els => els.map(el => [el.dataset.dropPlan, el.textContent]));
-  await dragChat(1, "right", async () => assert.deepEqual(await zones(), [["merge", "合并为单屏"], ["none", "已在右侧"]]));
-  await expectText("primary", 0);
-  await expectText("secondary", 1);
-  await dragChat(0, "right", async () => {
-    assert.deepEqual(await zones(), [["none", "已在左侧"], ["merge", "合并为单屏"]]);
-    await page.screenshot({ path: path.join(output, "drop-merge.png") });
-  });
-  await pane("secondary").waitFor({ state: "detached" });
-  await expectText("primary", 0);
-  // The merged pane keeps both conversations as tabs; the moved one shows.
-  assert.deepEqual(await page.locator('.window-tabs .chat-tab').count(), 2);
-  results.dragMerge = true;
-  await dragChat(1, "right");
-  await expectText("primary", 0);
-  await expectText("secondary", 1);
-  // Clicking a conversation the other pane shows moves the focus there instead of opening a copy.
-  const activePane = () => page.locator('.desk-pane[data-active="true"]').getAttribute("data-view");
-  assert.equal(await activePane(), "secondary");
-  await row(0).click();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"]')?.dataset.active === "true");
-  await expectText("secondary", 1);
+  // Keep tab 0 (double-click), then opening a second conversation adds a tab alongside it in the strip.
+  await row(0).dblclick();
   await row(1).click();
-  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="secondary"]')?.dataset.active === "true");
+  await expectText("primary", 1);
+  assert.equal(await page.locator('.window-tabs .chat-tab').count(), 2);
+  await row(0).click();
   await expectText("primary", 0);
-  results.dragSplit = true;
-  const handle = page.getByRole("separator", { name: "调整分屏比例" });
-  const before = await handle.boundingBox();
-  await page.mouse.move(
-    before.x + before.width / 2,
-    before.y + before.height / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(before.x + 85, before.y + before.height / 2, {
-    steps: 7,
-  });
-  await page.mouse.up();
-  const ratio = +(await handle.getAttribute("aria-valuenow"));
-  assert.ok(ratio > 53);
-  results.dragRatio = ratio;
-  await toggleDirection(page);
-  assert.equal(await handle.getAttribute("aria-orientation"), "horizontal");
-  await toggleDirection(page);
   await page
     .getByRole("button", { name: "展开 开发笔记", exact: true })
     .click();
   await row(2).click();
-  await expectText("secondary", 2);
+  await expectText("primary", 2);
+  await row(0).click();
   await expectText("primary", 0);
   await page.getByLabel("筛选项目和对话").fill("设计稿");
   assert.equal(await page.locator(".workspace-row").count(), 1);
@@ -410,19 +362,16 @@ try {
   await settings.locator('[data-setting-id="fontSize"]').waitFor();
   await settings.getByRole("button", { name: /仅看已修改/ }).click();
   await settings.locator("nav").getByRole("button", { name: "聊天排版", exact: true }).click();
-  await checkChatLayout("primary", defaultLayout);
   const preview = settings.locator(".pref-preview-column");
   await waitForStableLayout(preview);
   const initialPreviewWidth = (await preview.boundingBox()).width;
   await settings.getByRole("slider", { name: "对话行高" }).press("Home");
-  await checkChatLayout("primary", { ...defaultLayout, chat: 120 });
   await settings.getByRole("slider", { name: "输入框行高" }).press("End");
   await settings.getByRole("slider", { name: "工具提示字号" }).press("End");
   await settings.getByRole("slider", { name: "对话正文宽度" }).press("Home");
   await waitForStableLayout(preview);
   assert.ok((await preview.boundingBox()).width < initialPreviewWidth);
   assert.equal(await preview.locator("summary").evaluate(el => getComputedStyle(el).fontSize), "18px");
-  await checkChatLayout("primary", customLayout);
   // UI v3 (V08, T04): a switch stays a checkbox (its role, check() and uncheck()), drawn by the app.
   await settings.locator("nav").getByRole("button", { name: "侧栏与页签", exact: true }).click();
   const previewTabs = settings.getByRole("checkbox", { name: "预览页签", exact: true });
@@ -442,7 +391,7 @@ try {
   assert.ok(await settings.getByRole("heading", { name: "本地", exact: true }).isVisible());
   await settings.getByRole("button", { name: "上移 开发笔记" }).click();
   await settings.getByRole("button", { name: "关闭设置" }).click();
-  await checkChatLayout("secondary", customLayout);
+  await checkChatLayout("primary", customLayout);
   assert.equal(
     await page
       .locator(".workspace-row")
@@ -474,7 +423,6 @@ try {
   app = undefined;
   await launch();
   await expectText("primary", 0);
-  await expectText("secondary", 2);
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(
     Math.round(
@@ -491,19 +439,12 @@ try {
       .getAttribute("data-workspace-id"),
     "work1",
   );
-  assert.equal(
-    +(await page
-      .getByRole("separator", { name: "调整分屏比例" })
-      .getAttribute("aria-valuenow")),
-    ratio,
-  );
   await checkChatLayout("primary", customLayout);
-  // 保持横向分屏，并让右侧实际更窄；再缩小会自动改成上下分屏。
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1160, 740));
-  await page.waitForFunction(() => window.innerWidth === 1160 && document.querySelector('.split-workspace')?.dataset.direction === 'columns');
-  assert.ok(await checkChatLayout("secondary", customLayout) < customLayout.width, 'The narrow split must fit within its pane');
+  // A narrower window keeps the chat column bounded inside the pane.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(880, 740));
+  await page.waitForFunction(() => window.innerWidth === 880);
+  assert.ok(await checkChatLayout("primary", customLayout) < customLayout.width, 'The narrow window must fit within its pane');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 920));
-  await closePane(page, "secondary");
   await expectText("primary", 0);
   assert.equal(await pane("secondary").count(), 0);
   results.restored = true;

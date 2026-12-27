@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
-import { closePane } from './fixtures/split.mjs';
 
 // Record both pushed snapshots and DOM mutations, including a removal undone by the fade observer.
 function traceGoal(sessionId) {
@@ -244,18 +243,18 @@ try {
     await endTrace(`switch back (${source})`);
     await row(other).click();
     await pill.waitFor({ state: 'detached' });
-    await startTrace();
+    const winPromise = app.waitForEvent('window');
     await row(session.id).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: '在旁边分屏打开' }).click();
-    await pane('secondary').locator(pausedFrom(source)).waitFor();
-    assert.equal(await pane('primary').locator(pill).count(), 0, 'no goal in the other split');
-    await pane('primary').locator('textarea').click();
-    await row(session.id).click();
-    await pane('secondary').and(page.locator('[data-active="true"]')).waitFor();
-    await endTrace(`open in split and focus again (${source})`);
-    await closePane(page, 'secondary');
+    await page.getByRole('menuitem', { name: '在新窗口打开' }).click();
+    const win2 = await winPromise;
+    await win2.waitForLoadState('domcontentloaded');
+    await win2.locator(`.goal-status[data-goal-status="active"][data-goal-phase="paused"][data-goal-source="${source}"]`).waitFor({ timeout: 15000 });
+    assert.equal(await pane('primary').locator(pill).count(), 0, 'no goal in the other window');
+    await win2.close();
+    await startTrace();
     await row(session.id).click();
     await pausedFrom(source).waitFor();
+    await endTrace(`reopen after new window (${source})`);
   }
   async function retry(source) {
     part = `retry (${source})`;

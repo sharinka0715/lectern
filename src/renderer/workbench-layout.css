@@ -121,8 +121,8 @@
 /* A narrow pane keeps the icons (each still named and with its tooltip). Measured on the conversation's own area
    (`.main-area`), not the whole pane: an open file preview or task column narrows the tab bar, not the pane. */
 @container conversation (max-width: 760px) {
-  .editor-action { padding: 0 6px; }
-  .editor-action > span { display: none; }
+  .editor-action:not(.editor-action-danger) { padding: 0 6px; }
+  .editor-action:not(.editor-action-danger) > span { display: none; }
 }
 
 /* Unified 36px conversation context bar: machine › folder, status tag, and right-aligned conversation tools.
@@ -152,13 +152,37 @@
   font-size: var(--text-meta);
 }
 .editor-breadcrumbs .editor-action-danger {
-  margin-left: 4px;
-  padding: 0 6px;
+  margin-left: 8px;
+  padding: 0 10px;
+  gap: 5px;
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: var(--fw-medium);
 }
-.editor-breadcrumbs .editor-action-danger > span { display: none; }
+.editor-breadcrumbs .editor-action-danger > svg {
+  color: inherit;
+  opacity: .92;
+}
+.editor-breadcrumbs .editor-action-danger:hover:not(:disabled) {
+  background: var(--action-hover);
+  color: var(--on-action);
+}
+.editor-breadcrumbs .editor-action-danger:hover:not(:disabled) > svg {
+  color: inherit;
+  opacity: 1;
+}
+.editor-breadcrumbs .editor-action-danger:disabled {
+  background: var(--disabled-bg);
+  color: var(--muted);
+  opacity: 1;
+}
+.editor-breadcrumbs .editor-action-danger:disabled > svg {
+  color: var(--muted);
+  opacity: .8;
+}
 @container chatpane (max-width: 680px) {
-  .editor-breadcrumbs .editor-action > span { display: none; }
-  .editor-breadcrumbs .editor-action { padding: 0 6px; }
+  .editor-breadcrumbs .editor-action:not(.editor-action-danger) > span { display: none; }
+  .editor-breadcrumbs .editor-action:not(.editor-action-danger) { padding: 0 6px; }
 }
 /* As wide as its crumbs, so the tag follows the title; a long title still truncates first. */
 .editor-breadcrumbs ol { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }

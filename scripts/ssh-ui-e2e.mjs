@@ -7,7 +7,6 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { closePane, openBeside } from './fixtures/split.mjs';
 
 const root = await mkdtemp(path.join(tmpdir(), 'lectern-ssh-ui-'));
 const resultDirectory = path.resolve('test-results', `ssh-ui-${Date.now()}`);
@@ -297,29 +296,27 @@ try {
   await page.locator('.error-banner').getByText('Synthetic resume failure', { exact: false }).waitFor();
   assert.equal(await resume.isEnabled(), true, 'The failed resume can be retried');
 
-  // The right-hand chat becomes the primary view when the left pane closes.
-  await openConversation(0);
-  await openBeside(page);
+  // Switching tabs while a resume is in flight keeps the resume state on its own conversation.
   const primary = page.locator('.desk-pane[data-view="primary"]');
-  const secondary = page.locator('.desk-pane[data-view="secondary"]');
-  const secondaryResume = secondary.getByRole('button', { name: '续接会话', exact: true });
   const promotedResume = primary.getByRole('button', { name: '续接会话', exact: true });
-  await secondary.locator('.message-assistant').filter({ hasText: paths[1] }).waitFor();
+  await primary.locator('.message-assistant').filter({ hasText: paths[1] }).waitFor();
   await holdResumes(second.id);
-  await secondaryResume.click();
-  await secondaryResume.locator('.rotating').waitFor();
-  await closePane(page, 'primary');
-  await secondary.waitFor({ state: 'detached' });
+  await promotedResume.click();
+  await promotedResume.locator('.rotating').waitFor();
+  await openConversation(0);
+  await primary.locator('.message-assistant').filter({ hasText: paths[0] }).waitFor();
+  assert.equal(await primary.locator('.error-banner').count(), 0, 'Switching away shows no failure from the other chat');
+  await openConversation(1);
   await primary.locator('.message-assistant').filter({ hasText: paths[1] }).waitFor();
   await promotedResume.locator('.rotating').waitFor();
   await app.evaluate((_electron, id) => { globalThis.__sshUI.resumeGates.get(id).finish('Synthetic moved resume failure'); }, second.id);
   await promotedResume.locator('.rotating').waitFor({ state: 'detached' });
-  assert.equal(await promotedResume.isEnabled(), true, 'A failed resume releases the button in the surviving pane');
+  assert.equal(await promotedResume.isEnabled(), true, 'A failed resume releases the button');
   assert.match(await primary.locator('.error-banner').allTextContents().then(lines => lines.join(' ')),
-    /Synthetic moved resume failure/, 'The failure belongs to the conversation shown in the surviving pane');
+    /Synthetic moved resume failure/, 'The failure belongs to the conversation shown');
   await page.screenshot({ path: path.join(resultDirectory, 'moved-resume-error.png') });
   await openConversation(0);
-  assert.equal(await primary.locator('.error-banner').count(), 0, 'The failure does not follow a pane to another conversation');
+  assert.equal(await primary.locator('.error-banner').count(), 0, 'The failure does not follow the pane to another conversation');
 
   // Reopening the saved conversation can fail before it can be resumed again.
   await app.evaluate(() => { globalThis.__sshUI.watchFail = true; });

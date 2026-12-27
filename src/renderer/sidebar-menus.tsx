@@ -135,10 +135,6 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
       revisitTreeSession(workspace, session.id);
       actions.moveFromWindow!(otherWindow.windowId, workspace, session);
     } }] : []),
-    { label: t('sidebar.openBeside'), icon: icon(Columns2), onSelect: () => {
-      revisitTreeSession(workspace, session.id);
-      actions.openBeside(workspace, session);
-    } },
     ...(actions.openInNewWindow ? [{ label: t('workbench.openInNewWindow'), icon: icon(ExternalLink), onSelect: () => {
       revisitTreeSession(workspace, session.id);
       actions.openInNewWindow!(workspace, session);

@@ -804,6 +804,48 @@ export interface DetachTabResult {
   windowId?: string;
 }
 
+export interface TabDragPreviewInfo {
+  workspaceId: string;
+  sessionId: string;
+  title: string;
+  agent?: string;
+  special?: 'settings' | 'usage';
+  draft?: true;
+  tabWidth?: number;
+}
+
+export interface TabDragHoverEvent {
+  active: boolean;
+  sourceWindowId?: string;
+  tab?: TabDragPreviewInfo;
+  clientX?: number;
+  tabWidth?: number;
+}
+
+export interface TabDragStartPayload {
+  tab: WindowTabSummary;
+  sidePanel?: unknown;
+  readingPosition?: SavedReadingPosition;
+  singleTab: boolean;
+  agent?: string;
+  tabWidth: number;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  screenX?: number;
+  screenY?: number;
+}
+
+export interface TabDragMovePayload {
+  screenX?: number;
+  screenY?: number;
+}
+
+export interface TabDragEndResult {
+  action: 'detached' | 'merged' | 'reattached' | 'moved' | 'canceled';
+  windowId?: string;
+  clientX?: number;
+}
+
 export interface WindowRosterEntry {
   windowId: string;
   index: number;
@@ -1038,6 +1080,10 @@ export interface DesktopAPI {
   listWindows(): Promise<WindowRosterEntry[]>;
   onWindowsChanged(callback: (roster: WindowRosterEntry[]) => void): () => void;
   detachTabToWindow(payload: DetachedTabPayload): Promise<DetachTabResult>;
+  tabDragStart(payload: TabDragStartPayload): Promise<{ windowId: string } | null>;
+  tabDragMove(payload?: TabDragMovePayload): Promise<void>;
+  tabDragEnd(payload?: { cancel?: boolean; screenX?: number; screenY?: number }): Promise<TabDragEndResult>;
+  onTabDragHover(callback: (event: TabDragHoverEvent) => void): () => void;
   holdTabTransfer(workspaceId: string, sessionId: string): Promise<void>;
   openNewWindow(options?: { sidebarOpen?: boolean }): Promise<{ windowId: string }>;
   focusWindowTab(windowId: string, workspaceId: string, sessionId: string): Promise<boolean>;

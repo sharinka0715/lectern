@@ -18,18 +18,38 @@ export function findTabBarDropTarget(
   point: { x: number; y: number } | undefined,
   windows: readonly WindowHitCandidate[],
   excludeWindowId?: string,
+  stickyWindowId?: string,
 ): { windowId: string; clientX: number } | undefined {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return undefined;
   const ordered = [...windows]
     .filter(win => win.windowId !== excludeWindowId && win.bounds.width > 0 && win.bounds.height > 0)
-    .sort((a, b) => Number(!!b.focused) - Number(!!a.focused));
+    .sort((a, b) => Number(b.windowId === stickyWindowId) - Number(a.windowId === stickyWindowId)
+      || Number(!!b.focused) - Number(!!a.focused));
   for (const win of ordered) {
     const { x, y, width } = win.bounds;
-    if (point.x >= x - 8 && point.x <= x + width + 8 && point.y >= y - 16 && point.y <= y + 84) {
+    const sticky = win.windowId === stickyWindowId;
+    const padX = sticky ? 20 : 8;
+    const topPad = sticky ? 34 : 18;
+    const bottomPad = sticky ? 92 : 66;
+    if (point.x >= x - padX && point.x <= x + width + padX && point.y >= y - topPad && point.y <= y + bottomPad) {
       return { windowId: win.windowId, clientX: Math.max(0, Math.min(width, Math.round(point.x - x))) };
     }
   }
   return undefined;
+}
+
+/** Position a dragged real window so the grabbed tab stays locked right under the cursor. */
+export function computeDraggedWindowBounds(
+  point: { x: number; y: number },
+  anchor: { x: number; y: number },
+  size: { width: number; height: number },
+): WindowRect {
+  return {
+    x: Math.round(point.x - anchor.x),
+    y: Math.round(point.y - anchor.y),
+    width: Math.max(850, Math.round(size.width)),
+    height: Math.max(600, Math.round(size.height)),
+  };
 }
 
 export interface ManagedWindowRecord {
