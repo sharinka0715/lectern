@@ -11,8 +11,10 @@ interface Reader {
   opening?: Promise<SessionSnapshot>;
   shownAt: number;
   sidebarStatus?: SidebarStatusUpdate;
-  /** True once this reader has emitted at least one live status observation. */
+  /** True once this reader has emitted at least one settled live status observation for its current pane. */
   hasEmittedStatus?: boolean;
+  /** Last live tmux paneId observed on this reader (a change means resume/relaunch/rebind). */
+  lastPaneId?: string;
   /** Read ahead because the user pointed at it; not shown yet. */
   speculative?: boolean;
 }
@@ -37,6 +39,8 @@ export class SessionViews {
   private readonly openByWindow = new Map<string, Map<string, { workspace: string; session: string }>>();
   /** Short-lived pins keeping already-loaded readers alive while a tab moves between windows (zero reload). */
   private readonly transferHolds = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Sessions currently resuming a saved history conversation (suppress chime across all windows until settled, max 30s). */
+  private readonly resumingUntil = new Map<string, number>();
   /** setOpenChats came: until then no reader is let go for having no tab. */
   private openKnown = false;
   private opening?: Promise<void>;
@@ -76,9 +80,18 @@ export class SessionViews {
   /** The reader that already shows or caches this conversation keeps its
    * history; one immediate read binds it to the resumed pane. */
   async resumeSession(workspace: string, session: string, nonce?: string, options: ResumeOptions = {}) {
-    const resumed = await this.primary.resumeSession(workspace, session, nonce, options);
-    await this.find(workspace, session)?.controller.refresh(workspace, session);
-    return resumed;
+    const k = key(workspace, session);
+    this.resumingUntil.set(k, Date.now() + 30_000);
+    const existing = this.find(workspace, session);
+    if (existing) existing.hasEmittedStatus = false;
+    try {
+      const resumed = await this.primary.resumeSession(workspace, session, nonce, options);
+      await this.find(workspace, session)?.controller.refresh(workspace, session);
+      return resumed;
+    } catch (error) {
+      this.resumingUntil.delete(k);
+      throw error;
+    }
   }
   saveConversationSettings(workspace: string, session: string, file: string | null) {
     return (this.find(workspace, session)?.controller ?? this.primary).saveConversationSettings(workspace, session, file);
@@ -103,8 +116,19 @@ export class SessionViews {
     // A CLI whose screen is read through its adapter (Codex CLI) leaves screenCapturedAt out: now, just after that read.
     const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
     const meta = snapshotCompletionMeta(snapshot);
-    const isInitial = !reader.hasEmittedStatus;
-    const observation = paneId && status !== 'connecting' && status !== 'offline'
+    const liveObs = !!(paneId && status !== 'connecting' && status !== 'offline');
+    if (liveObs && paneId !== reader.lastPaneId) {
+      reader.hasEmittedStatus = false;
+      reader.lastPaneId = paneId;
+    } else if (!paneId) {
+      reader.lastPaneId = undefined;
+      reader.hasEmittedStatus = false;
+    }
+    const until = this.resumingUntil.get(reader.key);
+    const resuming = until !== undefined && until > Date.now();
+    if (until !== undefined && !resuming) this.resumingUntil.delete(reader.key);
+    const isInitial = !reader.hasEmittedStatus || resuming;
+    const observation = liveObs
       ? { paneId, status, navigationStatus, navigationStatusDetail, ...(sleeping && { sleeping: true }), background,
         ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }),
         ...(meta.interrupted && { interrupted: true }),
@@ -112,6 +136,7 @@ export class SessionViews {
         ...(meta.goalNeedsAttention && { goalNeedsAttention: true }),
         ...(meta.nonReplyIdle && { nonReplyIdle: true }),
         ...(meta.replyKey && { replyKey: meta.replyKey }),
+        ...(isInitial && meta.knownReplyKeys.length > 0 && { knownReplyKeys: meta.knownReplyKeys }),
         ...(isInitial && { initial: true }),
         ...(meta.completedReplyOffset !== undefined && { completedReplyOffset: meta.completedReplyOffset }),
         ...(snapshot.transcriptPosition && { transcriptPosition: snapshot.transcriptPosition }),
@@ -128,11 +153,17 @@ export class SessionViews {
         previous?.goalNeedsAttention === observation?.goalNeedsAttention &&
         previous?.nonReplyIdle === observation?.nonReplyIdle &&
         previous?.replyKey === observation?.replyKey &&
+        previous?.initial === observation?.initial &&
         previous?.completedReplyOffset === observation?.completedReplyOffset &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&
         before?.schedules === after?.schedules && before?.unknownShells === after?.unknownShells) return;
-    if (observation) reader.hasEmittedStatus = true;
+    if (observation) {
+      if (!resuming || status !== 'working') {
+        reader.hasEmittedStatus = true;
+        if (resuming && status !== 'working') this.resumingUntil.delete(reader.key);
+      }
+    }
     const update = { workspaceId, sessionId, observation };
     reader.sidebarStatus = observation ? update : undefined;
     this.emitSidebarStatus(update);

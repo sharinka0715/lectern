@@ -7,6 +7,8 @@ export interface CompletionTrackInput {
   key: string;
   cli: CliKind;
   state: Pick<SidebarSessionState, "kind" | "dot" | "live" | "sleeping" | "background" | "loading">;
+  /** Live tmux pane id currently attached to this conversation, if any (change indicates resume/relaunch/rebind). */
+  paneId?: string;
   /** Discovery reply progress (proven end of the newest finished reply). */
   progress?: { inode: string; offset: number; completedThrough?: number; reset?: boolean };
   /** Active snapshot transcript position (used to avoid double-chiming when discovery catches up). */
@@ -25,7 +27,9 @@ export interface CompletionTrackInput {
   hasSnapshot?: boolean;
   /** Stable identity of the newest completed non-interrupted assistant reply on the snapshot. */
   replyKey?: string;
-  /** True when the session was just selected/switched to or received a reader's initial snapshot (sync state silently, never chime). */
+  /** All completed assistant reply keys already present on the snapshot (seeds history/rewind deduplication). */
+  knownReplyKeys?: readonly string[];
+  /** True when the session was just selected/switched/resumed/forked or received a reader's initial snapshot (sync silently). */
   suppressTransition?: boolean;
 }
 
@@ -38,6 +42,9 @@ export interface CompletionSoundEvent {
 
 interface SessionRecord {
   phase: SoundPhase;
+  paneId?: string;
+  paneBooting: boolean;
+  hasEverSeenSnapshot: boolean;
   inode?: string;
   seenCompleted: number;
   seenReplyKeys: Set<string>;
@@ -53,6 +60,11 @@ function rememberReplyKey(keys: Set<string>, replyKey: string | undefined) {
   keys.delete(replyKey);
   keys.add(replyKey);
   while (keys.size > MAX_SEEN_REPLY_KEYS) keys.delete(keys.values().next().value!);
+}
+
+function rememberReplyKeys(keys: Set<string>, list: readonly string[] | undefined, single?: string) {
+  if (list) for (const k of list) rememberReplyKey(keys, k);
+  rememberReplyKey(keys, single);
 }
 
 export function soundPhaseOf(state: CompletionTrackInput["state"], goalActive = false): SoundPhase {
@@ -102,33 +114,67 @@ export class CompletionSoundTracker {
         // Leave replyKey unseeded while in an active /goal loop so its final met/paused answer can chime when it ends.
         const initialCompleted = Math.max(completedOffset ?? 0, eofOffset);
         const seenReplyKeys = new Set<string>();
-        if (phase !== "goal") rememberReplyKey(seenReplyKeys, input.replyKey);
-        this.sessions.set(input.key, { phase, inode, seenCompleted: initialCompleted, seenReplyKeys });
+        if (phase !== "goal") rememberReplyKeys(seenReplyKeys, input.knownReplyKeys, input.replyKey);
+        this.sessions.set(input.key, {
+          phase, paneId: input.paneId, paneBooting: false, hasEverSeenSnapshot: !!input.hasSnapshot,
+          inode, seenCompleted: initialCompleted, seenReplyKeys,
+        });
         continue;
       }
 
-      // Preserve the prior known phase across transient connecting/loading states so resuming a saved
-      // chat stays "history" (no chime) while switching into a working chat keeps "working".
-      if (phase === "unknown") continue;
+      const paneAttachedOrSwitched = !!input.paneId && input.paneId !== prev.paneId;
+      const hadPriorSession = prev.phase === "history" || prev.paneId !== undefined
+        || prev.seenCompleted > 0 || prev.seenReplyKeys.size > 0
+        || input.replyKey !== undefined || (input.knownReplyKeys?.length ?? 0) > 0;
+      const paneBooting = prev.paneBooting || (paneAttachedOrSwitched && hadPriorSession);
 
-      const sameInode = !prev.inode || !inode || prev.inode === inode;
+      // Preserve the prior known phase across transient connecting/loading states while still capturing
+      // pane attach/relaunch boot state so resuming a saved chat never chimes once it settles.
+      if (phase === "unknown") {
+        if (paneAttachedOrSwitched) {
+          prev.paneId = input.paneId;
+          if (hadPriorSession) prev.paneBooting = true;
+        }
+        continue;
+      }
+
+      const firstSnapshot = !!input.hasSnapshot && !prev.hasEverSeenSnapshot;
+      const sameInode = !prev.inode || prev.inode === "missing" || !inode || prev.inode === inode;
+      const offsetGrew = sameInode && eofOffset > prev.seenCompleted;
+      if (firstSnapshot && phase !== "goal") {
+        const allowFreshIdle = phase === "idle" && offsetGrew && !paneBooting && !input.suppressTransition && !input.nonReplyIdle && !input.interrupted;
+        if (input.knownReplyKeys) {
+          for (const k of input.knownReplyKeys) if (!allowFreshIdle || k !== input.replyKey) rememberReplyKey(prev.seenReplyKeys, k);
+        }
+        if (!allowFreshIdle) rememberReplyKey(prev.seenReplyKeys, input.replyKey);
+      }
       // File truncation/rewind (progress.reset === true) is never a completed reply.
       const progressAdvanced = completedOffset !== undefined
         && input.progress?.reset !== true
         && sameInode && completedOffset > prev.seenCompleted;
       const inCatchupWindow = prev.lastChimedAt !== undefined && now - prev.lastChimedAt >= 0 && now - prev.lastChimedAt < DISCOVERY_CATCHUP_MS;
-      const hasNewSnapshotReply = !input.hasSnapshot || (input.replyKey !== undefined && !prev.seenReplyKeys.has(input.replyKey));
+      const hasNewSnapshotReply = input.replyKey !== undefined && !prev.seenReplyKeys.has(input.replyKey);
 
       let fired = false;
-      if (canEmit && phase === "idle" && !input.interrupted && !input.nonReplyIdle && !input.suppressTransition && hasNewSnapshotReply) {
-        if (prev.phase === "working") {
-          fired = true;
-        } else if (prev.phase === "goal" && input.goalNeedsAttention === true) {
-          fired = true;
-        } else if (progressAdvanced && !inCatchupWindow && (prev.phase === "idle" || prev.phase === "waiting" || prev.phase === "background")) {
-          fired = true;
-        } else if (input.hasSnapshot && prev.phase === "background" && !inCatchupWindow) {
-          fired = true;
+      if (canEmit && phase === "idle" && !input.interrupted && !input.nonReplyIdle && !input.suppressTransition && !paneBooting) {
+        if (input.hasSnapshot) {
+          if (hasNewSnapshotReply) {
+            if (prev.phase === "working") {
+              fired = true;
+            } else if (prev.phase === "goal" && input.goalNeedsAttention === true) {
+              fired = true;
+            } else if (!inCatchupWindow && (prev.phase === "background" || (progressAdvanced && (prev.phase === "idle" || prev.phase === "waiting")))) {
+              fired = true;
+            }
+          }
+        } else if (progressAdvanced) {
+          if (prev.phase === "working") {
+            fired = true;
+          } else if (prev.phase === "goal" && input.goalNeedsAttention === true) {
+            fired = true;
+          } else if (!inCatchupWindow && (prev.phase === "idle" || prev.phase === "waiting" || prev.phase === "background")) {
+            fired = true;
+          }
         }
       }
 
@@ -139,20 +185,31 @@ export class CompletionSoundTracker {
       }
 
       const nextInode = inode ?? prev.inode;
-      const baseCompleted = nextInode && prev.inode && nextInode !== prev.inode ? 0 : prev.seenCompleted;
+      const baseCompleted = nextInode && prev.inode && prev.inode !== "missing" && nextInode !== prev.inode ? 0 : prev.seenCompleted;
       // On entering background, record the turn's EOF so cancelling/clearing background work without a new reply
-      // never false-chimes on the earlier turn; while staying in background or active /goal, keep seen state frozen
-      // so a fast wakeup reply or final goal reply still chimes once it lands cleanly.
+      // never false-chimes; while staying in background or active /goal, keep seen state frozen so a fast wakeup
+      // reply or final goal reply still chimes once it lands cleanly.
       const stayingBackground = phase === "background" && prev.phase === "background";
       const enteringBackground = phase === "background" && prev.phase !== "background";
+      const seedSeen = phase !== "goal" && !stayingBackground && (
+        phase === "idle" || enteringBackground || phase === "history" || phase === "waiting"
+        || phase === "sleeping" || phase === "error" || paneBooting
+        || input.suppressTransition === true || input.nonReplyIdle === true || input.interrupted === true
+      );
       const nextCompleted = Math.max(
         baseCompleted,
         stayingBackground || phase === "goal" ? 0 : (completedOffset ?? 0),
-        phase === "idle" || enteringBackground ? eofOffset : 0,
+        seedSeen ? eofOffset : 0,
       );
-      if (phase === "idle" || enteringBackground) rememberReplyKey(prev.seenReplyKeys, input.replyKey);
+      if (seedSeen) rememberReplyKeys(prev.seenReplyKeys, input.knownReplyKeys, input.replyKey);
+      const nextPaneId = phase === "history" ? undefined : (input.paneId ?? prev.paneId);
+      const nextPaneBooting = nextPaneId ? (paneBooting && phase === "working") : false;
       const nextChimedAt = fired ? now : (phase === "working" || phase === "goal") ? undefined : prev.lastChimedAt;
-      this.sessions.set(input.key, { phase, inode: nextInode, seenCompleted: nextCompleted, seenReplyKeys: prev.seenReplyKeys, lastChimedAt: nextChimedAt });
+      this.sessions.set(input.key, {
+        phase, paneId: nextPaneId, paneBooting: nextPaneBooting,
+        hasEverSeenSnapshot: prev.hasEverSeenSnapshot || !!input.hasSnapshot,
+        inode: nextInode, seenCompleted: nextCompleted, seenReplyKeys: prev.seenReplyKeys, lastChimedAt: nextChimedAt,
+      });
     }
 
     if (options.ready) {

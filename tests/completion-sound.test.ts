@@ -73,36 +73,36 @@ test("triggers per-CLI sound only when reply completely finishes without backgro
 
   // Initial seed never plays sound, even for already-idle sessions.
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", idle()),
-    item("w2\ns2", "agy", working()),
-    item("w3\ns3", "codex", working()),
+    item("w1\ns1", "claude", idle(), { progress: { inode: "i1", offset: 1000 } }),
+    item("w2\ns2", "agy", working(), { progress: { inode: "i2", offset: 1000 } }),
+    item("w3\ns3", "codex", working(), { progress: { inode: "i3", offset: 1000 } }),
   ], { enabled: true, ready: true, now: 1000 }), []);
 
   // Claude starts working, Agy finishes with NO background tasks, Codex finishes WITH background tasks still running.
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", working()),
-    item("w2\ns2", "agy", idle()),
-    item("w3\ns3", "codex", background()),
-  ], { enabled: true, ready: true, now: 2000 }), [{ key: "w2\ns2", cli: "agy" }]);
+    item("w1\ns1", "claude", working(), { progress: { inode: "i1", offset: 1000 } }),
+    item("w2\ns2", "agy", idle(), { progress: { inode: "i2", offset: 2000, completedThrough: 2000 } }),
+    item("w3\ns3", "codex", background(), { progress: { inode: "i3", offset: 2000, completedThrough: 2000 } }),
+  ], { enabled: true, ready: true, now: 2000 }), [{ key: "w2\ns2", cli: "agy", position: { inode: "i2", offset: 2000 } }]);
 
   // Claude finishes cleanly; Codex background clears without a new reply (no chime yet!).
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", idle()),
-    item("w2\ns2", "agy", idle()),
-    item("w3\ns3", "codex", idle()),
-  ], { enabled: true, ready: true, now: 3000 }), [{ key: "w1\ns1", cli: "claude" }]);
+    item("w1\ns1", "claude", idle(), { progress: { inode: "i1", offset: 2200, completedThrough: 2200 } }),
+    item("w2\ns2", "agy", idle(), { progress: { inode: "i2", offset: 2000, completedThrough: 2000 } }),
+    item("w3\ns3", "codex", idle(), { progress: { inode: "i3", offset: 2000, completedThrough: 2000 } }),
+  ], { enabled: true, ready: true, now: 3000 }), [{ key: "w1\ns1", cli: "claude", position: { inode: "i1", offset: 2200 } }]);
 
   // Codex wakes up to write final reply, then finishes with no background tasks -> chimes codex.
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", idle()),
-    item("w2\ns2", "agy", idle()),
-    item("w3\ns3", "codex", working()),
+    item("w1\ns1", "claude", idle(), { progress: { inode: "i1", offset: 2200 } }),
+    item("w2\ns2", "agy", idle(), { progress: { inode: "i2", offset: 2000 } }),
+    item("w3\ns3", "codex", working(), { progress: { inode: "i3", offset: 2000 } }),
   ], { enabled: true, ready: true, now: 4000 }), []);
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", idle()),
-    item("w2\ns2", "agy", idle()),
-    item("w3\ns3", "codex", idle()),
-  ], { enabled: true, ready: true, now: 5000 }), [{ key: "w3\ns3", cli: "codex" }]);
+    item("w1\ns1", "claude", idle(), { progress: { inode: "i1", offset: 2200 } }),
+    item("w2\ns2", "agy", idle(), { progress: { inode: "i2", offset: 2000 } }),
+    item("w3\ns3", "codex", idle(), { progress: { inode: "i3", offset: 3200, completedThrough: 3200 } }),
+  ], { enabled: true, ready: true, now: 5000 }), [{ key: "w3\ns3", cli: "codex", position: { inode: "i3", offset: 3200 } }]);
 });
 
 test("suppresses sound when disabled, interrupted, sleeping, waiting, or resuming history", () => {
@@ -150,7 +150,7 @@ test("preserves working across transient loading and deduplicates lagged discove
     item("w1\ns1", "claude", loading()),
   ], { enabled: true, ready: true, now: 1200 }), []);
   assert.deepEqual(tracker.observe([
-    item("w1\ns1", "claude", idle(), { transcriptPosition: { inode: "i1", offset: 2500 } }),
+    item("w1\ns1", "claude", idle(), { hasSnapshot: true, replyKey: "a2:10:abc:0:", transcriptPosition: { inode: "i1", offset: 2500 }, completedReplyOffset: 2500 }),
   ], { enabled: true, ready: true, now: 1500 }), [{ key: "w1\ns1", cli: "claude", position: { inode: "i1", offset: 2500 } }]);
 
   // Discovery catches up 2s later with completedThrough: 2500 -> must NOT double-chime.
@@ -274,7 +274,8 @@ test("rewind, active /goal loops, compact, clear, stop-restored, and non-reply a
   });
   const fromSnap = (snap: SessionSnapshot, extra: Partial<CompletionTrackInput> = {}): CompletionTrackInput => {
     const meta = snapshotCompletionMeta(snap);
-    return item("w1\ns1", "claude", snap.status === "working" ? working() : snap.status === "waiting" ? waiting() : idle(), {
+    return item("w1\ns1", "claude", snap.status === "working" ? working() : snap.status === "waiting" ? waiting() : snap.paneId ? idle() : history(), {
+      paneId: snap.paneId,
       hasSnapshot: true,
       transcriptPosition: snap.transcriptPosition,
       completedReplyOffset: meta.completedReplyOffset,
@@ -283,6 +284,7 @@ test("rewind, active /goal loops, compact, clear, stop-restored, and non-reply a
       goalNeedsAttention: meta.goalNeedsAttention,
       nonReplyIdle: meta.nonReplyIdle,
       replyKey: meta.replyKey,
+      knownReplyKeys: meta.knownReplyKeys,
       ...extra,
     });
   };
@@ -367,4 +369,103 @@ test("rewind, active /goal loops, compact, clear, stop-restored, and non-reply a
     { screen: `◎ /goal active (12s)\n${rule}\n❯ \n${rule}\n` },
   );
   assert.equal(goalNav.goalActive, true);
+});
+
+test("resuming history (same window, cross-window, discovery-only), new-chat boot, fork, relaunch, and bind never chime", () => {
+  const mkSnap = (patch: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
+    workspaceId: "w1", sessionId: "s1", paneId: "%1", status: "idle", screen: "",
+    transcriptPosition: { inode: "i1", offset: 12_000 },
+    messages: [
+      { id: "u1", role: "user", text: "yesterday", tools: [], source: "jsonl", status: "complete" },
+      { id: "a1", role: "assistant", text: "old reply 1", tools: [], source: "jsonl", status: "complete" },
+      { id: "u2", role: "user", text: "followup", tools: [], source: "jsonl", status: "complete" },
+      { id: "a2", role: "assistant", text: "old reply 2", tools: [], source: "jsonl", status: "complete" },
+    ],
+    ...patch,
+  });
+  const snapInput = (key: string, cli: "claude" | "agy" | "codex", snap: SessionSnapshot, extra: Partial<CompletionTrackInput> = {}): CompletionTrackInput => {
+    const meta = snapshotCompletionMeta(snap);
+    const st = snap.status === "working" ? working() : snap.status === "waiting" ? waiting() : snap.paneId ? idle() : history();
+    return item(key, cli, st, {
+      paneId: snap.paneId, hasSnapshot: true, transcriptPosition: snap.transcriptPosition,
+      completedReplyOffset: meta.completedReplyOffset, interrupted: meta.interrupted,
+      goalActive: meta.goalActive, goalNeedsAttention: meta.goalNeedsAttention,
+      nonReplyIdle: meta.nonReplyIdle, replyKey: meta.replyKey, knownReplyKeys: meta.knownReplyKeys,
+      ...extra,
+    });
+  };
+
+  // 1. Same-window resume: seeded in sidebar history -> opened history -> clicked Resume (paneId appears, boots working -> idle, even with +200B system record).
+  const t1 = new CompletionSoundTracker();
+  t1.observe([item("w1\ns1", "claude", history(), { progress: { inode: "i1", offset: 12_000 } })], { enabled: true, ready: true, now: 1000 });
+  assert.deepEqual(t1.observe([snapInput("w1\ns1", "claude", mkSnap({ paneId: undefined }))], { enabled: true, ready: true, now: 2000 }), []);
+  assert.deepEqual(t1.observe([snapInput("w1\ns1", "claude", mkSnap({ paneId: "%42", status: "working" }))], { enabled: true, ready: true, now: 3000 }), []);
+  assert.deepEqual(t1.observe([snapInput("w1\ns1", "claude", mkSnap({ paneId: "%42", status: "idle", transcriptPosition: { inode: "i1", offset: 12_200 } }))], { enabled: true, ready: true, now: 4000 }), [], "same-window resume boot must never chime");
+  // Next genuine turn in the resumed chat DOES chime once!
+  t1.observe([snapInput("w1\ns1", "claude", mkSnap({ paneId: "%42", status: "working", transcriptPosition: { inode: "i1", offset: 12_300 } }))], { enabled: true, ready: true, now: 10_000 });
+  assert.equal(t1.observe([snapInput("w1\ns1", "claude", mkSnap({
+    paneId: "%42", status: "idle", transcriptPosition: { inode: "i1", offset: 14_500 },
+    messages: [...mkSnap().messages, { id: "u3", role: "user", text: "new", tools: [], source: "jsonl", status: "complete" }, { id: "a3", role: "assistant", text: "fresh reply", tools: [], source: "jsonl", status: "complete" }],
+  }))], { enabled: true, ready: true, now: 12_000 }).length, 1, "real reply after resume chimes once");
+
+  // 2. Cross-window resume: Window 1 never opened history, Window 2 resumes -> Window 1 sees paneId attach working -> idle with old reply -> SILENT!
+  const t2 = new CompletionSoundTracker();
+  t2.observe([item("w1\ns2", "agy", history(), { progress: { inode: "i2", offset: 8000 } })], { enabled: true, ready: true, now: 1000 });
+  assert.deepEqual(t2.observe([snapInput("w1\ns2", "agy", mkSnap({ sessionId: "s2", paneId: "%77", status: "working", transcriptPosition: { inode: "i2", offset: 8000 } }))], { enabled: true, ready: true, now: 2000 }), []);
+  assert.deepEqual(t2.observe([snapInput("w1\ns2", "agy", mkSnap({ sessionId: "s2", paneId: "%77", status: "idle", transcriptPosition: { inode: "i2", offset: 8000 } }))], { enabled: true, ready: true, now: 3000 }), [], "cross-window resume must never chime");
+
+  // 3. Discovery-only resume & non-reply working->idle flicker (no progressAdvanced) -> SILENT!
+  const t3 = new CompletionSoundTracker();
+  t3.observe([item("w1\ns3", "codex", history(), { progress: { inode: "i3", offset: 5000 } })], { enabled: true, ready: true, now: 1000 });
+  t3.observe([item("w1\ns3", "codex", working(), { paneId: "%88", progress: { inode: "i3", offset: 5000 } })], { enabled: true, ready: true, now: 2000 });
+  assert.deepEqual(t3.observe([item("w1\ns3", "codex", idle(), { paneId: "%88", progress: { inode: "i3", offset: 5100 } })], { enabled: true, ready: true, now: 3000 }), [], "discovery-only resume must not chime");
+  // Existing live discovery-only pane runs /compact, /rewind, /btw, or Esc interrupt (working -> idle with no completedThrough advance) -> SILENT!
+  t3.observe([item("w1\ns3", "codex", working(), { paneId: "%88", progress: { inode: "i3", offset: 5100 } })], { enabled: true, ready: true, now: 10_000 });
+  assert.deepEqual(t3.observe([item("w1\ns3", "codex", idle(), { paneId: "%88", progress: { inode: "i3", offset: 5300 } })], { enabled: true, ready: true, now: 11_000 }), [], "discovery-only non-reply working->idle must not chime");
+});
+
+test("new empty chat boot, relaunch, fork, pre-launch rewind, bare taskNotifications, and preview messages never false-chime", () => {
+  const snapInput = (key: string, cli: "claude" | "agy" | "codex", snap: SessionSnapshot, extra: Partial<CompletionTrackInput> = {}): CompletionTrackInput => {
+    const meta = snapshotCompletionMeta(snap);
+    const st = snap.status === "working" ? working() : snap.background ? background() : snap.paneId ? idle() : history();
+    return item(key, cli, st, {
+      paneId: snap.paneId, hasSnapshot: true, transcriptPosition: snap.transcriptPosition,
+      completedReplyOffset: meta.completedReplyOffset, interrupted: meta.interrupted,
+      nonReplyIdle: meta.nonReplyIdle, replyKey: meta.replyKey, knownReplyKeys: meta.knownReplyKeys,
+      ...extra,
+    });
+  };
+  const base: SessionSnapshot = {
+    workspaceId: "w1", sessionId: "s1", paneId: "%1", status: "idle", screen: "",
+    transcriptPosition: { inode: "i1", offset: 4000 },
+    messages: [
+      { id: "u1", role: "user", text: "t1", tools: [], source: "jsonl", status: "complete" },
+      { id: "a1", role: "assistant", text: "reply 1", tools: [], source: "jsonl", status: "complete" },
+      { id: "u2", role: "user", text: "t2", tools: [], source: "jsonl", status: "complete" },
+      { id: "a2", role: "assistant", text: "reply 2", tools: [], source: "jsonl", status: "complete" },
+    ],
+  };
+
+  // 1. New empty chat: boot (0 msgs) is silent; provisional preview is silent; first persisted reply chimes once!
+  const tNew = new CompletionSoundTracker();
+  tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "working", messages: [], transcriptPosition: undefined })], { enabled: true, ready: true, now: 1000 });
+  assert.deepEqual(tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "idle", messages: [], transcriptPosition: undefined })], { enabled: true, ready: true, now: 2000 }), [], "empty chat boot must not chime");
+  tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "working", messages: [{ id: "u1", role: "user", text: "hi", tools: [], source: "jsonl", status: "complete" }] })], { enabled: true, ready: true, now: 3000 });
+  assert.deepEqual(tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "idle", messages: [{ id: "p1", role: "assistant", text: "partial", tools: [], source: "preview", status: "complete" }] })], { enabled: true, ready: true, now: 3500 }), [], "preview-only message must not chime");
+  tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "working", messages: [{ id: "u1", role: "user", text: "hi", tools: [], source: "jsonl", status: "complete" }] })], { enabled: true, ready: true, now: 3600 });
+  assert.equal(tNew.observe([snapInput("w1\nnew", "agy", { ...base, sessionId: "new", paneId: "%10", status: "idle", messages: base.messages.slice(0, 2), transcriptPosition: { inode: "in", offset: 1500 } })], { enabled: true, ready: true, now: 4000 }).length, 1, "first real reply chimes once");
+
+  // 2. Relaunch (paneId "%1" -> "%2") & rewind to a turn that already existed BEFORE Lectern started (no restoredDraft!) -> SILENT!
+  const tOld = new CompletionSoundTracker();
+  tOld.observe([snapInput("w1\ns1", "agy", base)], { enabled: true, ready: true, now: 1000 });
+  tOld.observe([snapInput("w1\ns1", "agy", { ...base, paneId: "%2", status: "working" })], { enabled: true, ready: true, now: 2000 });
+  assert.deepEqual(tOld.observe([snapInput("w1\ns1", "agy", { ...base, paneId: "%2", status: "idle" })], { enabled: true, ready: true, now: 3000 }), [], "relaunch (paneId switch) must not chime");
+  tOld.observe([snapInput("w1\ns1", "agy", { ...base, paneId: "%2", status: "working" })], { enabled: true, ready: true, now: 10_000 });
+  assert.deepEqual(tOld.observe([snapInput("w1\ns1", "agy", { ...base, paneId: "%2", status: "idle", messages: base.messages.slice(0, 2), transcriptPosition: { inode: "i1", offset: 2000 } })], { enabled: true, ready: true, now: 11_000 }), [], "rewind to pre-launch turn must not chime even without restoredDraft");
+
+  // 3. Background task exit attaching bare taskNotifications (no new model text/tools) must NEVER chime on background -> idle!
+  const tBg = new CompletionSoundTracker();
+  tBg.observe([snapInput("w1\nsb", "claude", { ...base, sessionId: "sb", background: "1 个后台任务" })], { enabled: true, ready: true, now: 1000 });
+  const withNotice = base.messages.map((m, i) => i === base.messages.length - 1 ? { ...m, taskNotifications: [{ id: "n1", text: "shell exited" }] } : m);
+  assert.deepEqual(tBg.observe([snapInput("w1\nsb", "claude", { ...base, sessionId: "sb", background: undefined, messages: withNotice })], { enabled: true, ready: true, now: 5000 }), [], "bare taskNotifications without new model reply must not chime");
 });

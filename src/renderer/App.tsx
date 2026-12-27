@@ -1147,10 +1147,14 @@ function ChatPane({ view, resumes, setResume }: {
   const soundTrackerRef = useRef<CompletionSoundTracker | null>(null);
   if (!soundTrackerRef.current) soundTrackerRef.current = new CompletionSoundTracker();
   const prevSelectedChatRef = useRef<string | undefined>(undefined);
-  const settlingChatRef = useRef<string | undefined>(undefined);
+  const switchingChatsRef = useRef(new Set<string>());
+  const actionSettlingRef = useRef(new Map<string, number>());
+  const markActionSettling = useCallback((wsId: string, sid: string, ms = 15_000) => {
+    if (wsId && sid) actionSettlingRef.current.set(archiveKey(wsId, sid), Date.now() + ms);
+  }, []);
   if (chatKey !== prevSelectedChatRef.current) {
     prevSelectedChatRef.current = chatKey;
-    settlingChatRef.current = chatKey;
+    if (chatKey) switchingChatsRef.current.add(chatKey);
   }
   useEffect(() => {
     if (!primary) return;
@@ -1171,7 +1175,9 @@ function ChatPane({ view, resumes, setResume }: {
     const seen = new Set<string>();
     const wsById = new Map(workspaces.map(w => [w.id, w]));
     const visibleSnaps = [snapshot, otherSnapshot];
-    let settledKey: string | undefined;
+    const nowMs = Date.now();
+    const clearedSwitch: string[] = [];
+    const clearedAction: string[] = [];
     const pushSession = (ws: Workspace, session: SessionInfo, scanError?: string, unread?: boolean) => {
       const key = archiveKey(ws.id, session.id);
       if (seen.has(key)) return;
@@ -1185,15 +1191,24 @@ function ChatPane({ view, resumes, setResume }: {
       const goalNeedsAttention = liveMeta?.goalNeedsAttention ?? observation?.goalNeedsAttention === true;
       const nonReplyIdle = liveMeta?.nonReplyIdle ?? observation?.nonReplyIdle === true;
       const replyKey = liveMeta ? liveMeta.replyKey : observation?.replyKey;
+      const knownReplyKeys = liveMeta ? liveMeta.knownReplyKeys : observation?.knownReplyKeys;
       const liveCompletedOffset = liveMeta ? liveMeta.completedReplyOffset : observation?.completedReplyOffset;
-      const isSettling = settlingChatRef.current === key;
-      if (isSettling && liveSnap && liveSnap.status !== "connecting") settledKey = key;
-      // Suppress chimes when switching into an existing session or receiving a freshly attached reader's initial state.
-      const suppressTransition = isSettling || (!liveSnap && observation?.initial === true);
+      const resumeEntry = resumes.get(JSON.stringify([ws.id, session.id]));
+      const isResuming = !!resumeEntry && "pending" in resumeEntry;
+      const isSwitching = switchingChatsRef.current.has(key);
+      if (isSwitching && liveSnap && liveSnap.status !== "connecting") clearedSwitch.push(key);
+      const actionUntil = actionSettlingRef.current.get(key);
+      const isActionSettling = actionUntil !== undefined && actionUntil > nowMs;
+      if (actionUntil !== undefined && (!isActionSettling || (!isResuming && state.live === true && (state.kind === "idle" || state.kind === "error") && !state.loading))) {
+        clearedAction.push(key);
+      }
+      // Suppress chimes when switching tabs, resuming/forking/rewinding/stopping, or receiving a reader's initial state.
+      const suppressTransition = isSwitching || isActionSettling || isResuming || observation?.initial === true;
       inputs.push({
         key,
         cli: cliOf(ws),
         state,
+        paneId: liveSnap?.paneId ?? observation?.paneId ?? session.paneId,
         progress: session.replyProgress,
         transcriptPosition: liveSnap?.transcriptPosition ?? observation?.transcriptPosition,
         completedReplyOffset: liveCompletedOffset,
@@ -1203,6 +1218,7 @@ function ChatPane({ view, resumes, setResume }: {
         nonReplyIdle,
         hasSnapshot: !!(liveSnap || observation),
         replyKey,
+        knownReplyKeys,
         suppressTransition,
       });
     };
@@ -1225,7 +1241,8 @@ function ChatPane({ view, resumes, setResume }: {
       if (ws && sid) pushSession(ws, { id: sid, title: "", mapping: "exact", paneId: obs.paneId });
     }
     const events = soundTrackerRef.current!.observe(inputs, { enabled: true, ready: loaded });
-    if (settledKey && settlingChatRef.current === settledKey) settlingChatRef.current = undefined;
+    for (const k of clearedSwitch) switchingChatsRef.current.delete(k);
+    for (const k of clearedAction) actionSettlingRef.current.delete(k);
     for (const event of events) {
       const [wsId, sid] = event.key.split("\n");
       const ws = wsById.get(wsId);
@@ -1237,7 +1254,7 @@ function ChatPane({ view, resumes, setResume }: {
         reportDiagnostic({ kind: "action", message: "completion sound played", workspaceId: wsId, sessionId: sid, data: { cli: event.cli } });
       }
     }
-  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, prefs.completionSound, prefs.active, isAudioHost, windowReadable, readingChat, view]);
+  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, resumes, prefs.completionSound, prefs.active, isAudioHost, windowReadable, readingChat, view]);
   // Settings / Usage focus mode: temporarily collapse the project sidebar while viewing a full-page Settings or Usage tab.
   const activeSpecialTab = primary ? specialTabKind(prefs.panes[prefs.split ? prefs.active : "primary"]) : undefined;
   const sidebarBeforeSpecial = useRef<boolean | null>(null);
@@ -1549,6 +1566,7 @@ function ChatPane({ view, resumes, setResume }: {
     const stillShowing = () => mounted.current && selected.current.workspaceId === workspace.id &&
       selected.current.sessionId === sessionId;
     setResume(activityScope, { pending: true, bypass });
+    markActionSettling(workspace.id, sessionId, 30_000);
     setError("");
     try {
       const record = await window.desktop.getConversationSettings?.(workspace.id, sessionId);
@@ -1562,6 +1580,7 @@ function ChatPane({ view, resumes, setResume }: {
       const nonce = launchNonce();
       if (!await approveSettingsOverrides(workspace, file, sessionId, nonce)) { setResume(activityScope); return; }
       const { bypassUnavailable, ...resumed } = await window.desktop.resumeSession(workspace.id, sessionId, nonce, { bypass });
+      markActionSettling(workspace.id, sessionId);
       if (stillShowing()) {
         patchWorkspace(workspace.id, (current) => ({
           ...(current ?? { workspace, panes: [] }),
@@ -1589,6 +1608,7 @@ function ChatPane({ view, resumes, setResume }: {
     // Another chat or pane by now: this confirmation was not about it.
     if (sessionRequest.current !== selectionRequest || selected.current.sessionId !== sessionId) return;
     setBusy(true);
+    markActionSettling(workspace.id, sessionId);
     setError("");
     try {
       const history = await window.desktop.closeSession(workspace.id, sessionId, paneId, panePid);
@@ -1629,9 +1649,12 @@ function ChatPane({ view, resumes, setResume }: {
     const request = sessionRequest.current;
     const stillSelected = () => sessionRequest.current === request && selected.current.workspaceId === workspace.id && selected.current.sessionId === sessionId;
     setSending(true);
+    markActionSettling(workspace.id, sessionId, 30_000);
     setError('');
     try {
       const result = await window.desktop.forkSession(workspace.id, sessionId, binding.paneId, binding.panePid);
+      markActionSettling(workspace.id, result.original.id);
+      markActionSettling(workspace.id, result.fork.id);
       patchWorkspace(workspace.id, current => ({
         ...(current ?? { workspace, panes: [] }),
         sessions: [result.fork, result.original, ...(current?.sessions ?? []).filter(item => item.id !== result.fork.id && item.id !== result.original.id)],
@@ -1860,6 +1883,7 @@ function ChatPane({ view, resumes, setResume }: {
         : t('telemetry.goalClearMessageUnknown', agentWords(workspace.agent)) });
     if (!ok || selected.current.workspaceId !== workspace.id || selected.current.sessionId !== sessionId) return;
     setSending(true);
+    markActionSettling(workspace.id, sessionId);
     setError("");
     try {
       if (inTurn && !restoredDraft) await window.desktop.turnAction(workspace.id, sessionId, paneId, snapshot.panePid, { kind: 'command', text: '/goal clear' });
@@ -1888,6 +1912,7 @@ function ChatPane({ view, resumes, setResume }: {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid) { undoStop(intent); return; }
     const scope = { workspaceId: workspace.id, sessionId };
     setSending(true);
+    markActionSettling(scope.workspaceId, scope.sessionId);
     setError("");
     try {
       const result = await window.desktop.turnAction(scope.workspaceId, scope.sessionId, paneId, snapshot.panePid, { kind: 'stop', ...(intent.keepPrompt && { keepPrompt: true }) });
@@ -1929,6 +1954,7 @@ function ChatPane({ view, resumes, setResume }: {
     }
     setDraft(current => current === text ? '' : current);
     setSending(true);
+    markActionSettling(workspace.id, sessionId);
     setError('');
     try { await window.desktop.turnAction(workspace.id, sessionId, paneId, snapshot.panePid, { kind: 'btw', question }); }
     catch (e) {
@@ -1938,8 +1964,8 @@ function ChatPane({ view, resumes, setResume }: {
   }
   async function actOnTurn(action: TurnAction) {
     if (!workspace || !sessionId || !paneId || !snapshot?.panePid || sending || question || questionBusy) return;
-    if (action.kind === 'rewindTo' || action.kind === 'openRewind' || action.kind === 'checkpoint' || action.kind === 'restore' || action.kind === 'cancelRewind') {
-      settlingChatRef.current = archiveKey(workspace.id, sessionId);
+    if (action.kind === 'rewindTo' || action.kind === 'openRewind' || action.kind === 'checkpoint' || action.kind === 'restore' || action.kind === 'cancelRewind' || action.kind === 'btw' || action.kind === 'btwOpen' || action.kind === 'btwClose' || action.kind === 'withdrawQueue') {
+      markActionSettling(workspace.id, sessionId);
     }
     keepShownChat();
     setSending(true);
@@ -3276,6 +3302,7 @@ function ChatPane({ view, resumes, setResume }: {
           onClose={() => setBindingOpen(false)}
           onBind={async (id) => {
             setBusy(true);
+            markActionSettling(workspaceId, sessionId);
             try {
               await window.desktop.bindSession(workspaceId, sessionId, id);
               await refresh(workspaceId);

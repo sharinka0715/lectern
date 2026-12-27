@@ -630,7 +630,9 @@ export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId'
   nonReplyIdle?: boolean;
   /** Stable identity of the newest completed non-interrupted assistant reply (prevents false chimes on rewind/bookkeeping). */
   replyKey?: string;
-  /** True on the first non-connecting observation of a freshly created reader (not a live state transition). */
+  /** Completed assistant reply keys already on the snapshot when first attached/resumed (seeds rewind & resume dedupe). */
+  knownReplyKeys?: string[];
+  /** True on the first non-connecting observation of a freshly created/resumed reader (not a live state transition). */
   initial?: boolean;
   /** Transcript EOF offset of a proven finished, non-interrupted reply (aligned with unread receipts & completion chimes). */
   completedReplyOffset?: number;

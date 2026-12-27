@@ -1,4 +1,4 @@
-import type { GoalObservation, SessionSnapshot } from './types';
+import type { ChatMessage, GoalObservation, SessionSnapshot } from './types';
 
 /** True while a /goal loop is autonomously continuing and does NOT yet need user intervention
  * (not met, not failed, not cleared, and not paused). */
@@ -14,12 +14,34 @@ export function isGoalNeedsAttention(goal: Pick<GoalObservation, 'status' | 'pha
   return goal.status === 'met' || goal.status === 'failed' || goal.phase === 'paused' || goal.screen?.state === 'paused';
 }
 
+function hashText(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** Stable identity of a persisted, completed, non-interrupted assistant reply.
+ * Excludes taskNotifications so bare background-task exit notices never masquerade as a new reply. */
+export function assistantReplyKey(message: Pick<ChatMessage, 'id' | 'role' | 'source' | 'status' | 'interrupted' | 'text' | 'tools' | 'timing'> | undefined): string | undefined {
+  if (!message || message.role !== 'assistant' || message.source !== 'jsonl' || message.status === 'streaming' || message.interrupted === true) {
+    return undefined;
+  }
+  return `${message.id}:${message.text.length}:${hashText(message.text)}:${message.tools.length}:${message.timing?.at ?? ''}`;
+}
+
+const MAX_KNOWN_REPLY_KEYS = 32;
+
 export interface SnapshotCompletionMeta {
   interrupted: boolean;
   goalActive: boolean;
   goalNeedsAttention: boolean;
   nonReplyIdle: boolean;
   replyKey?: string;
+  /** Completed assistant reply keys already present on the snapshot (newest up to 32), for rewind/history seeding. */
+  knownReplyKeys: string[];
   completedReplyOffset?: number;
 }
 
@@ -31,9 +53,6 @@ export function snapshotCompletionMeta(snapshot: Pick<SessionSnapshot,
   const interrupted = lastMessage?.role === 'assistant' && lastMessage.interrupted === true;
   const goalActive = isGoalContinuing(snapshot.goal);
   const goalNeedsAttention = isGoalNeedsAttention(snapshot.goal);
-  // Idle states that result from control/bookkeeping actions rather than a fresh assistant reply:
-  // rewind / stop restoring the prompt back to the box, open rewind picker, compaction (in progress or just finished),
-  // model/effort switching, folder trust, or active terminal takeover.
   const nonReplyIdle = !!(
     snapshot.turnControls?.restoredDraft
     || snapshot.turnControls?.rewind
@@ -43,12 +62,15 @@ export function snapshotCompletionMeta(snapshot: Pick<SessionSnapshot,
     || snapshot.trustBusy
     || snapshot.terminalControl
   );
-  const cleanFinishedAssistant = lastMessage?.role === 'assistant' && lastMessage.status !== 'streaming' && !interrupted;
-  const replyKey = cleanFinishedAssistant
-    ? `${lastMessage.id}:${lastMessage.text.length}:${lastMessage.tools.length}:${lastMessage.taskNotifications?.length ?? 0}:${lastMessage.timing?.at ?? ''}`
-    : undefined;
+  const replyKey = assistantReplyKey(lastMessage);
+  const knownReplyKeys: string[] = [];
+  for (let i = Math.max(0, snapshot.messages.length - MAX_KNOWN_REPLY_KEYS * 2); i < snapshot.messages.length; i++) {
+    const key = assistantReplyKey(snapshot.messages[i]);
+    if (key) knownReplyKeys.push(key);
+  }
+  if (knownReplyKeys.length > MAX_KNOWN_REPLY_KEYS) knownReplyKeys.splice(0, knownReplyKeys.length - MAX_KNOWN_REPLY_KEYS);
   const completedReplyOffset = snapshot.status === 'idle' && !snapshot.background && !goalActive && !nonReplyIdle
-    && cleanFinishedAssistant && snapshot.transcriptPosition
+    && !!replyKey && snapshot.transcriptPosition
     ? snapshot.transcriptPosition.offset : undefined;
-  return { interrupted, goalActive, goalNeedsAttention, nonReplyIdle, replyKey, completedReplyOffset };
+  return { interrupted, goalActive, goalNeedsAttention, nonReplyIdle, replyKey, knownReplyKeys, completedReplyOffset };
 }
