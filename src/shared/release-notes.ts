@@ -35,6 +35,25 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.0-rc.3',
+    features: [
+      ['页签拖拽改用 Chrome 原生交互：栏内跟手重排与弹簧让位、拖离即独立成窗、跨窗磁吸预留插槽并支持 Esc 取消。',
+        'Rebuilt tab dragging like Chrome: cursor-glued inline reorder with springs, instant window tear-off, magnetic merge slots across windows, and Esc cancel.'],
+    ],
+    changes: [
+      ['撤销窗口内分屏，统一采用独立多窗口分屏；旧版保存的副分屏页签会自动无损合并至主页签栏。',
+        'Retired in-window split view in favor of multi-window workflows; legacy secondary-pane tabs are automatically merged into the primary strip.'],
+      ['恢复右上角「关闭对话」按钮的文字标签，并升级为主题色主操作按钮，窄窗口下依然清晰可读。',
+        'Restored the visible label on the top-right Close conversation button and styled it as a theme-accent primary button even in narrow windows.'],
+    ],
+    fixes: [
+      ['修复切换至已完成对话时误响提示音的问题，对齐未读蓝点与完成提示音，并支持后台或最小化窗口正常播音。',
+        'Fixed chimes firing when switching to completed chats, aligned unread blue dots with completion chimes, and enabled reliable audio in background windows.'],
+      ['修复顶部标题栏下沿拖放后残留蓝色指示条的问题。',
+        'Fixed the stuck blue drop-indicator line along the bottom edge of the window titlebar.'],
+    ],
+  },
+  {
     version: '0.6.0-rc.2',
     features: [
       ['页签拖出为独立窗口时直接继承已加载内容与阅读位置；支持将任意页签拖入另一窗口页签栏合并并自动关闭空窗口。',
