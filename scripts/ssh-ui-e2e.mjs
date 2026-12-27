@@ -28,9 +28,9 @@ try {
   app = await _electron.launch({ args: executablePath ? [] : ['.'], ...(executablePath && {executablePath:path.resolve(executablePath)}), env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(20000);
-  await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).waitFor();
+  await page.getByRole('button', { name: '更多操作', exact: true }).waitFor();
   // Folders are added on a machine in the sidebar; the sidebar heading has no generic entry.
-  assert.equal(await page.locator('.sidebar-heading-actions').getByRole('button', { name: '添加工作目录', exact: true }).count(), 0);
+  assert.equal(await page.locator('.hs-head').getByRole('button', { name: '添加工作目录', exact: true }).count(), 0);
   await app.evaluate(({ ipcMain, BrowserWindow }, { paths, ids, host, port, discovered }) => {
     const fixture = globalThis.__sshUI = { paths, ids, discovered, scans: [], calls: [], scanFail: false, watchFail: false, failCwd: '', live: {}, current: undefined };
     const workspaces = event => event.sender.executeJavaScript('window.desktop.listWorkspaces()');
@@ -149,7 +149,8 @@ try {
   }, { paths, ids, host, port, discovered });
 
   const composer = page.getByRole('textbox', { name: '发送给 Claude 的消息', exact: true });
-  await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '添加 SSH 机器', exact: true }).click();
   const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('连接名称').fill('示例 SSH 机器');
   await settings.getByLabel('SSH 主机', { exact: true }).fill(host);
@@ -222,7 +223,8 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.__sshUI.scans), []);
   await page.screenshot({ path: path.join(resultDirectory, 'machine-tree.png') });
   // Discover conversations: first the machine, this computer or the SSH one (its check passed); nothing is read before.
-  await page.getByRole('button', { name: '发现会话', exact: true }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '发现会话', exact: true }).click();
   const importer = page.getByRole('dialog', { name: '发现会话', exact: true });
   const machines = importer.getByRole('list', { name: '可发现会话的机器' });
   await machines.locator('.discover-machine[data-state="ok"]').waitFor();

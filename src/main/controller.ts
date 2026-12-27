@@ -23,7 +23,7 @@ import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-pagi
 import { activityTaskId } from '../core/session-activity';
 import { awaitingOwnWork, listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
 import { mergeSubagentShells, SubagentShellSamples } from '../core/subagent-shells';
-import type { ChatMessage, ChatView, SessionStatus } from '../shared/types';
+import { isValidViewSlot, type ChatMessage, type SessionStatus, type ViewSlot } from '../shared/types';
 import { classifySessionScreen } from '../core/screen';
 import { cliScreen } from '../backend/cli-screen';
 import { agentField, cliOf, type CliKind } from '../shared/cli-kinds';
@@ -224,9 +224,9 @@ function presentedMessages(watch: Watch) {
 
 export class Controller extends EventEmitter {
   private watch?: Watch;
-  private readonly handoffs = new Map<ChatView, HandoffReader>();
-  private readonly subagents = new Map<ChatView, Map<string, SubagentReader>>();
-  private readonly taskOutputs = new Map<ChatView, Map<string, TaskOutputReader>>();
+  private readonly handoffs = new Map<ViewSlot, HandoffReader>();
+  private readonly subagents = new Map<ViewSlot, Map<string, SubagentReader>>();
+  private readonly taskOutputs = new Map<ViewSlot, Map<string, TaskOutputReader>>();
   private subagentClock = 0;
   private timer?: ReturnType<typeof setTimeout>;
   // A cached conversation outside both panes. It keeps its parsed history and
@@ -561,9 +561,9 @@ export class Controller extends EventEmitter {
       return watch.snapshot;
     });
   }
-  readHandoffHistory(workspaceId: string, tipId: string, sourceId: string, cursor?: string, sizeMiB?: number, view: ChatView = 'primary') {
+  readHandoffHistory(workspaceId: string, tipId: string, sourceId: string, cursor?: string, sizeMiB?: number, view: ViewSlot = 'primary') {
     const watch = this.watch;
-    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== tipId || !['primary', 'secondary'].includes(view)) throw new Error(t('controller.conversationSwitched'));
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== tipId || !isValidViewSlot(view)) throw new Error(t('controller.conversationSwitched'));
     let reader = this.handoffs.get(view);
     if (cursor === undefined) {
       reader = new HandoffReader(sourceId);
@@ -572,10 +572,10 @@ export class Controller extends EventEmitter {
     if (!reader || reader.sourceId !== sourceId) throw new Error(t('controller.handoffSwitched'));
     return reader.read(this.backend, watch.workspace, tipId, cursor, sizeMiB, () => this.watch === watch && this.handoffs.get(view) === reader);
   }
-  releaseHandoffHistory(view: ChatView = 'primary') { this.handoffs.delete(view); }
-  private shownWatch(workspaceId: string, sessionId: string, view: ChatView = 'primary') {
+  releaseHandoffHistory(view: ViewSlot = 'primary') { this.handoffs.delete(view); }
+  private shownWatch(workspaceId: string, sessionId: string, view: ViewSlot = 'primary') {
     const watch = this.watch;
-    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || !['primary', 'secondary'].includes(view)) throw new Error(t('controller.conversationSwitched'));
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || !isValidViewSlot(view)) throw new Error(t('controller.conversationSwitched'));
     return watch;
   }
   listSubagents(workspaceId: string, sessionId: string) {
@@ -583,7 +583,7 @@ export class Controller extends EventEmitter {
     return this.backend.listSubagents(watch.workspace, sessionId);
   }
   /** A pane's subagent column: one reader per subagent it showed recently. */
-  readSubagent(workspaceId: string, sessionId: string, agentId: string, request: SubagentRequest = {}, view: ChatView = 'primary') {
+  readSubagent(workspaceId: string, sessionId: string, agentId: string, request: SubagentRequest = {}, view: ViewSlot = 'primary') {
     const watch = this.shownWatch(workspaceId, sessionId, view);
     if (!activityTaskId(agentId) || !request || typeof request !== 'object') throw new Error(t('main.subagentSwitched'));
     const readers = this.subagents.get(view) ?? new Map<string, SubagentReader>();
@@ -607,10 +607,10 @@ export class Controller extends EventEmitter {
     return current.read(this.backend, watch.workspace, { older, sizeMiB, revision }, status,
       () => this.watch === watch && this.subagents.get(view)?.get(agentId) === current);
   }
-  releaseSubagents(view: ChatView = 'primary') { this.subagents.delete(view); }
+  releaseSubagents(view: ViewSlot = 'primary') { this.subagents.delete(view); }
   /** A pane's task column: the output of a background shell, monitor or schedule (its firings), named by its tool call. The
    * command, working directory and task ID come from this conversation's activity, not the caller. */
-  readTaskOutput(workspaceId: string, sessionId: string, toolId: string, request: TaskOutputRequest = {}, view: ChatView = 'primary') {
+  readTaskOutput(workspaceId: string, sessionId: string, toolId: string, request: TaskOutputRequest = {}, view: ViewSlot = 'primary') {
     const watch = this.shownWatch(workspaceId, sessionId, view);
     if (!activityTaskId(toolId) || !request || typeof request !== 'object') throw new Error(t('main.taskOutputSwitched'));
     const item = watch.snapshot.activity?.find(entry => entry.id === toolId && (entry.kind === 'shell' || entry.kind === 'monitor' || entry.kind === 'schedule'));
@@ -634,7 +634,7 @@ export class Controller extends EventEmitter {
     return current.read(this.backend, watch.workspace, item, watch.display.activity.transcriptOutput(toolId), clean,
       () => this.watch === watch && this.taskOutputs.get(view)?.get(toolId) === current);
   }
-  releaseTaskOutputs(view: ChatView = 'primary') { this.taskOutputs.delete(view); }
+  releaseTaskOutputs(view: ViewSlot = 'primary') { this.taskOutputs.delete(view); }
   messageAttachment(workspaceId: string, sessionId: string, id: string) {
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) throw new Error(t('controller.attachmentSwitched'));

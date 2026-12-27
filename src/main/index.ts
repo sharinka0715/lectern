@@ -1,5 +1,5 @@
 import { ConversationSettingsStore } from './conversation-settings-store';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, session, shell, Tray, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, screen, session, shell, Tray, type MessageBoxOptions } from 'electron';
 import { editMenuItems } from './edit-menu';
 import { artifactMediaType } from '../backend/artifact-media';
 import path from 'node:path';
@@ -21,6 +21,7 @@ import { Controller } from './controller';
 import { SessionViews } from './session-views';
 import { WorkspaceStore } from './store';
 import { ArtifactAccess } from './artifact-access';
+import { allowHtmlPreviewRequest, HTML_PREVIEW_SCHEME, HtmlPreviewRegistry, previewFrameNavigation } from './html-preview';
 import { assertVsCodeSshPortCompatible, buildVsCodeArgs, detectVsCode, launchVsCode } from './vscode';
 import { SessionSettingsCache } from './session-settings-cache';
 import { SessionSettingsDiskStore } from './session-settings-disk-store';
@@ -40,7 +41,8 @@ import { SshSettings } from './ssh-settings';
 import { CliPathsStore } from './cli-paths-store';
 import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
-import type { MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, Workspace, WorkspaceEndpoint } from '../shared/types';
+import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
+import { computeDetachedBounds, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
 import { sshOnly, sshOnlyMessage } from '../shared/supported-targets';
@@ -51,7 +53,10 @@ import { configureDiagnostics, diagnostic, errorDetails, getDiagnosticsInfo, set
 
 app.setName('Lectern');
 if (process.platform === 'win32') app.setAppUserModelId('dev.lectern.desktop');
-protocol.registerSchemesAsPrivileged([{ scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: HTML_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
 
 const appIcon = app.isPackaged
   ? path.join(process.resourcesPath, process.platform === 'win32' ? 'lectern.ico' : 'lectern.png')
@@ -79,6 +84,8 @@ const ownsProfile = app.requestSingleInstanceLock();
 let controller: Controller;
 let controllers: SessionViews;
 let artifactAccess: ArtifactAccess;
+const windowCoordinator = new WindowCoordinator();
+const managedWindows = new Map<string, BrowserWindow>();
 let window: BrowserWindow | undefined;
 let hideAfterFullScreen = false;
 let tray: Tray | undefined;
@@ -173,10 +180,33 @@ function captionColors() {
   return { color: caption, symbolColor: symbol };
 }
 
+function allManagedWindows(): BrowserWindow[] {
+  return [...managedWindows.values()].filter(win => !win.isDestroyed());
+}
+
+function activeOrPrimaryWindow(): BrowserWindow | undefined {
+  const focusedId = windowCoordinator.focusedWindowId;
+  const focused = focusedId ? managedWindows.get(focusedId) : undefined;
+  if (focused && !focused.isDestroyed()) return focused;
+  if (window && !window.isDestroyed()) return window;
+  return allManagedWindows()[0];
+}
+
+function broadcast(channel: string, ...args: unknown[]) {
+  for (const win of allManagedWindows()) {
+    if (!win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+  }
+}
+
+function broadcastRoster() {
+  broadcast('lectern:windows-changed', windowCoordinator.roster());
+}
+
 function applyWindowColors() {
-  if (!window || window.isDestroyed()) return;
-  window.setBackgroundColor(currentWindowColors().background);
-  if (process.platform !== 'darwin') window.setTitleBarOverlay(captionColors());
+  for (const win of allManagedWindows()) {
+    win.setBackgroundColor(currentWindowColors().background);
+    if (process.platform !== 'darwin') win.setTitleBarOverlay(captionColors());
+  }
 }
 
 async function readThemeFile(filename: string): Promise<string> {
@@ -208,13 +238,18 @@ function windowReadable(win?: BrowserWindow) {
   return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
 }
 
-function createWindow() {
-  window = new BrowserWindow({
+function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap; bounds?: WindowRect }) {
+  const primary = options?.bootstrap?.primary ?? (managedWindows.size === 0 && !managedWindows.has('main'));
+  const windowId = options?.windowId ?? (primary ? 'main' : `win-${randomUUID().slice(0, 8)}`);
+  const bootstrap: WindowBootstrap = options?.bootstrap ?? { windowId, primary };
+  const bounds = options?.bounds;
+  const win = new BrowserWindow({
     // Automated runs show the window themselves, invisibly and without focus. They also
     // keep the size they ask for: macOS otherwise fits a window into the screen (1024×768
     // on the CI runner), and the e2e lay out against this size and resize it themselves.
     ...(silentWindows && { show: false, enableLargerThanScreen: true }),
-    width: 1280, height: 880, minWidth: 850, minHeight: 600,
+    ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : { width: 1280, height: 880 }),
+    minWidth: 850, minHeight: 600,
     title: 'Lectern', icon: appIcon, backgroundColor: currentWindowColors().background,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
@@ -226,79 +261,95 @@ function createWindow() {
       webSecurity: true, spellcheck: false, backgroundThrottling: false,
     },
   });
-  // On macOS a hidden/minimized BrowserWindow can still have a focused DOM
-  // document. Native visibility and activation are authoritative for receipts.
-  const win = window;
+  managedWindows.set(windowId, win);
+  windowCoordinator.register(windowId, win.webContents.id, bootstrap);
+  if (primary || !window || window.isDestroyed()) window = win;
   const publishReadable = () => {
     const readable = windowReadable(win);
-    win.webContents.send('lectern:window-readable', readable);
-    petWindow?.setMainFocused(readable);
+    if (!win.webContents.isDestroyed()) win.webContents.send('lectern:window-readable', readable);
+    if (win === activeOrPrimaryWindow()) petWindow?.setMainFocused(readable);
   };
   const publishInactive = () => {
-    win.webContents.send('lectern:window-readable', false);
-    petWindow?.setMainFocused(false);
+    if (!win.webContents.isDestroyed()) win.webContents.send('lectern:window-readable', false);
+    if (!allManagedWindows().some(item => windowReadable(item))) petWindow?.setMainFocused(false);
   };
-  // Automated runs keep focus inside the app (silent-windows.ts): another test's app taking the OS focus blurs this
-  // window natively and must not stop its receipts (two macOS e2e at once marked replies unread). Read the state again.
   const lost = silentWindows ? publishReadable : publishInactive;
   win.on('blur', lost).on('hide', lost).on('minimize', lost);
-  win.on('focus', publishReadable).on('show', publishReadable).on('restore', publishReadable);
-  routeExternalLinks(window.webContents, url => {
+  win.on('focus', () => { windowCoordinator.setFocused(windowId); publishReadable(); broadcastRoster(); });
+  win.on('show', publishReadable).on('restore', publishReadable);
+  routeExternalLinks(win.webContents, url => {
     shell.openExternal(url).catch(error => diagnostic.event('link.open_failed', { error: errorDetails(error) }, 'warn'));
   });
-  window.webContents.on('will-attach-webview', event => event.preventDefault());
+  win.webContents.on('will-frame-navigate', details => {
+    if (details.isMainFrame) return;
+    const action = previewFrameNavigation(details.frame?.url, details.url);
+    if (action === 'allow') return;
+    details.preventDefault();
+    if (action === 'external') {
+      shell.openExternal(details.url).catch(error => diagnostic.event('link.open_failed', { error: errorDetails(error) }, 'warn'));
+    }
+  });
+  win.webContents.on('will-attach-webview', event => event.preventDefault());
   // Text fields and selected text get the standard edit menu. Rows, messages and
   // files show the app's own menu; the renderer prevents this event for them.
-  window.webContents.on('context-menu', (_event, params) => {
+  win.webContents.on('context-menu', (_event, params) => {
     const items = editMenuItems(params);
-    if (items.length) Menu.buildFromTemplate(items).popup({ window: window ?? undefined });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
-  window.webContents.on('render-process-gone', (_event, details) => {
-    diagnostic.event('renderer.process_gone', { ...details }, 'error');
-    // The quit dialog lived in that page: ask natively instead.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    diagnostic.event('renderer.process_gone', { ...details, windowId }, 'error');
     const pending = quitFlow?.current;
-    if (pending && pending.phase !== 'closing') void nativeQuitPrompt(pending);
+    if (pending && pending.phase !== 'closing' && managedWindows.size <= 1) void nativeQuitPrompt(pending);
   });
-  window.webContents.on('did-fail-load', (_event, code, description) => diagnostic.event('renderer.load_failed', { code, description }, 'error'));
-  window.webContents.on('did-finish-load', () => diagnostic.event('renderer.loaded', {}, 'info'));
-  window.on('unresponsive', () => diagnostic.event('renderer.unresponsive', {}, 'warn'));
-  window.on('responsive', () => diagnostic.event('renderer.responsive', {}, 'info'));
-  if (silentWindows) { window.show(); window.focus(); }
+  win.webContents.on('did-fail-load', (_event, code, description) => diagnostic.event('renderer.load_failed', { code, description, windowId }, 'error'));
+  win.webContents.on('did-finish-load', () => { diagnostic.event('renderer.loaded', { windowId }, 'info'); broadcastRoster(); });
+  win.on('unresponsive', () => diagnostic.event('renderer.unresponsive', { windowId }, 'warn'));
+  win.on('responsive', () => diagnostic.event('renderer.responsive', { windowId }, 'info'));
+  if (silentWindows) { win.show(); win.focus(); }
   const hideToTray = () => {
     win.hide();
-    diagnostic.event('window.hidden_to_tray', {}, 'info');
+    diagnostic.event('window.hidden_to_tray', { windowId }, 'info');
   };
   win.on('leave-full-screen', () => {
     if (!hideAfterFullScreen) return;
     hideAfterFullScreen = false;
-    if (shutdownState === 'running' && !systemEnding) hideToTray();
+    if (shutdownState === 'running' && !systemEnding && managedWindows.size <= 1) hideToTray();
   });
   win.on('close', event => {
+    if (managedWindows.size > 1 && shutdownState === 'running' && !systemEnding) return;
     const action = closeAction({ shutdownState, systemEnding, hasQuitFlow: !!quitFlow, installerRecent: installerRecent() });
     if (action === 'allow') return;
     event.preventDefault();
     if (action === 'installer') { quitFlow?.request('installer'); return; }
     if (hideAfterFullScreen) return;
-    // Wait for macOS to leave its full-screen Space before hiding the window.
     if (win.isFullScreen()) {
       hideAfterFullScreen = true;
       win.setFullScreen(false);
     } else hideToTray();
   });
-  // Windows logging off or shutting down: let it end the session without asking.
-  window.on('query-session-end', () => { systemEnding = true; });
-  window.on('session-end', () => { systemEnding = true; quitFlow?.request('system'); });
-  window.on('closed', () => {
-    hideAfterFullScreen = false;
-    diagnostic.event('window.closed', {}, 'info'); window = undefined; artifactAccess.reset(); controller.backend.completions.reset(); controllers.close();
-    // A window gone while the dialog waits (destroyed, crashed): that answers it with Cancel.
-    const pending = quitFlow?.current;
-    if (pending && pending.phase !== 'closing') quitFlow!.answer(pending.id, 'cancel');
-    if (petWindow?.enabled && shutdownState === 'running') void petWindow.setPreferences(undefined);
+  win.on('query-session-end', () => { systemEnding = true; });
+  win.on('session-end', () => { systemEnding = true; quitFlow?.request('system'); });
+  win.on('closed', () => {
+    managedWindows.delete(windowId);
+    windowCoordinator.unregister(windowId);
+    controllers?.releaseWindow(windowId);
+    if (window === win) window = allManagedWindows()[0];
+    diagnostic.event('window.closed', { windowId, remaining: managedWindows.size }, 'info');
+    broadcastRoster();
+    if (managedWindows.size === 0) {
+      hideAfterFullScreen = false;
+      artifactAccess.reset();
+      controller.backend.completions.reset();
+      controllers.close();
+      const pending = quitFlow?.current;
+      if (pending && pending.phase !== 'closing') quitFlow!.answer(pending.id, 'cancel');
+      if (petWindow?.enabled && shutdownState === 'running') void petWindow.setPreferences(undefined);
+    }
   });
-  if (devUrl) void window.loadURL(devUrl);
-  else void window.loadFile(path.join(__dirname, '../renderer/index.html'));
-  return window;
+  if (devUrl) void win.loadURL(devUrl);
+  else void win.loadFile(path.join(__dirname, '../renderer/index.html'));
+  broadcastRoster();
+  return win;
 }
 
 /** The update installer was opened from Lectern a moment ago: it will close the app itself. */
@@ -315,8 +366,9 @@ function bringForward(win: BrowserWindow) {
  * (macOS) one opens for it. A renderer that does not confirm showing it in time (hung,
  * crashed, still loading) is replaced by the native dialog with the same choices. */
 function presentQuit(prompt: QuitPrompt | undefined) {
-  if (!prompt) { window?.webContents.send('lectern:quit-prompt', null); return; }
-  const fresh = !window, win = window ?? createWindow();
+  if (!prompt) { broadcast('lectern:quit-prompt', null); return; }
+  const existing = activeOrPrimaryWindow();
+  const fresh = !existing, win = existing ?? createWindow();
   // Progress updates keep the phase's id: only a new phase brings the window forward.
   if (fresh || prompt.id !== quitShownId) bringForward(win);
   quitShownId = prompt.id;
@@ -346,7 +398,7 @@ async function nativeQuitPrompt(prompt: QuitPrompt) {
       : idle ? [t('quit.back'), t('quit.closeIdleConfirm', { count })] : [t('quit.stay'), t('quit.quitAnyway')],
     ...(confirm && { checkboxLabel: t('quit.remember') }),
   };
-  const parent = window && !window.isDestroyed() ? window : undefined;
+  const parent = activeOrPrimaryWindow();
   const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
   const answers: QuitAnswer[] = confirm ? ['cancel', 'leave', ...(idleCount ? ['close-idle' as const] : []), 'close'] : idle ? ['back', 'close'] : ['cancel', 'quit-anyway'];
   quitFlow?.answer(prompt.id, answers[result.response] ?? 'cancel', result.checkboxChecked);
@@ -416,11 +468,16 @@ async function boot() {
     codexHome: process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
     userData: app.getPath('userData'), tempDir: app.getPath('temp'),
   });
+  const htmlPreviews = new HtmlPreviewRegistry();
   protocol.handle('lectern-pet', request => pets.response(request.url));
+  protocol.handle(HTML_PREVIEW_SCHEME, request => htmlPreviews.handleRequest(
+    request,
+    (session, absolutePath, isEntry) => artifactAccess.readHtmlPreviewResource(session, absolutePath, isEntry),
+  ));
   const pet = petWindow = new PetWindow({
     library: pets, userData: app.getPath('userData'), devUrl,
-    mainWindow: () => window, bringForward,
-    menuAction: action => window?.webContents.send('lectern:menu-action', action),
+    mainWindow: () => activeOrPrimaryWindow(), bringForward,
+    menuAction: action => activeOrPrimaryWindow()?.webContents.send('lectern:menu-action', action),
   });
   const petTest = automatedRun ? {
     setDnd: (minutes: number) => pet.setDnd(minutes),
@@ -435,22 +492,30 @@ async function boot() {
   // installed fonts, for the main window's own page (renderer-permissions.ts).
   const rendererDir = path.join(__dirname, '../renderer');
   const ownPage = (contents: Electron.WebContents | null, permission: string, url = '', mainFrame: boolean) => rendererPermission(
-    { permission, url, mainFrame, mainWindow: !!contents && !!window && !window.isDestroyed() && contents === window.webContents }, rendererDir, devUrl);
+    { permission, url, mainFrame, mainWindow: !!contents && windowCoordinator.hasWebContentsId(contents.id) }, rendererDir, devUrl);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(ownPage(contents, permission, details.requestingUrl, details.isMainFrame)));
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     ownPage(contents, permission, details.requestingUrl, details.isMainFrame));
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const isManaged = windowCoordinator.hasWebContentsId(details.webContentsId);
     // 正文缩略图和 PDF 预览使用当前窗口的 blob URL；图片预览沿用 data URL。
-    const localImage = details.resourceType === 'image' && details.webContentsId === window?.webContents.id && details.url.startsWith('blob:');
+    const localImage = details.resourceType === 'image' && isManaged && details.url.startsWith('blob:');
     // A PDF preview: the window's own blob URL in a frame (FileView.tsx; a data URL over 2 MiB is never navigated).
-    const localPdf = details.resourceType === 'subFrame' && details.webContentsId === window?.webContents.id && details.url.startsWith('blob:');
+    const localPdf = details.resourceType === 'subFrame' && isManaged && details.url.startsWith('blob:');
     const inlineMedia = localImage || details.resourceType === 'image' && /^data:image\/(?:png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,/i.test(details.url)
       || details.resourceType === 'subFrame' && details.url.startsWith('data:application/pdf;base64,');
     const pdfViewer = details.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/')
       || details.url.startsWith('chrome://resources/');
     const appAsset = isAppUrl(details.url, rendererDir, devUrl);
-    const allowed = inlineMedia || localPdf || pdfViewer || appAsset || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
+    const htmlPreview = allowHtmlPreviewRequest({
+      url: details.url,
+      resourceType: details.resourceType,
+      isMainWindow: isManaged,
+      frame: details.frame,
+      initiatorOrigin: details.initiatorOrigin,
+    });
+    const allowed = inlineMedia || localPdf || pdfViewer || appAsset || htmlPreview || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
     callback({ cancel: !allowed });
   });
   // Read before the backend's first SSH connection: it decides which master commands use.
@@ -482,8 +547,8 @@ async function boot() {
   if (!demo) await accountsStore.load();
   accounts = new AccountsService({ ops: controller.backend.accounts, store: accountsStore,
     conversations: accountConversations, close: closeAccountConversation,
-    emit: state => window?.webContents.send('lectern:accounts', state),
-    progress: update => window?.webContents.send('lectern:accounts-progress', update),
+    emit: state => broadcast('lectern:accounts', state),
+    progress: update => broadcast('lectern:accounts-progress', update),
     title: (workspaceId, sessionId) => {
       const session = controller.backend.knownRunning(workspaceId).sessions.find(item => item.id === sessionId);
       return session?.titleSource ? session.title : undefined;
@@ -491,15 +556,15 @@ async function boot() {
   // Settings → Usage: each machine's recorded model requests, read anew only where transcripts grew (none in the demo).
   usage = new UsageService(path.join(app.getPath('userData'), 'usage'), {
     list: (target, cli) => controller.backend.listUsage(target, cli), read: (target, plans, cli) => controller.backend.readUsage(target, plans, cli),
-  }, report => window?.webContents.send('lectern:usage', report));
+  }, report => broadcast('lectern:usage', report));
   if (!demo) await usage.load();
   controller.warmModelCatalogs();
   // An open `@` list asks again when a background scan of its folder lands.
-  controller.backend.completions.onFilesUpdated(workspaceId => window?.webContents.send('lectern:file-index', workspaceId));
+  controller.backend.completions.onFilesUpdated(workspaceId => broadcast('lectern:file-index', workspaceId));
   // A new chat's model and effort pickers ask again when a machine's list is read anew (a switch saved new defaults).
-  controller.onModelCatalogUpdated(() => window?.webContents.send('lectern:model-catalog'));
+  controller.onModelCatalogUpdated(() => broadcast('lectern:model-catalog'));
   // The glass material follows GPU compositing: the renderer hears when the GPU process confirms it or goes away.
-  const gpuCompositing = watchGpuCompositing(enabled => window?.webContents.send('lectern:gpu-compositing', enabled));
+  const gpuCompositing = watchGpuCompositing(enabled => broadcast('lectern:gpu-compositing', enabled));
   artifactAccess = new ArtifactAccess(id => controller.store.get(id), controller.backend.artifacts, {
     // Files outside the folder open like its own, without an extra prompt; credentials,
     // Claude configuration and system paths stay refused by the backend.
@@ -507,7 +572,10 @@ async function boot() {
     saveAs: async name => {
       // A remote filename is a display suggestion, never a host path.
       const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download';
-      const result = await dialog.showSaveDialog(window!, { title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) });
+      const parent = activeOrPrimaryWindow();
+      const result = parent
+        ? await dialog.showSaveDialog(parent, { title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) })
+        : await dialog.showSaveDialog({ title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) });
       return result.canceled ? undefined : result.filePath;
     },
     reveal: fullPath => {
@@ -523,7 +591,7 @@ async function boot() {
       }
       await launchVsCode(executable, buildVsCodeArgs(target));
     },
-  });
+  }, htmlPreviews);
   const attachmentThumbnails = new AttachmentThumbnails();
   function openedAttachment(ws: string, sid: string, id: string) {
     // 只允许读取当前会话中已解析的附件。
@@ -562,7 +630,7 @@ async function boot() {
   const accountCli = (cli: unknown): AccountCli => { if (!isAccountCli(cli)) throw new Error('Invalid CLI'); return cli; };
   const accountOp = (op: unknown): string => { if (typeof op !== 'string' || !/^[\w-]{1,64}$/.test(op)) throw new Error('Invalid operation'); return op; };
   const accountRecordKey = (key: unknown): string => { if (typeof key !== 'string' || key.length > 2000) throw new Error(t('accounts.unknownAccount')); return key; };
-  const updates = createUpdates({ window: () => window, automated: silentWindows, demo });
+  const updates = createUpdates({ window: () => activeOrPrimaryWindow(), publish: state => broadcast('lectern:update-state', state), automated: silentWindows, demo });
   stopUpdates = updates.stop;
   quitSettings = new QuitSettings(path.join(app.getPath('userData'), 'quit-settings.json'));
   const settings = quitSettings;
@@ -591,7 +659,7 @@ async function boot() {
     },
     importPet: async () => {
       let file = petTest?.importPath;
-      const win = window;
+      const win = activeOrPrimaryWindow();
       if (!file && win) {
         let properties: ('openFile' | 'openDirectory')[] = ['openFile', 'openDirectory'];
         const filters = [{ name: t('pet.zipFile'), extensions: ['zip'] }];
@@ -607,7 +675,8 @@ async function boot() {
       return file ? pets.import(file) : null;
     },
     exportPet: async (key: string) => {
-      const directory = petTest?.exportDir ?? (window && (await dialog.showOpenDialog(window, {
+      const win = activeOrPrimaryWindow();
+      const directory = petTest?.exportDir ?? (win && (await dialog.showOpenDialog(win, {
         properties: ['openDirectory', 'createDirectory'],
       })).filePaths[0]);
       return directory ? pets.export(key, directory) : null;
@@ -629,7 +698,6 @@ async function boot() {
       ...(process.env.LECTERN_SIDEBAR_LAYOUT === 'separate' || process.env.LECTERN_SIDEBAR_LAYOUT === 'merged') && { sidebarLayout: process.env.LECTERN_SIDEBAR_LAYOUT } }),
     localeState: () => localeState(),
     setLocalePreference: preference => setLocalePreference(preference),
-    windowReadable: () => windowReadable(window),
     setWindowTheme: theme => {
       if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('Invalid window theme');
       nativeTheme.themeSource = theme;
@@ -645,7 +713,7 @@ async function boot() {
       if (Buffer.byteLength(content, 'utf8') > maxThemeFileBytes) throw new Error(t('theme.errorTooLarge'));
       let filename = themeTest?.exportPath;
       if (!filename) {
-        const result = await dialog.showSaveDialog(window!, {
+        const result = await dialog.showSaveDialog(activeOrPrimaryWindow()!, {
           defaultPath: themeFilename(suggestedName), filters: [{ name: 'JSON', extensions: ['json'] }],
         });
         if (result.canceled || !result.filePath) return null;
@@ -657,7 +725,7 @@ async function boot() {
     importThemeFile: async () => {
       let filename = themeTest?.importPath;
       if (!filename) {
-        const result = await dialog.showOpenDialog(window!, {
+        const result = await dialog.showOpenDialog(activeOrPrimaryWindow()!, {
           properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }],
         });
         if (result.canceled || !result.filePaths[0]) return null;
@@ -681,7 +749,11 @@ async function boot() {
     },
     reportRendererDiagnostic: value => reportRenderer(value),
     listWorkspaces: () => controller.store.list(),
-    enableHistoryScan: id => controller.enableHistoryScan(id),
+    enableHistoryScan: async id => {
+      const saved = await controller.enableHistoryScan(id);
+      broadcast('lectern:workspaces-changed');
+      return saved;
+    },
     discoverHistoryProjects: target => {
       if (demo) throw new Error(t('main.demoNoHistoryScan'));
       if (sshOnly(process.platform) && target?.kind !== 'ssh') throw new Error(sshOnlyMessage());
@@ -691,8 +763,6 @@ async function boot() {
       if (typeof text !== 'string' || text.length > 2 * 1024 * 1024) throw new Error(t('main.copyTooLarge'));
       await clipboard.writeText(text);
     },
-    completeComposer: (id, view, request, query) => controller.backend.completions.query(controller.store.get(id), view, request, query, demo),
-    cancelComposerCompletion: (view, request) => controller.backend.completions.cancel(view, request),
     prefetchFileIndex: id => {
       if (typeof id !== 'string') return;
       let workspace: Workspace;
@@ -729,7 +799,7 @@ async function boot() {
         line: typeof options.line === 'number' && Number.isInteger(options.line) && options.line > 0 ? options.line : undefined,
       } : undefined,
     ),
-    saveWorkspace: w => {
+    saveWorkspace: async w => {
       if (demo) throw new Error(t('main.demoIsolatedOnly'));
       validateWorkspace(w);
       if (sshOnly(process.platform) && w.kind !== 'ssh') throw new Error(sshOnlyMessage());
@@ -737,18 +807,21 @@ async function boot() {
       attachmentThumbnails.clear();
       const previous = controller.store.list().find(workspace => workspace.id === w.id);
       controllers.releaseWorkspace(w.id, !!previous && sessionSettingsTarget(previous) === sessionSettingsTarget(w));
-      return controller.saveWorkspace(w);
+      const saved = await controller.saveWorkspace(w);
+      broadcast('lectern:workspaces-changed');
+      return saved;
     },
-    removeWorkspace: id => {
+    removeWorkspace: async id => {
       if (demo) throw new Error(t('main.demoFolderManaged'));
       artifactAccess.reset();
       attachmentThumbnails.clear();
       controllers.releaseWorkspace(id);
-      return controller.removeWorkspace(id);
+      await controller.removeWorkspace(id);
+      broadcast('lectern:workspaces-changed');
     },
     previewMessageAttachment: async (ws, sid, id) => {
       const { attachment, check } = openedAttachment(ws, sid, id);
-      const preview = await attachmentPreview(attachment);
+      const preview = await attachmentPreview(attachment, (name, bytes) => htmlPreviews.registerInline(name, bytes));
       check();
       return preview;
     },
@@ -767,7 +840,7 @@ async function boot() {
     },
     downloadMessageAttachment: async (ws, sid, id) => {
       const { attachment, check } = openedAttachment(ws, sid, id);
-      const target = await dialog.showSaveDialog(window!, { title: t('menu.saveAttachmentTitle'), buttonLabel: t('menu.save'), defaultPath: attachment.ref.name, properties: ['showOverwriteConfirmation'] });
+      const target = await dialog.showSaveDialog(activeOrPrimaryWindow()!, { title: t('menu.saveAttachmentTitle'), buttonLabel: t('menu.save'), defaultPath: attachment.ref.name, properties: ['showOverwriteConfirmation'] });
       if (target.canceled || !target.filePath) return false;
       check();
       const bytes = attachmentBytes(attachment);
@@ -794,7 +867,7 @@ async function boot() {
           // Notices need no reply; OpenSSH continues while the dialog shows them.
           if (prompt.kind === 'info') resolve('');
           else login.prompts.set(promptId, resolve);
-          window?.webContents.send('lectern:ssh-login-prompt', { loginId, promptId, ...prompt });
+          broadcast('lectern:ssh-login-prompt', { loginId, promptId, ...prompt });
         }), login.abort.signal);
         controllers.setSshDisconnected(sshFolders(target), false);
         return result;
@@ -935,26 +1008,14 @@ async function boot() {
     replaySidebarStatus: () => controllers.replaySidebarStatus(),
     createSession: (id, options) => controller.createSession(id, options ?? {}),
     renameSession: (id, sid, title) => controllers.renameSession(id, sid, title),
-    setTerminalVisible: (id, sid, visible, view) => controllers.setTerminalVisible(id, sid, visible, view),
     closeSession: (id, sid, pane, pid) => controllers.forSession(id, sid).closeSession(id, sid, pane, pid),
     resumeSession: (id, sid, nonce, options) => controllers.resumeSession(id, sid, nonce, { bypass: options?.bypass === true }),
     forkSession: (id, sid, pane, pid) => controllers.forSession(id, sid).forkSession(id, sid, pane, pid),
     bindSession: (id, sid, pane) => controller.bindSession(id, sid, pane),
-    watchSession: (id, sid, view) => controllers.watch(id, sid, view),
-    reloadSession: (id, sid, view) => controllers.reload(id, sid, view),
     prefetchSession: async (id, sid) => {
       if (typeof id !== 'string' || typeof sid !== 'string') return;
       const workspace = controller.store.list().find(item => item.id === id);
       if (workspace && !controller.backend.isSshDisconnected(workspace)) controllers.prefetch(id, sid, true);
-    },
-    setOpenChats: async chats => {
-      if (!Array.isArray(chats)) return;
-      const valid = chats.filter((chat): chat is { workspaceId: string; sessionId: string } =>
-        !!chat && typeof chat === 'object' && typeof chat.workspaceId === 'string' && typeof chat.sessionId === 'string').slice(0, 400);
-      controllers.setOpenChats(valid, id => {
-        const workspace = controller.store.list().find(item => item.id === id);
-        return !!workspace && !controller.backend.isSshDisconnected(workspace);
-      });
     },
     loadEarlierMessages: (id, sid, cursor, sizeMiB) => controllers.forSession(id, sid).loadEarlierMessages(id, sid, cursor, sizeMiB),
     turnIndex: (id, sid) => controllers.forSession(id, sid).turnIndex(id, sid),
@@ -962,14 +1023,7 @@ async function boot() {
       if (typeof uuid !== 'string') throw new Error('Invalid turn');
       return controllers.forSession(id, sid).loadThroughTurn(id, sid, uuid, sizeMiB);
     },
-    readHandoffHistory: (ws, tip, source, cursor, size, view) => controllers.forSession(ws, tip).readHandoffHistory(ws, tip, source, cursor, size, view),
-    releaseHandoffHistory: (ws, tip, view) => controllers.forSession(ws, tip).releaseHandoffHistory(view),
     listSubagents: (id, sid) => controllers.forSession(id, sid).listSubagents(id, sid),
-    readSubagent: (id, sid, agent, request, view) => controllers.forSession(id, sid).readSubagent(id, sid, agent, request, view),
-    releaseSubagents: async (id, sid, view) => controllers.releaseSubagents(id, sid, view),
-    readTaskOutput: (id, sid, tool, request, view) => controllers.forSession(id, sid).readTaskOutput(id, sid, tool, request, view),
-    releaseTaskOutputs: async (id, sid, view) => controllers.releaseTaskOutputs(id, sid, view),
-    unwatchSession: view => controllers.release(view),
     answerQuestion: (id, sid, pane, pid, token, action) => controllers.forSession(id, sid).answerQuestion(id, sid, pane, pid, token, action),
     answerAsyncQuestion: (id, sid, pane, pid, target, action) => controllers.forSession(id, sid).answerAsyncQuestion(id, sid, pane, pid, target, action),
     answerPermission: (id, sid, pane, pid, token, action) => controllers.forSession(id, sid).answerPermission(id, sid, pane, pid, token, action),
@@ -1001,53 +1055,168 @@ async function boot() {
       return saved;
     },
   };
+  const viewSlotOf = (sender: ManagedWindowRecord, view?: unknown) =>
+    scopedViewSlot(sender.windowId, view === 'secondary' ? 'secondary' : 'primary');
+  const sanitizeTabSummary = (raw: unknown): WindowTabSummary | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.workspaceId !== 'string' || typeof item.sessionId !== 'string') return undefined;
+    return {
+      workspaceId: item.workspaceId,
+      sessionId: item.sessionId,
+      title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
+      ...(item.draft === true ? { draft: true as const } : {}),
+      ...(item.special === 'settings' || item.special === 'usage' ? { special: item.special } : {}),
+    };
+  };
+  const senderMethods: Record<string, (sender: ManagedWindowRecord, ...args: any[]) => unknown> = {
+    windowReadable: sender => windowReadable(managedWindows.get(sender.windowId)),
+    windowBootstrap: sender => sender.bootstrap,
+    reportWindowTabs: (sender, tabs) => {
+      if (Array.isArray(tabs) && windowCoordinator.updateTabs(sender.windowId, tabs)) broadcastRoster();
+    },
+    listWindows: () => windowCoordinator.roster(),
+    detachTabToWindow: (sender, payload: DetachedTabPayload) => {
+      const tab = sanitizeTabSummary(payload?.tab);
+      if (!tab) throw new Error('Invalid tab');
+      const pt = typeof payload?.screenX === 'number' && typeof payload?.screenY === 'number'
+        ? { x: Math.round(payload.screenX), y: Math.round(payload.screenY) } : undefined;
+      const display = pt ? screen.getDisplayNearestPoint(pt) : screen.getPrimaryDisplay();
+      const sourceWin = managedWindows.get(sender.windowId);
+      const sourceSize = sourceWin && !sourceWin.isDestroyed() ? sourceWin.getBounds() : { width: 1120, height: 820 };
+      const bounds = computeDetachedBounds(pt, display.workArea, { width: Math.min(sourceSize.width, 1280), height: Math.min(sourceSize.height, 880) }, windowCoordinator.size);
+      const windowId = `win-${randomUUID().slice(0, 8)}`;
+      const bootstrap: WindowBootstrap = {
+        windowId, primary: false, initialTab: tab,
+        initialSidePanel: payload?.sidePanel,
+        initialSidebarOpen: payload?.sidebarOpen === true,
+      };
+      const opened = createWindow({ windowId, bootstrap, bounds });
+      if (!silentWindows) bringForward(opened);
+      return { windowId };
+    },
+    openNewWindow: (_sender, options?: { sidebarOpen?: boolean }) => {
+      const display = screen.getPrimaryDisplay();
+      const bounds = computeDetachedBounds(undefined, display.workArea, { width: 1200, height: 840 }, windowCoordinator.size);
+      const windowId = `win-${randomUUID().slice(0, 8)}`;
+      const opened = createWindow({ windowId, bootstrap: { windowId, primary: false, initialSidebarOpen: options?.sidebarOpen ?? true }, bounds });
+      if (!silentWindows) bringForward(opened);
+      return { windowId };
+    },
+    focusWindowTab: (_sender, targetWindowId: string, workspaceId: string, sessionId: string) => {
+      const win = typeof targetWindowId === 'string' ? managedWindows.get(targetWindowId) : undefined;
+      if (!win || win.isDestroyed()) return false;
+      bringForward(win);
+      if (typeof workspaceId === 'string' && typeof sessionId === 'string') {
+        win.webContents.send('lectern:activate-tab', { workspaceId, sessionId });
+      }
+      return true;
+    },
+    moveTabToWindow: (_sender, targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }) => {
+      const win = typeof targetWindowId === 'string' ? managedWindows.get(targetWindowId) : undefined;
+      const tab = sanitizeTabSummary(payload?.tab);
+      if (!win || win.isDestroyed() || !tab) return false;
+      win.webContents.send('lectern:receive-tab', {
+        tab, sidePanel: payload?.sidePanel,
+        ...(typeof payload?.insertIndex === 'number' && Number.isInteger(payload.insertIndex) && payload.insertIndex >= 0 ? { insertIndex: payload.insertIndex } : {}),
+      });
+      bringForward(win);
+      return true;
+    },
+    removeTabFromWindow: (_sender, sourceWindowId: string, target: { workspaceId: string; sessionId: string; special?: 'settings' | 'usage' }) => {
+      const win = typeof sourceWindowId === 'string' ? managedWindows.get(sourceWindowId) : undefined;
+      if (!win || win.isDestroyed() || !target || typeof target.workspaceId !== 'string' || typeof target.sessionId !== 'string') return false;
+      win.webContents.send('lectern:remove-tab', {
+        workspaceId: target.workspaceId, sessionId: target.sessionId,
+        ...(target.special === 'settings' || target.special === 'usage' ? { special: target.special } : {}),
+      });
+      return true;
+    },
+    closeCurrentWindow: sender => {
+      const win = managedWindows.get(sender.windowId);
+      if (win && !win.isDestroyed()) win.close();
+    },
+    completeComposer: (sender, id, view, request, query) => controller.backend.completions.query(controller.store.get(id), viewSlotOf(sender, view), request, query, demo),
+    cancelComposerCompletion: (sender, view, request) => controller.backend.completions.cancel(viewSlotOf(sender, view), request),
+    setTerminalVisible: (sender, id, sid, visible, view) => controllers.setTerminalVisible(id, sid, visible, viewSlotOf(sender, view)),
+    watchSession: (sender, id, sid, view) => controllers.watch(id, sid, viewSlotOf(sender, view)),
+    reloadSession: (sender, id, sid, view) => controllers.reload(id, sid, viewSlotOf(sender, view)),
+    unwatchSession: (sender, view) => controllers.release(viewSlotOf(sender, view)),
+    setOpenChats: (sender, chats) => {
+      if (!Array.isArray(chats)) return;
+      const valid = chats.filter((chat): chat is { workspaceId: string; sessionId: string } =>
+        !!chat && typeof chat === 'object' && typeof chat.workspaceId === 'string' && typeof chat.sessionId === 'string').slice(0, 400);
+      controllers.setOpenChatsForWindow(sender.windowId, valid, id => {
+        const workspace = controller.store.list().find(item => item.id === id);
+        return !!workspace && !controller.backend.isSshDisconnected(workspace);
+      });
+    },
+    readHandoffHistory: (sender, ws, tip, source, cursor, size, view) => controllers.forSession(ws, tip).readHandoffHistory(ws, tip, source, cursor, size, viewSlotOf(sender, view)),
+    releaseHandoffHistory: (sender, ws, tip, view) => controllers.forSession(ws, tip).releaseHandoffHistory(viewSlotOf(sender, view)),
+    readSubagent: (sender, id, sid, agent, request, view) => controllers.forSession(id, sid).readSubagent(id, sid, agent, request, viewSlotOf(sender, view)),
+    releaseSubagents: (sender, id, sid, view) => controllers.releaseSubagents(id, sid, viewSlotOf(sender, view)),
+    readTaskOutput: (sender, id, sid, tool, request, view) => controllers.forSession(id, sid).readTaskOutput(id, sid, tool, request, viewSlotOf(sender, view)),
+    releaseTaskOutputs: (sender, id, sid, view) => controllers.releaseTaskOutputs(id, sid, viewSlotOf(sender, view)),
+  };
   const sshInputMethods = new Set(['createSession', 'closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession',
     'sendMessage', 'sendKey', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'setTerminalControl', 'sendTerminalInput',
     'setSessionSetting', 'respondDirectoryTrust', 'setUltracode']);
-  for (const [name, handler] of Object.entries(methods)) {
+  const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+  const registerIpc = (name: string, run: (sender: ManagedWindowRecord, args: any[]) => unknown) => {
     ipcMain.handle(`lectern:${name}`, (event, ...args) => {
-      if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
+      const sender = windowCoordinator.byWebContentsId(event.sender.id);
+      if (!sender || event.senderFrame !== event.sender.mainFrame) throw new Error('Untrusted IPC sender');
       // Record method/context only. Argument bodies may contain prompts or credentials.
-      if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return handler(...args);
-      const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+      if (name === 'reportRendererDiagnostic' || Object.hasOwn(petMethods, name)) return run(sender, args);
       return diagnostic.operation(`ipc.${name}`, {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
         sessionId: sessionMethods.has(name) && typeof args[1] === 'string' ? args[1] : undefined,
       }, async () => {
         const workspace = sshInputMethods.has(name) ? controller.store.list().find(item => item.id === args[0] && item.kind === 'ssh') : undefined;
-        if (!workspace) return handler(...args);
+        if (!workspace) return run(sender, args);
         const operation = { workspace };
         activeSshInputs.add(operation);
-        try { return await controller.backend.withSshInput(workspace, async () => handler(...args)); }
+        try { return await controller.backend.withSshInput(workspace, async () => run(sender, args)); }
         finally { activeSshInputs.delete(operation); }
       });
     });
-  }
-  controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => window?.webContents.send('lectern:snapshot', snapshot),
-    frame => window?.webContents.send('lectern:terminal-frame', frame),
-    update => window?.webContents.send('lectern:sidebar-status', update));
+  };
+  for (const [name, handler] of Object.entries(methods)) registerIpc(name, (_sender, args) => handler(...args));
+  for (const [name, handler] of Object.entries(senderMethods)) registerIpc(name, (sender, args) => handler(sender, ...args));
+  controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => broadcast('lectern:snapshot', snapshot),
+    frame => broadcast('lectern:terminal-frame', frame),
+    update => broadcast('lectern:sidebar-status', update));
   controllers.observer = snapshot => {
     const workspace = controller.store.list().find(item => item.id === snapshot.workspaceId);
     if (workspace && !demo) accounts?.observe(snapshot, workspace);
   };
   const onMenuAction = (action: MenuAction) => {
+    if (action === 'newWindow') {
+      const display = screen.getPrimaryDisplay();
+      const bounds = computeDetachedBounds(undefined, display.workArea, { width: 1200, height: 840 }, windowCoordinator.size);
+      const windowId = `win-${randomUUID().slice(0, 8)}`;
+      const opened = createWindow({ windowId, bootstrap: { windowId, primary: false, initialSidebarOpen: true }, bounds });
+      if (!silentWindows) bringForward(opened);
+      return;
+    }
+    const target = activeOrPrimaryWindow();
     if (action === 'closeTab') {
-      if (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()) {
-        window.webContents.send('lectern:menu-action', action);
+      if (target && !target.isDestroyed() && target.isVisible() && !target.isMinimized()) {
+        target.webContents.send('lectern:menu-action', action);
       }
       return;
     }
-    if (!window) {
+    if (!target) {
       const opened = createWindow();
       opened.webContents.once('did-finish-load', () => opened.webContents.send('lectern:menu-action', action));
     } else {
       hideAfterFullScreen = false;
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.webContents.send('lectern:menu-action', action);
+      if (target.isMinimized()) target.restore();
+      target.show();
+      target.webContents.send('lectern:menu-action', action);
     }
   };
-  const openMainWindow = () => { if (window) bringForward(window); else createWindow(); };
+  const openMainWindow = () => { const target = activeOrPrimaryWindow(); if (target) bringForward(target); else createWindow(); };
   let trayMenu: Menu;
   const rebuildTrayMenu = () => {
     if (!tray) return;
@@ -1055,7 +1224,7 @@ async function boot() {
       { label: t('menu.openApp'), click: openMainWindow },
       // The hidden window's renderer toggles the pet without coming forward.
       { type: 'checkbox', label: t('pet.show'), checked: pet.enabled,
-        click: () => window ? window.webContents.send('lectern:menu-action', 'togglePet') : onMenuAction('togglePet') },
+        click: () => { const target = activeOrPrimaryWindow(); if (target) target.webContents.send('lectern:menu-action', 'togglePet'); else onMenuAction('togglePet'); } },
       { type: 'separator' },
       { label: t('menu.quitApp'), click: () => app.quit() },
     ]);
@@ -1072,7 +1241,7 @@ async function boot() {
     diagnostic.event('app.locale', { locale }, 'info');
     rebuildApplicationMenu();
     pet.localeChanged();
-    window?.webContents.send('lectern:locale', localeState());
+    broadcast('lectern:locale', localeState());
     try { controllers.relocalize(); }
     catch (error) { diagnostic.event('app.locale_refresh_failed', { error: errorDetails(error) }, 'warn'); }
   });
@@ -1100,9 +1269,10 @@ else app.whenReady().then(boot).catch(error => {
   else dialog.showErrorBox(t('menu.startFailed'), message);
   app.quit();
 });
-app.on('second-instance', () => { if (window) bringForward(window); });
+app.on('second-instance', () => { const target = activeOrPrimaryWindow(); if (target) bringForward(target); });
 app.on('activate', () => {
-  if (window) { if (!window.isVisible()) bringForward(window); }
+  const target = activeOrPrimaryWindow();
+  if (target) { if (!target.isVisible()) bringForward(target); }
   else if (controller) createWindow();
 });
 app.on('window-all-closed', () => app.quit());

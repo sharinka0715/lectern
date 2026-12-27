@@ -1,8 +1,9 @@
 import type { ArtifactReference, Workspace } from '../shared/types';
 import { stat } from 'node:fs/promises';
 import { posix } from 'node:path';
-import { within, type AuthorizeArtifact, type WorkspaceArtifacts } from '../backend/artifacts';
+import { within, type AuthorizeArtifact, type PreviewTargetInfo, type WorkspaceArtifacts } from '../backend/artifacts';
 import { t } from '../shared/i18n';
+import type { HtmlPreviewRegistry, PreviewResourceResult, WorkspaceHtmlPreviewSession } from './html-preview';
 import type { VsCodeOpenTarget } from './vscode';
 
 interface Dialogs {
@@ -19,8 +20,12 @@ export class ArtifactAccess {
     private readonly getWorkspace: (id: string) => Workspace,
     private readonly artifacts: WorkspaceArtifacts,
     private readonly dialogs: Dialogs,
+    private readonly htmlPreviews?: HtmlPreviewRegistry,
   ) {}
-  reset() { this.grants = new Map(); }
+  reset() {
+    this.grants = new Map();
+    this.htmlPreviews?.clear();
+  }
   private context(id: string) {
     const workspace = this.getWorkspace(id), identity = JSON.stringify(workspace);
     const windowGrants = this.grants;
@@ -75,9 +80,33 @@ export class ArtifactAccess {
   }
   async preview(id: string, path: string, whole = false) {
     const request = this.context(id);
-    const result = await this.artifacts.preview(request.workspace, path, request.authorize, whole);
+    let target: PreviewTargetInfo | undefined;
+    const result = await this.artifacts.preview(request.workspace, path, request.authorize, whole, info => { target = info; });
     request.remember(result.kind === 'directory' ? 'directory' : 'file');
+    if (result.kind === 'html' && !result.large && this.htmlPreviews && target) {
+      const rootAbsolute = target.external ? posix.dirname(target.absolute) : target.base;
+      const previewUrl = this.htmlPreviews.registerWorkspace({
+        workspaceId: id,
+        workspaceIdentity: request.identity,
+        rootAbsolute,
+        entryAbsolute: target.absolute,
+        hiddenRoots: target.hiddenRoots,
+        privacyRoots: target.privacyRoots,
+        initialEntry: !result.truncated && result.text !== undefined ? Buffer.from(result.text, 'utf8') : undefined,
+      });
+      return { ...result, previewUrl };
+    }
     return result;
+  }
+  async readHtmlPreviewResource(
+    session: WorkspaceHtmlPreviewSession,
+    absolutePath: string,
+    isEntry: boolean,
+  ): Promise<PreviewResourceResult> {
+    let workspace: Workspace;
+    try { workspace = this.getWorkspace(session.workspaceId); } catch { return { ok: false, status: 404 }; }
+    if (JSON.stringify(workspace) !== session.workspaceIdentity) return { ok: false, status: 404 };
+    return this.artifacts.readPreviewFile(workspace, session.rootAbsolute, absolutePath, isEntry);
   }
   /** `document`: the Markdown file that shows the image (see documentImages). */
   async previewInlineImage(id: string, path: string, document?: string) {

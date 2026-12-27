@@ -361,3 +361,90 @@ test('agy fold & interrupt: subagent wait, preempted turn, and self-canceled too
   assert.equal(recovered.interrupted, undefined);
   assert.equal(recovered.processes?.length, 1);
 });
+
+test('agy fold: multi-episode background & cron interleaving keeps substantive replies visible and absorbs waiting bridges', () => {
+  const mk = () => {
+    const raw: string[] = [];
+    let idx = 0, sec = 0;
+    const at = (advance = 5) => new Date(Date.UTC(2026, 11, 27, 5, 0, sec += advance)).toISOString().replace('.000Z', 'Z');
+    const push = (type: string, status: string, body: object, createdAt?: string) => {
+      raw.push(JSON.stringify({ step_index: idx++, source: type === 'USER_INPUT' ? 'USER_EXPLICIT' : type === 'SYSTEM_MESSAGE' ? 'SYSTEM' : 'MODEL',
+        type, status, created_at: createdAt ?? at(), ...body }));
+    };
+    const toLines = (): TranscriptLine[] => { let off = 0; return raw.map(text => { const l = { text, offset: off }; off += Buffer.byteLength(text) + 1; return l; }); };
+    const show = () => {
+      const d = new MessageDisplay(conversation);
+      d.ingestJsonl(encode(translateLines(toLines(), { conversation, sessionId: conversation })), true, false);
+      return d.getMessages();
+    };
+    return { push, show, toLines };
+  };
+  // 1) Substantive submission report while non-daemon monitor runs -> monitor finishes -> short waiting bridge -> final report
+  const m = mk();
+  m.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nsubmit stage 1\n</USER_REQUEST>' });
+  m.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"submit_job.sh"' } }, { name: 'run_command', args: { CommandLine: '"watch_job.py"' } }] });
+  m.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T13:00:05+08:00\nCompleted At: 2026-12-27T13:00:06+08:00\nsubmitted' });
+  m.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T13:00:06+08:00\nTool is running as a background task with task id: ${conversation}/task-3` });
+  m.push('PLANNER_RESPONSE', 'DONE', { content: 'Stage 1 submitted and monitor attached:\n\n- Job ID: `job-123`\n- Nodes: 20 CPU nodes' });
+  assert.equal(m.show().at(-1)!.processes?.length, 1, 'substantive deliverable folds immediately even while non-daemon monitor runs');
+  m.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T05:20:00Z sender=${conversation}/task-3 priority=HIGH content=Task id "${conversation}/task-3" finished with result:\nDuration: 20m\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` });
+  m.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"verify_output.py"' } }] });
+  m.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T13:20:05+08:00\nTool is running as a background task with task id: ${conversation}/task-7` });
+  m.push('PLANNER_RESPONSE', 'DONE', { content: 'Running output verification, will report shortly.' });
+  const mid = m.show().at(-1)!;
+  assert.equal(mid.processes?.length, 1, 'first substantive report stays folded while trailing waiting bridge stays unfolded');
+  m.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T05:20:20Z sender=${conversation}/task-7 priority=HIGH content=Task id "${conversation}/task-7" finished with result:\nDuration: 15s\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` });
+  m.push('PLANNER_RESPONSE', 'DONE', { content: 'Stage 1 passed all checks:\n\n- Total rows: 54,000\n- Corrupted images: 0' });
+  const end = m.show().at(-1)!;
+  assert.equal(end.processes?.length, 2, 'both episodes fold independently; short waiting bridge absorbed into episode 2');
+  assert.match(answerText(end), /Stage 1 submitted and monitor attached/);
+  assert.match(answerText(end), /Stage 1 passed all checks/);
+  assert.doesNotMatch(answerText(end), /Running output verification/);
+
+  // 2) Direct user answer followed later by recurring cron wakeup + bg patrol (plus same-second completion notice)
+  const cr = mk();
+  cr.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nsetup patrol\n</USER_REQUEST>' });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'schedule', args: { CronExpression: '"*/8 * * * *"', Prompt: '"patrol GPUs"' } }] });
+  cr.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T13:00:05+08:00\nTool is running as a background task with task id: ${conversation}/task-2` });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: 'Recurring 8-minute GPU patrol armed.' });
+  cr.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nhow long until done?\n</USER_REQUEST>' });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'read_file', args: { Path: '"/tmp/eta.txt"' } }] });
+  cr.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T13:01:05+08:00\nCompleted At: 2026-12-27T13:01:06+08:00\n20m' });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: 'About 20 minutes remaining.' });
+  cr.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T05:08:00Z sender=${conversation}/task-2 priority=HIGH content=patrol GPUs\n</SYSTEM_MESSAGE>` });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"gpu_watch.py"' } }] });
+  cr.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T13:08:05+08:00\nTool is running as a background task with task id: ${conversation}/task-10` });
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: 'gpu_watch.py running in background, waiting for results.' });
+  // Same-second completion notice and follow-up answer
+  const sameSec = '2026-12-27T05:08:45Z';
+  cr.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${sameSec} sender=${conversation}/task-10 priority=HIGH content=Task id "${conversation}/task-10" finished with result:\nDuration: 40s\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` }, sameSec);
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: 'Patrol all green (0 alerts).' }, sameSec);
+  cr.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T05:16:00Z sender=${conversation}/task-2 priority=HIGH content=patrol GPUs\n</SYSTEM_MESSAGE>` }, '2026-12-27T05:16:00Z');
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'read_file', args: { Path: '"/tmp/status.txt"' } }] }, '2026-12-27T05:16:05Z');
+  cr.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T13:16:05+08:00\nCompleted At: 2026-12-27T13:16:06+08:00\nok' }, '2026-12-27T05:16:06Z');
+  cr.push('PLANNER_RESPONSE', 'DONE', { content: '13:16 patrol healthy.' }, '2026-12-27T05:16:10Z');
+  const crMsgs = cr.show();
+  assert.equal(replyTo(crMsgs, 'setup patrol').processes?.length, 1, 'recurring cron does not block folding its setup episode');
+  const eta = replyTo(crMsgs, 'how long until done?');
+  assert.equal(eta.processes?.length, 3, 'user ETA answer + two patrol episodes each fold independently');
+  assert.match(answerText(eta), /About 20 minutes remaining\./);
+  assert.match(answerText(eta), /Patrol all green \(0 alerts\)\./);
+  assert.match(answerText(eta), /13:16 patrol healthy\./);
+  assert.doesNotMatch(answerText(eta), /gpu_watch\.py running in background/);
+
+  // 3) Unrelated earlier-turn bg command finishing right after a short direct user answer never swallows the user answer
+  const unrel = mk();
+  unrel.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nstart build\n</USER_REQUEST>' });
+  unrel.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"make all"' } }] });
+  unrel.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T13:00:05+08:00\nTool is running as a background task with task id: ${conversation}/task-2` });
+  unrel.push('PLANNER_RESPONSE', 'DONE', { content: 'Build running.' });
+  unrel.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nwhat port?\n</USER_REQUEST>' });
+  unrel.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'read_file', args: { Path: '"/tmp/cfg.json"' } }] });
+  unrel.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T13:01:05+08:00\nCompleted At: 2026-12-27T13:01:06+08:00\n8080' });
+  unrel.push('PLANNER_RESPONSE', 'DONE', { content: 'Port is 8080.' });
+  unrel.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T05:01:15Z sender=${conversation}/task-2 priority=HIGH content=Task id "${conversation}/task-2" finished with result:\nDuration: 70s\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` });
+  unrel.push('PLANNER_RESPONSE', 'DONE', { content: 'Earlier build succeeded.' });
+  const portReply = replyTo(unrel.show(), 'what port?');
+  assert.equal(portReply.processes?.length, 1);
+  assert.equal(answerText(portReply), 'Port is 8080.\n\nEarlier build succeeded.');
+});

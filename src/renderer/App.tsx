@@ -6,16 +6,16 @@ import { focusSettingsSearch, openSettingsTab, openUsageTab } from "./settings-n
 import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
-import { ChatTabs } from "./ChatTabs";
-import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, desktopState, focusChat, forgetProject, isSpecialTab, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, SPECIAL_TAB_WORKSPACE, specialTabKind, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, currentWindowId, desktopState, focusChat, forgetProject, initWindowBootstrap, isSpecialTab, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, receiveTabState, reloadDesktopThemePreferences, removeTabByTarget, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, sidePanelFor, SPECIAL_TAB_WORKSPACE, specialTabKind, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
 import { closedSide } from "./tabs/side-layout";
+import { sessionScopeKey } from "./tabs/session-layout";
 import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections } from "./sidebar-merge";
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
 import { compareSidebarSessions } from "./sidebar-status";
-import { tabTitle } from "./chat-tabs";
-import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
+import { tabLabel, tabTitle } from "./chat-tabs";
+import { ChartColumn, Columns2, Download, Ellipsis, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
-import { ActivityBar } from "./ActivityBar";
+import { HarnessSwitch, type HarnessView } from "./HarnessSwitch";
 import { ServerPlusIcon } from "./ServerPlusIcon";
 import { openCommandCenter } from "./CommandCenter";
 import type { PickAction } from "./command-center";
@@ -57,6 +57,8 @@ import type {
   SessionInfo,
   ChatMessage,
   SessionSnapshot,
+  WindowRosterEntry,
+  WindowTabSummary,
 
   Workspace,
   WorkspaceEndpoint,
@@ -71,6 +73,7 @@ import { CodexAsyncContext, asyncRecords, sameScope, type CodexAsyncScope } from
 import type { AsyncQuestionAction, AsyncQuestionTarget } from "../shared/codex-async";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import { RightPanel, sideTargetOf, useRightPanelState } from "./RightPanel";
+import { useSessionLayout } from "./SidePanelView";
 import { RightPanelContext } from "./right-panel-api";
 import { artifactReferences } from "./artifact-reference-cache";
 import { SshLoginHost } from "./SshLoginDialog";
@@ -232,7 +235,11 @@ function closeFocusedTab() {
   }
   const activeView: ChatView = current.split ? current.active : "primary";
   const shown = current.panes[activeView];
-  if (shown) closeChatTab(activeView, shown);
+  if (shown) {
+    const remaining = current.tabs.primary.length + (current.split ? current.tabs.secondary.length : 0);
+    closeChatTab(activeView, shown);
+    if (remaining <= 1 && currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+  }
 }
 
 export default function App() {
@@ -393,10 +400,12 @@ function ChatPane({ view, resumes, setResume }: {
       setTerminalActivityOverrides(previous => new Set(previous).add(activityScope));
     }
   };
-  // The window's side panel (RightPanel.tsx): what the conversation opens goes there through panel.api
-  // (RightPanelContext), as tabs of this conversation; the pane feeds it the conversation's activity.
+  // Per-conversation side panel & 3-tier adaptive layout measured on this pane's `.conversation-surface`.
   const panel = useRightPanelState({ workspace: workspaces.find(item => item.id === workspaceId), workspaceId, sessionId, view, items,
     listed: snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed });
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const panelLayout = useSessionLayout(surfaceRef, panel.panel);
+  const [windowRoster, setWindowRoster] = useState<WindowRosterEntry[]>([]);
   const openInPanel = panel.api.open;
   const openArtifact = useCallback((target: ArtifactTarget) => openInPanel(sideTargetOf(target)), [openInPanel]);
   const resetPanel = panel.reset;
@@ -937,7 +946,10 @@ function ChatPane({ view, resumes, setResume }: {
       setError(t('app.needElectron'));
       return;
     }
-    void Promise.all([window.desktop.info(), window.desktop.listWorkspaces(), loadDefaultSettingsFiles()])
+    const bootPromise = primary && window.desktop.windowBootstrap
+      ? window.desktop.windowBootstrap().then(bootstrap => { if (alive && bootstrap) initWindowBootstrap(bootstrap); }).catch(() => {})
+      : Promise.resolve();
+    void bootPromise.then(() => Promise.all([window.desktop.info(), window.desktop.listWorkspaces(), loadDefaultSettingsFiles()]))
       .then(([appInfo, list]) => {
         if (!alive) return;
         setInfo(appInfo);
@@ -961,7 +973,7 @@ function ChatPane({ view, resumes, setResume }: {
           if (restored.sessionId) void openSession(restored.workspaceId, restored.sessionId, { reveal });
           else if (restored.draft) enterDraft(restoredWorkspace, reveal);
           else selectWorkspace(restoredWorkspace, reveal);
-        } else if (primary && list.length && !isSpecialTab(desktopState().panes[view])) {
+        } else if (primary && currentWindowId() === "main" && list.length && !isSpecialTab(desktopState().panes[view])) {
           openChat(view, { workspaceId: list[0].id, sessionId: "", title: "" });
           selectWorkspace(list[0], reveal);
         }
@@ -1005,6 +1017,88 @@ function ChatPane({ view, resumes, setResume }: {
     const chats = (JSON.parse(openChats) as [string, string][]).map(([workspaceId, sessionId]) => ({ workspaceId, sessionId }));
     void window.desktop.setOpenChats?.(chats).catch(() => { /* readers then follow the panes only */ });
   }, [primary, loaded, openChats, workspaces]);
+  // Multi-window coordination: report this window's open tabs, listen for cross-window transfers & shared state edits.
+  const windowTabSummaries = useMemo<WindowTabSummary[]>(() => {
+    const allTabs = prefs.split ? [...prefs.tabs.primary, ...prefs.tabs.secondary] : prefs.tabs.primary;
+    const byId = new Map(workspaces.map(item => [item.id, item]));
+    return allTabs.map(tab => {
+      const ws = byId.get(tab.workspaceId);
+      const sess = tab.sessionId ? workspaceStates[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
+      return {
+        workspaceId: tab.workspaceId,
+        sessionId: tab.sessionId,
+        title: tab.special ? (tab.special === "settings" ? t("prefs.title") : t("usage.tab")) : tabLabel(tab, ws, sess),
+        ...(tab.draft ? { draft: true as const } : {}),
+        ...(tab.special ? { special: tab.special } : {}),
+      };
+    });
+  }, [prefs.split, prefs.tabs.primary, prefs.tabs.secondary, workspaces, workspaceStates]);
+  const windowTabSig = JSON.stringify(windowTabSummaries);
+  useEffect(() => {
+    if (!primary || !loaded) return;
+    void window.desktop.reportWindowTabs?.(JSON.parse(windowTabSig) as WindowTabSummary[]).catch(() => {});
+  }, [primary, loaded, windowTabSig]);
+  useEffect(() => {
+    if (!primary) return;
+    void window.desktop.listWindows?.().then(setWindowRoster).catch(() => {});
+    const offRoster = window.desktop.onWindowsChanged?.(setWindowRoster);
+    const offActivate = window.desktop.onActivateTab?.(({ workspaceId: wsId, sessionId: sid }) => {
+      const targetTab = { workspaceId: wsId, sessionId: sid, title: "" };
+      const inPane = chatTabIn(targetTab);
+      if (inPane) { openChat(inPane, targetTab, { keep: false }); focusChat(inPane); }
+      else {
+        const ws = workspacesRef.current.find(item => item.id === wsId);
+        if (ws) void selectPetSession.current(ws, sid, { keep: true, focus: true });
+      }
+    });
+    const offReceive = window.desktop.onReceiveTab?.(payload => receiveTabState(payload));
+    const offRemove = window.desktop.onRemoveTab?.(targetChat => {
+      const before = desktopState();
+      const total = before.tabs.primary.length + (before.split ? before.tabs.secondary.length : 0);
+      removeTabByTarget(targetChat);
+      if (total <= 1 && currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+    });
+    const offWorkspaces = window.desktop.onWorkspacesChanged?.(() => {
+      void window.desktop.listWorkspaces().then(list => { workspacesRef.current = list; setWorkspaces(list); }).catch(() => {});
+    });
+    const onStorage = (event: StorageEvent) => {
+      if (event.key && (event.key.startsWith("lectern.desktop.") || event.key.startsWith("lectern.conversation-panels."))) {
+        reloadDesktopThemePreferences();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => { offRoster?.(); offActivate?.(); offReceive?.(); offRemove?.(); offWorkspaces?.(); window.removeEventListener("storage", onStorage); };
+  }, [primary]);
+  const otherWindows = useMemo(() => {
+    const map = new Map<string, { windowId: string; index: number }>();
+    const mine = currentWindowId();
+    for (const win of windowRoster) {
+      if (win.windowId === mine) continue;
+      for (const tab of win.tabs) {
+        if (!tab.special && tab.workspaceId && tab.sessionId) {
+          map.set(archiveKey(tab.workspaceId, tab.sessionId), { windowId: win.windowId, index: win.index });
+        }
+      }
+    }
+    return map;
+  }, [windowRoster]);
+  // Settings / Usage focus mode: temporarily collapse the project sidebar while viewing a full-page Settings or Usage tab.
+  const activeSpecialTab = primary ? specialTabKind(prefs.panes[prefs.split ? prefs.active : "primary"]) : undefined;
+  const sidebarBeforeSpecial = useRef<boolean | null>(null);
+  const lastActiveSpecial = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!primary || !loaded) return;
+    const prev = lastActiveSpecial.current;
+    lastActiveSpecial.current = activeSpecialTab;
+    if (!prev && activeSpecialTab) {
+      sidebarBeforeSpecial.current = desktopState().sidebarOpen;
+      if (desktopState().sidebarOpen) setDesktop({ sidebarOpen: false });
+    } else if (prev && !activeSpecialTab && sidebarBeforeSpecial.current !== null) {
+      const restore = sidebarBeforeSpecial.current;
+      sidebarBeforeSpecial.current = null;
+      if (desktopState().sidebarOpen !== restore) setDesktop({ sidebarOpen: restore });
+    }
+  }, [primary, loaded, activeSpecialTab]);
   // The first preview tab: what it is, said once (T04); not for the moment a double click's first click shows one.
   const anyPreview = prefs.tabs.primary.some(tab => tab.preview) || prefs.split && prefs.tabs.secondary.some(tab => tab.preview);
   useEffect(() => {
@@ -2258,6 +2352,19 @@ function ChatPane({ view, resumes, setResume }: {
     removeWorkspace: id => paneRef.current.menuActions.removeWorkspace(id),
     open: (target, id) => paneRef.current.menuActions.open(target, id),
     openBeside: (target, chat) => paneRef.current.menuActions.openBeside(target, chat),
+    openInNewWindow: (target, chat) => {
+      const scope = sessionScopeKey({ workspaceId: target.id, sessionId: chat.id });
+      const savedPanel = scope ? sidePanelFor(desktopState(), scope) : undefined;
+      void window.desktop?.detachTabToWindow?.({
+        tab: { workspaceId: target.id, sessionId: chat.id, title: chat.title || t("app.chat") },
+        ...(savedPanel ? { sidePanel: savedPanel } : {}),
+        sidebarOpen: false,
+      });
+    },
+    moveFromWindow: (sourceWindowId, target, chat) => {
+      void window.desktop?.removeTabFromWindow?.(sourceWindowId, { workspaceId: target.id, sessionId: chat.id });
+      void paneRef.current.selectFromTree(target, chat.id, { keep: true, focus: true });
+    },
     reload: (target, id) => paneRef.current.menuActions.reload(target, id),
     archiveSession: (target, chat) => paneRef.current.menuActions.archiveSession(target, chat),
     editConversationSettings: (target, chat) => paneRef.current.menuActions.editConversationSettings(target, chat),
@@ -2380,46 +2487,61 @@ function ChatPane({ view, resumes, setResume }: {
       <span className="connection-label">{t(shownStatus.label)}</span>
     </ConnectionState>
   );
+  const harnessView: HarnessView = merged ? "all" : tab;
+  const selectHarnessView = (next: HarnessView) => {
+    if (next === harnessView) return;
+    setDesktop(next === "all" ? { sidebarLayout: "merged" } : { sidebarLayout: "separate", sidebarAgent: next });
+  };
+  const openSidebarMoreMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const entries: (MenuEntry | false | "separator")[] = [
+      { label: t("app.discoverLocal"), icon: <History size={14} />, disabled: info.demo, onSelect: () => setHistoryImport({}) },
+      { label: t("app.addSshMachine"), icon: <ServerPlusIcon size={14} />, disabled: info.demo, onSelect: () => openSettingsTab({ section: "manage.projects", newMachine: true }) },
+      !sshOnly(info.platform) && { label: t("workbench.addLocalFolder"), icon: <FolderPlus size={14} />, disabled: info.demo, onSelect: addLocalFolder },
+      "separator",
+      { label: t("workbench.collapseAll"), icon: <CollapseAllIcon size={14} />, onSelect: collapseSidebar },
+    ];
+    showContextMenu(event, entries, t("workbench.moreActions"));
+  };
+  const openSidebarFooterMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const entries: (MenuEntry | false | "separator")[] = [
+      { label: t("usage.tab"), icon: <ChartColumn size={14} />, onSelect: () => openUsageTab() },
+      { label: t("app.guide"), icon: <CircleHelp size={14} />, onSelect: () => setHelpOpen(true) },
+      { label: t("app.diagnostics"), icon: <Bug size={14} />, onSelect: () => setDiagnosticsOpen(true) },
+      { label: t("app.releaseNotes"), icon: <Sparkles size={14} />, hint: info.version ? `v${info.version}` : undefined, onSelect: () => setReleaseNotesOpen(true) },
+      !info.demo && "separator",
+      !info.demo && { label: t("update.menuCheck"), icon: <Download size={14} />, onSelect: checkForUpdatesFromMenu },
+    ];
+    showContextMenu(event, entries, t("workbench.sidebarFooterMore"));
+  };
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
-      {primary && <ActivityBar agent={tab} merged={merged} sidebarOpen={sidebarOpen}
-        settingsOpen={specialTabKind(visibleSelection) === "settings"}
-        usageOpen={specialTabKind(visibleSelection) === "usage"}
-        version={info.version} onSelect={stableHandlers.onViewSelect}
-        onAll={stableHandlers.onAllSidebar}
-        onUsage={stableHandlers.onUsage}
-        onSettings={stableHandlers.onSettings} onGuide={stableHandlers.onGuide} onDiagnostics={stableHandlers.onDiagnostics}
-        onReleaseNotes={stableHandlers.onReleaseNotes} />}
-      {primary && <ResizableSidebar>
-        {/* VS Code's side bar header: the view's name and its actions. */}
-        <div className="sidebar-header">
-          <div className="sidebar-title-group">
-            <h2 className="sidebar-title">{merged ? t('merged.allChats') : agentLabel(tab)}</h2>
-            <button type="button" className="sidebar-resumed-toggle"
-              aria-label={t('sidebar.resumedOnly')} aria-pressed={prefs.sidebarResumedOnly}
-              data-active={prefs.sidebarResumedOnly || undefined}
-              {...tip(t('sidebar.resumedOnly'), t(prefs.sidebarResumedOnly ? 'sidebar.resumedOnlyOnTip' : 'sidebar.resumedOnlyOffTip'))}
-              onClick={() => setDesktop({ sidebarResumedOnly: !prefs.sidebarResumedOnly })}>
-              <CircleDot size={12} aria-hidden="true" />
-              <span>{t('sidebar.resumedOnlyShort')}</span>
-            </button>
-          </div>
-          <div className="sidebar-heading-actions" role="toolbar" aria-label={t('app.conversations')}>
-            <button type="button" className="icon-button new-chat-button" aria-label={t('app.newChatButton')}
-              {...tip(t('app.newChatButton'), info.platform === "darwin" ? "⌘N" : "Ctrl+N")} onClick={newChat}><SquarePen size={16} /></button>
-            {/* Remote machines too: on Windows (SSH only) the machine step lists those alone. */}
-            <button type="button" className="icon-button" aria-label={t('app.discoverLocal')} disabled={info.demo}
-              {...tip(t('app.discoverLocal'), info.demo ? t('app.discoverDemo') : t('app.discoverTitle', agentWords(tab)))}
-              onClick={() => setHistoryImport({})}><History size={16} /></button>
-            <button type="button" className="icon-button machine-create" aria-label={t('app.addSshMachine')} {...tip(t('app.addSshMachine'))}
-              disabled={info.demo} onClick={() => openSettingsTab({ section: "manage.projects", newMachine: true })}><ServerPlusIcon size={16} /></button>
-            <SidebarSortButton mode={prefs.sidebarSort} />
-            <button type="button" className="icon-button" aria-label={t('workbench.collapseAll')} {...tip(t('workbench.collapseAll'))}
-              onClick={collapseSidebar}><CollapseAllIcon size={16} /></button>
-          </div>
+      {primary && <ResizableSidebar collapsed={!sidebarOpen} onToggleCollapse={() => setSidebarOpen(!sidebarOpen)}>
+        <div className="hs-head">
+          <HarnessSwitch
+            value={harnessView}
+            marks={agentMarks}
+            onSelect={selectHarnessView}
+            onNew={newChat}
+            onMore={openSidebarMoreMenu}
+            newShortcut={info.platform === "darwin" ? "⌘N" : "Ctrl+N"}
+          />
+          <label className="project-filter">
+            <Search size={14} />
+            <input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e => setFilter(e.target.value)}
+              onKeyDown={e => { if (e.key === "Escape") { setFilter(""); e.currentTarget.blur(); } }} />
+            <span className="filter-inline-actions" onClick={e => e.preventDefault()}>
+              <button type="button" className="sidebar-resumed-toggle"
+                aria-label={t('sidebar.resumedOnly')} aria-pressed={prefs.sidebarResumedOnly}
+                data-active={prefs.sidebarResumedOnly || undefined}
+                {...tip(t('sidebar.resumedOnly'), t(prefs.sidebarResumedOnly ? 'sidebar.resumedOnlyOnTip' : 'sidebar.resumedOnlyOffTip'))}
+                onClick={() => setDesktop({ sidebarResumedOnly: !prefs.sidebarResumedOnly })}>
+                <CircleDot size={13} aria-hidden="true" />
+              </button>
+              <SidebarSortButton mode={prefs.sidebarSort} />
+            </span>
+          </label>
         </div>
-        <label className="project-filter"><Search size={14}/><input ref={filterRef} aria-label={t('app.filter')} placeholder={t('app.filter')} value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){setFilter("");e.currentTarget.blur();}}}/></label>
         <SidebarTree
           platform={info.platform}
           onAddFolder={stableHandlers.onAddFolder}
@@ -2438,6 +2560,7 @@ function ChatPane({ view, resumes, setResume }: {
           onToggle={stableHandlers.onToggle}
           merged={merged}
           onToggleGroup={stableHandlers.onToggleGroup}
+          otherWindows={otherWindows}
           onSelect={stableHandlers.onSelect}
           onNavigateMachine={stableHandlers.onNavigateMachine}
           onOpenDraft={stableHandlers.onOpenDraft}
@@ -2452,46 +2575,34 @@ function ChatPane({ view, resumes, setResume }: {
           onScanHistory={stableHandlers.onScanHistory}
           menuActions={stableMenuActions}
         />
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="sidebar-footer-btn"
+            aria-label={t("app.settingsTitle")}
+            aria-pressed={specialTabKind(visibleSelection) === "settings"}
+            onClick={stableHandlers.onSettings}
+          >
+            <Settings2 size={15} aria-hidden="true" />
+            <span>{t("prefs.title")}</span>
+          </button>
+          <button
+            type="button"
+            className="sidebar-footer-more"
+            aria-label={t("workbench.sidebarFooterMore")}
+            aria-haspopup="menu"
+            data-version={info.version || undefined}
+            {...tip(t("workbench.sidebarFooterMore"), info.version ? `v${info.version}` : undefined)}
+            onClick={openSidebarFooterMenu}
+          >
+            <Ellipsis size={15} aria-hidden="true" />
+          </button>
+        </div>
       </ResizableSidebar>}
 
       <SplitWorkspace view={view} second={primary && prefs.split
         ? <ChatPane view="secondary" resumes={resumes} setResume={setResume} /> : null}>
       <main className={`main-area${panel.shown ? " artifact-open" : ""}`} {...attachments.dropTarget}>
-        {/* VS Code's editor title: the pane's tabs, its actions at the right end. */}
-        <div className="editor-tabbar">
-        <ChatTabs view={view} workspaces={workspaces} states={workspaceStates} snapshot={snapshot} mac={info.platform === "darwin"}
-          origin={stableHandlers.tabOrigin} />
-          {!specialTab && <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
-            {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
-              onClick={() => setHandoffScope(activityScope)}><ScrollText size={16} /><span>{t('app.handoff')}</span></button>}
-            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-pressed={panel.api.listShown("activity")}
-              onClick={() => panel.api.toggleList("activity")}>
-              <Activity size={16} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
-            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-pressed={panel.api.listShown("files")}
-              onClick={() => panel.api.toggleList("files")}><Folder size={16} /><span>{t('app.files')}</span></button>}
-            {sessionId && (
-              <>
-                <button type="button" className="editor-action" aria-label={t('app.terminal')} title={t('app.terminalTitle')} aria-pressed={terminalOpen}
-                  onClick={() => {
-                    if (terminalOpen) terminalPanelRef.current?.close();
-                    else setTerminalOpen(true);
-                  }}>
-                  <Terminal size={16} /><span>{t('app.terminal')}</span>
-                </button>
-                {paneId && (
-                  <button type="button" className="editor-action editor-action-danger"
-                    disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
-                    onClick={() => void closeConversation()}
-                    title={t('app.closeChatTitle', words)}
-                    aria-label={t('app.closeChatLabel')}
-                  >
-                    <Unplug size={16} /><span>{t('app.closeChat')}</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>}
-        </div>
         {specialTab === "settings" && (
           <SettingsPane
             workspaces={workspaces}
@@ -2511,10 +2622,9 @@ function ChatPane({ view, resumes, setResume }: {
             onClose={() => { const shown = desktopState().panes[view]; if (shown) closeChatTab(view, shown); }}
           />
         )}
-        <div className="conversation-surface" hidden={!!specialTab}>
-        {/* VS Code's breadcrumbs: machine › folder › conversation (the machine and the folder find conversations there),
-            and the pane's connection state at the right. */}
-        <nav className="editor-breadcrumbs" aria-label={t('workbench.breadcrumbs')}>
+        <div ref={surfaceRef} className="conversation-surface" hidden={!!specialTab} data-panel-mode={panel.shown ? panelLayout.mode : undefined}>
+        {/* Unified 36px conversation context bar: machine › folder + status tag + conversation tools. */}
+        <nav className="editor-breadcrumbs session-context" aria-label={t('workbench.breadcrumbs')}>
           <ol>
             {workspace && <li>
               <button type="button" className="breadcrumb" aria-label={t('workbench.findOnMachine', { name: machineName(workspace, info.platform, prefs.connections) })}
@@ -2529,16 +2639,46 @@ function ChatPane({ view, resumes, setResume }: {
                 <Folder size={13} /><span>{workspace.name}</span>
               </button>
             </li>}
-            <li aria-current="page">
+            {prefs.split && <li aria-current="page">
               <span className="topbar-title" title={chatTitle || workspace?.name}>
                 {chatTitle || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
               </span>
-            </li>
+            </li>}
           </ol>
-          {/* This pane's connection: the conversation's state, or its machine's trouble; a click offers what to do. */}
           {statusTag}
           {info.demo && <span className="demo-badge">{t('app.demoBadge')}</span>}
+          {!specialTab && <div className="editor-actions" role="toolbar" aria-label={t('workbench.editorActions')}>
+            {hasHandoff && <button type="button" className="editor-action" aria-label={t('app.handoff')} title={t('app.handoffTitle')} aria-haspopup="dialog"
+              onClick={() => setHandoffScope(activityScope)}><ScrollText size={15} /><span>{t('app.handoff')}</span></button>}
+            {sessionId && <button type="button" className="editor-action" title={t('app.activityTitle')} aria-label={t('app.activityTitle')} aria-pressed={panel.api.listShown("activity")}
+              onClick={() => panel.api.toggleList("activity")}>
+              <Activity size={15} /><span>{t('app.activity')}</span>{activeCount > 0 && <b className="activity-toolbar-count">{activeCount}</b>}</button>}
+            {workspace && <button type="button" className="editor-action" aria-label={t('app.browseFolder')} title={t('app.browseFolder')} aria-pressed={panel.api.listShown("files")}
+              onClick={() => panel.api.toggleList("files")}><Folder size={15} /><span>{t('app.files')}</span></button>}
+            {sessionId && (
+              <>
+                <button type="button" className="editor-action" aria-label={t('app.terminal')} title={t('app.terminalTitle')} aria-pressed={terminalOpen}
+                  onClick={() => {
+                    if (terminalOpen) terminalPanelRef.current?.close();
+                    else setTerminalOpen(true);
+                  }}>
+                  <Terminal size={15} /><span>{t('app.terminal')}</span>
+                </button>
+                {paneId && (
+                  <button type="button" className="editor-action editor-action-danger"
+                    disabled={!snapshot?.panePid || busy || sending || settingUIBusy || snapshot.settingBusy || snapshot.trustBusy || questionBusy || terminalLocked}
+                    onClick={() => void closeConversation()}
+                    title={t('app.closeChatTitle', words)}
+                    aria-label={t('app.closeChatLabel')}
+                  >
+                    <Unplug size={15} /><span>{t('app.closeChat')}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>}
         </nav>
+        <div className="session-chat-body">
         {info.demo && (
           <div className="notice-banner demo-notice" role="status">
             <span>
@@ -2919,10 +3059,10 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
         </div>
         </div>
+        <RightPanel scope={panel.scope} layout={panelLayout} workspaces={primary ? workspaces : undefined} platform={info.platform} demo={!!info.demo} vscode={!!info.vscode} primary={primary} />
+        </div>
       </main>
       </SplitWorkspace>
-      {/* The window's side panel, right of the conversations (one for both panes). */}
-      {primary && <RightPanel workspaces={workspaces} platform={info.platform} demo={!!info.demo} vscode={!!info.vscode} />}
       </div>
       {handoffOpen && workspace && session?.historySourceIds?.length ? <HandoffHistoryDialog key={activityScope} workspace={workspace} tipId={sessionId} view={view}
         sources={session.historySourceIds} replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText}
@@ -2995,8 +3135,11 @@ function ChatPane({ view, resumes, setResume }: {
   if (!primary) return provided;
   return (
     <div className="desktop-window">
-      <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates} actions={stableHandlers.titleActions}
-        machine={stableHandlers.titleMachine} onOpenChat={stableHandlers.titleOpenChat} />
+      <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates}
+        snapshot={prefs.active === "primary" ? snapshot : otherSnapshot}
+        origin={stableHandlers.tabOrigin}
+        actions={stableHandlers.titleActions}
+        machine={stableHandlers.titleMachine} onOpenChat={stableHandlers.titleOpenChat} onNewChat={newChat} />
       {provided}
       <ContextMenuHost />
       <QuitPromptHost platform={info.platform} />

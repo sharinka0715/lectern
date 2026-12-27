@@ -54,7 +54,7 @@ let app, page;
 const errors = [];
 const pane = () => page.locator('.desk-pane[data-view="primary"]');
 const row = chat => page.locator(`.session-row[data-session-id="${chat.sessionId}"]`);
-const tab = chat => pane().getByRole('tab', { name: `${chat.name} 问题 0`, exact: true });
+const tab = chat => page.locator('.window-tabs').getByRole('tab', { name: `${chat.name} 问题 0`, exact: true });
 const card = () => pane().locator('.activity-float');
 const pill = () => pane().locator('.activity-float-pill');
 const activityButton = () => pane().getByRole('button', { name: '查看会话活动', exact: true });

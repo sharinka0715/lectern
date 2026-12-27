@@ -15,6 +15,10 @@ export interface StripTab {
   unread?: boolean;
   /** A new chat not started yet: its title quieter. */
   muted?: boolean;
+  /** The paired secondary pane's active tab when split view is active in the Chrome top strip. */
+  secondary?: boolean;
+  /** Which split pane owns this tab ('primary' | 'secondary') in the Chrome top strip. */
+  pane?: string;
   /** Before the title: what it is (a CLI's mark, a kind's icon). */
   lead?: ReactNode;
   /** After the title, inside the button: its state (a status dot). */
@@ -30,9 +34,8 @@ export interface TabStripProps {
   /** The strip of the focused pane or group (the selected tint is stronger there). */
   focused?: boolean;
   className?: string;
-  /** chat: a pane's capsules, with the selected tint sliding between them. doc: the side panel's document tabs, without
-   * the sliding tint, with a `side-tabs` class for their own stylesheet. */
-  variant?: "chat" | "doc";
+  /** chat: capsules with sliding tint; doc: side panel tabs; chrome: top window Chrome tabs (flush active tab). */
+  variant?: "chat" | "doc" | "chrome";
   onShow(key: string): void;
   /** A double click on a tab's title: a preview tab stays. */
   onKeep(key: string): void;
@@ -44,7 +47,7 @@ export interface TabStripProps {
   drag?: {
     type: string;
     begin(data: DataTransfer, key: string): void;
-    end(): void;
+    end(event: DragEvent<HTMLElement>, key: string): void;
     read(data: DataTransfer): string | undefined;
     drop(key: string, index: number): void;
   };
@@ -126,7 +129,7 @@ export function TabStrip({ tabs, shown, label, focused, className, variant = "ch
     if (key !== undefined) drag.drop(key, at);
   };
   return (
-    <div ref={strip} className={["chat-tabs", variant === "doc" && "side-tabs", className].filter(Boolean).join(" ")} role="tablist"
+    <div ref={strip} className={["chat-tabs", variant === "doc" && "side-tabs", variant === "chrome" && "window-tabs", className].filter(Boolean).join(" ")} role="tablist"
       aria-label={label} data-focused={focused || undefined}
       onDragOver={dragOver} onDrop={drop}
       onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropAt(undefined); }}
@@ -135,10 +138,10 @@ export function TabStrip({ tabs, shown, label, focused, className, variant = "ch
       {tabs.map((tab, at) => {
         const selected = at === shownAt;
         return (
-          <div key={tab.key} className="chat-tab" data-shown={selected || undefined} data-preview={tab.preview || undefined}
-            data-unread={tab.unread || undefined} data-drop={dropAt === at || undefined} draggable={!!drag}
+          <div key={tab.key} className="chat-tab" data-pane={tab.pane || undefined} data-shown={selected || undefined} data-split-secondary={tab.secondary || undefined}
+            data-preview={tab.preview || undefined} data-unread={tab.unread || undefined} data-drop={dropAt === at || undefined} draggable={!!drag}
             onDragStart={drag && (event => drag.begin(event.dataTransfer, tab.key))}
-            onDragEnd={drag && (() => { drag.end(); setDropAt(undefined); })}
+            onDragEnd={drag && (event => { drag.end(event, tab.key); setDropAt(undefined); })}
             onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
             onAuxClick={event => { if (event.button === 1) { event.preventDefault(); onClose(tab.key); } }}
             onContextMenu={onMenu && (event => onMenu(event, tab.key, at))}>

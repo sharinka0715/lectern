@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { ChatView } from "../shared/types";
+import type { ChatView, WindowBootstrap, WindowTabSummary } from "../shared/types";
+import { sessionScopeKey, type SessionLayoutPreference } from "./tabs/session-layout";
 import { isCliAgent, isShownCli, type CliAgent, type CliKind } from "../shared/cli-kinds";
 import { autoCompactThresholdsOf, defaultAutoCompactThresholds, type AutoCompactThresholds } from "../shared/compact-threshold";
 import { defaultLaunchModes, defaultLaunchModesOf, type DefaultLaunchModes } from "../shared/launch-defaults";
@@ -76,6 +77,10 @@ export interface SidePanel {
   /** The panel's width with one column of groups, and with two side by side (none: the stylesheet's default). */
   width?: number;
   widthColumns?: number;
+  /** The panel's height when stacked above the chat in split/medium panes. */
+  height?: number;
+  /** Explicit per-conversation layout override (auto | side | stack). */
+  layout?: SessionLayoutPreference;
 }
 export const defaultSidePanel: SidePanel = { open: false, groups: [{ tabs: [], shown: null }], active: 0, direction: "rows", ratio: 0.5 };
 export type ReplyDetail = "compact" | "individual";
@@ -273,8 +278,10 @@ export interface DesktopState extends ChatLayout, PreviewSettings {
   previewTabsHinted: boolean;
   /** Which layout defaults the saved values were chosen under (layoutRevision). */
   layoutRev: number;
-  /** The side panel (UI v3 T03): read and changed through sidePanel() and updateSidePanel(). */
+  /** The active conversation's side panel mirror (kept for backwards compatibility). */
   side: SidePanel;
+  /** Per-conversation side panels keyed by sessionScopeKey(chat): activity, files and open docs belong to each chat. */
+  sidePanels: Record<string, SidePanel>;
 }
 export const defaultFontSize = 18;
 export const composerLineRange = { min: 3, max: 30 } as const;
@@ -325,8 +332,13 @@ const defaults: DesktopState = {
   layoutRev: layoutRevision,
   codexQuestionsRev: codexQuestionsRevision,
   side: defaultSidePanel,
+  sidePanels: {},
 };
 export const desktopPreferencesKey = "lectern.desktop.preferences.v1";
+export const conversationPanelsKey = "lectern.conversation-panels.v1";
+let activeWindowId = "main";
+export const currentWindowId = () => activeWindowId;
+const windowLayoutKey = (windowId: string) => `lectern.window.${windowId}.v1`;
 const listeners = new Set<() => void>();
 const bounded = (value: unknown, min: number, max: number, fallback: number) =>
   typeof value === "number" && Number.isFinite(value)
@@ -380,6 +392,9 @@ function sideGroup(value: unknown): SideGroup {
   return { tabs, shown: text(row.shown) ? row.shown : null };
 }
 const sideWidth = (value: unknown) => Number.isInteger(value) && (value as number) >= 200 && (value as number) <= 4000 ? value as number : undefined;
+const sideHeight = (value: unknown) => Number.isInteger(value) && (value as number) >= 160 && (value as number) <= 2400 ? value as number : undefined;
+const sideLayoutPref = (value: unknown): SessionLayoutPreference | undefined =>
+  value === "auto" || value === "side" || value === "stack" ? value : undefined;
 /**
  * The stored side panel; anything malformed takes its default. Before UI v3 the file preview kept only its width, under
  * a key of its own (`legacyWidth`, ArtifactDrawer's 'lectern.artifact.width').
@@ -388,6 +403,7 @@ export function sidePanelOf(value: unknown, legacyWidth?: string | null): SidePa
   const row = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   const groups = Array.isArray(row?.groups) && row.groups.length ? row.groups.slice(0, 2).map(sideGroup) : [{ tabs: [], shown: null }];
   const width = sideWidth(row ? row.width : legacyWidth == null ? undefined : Number(legacyWidth)), widthColumns = sideWidth(row?.widthColumns);
+  const height = sideHeight(row?.height), layout = sideLayoutPref(row?.layout);
   return normalizedSide({
     open: row?.open === true,
     groups: groups as SidePanel["groups"],
@@ -396,7 +412,42 @@ export function sidePanelOf(value: unknown, legacyWidth?: string | null): SidePa
     ratio: bounded(row?.ratio, 0.2, 0.8, 0.5),
     ...(width && { width }),
     ...(widthColumns && { widthColumns }),
+    ...(height && { height }),
+    ...(layout && { layout }),
   });
+}
+function sidePanelsOf(value: unknown): Record<string, SidePanel> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, SidePanel> = {};
+  for (const [scope, raw] of Object.entries(value as Record<string, unknown>).slice(-200)) {
+    if (!scope || scope.length > 2048) continue;
+    const panel = sidePanelOf(raw);
+    if (panel.groups.some(g => g.tabs.length) || panel.width || panel.height || panel.layout) result[scope] = panel;
+  }
+  return result;
+}
+function migrateLegacySide(legacy: SidePanel, activeScope?: string): Record<string, SidePanel> {
+  if (!legacy.groups.some(g => g.tabs.length)) return {};
+  const buckets = new Map<string, SideTab[]>();
+  for (const group of legacy.groups) {
+    for (const tab of group.tabs) {
+      const scope = tab.owner ? sessionScopeKey(tab.owner) : activeScope;
+      if (!scope) continue;
+      const list = buckets.get(scope) ?? [];
+      list.push(tab);
+      buckets.set(scope, list);
+    }
+  }
+  const result: Record<string, SidePanel> = {};
+  for (const [scope, tabs] of buckets) {
+    const shown = legacy.groups[legacy.active]?.shown;
+    result[scope] = normalizedSide({
+      ...legacy,
+      groups: [{ tabs, shown: shown && tabs.some(t => t.key === shown) ? shown : (tabs[0]?.key ?? null) }],
+      active: 0,
+    });
+  }
+  return result;
 }
 /** The side panel without the tabs of conversations `open` says are no longer open in either pane (a file's tab has no
  * owner and stays). The same object when none goes. */
@@ -439,11 +490,21 @@ function pinnedSessionsOf(value: unknown): PinnedSession[] {
 }
 /** The state with its tabs matching its panes (preferences from before the tabs have none), and without side panel tabs of
  * conversations no longer open in a pane (T01: a conversation's last tab closed, or a preview tab replaced). */
+function activeScopeOf(layout: Pick<DesktopState, "active" | "split" | "panes">): string | undefined {
+  const view: ChatView = layout.split ? layout.active : "primary";
+  return sessionScopeKey(layout.panes[view]);
+}
 function withTabs(layout: DesktopState): DesktopState {
   const tabs = normalizedTabs(layout);
-  const next = tabs === layout.tabs ? layout : { ...layout, tabs };
+  let next = tabs === layout.tabs ? layout : { ...layout, tabs };
   const open = new Set([...next.tabs.primary, ...next.split ? next.tabs.secondary : []].map(tab => archiveKey(tab.workspaceId, tab.sessionId)));
-  const side = sideWithOwners(next.side, owner => open.has(archiveKey(owner.workspaceId, owner.sessionId)));
+  const scope = activeScopeOf(next);
+  if (scope && next.sidePanels[scope]) {
+    const pruned = sideWithOwners(next.sidePanels[scope], owner => open.has(archiveKey(owner.workspaceId, owner.sessionId)));
+    if (pruned !== next.sidePanels[scope]) next = { ...next, sidePanels: { ...next.sidePanels, [scope]: pruned } };
+  }
+  const scoped = scope ? next.sidePanels[scope] ?? defaultSidePanel : defaultSidePanel;
+  const side = scope ? scoped : sideWithOwners(next.side, owner => open.has(archiveKey(owner.workspaceId, owner.sessionId)));
   return side === next.side ? next : { ...next, side };
 }
 export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopState {
@@ -538,6 +599,16 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       previewTabsHinted: p.previewTabsHinted === true,
       layoutRev: layoutRevision,
       side: sidePanelOf(p.side, "side" in p ? null : legacyWidth()),
+      sidePanels: (() => {
+        let sharedPanels: Record<string, SidePanel> = {};
+        try { sharedPanels = sidePanelsOf(JSON.parse(store.getItem(conversationPanelsKey) ?? "null")); } catch { /* ignore */ }
+        const mergedPanels = { ...sidePanelsOf(p.sidePanels), ...sharedPanels };
+        if (Object.keys(mergedPanels).length) return mergedPanels;
+        const legacySide = sidePanelOf(p.side, "side" in p ? null : legacyWidth());
+        const panes = { primary: target(p.panes?.primary), secondary: target(p.panes?.secondary) };
+        const view: ChatView = p.split === true && p.active === "secondary" ? "secondary" : "primary";
+        return migrateLegacySide(legacySide, sessionScopeKey(panes[view]));
+      })(),
     });
   } catch {
     return defaults;
@@ -559,49 +630,94 @@ export const subscribeDesktop = (fn: () => void) => {
 export const useDesktopState = () =>
   useSyncExternalStore(subscribeDesktop, desktopState);
 
-/** Synchronize appearance across windows without replacing their chat layout. */
+/** Synchronize appearance and shared state across windows without replacing this window's own tab/split layout. */
 export function reloadDesktopThemePreferences() {
-  const { theme, colorTheme, fontSource, customUiFont, customMonoFont, glass } = loadDesktopState();
-  if (theme === state.theme && colorTheme === state.colorTheme && fontSource === state.fontSource && customUiFont === state.customUiFont
-    && customMonoFont === state.customMonoFont && glass === state.glass) return;
-  state = { ...state, theme, colorTheme, fontSource, customUiFont, customMonoFont, glass };
+  const fresh = loadDesktopState();
+  const next = withTabs({
+    ...fresh,
+    tabs: state.tabs,
+    panes: state.panes,
+    split: state.split,
+    direction: state.direction,
+    ratio: state.ratio,
+    active: state.active,
+    sidebarOpen: state.sidebarOpen,
+  });
+  state = next;
   listeners.forEach(fn => fn());
 }
 
-/** Every preview tab kept: the panes' and the side panel's groups'. */
-function keptPreviews(layout: DesktopState): Pick<DesktopState, "tabs" | "panes" | "side"> {
+/** Apply per-window bootstrap from Electron main once at startup (main keeps its stored session, secondary starts clean). */
+export function initWindowBootstrap(bootstrap: WindowBootstrap) {
+  activeWindowId = bootstrap.windowId || "main";
+  if (bootstrap.primary) return;
+  const initialTab = bootstrap.initialTab ? target(bootstrap.initialTab) : null;
+  const sidePanels = { ...state.sidePanels };
+  const scope = sessionScopeKey(initialTab);
+  if (scope && bootstrap.initialSidePanel !== undefined) {
+    sidePanels[scope] = sidePanelOf(bootstrap.initialSidePanel);
+  }
+  state = withTabs({
+    ...state,
+    sidebarOpen: bootstrap.initialSidebarOpen ?? false,
+    split: false,
+    active: "primary",
+    tabs: { primary: initialTab ? [initialTab] : [], secondary: [] },
+    panes: { primary: initialTab, secondary: null },
+    sidePanels,
+  });
+  persistDesktop(state, { tabs: state.tabs, panes: state.panes, split: false, active: "primary", sidebarOpen: state.sidebarOpen, sidePanels });
+  listeners.forEach(fn => fn());
+}
+
+/** Every preview tab kept: the panes' and every conversation side panel's groups'. */
+function keptPreviews(layout: DesktopState): Pick<DesktopState, "tabs" | "panes" | "side" | "sidePanels"> {
   const kept = (chat: ChatTarget) => { if (!chat.preview) return chat; const { preview: _, ...rest } = chat; return rest; };
   const keptTab = (tab: SideTab) => { if (!tab.preview) return tab; const { preview: _, ...rest } = tab; return rest; };
+  const keepPanel = (panel: SidePanel): SidePanel => ({ ...panel, groups: panel.groups.map(group => ({ ...group, tabs: group.tabs.map(keptTab) })) as SidePanel["groups"] });
+  const sidePanels: Record<string, SidePanel> = {};
+  for (const [scope, panel] of Object.entries(layout.sidePanels)) sidePanels[scope] = keepPanel(panel);
   return {
     tabs: { primary: layout.tabs.primary.map(kept), secondary: layout.tabs.secondary.map(kept) },
     panes: { primary: layout.panes.primary && kept(layout.panes.primary), secondary: layout.panes.secondary && kept(layout.panes.secondary) },
-    side: { ...layout.side, groups: layout.side.groups.map(group => ({ ...group, tabs: group.tabs.map(keptTab) })) as SidePanel["groups"] },
+    side: keepPanel(layout.side),
+    sidePanels,
   };
+}
+const windowOnlyKeys = new Set(["tabs", "panes", "split", "direction", "ratio", "active", "sidebarOpen"]);
+function persistDesktop(next: DesktopState, patch: Partial<DesktopState>) {
+  try {
+    const cleanPanes = Object.fromEntries(Object.entries(next.panes).map(([view, chat]) => [view, chat && { ...chat, title: "" }]));
+    if (activeWindowId === "main") {
+      localStorage.setItem(desktopPreferencesKey, JSON.stringify({ ...next, panes: cleanPanes }));
+      localStorage.removeItem?.(legacyExpandedKey);
+    } else {
+      localStorage.setItem(windowLayoutKey(activeWindowId), JSON.stringify({
+        tabs: next.tabs, panes: cleanPanes, split: next.split, direction: next.direction, ratio: next.ratio, active: next.active, sidebarOpen: next.sidebarOpen,
+      }));
+      if (Object.keys(patch).some(key => !windowOnlyKeys.has(key) && key !== "side" && key !== "sidePanels")) {
+        const stored = JSON.parse(localStorage.getItem(desktopPreferencesKey) ?? "{}");
+        const shared: Record<string, unknown> = { ...(stored && typeof stored === "object" ? stored : {}) };
+        for (const [key, value] of Object.entries(next)) {
+          if (!windowOnlyKeys.has(key) && key !== "side" && key !== "sidePanels") shared[key] = value;
+        }
+        localStorage.setItem(desktopPreferencesKey, JSON.stringify(shared));
+      }
+    }
+    if ("sidePanels" in patch || "side" in patch) {
+      localStorage.setItem(conversationPanelsKey, JSON.stringify(next.sidePanels));
+    }
+  } catch {
+    /* Keep this window usable if storage is unavailable. */
+  }
 }
 export function setDesktop(patch: Partial<DesktopState>) {
   state = { ...state, ...patch };
   // Preview tabs turned off: the preview tabs there are kept at once (VS Code's "Pin preview editor once user disables preview").
   if (patch.previewTabs === false) state = { ...state, ...keptPreviews(state) };
   if ("side" in patch) state = { ...state, side: normalizedSide(state.side) };
-  if ("panes" in patch || "tabs" in patch || "split" in patch || "side" in patch) state = withTabs(state);
-  try {
-    localStorage.setItem(
-      desktopPreferencesKey,
-      JSON.stringify({
-        ...state,
-        panes: Object.fromEntries(
-          Object.entries(state.panes).map(([view, chat]) => [
-            view,
-            chat && { ...chat, title: "" },
-          ]),
-        ),
-      }),
-    );
-    // The folds above include what the legacy key held.
-    localStorage.removeItem?.(legacyExpandedKey);
-  } catch {
-    /* Keep this window usable if storage is unavailable. */
-  }
+  if ("panes" in patch || "tabs" in patch || "split" in patch || "side" in patch || "sidePanels" in patch || "active" in patch) state = withTabs(state);
+  persistDesktop(state, patch);
   listeners.forEach((fn) => fn());
 }
 export function setSidebarFolds(patch: Partial<SidebarFolds>) {
@@ -670,6 +786,26 @@ export function showChat(view: ChatView, chat: ChatTarget | null) {
     return;
   }
   if (sameTarget(shown, chat) && (!chat || shown?.title === chat.title || !chat.title)) return;
+  // When a draft becomes a real conversation, carry its open files/activity panel along to the new sessionId.
+  if (shown?.draft && chat && !chat.draft && shown.workspaceId === chat.workspaceId && chat.sessionId) {
+    const oldScope = sessionScopeKey(shown), newScope = sessionScopeKey(chat);
+    if (oldScope && newScope && oldScope !== newScope && state.sidePanels[oldScope]) {
+      const moved = state.sidePanels[oldScope];
+      const retargeted: SidePanel = {
+        ...moved,
+        groups: moved.groups.map(group => ({
+          ...group,
+          tabs: group.tabs.map(item => item.owner && item.owner.workspaceId === chat.workspaceId && item.owner.sessionId === ""
+            ? { ...item, owner: { workspaceId: chat.workspaceId, sessionId: chat.sessionId }, key: item.key.replace(`${chat.workspaceId}:`, `${chat.workspaceId}:${chat.sessionId}`) }
+            : item),
+        })) as SidePanel["groups"],
+      };
+      const nextPanels = { ...state.sidePanels, [newScope]: normalizedSide(retargeted) };
+      delete nextPanels[oldScope];
+      applyLayout({ ...replacedTab(state, view, chat), sidePanels: nextPanels } as Partial<DesktopState>);
+      return;
+    }
+  }
   applyLayout(replacedTab(state, view, chat));
 }
 /**
@@ -749,6 +885,25 @@ export function splitChat(chat: ChatTarget | null, edge: SplitEdge) {
 export function closeSplit(view: ChatView = "secondary") {
   applyLayout(closedPane(state, view));
 }
+/** Exits split view while preserving all tabs from both panes in the primary tab strip. */
+export function mergeSplit() {
+  if (!state.split) return;
+  const focused = state.panes[state.active] ?? state.panes.primary ?? state.panes.secondary;
+  const seen = new Set<string>();
+  const mergedTabs: ChatTarget[] = [];
+  for (const tab of [...state.tabs.primary, ...state.tabs.secondary]) {
+    const k = archiveKey(tab.workspaceId, tab.sessionId);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    mergedTabs.push(tab);
+  }
+  setDesktop({
+    split: false,
+    active: "primary",
+    tabs: { primary: mergedTabs, secondary: [] },
+    panes: { primary: focused ?? mergedTabs[0] ?? null, secondary: null },
+  });
+}
 /** The pane already showing this conversation, if any (only the primary one when not split). */
 export function shownIn(layout: Pick<DesktopState, "split" | "panes">, chat: ChatTarget): ChatView | undefined {
   if (sameChat(layout.panes.primary, chat)) return "primary";
@@ -775,33 +930,94 @@ export function dropChat(chat: ChatTarget, edge: SplitEdge) {
 // which conversation is coming to label its drop zones.
 let draggedChat: ChatTarget | null = null;
 export function beginChatDrag(data: DataTransfer, chat: ChatTarget) {
-  data.setData(chatDragType, JSON.stringify(chat));
-  data.effectAllowed = "copy";
+  const scope = sessionScopeKey(chat);
+  const panel = scope ? state.sidePanels[scope] : undefined;
+  data.setData(chatDragType, JSON.stringify({ ...chat, sourceWindowId: activeWindowId, ...(panel ? { sidePanel: panel } : {}) }));
+  data.effectAllowed = "copyMove";
   draggedChat = chat;
 }
 export function endChatDrag() { draggedChat = null; }
 export const currentChatDrag = () => draggedChat;
 export const chatDragType = "application/x-lectern-chat";
 export const workspaceDragType = "application/x-lectern-workspace";
-/** The conversation of a drag's data (its chatDragType text); dropped, it is a kept tab. */
-export function draggedChatOf(text: string) {
+export interface DraggedChatPayload { chat: ChatTarget; sourceWindowId?: string; sidePanel?: unknown }
+export function draggedChatPayload(text: string): DraggedChatPayload | null {
   try {
-    const chat = target(JSON.parse(text));
-    if (!chat?.preview) return chat;
+    const raw = JSON.parse(text);
+    const chat = target(raw);
+    if (!chat) return null;
     const { preview: _, ...kept } = chat;
-    return kept;
+    return {
+      chat: kept,
+      ...(typeof raw?.sourceWindowId === "string" ? { sourceWindowId: raw.sourceWindowId } : {}),
+      ...(raw?.sidePanel !== undefined ? { sidePanel: raw.sidePanel } : {}),
+    };
   } catch {
     return null;
   }
 }
+/** The conversation of a drag's data (its chatDragType text); dropped, it is a kept tab. */
+export function draggedChatOf(text: string) {
+  return draggedChatPayload(text)?.chat ?? null;
+}
 export const readDraggedChat = (data: DataTransfer) => draggedChatOf(data.getData(chatDragType));
 
-/** The side panel (UI v3 T01): B's components read it here and change it only through updateSidePanel. */
-export const sidePanel = (layout: Pick<DesktopState, "side"> = state) => layout.side;
-/** Changes the side panel; the result is made whole (normalizedSide) and saved. */
+/** Per-conversation side panel lookup (belongs strictly to each conversation tab). */
+export function sidePanelFor(layout: Pick<DesktopState, "sidePanels" | "side">, scope: string | undefined): SidePanel {
+  if (!scope) return defaultSidePanel;
+  return layout.sidePanels[scope] ?? defaultSidePanel;
+}
+export function updateSidePanelFor(scope: string | undefined, change: (panel: SidePanel) => SidePanel) {
+  if (!scope) return;
+  const current = state.sidePanels[scope] ?? defaultSidePanel;
+  const next = normalizedSide(change(current));
+  if (next === current) return;
+  const sidePanels = { ...state.sidePanels, [scope]: next };
+  const isActive = activeScopeOf(state) === scope;
+  setDesktop(isActive ? { sidePanels, side: next } : { sidePanels });
+}
+/** The active conversation's side panel (legacy accessor kept for compatibility). */
+export const sidePanel = (layout: Pick<DesktopState, "side" | "sidePanels" | "active" | "split" | "panes"> = state) => {
+  const scope = activeScopeOf(layout);
+  return scope ? sidePanelFor(layout, scope) : layout.side;
+};
+/** Changes the active conversation's side panel; the result is made whole (normalizedSide) and saved. */
 export function updateSidePanel(change: (panel: SidePanel) => SidePanel) {
+  const scope = activeScopeOf(state);
+  if (scope) { updateSidePanelFor(scope, change); return; }
   const side = change(state.side);
   if (side !== state.side) setDesktop({ side });
+}
+/** Remove a tab from this window (cross-window transfer or tear-off) and return its serialized side panel. */
+export function detachTabState(view: ChatView, tab: ChatTarget): { tab: WindowTabSummary; sidePanel?: SidePanel } {
+  const scope = sessionScopeKey(tab);
+  const panel = scope ? state.sidePanels[scope] : undefined;
+  const summary: WindowTabSummary = {
+    workspaceId: tab.workspaceId,
+    sessionId: tab.sessionId,
+    title: tab.title,
+    ...(tab.draft ? { draft: true as const } : {}),
+    ...(tab.special ? { special: tab.special } : {}),
+  };
+  closeChatTab(view, tab);
+  return { tab: summary, ...(panel ? { sidePanel: panel } : {}) };
+}
+/** Receive a tab transferred from another window into the active pane at `insertIndex`. */
+export function receiveTabState(payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }, targetView?: ChatView) {
+  const chat = target(payload.tab);
+  if (!chat) return;
+  const view: ChatView = targetView ?? (state.split ? state.active : "primary");
+  const scope = sessionScopeKey(chat);
+  if (scope && payload.sidePanel !== undefined) {
+    setDesktop({ sidePanels: { ...state.sidePanels, [scope]: sidePanelOf(payload.sidePanel) } });
+  }
+  placeChatTab(chat, view, payload.insertIndex);
+  focusChat(view);
+}
+export function removeTabByTarget(targetChat: { workspaceId: string; sessionId: string; special?: SpecialTabKind }) {
+  const probe: ChatTarget = { workspaceId: targetChat.workspaceId, sessionId: targetChat.sessionId, title: "", ...(targetChat.special ? { special: targetChat.special } : {}) };
+  const inView = tabIn(state, probe);
+  if (inView) closeChatTab(inView, probe);
 }
 export function orderProjects<T extends { id: string }>(
   projects: T[],

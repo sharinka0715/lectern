@@ -70,7 +70,7 @@ try {
   let launched = await launch('zh-CN'), page = launched.page;
   app = launched.app;
   // Verify Usage is completely separated from Settings.
-  await page.locator('.activity-bar').getByRole('button', { name: '界面与连接设置', exact: true }).click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: '界面与连接设置', exact: true }).click();
   const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.waitFor();
   assert.equal(await settings.locator('nav').getByRole('button', { name: '用量统计', exact: true }).count(), 0, 'Usage is not inside Settings');
@@ -78,7 +78,8 @@ try {
   await settings.waitFor({ state: 'detached' });
 
   const usage = page.getByRole('region', { name: '用量统计', exact: true });
-  await page.locator('.activity-bar').getByRole('button', { name: '用量统计', exact: true }).click();
+  await page.locator('.sidebar-footer .sidebar-footer-more').click();
+  await page.locator('.context-menu').getByRole('menuitem', { name: '用量统计', exact: true }).click();
   await usage.waitFor();
   const tile = label => usage.locator('.usage-tile', { hasText: label }).locator('strong');
   // 30 days: Claude Code 4 + 2 + 1, Codex 0.55 (its repeated count once, 100k cached at $0.5 a million), Antigravity 3 dollars;
@@ -106,8 +107,12 @@ try {
   await app.close();
 
   launched = await launch('en'); app = launched.app; page = launched.page;
-  await page.locator('.activity-bar').getByRole('button', { name: 'Usage', exact: true }).click();
   const english = page.getByRole('region', { name: 'Usage', exact: true });
+  if (!await english.isVisible().catch(() => false)) {
+    if (!await page.locator('#workspace-sidebar').isVisible()) await page.locator('.nav-handle').click();
+    await page.locator('.sidebar-footer .sidebar-footer-more').click();
+    await page.locator('.context-menu').getByRole('menuitem', { name: 'Usage', exact: true }).click();
+  }
   await english.waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.usage-machines li[data-state="ok"]').length === 3);
   await english.getByLabel('Time range').selectOption('all');

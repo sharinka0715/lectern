@@ -290,11 +290,11 @@ try {
   const defaultRows = await measureRows();
   assert.equal(defaultRows.font, 18, "the default interface font size");
   // The folder's newest conversation opened at launch has a tab too: closing the others leaves this one alone.
-  const shownTab = pane("primary").locator('.chat-tab[data-shown]');
-  if (await pane("primary").locator(".chat-tab").count() > 1) {
+  const shownTab = page.locator('.window-tabs .chat-tab[data-shown]');
+  if (await page.locator('.window-tabs .chat-tab').count() > 1) {
     await shownTab.click({ button: "right" });
     await page.getByRole("menuitem", { name: "关闭其他页签" }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 1);
+    await page.waitForFunction(() => document.querySelectorAll('.window-tabs .chat-tab').length === 1);
   }
   await expectText("primary", 0);
   // One conversation on screen: dragging it cannot split off a copy of itself.
@@ -320,7 +320,7 @@ try {
   await pane("secondary").waitFor({ state: "detached" });
   await expectText("primary", 0);
   // The merged pane keeps both conversations as tabs; the moved one shows.
-  assert.deepEqual(await pane("primary").locator(".chat-tab").count(), 2);
+  assert.deepEqual(await page.locator('.window-tabs .chat-tab').count(), 2);
   results.dragMerge = true;
   await dragChat(1, "right");
   await expectText("primary", 0);
@@ -574,6 +574,7 @@ try {
   await slider.press("Home");
   assert.equal(await slider.getAttribute("aria-valuetext"), "80%");
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ui-spacing")), "0.8");
+  if (!await page.locator("#workspace-sidebar").isVisible()) await page.locator(".nav-handle").click();
   near(await row(0).evaluate(el => el.getBoundingClientRect().height), spacing.session * 15 / 18 * 0.8, "row at 80% after the slider");
   await page.screenshot({ path: path.join(output, "row-spacing-80.png") });
   for (const id of ["fontSize", "rowSpacing"]) {

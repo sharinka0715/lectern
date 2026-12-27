@@ -81,11 +81,29 @@ interface Entry { item: SessionActivity; stamp?: string; settledRead?: boolean; 
   /** Intentional long-running daemon (IsDaemon: true) not expected to finish before the reply ends. */
   daemon?: boolean;
   /** Ended by an out-of-band sample (agy's database) rather than a transcript record. */
-  sampledEnd?: boolean }
+  sampledEnd?: boolean;
+  /** Retained lifecycle record for folding even after `entries` evicts older finished items at 128. */
+  life: TaskLifecycle }
+interface TaskLifecycle {
+  kind: ActivityKind;
+  taskId?: string;
+  background?: boolean;
+  daemon?: boolean;
+  recurring?: boolean;
+  status: ActivityState;
+  startedAt?: string;
+  resumedAt?: string;
+  endedAt?: string;
+  endedByNotice?: boolean;
+}
+interface NoticeEnd { taskId: string; finite: boolean; startedAt?: string }
 type NoticeSource = 'enqueue' | 'remove' | 'delivery';
 export class SessionActivityStore {
   private entries = new Map<string, Entry>();
   private byTask = new Map<string, Entry>();
+  private lifecycles = new Map<string, TaskLifecycle>();
+  private lifecycleByTask = new Map<string, TaskLifecycle>();
+  private noticeEnds = new Map<string, NoticeEnd>();
   private controls = new Map<string, { tool: string; task?: string }>();
   /** SendMessage calls by tool_use id and the agent they address: the notification
    * that ends a resumed run names the call that resumed it, not the launch. */
@@ -140,26 +158,55 @@ export class SessionActivityStore {
 
   get active() { return [...this.entries.values()].some(e => e.item.status === 'running'); }
 
+  /** Whether any tool in `toolIds` started or resumed a finite (non-daemon, non-recurring) background
+   * task/subagent still running at `at` (or still running now when `at` is undefined). When `completedNoticeIds`
+   * is given (intra-turn check), tasks whose completion notice already arrived before `at` are treated as ended. */
+  hasPendingFiniteBackground(toolIds: Iterable<string>, at?: string, completedNoticeIds?: ReadonlySet<string>): boolean {
+    const atMs = at ? Date.parse(at) : NaN;
+    const completedTasks = completedNoticeIds ? new Set<string>() : undefined;
+    if (completedNoticeIds && completedTasks) {
+      for (const nid of completedNoticeIds) {
+        const end = this.noticeEnds.get(nid);
+        if (end?.taskId) completedTasks.add(end.taskId);
+      }
+    }
+    for (const id of toolIds) {
+      const life = this.lifecycles.get(id) ?? (this.messageCalls.has(id) ? this.lifecycleByTask.get(this.messageCalls.get(id)!) : undefined);
+      if (!life || !life.background || life.daemon || life.recurring) continue;
+      if (life.kind !== 'shell' && life.kind !== 'schedule' && life.kind !== 'agent') continue;
+      if (life.taskId && completedTasks?.has(life.taskId)) continue;
+      if (life.status === 'running') {
+        const resumedMs = life.resumedAt ? Date.parse(life.resumedAt) : NaN;
+        if (Number.isFinite(atMs) && Number.isFinite(resumedMs) && resumedMs >= atMs) continue;
+        return true;
+      }
+      const endMs = life.endedAt ? Date.parse(life.endedAt) : NaN;
+      if (completedTasks) {
+        if (life.endedByNotice) {
+          if (!Number.isFinite(atMs) || !Number.isFinite(endMs) || endMs >= atMs) return true;
+        } else if (Number.isFinite(atMs) && Number.isFinite(endMs) && endMs > atMs) return true;
+      } else if (Number.isFinite(atMs) && Number.isFinite(endMs) && endMs >= atMs) return true;
+    }
+    return false;
+  }
+
+  /** Whether any delivery notice in `noticeIds` ended/fired a finite (non-daemon, non-recurring) background task
+   * that started at or before `beforeAt` (or an unclaimed task with a terminal status from an earlier page). */
+  isFiniteBackgroundWakeup(noticeIds: Iterable<string>, beforeAt?: string): boolean {
+    const beforeMs = beforeAt ? Date.parse(beforeAt) : NaN;
+    for (const nid of noticeIds) {
+      const end = this.noticeEnds.get(nid);
+      if (!end?.finite) continue;
+      const startMs = end.startedAt ? Date.parse(end.startedAt) : NaN;
+      if (!Number.isFinite(beforeMs) || !Number.isFinite(startMs) || startMs <= beforeMs) return true;
+    }
+    return false;
+  }
+
   /** Whether any tool in `toolIds` started or resumed a non-daemon background task/subagent that had not
    * ended before `nextTurnAt` (or is still running when `nextTurnAt` is undefined). */
   pendingBackgroundFor(toolIds: Iterable<string>, nextTurnAt?: string): boolean {
-    const nextMs = nextTurnAt ? Date.parse(nextTurnAt) : NaN;
-    for (const id of toolIds) {
-      const entry = this.entries.get(id) ?? (this.messageCalls.has(id) ? this.byTask.get(this.messageCalls.get(id)!) : undefined);
-      if (!entry) continue;
-      const item = entry.item;
-      if (!item.background || entry.daemon || item.schedule?.daemon) continue;
-      if (item.kind !== 'shell' && item.kind !== 'schedule' && item.kind !== 'agent') continue;
-      if (item.status === 'running') {
-        const resumedMs = item.resumedAt ? Date.parse(item.resumedAt) : NaN;
-        if (Number.isFinite(nextMs) && Number.isFinite(resumedMs) && resumedMs >= nextMs) continue;
-        return true;
-      }
-      const end = entry.firstEnd ?? item.endedAt;
-      const endMs = end ? Date.parse(end) : NaN;
-      if (Number.isFinite(nextMs) && Number.isFinite(endMs) && endMs >= nextMs) return true;
-    }
-    return false;
+    return this.hasPendingFiniteBackground(toolIds, nextTurnAt);
   }
 
   /** Background agents whose run was going at `at` and has ended since. A resumed
@@ -221,13 +268,15 @@ export class SessionActivityStore {
         for (const notice of notices(contentText(r.content), true)) this.notification(notice, at, r.operation);
       }
       if (r.type === 'user' && object(r.origin).kind === 'task-notification') {
-        for (const notice of notices(contentText(message.content), false)) this.notification(notice, at, 'delivery');
+        const noticeId = string(r.uuid);
+        for (const notice of notices(contentText(message.content), false)) this.notification(notice, at, 'delivery', noticeId);
       }
       // Absorbed into a running turn: some versions keep only this record (with the enqueue time).
       const attached = object(r.attachment);
       if (r.type === 'attachment' && attached.type === 'queued_command' &&
           (attached.commandMode === 'task-notification' || object(attached.origin).kind === 'task-notification')) {
-        for (const notice of notices(contentText(attached.prompt), false)) this.notification(notice, timestamp(attached.timestamp) ?? at, 'delivery');
+        const noticeId = string(r.uuid);
+        for (const notice of notices(contentText(attached.prompt), false)) this.notification(notice, timestamp(attached.timestamp) ?? at, 'delivery', noticeId);
       }
       if (r.type === 'progress') {
         const data = object(r.data);
@@ -260,7 +309,11 @@ export class SessionActivityStore {
               maxRuns: number(input.max_runs), daemon: input.daemon === true || undefined, runs: 0 }).filter(([, value]) => value !== undefined)) }) };
           const timerCondition = kind === 'schedule' ? string(input.timer_condition, 160) : undefined;
           const daemon = (kind === 'shell' || kind === 'schedule') && input.daemon === true;
-          this.entries.set(b.id, { item, ...(timerCondition && { timerCondition }), ...(daemon && { daemon }) });
+          const life: TaskLifecycle = { kind, background: item.background, daemon: daemon || undefined,
+            recurring: kind === 'schedule' && !!item.schedule?.cron || undefined, status: 'running', startedAt: at };
+          this.lifecycles.set(b.id, life);
+          if (this.lifecycles.size > 4096) this.lifecycles.delete(this.lifecycles.keys().next().value!);
+          this.entries.set(b.id, { item, life, ...(timerCondition && { timerCondition }), ...(daemon && { daemon }) });
         } else if (kind === 'agent' && this.entries.get(b.id)?.item.title === t('core.subagent') && string(input.description, 240)) {
           // The same call again, now with what names it (Codex CLI's function-tools subagent: its nickname comes with its start).
           this.entries.get(b.id)!.item.title = string(input.description, 240)!;
@@ -302,8 +355,11 @@ export class SessionActivityStore {
   private bind(entry: Entry, id: unknown, at?: string) {
     if (activityTaskId(id) && (!entry.item.taskId || entry.item.taskId === id)) {
       entry.item.taskId = id;
+      entry.life.taskId = id;
       if (at) entry.boundAt ??= at;
       this.byTask.set(id, entry);
+      this.lifecycleByTask.set(id, entry.life);
+      if (this.lifecycleByTask.size > 4096) this.lifecycleByTask.delete(this.lifecycleByTask.keys().next().value!);
     }
   }
   /** Antigravity timers with TimerCondition ('any' or a sender id) cancel silently when a matching system message arrives. */
@@ -344,7 +400,7 @@ export class SessionActivityStore {
     this.unclaimed.set(task, { status, ...(at && { at }), ...(summary && { summary: summary.slice(0, 3072) }), ...(exitCode !== undefined && { exitCode }) });
     if (this.unclaimed.size > 256) this.unclaimed.delete(this.unclaimed.keys().next().value!);
   }
-  private finish(entry: Entry, status: ActivityState, at?: string) {
+  private finish(entry: Entry, status: ActivityState, at?: string, byNotice = false) {
     if (status === 'running' || entry.item.status !== 'running') return false;
     // Observed before the latest resume: it ended the run before that one.
     if (at && entry.item.resumedAt && at < entry.item.resumedAt) return false;
@@ -354,6 +410,9 @@ export class SessionActivityStore {
     // Ending again after an interim notification: the run ended at the first.
     if (!entry.waiting) entry.firstEnd = at;
     entry.waiting = false;
+    entry.life.status = status;
+    entry.life.endedAt = entry.firstEnd ?? at;
+    entry.life.endedByNotice = byNotice || undefined;
     return true;
   }
   /** SendMessage to a finished or stopped subagent starts a new run of it. A
@@ -370,6 +429,10 @@ export class SessionActivityStore {
     item.status = 'running';
     item.endedAt = undefined;
     entry.waiting = false;
+    entry.life.status = 'running';
+    entry.life.resumedAt = item.resumedAt;
+    entry.life.endedAt = undefined;
+    entry.life.endedByNotice = undefined;
     item.resumes = (item.resumes ?? 0) + 1;
     item.updatedAt = at ?? item.updatedAt;
     // Its transcript grows again: sample it like any running task.
@@ -422,11 +485,27 @@ export class SessionActivityStore {
     item.tokens = number(detail.totalTokens) ?? number(usage.total_tokens) ?? item.tokens;
     if (!b.is_error && (item.kind !== 'agent' && activityTaskId(backgroundId) || detail.isAsync === true || detail.status === 'async_launched')) {
       item.background = true;
+      entry.life.background = true;
       return;
     }
     if (text) item.summary = text.slice(0, 3072);
     if (typeof detail.exitCode === 'number') item.exitCode = detail.exitCode;
     this.finish(entry, detail.interrupted === true ? 'stopped' : b.is_error ? 'failed' : 'completed', at);
+  }
+
+  private recordNoticeEnd(noticeId: string, task: string, raw: string, life?: TaskLifecycle) {
+    const nativeStatus = statusFor(xmlValue(raw, 'status'));
+    const summary = xmlValue(raw, 'summary') ?? '';
+    let finite: boolean;
+    if (life) {
+      const finiteKind = (life.kind === 'shell' || life.kind === 'schedule' || life.kind === 'agent') && !life.daemon && !life.recurring;
+      const onceFired = nativeStatus === undefined && life.kind === 'schedule' && !life.recurring && !!xmlValue(raw, 'event');
+      finite = finiteKind && (onceFired || nativeStatus !== undefined && nativeStatus !== 'running');
+    } else {
+      finite = nativeStatus !== undefined && nativeStatus !== 'running' && !/^Scheduled prompt finished\b/.test(summary);
+    }
+    this.noticeEnds.set(noticeId, { taskId: task, finite, ...(life?.startedAt && { startedAt: life.startedAt }) });
+    if (this.noticeEnds.size > 4096) this.noticeEnds.delete(this.noticeEnds.keys().next().value!);
   }
 
   /**
@@ -436,13 +515,15 @@ export class SessionActivityStore {
    * carries the enqueue time). It applies once, at its first observation, so a
    * late delivery never ends a run that a resume started meanwhile.
    */
-  private notification(xml: string, at: string | undefined, source: NoticeSource) {
+  private notification(xml: string, at: string | undefined, source: NoticeSource, noticeId?: string) {
     const raw = xml.trim();
     if (!raw.startsWith('<task-notification>') || !raw.endsWith('</task-notification>')) return;
     const task = xmlValue(raw, 'task-id'), tool = xmlValue(raw, 'tool-use-id');
     if (!activityTaskId(task)) return;
     if (source !== 'remove') this.cancelTimersForMessage(task, at);
     const entry = this.byTask.get(task) ?? (tool ? this.entries.get(tool) : undefined);
+    const life = entry?.life ?? this.lifecycleByTask.get(task) ?? (tool ? this.lifecycles.get(tool) : undefined);
+    if (source === 'delivery' && noticeId) this.recordNoticeEnd(noticeId, task, raw, life);
     if (!entry) { if (source !== 'remove') this.unclaim(task, raw, at); return; }
     if (tool && tool !== entry.item.id && this.messageCalls.get(tool) !== task || entry.item.taskId && entry.item.taskId !== task) return;
     const fingerprint = raw.length + ':' + raw.slice(0, 2048);
@@ -481,7 +562,7 @@ export class SessionActivityStore {
       entry.settledRead = false;
       entry.attempts = 0;
     }
-    if (this.finish(entry, status, at)) { entry.waiting = interim; entry.sampledEnd = false; }
+    if (this.finish(entry, status, at, true)) { entry.waiting = interim; entry.sampledEnd = false; }
     item.summary = expiry ?? (result || summary)?.slice(0, 3072) ?? item.summary;
     const exitCode = summary && item.kind !== 'agent' ? exitCodeOf(summary) : undefined;
     if (exitCode !== undefined) item.exitCode = exitCode;

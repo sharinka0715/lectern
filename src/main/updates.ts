@@ -19,7 +19,7 @@ export function packageRepository(): string | undefined {
   } catch { return undefined; }
 }
 
-export function createUpdates(options: { window(): BrowserWindow | undefined; automated: boolean; demo: boolean }) {
+export function createUpdates(options: { window(): BrowserWindow | undefined; publish?: (state: import('../shared/update-check').UpdateState) => void; automated: boolean; demo: boolean }) {
   const apiOverride = process.env.LECTERN_UPDATE_API;
   const insecure = !!apiOverride && loopback.test(apiOverride);
   const updates = new UpdateService({
@@ -35,7 +35,7 @@ export function createUpdates(options: { window(): BrowserWindow | undefined; au
     platform: process.platform, arch: process.arch,
     linuxFormat: process.env.APPIMAGE || !app.isPackaged ? 'appimage' : 'deb',
     locale: process.env.LECTERN_LOCALE || 'zh-CN',
-    publish: state => options.window()?.webContents.send('lectern:update-state', state),
+    publish: state => options.publish ? options.publish(state) : options.window()?.webContents.send('lectern:update-state', state),
     reveal: file => { if (process.env.LECTERN_UPDATE_NO_REVEAL !== '1') shell.showItemInFolder(file); },
     open: file => (process.env.LECTERN_UPDATE_NO_REVEAL === '1' ? Promise.resolve('') : shell.openPath(file)),
     openExternal: url => { if (process.env.LECTERN_UPDATE_NO_REVEAL !== '1') void shell.openExternal(url); },

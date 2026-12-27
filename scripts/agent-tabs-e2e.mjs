@@ -75,10 +75,12 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
-  const tab = name => page.getByRole('tab', { name, exact: true });
+  const cliIdOf = name => ({ 'Claude Code': 'claude', Antigravity: 'agy', Codex: 'codex' })[name] ?? name;
+  const tab = name => page.locator(`.hs-view[data-view="${cliIdOf(name)}"]`);
   const folders = () => page.locator('.sidebar .workspace-row[data-workspace-id]').evaluateAll(rows => rows.map(row => row.dataset.workspaceId));
-  const selectedTab = () => page.locator('.agent-tab[aria-selected="true"]').innerText();
+  const selectedTab = () => page.locator('.hs-view[aria-checked="true"]').getAttribute('data-view').then(v => ({ claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex' })[v] ?? v);
   const pane = view => page.locator(`.desk-pane[data-view="${view}"]`);
+  const paneTabs = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]`);
   const ready = (view, timeout = 30000) => page.waitForFunction(view => {
     const el = document.querySelector(`.desk-pane[data-view="${view}"] form.composer textarea`);
     return el && !el.matches(':disabled, [aria-disabled="true"]');
@@ -90,11 +92,12 @@ try {
   };
   /** A pane's tab of `agent`'s conversation (one a pane here), shown. */
   const showTab = async (view, agent) => {
-    await pane(view).locator('.chat-tab', { has: page.locator(`.chat-tab-agent[data-agent="${agent}"]`) }).locator('.chat-tab-main').click();
-    await pane(view).locator(`.chat-tab[data-shown] .chat-tab-agent[data-agent="${agent}"]`).waitFor();
+    await paneTabs(view).filter({ has: page.locator(`.chat-tab-agent[data-agent="${agent}"]`) }).locator('.chat-tab-main').click();
+    await paneTabs(view).filter({ has: page.locator(`.chat-tab-agent[data-agent="${agent}"]`) }).filter({ has: page.locator('[data-shown], :scope[data-shown]') }).first().waitFor().catch(() =>
+      page.locator(`.window-tabs .chat-tab[data-pane="${view}"][data-shown] .chat-tab-agent[data-agent="${agent}"]`).waitFor());
   };
   /** Each tab of a pane by its CLI's mark: whether its conversation is at work (its status dot). */
-  const atWork = view => pane(view).locator('.chat-tab').evaluateAll(tabs => Object.fromEntries(tabs.map(tab =>
+  const atWork = view => paneTabs(view).evaluateAll(tabs => Object.fromEntries(tabs.map(tab =>
     [tab.querySelector('.chat-tab-agent')?.dataset.agent ?? '?', !!tab.querySelector('.session-status-dot.state-working')]).sort()));
   /** Waits until `read()` gives `expected` (compared as JSON), then fails with what it gave last. */
   const settled = async (what, read, expected, timeout = 30000) => {
@@ -146,9 +149,9 @@ try {
     await pane('secondary').locator('article.message-assistant', { hasText: 'Saved reply from Claude Code.' }).waitFor();
     assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
     await pane('primary').locator('article.message-assistant').first().click();
-    await page.waitForFunction(() => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === 'Antigravity');
+    await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'agy');
     await pane('secondary').locator('article.message-assistant').first().click();
-    await page.waitForFunction(() => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === 'Claude Code');
+    await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'claude');
 
     step('Claude Code resumed beside it: the offline fixture runs the saved conversation');
     await pane('secondary').getByRole('button', { name: '续接会话', exact: true }).click();
@@ -176,7 +179,7 @@ try {
     assert.deepEqual(await mentions('primary', 'Claude'), []);
     assert.deepEqual(await mentions('secondary', 'Antigravity'), []);
     // Each tab's mark (shown once the tabs are of both CLIs) is its own conversation's CLI.
-    const marks = view => pane(view).locator('.chat-tab[data-shown] .chat-tab-agent').evaluateAll(images => images.map(image => image.dataset.agent));
+    const marks = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]:is([data-shown], [data-split-secondary]) .chat-tab-agent`).evaluateAll(images => images.map(image => image.dataset.agent));
     assert.ok(['[]', '["agy"]'].includes(JSON.stringify(await marks('primary'))), JSON.stringify(await marks('primary')));
     assert.ok(['[]', '["claude"]'].includes(JSON.stringify(await marks('secondary'))), JSON.stringify(await marks('secondary')));
     // The command center offers to bind a tmux session to the Claude Code conversation only (Antigravity CLI's backend
@@ -234,12 +237,12 @@ try {
       await pane('secondary').locator('article.message-assistant', { hasText: 'REPLY to: hello codex' }).waitFor({ timeout: 40000 });
       assert.match(await pane('primary').innerText(), /REPLY to: hello agy/);
       // Each pane's tab shows its own CLI's mark; the side bar's tab follows the pane in front.
-      const mark = view => pane(view).locator('.chat-tab[data-shown] .chat-tab-agent').getAttribute('data-agent');
+      const mark = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]:is([data-shown], [data-split-secondary]) .chat-tab-agent`).getAttribute('data-agent');
       assert.deepEqual([await mark('primary'), await mark('secondary')], ['agy', 'codex']);
       await pane('primary').locator('article.message-assistant').first().click();
-      await page.waitForFunction(() => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === 'Antigravity');
+      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'agy');
       await pane('secondary').locator('article.message-assistant').first().click();
-      await page.waitForFunction(() => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === 'Codex');
+      await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'codex');
       // Neither conversation names another CLI (the tab strip, which names them all to switch, aside).
       for (const [view, words] of [['primary', ['Claude', 'Codex']], ['secondary', ['Claude', 'Antigravity']]])
         for (const word of words) assert.deepEqual(await mentions(view, word), [], `${view}: ${word}`);
@@ -253,8 +256,8 @@ try {
       // side bar into the pane in front.
       await showAgentView(page, 'Claude Code');
       await openKept(page, claudeChat);
-      await pane('secondary').locator('.chat-tab[data-shown] .chat-tab-agent[data-agent="claude"]').waitFor();
-      assert.equal(await pane('secondary').locator('.chat-tab').count(), 2);
+      await page.locator('.window-tabs .chat-tab[data-pane="secondary"][data-shown] .chat-tab-agent[data-agent="claude"]').waitFor();
+      assert.equal(await paneTabs('secondary').count(), 2);
     }
     await sendIn('primary', 'TABHOLD agy');
     await pane('primary').locator('article.message-assistant', { hasText: agyText }).waitFor({ timeout: 40000 });
@@ -332,11 +335,12 @@ try {
     await sidebarStates({ Antigravity: 'idle', 'Claude Code': 'idle', Codex: 'idle' });
     // The pane in front as before: the side bar on its CLI.
     await pane('secondary').locator('article.message-assistant').first().click();
-    await page.waitForFunction(name => document.querySelector('.agent-tab[aria-selected="true"]')?.textContent === name, codex ? 'Codex' : 'Claude Code');
+    await page.waitForFunction(view => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === view, codex ? 'codex' : 'claude');
 
     step('discover conversations on the Antigravity tab: Antigravity CLI\'s history');
     await tab('Antigravity').click();
-    await page.getByRole('button', { name: '发现会话' }).click();
+    await page.getByRole('button', { name: '更多操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '发现会话', exact: true }).click();
     const discover = page.locator('dialog[open]');
     assert.equal(await discover.locator('[data-discover-agent]').innerText(), 'Antigravity');
     await discover.locator('.discover-machine[data-machine="local"]').click();
@@ -349,7 +353,8 @@ try {
     if (codex) {
       step('discover conversations on the Codex tab: Codex CLI\'s history');
       await tab('Codex').click();
-      await page.getByRole('button', { name: '发现会话' }).click();
+      await page.getByRole('button', { name: '更多操作', exact: true }).click();
+      await page.getByRole('menuitem', { name: '发现会话', exact: true }).click();
       const dialog = page.locator('dialog[open]');
       assert.equal(await dialog.locator('[data-discover-agent]').innerText(), 'Codex');
       await dialog.locator('.discover-machine[data-machine="local"]').click();
@@ -363,7 +368,7 @@ try {
     console.error('FAILED', error?.message ?? error);
     console.error('DIALOG', await page.evaluate(() => document.querySelector('dialog[open]')?.textContent?.slice(0, 600)).catch(() => ''));
     for (const view of ['primary', 'secondary']) console.error(view.toUpperCase(), (await pane(view).innerText().catch(() => '')).slice(-600));
-    console.error('SIDEBAR', JSON.stringify(await page.evaluate(() => ({ view: document.querySelector('.agent-tab[aria-selected="true"]')?.textContent,
+    console.error('SIDEBAR', JSON.stringify(await page.evaluate(() => ({ view: document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('aria-label'),
       shown: !!document.querySelector('#workspace-sidebar')?.checkVisibility(),
       rows: [...document.querySelectorAll('.session-row')].map(row => [row.dataset.sessionId, row.className, row.dataset.status, row.querySelector('.session-title')?.textContent]) })).catch(() => ({}))));
     // Every pane of the app's tmux server: what each CLI showed last.

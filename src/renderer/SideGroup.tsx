@@ -1,8 +1,9 @@
 import { Activity, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
-import { Activity as ActivityIcon, Columns2, Ellipsis, File, FileCode, FileImage, FileJson, FileText, FolderOpen, PanelRightClose, Paperclip, Rows2 } from "lucide-react";
+import { Activity as ActivityIcon, Check, Columns2, Ellipsis, File, FileCode, FileImage, FileJson, FileText, FolderOpen, PanelRightClose, Paperclip, Rows2 } from "lucide-react";
 import { showContextMenu, type MenuEntry } from "./ContextMenu";
 import { prefersReducedMotion } from "./content-fade";
-import { updateSidePanel, useDesktopState, type SidePanel, type SideTab } from "./desktop-state";
+import { updateSidePanelFor, useDesktopState, type SidePanel, type SideTab } from "./desktop-state";
+import type { SessionLayoutPreference, SessionPanelMode } from "./tabs/session-layout";
 import { fileKind, type FileKind } from "./file-kind";
 import { feedOf, openedJustNow, useSideFeed, type ChatFeed } from "./side-feed";
 import { SideContent, taskItem } from "./SideContent";
@@ -23,7 +24,9 @@ const signature = (item: ReturnType<typeof taskItem>) => item ? [item.status, it
 const TAB_ENTER_MS = 400;
 
 interface Props {
+  scope: string;
   panel: SidePanel;
+  mode: SessionPanelMode;
   index: 0 | 1;
   style?: CSSProperties;
   /** A low panel: only the strip shows. */
@@ -74,10 +77,11 @@ function stripTab(tab: SideTab, panel: SidePanel, feed: ChatFeed | undefined, ow
  * reads nothing again and keeps its scroll. Tabs drag along the strip, to the other group, or to this group's lower
  * (or right) edge to split it off.
  */
-export function SideGroupView({ panel, index, style, folded, columns, wide, last, kept }: Props) {
+export function SideGroupView({ scope, panel, mode, index, style, folded, columns, wide, last, kept }: Props) {
   const group = panel.groups[index]!, active = panel.active === index, two = panel.groups.length > 1;
   const state = useDesktopState(), feed = useSideFeed();
   const owners = ownersShown(panel);
+  const mutate = (change: (current: SidePanel) => SidePanel) => updateSidePanelFor(scope, change);
   const tabs = group.tabs.map(tab => {
     const chat = feedOf(feed, tab.owner);
     return stripTab(tab, panel, chat, owners, tab.owner ? chat?.title || tabTitle(state, { ...tab.owner, title: "" }) || t("app.chat") : "", group.shown === tab.key && !folded);
@@ -98,21 +102,22 @@ export function SideGroupView({ panel, index, style, folded, columns, wide, last
   // The group used last is the active one (what opens goes there); its strip's own keys (split, more, hide) do not count.
   const activate = (event: React.SyntheticEvent) => {
     if (active || (event.target as Element).closest?.(".side-actions")) return;
-    updateSidePanel(panel => panel.groups.length > 1 ? { ...panel, active: index } : panel);
+    mutate(panel => panel.groups.length > 1 ? { ...panel, active: index } : panel);
   };
-  const split = (key: string, direction: SidePanel["direction"]) => updateSidePanel(panel => splitSide(panel, key, direction));
+  const split = (key: string, direction: SidePanel["direction"]) => mutate(panel => splitSide(panel, key, direction));
+  const setLayoutPref = (layout: SessionLayoutPreference) => mutate(panel => ({ ...panel, layout: layout === "auto" ? undefined : layout }));
   function tabMenu(event: React.MouseEvent, key: string) {
     const tab = group.tabs.find(item => item.key === key);
     if (!tab) return;
     const alone = !two && group.tabs.length < 2;
     const entries: (MenuEntry | false | "separator")[] = [
-      !!tab.preview && { label: t("files.keepOpen"), onSelect: () => updateSidePanel(panel => keptSide(panel, key)) },
-      { label: t("files.closeTab"), onSelect: () => updateSidePanel(panel => closedSide(panel, key)) },
-      group.tabs.length > 1 && { label: t("files.closeOthers"), onSelect: () => updateSidePanel(panel => group.tabs.reduce((next, other) => other.key === key ? next : closedSide(next, other.key), panel)) },
+      !!tab.preview && { label: t("files.keepOpen"), onSelect: () => mutate(panel => keptSide(panel, key)) },
+      { label: t("files.closeTab"), onSelect: () => mutate(panel => closedSide(panel, key)) },
+      group.tabs.length > 1 && { label: t("files.closeOthers"), onSelect: () => mutate(panel => group.tabs.reduce((next, other) => other.key === key ? next : closedSide(next, other.key), panel)) },
       "separator",
       !two && !alone && { label: t("files.splitDown"), icon: <Rows2 size={14} />, onSelect: () => split(key, "rows") },
       !two && !alone && wide && { label: t("files.splitRight"), icon: <Columns2 size={14} />, onSelect: () => split(key, "columns") },
-      two && { label: t("files.moveToOtherGroup"), onSelect: () => updateSidePanel(panel => splitSide(panel, key)) },
+      two && { label: t("files.moveToOtherGroup"), onSelect: () => mutate(panel => splitSide(panel, key)) },
     ];
     showContextMenu(event, entries, tab.title);
   }
@@ -120,9 +125,13 @@ export function SideGroupView({ panel, index, style, folded, columns, wide, last
     const entries: (MenuEntry | false | "separator")[] = [
       !!shown && !two && group.tabs.length > 1 && { label: t("files.splitDown"), icon: <Rows2 size={14} />, onSelect: () => split(shown.key, "rows") },
       !!shown && !two && group.tabs.length > 1 && wide && { label: t("files.splitRight"), icon: <Columns2 size={14} />, onSelect: () => split(shown.key, "columns") },
-      !!shown && two && { label: t("files.moveToOtherGroup"), onSelect: () => updateSidePanel(panel => splitSide(panel, shown.key)) },
-      two && { label: t("files.joinGroups"), onSelect: () => updateSidePanel(mergedSide) },
-      two && wide && { label: t(panel.direction === "rows" ? "files.arrangeColumns" : "files.arrangeRows"), onSelect: () => updateSidePanel(flippedSide) },
+      !!shown && two && { label: t("files.moveToOtherGroup"), onSelect: () => mutate(panel => splitSide(panel, shown.key)) },
+      two && { label: t("files.joinGroups"), onSelect: () => mutate(mergedSide) },
+      two && wide && { label: t(panel.direction === "rows" ? "files.arrangeColumns" : "files.arrangeRows"), onSelect: () => mutate(flippedSide) },
+      "separator",
+      { label: t("files.layoutAuto"), icon: !panel.layout || panel.layout === "auto" ? <Check size={14} /> : undefined, onSelect: () => setLayoutPref("auto") },
+      { label: t("files.layoutSide"), icon: panel.layout === "side" ? <Check size={14} /> : <Columns2 size={14} />, onSelect: () => setLayoutPref("side") },
+      { label: t("files.layoutStack"), icon: panel.layout === "stack" ? <Check size={14} /> : <Rows2 size={14} />, onSelect: () => setLayoutPref("stack") },
     ];
     if (entries.some(Boolean)) showContextMenu(event, entries, t("files.more"));
   }
@@ -141,27 +150,27 @@ export function SideGroupView({ panel, index, style, folded, columns, wide, last
     aria-label={two ? t("files.sideGroup", { n: index + 1 }) : undefined} onPointerDownCapture={activate} onFocusCapture={activate}>
     <div className="side-tabbar">
       <TabStrip variant="doc" tabs={tabs} shown={group.shown ?? undefined} label={t("files.sideTabs")} focused={active}
-        onShow={key => updateSidePanel(panel => shownSide(panel, key))} onKeep={key => updateSidePanel(panel => keptSide(panel, key))}
-        onClose={key => updateSidePanel(panel => closedSide(panel, key))} onMenu={tabMenu}
+        onShow={key => mutate(panel => shownSide(panel, key))} onKeep={key => mutate(panel => keptSide(panel, key))}
+        onClose={key => mutate(panel => closedSide(panel, key))} onMenu={tabMenu}
         drag={{
           type: sideDragType,
           begin(data, key) { dragged = key; data.setData(sideDragType, key); data.effectAllowed = "move"; },
           end() { dragged = undefined; },
           read: data => data.getData(sideDragType) || undefined,
-          drop: (key, at) => updateSidePanel(panel => movedSide(panel, key, index, at)),
+          drop: (key, at) => mutate(panel => movedSide(panel, key, index, at)),
         }} />
       <div className="side-actions" role="toolbar" aria-label={t("workbench.editorActions")}>
         <button type="button" className="side-action" aria-label={t("files.split")} title={t("files.splitTitle")}
           disabled={!shown || !two && group.tabs.length < 2}
-          onClick={event => shown && (two ? updateSidePanel(panel => splitSide(panel, shown.key)) : split(shown.key, event.altKey && wide ? "columns" : "rows"))}>
+          onClick={event => shown && (two ? mutate(panel => splitSide(panel, shown.key)) : split(shown.key, event.altKey && wide ? "columns" : "rows"))}>
           {columns ? <Columns2 /> : <Rows2 />}</button>
         <button type="button" className="side-action" aria-label={t("files.more")} title={t("files.more")} aria-haspopup="menu" onClick={moreMenu}><Ellipsis /></button>
         {last && <button type="button" className="side-action" aria-label={t("files.hideSidePanel")} title={`${t("files.hideSidePanel")} (Ctrl+Alt+B)`}
-          onClick={() => updateSidePanel(panel => ({ ...panel, open: false }))}><PanelRightClose /></button>}
+          onClick={() => mutate(panel => ({ ...panel, open: false }))}><PanelRightClose /></button>}
       </div>
     </div>
     <div ref={body} className="side-body"
-      onDoubleClick={() => { const key = openedJustNow(); if (key && group.tabs.some(tab => tab.key === key && tab.preview)) updateSidePanel(panel => keptSide(panel, key)); }}
+      onDoubleClick={() => { const key = openedJustNow(); if (key && group.tabs.some(tab => tab.key === key && tab.preview)) mutate(panel => keptSide(panel, key)); }}
       onDragOver={event => { const at = dropAt(event); if (!at) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDrop(at); }}
       onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDrop(undefined); }}
       onDrop={event => {
@@ -169,10 +178,10 @@ export function SideGroupView({ panel, index, style, folded, columns, wide, last
         setDrop(undefined);
         if (!at || !key) return;
         event.preventDefault();
-        updateSidePanel(panel => at === "center" ? movedSide(panel, key, index) : splitSide(panel, key, at === "right" ? "columns" : "rows"));
+        mutate(panel => at === "center" ? movedSide(panel, key, index) : splitSide(panel, key, at === "right" ? "columns" : "rows"));
       }}>
       {group.tabs.filter(tab => tab.key === group.shown || kept.has(tab.key)).map(tab =>
-        <Activity key={tab.key} mode={tab.key === group.shown ? "visible" : "hidden"}><SideContent tab={tab} group={index} /></Activity>)}
+        <Activity key={tab.key} mode={tab.key === group.shown ? "visible" : "hidden"}><SideContent tab={tab} group={index} scope={scope} /></Activity>)}
       {drop && <div className="split-drop over side-drop" data-edge={drop} aria-hidden="true">{dropLabel}</div>}
     </div>
   </section>;

@@ -38,26 +38,45 @@
     titlebar-area-width,
     calc(100% - var(--safe-left) - var(--caption-right))
   );
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+  display: flex;
+  align-items: stretch;
   height: 100%;
+  padding-left: 8px;
 }
-.titlebar-start, .titlebar-end { display: flex; align-items: center; min-width: 0; }
-.titlebar-start { padding-left: 14px; }
-.titlebar-end { justify-content: flex-end; gap: 2px; padding-right: 8px; }
-.titlebar-center { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.titlebar-mark { width: 20px; height: 20px; flex: none; }
-.window-titlebar[data-platform="darwin"] .titlebar-start { padding-left: 4px; }
+.window-titlebar[data-platform="darwin"] .window-titlebar-safe { padding-left: 4px; }
+.titlebar-tabs-zone {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: calc(100% - 140px);
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.titlebar-drag-runway {
+  flex: 1 0 64px;
+  min-width: 64px;
+  -webkit-app-region: drag;
+}
+.titlebar-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding-right: 8px;
+}
+.titlebar-mark { width: 18px; height: 18px; flex: none; margin: auto 6px auto 4px; }
+.titlebar-new-tab { margin-bottom: 4px; flex: none; }
 .window-titlebar button { -webkit-app-region: no-drag; }
-/* Back, forward and the layout controls: square icon buttons. */
 .titlebar-button {
   display: grid;
   place-items: center;
   width: 28px;
   height: calc(26 * var(--ui-font-px));
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--rail-muted);
   transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--spring-bouncy-dur) var(--spring-bouncy);
@@ -65,8 +84,7 @@
 .titlebar-button:hover:not(:disabled) { background: var(--rail-hover); color: var(--rail-text); }
 .titlebar-button:active:not(:disabled) { scale: .92; transition: scale var(--dur-1) var(--ease-out); }
 .titlebar-button:disabled { opacity: .35; }
-.titlebar-button[data-on] { color: var(--rail-text); }
-.titlebar-center > .titlebar-button:nth-child(2) { margin-right: 6px; }
+.titlebar-button[data-on] { color: var(--rail-text); background: var(--rail-selected); }
 @media (display-mode: fullscreen) {
   .window-titlebar-safe {
     --safe-left: 0px;

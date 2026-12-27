@@ -87,9 +87,9 @@ try {
   // the 44 px title bar, the 48 px pane header with its border, and the 30 px status row under the input box. The
   // window now takes what today's chrome takes instead (title bar, tab bar, breadcrumbs and the status row with its
   // margin; their heights follow the font size), so the space above the terminal is what the checks expect.
-  const chrome = await page.evaluate(() => ['.window-titlebar', '.editor-tabbar', '.editor-breadcrumbs', '.composer-footnote']
+  const chrome = await page.evaluate(() => ['.window-titlebar', '.editor-breadcrumbs', '.composer-footnote']
     .reduce((sum, selector) => { const node = document.querySelector(selector);
-      return sum + node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop); }, 0));
+      return node ? sum + node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop) : sum; }, 0));
   const windowHeight = Math.round(940 - 123 + chrome);
   await resizeWindow(app, page, 1480, windowHeight);
   await page.waitForFunction(() => document.querySelector('.session-row.active')?.getAttribute('data-session-live') === 'true');
@@ -158,8 +158,7 @@ try {
   };
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
   // The activity bar stays at the left with the sidebar hidden.
-  const needed = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--conversation-width'))
-    + document.querySelector('.activity-bar').getBoundingClientRect().width) + 2 * (336 + 14);
+  const needed = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--conversation-width'))) + 2 * (336 + 14);
   for (const [width, roomy] of [[needed + 40, true], [needed - 40, false]]) {
     await windowWidth(width);
     await page.locator(roomy ? '.activity-float' : '.activity-float-pill').waitFor();
@@ -482,7 +481,7 @@ try {
   await layouts('split');
   // The narrowest side-by-side split (770 px; narrower stacks the panes): each pane is under 520 px.
   // Beside the sidebar and the activity bar.
-  const sidebarWidth = await page.evaluate(() => ['.sidebar', '.activity-bar'].reduce((sum, selector) => sum + document.querySelector(selector).getBoundingClientRect().width, 0));
+  const sidebarWidth = await page.evaluate(() => ['.sidebar'].reduce((sum, selector) => sum + (document.querySelector(selector)?.getBoundingClientRect().width ?? 0), 0));
   await windowWidth(Math.ceil(sidebarWidth) + 790);
   await page.locator('.split-workspace.divided[data-direction="columns"]').waitFor();
   await expand();

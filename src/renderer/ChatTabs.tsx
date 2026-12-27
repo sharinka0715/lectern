@@ -1,13 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { ChartColumn, Settings } from "lucide-react";
+import { ChartColumn, Columns2, ExternalLink, Settings } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, Workspace } from "../shared/types";
 import { cliName, t } from "../shared/i18n";
 import { workspaceAgent } from "./agents";
 import { otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
-  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, endChatDrag, focusChat, isSpecialTab, keepChatTab, openChat, placeChatTab,
-  draggedChatOf, sameChat, specialTabKind, splitChat, useDesktopState, type ChatTarget,
+  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, currentWindowId, detachTabState, draggedChatPayload, endChatDrag, focusChat, isSpecialTab, keepChatTab, openChat, placeChatTab,
+  receiveTabState, sameChat, specialTabKind, splitChat, useDesktopState, type ChatTarget,
 } from "./desktop-state";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
@@ -44,28 +44,52 @@ interface Props {
   /** Folder and machine of a tab's conversation, for its tooltip. */
   origin(workspace: Workspace): string;
   mac: boolean;
+  /** Chrome top window tab strip mode: displays both panes' tabs together and supports tear-off to new windows. */
+  chrome?: boolean;
 }
 
-/** The conversations open in a pane, as tabs above it (like a browser's): click to show, ×, the middle
- * button or the menu to close, drag to reorder, to the other pane, or to an edge to split. */
-export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snapshot, origin, mac }: Props) {
+/** Whether a dragend pointer landed clearly outside this browser window (triggering Chrome-style tear-off). */
+function outsideWindow(event: React.DragEvent<HTMLElement>, margin = 24): boolean {
+  const { screenX, screenY } = event;
+  if (!Number.isFinite(screenX) || !Number.isFinite(screenY) || (screenX === 0 && screenY === 0)) return false;
+  const left = window.screenX, top = window.screenY;
+  const right = left + window.outerWidth, bottom = top + window.outerHeight;
+  return screenX < left - margin || screenX > right + margin || screenY < top - margin || screenY > bottom + margin;
+}
+
+export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snapshot, origin, mac, chrome = false }: Props) {
   const prefs = useDesktopState();
   const observations = useObservations();
   const byId = new Map(workspaces.map(item => [item.id, item]));
-  // Tabs of folders this window does not list (the demo shares the user's preferences) stay unshown; special tabs always show.
-  const all = prefs.tabs[view], tabs = all.filter(tab => isSpecialTab(tab) || byId.has(tab.workspaceId));
-  const shown = prefs.panes[view];
-  const shownAt = tabIndex(tabs, shown);
+  const visibleFilter = (tab: ChatTarget) => isSpecialTab(tab) || byId.has(tab.workspaceId);
+  const primaryAll = prefs.tabs.primary, secondaryAll = prefs.split ? prefs.tabs.secondary : [];
+  const entries: { tab: ChatTarget; pane: ChatView }[] = chrome
+    ? [
+        ...primaryAll.filter(visibleFilter).map(tab => ({ tab, pane: "primary" as const })),
+        ...secondaryAll.filter(visibleFilter).map(tab => ({ tab, pane: "secondary" as const })),
+      ]
+    : prefs.tabs[view].filter(visibleFilter).map(tab => ({ tab, pane: view }));
+  const tabs = entries.map(entry => entry.tab);
+  const activeView: ChatView = chrome ? (prefs.split ? prefs.active : "primary") : view;
+  const shown = prefs.panes[activeView];
+  const secondaryShown = chrome && prefs.split ? prefs.panes[otherView(activeView)] : null;
+  const shownAt = entries.findIndex(entry => entry.pane === activeView && sameChat(entry.tab, shown));
   const agentOf = (tab: ChatTarget) => { const workspace = byId.get(tab.workspaceId); return workspace && workspaceAgent(workspace); };
-  // Claude Code and Antigravity conversations open side by side (either pane): each tab names its CLI.
   const tabKey = (tab: ChatTarget) => tab.workspaceId + "\n" + tab.sessionId;
-  const byKey = new Map(tabs.map(tab => [tabKey(tab), tab]));
-  // Showing a tab (a click, Ctrl+Tab) leaves it a preview tab or a kept one.
-  const show = (tab: ChatTarget) => { markNavigated(); openChat(view, tab, { keep: false }); focusChat(view); };
-  // Keyboard: the focused pane steps through its tabs.
+  const byKey = new Map(entries.map(entry => [tabKey(entry.tab), entry]));
+  const showEntry = (entry: { tab: ChatTarget; pane: ChatView }) => { markNavigated(); openChat(entry.pane, entry.tab, { keep: false }); focusChat(entry.pane); };
+  const closeEntry = (entry: { tab: ChatTarget; pane: ChatView }) => {
+    const remaining = prefs.tabs.primary.length + (prefs.split ? prefs.tabs.secondary.length : 0);
+    closeChatTab(entry.pane, entry.tab);
+    if (remaining <= 1 && currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+  };
+  const detachEntry = (entry: { tab: ChatTarget; pane: ChatView }, screenX?: number, screenY?: number) => {
+    const detached = detachTabState(entry.pane, entry.tab);
+    void window.desktop?.detachTabToWindow?.({ ...detached, screenX, screenY, sidebarOpen: false });
+  };
   const step = useRef<(by: 1 | -1) => void>(undefined);
-  step.current = by => { if (tabs.length > 1) show(tabs[(Math.max(shownAt, 0) + by + tabs.length) % tabs.length]); };
-  const focused = prefs.active === view;
+  step.current = by => { if (entries.length > 1) showEntry(entries[(Math.max(shownAt, 0) + by + entries.length) % entries.length]); };
+  const focused = chrome || prefs.active === view;
   useEffect(() => {
     if (!focused) return;
     const key = (event: KeyboardEvent) => {
@@ -77,17 +101,28 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [focused, mac]);
-  /** The drop position among all of the pane's tabs, from the one among those shown. */
-  const indexOf = (at: number) => at < tabs.length ? tabIndex(all, tabs[at]) : all.length;
-  const menu = (event: React.MouseEvent, tab: ChatTarget, at: number) => showContextMenu(event, [
-    // A preview tab: Keep Open first, as in VS Code.
-    ...tab.preview ? [{ label: t('workbench.keepTabOpen'), onSelect: () => keepChatTab(view, tab) }, "separator" as const] : [],
-    { label: t('workbench.closeTab'), onSelect: () => closeChatTab(view, tab) },
-    { label: t('workbench.closeOtherTabs'), disabled: tabs.length <= 1, onSelect: () => closeOtherChatTabs(view, tab, "others") },
-    { label: t('workbench.closeTabsRight'), disabled: at >= tabs.length - 1, onSelect: () => closeOtherChatTabs(view, tab, "right") },
+  const dropTargetFor = (at: number): { pane: ChatView; index: number } => {
+    if (!chrome || !prefs.split) {
+      const all = prefs.tabs[view];
+      return { pane: view, index: at < tabs.length ? tabIndex(all, tabs[at]) : all.length };
+    }
+    const primaryShownCount = entries.filter(entry => entry.pane === "primary").length;
+    if (at < primaryShownCount) {
+      return { pane: "primary", index: tabIndex(primaryAll, entries[at].tab) };
+    }
+    const secIdx = at - primaryShownCount;
+    const secShown = entries.filter(entry => entry.pane === "secondary");
+    return { pane: "secondary", index: secIdx < secShown.length ? tabIndex(secondaryAll, secShown[secIdx].tab) : secondaryAll.length };
+  };
+  const menu = (event: React.MouseEvent, entry: { tab: ChatTarget; pane: ChatView }, at: number) => showContextMenu(event, [
+    ...entry.tab.preview ? [{ label: t('workbench.keepTabOpen'), onSelect: () => keepChatTab(entry.pane, entry.tab) }, "separator" as const] : [],
+    { label: t('workbench.closeTab'), onSelect: () => closeEntry(entry) },
+    { label: t('workbench.closeOtherTabs'), disabled: tabs.length <= 1, onSelect: () => closeOtherChatTabs(entry.pane, entry.tab, "others") },
+    { label: t('workbench.closeTabsRight'), disabled: at >= tabs.length - 1, onSelect: () => closeOtherChatTabs(entry.pane, entry.tab, "right") },
     "separator",
-    prefs.split ? { label: t('workbench.moveTabToOtherPane'), onSelect: () => placeChatTab(tab, otherView(view)) }
-      : { label: t('workbench.openTabBeside'), disabled: tabs.length <= 1, onSelect: () => splitChat(tab, "right") },
+    { label: t('workbench.moveTabToNewWindow'), icon: <ExternalLink size={14} />, disabled: tabs.length <= 1, onSelect: () => detachEntry(entry) },
+    prefs.split ? { label: t('workbench.moveTabToOtherPane'), onSelect: () => placeChatTab(entry.tab, otherView(entry.pane)) }
+      : { label: t('workbench.openTabBeside'), disabled: tabs.length <= 1, onSelect: () => splitChat(entry.tab, "right") },
   ], t('workbench.tabs'));
   const status = (tab: ChatTarget, session: SessionInfo | undefined): SidebarSessionState | undefined => session && sessionSidebarState(session, {
     snapshot: sameChat(tab, shown) && snapshot?.workspaceId === tab.workspaceId && snapshot.sessionId === tab.sessionId ? snapshot : undefined,
@@ -96,13 +131,14 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
     scanError: states[tab.workspaceId]?.error,
     unread: states[tab.workspaceId]?.unreadSessionIds?.has(tab.sessionId),
   });
-  const stripTabs: StripTab[] = tabs.map(tab => {
+  const stripTabs: StripTab[] = entries.map(({ tab, pane }) => {
+    const isPairedSecondary = chrome && prefs.split && pane !== activeView && sameChat(tab, secondaryShown);
     const special = specialTabKind(tab);
     if (special) {
       const title = special === "settings" ? t('prefs.title') : t('usage.tab');
       const tooltip = special === "settings" ? t('app.settingsTitle') : t('app.usageTitle');
       return {
-        key: tabKey(tab), title, tooltip,
+        key: tabKey(tab), title, tooltip, secondary: isPairedSecondary, pane,
         lead: special === "settings"
           ? <Settings size={14} className="chat-tab-special" aria-hidden="true" />
           : <ChartColumn size={14} className="chat-tab-special" aria-hidden="true" />,
@@ -114,28 +150,40 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
     const note = [state?.label, workspace && origin(workspace), !tab.sessionId && tab.draft && t('workbench.draftTab')].filter(Boolean).join(" · ");
     const lines = [label, note, tab.preview && t('workbench.previewTab')].filter(Boolean).join("\n");
     return {
-      key: tabKey(tab), title: label, tooltip: lines, preview: tab.preview, muted: !tab.sessionId && tab.draft,
-      // Whose it is first, whichever CLIs are open; its state after the title.
-      // In the tab's button: no text of its own (the tab is named by its title), its CLI on hover.
+      key: tabKey(tab), title: label, tooltip: lines, preview: tab.preview, muted: !tab.sessionId && tab.draft, secondary: isPairedSecondary, pane,
       lead: agent && <img className="chat-tab-agent" data-agent={agent} src={agentMarks[agent]} alt="" aria-hidden="true" {...tip(cliName(agent))} draggable={false} />,
-      status: state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />,
+      status: <>
+        {isPairedSecondary && <Columns2 size={12} className="chat-tab-split-glyph" aria-hidden="true" />}
+        {state?.dot && <span className={`session-status-dot state-${state.dot}${state.dot === "background" && state.unread ? " state-unread" : ""}`} aria-hidden="true" />}
+      </>,
     };
   });
-  // A key the strip reports is one of its tabs.
-  const of = (key: string, act: (tab: ChatTarget) => void) => { const tab = byKey.get(key); if (tab) act(tab); };
-  return <TabStrip tabs={stripTabs} shown={shownAt >= 0 ? tabKey(tabs[shownAt]) : undefined} label={t('workbench.tabs')} focused={focused}
-    onShow={key => of(key, show)} onKeep={key => of(key, tab => keepChatTab(view, tab))} onClose={key => of(key, tab => closeChatTab(view, tab))}
-    onMenu={(event, key, at) => of(key, tab => menu(event, tab, at))}
+  const of = (key: string, act: (entry: { tab: ChatTarget; pane: ChatView }) => void) => { const entry = byKey.get(key); if (entry) act(entry); };
+  return <TabStrip variant={chrome ? "chrome" : "chat"} tabs={stripTabs} shown={shownAt >= 0 ? tabKey(entries[shownAt].tab) : undefined} label={t('workbench.tabs')} focused={focused}
+    onShow={key => of(key, showEntry)} onKeep={key => of(key, entry => keepChatTab(entry.pane, entry.tab))} onClose={key => of(key, closeEntry)}
+    onMenu={(event, key, at) => of(key, entry => menu(event, entry, at))}
     drag={{
       type: chatDragType,
-      begin: (data, key) => of(key, tab => beginChatDrag(data, { ...tab, title: stripTabs[tabIndex(tabs, tab)]?.title ?? tab.title })),
-      end: endChatDrag,
-      // The dragged conversation, read when dropped (it may come from the sidebar or the other pane).
+      begin: (data, key) => of(key, entry => beginChatDrag(data, { ...entry.tab, title: stripTabs[entries.indexOf(entry)]?.title ?? entry.tab.title })),
+      end: (event, key) => {
+        endChatDrag();
+        if (!chrome || entries.length <= 1) return;
+        if (event.dataTransfer.dropEffect !== "none") return;
+        if (!outsideWindow(event)) return;
+        of(key, entry => detachEntry(entry, event.screenX, event.screenY));
+      },
       read: data => data.getData(chatDragType),
       drop: (text, at) => {
         window.dispatchEvent(new Event(chatDroppedEvent));
-        const chat = draggedChatOf(text);
-        if (chat) placeChatTab(chat, view, indexOf(at));
+        const payload = draggedChatPayload(text);
+        if (!payload) return;
+        const dest = dropTargetFor(at);
+        if (payload.sourceWindowId && payload.sourceWindowId !== currentWindowId()) {
+          receiveTabState({ tab: { workspaceId: payload.chat.workspaceId, sessionId: payload.chat.sessionId, title: payload.chat.title, ...(payload.chat.draft ? { draft: true } : {}), ...(payload.chat.special ? { special: payload.chat.special } : {}) }, sidePanel: payload.sidePanel, insertIndex: dest.index }, dest.pane);
+          void window.desktop?.removeTabFromWindow?.(payload.sourceWindowId, payload.chat);
+          return;
+        }
+        placeChatTab(payload.chat, dest.pane, dest.index);
       },
     }} />;
 });

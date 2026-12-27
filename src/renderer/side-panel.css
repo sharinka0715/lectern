@@ -1,13 +1,15 @@
-/* The right panel (UI v3, T03 and V02): one for the window, right of the conversations. An editor group, as VS Code's:
-   the content on the conversation's paper, a hairline on its left, and at the top a strip of document tabs with one
-   22-high path row under it. One or two groups, one above the other or side by side. A narrow window shows it over
-   the conversations. Colours only through the --side-* tokens (styles.css, V01 addendum). */
-.side-panel { position: relative; flex: none; display: flex; flex-direction: column; width: clamp(340px, 38cqw, 560px); max-width: max(300px, calc(100% - 500px));
+/* Per-conversation side panel inside each pane's `.conversation-surface`:
+   - side (W >= 920px): right column aligned with the 36px conversation context bar;
+   - stack (520-919px wide, >= 672px tall): stacked cleanly above chat with draggable horizontal sash;
+   - switch (narrow/short pane): overlays cleanly inside the pane. */
+.side-panel { position: relative; grid-area: panel; flex: none; display: flex; flex-direction: column; width: clamp(340px, 37cqw, 520px);
   min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--side-line); background: var(--side-bg); color: var(--text); --panel-enter-shift: 12px; }
 .side-panel[data-direction="columns"] { flex-direction: row; }
-/* No room for the conversations' 500 beside it (SidePanelView measures): over them at the right edge, floating. */
-.side-panel[data-overlay] { position: absolute; inset: 0 0 0 auto; z-index: 45; box-shadow: var(--shadow-float); }
-.conversation-layout:has(> .side-panel[data-overlay]) { position: relative; }
+.side-panel[data-mode="stack"] { width: auto; max-width: none; border-left: 0; border-bottom: 1px solid var(--side-line); --panel-enter-shift: 0px; }
+.side-panel[data-overlay] { position: absolute; inset: calc(36 * var(--ui-px)) 0 0 auto; z-index: 45; width: min(460px, 92%); box-shadow: var(--shadow-float); }
+/* Horizontal drag sash at the bottom of a stacked panel. */
+.side-resize-stack { inset: auto 0 0 0; width: auto; height: 8px; cursor: row-resize; }
+.side-resize-stack::after { top: auto; bottom: 2px; left: 50%; width: 40px; height: 4px; translate: -50% 0; }
 /* The left edge resizes the panel: a grabber on the hairline while the pointer, the focus or a drag is on it. */
 .side-resize { position: absolute; inset: 0 auto 0 0; z-index: 8; width: 8px; cursor: col-resize; touch-action: none; user-select: none; outline: none; -webkit-app-region: no-drag; }
 .side-resize::after, .side-sash::after { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 40px; translate: 0 -50%; border-radius: var(--r-full);
@@ -29,18 +31,17 @@
 .side-group[data-folded] { flex: none; }
 .side-group[data-folded] > :not(.side-tabbar) { display: none; }
 
-/* The strip (VS Code's editor tabs): 36 high, on paper (the user's choice), a hairline under it. Tabs as high as the
-   strip, square, a hairline between them; they keep their width and the strip scrolls sideways. */
-.side-tabbar { flex: none; display: flex; align-items: stretch; min-width: 0; height: calc(36 * var(--ui-px)); background: var(--side-tabbar-bg); box-shadow: inset 0 -1px var(--side-line); }
-.side-tabbar > .side-tabs { flex: 1 1 auto; align-items: stretch; gap: 0; min-width: 0; height: auto; margin: 0; padding: 0; overflow: auto hidden; scrollbar-width: none; }
-.side-tabs .chat-tab { flex: 0 0 auto; gap: 2px; min-width: 0; max-width: 220px; height: auto; margin: 0; padding: 0 4px 0 0; border: 0; border-right: 1px solid var(--side-line);
-  border-radius: 0; background: transparent; color: var(--side-tab-text); font-size: var(--text-meta); transition: none; }
+/* Unified 36px document bar aligned horizontally with the 36px conversation context bar (no VS Code blue top bar). */
+.side-tabbar { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: calc(36 * var(--ui-px)); padding: 0 6px;
+  background: var(--side-bg); border-bottom: 1px solid var(--side-line); }
+.side-panel[data-mode="stack"] .side-tabbar { height: calc(32 * var(--ui-px)); }
+.side-tabbar > .side-tabs { flex: 1 1 auto; align-items: center; gap: 2px; min-width: 0; height: auto; margin: 0; padding: 0; overflow: auto hidden; scrollbar-width: none; }
+.side-tabs .chat-tab { flex: 0 0 auto; gap: 2px; min-width: 0; max-width: 220px; height: calc(26 * var(--ui-px)); margin: 0; padding: 0 4px 0 0; border: 0;
+  border-radius: var(--r-sm); background: transparent; color: var(--side-tab-text); font-size: var(--text-meta); transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .side-tabs .chat-tab:not([data-shown]):hover { background: var(--side-tab-bg-hover); color: var(--text); }
-/* The shown tab: a tint, the conversation's text colour, and a line of the accent along its top (2px on paper, where
-   the tint alone is quiet); the group without the focus keeps the tint and drops the line. */
-.side-tabs .chat-tab[data-shown] { background: var(--side-tab-bg-selected); color: var(--text); box-shadow: inset 0 2px var(--side-tab-accent); }
-.side-group:not([data-active]) .side-tabs .chat-tab[data-shown] { box-shadow: none; }
-.side-tabs .chat-tab-main { gap: 6px; height: 100%; padding: 0 0 0 10px; background: transparent; color: inherit; font: inherit; }
+.side-tabs .chat-tab[data-shown] { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); box-shadow: none; }
+.side-group:not([data-active]) .side-tabs .chat-tab[data-shown] { background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--secondary-text); }
+.side-tabs .chat-tab-main { gap: 6px; height: 100%; padding: 0 0 0 8px; background: transparent; color: inherit; font: inherit; }
 .side-tabs .chat-tab-main > svg { flex: none; width: 14px; height: 14px; }
 .side-tabs .chat-tab-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: inherit; color: inherit; }
 /* A preview tab's title in italics (synthesized for Chinese, as the app turns font synthesis off; VS Code's look). */

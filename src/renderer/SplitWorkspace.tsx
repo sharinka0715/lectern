@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   chatDragType,
   currentChatDrag,
+  currentWindowId,
+  draggedChatPayload,
   dropChat,
   focusChat,
   planChatDrop,
-  readDraggedChat,
+  receiveTabState,
   setDesktop,
   useDesktopState,
   type ChatTarget,
@@ -73,8 +75,14 @@ export function SplitWorkspace({
     e.stopPropagation();
     setOver(null);
     setDragChat(undefined);
-    const item = readDraggedChat(e.dataTransfer);
-    if (item) dropChat(item, edge);
+    const payload = draggedChatPayload(e.dataTransfer.getData(chatDragType));
+    if (!payload) return;
+    if (payload.sourceWindowId && payload.sourceWindowId !== currentWindowId()) {
+      receiveTabState({ tab: { workspaceId: payload.chat.workspaceId, sessionId: payload.chat.sessionId, title: payload.chat.title, ...(payload.chat.draft ? { draft: true } : {}), ...(payload.chat.special ? { special: payload.chat.special } : {}) }, sidePanel: payload.sidePanel });
+      void window.desktop?.removeTabFromWindow?.(payload.sourceWindowId, payload.chat);
+      return;
+    }
+    dropChat(payload.chat, edge);
   }
   // The only conversation on screen cannot split off a copy of itself.
   const onlyItself = !state.split && dragChat !== undefined && planChatDrop(state, dragChat, "right").kind === "none";

@@ -1,12 +1,12 @@
-import type { ResumeOptions, SessionSnapshot, ChatView, SidebarStatusUpdate, TerminalFrameEvent } from '../shared/types';
+import { isValidViewSlot, type ResumeOptions, type SessionSnapshot, type SidebarStatusUpdate, type TerminalFrameEvent, type ViewSlot } from '../shared/types';
 import { Controller } from './controller';
 import { t } from '../shared/i18n';
 
 interface Reader {
   key: string;
   controller: Controller;
-  views: Set<ChatView>;
-  terminals: Set<ChatView>;
+  views: Set<ViewSlot>;
+  terminals: Set<ViewSlot>;
   opening?: Promise<SessionSnapshot>;
   shownAt: number;
   sidebarStatus?: SidebarStatusUpdate;
@@ -27,10 +27,11 @@ const key = (workspace: string, session: string) => JSON.stringify([workspace, s
 export class SessionViews {
   private readonly readers = new Map<string, Reader>();
   // A folder save drops its readers. Keep only the goals of attached views when the target stayed the same.
-  private readonly reopeningGoals = new Map<ChatView, { workspace: string; key: string; goal: NonNullable<SessionSnapshot['goal']> }>();
+  private readonly reopeningGoals = new Map<ViewSlot, { workspace: string; key: string; goal: NonNullable<SessionSnapshot['goal']> }>();
   private clock = 0;
-  /** The conversations with a tab, shown or not (setOpenChats). */
+  /** The conversations with a tab across all open windows, merged from openByWindow. */
   private open = new Map<string, { workspace: string; session: string }>();
+  private readonly openByWindow = new Map<string, Map<string, { workspace: string; session: string }>>();
   /** setOpenChats came: until then no reader is let go for having no tab. */
   private openKnown = false;
   private opening?: Promise<void>;
@@ -41,8 +42,8 @@ export class SessionViews {
     private readonly emitFrame: (event: TerminalFrameEvent) => void = () => {},
     private readonly emitSidebarStatus: (update: SidebarStatusUpdate) => void = () => {}) {}
 
-  private view(value: ChatView): ChatView {
-    if (value !== 'primary' && value !== 'secondary') throw new Error(t('main.unknownSplit'));
+  private view(value: ViewSlot): ViewSlot {
+    if (!isValidViewSlot(value)) throw new Error(t('main.unknownSplit'));
     return value;
   }
   private find(workspace: string, session: string) {
@@ -60,11 +61,11 @@ export class SessionViews {
     return reader.controller;
   }
   /** A pane closed its subagent column; nothing to do once the chat left the pane. */
-  releaseSubagents(workspace: string, session: string, view: ChatView = 'primary') {
+  releaseSubagents(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.find(workspace, session)?.controller.releaseSubagents(this.view(view));
   }
   /** The same for the task column's background shells and monitors. */
-  releaseTaskOutputs(workspace: string, session: string, view: ChatView = 'primary') {
+  releaseTaskOutputs(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.find(workspace, session)?.controller.releaseTaskOutputs(this.view(view));
   }
   /** The reader that already shows or caches this conversation keeps its
@@ -81,7 +82,7 @@ export class SessionViews {
     // A sidebar action can target a session outside both visible panes.
     return (this.shown(workspace, session)?.controller ?? this.primary).renameSession(workspace, session, title);
   }
-  setTerminalVisible(workspace: string, session: string, visible: boolean, view: ChatView = 'primary') {
+  setTerminalVisible(workspace: string, session: string, visible: boolean, view: ViewSlot = 'primary') {
     this.view(view);
     const reader = this.find(workspace, session);
     if (!reader?.views.has(view)) return;
@@ -137,7 +138,7 @@ export class SessionViews {
     opening.then(clear, () => { clear(); if (!reader.views.size) this.forget(reader); });
     return reader;
   }
-  watch(workspace: string, session: string, view: ChatView = 'primary') {
+  watch(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.view(view);
     const readerKey = key(workspace, session), existing = this.readers.get(readerKey);
     const reopening = this.reopeningGoals.get(view);
@@ -167,7 +168,7 @@ export class SessionViews {
    * on a first open. Only what Lectern read is dropped: the pane and Claude Code's (or agy's) session are not touched.
    * Another pane that showed it shows the new reader too.
    */
-  reload(workspace: string, session: string, view: ChatView = 'primary') {
+  reload(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.view(view);
     const existing = this.readers.get(key(workspace, session));
     const previousGoal = existing?.controller.currentSnapshot?.goal;
@@ -194,7 +195,7 @@ export class SessionViews {
     this.create(workspace, session, true).speculative = speculative;
     this.trim();
   }
-  release(view: ChatView = 'primary') {
+  release(view: ViewSlot = 'primary') {
     this.view(view);
     this.reopeningGoals.delete(view);
     for (const reader of this.readers.values()) {
@@ -221,21 +222,40 @@ export class SessionViews {
    * the shown ones. A closed tab's reader goes once no pane shows it.
    */
   setOpenChats(chats: { workspaceId: string; sessionId: string }[], available: (workspace: string) => boolean = () => true) {
-    const open = new Map(chats.filter(chat => chat.workspaceId && chat.sessionId)
+    this.setOpenChatsForWindow('main', chats, available);
+  }
+  setOpenChatsForWindow(windowId: string, chats: { workspaceId: string; sessionId: string }[], available: (workspace: string) => boolean = () => true) {
+    const windowOpen = new Map(chats.filter(chat => chat.workspaceId && chat.sessionId)
       .map(chat => [key(chat.workspaceId, chat.sessionId), { workspace: chat.workspaceId, session: chat.sessionId }]));
-    const closed = [...this.open.keys()].filter(readerKey => !open.has(readerKey));
-    this.open = open;
+    if (windowOpen.size) this.openByWindow.set(windowId, windowOpen);
+    else this.openByWindow.delete(windowId);
+    const merged = new Map<string, { workspace: string; session: string }>();
+    for (const entries of this.openByWindow.values()) for (const [k, v] of entries) merged.set(k, v);
+    const closed = [...this.open.keys()].filter(readerKey => !merged.has(readerKey));
+    this.open = merged;
     this.openKnown = true;
     for (const readerKey of closed) {
       const reader = this.readers.get(readerKey);
       if (reader && !reader.views.size) this.forget(reader);
     }
     for (const reader of this.readers.values()) {
-      const kept = open.has(reader.key);
+      const kept = merged.has(reader.key);
       reader.controller.setKept(kept);
       if (kept) reader.speculative = false;
     }
     if (!this.opening) this.opening = this.openKept(available).finally(() => { this.opening = undefined; });
+  }
+  releaseWindow(windowId: string) {
+    this.openByWindow.delete(windowId);
+    const slots: ViewSlot[] = windowId === 'main' ? ['primary', 'secondary'] : [`${windowId}:primary`, `${windowId}:secondary`];
+    const merged = new Map<string, { workspace: string; session: string }>();
+    for (const entries of this.openByWindow.values()) for (const [k, v] of entries) merged.set(k, v);
+    this.open = merged;
+    for (const slot of slots) this.release(slot);
+    for (const reader of [...this.readers.values()]) {
+      if (!reader.views.size && this.openKnown && !this.open.has(reader.key)) this.forget(reader);
+    }
+    this.trim();
   }
   /** Readers for the tabs that have none, one at a time, after the readers the panes wait for. */
   private async openKept(available: (workspace: string) => boolean) {
@@ -304,7 +324,10 @@ export class SessionViews {
   close() {
     // No tab is open until a window says so again (readers still being started for tabs stop there).
     this.open = new Map();
-    this.release('primary'); this.release('secondary');
+    this.openByWindow.clear();
+    const views = new Set<ViewSlot>(['primary', 'secondary']);
+    for (const reader of this.readers.values()) for (const view of reader.views) views.add(view);
+    for (const view of views) this.release(view);
     // A closed window keeps no cached conversation reading in the background.
     for (const reader of [...this.readers.values()]) this.forget(reader);
   }

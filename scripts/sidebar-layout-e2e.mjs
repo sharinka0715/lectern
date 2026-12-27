@@ -67,7 +67,8 @@ async function expectSidebarWidth(target) {
 
 async function dragBy(delta) {
   const rect = await separator().boundingBox();
-  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  // Avoid the centered .nav-handle collapse button at the vertical midpoint of the separator.
+  const x = rect.x + rect.width / 2, y = rect.y + 80;
   await page.mouse.move(x, y);
   await page.mouse.down();
   try {
@@ -476,7 +477,7 @@ try {
 
   await launch();
   await resizeWindow(1280);
-  await expectSidebarWidth(304);
+  await expectSidebarWidth(256);
   assert.equal(await separator().getAttribute('aria-orientation'), 'vertical');
   const rows = await checkRows();
   const fonts = await page.evaluate(() => Object.fromEntries(['.markdown p', '.user-text', '.composer textarea'].map(selector =>
@@ -484,18 +485,17 @@ try {
   assert.ok(Object.values(fonts).every(size => size >= 16), `Chat and composer text should be at least 16px by default: ${JSON.stringify(fonts)}`);
   await page.screenshot({ path: path.join(resultDirectory, 'default.png') });
 
-  await dragBy(104);
-  const preferred = 408;
+  await dragBy(80);
+  const preferred = 336;
   await expectSidebarWidth(preferred);
   await separator().press('ArrowRight');
   await expectSidebarWidth(preferred + 16);
   await separator().press('ArrowLeft');
   await expectSidebarWidth(preferred);
-  // The shown view's tint is behind its icon in the activity bar; the filter is a 32 px capsule. The side bar's
-  // content did not enter at startup.
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.agent-tab[data-open]'), '::before').opacity === '1');
-  const filter = await page.locator('.project-filter').evaluate(el => ({ height: el.getBoundingClientRect().height, radius: getComputedStyle(el).borderRadius }));
-  assert.deepEqual(filter, { height: 32, radius: '999px' }, JSON.stringify(filter));
+  // The active harness view is expanded in the sidebar header; the filter is a 30px rounded box.
+  await page.waitForFunction(() => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === 'claude');
+  const filter = await page.locator('.project-filter').evaluate(el => ({ height: Math.round(el.getBoundingClientRect().height), radius: getComputedStyle(el).borderRadius }));
+  assert.deepEqual(filter, { height: 30, radius: '10px' }, JSON.stringify(filter));
   assert.equal(await sidebar().getAttribute('data-panel-enter'), null, 'no entrance at startup');
   // A row's rename key fades in with the row's hover and keeps the icon keys' press: it gives under the pointer and
   // springs back when released elsewhere (no click, so no rename).
@@ -518,15 +518,12 @@ try {
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
   await sidebar().waitFor({ state: 'hidden' });
   assert.equal(await separator().isVisible(), false);
-  await page.waitForFunction(() => !document.querySelector('.agent-tab[data-open]')
-    && getComputedStyle(document.querySelector('.agent-tab[aria-selected="true"]'), '::before').opacity === '0');
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
   // Shown again: its content (not the resize handle) fades in from the left, once, and the mark goes.
-  await page.waitForFunction(() => window.sidebarEntrances.length >= 3);
+  await page.waitForFunction(() => window.sidebarEntrances.length >= 4);
   assert.deepEqual(await page.evaluate(() => window.sidebarEntrances), [
-    ['sidebar-header', 'panel-enter'], ['project-filter', 'panel-enter'], ['sidebar-tree', 'panel-enter']]);
+    ['hs-head', 'panel-enter'], ['sidebar-tree', 'panel-enter'], ['sidebar-footer', 'panel-enter'], ['nav-handle', 'panel-enter']]);
   await page.waitForFunction(() => !document.querySelector('.sidebar').hasAttribute('data-panel-enter'));
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.agent-tab[data-open]'), '::before').opacity === '1');
   await expectSidebarWidth(preferred);
   await app.close();
   app = undefined;
@@ -535,52 +532,48 @@ try {
   await expectSidebarWidth(preferred);
 
   await separator().press('Home');
-  await expectSidebarWidth(208);
+  await expectSidebarWidth(224);
   await dragBy(-150);
-  await expectSidebarWidth(208);
+  await expectSidebarWidth(224);
   await separator().press('End');
-  await expectSidebarWidth(480);
+  await expectSidebarWidth(360);
   await dragBy(250);
-  await expectSidebarWidth(480);
+  await expectSidebarWidth(360);
 
-  // At the 850 px minimum the sidebar leaves the chat 500 px beside the activity bar.
-  const narrowest = 850 - (await page.locator('.activity-bar').boundingBox()).width - 500;
+  // At the 850 px minimum the sidebar leaves the chat 500 px (clamped at max 360 / 350).
+  const narrowest = Math.min(360, 850 - 500);
   const openDrawer = () => page.getByRole('button', { name: '浏览工作目录', exact: true }).click();
-  // Closing its 文件 tab closes the side panel with it (its last tab); over the conversation it covers the pane's buttons.
+  // Closing its 文件 tab closes the side panel with it (its last tab).
   const closeDrawer = async () => {
     await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
     await drawer.waitFor({ state: 'detached' });
   };
   const drawer = page.locator('aside.side-panel');
-  // The side panel (UI v3, the window's): it docks while the room beside the sidebar leaves the
-  // chat 500px and shows over the chat otherwise, never resizing the sidebar.
-  const drawerPosition = () => drawer.evaluate(el => getComputedStyle(el).position);
+  // The per-conversation side panel adapts across side (>=920px), stack (520-919px) and switch without resizing the sidebar.
   await separator().press('Home');
-  await expectSidebarWidth(208);
+  await expectSidebarWidth(224);
   await openDrawer();
   await drawer.getByText('此文件夹为空。', { exact: true }).waitFor();
-  await expectSidebarWidth(208);
-  assert.equal(await drawerPosition(), 'relative', 'A wide pane docks the preview');
+  await expectSidebarWidth(224);
+  assert.equal(await drawer.getAttribute('data-mode'), 'side', 'A wide pane docks the panel beside the chat');
   const dockedChat = await width(main());
   assert.ok(dockedChat >= 499, 'Docked preview must leave room for the conversation');
-  assert.ok((await main().boundingBox()).x + dockedChat <= (await drawer.boundingBox()).x + 1, 'The docked preview sits beside the chat');
   await separator().press('End');
-  await expectSidebarWidth(480);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('aside.side-panel')).position === 'absolute');
-  assert.ok(await width(main()) >= 499, 'An overlaid preview leaves the conversation its width');
-  // The pane's actions sit at the right end of its tab bar: the tabs, with their titles, end before them; under it the
-  // breadcrumbs' long titles truncate within their row.
-  const header = await main().evaluate(area => {
-    const box = selector => area.querySelector(selector).getBoundingClientRect();
-    const overflow = selector => getComputedStyle(area.querySelector(selector)).overflowX;
-    return { tabsEnd: box('.chat-tabs').right, startOfActions: box('.editor-actions').left, tabTitle: overflow('.chat-tab[data-shown] .chat-tab-title'),
-      titleEnd: box('.editor-breadcrumbs .topbar-title').right, rowEnd: box('.editor-breadcrumbs').right, title: overflow('.editor-breadcrumbs .topbar-title') };
+  await expectSidebarWidth(360);
+  assert.ok(await width(main()) >= 499, 'Side panel leaves the conversation usable width');
+  // Chrome top tab bar truncates long tab titles cleanly before the end controls.
+  const header = await page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const overflow = selector => getComputedStyle(document.querySelector(selector)).overflowX;
+    return { tabsEnd: box('.window-tabs').right, startOfActions: box('.titlebar-end').left,
+      tabTitle: overflow('.window-tabs .chat-tab[data-shown] .chat-tab-title'),
+      crumbsEnd: box('.editor-breadcrumbs').right, paneEnd: box('.desk-pane[data-view="primary"]').right };
   });
-  assert.ok(header.tabsEnd <= header.startOfActions + 1 && header.tabTitle !== 'visible', 'Tab titles must truncate before the pane\'s actions: ' + JSON.stringify(header));
-  assert.ok(header.titleEnd <= header.rowEnd + 1 && header.title !== 'visible', 'A long title must truncate within the breadcrumbs: ' + JSON.stringify(header));
+  assert.ok(header.tabsEnd <= header.startOfActions + 1 && header.tabTitle !== 'visible', 'Tab titles must truncate before titlebar actions: ' + JSON.stringify(header));
+  assert.ok(header.crumbsEnd <= header.paneEnd + 1, 'Breadcrumbs stay within pane: ' + JSON.stringify(header));
   await page.screenshot({ path: path.join(resultDirectory, 'docked-preview.png') });
   await closeDrawer();
-  await expectSidebarWidth(480);
+  await expectSidebarWidth(360);
 
   await resizeWindow(850);
   await expectSidebarWidth(narrowest);
@@ -591,14 +584,14 @@ try {
   await page.screenshot({ path: path.join(resultDirectory, 'narrow-preview.png') });
   await closeDrawer();
   await resizeWindow(1280);
-  await expectSidebarWidth(480);
+  await expectSidebarWidth(360);
   await resizeWindow(850);
   await dragBy(400);
   await expectSidebarWidth(narrowest);
   assert.ok(await width(main()) >= 499, 'Dragging at minimum window width must keep the conversation usable');
   await resizeWindow(1280);
-  await separator().dblclick();
-  await expectSidebarWidth(304);
+  await separator().dblclick({ position: { x: 2, y: 80 } });
+  await expectSidebarWidth(256);
 
   // A new reply in a chat no Lectern pane runs (saved history, or a terminal of the user's own) raises no unread
   // indicator: only conversations Lectern runs get one (sidebar-notifications-e2e).

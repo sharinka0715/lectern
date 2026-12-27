@@ -16,6 +16,13 @@ import { samePrompt } from '../shared/native-prompt';
 import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
 import { queuedNotice, queuedText } from './queued-input';
 
+/** Structured markdown, multi-paragraph, or substantial prose: a user-facing deliverable rather than a brief waiting bridge. */
+const STRUCTURED_ANSWER = /(?:^|\n)[ \t]*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\|.*\|)|```/;
+function isSubstantiveAnswer(text: string): boolean {
+  const trimmed = text.trim();
+  return !!trimmed && (trimmed.length >= 260 || /\n\s*\n/.test(trimmed) || STRUCTURED_ANSWER.test(trimmed));
+}
+
 interface Part { text: string; tools: ToolBlock[]; cwd?: string;
   /** Antigravity CLI: the step's role (TranscriptRow.agyStep), when it started, and how many notices came before it. */
   agyStep?: 'process' | 'answer'; at?: string; noticesBefore?: number }
@@ -845,47 +852,70 @@ export class MessageDisplay {
     return tools.concat([...calls.values()]);
   }
 
-  /** Antigravity / Codex CLI: fold the execution work before the final answer ONLY once the reply has naturally ended
-   * and is waiting for the user's next instruction — never when interrupted/stopped, never mid-process, never after a
-   * wakeup notification without a new final answer, and never while a non-daemon background task/subagent started or
-   * resumed by this turn is still running. A stretch whose only calls update the step list (TodoWrite) is not work. */
+  /** Antigravity / Codex CLI: fold the execution work before each substantive/completed answer (multiple episodes
+   * per turn when background tasks or schedules interleave). Brief single-paragraph waiting handoffs while a finite
+   * background task/timer/subagent is still running stay unfolded at a live tail and absorb into their episode's fold
+   * once the task finishes; substantive answers and completed episodes stay visible and never get swallowed by later
+   * wakeups or unrelated long-running background commands. */
   private processesOf(turn: Turn, tools: ToolBlock[], nextTurnAt?: string): ReplyProcess[] | undefined {
-    if (!turn.durationComplete && (turn.stopped || turn.userStopped || turn.interrupted)) return;
     const parts = [...turn.parts.values()];
-    const last = parts.at(-1);
-    if (!last || last.agyStep !== 'answer') return;
-    const notices = turn.taskNotifications ?? [];
-    if (notices.slice(last.noticesBefore ?? 0).some(notice => !notice.goal)) return;
+    if (!parts.length) return;
+    const notices = turn.taskNotifications ?? [], peers = turn.peerMessages ?? [];
     let textLength = 0, toolCount = 0;
     while (toolCount < tools.length && tools[toolCount].textOffset === null) toolCount++;
     const seen = new Set<string>();
-    let firstProcess: { from: ReplyPosition; startedAt?: string } | undefined;
-    let hasWork = false, answerPos: ReplyPosition | undefined, answerTools = 0;
+    let processes: ReplyProcess[] | undefined;
+    let open: { from: ReplyPosition; startedAt?: string; work: boolean; toolIds: string[] } | undefined;
+    let opened = false;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const at: ReplyPosition = { textOffset: textLength, toolsBefore: toolCount, notificationsBefore: part.noticesBefore ?? 0 };
-      if (i < parts.length - 1) {
-        if (part.agyStep === 'process') {
-          if (!firstProcess) {
-            const first = !at.textOffset && !at.notificationsBefore;
-            firstProcess = { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }) };
+      const newTools = part.tools.filter(tool => !seen.has(tool.id));
+      const newToolIds = newTools.filter(tool => !tool.thought).map(tool => tool.id);
+      const partWork = part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
+      if (part.agyStep === 'process') {
+        const first = !opened && !at.textOffset && !at.notificationsBefore;
+        open ??= { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }), work: false, toolIds: [] };
+        open.work ||= partWork;
+        open.toolIds.push(...newToolIds);
+        opened = true;
+      } else if (part.agyStep === 'answer') {
+        const isLast = i === parts.length - 1, nb = part.noticesBefore ?? 0;
+        const nextNb = isLast ? notices.length : (parts[i + 1].noticesBefore ?? notices.length);
+        const noticesAfter = notices.slice(nb, nextNb);
+        const noticesAfterIds = noticesAfter.map(notice => notice.id);
+        const goalNotMet = noticesAfter.some(notice => notice.goal?.kind === 'not-met');
+        const substantive = isSubstantiveAnswer(part.text);
+        const completedBefore = new Set(notices.slice(0, nb).map(notice => notice.id));
+        const ownPendingAtPart = open ? this.activity.hasPendingFiniteBackground(open.toolIds, part.at, completedBefore) : false;
+        const ownPending = isLast ? (open ? this.activity.hasPendingFiniteBackground(open.toolIds, nextTurnAt) : false) : ownPendingAtPart;
+        const nextWakeup = this.activity.isFiniteBackgroundWakeup(noticesAfterIds, part.at);
+        const wokeByNotice = notices.slice(0, nb).some(notice => !notice.goal);
+        if (goalNotMet || (!isLast && !substantive && (ownPending || (wokeByNotice && nextWakeup)))) {
+          open ??= { from: at, ...(part.at && { startedAt: part.at }), work: false, toolIds: [] };
+          opened = true;
+        } else if (!isLast) {
+          if (open?.work) {
+            const to: ReplyPosition = { ...at, toolsBefore: at.toolsBefore + newTools.length };
+            (processes ??= []).push({ from: open.from, to, ...(open.startedAt && { startedAt: open.startedAt }), ...(part.at && { answeredAt: part.at }) });
           }
-          hasWork ||= part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
+          open = undefined;
+        } else {
+          const stopped = !turn.durationComplete && (turn.stopped || turn.userStopped || turn.interrupted);
+          const peerAfter = peers.some(peer => peer.textOffset > at.textOffset || peer.textOffset === at.textOffset && peer.toolsBefore > at.toolsBefore + newTools.length);
+          const tailNotice = noticesAfter.some(notice => !notice.goal);
+          const waitingTail = !substantive && (ownPending || (tailNotice && nextWakeup && (ownPendingAtPart || wokeByNotice)));
+          if (!stopped && !peerAfter && !waitingTail && open?.work) {
+            const to: ReplyPosition = { ...at, toolsBefore: at.toolsBefore + newTools.length };
+            (processes ??= []).push({ from: open.from, to, ...(open.startedAt && { startedAt: open.startedAt }), ...(part.at && { answeredAt: part.at }) });
+          }
+          open = undefined;
         }
-      } else {
-        answerPos = at;
-        answerTools = part.tools.filter(tool => !seen.has(tool.id)).length;
       }
-      for (const tool of part.tools) if (!seen.has(tool.id)) { seen.add(tool.id); toolCount++; }
+      for (const tool of newTools) { seen.add(tool.id); toolCount++; }
       if (part.text) textLength += (textLength ? '\n\n'.length : 0) + part.text.length;
     }
-    if (!firstProcess || !hasWork || !answerPos) return;
-    const peerAfter = (turn.peerMessages ?? []).some(peer => peer.textOffset > answerPos!.textOffset
-      || peer.textOffset === answerPos!.textOffset && peer.toolsBefore > answerPos!.toolsBefore + answerTools);
-    if (peerAfter) return;
-    if (this.activity.pendingBackgroundFor(tools.map(tool => tool.id), nextTurnAt)) return;
-    const to: ReplyPosition = { ...answerPos, toolsBefore: answerPos.toolsBefore + answerTools };
-    return [{ from: firstProcess.from, to, ...(firstProcess.startedAt && { startedAt: firstProcess.startedAt }), ...(last.at && { answeredAt: last.at }) }];
+    return processes;
   }
 
   /** Where each record's text starts in canonicalText (at the separator before it, where a call

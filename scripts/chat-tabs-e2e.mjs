@@ -51,16 +51,17 @@ await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([
 let app, page;
 const pane = view => page.locator(`.desk-pane[data-view="${view}"]`);
 const row = n => page.locator(`.session-row[data-session-id="${ids[Number(n) - 1]}"]`);
-const tab = (view, n) => pane(view).getByRole('tab', { name: chatTitle(n), exact: true });
+const paneTabs = view => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]`);
+const tab = (view, n) => paneTabs(view).filter({ has: page.locator('.chat-tab-title', { hasText: new RegExp(`^${chatTitle(n)}$`) }) }).locator('.chat-tab-main');
 const shows = (view, n) => pane(view).getByText(reply(chatTitle(n)), { exact: true }).waitFor();
-const strip = view => pane(view).locator('.chat-tabs');
+const strip = _view => page.locator('.window-tabs');
 const focusedPane = view => page.waitForFunction(view => document.querySelector(`.desk-pane[data-view="${view}"]`)?.dataset.active === 'true', view);
 /** The pane's tab names in order and the shown one, once they are `want` and `shown`. */
 async function expectTabs(view, want, shown, why) {
   const read = () => page.evaluate(view => {
-    const tabs = [...document.querySelectorAll(`.desk-pane[data-view="${view}"] .chat-tab`)];
+    const tabs = [...document.querySelectorAll(`.window-tabs .chat-tab[data-pane="${view}"]`)];
     return { names: tabs.map(tab => tab.querySelector('.chat-tab-title')?.textContent),
-      shown: tabs.find(tab => tab.hasAttribute('data-shown'))?.querySelector('.chat-tab-title')?.textContent ?? null };
+      shown: tabs.find(tab => tab.hasAttribute('data-shown') || tab.hasAttribute('data-split-secondary'))?.querySelector('.chat-tab-title')?.textContent ?? null };
   }, view);
   const expected = { names: want.map(chatTitle), shown: shown && chatTitle(shown) };
   let got;
@@ -68,14 +69,6 @@ async function expectTabs(view, want, shown, why) {
     if (JSON.stringify(got = await read()) === JSON.stringify(expected)) break;
   assert.deepEqual(got, expected, why);
   if (shown) await shows(view, shown);
-  // The selected tint, one block sliding between the tabs, comes to rest on the shown tab.
-  if (shown) await page.waitForFunction(view => {
-    const strip = document.querySelector(`.desk-pane[data-view="${view}"] .chat-tabs`);
-    const mark = strip?.querySelector('.chat-tabs-indicator'), tab = strip?.querySelector('.chat-tab[data-shown]');
-    if (!mark || !tab || mark.hidden || mark.getAnimations().length) return false;
-    const a = mark.getBoundingClientRect(), b = tab.getBoundingClientRect();
-    return ['left', 'top', 'width', 'height'].every(key => Math.abs(a[key] - b[key]) <= 1);
-  }, view).catch(error => { throw new Error(`${why ?? 'tabs'}: the tint is not on the shown tab (${error.message})`); });
 }
 /** Drags `from` over `to` and drops it there, `at` of the way across. */
 async function drag(from, to, at = 0.25) {
@@ -108,12 +101,11 @@ try {
   await expectTabs('primary', ['05', '01', '02'], '02');
   await tab('primary', '01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'a tab shows its conversation');
-  assert.equal(await strip('primary').locator('.chat-tabs-indicator').getAttribute('data-slide'), '', 'it slid there');
   assert.equal(await row('01').getAttribute('aria-current'), 'page', 'the sidebar marks the shown tab');
   await row('01').click();
   await expectTabs('primary', ['05', '01', '02'], '01', 'its tab, not a second one');
   results.open = true;
-  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await page.locator('.window-tabs .chat-tab[data-pane="primary"][data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['05', '02'], '02', '× closes it; the right neighbour shows');
   await tab('primary', '05').click({ button: 'middle' });
   await expectTabs('primary', ['02'], '02', 'the middle button closes a tab');
@@ -127,7 +119,7 @@ try {
   await page.keyboard.press('Control+Shift+Tab');
   await expectTabs('primary', ['02', '01', '03'], '03', 'Ctrl+Shift+Tab: the previous one');
   results.keys = true;
-  await drag(pane('primary').locator('.chat-tab').nth(2), pane('primary').locator('.chat-tab').nth(0));
+  await drag(paneTabs('primary').nth(2), paneTabs('primary').nth(0));
   await expectTabs('primary', ['03', '02', '01'], '03', 'a dragged tab goes where it is dropped');
   results.reorder = true;
   await page.screenshot({ path: path.join(output, 'tabs.png') });
@@ -137,15 +129,16 @@ try {
   await expectTabs('secondary', ['02'], '02', 'opened beside');
   await expectTabs('primary', ['03', '01'], '03', 'it left this pane');
   await focusedPane('secondary');
-  // Dragged onto the other pane's strip, a tab moves there.
-  await drag(pane('primary').locator('.chat-tab').nth(1), strip('secondary'), 0.9);
+  // From the tab context menu: moves to the other split pane.
+  await tab('primary', '01').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '移到另一侧分屏' }).click();
   await expectTabs('secondary', ['02', '01'], '01', 'moved to the other pane');
   await expectTabs('primary', ['03'], '03');
   // From the sidebar onto a strip: a tab where it is dropped, and the split edges go away.
-  await drag(row('04'), pane('secondary').locator('.chat-tab').nth(0), 0.2);
+  await drag(row('04'), paneTabs('secondary').nth(0), 0.2);
   await expectTabs('secondary', ['04', '02', '01'], '04', 'dropped from the sidebar before the first tab');
   await page.locator('.split-drop-zones').waitFor({ state: 'detached' });
-  await pane('secondary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await page.locator('.window-tabs .chat-tab[data-pane="secondary"][data-shown] .chat-tab-close').click();
   await expectTabs('secondary', ['02', '01'], '02');
   await tab('secondary', '01').click();
   results.move = true;
@@ -158,15 +151,15 @@ try {
   await expectTabs('primary', ['03'], '03', 'no copy in the focused pane');
   await page.screenshot({ path: path.join(output, 'split.png') });
   // The last tab of a pane closes the pane.
-  await pane('primary').locator('.chat-tab-close').click({ force: true });
+  await paneTabs('primary').locator('.chat-tab-close').click({ force: true });
   await pane('secondary').waitFor({ state: 'detached' });
   await expectTabs('primary', ['02', '01'], '01', 'the other pane is the only one');
   results.lastTab = true;
   // A new chat is a tab too.
   await page.getByRole('button', { name: '新建对话' }).first().click();
-  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 3);
-  assert.equal(await pane('primary').locator('.chat-tab[data-shown] .chat-tab-title').textContent(), '新对话 · 设计稿');
-  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await page.waitForFunction(() => document.querySelectorAll('.window-tabs .chat-tab').length === 3);
+  assert.equal(await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-title').textContent(), '新对话 · 设计稿');
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['02', '01'], '01', 'closing the new chat shows its left neighbour');
   results.draft = true;
   // Preview tabs (UI v3 T02): a single click opens the pane's one preview tab, its title in italics, the focus left in
@@ -198,7 +191,7 @@ try {
   await row('05').click({ button: 'middle' });
   await expectTabs('primary', ['02', '03', '04', '05', '01'], '05', 'the middle button');
   await expectPreview(page, 'primary', null);
-  // The command center opens to keep; back and forward reopen a closed one as the preview tab.
+  // The command center opens to keep; dragging a preview tab keeps it.
   await tab('primary', '05').click({ button: 'middle' });
   await expectTabs('primary', ['02', '03', '04', '01'], '01');
   await page.locator('.window-titlebar').getByRole('button', { name: '命令中心' }).click();
@@ -207,13 +200,13 @@ try {
   await pick.locator('[role="option"][data-kind="chat"]').first().click();
   await expectTabs('primary', ['02', '03', '04', '01', '05'], '05', 'the command center');
   await expectPreview(page, 'primary', null);
-  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['02', '03', '04', '01'], '01');
-  await page.locator('.window-titlebar').getByRole('button', { name: '后退' }).click();
-  await expectTabs('primary', ['02', '03', '04', '01', '05'], '05', 'back');
+  await row('05').click();
+  await expectTabs('primary', ['02', '03', '04', '01', '05'], '05', 'single-click preview');
   await expectPreview(page, 'primary', chatTitle('05'));
   // Dragged, it stays.
-  await drag(pane('primary').locator('.chat-tab').nth(4), pane('primary').locator('.chat-tab').nth(0));
+  await drag(paneTabs('primary').nth(4), paneTabs('primary').nth(0));
   await expectTabs('primary', ['05', '02', '03', '04', '01'], '05', 'dragged');
   await expectPreview(page, 'primary', null);
   results.previewEntries = true;
@@ -221,13 +214,13 @@ try {
   const draftTitle = '新对话 · 设计稿';
   await page.locator('.workspace-row[data-workspace-id="designs"] .workspace-select').click();
   await expectPreview(page, 'primary', draftTitle);
-  assert.equal(await pane('primary').locator('.chat-tab[data-preview] .chat-tab-title').evaluate(el => el.classList.contains('draft')), true);
+  assert.equal(await page.locator('.window-tabs .chat-tab[data-preview] .chat-tab-title').evaluate(el => el.classList.contains('draft')), true);
   const box = pane('primary').locator('form.composer textarea');
   await box.click();
   await page.keyboard.type('想法');
   await expectPreview(page, 'primary', null);
   await box.fill('');
-  await pane('primary').locator('.chat-tab[data-shown] .chat-tab-close').click();
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await expectTabs('primary', ['05', '02', '03', '04', '01'], '02');
   results.previewTyped = true;
   // Keep Open, first in a preview tab's menu (only there), keeps it.
@@ -321,7 +314,8 @@ try {
   await page.getByRole('region', { name: '设置', exact: true }).waitFor({ state: 'detached' });
   await expectTabs('primary', ['05', '03'], '03', 'Ctrl/Cmd+W closes the Settings tab');
   // Behind a modal dialog, Ctrl/Cmd+W closes no tab.
-  await page.getByRole('button', { name: '使用说明' }).click();
+  await page.locator('.sidebar-footer .sidebar-footer-more').click();
+  await page.getByRole('menuitem', { name: '使用说明', exact: true }).click();
   const helpDialog = page.getByRole('dialog', { name: '使用说明' });
   await helpDialog.waitFor();
   await page.keyboard.press(modW);
@@ -333,7 +327,7 @@ try {
   await page.keyboard.press(modW);
   await expectTabs('primary', ['05'], '05', 'closes 03');
   await page.keyboard.press(modW);
-  await page.waitForFunction(() => document.querySelectorAll('.desk-pane[data-view="primary"] .chat-tab').length === 0);
+  await page.waitForFunction(() => document.querySelectorAll('.window-tabs .chat-tab').length === 0);
   await page.keyboard.press(modW);
   await page.waitForTimeout(200);
   const windowAlive = await app.evaluate(({ BrowserWindow }) => {

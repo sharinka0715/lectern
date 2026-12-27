@@ -143,8 +143,7 @@ try {
   await group('很多对话').getByText('对话 17', { exact: true }).waitFor();
   assert.deepEqual(await shown('很多对话'), ['对话 17', '对话 16', '对话 15'], 'custom count 3 persisted after reload');
 
-  const resumedToggle = page.locator('.sidebar-title-group').getByRole('button', { name: '只显示已续接对话', exact: true });
-  assert.equal((await resumedToggle.innerText()).trim(), '只显示已续接');
+  const resumedToggle = page.locator('.hs-head').getByRole('button', { name: '只显示已续接对话', exact: true });
   assert.equal(await resumedToggle.getAttribute('aria-pressed'), 'false');
   await resumedToggle.click();
   assert.equal(await resumedToggle.getAttribute('aria-pressed'), 'true');

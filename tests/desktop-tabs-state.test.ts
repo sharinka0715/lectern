@@ -39,18 +39,22 @@ test('the side panel: closed and empty by default; the old preview width carried
   assert.deepEqual(side, { open: true, groups: [{ tabs: [file], shown: file.key }], active: 0, direction: 'columns', ratio: 0.8 });
 });
 
-test('a conversation\'s side panel tabs go when it has no tab left in either pane; a file\'s tab stays', t => {
+test('each conversation owns its own side panel; switching tabs swaps panels and dead owners prune cleanly', t => {
   fakeStorage(t);
-  setDesktop({ split: false, panes: { primary: chat('a'), secondary: null }, tabs: { primary: [chat('a'), chat('b')], secondary: [] }, previewTabs: true });
+  setDesktop({ split: false, panes: { primary: chat('a'), secondary: null }, tabs: { primary: [chat('a'), chat('b')], secondary: [] }, previewTabs: true, sidePanels: {} });
   const owned = (id: string): SideTab => ({ key: `agent:w\n${id}:1`, kind: 'agent', title: id, owner: { workspaceId: 'w', sessionId: id } });
   const file: SideTab = { key: 'file:local:/a.ts', kind: 'file', title: 'a.ts', path: '/a.ts' };
   updateSidePanel(panel => ({ ...panel, open: true, groups: [{ tabs: [owned('a'), owned('b'), file], shown: owned('b').key }] }));
   assert.deepEqual(sidePanel().groups[0].tabs.map(tab => tab.key), [owned('a').key, owned('b').key, file.key]);
-  // Closing b's tab (or a preview tab of it replaced): its side tabs go, the next one shows.
+  // Closing b's tab prunes b's owner tab from a's panel while keeping a's own tabs.
   setDesktop({ tabs: { primary: [chat('a')], secondary: [] } });
   assert.deepEqual([sidePanel().groups[0].tabs.map(tab => tab.title), sidePanel().groups[0].shown], [['a', 'a.ts'], file.key]);
-  setDesktop({ panes: { primary: chat('c'), secondary: null }, tabs: { primary: [chat('c')], secondary: [] } });
-  assert.deepEqual([sidePanel().groups[0].tabs.map(tab => tab.title), sidePanel().open], [['a.ts'], true]);
+  // Switching to conversation c switches the side panel to c's own (empty/closed) panel.
+  setDesktop({ panes: { primary: chat('c'), secondary: null }, tabs: { primary: [chat('a'), chat('c')], secondary: [] } });
+  assert.deepEqual([sidePanel().groups[0].tabs.map(tab => tab.title), sidePanel().open], [[], false]);
+  // Switching back to conversation a restores a's open file and activity tabs intact.
+  setDesktop({ panes: { primary: chat('a'), secondary: null } });
+  assert.deepEqual([sidePanel().groups[0].tabs.map(tab => tab.title), sidePanel().open], [['a', 'a.ts'], true]);
 });
 
 test('normalizedSide: one preview tab per group, a key once, an empty second group gone, closed with no tab', () => {

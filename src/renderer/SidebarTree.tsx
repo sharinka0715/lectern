@@ -131,7 +131,7 @@ function repeatedTitles(sessions: readonly SessionInfo[]) {
  * the keyboard going to its input box. */
 export interface ChatOpen { keep?: boolean; focus?: boolean }
 
-function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, mark = false, pinLimitReached, onSelect, onRename, menuActions }: {
+function SessionRow({ workspace, session, state, duplicate, selected, splitOpen, origin, pinned = false, mark = false, otherWindow, pinLimitReached, onSelect, onRename, menuActions }: {
   workspace: Workspace;
   /** The merged sidebar: its CLI's mark after the knot, before the title (the CLI named in its label and tip). */
   mark?: boolean;
@@ -144,6 +144,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   /** Machine and folder in full, on their own line in the lists across projects. */
   origin?: string;
   pinned?: boolean;
+  otherWindow?: { windowId: string; index: number };
   pinLimitReached: boolean;
   onSelect(workspace: Workspace, id: string, options?: ChatOpen): void;
   onRename(target: { workspaceId: string; session: SessionInfo }): void;
@@ -158,6 +159,10 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
   const open = (options?: ChatOpen) => {
     hoverPrefetch.leave();
     revisitTreeSession(workspace, session.id);
+    if (otherWindow && !options?.keep) {
+      void window.desktop?.focusWindowTab?.(otherWindow.windowId, workspace.id, session.id);
+      return;
+    }
     onSelect(workspace, session.id, options);
   };
   const titleText = `${session.titleSource === "prompt" ? t('sidebar.firstMessage') : ""}${title}`;
@@ -195,7 +200,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         onFocus={() => { if (!selected) hoverPrefetch.point(workspace.id, session.id); }}
         onMouseLeave={() => hoverPrefetch.leave()}
         onBlur={() => hoverPrefetch.leave()}
-        onContextMenu={menuActions && (event => showContextMenu(event, sessionMenu(workspace, session, { ...menuActions, rename }, state.unread, pinned), title))}
+        onContextMenu={menuActions && (event => showContextMenu(event, sessionMenu(workspace, session, { ...menuActions, rename }, state.unread, pinned, otherWindow), title))}
         aria-keyshortcuts="F2"
         onKeyDown={event => {
           if (event.key === "F2") {
@@ -230,6 +235,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
             {origin && <small className="session-origin">{origin}</small>}
             {state.backgroundLabel && <span className="session-background-label">{state.backgroundLabel}</span>}
           </span> : name}
+        {otherWindow && <span className="session-window-badge" title={t('workbench.openInWindowTip', { n: otherWindow.index })}>{t('workbench.openInWindow', { n: otherWindow.index })}</span>}
         {status}
       </button>
       <button
@@ -380,6 +386,7 @@ export const SidebarTree = memo(function SidebarTree({
   filter = "",
   merged = false,
   onToggleGroup,
+  otherWindows,
 }: {
   workspaces: Workspace[];
   /** The saved SSH machines of the same tab as `workspaces` (agents.ts). */
@@ -418,6 +425,8 @@ export const SidebarTree = memo(function SidebarTree({
   /** What the split pane without the focus shows (desktop-state's `unfocusedChat`):
    * its row is marked pale blue, apart from the focused pane's. */
   splitOpen?: ChatTarget | null;
+  /** Conversations currently open in another Lectern window, keyed by archiveKey(ws, sid). */
+  otherWindows?: ReadonlyMap<string, { windowId: string; index: number }>;
   onScanHistory?(workspace: Workspace): void;
   /** Right-click menus for machines, folders and conversations. */
   menuActions?: SidebarMenuActions;
@@ -546,7 +555,7 @@ export const SidebarTree = memo(function SidebarTree({
     ? (['active', 'open', 'other'] as const).map(group => ({ group, rows: globalRows.filter(row => prioritySidebarGroup(row.state) === group) }))
     : [{ group: 'recent', rows: globalRows }];
   const pinnedGroup = pinnedRows.length > 0 && <SortGroup group="pinned" rows={pinnedRows} folds={prefs.sidebarFolds} moreCount={moreSessions} onList={() => {}} forceOpen={!!query}
-    renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
+    renderRow={({ key, ...row }) => <SessionRow key={key} {...row} pinned mark={merged} otherWindow={otherWindows?.get(key)} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />;
   return (
     <nav className="sidebar-tree" data-sidebar-sort={prefs.sidebarSort} data-resumed-only={resumedOnly || undefined} aria-label={t(flat ? 'sidebar.allConversations' : 'sidebar.treeLabel')}>
       {!flat && pinnedGroup}
@@ -555,7 +564,7 @@ export const SidebarTree = memo(function SidebarTree({
         {globalRows.length > 0 && groups.filter(({ group, rows }) => rows.length || (group === 'active' && !query)).map(({ group, rows }) =>
           <SortGroup key={group} group={group} rows={rows} folds={prefs.sidebarFolds} listed={groupShown[group]} moreCount={moreSessions} onList={count => updateGroupListed(group, count)} forceOpen={!!query}
             empty={group === 'active' ? t('sidebar.nothingInProgress') : undefined}
-            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} mark={merged} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
+            renderRow={({ key, ...row }) => <SessionRow key={key} {...row} mark={merged} otherWindow={otherWindows?.get(key)} pinLimitReached={pinLimitReached} onSelect={onSelect} onRename={setRename} menuActions={menuActions} />} />)}
         {!globalRows.length && !pinnedRows.length && <div className="tree-note">
           <span>{t(query ? 'sidebar.noMatchingConversations' : resumedOnly ? 'sidebar.noResumedSessions' : 'sidebar.noSessions')}</span>
           {!query && (resumedOnly
@@ -702,6 +711,7 @@ export const SidebarTree = memo(function SidebarTree({
               >
                 {sessions.map(({ workspace: owner, session }) => <SessionRow key={merged ? stateKey(owner, session) : session.id}
                   workspace={owner} session={session} state={displayStates.get(stateKey(owner, session))!} mark={merged}
+                  otherWindow={otherWindows?.get(stateKey(owner, session))}
                   duplicate={duplicateTitles.has(session.title)} selected={isSelected(owner, session)}
                   splitOpen={isSplitOpen(owner, session)} pinLimitReached={pinLimitReached}
                   onSelect={onSelect} onRename={setRename} menuActions={menuActions} />)}

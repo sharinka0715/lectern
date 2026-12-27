@@ -65,4 +65,19 @@ export const workbench = {
   findInFolder: ['查找 {name} 中的对话', 'Find conversations in {name}'],
   // The pane's connection state at the right of its breadcrumbs.
   remoteTip: ['{name}：点击查看连接操作', '{name}: click for connection actions'],
+  // Chrome multi-window & 4-state sidebar harness switcher.
+  harnessAll: ['全部', 'All'],
+  harnessAllTip: ['全部 · 按文件夹合并三家对话', 'All · Merge folders across all CLIs'],
+  sidebarView: ['侧栏视图', 'Sidebar view'],
+  moreActions: ['更多操作', 'More actions'],
+  moveTabToNewWindow: ['移到新窗口', 'Move tab to new window'],
+  openInNewWindow: ['在新窗口打开', 'Open in new window'],
+  moveToThisWindow: ['移入当前窗口', 'Move to this window'],
+  openInWindow: ['窗口 {n}', 'Win {n}'],
+  openInWindowTip: ['已在窗口 {n} 打开，点击跳转', 'Open in window {n}, click to switch'],
+  newTab: ['新建对话标签', 'New conversation tab'],
+  splitToggle: ['分屏对比', 'Split view'],
+  splitExit: ['退出分屏', 'Exit split view'],
+  splitSecondaryBadge: ['分屏', 'Split'],
+  sidebarFooterMore: ['用量统计、说明与版本', 'Usage, guide & version'],
 } as const satisfies Namespace;

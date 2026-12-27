@@ -32,7 +32,7 @@ function sizeLabel(size: number) {
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
-const kinds = { directory: 'files.kindDirectory', markdown: 'files.kindMarkdown', code: 'files.kindCode', text: 'files.kindText', document: 'files.kindDocument',
+const kinds = { directory: 'files.kindDirectory', markdown: 'files.kindMarkdown', html: 'files.kindHtml', code: 'files.kindCode', text: 'files.kindText', document: 'files.kindDocument',
   image: 'files.kindImage', pdf: 'files.kindPdf', video: 'files.kindVideo', audio: 'files.kindAudio', binary: 'files.kindBinary' } as const;
 
 function MediaPreview({ preview, onExpand }: { preview: ArtifactPreview; onExpand?: () => void }) {
@@ -111,8 +111,13 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
   /** The user chose to open a file too large to open at once. */
   const [whole, setWhole] = useState(false);
   const lines = 'path' in target ? target.lines : undefined;
-  // Cited lines are lines of the source; a large file is not rendered as Markdown unless asked.
-  const source = chosenSource ?? (!!lines || (preview?.size ?? 0) > TEXT_OPEN_BYTES);
+  const canRenderHtml = preview?.kind === 'html' && !preview.large && preview.size > 0
+    && (!!preview.previewUrl || (preview.text !== undefined && !preview.truncated));
+  // Cited lines are lines of the source; HTML defaults to rendered preview, while large Markdown stays source unless asked.
+  const defaultSource = preview?.kind === 'html'
+    ? !!lines || !canRenderHtml
+    : !!lines || (preview?.size ?? 0) > TEXT_OPEN_BYTES;
+  const source = chosenSource ?? defaultSource;
   const request = useRef<{ attempt: number; value: Promise<ArtifactPreview> }>(null);
   const identity = 'path' in target ? target.path : target.attachment.id;
   useEffect(() => {
@@ -125,7 +130,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
     request.current.value.then(value => { if (active) setPreview(value); }, error => { if (active) setError(errorText(error)); });
     return () => { active = false; };
   }, [workspace.id, sessionId, identity, attempt, whole]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setImageExpanded(false); }, [identity]);
+  useEffect(() => { setImageExpanded(false); setSource(undefined); }, [identity]);
   const reload = () => { setPreview(undefined); setError(''); setAttempt(value => value + 1); };
   const canExpandImage = preview?.kind === 'image' && !!preview.data;
   const readCurrentImage = useCallback(() => Promise.resolve(preview!), [preview]);
@@ -174,7 +179,8 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
       canOpenInVsCode && { label: t('files.openInVsCode'), icon: <VsCodeIcon size={14} />, disabled: demo, onSelect: () => void openInVsCode() },
       !!preview && preview.kind !== 'directory' && { label: t('files.downloadOriginal'), icon: <Download size={14} />, onSelect: download },
       'separator',
-      preview?.kind === 'markdown' && preview.text !== undefined && { label: t(source ? 'files.showRendered' : 'files.showSource'), icon: <Code size={14} />, onSelect: () => setSource(!source) },
+      ((preview?.kind === 'markdown' && preview.text !== undefined) || (canRenderHtml && preview?.text !== undefined))
+        && { label: t(source ? 'files.showRendered' : 'files.showSource'), icon: <Code size={14} />, onSelect: () => setSource(!source) },
       !!parent && { label: t('files.openParent'), icon: <FileText size={14} />, onSelect: () => open(parent) },
       { label: t('files.reload'), icon: <RefreshCw size={14} />, onSelect: reload },
       { label: t('files.closeTab'), icon: <X size={14} />, onSelect: onClose },
@@ -183,7 +189,9 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
   }
   // The path row: a file's folder, then its directories, then its name; an attachment's conversation first.
   const parts = 'path' in target && path !== '.' ? path.replace(/^\.\//, '').split('/').filter(Boolean) : [];
-  const textual = preview?.text !== undefined && preview.kind !== 'directory' && !preview.large && !(preview.kind === 'markdown' && !source);
+  const showingHtml = canRenderHtml && !source;
+  const canSwitchView = (preview?.kind === 'markdown' && preview.text !== undefined) || (canRenderHtml && preview?.text !== undefined);
+  const textual = preview?.text !== undefined && preview.kind !== 'directory' && !preview.large && !(preview.kind === 'markdown' && !source) && !showingHtml;
   let crumbs: ReactNode;
   if ('attachment' in target) crumbs = <>{owner && <button type="button" onClick={owner.show}>{owner.name}</button>}<span>{t('files.sessionAttachment')}</span>
     <span><Paperclip aria-hidden="true" /><span>{title}</span></span></>;
@@ -196,7 +204,8 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
       {preview && <span className="side-facts" title={t(kinds[preview.kind])}>{preview.kind === 'directory' ? t(kinds.directory) : sizeLabel(preview.size)}</span>}
       <span className="side-tools">
         {textual && <button type="button" className="side-tool" aria-pressed={wrap} aria-label={t('files.wrap')} title={t('files.wrap')} onClick={() => setWrap(!wrap)}><WrapText /></button>}
-        {preview?.kind === 'markdown' && preview.text !== undefined && <button type="button" className="side-tool" aria-pressed={source} data-view-switch
+        {showingHtml && <button type="button" className="side-tool" aria-label={t('files.reload')} title={t('files.reload')} onClick={reload}><RefreshCw /></button>}
+        {canSwitchView && <button type="button" className="side-tool" aria-pressed={source} data-view-switch
           aria-label={t(source ? 'files.showRendered' : 'files.showSource')} title={t(source ? 'files.showRendered' : 'files.showSource')} onClick={() => setSource(!source)}><Code /></button>}
         {canExpandImage && <button type="button" className="side-tool" aria-label={t('files.zoom')} title={t('files.zoom')}
           onClick={() => setImageExpanded(true)}><Maximize2 /></button>}
@@ -207,7 +216,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
       </span>
     </div>
     {saveError && <p role="alert" className="artifact-error">{saveError}</p>}
-    <div className={'artifact-content' + (preview?.kind === 'pdf' ? ' artifact-content-pdf' : '')}>
+    <div className={'artifact-content' + (preview?.kind === 'pdf' ? ' artifact-content-pdf' : showingHtml ? ' artifact-content-html' : '')}>
       {error ? <div className="artifact-unavailable" role="alert"><FileQuestion size={27} /><strong>{t('files.cannotOpen')}</strong><p>{error}</p>
         <button className="secondary-button" onClick={() => { setError(''); setAttempt(value => value + 1); }}><RefreshCw size={13} />{t('files.retry')}</button>
       </div> : !preview ? <div className="artifact-loading" role="status"><Loader2 size={17} className="rotating" />{t('files.reading')}</div> : <>
@@ -223,6 +232,11 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
         : preview.kind === 'directory' ? <FolderTree workspace={workspace} root={preview.path} onOpen={(next, how) => onOpen(next, undefined, how)} />
           : preview.kind === 'markdown' && preview.text !== undefined && !source ? <div className="markdown artifact-markdown"><ArtifactReferenceScope workspace={workspace} file={'path' in target ? preview.path : undefined}>
             <ArtifactMarkdown text={preview.text} onOpen={open} inlineImages={'path' in target} html /></ArtifactReferenceScope></div>
+          : showingHtml ? (preview.previewUrl
+            ? <iframe key={preview.previewUrl} className="artifact-html" title={t('files.htmlPreview', { name: preview.name })}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups" src={preview.previewUrl} />
+            : <iframe key={`${identity}:${attempt}`} className="artifact-html" title={t('files.htmlPreview', { name: preview.name })}
+              sandbox="allow-scripts allow-forms allow-popups" srcDoc={preview.text} />)
           : preview.text === '' ? <p className="artifact-note">{t('files.emptyFile')}</p>
           : preview.text !== undefined && preview.kind !== 'document' ? <CodePreview className="artifact-text" text={preview.text} name={preview.name}
             highlight={prefs.previewHighlight && preview.kind !== 'text' && preview.size <= TEXT_OPEN_BYTES} lineNumbers={prefs.previewLineNumbers} wrap={wrap} focus={lines} />
@@ -230,7 +244,7 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
           : (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'video' || preview.kind === 'audio') && preview.data ? <MediaPreview preview={preview} onExpand={() => setImageExpanded(true)} />
           : <div className="artifact-unavailable"><FileQuestion size={29} /><strong>{t(preview.truncated ? 'files.tooLarge' : 'files.unsupported')}</strong>
             <p>{t('files.downloadToOpen')}</p></div>}
-        {preview.truncated && preview.text !== undefined && !preview.notice && <p className="artifact-note">{t('files.partial')}</p>}
+        {preview.truncated && preview.text !== undefined && !preview.notice && !showingHtml && <p className="artifact-note">{t('files.partial')}</p>}
       </>}
     </div>
     {imageExpanded && canExpandImage && <ImagePreviewDialog name={preview.name} readOriginal={readCurrentImage} download={downloadOriginal}

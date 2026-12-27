@@ -91,7 +91,10 @@ export class AttachmentThumbnails {
   }
 }
 
-export async function attachmentPreview(attachment: TranscriptAttachment): Promise<ArtifactPreview> {
+export async function attachmentPreview(
+  attachment: TranscriptAttachment,
+  registerHtml?: (name: string, bytes: Buffer) => string,
+): Promise<ArtifactPreview> {
   const { ref, mime } = attachment;
   if (attachment.data === undefined || !attachment.encoding) throw new Error(t('main.attachmentNoPreview'));
   const size = Buffer.byteLength(attachment.data, attachment.encoding);
@@ -106,10 +109,12 @@ export async function attachmentPreview(attachment: TranscriptAttachment): Promi
       return { ...info, kind: 'document', mime: 'text/plain', ...await extractOfficeText(ref.name, data) };
     } catch { return { ...info, kind: 'binary', notice: t('main.attachmentNoText') }; }
   }
-  if (mime.startsWith('text/') || attachment.encoding === 'utf8' || mime === 'image/svg+xml') {
+  const html = mime === 'text/html' || extension === '.html' || extension === '.htm';
+  if (html || mime.startsWith('text/') || attachment.encoding === 'utf8' || mime === 'image/svg+xml') {
     const truncated = size > TEXT_BYTES;
     try {
       const text = new TextDecoder('utf8', { fatal: true }).decode(data.subarray(0, TEXT_BYTES), { stream: truncated });
+      if (html) return { ...info, kind: 'html', mime: 'text/html', text, truncated, ...(registerHtml ? { previewUrl: registerHtml(ref.name, data) } : {}) };
       return { ...info, kind: mime === 'text/markdown' ? 'markdown' : 'text', text, truncated };
     } catch { /* Preserve bytes for download when the claimed text encoding is invalid. */ }
   }

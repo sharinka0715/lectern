@@ -106,9 +106,9 @@ try {
   step('a fresh profile asks first; merged: one row per directory, the three CLIs newest first, each with its mark');
   await launch(merged);
   await answer('merged');
-  await page.locator('.activity-bar .all-chats-view').waitFor();
-  assert.equal(await page.locator('.activity-bar .agent-tab').count(), 0, 'no view per CLI');
-  assert.equal(await page.locator('.sidebar-title').innerText(), '全部对话');
+  await page.locator('.hs-view[data-view="all"][aria-checked="true"]').waitFor();
+  assert.equal(await page.locator('.hs-view').count(), 4, '4-state harness switcher: all + 3 CLIs');
+  assert.equal(await page.locator('.hs-view[aria-checked="true"] .hs-label').innerText(), '全部');
   await row(appAgy.id).waitFor({ timeout: 30000 });
   await row(appCodex.id).waitFor();
   await row(appClaudeA.id).waitFor();
@@ -146,7 +146,7 @@ try {
   await row(appCodex.id).waitFor({ timeout: 30000 });
   await page.waitForTimeout(1000);
   assert.equal(await prompt().count(), 0, 'not asked again');
-  assert.equal(await page.locator('.activity-bar .all-chats-view').count(), 1);
+  assert.equal(await page.locator('.hs-view[data-view="all"][aria-checked="true"]').count(), 1);
 
   step('a new chat: the CLI last used; its draft goes to a CLI the row has no folder for, which adds it, the text with it');
   await libRow().locator('.workspace-select').click();
@@ -207,15 +207,15 @@ try {
 
   step('back to separate in Settings: a view per CLI again, each with its own folders and no marks');
   await chooseLayout('按 CLI 分开');
-  await page.locator('.activity-bar .agent-tab').first().waitFor();
-  assert.equal(await page.locator('.activity-bar .all-chats-view').count(), 0);
+  await page.locator('.hs-view[data-view="all"][aria-checked="false"]').waitFor();
+  assert.equal(await page.locator('.hs-view[data-view="all"][aria-checked="true"]').count(), 0);
   assert.equal(await page.locator('.sidebar-tree .session-agent-mark').count(), 0);
   const ids = cli => (cli === 'claude' ? ['cc-app', 'cc-lib'] : cli === 'agy' ? ['ag-app', 'ag-lib'] : ['cx-app', added[0].id])
     .concat(extras.filter(folder => (folder.agent ?? 'claude') === cli).map(folder => folder.id));
   for (const [name, cli] of [['Claude Code', 'claude'], ['Antigravity', 'agy'], ['Codex', 'codex']]) {
-    const tab = page.getByRole('tab', { name, exact: true });
-    if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
-    await page.waitForFunction(text => document.querySelector('.sidebar-title')?.textContent === text, name);
+    const tab = page.locator(`.hs-view[data-view="${cli}"]`);
+    if (await tab.getAttribute('aria-checked') !== 'true') await tab.click();
+    await page.waitForFunction(view => document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('data-view') === view, cli);
     await page.waitForFunction(count => document.querySelectorAll('.sidebar-tree .workspace-row[data-workspace-id]').length === count, ids(cli).length);
     assert.deepEqual(await folderRows(), ids(cli), `${name}'s own folders`);
     assert.equal(await page.locator('.sidebar-tree [data-folder-members]').count(), 0);
@@ -240,11 +240,11 @@ try {
   await answer('separate');
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
   await page.locator('.sidebar-tree[data-sidebar-sort="recent"]').waitFor();
-  assert.equal(await page.locator('.activity-bar .agent-tab').count(), 3, 'separate: a view per CLI');
-  assert.equal(await page.locator('.activity-bar .all-chats-view').count(), 0);
+  assert.equal(await page.locator('.hs-view:not([data-view="all"])[aria-checked="true"]').count(), 1, 'separate: a CLI view active');
+  assert.equal(await page.locator('.hs-view[data-view="all"][aria-checked="true"]').count(), 0);
   await row(appClaudeA.id).or(row(appAgy.id)).first().waitFor({ timeout: 30000 });
   assert.equal(await page.locator('.sidebar-tree .session-agent-mark').count(), 0);
-  const tab = (await page.locator('.agent-tab[aria-selected="true"]').getAttribute('data-agent'));
+  const tab = (await page.locator('.hs-view[aria-checked="true"]').getAttribute('data-view'));
   const own = { claude: [appClaudeA, libClaude, appClaudeB], agy: [libAgy, appAgy], codex: [appCodex] }[tab].map(chat => chat.id).sort();
   await page.waitForFunction(count => document.querySelectorAll('.sidebar-tree .session-row').length === count, own.length);
   assert.deepEqual((await listed('.sidebar-tree')).map(([, id]) => id).sort(), own, `only ${tab}'s conversations`);
@@ -252,7 +252,7 @@ try {
 
   step('answered: the next launch does not ask');
   await launch(separate);
-  await page.locator('.activity-bar .agent-tab').first().waitFor();
+  await page.locator('.hs-view:not([data-view="all"])[aria-checked="true"]').waitFor();
   await page.locator('.sidebar-tree .session-row').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(1000);
   assert.equal(await prompt().count(), 0);

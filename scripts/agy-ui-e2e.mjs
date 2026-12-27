@@ -77,7 +77,7 @@ try {
       const seen = window.lecternTitles = [];
       const text = selector => document.querySelector(selector)?.textContent?.trim() ?? null;
       const read = () => {
-        const now = [text('.session-row.active .session-title'), text('.chat-tab[data-shown] .chat-tab-title'), text('.command-center-label'), text('.editor-breadcrumbs .topbar-title')];
+        const now = [text('.session-row.active .session-title'), text('.window-tabs .chat-tab[data-shown] .chat-tab-title')];
         if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now);
       };
       read();
@@ -95,7 +95,7 @@ try {
   const titlesKept = async (mark, title, where) => {
     const seen = await page.evaluate(from => window.lecternTitles.slice(Math.max(0, from - 1)), mark);
     assert.ok(!seen.some(row => row.includes('新对话')), `no 「新对话」 while ${where}: ${JSON.stringify(seen)}`);
-    assert.deepEqual(seen.at(-1), [title, title, title, title], `the title ${where}: ${JSON.stringify(seen)}`);
+    assert.deepEqual(seen.at(-1), [title, title], `the title ${where}: ${JSON.stringify(seen)}`);
   };
   const ready = (timeout = 30000) => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); }, null, { timeout });
   const lastReply = () => assistant.last().innerText().catch(() => '');

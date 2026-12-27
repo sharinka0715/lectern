@@ -26,7 +26,7 @@ export const toggleDirection = page => runAction(page, labels.toggleDirection);
 /** Closes the pane `view` (primary or secondary): it takes the focus first, by its conversation's title. */
 export async function closePane(page, view) {
   const pane = page.locator(`.desk-pane[data-view="${view}"]`);
-  await pane.locator('.editor-breadcrumbs .topbar-title').click();
+  await pane.locator('.editor-breadcrumbs').click();
   await page.waitForFunction(view => document.querySelector(`.desk-pane[data-view="${view}"]`)?.dataset.active === 'true', view);
   await runAction(page, labels.closePane);
 }

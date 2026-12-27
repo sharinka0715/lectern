@@ -3,7 +3,8 @@ import type { ActivityKind, SessionActivity } from "../shared/activity";
 import type { ChatView, MessageAttachment, Workspace } from "../shared/types";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import { pathBasename } from "./artifact-paths";
-import { desktopState, sidePanel, updateSidePanel, useDesktopState, type SideOwner, type SideTab } from "./desktop-state";
+import { desktopState, sidePanelFor, updateSidePanel, updateSidePanelFor, useDesktopState, type SideOwner, type SidePanel, type SideTab } from "./desktop-state";
+import { sessionScopeKey } from "./tabs/session-layout";
 import type { OpenOptions, RightPanelApi, SideTarget } from "./right-panel-api";
 import { noteOpened, revealTasks, useFeedChat } from "./side-feed";
 import { openedSide, sideKeys, sideShows, toggledList, type SideOpenOptions } from "./tabs/side-layout";
@@ -31,10 +32,12 @@ export const taskTab = (owner: SideOwner, kind: SessionActivity["kind"], id: str
 export const fileWorkspace = (tab: SideTab) => tab.key.slice("file:".length, tab.key.indexOf(":", "file:".length));
 
 /** Opens in the side panel: a preview unless kept, or the preview setting is off (every open keeps). */
-export function openSide(tab: SideTab, options: SideOpenOptions = {}) {
+export function openSide(tab: SideTab, options: SideOpenOptions = {}, scope?: string) {
   const keep = options.keep || !desktopState().previewTabs;
   noteOpened(tab.key);
-  updateSidePanel(panel => openedSide(panel, tab, { ...options, keep }));
+  const mutate = (panel: SidePanel) => openedSide(panel, tab, { ...options, keep });
+  if (scope) updateSidePanelFor(scope, mutate);
+  else updateSidePanel(mutate);
 }
 
 interface PanelOptions {
@@ -50,47 +53,58 @@ interface PanelOptions {
 /** One pane's way into the window's side panel. */
 export interface PanelState {
   api: RightPanelApi;
-  /** The side panel shows (the window's; for the pane's layout). */
+  /** The conversation's own side panel scope key. */
+  scope?: string;
+  /** The conversation's own side panel state. */
+  panel: SidePanel;
+  /** Whether this conversation's own side panel is open. */
   shown: boolean;
-  /** Nothing to forget: the side panel is the window's (kept for the pane's conversation switches). */
+  /** Nothing to forget: each conversation owns its own side panel across switches. */
   reset(): void;
 }
 
 /**
- * A pane's side panel interface (UI v3, T03): what its conversation opens goes into the window's side panel, as tabs of
- * that conversation (files are nobody's). The pane also feeds its conversation's activity to the panel (side-feed.ts)
- * while it shows it.
+ * A pane's per-conversation side panel interface: activity, files and open documents belong strictly to
+ * this conversation (`scope`). Switching tabs swaps to the other conversation's own panel automatically.
  */
 export function useRightPanelState({ workspace, workspaceId, sessionId, view, items, listed }: PanelOptions): PanelState {
-  const state = useDesktopState(), panel = sidePanel(state);
+  const state = useDesktopState();
   // A new chat not started yet has its folder's list too (its tab's session is "" until the first message).
   const owner = useMemo(() => workspaceId ? { workspaceId, sessionId } : undefined, [workspaceId, sessionId]);
+  const scope = useMemo(() => sessionScopeKey(owner), [owner]);
+  const panel = sidePanelFor(state, scope);
   const title = owner ? tabTitle(state, { ...owner, title: "" }) : "";
   const fed = useMemo(() => owner && workspace?.id === owner.workspaceId ? { owner, workspace, title, items, listed } : undefined,
     [owner, workspace, title, items, listed]);
   useFeedChat(view, fed);
-  const latest = useRef({ owner, workspaceId });
-  latest.current = { owner, workspaceId };
+  const latest = useRef({ owner, workspaceId, scope });
+  latest.current = { owner, workspaceId, scope };
   const open = useCallback((target: SideTarget, options: OpenOptions = {}) => {
-    const { owner, workspaceId } = latest.current;
-    if (target.kind === "file") { if (workspaceId) openSide(fileTab(workspaceId, target.path, target.lines), options); return; }
+    const { owner, workspaceId, scope } = latest.current;
+    if (target.kind === "file") { if (workspaceId) openSide(fileTab(workspaceId, target.path, target.lines), options, scope); return; }
     if (!owner) return;
-    if (target.kind === "attachment") openSide(attachmentTab(owner, target.file), options);
-    else if (target.kind === "files") openSide(listTab("files", owner), options);
-    else if (target.kind === "activity") openSide(listTab("activity", owner), options);
-    else if (target.item) openSide(taskTab(owner, target.item.kind, target.item.id, target.item.title), options);
+    if (target.kind === "attachment") openSide(attachmentTab(owner, target.file), options, scope);
+    else if (target.kind === "files") openSide(listTab("files", owner), options, scope);
+    else if (target.kind === "activity") openSide(listTab("activity", owner), options, scope);
+    else if (target.item) openSide(taskTab(owner, target.item.kind, target.item.id, target.item.title), options, scope);
     else {
       // The card's 在侧栏打开 for a kind: the conversation's 活动 tab, at that kind.
-      openSide(listTab("activity", owner), options);
+      openSide(listTab("activity", owner), options, scope);
       if (target.group) revealTasks(owner, target.group as ActivityKind);
     }
   }, []);
   const toggleList = useCallback((kind: "activity" | "files") => {
-    const { owner } = latest.current;
-    if (owner) updateSidePanel(panel => toggledList(panel, listTab(kind, owner)));
+    const { owner, scope } = latest.current;
+    if (owner && scope) updateSidePanelFor(scope, panel => toggledList(panel, listTab(kind, owner)));
   }, []);
-  const toggle = useCallback(() => updateSidePanel(panel => panel.groups.some(group => group.tabs.length) ? { ...panel, open: !panel.open } : panel), []);
-  const close = useCallback(() => updateSidePanel(panel => panel.open ? { ...panel, open: false } : panel), []);
+  const toggle = useCallback(() => {
+    const { scope } = latest.current;
+    if (scope) updateSidePanelFor(scope, panel => panel.groups.some(group => group.tabs.length) ? { ...panel, open: !panel.open } : panel);
+  }, []);
+  const close = useCallback(() => {
+    const { scope } = latest.current;
+    if (scope) updateSidePanelFor(scope, panel => panel.open ? { ...panel, open: false } : panel);
+  }, []);
   const shown = panel.open;
   const activityKey = owner && sideKeys.list("activity", owner), filesKey = owner && sideKeys.list("files", owner);
   const activityShown = !!activityKey && sideShows(panel, activityKey), filesShown = !!filesKey && sideShows(panel, filesKey);
@@ -98,5 +112,5 @@ export function useRightPanelState({ workspace, workspaceId, sessionId, view, it
     owner, open, toggleList, toggle, close, shown,
     listShown: kind => kind === "files" ? filesShown : activityShown,
   }), [owner, open, toggleList, toggle, close, shown, filesShown, activityShown]);
-  return { api, shown, reset: useCallback(() => {}, []) };
+  return { api, scope, panel, shown, reset: useCallback(() => {}, []) };
 }

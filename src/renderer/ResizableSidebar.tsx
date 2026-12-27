@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { t } from '../shared/i18n';
 import { markPanelEntrance } from "./panel-entrance";
+import { tip } from "./Tooltip";
 
 const storageKey = "lectern.sidebar.width";
-const defaultWidth = 304;
-const minWidth = 208;
-const maxWidth = 480;
+const defaultWidth = 256;
+const minWidth = 224;
+const maxWidth = 360;
 const minChatWidth = 500;
 
 function loadWidth() {
@@ -16,7 +18,11 @@ function loadWidth() {
   return defaultWidth;
 }
 
-export function ResizableSidebar({ children }: { children: ReactNode }) {
+export function ResizableSidebar({ children, collapsed = false, onToggleCollapse }: {
+  children: ReactNode;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}) {
   const sidebar = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; startX: number; startWidth: number } | null>(null);
   const [preferred, setPreferred] = useState(loadWidth);
@@ -63,58 +69,89 @@ export function ResizableSidebar({ children }: { children: ReactNode }) {
     setDraft(null);
   }
 
+  const collapseLabel = collapsed ? t("workbench.expandSidebar") : t("workbench.collapseSidebar");
   return (
-    <aside ref={sidebar} id="workspace-sidebar" className="sidebar" style={{ width }}>
-      {children}
-      <div
-        className="sidebar-separator"
-        role="separator"
-        aria-label={t('workbench.resizeSidebar')}
-        aria-controls="workspace-sidebar"
-        aria-orientation="vertical"
-        aria-valuemin={minWidth}
-        aria-valuemax={limit}
-        aria-valuenow={width}
-        aria-valuetext={t('workbench.pixels', { width })}
-        title={t('workbench.resizeSidebarTitle')}
-        onDoubleClick={() => remember(defaultWidth)}
-        tabIndex={0}
-        data-dragging={draft !== null || undefined}
-        onPointerDown={event => {
-          if (!event.isPrimary || event.button !== 0 || drag.current) return;
-          event.preventDefault();
-          event.currentTarget.focus({ preventScroll: true });
-          event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { id: event.pointerId, startX: event.clientX, startWidth: width };
-          setDraft(width);
-        }}
-        onPointerMove={event => {
-          const start = drag.current;
-          if (start?.id === event.pointerId) setDraft(clamp(start.startWidth + event.clientX - start.startX));
-        }}
-        onPointerUp={event => {
-          const start = drag.current;
-          if (start?.id !== event.pointerId) return;
-          const next = clamp(start.startWidth + event.clientX - start.startX);
-          if (next !== start.startWidth) remember(next);
-          stopDrag();
-        }}
-        onPointerCancel={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
-        onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
-        onKeyDown={event => {
-          if (drag.current || event.altKey || event.ctrlKey || event.metaKey) return;
-          let next: number;
-          switch (event.key) {
-            case "ArrowLeft": next = clamp(width - 16); break;
-            case "ArrowRight": next = clamp(width + 16); break;
-            case "Home": next = minWidth; break;
-            case "End": next = limit; break;
-            default: return;
-          }
-          event.preventDefault();
-          if (next !== width) remember(next);
-        }}
-      />
-    </aside>
+    <>
+      <aside ref={sidebar} id="workspace-sidebar" className="sidebar" style={{ width }}>
+        {children}
+        <div
+          className="sidebar-separator"
+          role="separator"
+          aria-label={t('workbench.resizeSidebar')}
+          aria-controls="workspace-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={minWidth}
+          aria-valuemax={limit}
+          aria-valuenow={width}
+          aria-valuetext={t('workbench.pixels', { width })}
+          title={t('workbench.resizeSidebarTitle')}
+          onDoubleClick={() => remember(defaultWidth)}
+          tabIndex={0}
+          data-dragging={draft !== null || undefined}
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0 || drag.current) return;
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+            event.currentTarget.setPointerCapture(event.pointerId);
+            drag.current = { id: event.pointerId, startX: event.clientX, startWidth: width };
+            setDraft(width);
+          }}
+          onPointerMove={event => {
+            const start = drag.current;
+            if (start?.id === event.pointerId) setDraft(clamp(start.startWidth + event.clientX - start.startX));
+          }}
+          onPointerUp={event => {
+            const start = drag.current;
+            if (start?.id !== event.pointerId) return;
+            const next = clamp(start.startWidth + event.clientX - start.startX);
+            if (next !== start.startWidth) remember(next);
+            stopDrag();
+          }}
+          onPointerCancel={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
+          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
+          onKeyDown={event => {
+            if (drag.current || event.altKey || event.ctrlKey || event.metaKey) return;
+            let next: number;
+            switch (event.key) {
+              case "ArrowLeft": next = clamp(width - 16); break;
+              case "ArrowRight": next = clamp(width + 16); break;
+              case "Home": next = minWidth; break;
+              case "End": next = limit; break;
+              default: return;
+            }
+            event.preventDefault();
+            if (next !== width) remember(next);
+          }}
+        />
+        {onToggleCollapse && !collapsed && (
+          <button
+            type="button"
+            className="nav-handle"
+            aria-label={collapseLabel}
+            aria-controls="workspace-sidebar"
+            aria-expanded={!collapsed}
+            {...tip(collapseLabel)}
+            onClick={onToggleCollapse}
+          >
+            <span className="nav-handle-bar" aria-hidden="true" />
+            <ChevronLeft className="nav-handle-chevron" aria-hidden="true" />
+          </button>
+        )}
+      </aside>
+      {onToggleCollapse && collapsed && (
+        <button
+          type="button"
+          className="nav-handle nav-handle-collapsed"
+          aria-label={collapseLabel}
+          aria-controls="workspace-sidebar"
+          aria-expanded={false}
+          {...tip(collapseLabel)}
+          onClick={onToggleCollapse}
+        >
+          <span className="nav-handle-bar" aria-hidden="true" />
+          <ChevronRight className="nav-handle-chevron" aria-hidden="true" />
+        </button>
+      )}
+    </>
   );
 }

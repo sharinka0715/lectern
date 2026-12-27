@@ -115,3 +115,52 @@
 .chat-tab .state-error { background: var(--danger-dot); }
 @keyframes chat-tab-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .chat-tab .state-working, .chat-tab .state-background { animation: none; } }
+
+/* Chrome-style top window tabs inside .window-titlebar: flush bottom-connected active tab on paper surface. */
+.window-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  align-items: flex-end;
+  gap: 2px;
+  padding-top: 6px;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+.window-tabs > .chat-tabs-indicator { display: none; }
+.window-tabs .chat-tab {
+  min-width: 112px;
+  max-width: 224px;
+  height: 34px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  color: var(--rail-muted);
+  background: transparent;
+}
+.window-tabs .chat-tab:not([data-shown]):not([data-split-secondary]):hover {
+  background: color-mix(in srgb, var(--rail-text) 6%, transparent);
+  color: var(--rail-text);
+}
+/* Active tab explicitly uses --page-surface (NOT --surface, which .window-titlebar remaps to --rail) and covers the 1px hairline. */
+.window-tabs .chat-tab[data-shown] {
+  position: relative;
+  z-index: 2;
+  height: 35px;
+  margin-bottom: -1px;
+  background: var(--page-surface);
+  color: var(--page-text);
+}
+/* Split-pair secondary active tab: quiet warm blend + 12px split glyph (no loud blue fill). */
+.window-tabs .chat-tab[data-split-secondary] {
+  background: color-mix(in srgb, var(--page-surface) 62%, var(--rail));
+  color: var(--page-secondary-text);
+}
+.chat-tab-split-glyph {
+  flex: none;
+  color: var(--rail-muted);
+  opacity: .85;
+}
+.window-tabs .chat-tab[data-shown] .chat-tab-close { color: var(--page-muted); }
+.window-tabs .chat-tab[data-shown] .chat-tab-close:hover {
+  background: color-mix(in srgb, var(--page-text) 9%, transparent);
+  color: var(--page-text);
+}

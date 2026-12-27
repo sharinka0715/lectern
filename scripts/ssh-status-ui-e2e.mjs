@@ -25,7 +25,7 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).waitFor();
+  await page.getByRole('button', { name: '更多操作', exact: true }).waitFor();
   await app.evaluate(({ ipcMain }, sessions) => {
     const fixture = globalThis.__sshStatus = { checks: [], logins: [], created: [], watches: [], loggedIn: new Set(['alpha-host']) };
     const denied = host => new Error(`${host}: Permission denied (publickey,password).`);

@@ -65,7 +65,7 @@ delete env.ELECTRON_RUN_AS_NODE; delete env.LECTERN_DEV_URL;
 let app, page;
 const pane = view => page.locator(`.desk-pane[data-view="${view}"]`);
 const row = chat => page.locator(`.session-row[data-session-id="${chat.sessionId}"]`);
-const tab = (chat, view = 'primary') => pane(view).getByRole('tab', { name: `${chat.name} 问题 0`, exact: true });
+const tab = (chat, view = 'primary') => page.locator(`.window-tabs .chat-tab[data-pane="${view}"]`).getByRole('tab', { name: `${chat.name} 问题 0`, exact: true });
 const shows = (chat, i, view = 'primary') => pane(view).locator('article.message-assistant', { hasText: `${chat.name} 回复 ${i}：` }).first().waitFor();
 const latestButton = view => pane(view).getByRole('button', { name: '滚动到最新消息', exact: true });
 /** The first message in view: which one (its prompt or reply and turn) and how far below the top of the view it starts. */
@@ -270,11 +270,11 @@ try {
   await page.locator('.chat-tab-agent[data-agent="agy"]').hover();
   await page.locator('.hover-tip', { hasText: 'Antigravity CLI' }).first().waitFor();
   await page.screenshot({ path: path.join(output, 'agent-marks.png') });
-  for (const view of ['primary', 'secondary']) await pane(view).locator('.chat-tabs').screenshot({ path: path.join(output, `agent-marks-${view}.png`) });
+  await page.locator('.window-tabs').screenshot({ path: path.join(output, 'agent-marks-strip.png') });
   // The same marks on the dark theme (the app follows the system's by default).
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(400);
-  for (const view of ['primary', 'secondary']) await pane(view).locator('.chat-tabs').screenshot({ path: path.join(output, `agent-marks-${view}-dark.png`) });
+  await page.locator('.window-tabs').screenshot({ path: path.join(output, 'agent-marks-strip-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.locator('.chat-tab', { hasText: '新对话 · 另一个 CLI' }).locator('.chat-tab-close').click({ force: true });
   await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor({ state: 'detached' });

@@ -19,21 +19,19 @@ try {
   app = await _electron.launch({ executablePath, args: executablePath ? demo : ['.', ...demo], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
-  // The version is shown at the very bottom of the activity bar and in the release notes button's hover card.
-  await page.locator(`.activity-bar [data-tip-detail$="v${version}"]`).waitFor();
-  const versionBadge = page.locator('.activity-bar .activity-bar-version');
-  assert.equal((await versionBadge.innerText()).trim(), `v${version}`, 'activity bar displays the version at the bottom');
-  const [notesBox, versionBox] = await Promise.all([
-    page.locator('.activity-bar').getByRole('button', { name: '更新说明', exact: true }).boundingBox(),
-    versionBadge.boundingBox(),
-  ]);
-  assert.ok(notesBox && versionBox && versionBox.y >= notesBox.y + notesBox.height - 1, 'version sits below the bottom buttons');
-  await versionBadge.click();
+  // The version is available on the sidebar footer "⋯" menu trigger and inside the release notes menu item.
+  const footerMore = page.locator(`.sidebar-footer .sidebar-footer-more[data-version="${version}"]`);
+  await footerMore.waitFor();
+  const openFooterItem = async name => {
+    await footerMore.click();
+    await page.locator('.context-menu').getByRole('menuitem', { name }).click();
+  };
+  await openFooterItem(/更新说明/);
   const dialog = page.getByRole('dialog', { name: '更新说明' });
   await dialog.waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: '更新说明', exact: true }).click();
+  await openFooterItem(/更新说明/);
   await dialog.waitFor();
   const headings = await dialog.locator('.release-note h3').allTextContents();
   // At most one pending entry (next release, version not bumped yet) may precede it.
@@ -69,7 +67,7 @@ try {
   /** A click on the backdrop beside the dialog. */
   const outside = async () => { const view = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     await page.mouse.click(view.width - 8, Math.round(view.height / 2)); };
-  await page.getByRole('button', { name: '更新说明', exact: true }).click();
+  await openFooterItem(/更新说明/);
   await dialog.waitFor();
   const notes = await bars(dialog);
   assert.ok(notes.scrolls && notes.top <= 1 && notes.focused, `release notes: the title stays at the top while the notes scroll (${JSON.stringify(notes)})`);
@@ -77,7 +75,7 @@ try {
   await dialog.waitFor({ state: 'detached' });
 
   // The guide: groups of sections with contents at the left; an entry scrolls to its section and is marked.
-  await page.locator('.activity-bar').getByRole('button', { name: '使用说明', exact: true }).click();
+  await openFooterItem(/使用说明/);
   const guide = page.getByRole('dialog', { name: '使用说明' });
   await guide.waitFor();
   assert.equal(await guide.locator('.help-sections > section').count(), 12, 'twelve sections');

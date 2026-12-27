@@ -77,11 +77,13 @@ export type ArtifactPreview = {
   notice?: string;
   text?: string;
   data?: Uint8Array;
+  /** Cross-origin lectern-preview:// URL used to render HTML previews with relative subresources. */
+  previewUrl?: string;
   /** A text file too large to open at once: nothing was read, the user chooses to open or download it. */
   large?: boolean;
 } & (
   | { kind: 'directory'; entries: ArtifactEntry[]; nextOffset?: number }
-  | { kind: 'text' | 'markdown' | 'code' | 'image' | 'pdf' | 'video' | 'audio' | 'document' | 'binary' }
+  | { kind: 'text' | 'markdown' | 'html' | 'code' | 'image' | 'pdf' | 'video' | 'audio' | 'document' | 'binary' }
 );
 export interface PaneInfo {
   id: string;
@@ -755,7 +757,42 @@ export interface RendererDiagnostic {
   data?: Record<string, string | number | boolean | undefined>;
 }
 export type ChatView = 'primary' | 'secondary';
-export type MenuAction = "preferences" | "help" | "checkForUpdates" | "togglePet" | "hidePet" | "petSettings" | "closeTab";
+export type ViewSlot = ChatView | `${string}:${ChatView}`;
+export function isValidViewSlot(value: unknown): value is ViewSlot {
+  return typeof value === 'string' && (value === 'primary' || value === 'secondary' || /^[\w-]{1,64}:(?:primary|secondary)$/.test(value));
+}
+export type MenuAction = "preferences" | "help" | "checkForUpdates" | "togglePet" | "hidePet" | "petSettings" | "closeTab" | "newWindow";
+
+export interface WindowTabSummary {
+  workspaceId: string;
+  sessionId: string;
+  title: string;
+  draft?: true;
+  special?: 'settings' | 'usage';
+}
+
+export interface DetachedTabPayload {
+  tab: WindowTabSummary;
+  sidePanel?: unknown;
+  screenX?: number;
+  screenY?: number;
+  sidebarOpen?: boolean;
+}
+
+export interface WindowRosterEntry {
+  windowId: string;
+  index: number;
+  focused: boolean;
+  tabs: WindowTabSummary[];
+}
+
+export interface WindowBootstrap {
+  windowId: string;
+  primary: boolean;
+  initialTab?: WindowTabSummary;
+  initialSidePanel?: unknown;
+  initialSidebarOpen?: boolean;
+}
 
 export type WindowColors = Record<'light' | 'dark', { background: string; caption: string; symbol: string }>;
 
@@ -968,4 +1005,19 @@ export interface DesktopAPI {
   sshConnectionPreferences(): Promise<import('./ssh-connections').SshConnectionPreferences>;
   /** Saved, then applied to SSH connections made from now on. */
   setSshConnectionPreferences(preferences: import('./ssh-connections').SshConnectionPreferences): Promise<import('./ssh-connections').SshConnectionPreferences>;
+  /** Multi-window lifecycle and cross-window tab transfer. */
+  windowBootstrap(): Promise<WindowBootstrap>;
+  reportWindowTabs(tabs: WindowTabSummary[]): Promise<void>;
+  listWindows(): Promise<WindowRosterEntry[]>;
+  onWindowsChanged(callback: (roster: WindowRosterEntry[]) => void): () => void;
+  detachTabToWindow(payload: DetachedTabPayload): Promise<{ windowId: string }>;
+  openNewWindow(options?: { sidebarOpen?: boolean }): Promise<{ windowId: string }>;
+  focusWindowTab(windowId: string, workspaceId: string, sessionId: string): Promise<boolean>;
+  moveTabToWindow(targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }): Promise<boolean>;
+  removeTabFromWindow(sourceWindowId: string, target: { workspaceId: string; sessionId: string; special?: 'settings' | 'usage' }): Promise<boolean>;
+  closeCurrentWindow(): Promise<void>;
+  onActivateTab(callback: (target: { workspaceId: string; sessionId: string }) => void): () => void;
+  onReceiveTab(callback: (payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }) => void): () => void;
+  onRemoveTab(callback: (target: { workspaceId: string; sessionId: string; special?: 'settings' | 'usage' }) => void): () => void;
+  onWorkspacesChanged(callback: () => void): () => void;
 }

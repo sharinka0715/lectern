@@ -11,15 +11,15 @@ export async function openKept(page, row) {
 }
 
 /** The title of `view`'s preview tab (null: none), read from the page. */
-export const previewTitle = (page, view = 'primary') => page.evaluate(view => document.querySelector(
-  `.desk-pane[data-view="${view}"] .editor-tabbar .chat-tab[data-preview] .chat-tab-title`)?.textContent ?? null, view);
+export const previewTitle = (page, _view = 'primary') => page.evaluate(() => document.querySelector(
+  '.window-tabs .chat-tab[data-preview] .chat-tab-title')?.textContent ?? null);
 
 /** Waits until `view`'s preview tab is the one titled `title` (null: until it has none), its title in italics. */
 export async function expectPreview(page, view, title, { timeout = 10000 } = {}) {
   let seen;
   for (const until = Date.now() + timeout; Date.now() < until; await page.waitForTimeout(100)) {
-    seen = await page.evaluate(view => [...document.querySelectorAll(`.desk-pane[data-view="${view}"] .editor-tabbar .chat-tab[data-preview]`)]
-      .map(tab => ({ title: tab.querySelector('.chat-tab-title')?.textContent ?? '', style: getComputedStyle(tab.querySelector('.chat-tab-title')).fontStyle })), view);
+    seen = await page.evaluate(() => [...document.querySelectorAll('.window-tabs .chat-tab[data-preview]')]
+      .map(tab => ({ title: tab.querySelector('.chat-tab-title')?.textContent ?? '', style: getComputedStyle(tab.querySelector('.chat-tab-title')).fontStyle })));
     if (title === null ? !seen.length : seen.length === 1 && seen[0].title === title) break;
   }
   if (title === null ? seen.length : !(seen.length === 1 && seen[0].title === title))

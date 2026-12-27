@@ -75,7 +75,8 @@ try {
   const login = page.getByRole('dialog', { name: '登录 SSH' });
 
   // Saving a machine does not connect; login is the user's explicit step.
-  await page.getByRole('button', { name: '添加 SSH 机器', exact: true }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '添加 SSH 机器', exact: true }).click();
   const settings = page.getByRole('region', { name: '设置', exact: true });
   await settings.getByLabel('连接名称').fill('实验集群');
   await settings.getByLabel('SSH 主机', { exact: true }).fill('lab-alias');

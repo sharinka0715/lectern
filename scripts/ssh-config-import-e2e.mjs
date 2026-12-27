@@ -19,7 +19,8 @@ try {
   app = await _electron.launch({ args: executablePath ? [] : ['.'], ...(executablePath && { executablePath: path.resolve(executablePath) }), env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
-  await page.getByRole('button', { name: '添加 SSH 机器' }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '添加 SSH 机器', exact: true }).click();
   await page.getByRole('button', { name: '从 ~/.ssh/config 导入' }).click();
   const list = page.getByRole('dialog', { name: '从 SSH 配置导入' });
   await list.getByText('work-box', { exact: true }).waitFor();
@@ -42,7 +43,8 @@ try {
   const hosts = (stored.connections ?? []).map(c => c.host).sort();
   assert.deepEqual(hosts, ['alpha', 'beta', 'work-box']);
   for (const alias of hosts) await page.locator('.sidebar').getByText(alias, { exact: true }).first().waitFor();
-  await page.getByRole('button', { name: '添加 SSH 机器' }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '添加 SSH 机器', exact: true }).click();
   await page.getByRole('button', { name: '从 ~/.ssh/config 导入' }).click();
   await list.locator('[data-ssh-alias="alpha"][data-status="saved"]').waitFor();
   await list.locator('[data-ssh-alias="gamma"][data-status="available"]').waitFor();

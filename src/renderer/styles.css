@@ -344,9 +344,9 @@ code, pre, kbd { font-family: var(--font-mono); }
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--rail);
+  background: color-mix(in srgb, var(--rail) 65%, var(--page-surface));
   box-shadow: inset -1px 0 var(--rail-edge);
-  padding: 0 8px calc(4 * var(--ui-px));
+  padding: 0 12px calc(4 * var(--ui-px));
   color: var(--rail-text);
   /* Opened again, its content enters from the left (ResizableSidebar.tsx, panel-entrance.css); closing is at once. */
   --panel-enter-shift: -8px;
@@ -380,12 +380,48 @@ code, pre, kbd { font-family: var(--font-mono); }
 
 /* ───────── Main pane ───────── */
 .main-area {
-  container: conversation / inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);
+}
+/* Per-conversation adaptive workspace grid: context bar (36px), chat column, and conversation-owned side panel. */
+.conversation-surface {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: calc(36 * var(--ui-px)) minmax(0, 1fr);
+  grid-template-areas:
+    "context panel"
+    "chat panel";
+}
+.conversation-surface[hidden] { display: none; }
+.conversation-surface[data-panel-mode="stack"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(36 * var(--ui-px)) auto minmax(0, 1fr);
+  grid-template-areas:
+    "context"
+    "panel"
+    "chat";
+}
+.conversation-surface[data-panel-mode="switch"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(36 * var(--ui-px)) minmax(0, 1fr);
+  grid-template-areas:
+    "context"
+    "chat";
+}
+.session-chat-body {
+  grid-area: chat;
+  container: conversation / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 /* The breadcrumbs' status tag (.connection-status) is styled with them in workbench-layout.css. */
 .demo-badge {
@@ -416,7 +452,8 @@ code, pre, kbd { font-family: var(--font-mono); }
   font-size: var(--text-label);
   line-height: 1.6;
 }
-/* In the pane, under the breadcrumbs (a dialog places its own). */
+/* In the pane, under the context bar (a dialog places its own). */
+.session-chat-body > :is(.error-banner, .notice-banner, .waiting-banner, .machine-prompt),
 .main-area > :is(.error-banner, .notice-banner, .waiting-banner, .machine-prompt) { margin: calc(2 * var(--ui-px)) 12px calc(4 * var(--ui-px)); }
 .error-banner > span, .waiting-banner > span { flex: 1; overflow-wrap: anywhere; }
 .error-banner > svg, .waiting-banner > svg { flex-shrink: 0; }

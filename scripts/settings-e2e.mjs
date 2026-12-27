@@ -213,16 +213,20 @@ try {
       assert.equal(await tag.textContent(), '正在回复');
       await page.waitForFunction(() => {
         const tag = document.querySelector('.editor-breadcrumbs .connection-status'), style = getComputedStyle(tag);
-        return style.backgroundColor === 'rgba(0, 0, 0, 0)'
-          && style.color === getComputedStyle(document.querySelector('.editor-breadcrumbs .topbar-title')).color;
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--secondary-text)';
+        tag.parentElement.append(probe);
+        const secondary = getComputedStyle(probe).color;
+        probe.remove();
+        return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.color === secondary;
       });
       assert.equal(await tag.locator('.connection-dot').evaluate(dot => getComputedStyle(dot).animationName), 'status-tag-pulse');
-      await page.locator('.editor-breadcrumbs .topbar-title').hover();
+      await page.locator('.editor-breadcrumbs').hover();
       await tagOpacity('1');
       await away();
       await tagOpacity('1');
       // Its open menu marks it expanded; the menu closing clears the mark, and it stays shown throughout.
-      await page.locator('.editor-breadcrumbs .topbar-title').hover();
+      await page.locator('.editor-breadcrumbs').hover();
       await tag.click();
       const menu = page.locator('.context-menu:popover-open');
       await menu.waitFor();

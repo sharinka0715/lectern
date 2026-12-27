@@ -1,55 +1,83 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { Workspace } from "../shared/types";
-import { sidePanel, updateSidePanel, useDesktopState, type SidePanel } from "./desktop-state";
+import { sidePanelFor, updateSidePanel, updateSidePanelFor, useDesktopState, type SidePanel } from "./desktop-state";
 import { markPanelEntrance } from "./panel-entrance";
-import { feedWorkspaces, useSideFeed } from "./side-feed";
+import { feedWorkspaces } from "./side-feed";
 import { SideGroupView } from "./SideGroup";
 import { clampedRatio, closedSide, COLUMN_MIN, shownDirection, splitSide, steppedSide } from "./tabs/side-layout";
+import { resolveSessionLayout, type SessionLayoutResult, type SessionPanelMode } from "./tabs/session-layout";
 import { tabStep } from "./chat-tabs";
 import { t } from "../shared/i18n";
 import "./side-panel.css";
 
-/** The panel's narrowest; what it leaves the conversations; below both side by side, it shows over them. */
-const MIN_WIDTH = 300, CHAT_ROOM = 500;
-/** A group's content keeps this much beside the other (dragging the sash); a panel too low for two groups of FOLD_HEIGHT
- * shows the group without the focus folded to its strip (the lowest window, 600, does, as the spec's picture m12). */
 const GROUP_MIN_HEIGHT = 120, FOLD_HEIGHT = 240, STRIP = 36;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
-/** Where the panel stands: the room beside the conversations (the split workspace and the panel docked), measured. */
-function useRoom(panel: React.RefObject<HTMLElement | null>) {
-  const [room, setRoom] = useState({ available: 1200, height: 800 });
+/** Measure an individual conversation pane's available width & height and resolve the 3-tier adaptive layout. */
+export function useSessionLayout(surfaceRef: RefObject<HTMLElement | null>, panel: SidePanel): SessionLayoutResult {
+  const [size, setSize] = useState({ width: 1000, height: 800 });
+  const prevMode = useRef<SessionPanelMode | undefined>(undefined);
   useLayoutEffect(() => {
-    const node = panel.current, split = node?.previousElementSibling as HTMLElement | null, parent = node?.parentElement;
-    if (!node || !split || !parent) return;
+    const node = surfaceRef.current;
+    if (!node) return;
     const measure = () => {
-      const docked = getComputedStyle(node).position !== "absolute";
-      const available = split.offsetWidth + (docked ? node.offsetWidth : 0);
-      setRoom(previous => previous.available === available && previous.height === node.clientHeight ? previous : { available, height: node.clientHeight });
+      const width = node.clientWidth || window.innerWidth;
+      const height = node.clientHeight || window.innerHeight;
+      setSize(prev => prev.width === width && prev.height === height ? prev : { width, height });
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(parent);
-    observer.observe(split);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [panel]);
-  return room;
+  }, [surfaceRef]);
+  const resolved = useMemo(() => resolveSessionLayout({
+    width: size.width,
+    height: size.height,
+    panelOpen: panel.open,
+    preferredWidth: panel.width,
+    preferredHeight: panel.height,
+    override: panel.layout,
+    previousMode: prevMode.current,
+  }), [size.width, size.height, panel.open, panel.width, panel.height, panel.layout]);
+  prevMode.current = resolved.mode;
+  return resolved;
 }
 
 /**
- * The window's side panel (UI v3, T03): right of the conversations, one or two groups of tabs. Shown while it is open
- * and has tabs; Ctrl+Alt+B hides it or shows it again.
+ * Per-conversation side panel mounted inside a conversation's `.conversation-surface`:
+ * - wide pane (>= 920px): docks on the right, aligned with the 36px conversation context bar;
+ * - medium/split pane (520-919px wide, >= 672px tall): stacks cleanly above the chat with a draggable sash;
+ * - narrow/short pane: overlays cleanly in switch mode.
  */
-export const RightPanel = memo(function RightPanel({ workspaces, platform = "", demo = false, vscode = false }: { workspaces: readonly Workspace[]; platform?: string; demo?: boolean; vscode?: boolean }) {
-  const state = useDesktopState(), panel = sidePanel(state);
-  useLayoutEffect(() => feedWorkspaces(workspaces, platform, demo, vscode), [workspaces, platform, demo, vscode]);
+export const RightPanel = memo(function RightPanel({
+  scope,
+  layout,
+  workspaces,
+  platform = "",
+  demo = false,
+  vscode = false,
+  primary = false,
+}: {
+  scope?: string;
+  layout?: SessionLayoutResult;
+  workspaces?: readonly Workspace[];
+  platform?: string;
+  demo?: boolean;
+  vscode?: boolean;
+  primary?: boolean;
+}) {
+  const state = useDesktopState();
+  const panel = scope ? sidePanelFor(state, scope) : state.side;
+  useLayoutEffect(() => {
+    if (workspaces) feedWorkspaces(workspaces, platform, demo, vscode);
+  }, [workspaces, platform, demo, vscode]);
   useEffect(() => {
+    if (!primary) return;
     const toggle = (event: KeyboardEvent) => {
-      // F6: the focus goes round the conversation and the side panel's groups (VS Code's parts).
       if (event.key === "F6" && !event.ctrlKey && !event.metaKey && !event.altKey && !document.querySelector("dialog[open]")) {
-        const stops = [document.querySelector<HTMLElement>('.desk-pane[data-active="true"] .composer-input textarea'),
-          ...[...document.querySelectorAll<HTMLElement>("aside.side-panel .side-group")].map(group => group.querySelector<HTMLElement>('.chat-tab[data-shown] .chat-tab-main'))]
+        const activePane = document.querySelector<HTMLElement>('.desk-pane[data-active="true"]');
+        const stops = [activePane?.querySelector<HTMLElement>(".composer-input textarea"),
+          ...[...(activePane ?? document).querySelectorAll<HTMLElement>("aside.side-panel .side-group")].map(group => group.querySelector<HTMLElement>('.chat-tab[data-shown] .chat-tab-main'))]
           .filter((stop): stop is HTMLElement => !!stop);
         if (stops.length < 2) return;
         const at = stops.findIndex(stop => stop === document.activeElement || stop.closest(".side-group")?.contains(document.activeElement));
@@ -59,42 +87,61 @@ export const RightPanel = memo(function RightPanel({ workspaces, platform = "", 
       }
       if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.code !== "KeyB" || event.shiftKey) return;
       event.preventDefault();
-      updateSidePanel(panel => panel.groups.some(group => group.tabs.length) ? { ...panel, open: !panel.open } : panel);
+      updateSidePanel(p => p.groups.some(group => group.tabs.length) ? { ...p, open: !p.open } : p);
     };
     window.addEventListener("keydown", toggle);
     return () => window.removeEventListener("keydown", toggle);
-  }, []);
-  return panel.open ? <OpenPanel panel={panel} /> : null;
+  }, [primary]);
+  if (!panel.open || !scope) return null;
+  return <OpenPanel scope={scope} panel={panel} layout={layout} />;
 });
 
-function OpenPanel({ panel }: { panel: SidePanel }) {
+function OpenPanel({ scope, panel, layout }: { scope: string; panel: SidePanel; layout?: SessionLayoutResult }) {
   const node = useRef<HTMLElement>(null);
-  const room = useRoom(node);
-  // Opening, the content comes in from the right; the width is there at once (panel-entrance.css).
+  const mutate = (change: (current: SidePanel) => SidePanel) => updateSidePanelFor(scope, change);
   useLayoutEffect(() => { const element = node.current; return element ? markPanelEntrance(element) : undefined; }, []);
-  const overlay = room.available < CHAT_ROOM + MIN_WIDTH;
-  const max = overlay ? Math.min(470, Math.round(room.available * .86)) : Math.max(MIN_WIDTH, room.available - CHAT_ROOM);
+  const mode: SessionPanelMode = layout?.mode ?? "side";
+  const stacked = mode === "stack";
+  const overlay = mode === "switch";
+  const minW = layout?.minPanelWidth ?? 300;
+  const maxW = layout?.maxPanelWidth ?? 640;
+  const minH = layout?.minPanelHeight ?? 200;
+  const maxH = layout?.maxPanelHeight ?? 520;
   const two = panel.groups.length > 1;
-  const columnsWidth = clamp(panel.widthColumns ?? clamp(Math.round(room.available * .56), 640, 960), MIN_WIDTH, max);
-  const direction = !overlay && two ? shownDirection(panel, columnsWidth) : "rows";
+  const columnsWidth = clamp(panel.widthColumns ?? clamp(Math.round(maxW * 0.85), 640, 960), minW, maxW);
+  const direction = !overlay && !stacked && two ? shownDirection(panel, columnsWidth) : "rows";
   const columns = direction === "columns";
-  const stored = columns ? columnsWidth : clamp(panel.width ?? clamp(Math.round(room.available * .38), 340, 560), MIN_WIDTH, max);
+  const storedWidth = columns ? columnsWidth : clamp(layout?.panelWidth ?? panel.width ?? 440, minW, maxW);
+  const storedHeight = clamp(layout?.panelHeight ?? panel.height ?? 320, minH, maxH);
   const [dragWidth, setDragWidth] = useState<number>();
-  const width = overlay ? max : dragWidth ?? stored;
-  // Low: the group without the focus folds to its strip.
-  const folded = two && !columns && room.height < 2 * (FOLD_HEIGHT + STRIP + 22) + 1 ? (1 - panel.active) as 0 | 1 : undefined;
+  const [dragHeight, setDragHeight] = useState<number>();
+  const width = dragWidth ?? storedWidth;
+  const height = dragHeight ?? storedHeight;
+  const [panelHeight, setPanelHeight] = useState(800);
+  useLayoutEffect(() => {
+    const el = node.current;
+    if (!el) return;
+    const measure = () => setPanelHeight(prev => prev === el.clientHeight ? prev : el.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const folded = two && !columns && panelHeight < 2 * (FOLD_HEIGHT + STRIP + 22) + 1 ? (1 - panel.active) as 0 | 1 : undefined;
   const [dragRatio, setDragRatio] = useState<number>();
   const ratio = dragRatio ?? panel.ratio;
-  const setWidth = (value: number | undefined) => updateSidePanel(panel => columns ? { ...panel, widthColumns: value } : { ...panel, width: value });
-  const edge = useDrag(event => event.clientX, (start, now, origin) => clamp(Math.round(origin - (now - start)), MIN_WIDTH, max),
+  const setWidth = (value: number | undefined) => mutate(p => columns ? { ...p, widthColumns: value } : { ...p, width: value });
+  const setHeight = (value: number | undefined) => mutate(p => ({ ...p, height: value }));
+  const edgeW = useDrag(event => event.clientX, (start, now, origin) => clamp(Math.round(origin - (now - start)), minW, maxW),
     () => node.current?.getBoundingClientRect().width ?? width, setDragWidth, value => { setDragWidth(undefined); setWidth(value); });
+  const edgeH = useDrag(event => event.clientY, (start, now, origin) => clamp(Math.round(origin + (now - start)), minH, maxH),
+    () => node.current?.getBoundingClientRect().height ?? height, setDragHeight, value => { setDragHeight(undefined); setHeight(value); });
   const extent = () => { const box = node.current?.getBoundingClientRect(); return box ? columns ? box.width : box.height : 1; };
   const ratioLimit = () => { const size = extent(), least = columns ? COLUMN_MIN : GROUP_MIN_HEIGHT + STRIP + 22; return clamp(least / Math.max(1, size), .2, .5); };
   const sash = useDrag(event => columns ? event.clientX : event.clientY, (start, now, origin) => {
     const limit = ratioLimit();
     return clamp(origin + (now - start) / Math.max(1, extent()), limit, 1 - limit);
-  }, () => panel.ratio, setDragRatio, value => { setDragRatio(undefined); updateSidePanel(panel => ({ ...panel, ratio: clampedRatio(value) })); });
-  // The contents kept mounted: the most recently shown tabs, 8 at most (hidden ones are not laid out).
+  }, () => panel.ratio, setDragRatio, value => { setDragRatio(undefined); mutate(p => ({ ...p, ratio: clampedRatio(value) })); });
   const [recent, setRecent] = useState<string[]>([]);
   const shownKeys = panel.groups.map(group => group.shown ?? "").join("\n");
   useEffect(() => {
@@ -104,52 +151,61 @@ function OpenPanel({ panel }: { panel: SidePanel }) {
   const kept = useMemo(() => new Set(recent), [recent]);
   const groupStyle = (index: number): CSSProperties | undefined => !two || folded !== undefined ? undefined
     : index === 0 ? { flex: `0 0 calc((100% - 1px) * ${ratio})` } : { flex: "1 1 0" };
-  // Keys while the focus is in the panel: Ctrl+Tab through the active group, Ctrl+W closes its tab, Ctrl+\ splits it
-  // off, Esc gives the focus back to the conversation (the panel stays).
   function onKeyDown(event: React.KeyboardEvent) {
     const group = panel.groups[panel.active] ?? panel.groups[0], shown = group.shown;
     const by = tabStep(event.nativeEvent, navigator.platform.startsWith("Mac"));
     const command = event.ctrlKey || event.metaKey;
-    if (by) updateSidePanel(panel => steppedSide(panel, by));
+    if (by) mutate(p => steppedSide(p, by));
     else if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "w" && shown) {
-      updateSidePanel(panel => closedSide(panel, shown));
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('aside.side-panel .side-group[data-active] .chat-tab[data-shown] .chat-tab-main')?.focus());
+      mutate(p => closedSide(p, shown));
+      requestAnimationFrame(() => node.current?.querySelector<HTMLElement>('.side-group[data-active] .chat-tab[data-shown] .chat-tab-main')?.focus());
     }
-    else if (command && event.key === "\\" && shown) updateSidePanel(panel => splitSide(panel, shown));
+    else if (command && event.key === "\\" && shown) mutate(p => splitSide(p, shown));
     else if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
-      document.querySelector<HTMLElement>('.desk-pane[data-active="true"] .composer-input textarea')?.focus();
+      node.current?.closest(".desk-pane")?.querySelector<HTMLElement>(".composer-input textarea")?.focus();
     } else return;
     event.preventDefault();
     event.stopPropagation();
   }
-  return <aside ref={node} className="side-panel" aria-label={t("files.sidePanel")} data-direction={direction} data-overlay={overlay || undefined}
-    style={{ width }} onKeyDown={onKeyDown}>
-    {!overlay && <div className="side-resize" role="separator" aria-label={t("files.resizeSidePanel")} aria-orientation="vertical" tabIndex={0}
-      aria-valuemin={MIN_WIDTH} aria-valuemax={max} aria-valuenow={Math.round(width)} title={t("files.resizeTitle")} {...edge.handlers}
+  const panelStyle: CSSProperties | undefined = stacked ? { height } : overlay ? undefined : { width };
+  return <aside ref={node} className="side-panel" aria-label={t("files.sidePanel")} data-mode={mode} data-direction={direction} data-overlay={overlay || undefined}
+    style={panelStyle} onKeyDown={onKeyDown}>
+    {mode === "side" && <div className="side-resize" role="separator" aria-label={t("files.resizeSidePanel")} aria-orientation="vertical" tabIndex={0}
+      aria-valuemin={minW} aria-valuemax={maxW} aria-valuenow={Math.round(width)} title={t("files.resizeTitle")} {...edgeW.handlers}
       onDoubleClick={() => setWidth(undefined)}
       onKeyDown={event => {
         const step = event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
         if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
-        setWidth(clamp(Math.round(width + step), MIN_WIDTH, max));
+        setWidth(clamp(Math.round(width + step), minW, maxW));
       }} />}
     {panel.groups.map((group, index) => [
       index === 1 && <div key="sash" className="side-sash" role="separator" aria-label={t("files.resizeGroups")} title={t("files.resizeGroupsTitle")}
         aria-orientation={columns ? "vertical" : "horizontal"} tabIndex={0} aria-valuenow={Math.round(ratio * 100)} aria-valuemin={20} aria-valuemax={80}
         hidden={folded !== undefined} {...sash.handlers}
-        onDoubleClick={() => updateSidePanel(panel => ({ ...panel, ratio: .5 }))}
+        onDoubleClick={() => mutate(p => ({ ...p, ratio: .5 }))}
         onKeyDown={event => {
           const forward = columns ? "ArrowRight" : "ArrowDown", back = columns ? "ArrowLeft" : "ArrowUp";
           if (event.key !== forward && event.key !== back) return;
           event.preventDefault();
           event.stopPropagation();
           const limit = ratioLimit(), step = 24 / Math.max(1, extent()) * (event.key === forward ? 1 : -1);
-          updateSidePanel(panel => ({ ...panel, ratio: clampedRatio(clamp(panel.ratio + step, limit, 1 - limit)) }));
+          mutate(p => ({ ...p, ratio: clampedRatio(clamp(p.ratio + step, limit, 1 - limit)) }));
         }} />,
-      <SideGroupView key={index === 0 ? "first" : "second"} panel={panel} index={index as 0 | 1} style={groupStyle(index)}
-        folded={folded === index} columns={columns} wide={!overlay && max >= 2 * COLUMN_MIN + 1} last={index === panel.groups.length - 1} kept={kept} />,
+      <SideGroupView key={index === 0 ? "first" : "second"} scope={scope} panel={panel} mode={mode} index={index as 0 | 1} style={groupStyle(index)}
+        folded={folded === index} columns={columns} wide={!overlay && !stacked && maxW >= 2 * COLUMN_MIN + 1} last={index === panel.groups.length - 1} kept={kept} />,
     ])}
+    {stacked && <div className="side-resize side-resize-stack" role="separator" aria-label={t("files.resizeSidePanelHeight")} aria-orientation="horizontal" tabIndex={0}
+      aria-valuemin={minH} aria-valuemax={maxH} aria-valuenow={Math.round(height)} title={t("files.resizeHeightTitle")} {...edgeH.handlers}
+      onDoubleClick={() => setHeight(undefined)}
+      onKeyDown={event => {
+        const step = event.key === "ArrowDown" ? 24 : event.key === "ArrowUp" ? -24 : 0;
+        if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setHeight(clamp(Math.round(height + step), minH, maxH));
+      }} />}
   </aside>;
 }
 

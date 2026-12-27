@@ -108,7 +108,7 @@ try {
   // also selects the word under the pointer and opens the native Copy menu,
   // whose modal tracking would then hold up quitting; dispatch the event
   // so only Lectern's own handling is exercised here.
-  await page.locator('.topbar-title').dispatchEvent('contextmenu', { button: 2 });
+  await page.locator('.editor-breadcrumbs .breadcrumb').first().dispatchEvent('contextmenu', { button: 2 });
   assert.equal(await menu.count(), 0);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, copiedReplyChars: reply.length, sessionItems, folderItems }));

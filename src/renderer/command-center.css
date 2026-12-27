@@ -5,6 +5,29 @@
   width: clamp(180px, 38vw, 560px);
   -webkit-app-region: no-drag;
 }
+.command-center[data-compact] {
+  width: auto;
+  flex: none;
+}
+.command-center[data-compact] > .command-center-trigger {
+  width: 28px;
+  height: calc(26 * var(--ui-font-px));
+  padding: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--rail-muted);
+}
+.command-center[data-compact] > .command-center-trigger:hover,
+.command-center[data-compact] > .command-center-trigger[aria-expanded="true"] {
+  background: var(--rail-hover);
+  color: var(--rail-text);
+}
+.command-center[data-compact] > .quick-pick {
+  position: fixed;
+  top: 46px;
+  left: 50%;
+}
 .command-center-trigger {
   display: flex;
   align-items: center;

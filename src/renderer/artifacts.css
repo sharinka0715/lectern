@@ -117,8 +117,9 @@
 .code-preview .hljs-deletion { color: var(--code-keyword); background: var(--danger-bg); }
 .code-preview .hljs-emphasis { font-style: italic; }
 .code-preview .hljs-strong { font-weight: var(--fw-bold); }
-.artifact-content-pdf { display: flex; flex-direction: column; }
+.artifact-content-pdf, .artifact-content-html { display: flex; flex-direction: column; }
 .artifact-pdf { border: 0; width: 100%; min-height: 200px; flex: 1; }
+.artifact-html { border: 0; width: 100%; min-height: 240px; flex: 1; color-scheme: light; background: Canvas; }
 .artifact-loading, .artifact-unavailable { padding: calc(30 * var(--ui-px)) 20px; display: flex; gap: 8px; align-items: center; color: var(--secondary-text); font-size: var(--text-ui); }
 .artifact-unavailable { flex-direction: column; padding-top: calc(42 * var(--ui-px)); text-align: center; }
 .artifact-unavailable p { margin: 0 0 calc(5 * var(--ui-px)); font-size: var(--text-label); line-height: 1.7; overflow-wrap: anywhere; }

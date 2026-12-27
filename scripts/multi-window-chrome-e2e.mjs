@@ -1,0 +1,140 @@
+// Offline desktop e2e for Chrome-style multi-window, per-conversation side panel,
+// 3-tier adaptive split layout, 4-state HarnessSwitch, centered sidebar handle, and Settings auto-collapse.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _electron as electron, resizeWindow } from './fixtures/electron.mjs';
+
+const profile = await mkdtemp(path.join(tmpdir(), 'lectern-multi-window-e2e-'));
+const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_NODE_BINARY: process.execPath };
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.LECTERN_DEV_URL;
+
+let app;
+try {
+  app = await electron.launch({ args: ['.', '--demo'], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  await page.locator('.message-assistant').first().waitFor();
+  await resizeWindow(app, page, 1360, 900);
+
+  // 1. Single Chrome top tab bar, no legacy ActivityBar or per-pane .editor-tabbar
+  assert.equal(await page.locator('.activity-bar').count(), 0, 'legacy far-left ActivityBar is gone');
+  assert.equal(await page.locator('.editor-tabbar').count(), 0, 'legacy per-pane .editor-tabbar is gone');
+  assert.equal(await page.locator('.window-titlebar .window-tabs .chat-tab[data-shown]').count(), 1, 'Chrome top tab strip has one active tab');
+  assert.equal(await page.locator('.window-titlebar .command-center[data-compact] .command-center-trigger').count(), 1, 'compact search icon button in top bar');
+
+  // 2. 4-state HarnessSwitch: all, claude, agy, codex
+  const switchRadios = page.locator('.hs-views [role="radio"]');
+  assert.equal(await switchRadios.count(), 4, '4 harness radio items side by side');
+  await page.locator('.hs-view[data-view="all"]').click();
+  assert.equal(await page.locator('.hs-view[data-view="all"]').getAttribute('aria-checked'), 'true');
+  await page.locator('.hs-view[data-view="claude"]').click();
+  assert.equal(await page.locator('.hs-view[data-view="claude"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await page.locator('.hs-view[data-view="all"]').getAttribute('aria-checked'), 'false');
+
+  // 3. Centered quiet sidebar handle collapses & expands sidebar
+  const collapseHandle = page.locator('button.nav-handle');
+  await collapseHandle.waitFor();
+  await collapseHandle.click();
+  await page.locator('.app-shell.sidebar-collapsed').waitFor();
+  await page.locator('button.nav-handle.nav-handle-collapsed').click();
+  await page.waitForFunction(() => !document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed'));
+
+  // 4. Settings tab auto-collapses left project sidebar and restores it on return
+  await page.locator('.sidebar-footer-btn').click();
+  await page.locator('.settings-stream').waitFor();
+  await page.locator('.app-shell.sidebar-collapsed').waitFor();
+  // Close Settings tab -> returns to conversation tab and restores sidebar!
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
+  await page.waitForFunction(() => !document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed'));
+
+  // Prepare two files in the demo workspace and ensure two conversations exist
+  const { cwd, sessions } = await page.evaluate(async () => {
+    const [ws] = await window.desktop.listWorkspaces();
+    let disc = await window.desktop.discover(ws.id);
+    if (disc.sessions.length < 2) {
+      await window.desktop.createSession(ws.id);
+      disc = await window.desktop.discover(ws.id);
+    }
+    return { cwd: ws.cwd, sessions: disc.sessions.map(s => ({ id: s.id, title: s.title || '新对话' })) };
+  });
+  await writeFile(path.join(cwd, 'alpha-report.html'), '<!doctype html><html><body style="font-family:sans-serif;padding:24px"><h1 id="alpha">Alpha Report</h1><p>Per-conversation HTML preview.</p></body></html>');
+  await writeFile(path.join(cwd, 'beta-notes.txt'), 'Beta conversation note\nLine 2\n');
+  assert.ok(sessions.length >= 2, 'demo workspace provides at least two conversations');
+  await page.locator(`.sidebar-tree .session-row[data-session-id="${sessions[1].id}"]`).waitFor();
+
+  // 5. Per-conversation side panel isolation
+  const [chatA, chatB] = sessions;
+  await page.locator(`.sidebar-tree .session-row[data-session-id="${chatA.id}"]`).dblclick();
+  await page.locator('.editor-breadcrumbs .editor-action', { hasText: '文件' }).click();
+  await page.locator('aside.side-panel .tree-row[data-entry-path="alpha-report.html"]').click();
+  await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]').waitFor();
+  // Wide single pane (1360 - 256 = 1104px >= 920px) -> side mode, aligned 36px baseline
+  assert.equal(await page.locator('aside.side-panel').getAttribute('data-mode'), 'side');
+  const [ctxBox, tabbarBox] = await Promise.all([
+    page.locator('.editor-breadcrumbs.session-context').boundingBox(),
+    page.locator('aside.side-panel .side-tabbar').boundingBox(),
+  ]);
+  assert.ok(ctxBox && tabbarBox && Math.abs(ctxBox.height - tabbarBox.height) <= 2, 'context bar and file bar share unified 36px height');
+
+  // Switch to Chat B -> Chat A's file panel must disappear cleanly!
+  await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"]`).dblclick();
+  await page.locator('aside.side-panel').waitFor({ state: 'detached' });
+
+  // Open beta-notes.txt in Chat B
+  await page.locator('.editor-breadcrumbs .editor-action', { hasText: '文件' }).click();
+  await page.locator('aside.side-panel .tree-row[data-entry-path="beta-notes.txt"]').click();
+  await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="beta-notes.txt"]').waitFor();
+
+  // Switch back to Chat A -> alpha-report.html returns immediately!
+  await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).locator('.chat-tab-main').click();
+  await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]').waitFor();
+
+  // 6. 3-tier adaptive layout in dual split: 1440px -> stacked; 1920px (sidebar collapsed) -> side-by-side
+  const shots = path.resolve('test-results/chrome-e2e');
+  await mkdir(shots, { recursive: true });
+  await page.screenshot({ path: path.join(shots, '1-main-wide.png') });
+  await resizeWindow(app, page, 1440, 900);
+  await page.locator('.window-titlebar .titlebar-end button[aria-pressed]').click();
+  await page.locator('.split-workspace.divided').waitFor();
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] aside.side-panel')?.getAttribute('data-mode') === 'stack');
+  await page.screenshot({ path: path.join(shots, '2-split-1440-stack.png') });
+
+  // Collapse sidebar and widen to 1920px -> side-by-side inside split pane!
+  await page.locator('button.nav-handle').click();
+  await resizeWindow(app, page, 1920, 900);
+  await page.waitForFunction(() => document.querySelector('.desk-pane[data-view="primary"] aside.side-panel')?.getAttribute('data-mode') === 'side');
+  await page.screenshot({ path: path.join(shots, '3-split-1920-side.png') });
+  // Exit split & expand sidebar back before multi-window tear-off test
+  await page.locator('.window-titlebar .titlebar-end button[aria-pressed="true"]').click();
+  await page.locator('button.nav-handle.nav-handle-collapsed').click();
+  await resizeWindow(app, page, 1360, 900);
+
+  // 7. Real multi-window tear-off via tab context menu ("移到新窗口")
+  const secondWindowPromise = app.waitForEvent('window');
+  await page.locator('.window-tabs .chat-tab').filter({ hasText: chatB.title }).click({ button: 'right' });
+  await page.locator('.context-menu').getByRole('menuitem', { name: '移到新窗口' }).click();
+  const win2 = await secondWindowPromise;
+  win2.setDefaultTimeout(20_000);
+  await win2.waitForLoadState('domcontentloaded');
+  // Window 2 receives Chat B AND its beta-notes.txt side panel!
+  await win2.locator('aside.side-panel .artifact-drawer[data-artifact-path="beta-notes.txt"]').waitFor();
+  await win2.screenshot({ path: path.join(shots, '4-detached-win2.png') });
+  // Window 1's sidebar displays the cross-window badge for Chat B!
+  await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor();
+  const badgeText = await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).textContent();
+  assert.match(badgeText ?? '', /窗口\s*2/);
+  await page.screenshot({ path: path.join(shots, '5-win1-badge.png') });
+
+  // Closing Window 2 leaves Window 1 alive and clears the badge
+  await win2.close();
+  await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).count(), 1, 'Window 1 stays alive with Chat A');
+
+  console.log('multi-window-chrome-e2e OK');
+} finally {
+  if (app) await app.close().catch(() => {});
+  await rm(profile, { recursive: true, force: true });
+}

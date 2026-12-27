@@ -47,7 +47,9 @@ try {
   const field = dialog.getByRole("textbox", { name: "会话名称" });
   const save = dialog.getByRole("button", { name: "保存", exact: true });
   const pencil = title => page.getByRole("button", { name: "重命名会话「" + title + "」", exact: true });
-  const header = view => page.locator('.desk-pane[data-view="' + view + '"] .topbar-title');
+  const header = view => view === "primary"
+    ? page.locator('.desk-pane[data-view="primary"] .topbar-title, .window-tabs .chat-tab[data-shown] .chat-tab-title').first()
+    : page.locator('.desk-pane[data-view="' + view + '"] .topbar-title');
   const activeId = () => page.locator(".session-row.active").getAttribute("data-session-id");
   const initialLiveTitle = await row(liveId).locator(".session-title").innerText();
 

@@ -125,23 +125,40 @@
   .editor-action > span { display: none; }
 }
 
-/* The breadcrumbs under the tabs: machine › folder › conversation, and right after the title its status tag. */
+/* Unified 36px conversation context bar: machine › folder, status tag, and right-aligned conversation tools.
+   Matches the 36px .side-tabbar height and hairline so the entire workspace shares one horizontal baseline. */
 .editor-breadcrumbs {
-  /* The one switch for the tag's quiet states (replying, connected, connecting): 0 shows them all the time, in their
-     quiet style (the user's choice, 2026-12-11); 1 would collapse them until the row is hovered, the tag has keyboard
-     focus or its menu is open. */
   --status-tag-collapse: 0;
+  grid-area: context;
   flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: calc(30 * var(--ui-px));
-  padding: 0 12px 0 10px;
-  background: var(--tabbar-bg);
-  backdrop-filter: var(--tabbar-filter);
+  height: calc(36 * var(--ui-px));
+  padding: 0 8px 0 10px;
+  background: var(--page-surface);
+  border-bottom: 1px solid var(--side-line);
   color: var(--muted);
   font-size: var(--text-meta);
+}
+.editor-breadcrumbs > .editor-actions {
+  margin-left: auto;
+}
+.editor-breadcrumbs .editor-action {
+  height: calc(26 * var(--ui-px));
+  padding: 0 7px;
+  gap: 4px;
+  font-size: var(--text-meta);
+}
+.editor-breadcrumbs .editor-action-danger {
+  margin-left: 4px;
+  padding: 0 6px;
+}
+.editor-breadcrumbs .editor-action-danger > span { display: none; }
+@container chatpane (max-width: 680px) {
+  .editor-breadcrumbs .editor-action > span { display: none; }
+  .editor-breadcrumbs .editor-action { padding: 0 6px; }
 }
 /* As wide as its crumbs, so the tag follows the title; a long title still truncates first. */
 .editor-breadcrumbs ol { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }

@@ -237,5 +237,39 @@ const api: DesktopAPI = {
   setQuitPreferences: preferences => ipcRenderer.invoke('lectern:setQuitPreferences', preferences),
   sshConnectionPreferences: () => ipcRenderer.invoke('lectern:sshConnectionPreferences'),
   setSshConnectionPreferences: preferences => ipcRenderer.invoke('lectern:setSshConnectionPreferences', preferences),
+  windowBootstrap: () => ipcRenderer.invoke('lectern:windowBootstrap'),
+  reportWindowTabs: tabs => ipcRenderer.invoke('lectern:reportWindowTabs', tabs),
+  listWindows: () => ipcRenderer.invoke('lectern:listWindows'),
+  onWindowsChanged: callback => {
+    const listener = (_: Electron.IpcRendererEvent, roster: Parameters<typeof callback>[0]) => callback(roster);
+    ipcRenderer.on('lectern:windows-changed', listener);
+    return () => { ipcRenderer.removeListener('lectern:windows-changed', listener); };
+  },
+  detachTabToWindow: payload => ipcRenderer.invoke('lectern:detachTabToWindow', payload),
+  openNewWindow: options => ipcRenderer.invoke('lectern:openNewWindow', options),
+  focusWindowTab: (windowId, workspaceId, sessionId) => ipcRenderer.invoke('lectern:focusWindowTab', windowId, workspaceId, sessionId),
+  moveTabToWindow: (targetWindowId, payload) => ipcRenderer.invoke('lectern:moveTabToWindow', targetWindowId, payload),
+  removeTabFromWindow: (sourceWindowId, target) => ipcRenderer.invoke('lectern:removeTabFromWindow', sourceWindowId, target),
+  closeCurrentWindow: () => ipcRenderer.invoke('lectern:closeCurrentWindow'),
+  onActivateTab: callback => {
+    const listener = (_: Electron.IpcRendererEvent, target: Parameters<typeof callback>[0]) => callback(target);
+    ipcRenderer.on('lectern:activate-tab', listener);
+    return () => { ipcRenderer.removeListener('lectern:activate-tab', listener); };
+  },
+  onReceiveTab: callback => {
+    const listener = (_: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]) => callback(payload);
+    ipcRenderer.on('lectern:receive-tab', listener);
+    return () => { ipcRenderer.removeListener('lectern:receive-tab', listener); };
+  },
+  onRemoveTab: callback => {
+    const listener = (_: Electron.IpcRendererEvent, target: Parameters<typeof callback>[0]) => callback(target);
+    ipcRenderer.on('lectern:remove-tab', listener);
+    return () => { ipcRenderer.removeListener('lectern:remove-tab', listener); };
+  },
+  onWorkspacesChanged: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('lectern:workspaces-changed', listener);
+    return () => { ipcRenderer.removeListener('lectern:workspaces-changed', listener); };
+  },
 };
 contextBridge.exposeInMainWorld('desktop', Object.freeze(api));

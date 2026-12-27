@@ -26,6 +26,9 @@ const protectedNames = [
   '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keychain*',
 ];
 const secretName = new RegExp('^(?:' + protectedNames.map(name => name.replaceAll('.', '\\.').replaceAll('*', '.*')).join('|') + ')$', 'i');
+export function isSecretArtifactPath(relativePath: string): boolean {
+  return relativePath.split('/').some(part => !!part && secretName.test(part));
+}
 
 function homePath(path: string) {
   return path === '~' ? '"$HOME"' : path.startsWith('~/') ? '"$HOME"/' + q(path.slice(2)) : q(path);
@@ -47,6 +50,13 @@ interface Target {
   hidden: boolean;
   /** macOS privacy folders (Desktop, Documents, …) below the workspace. Explicit paths may
    * open them, but automatic name searches never walk in: each walk raises a system prompt. */
+  privacyRoots: string[];
+}
+export interface PreviewTargetInfo {
+  base: string;
+  absolute: string;
+  external: boolean;
+  hiddenRoots: string[];
   privacyRoots: string[];
 }
 export type AuthorizeArtifact = (absolutePath: string) => Promise<void>;
@@ -282,7 +292,7 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
     return { absolute, external, privacyRoots };
   }
 
-  private async target(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact): Promise<Target> {
+  private async target(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact): Promise<Target & { external: boolean }> {
     assertReference(reference);
     const target = (await this.locator(workspace, [reference]))(reference);
     if (target.external) {
@@ -405,8 +415,10 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
   }
 
   /** `whole`: the user chose to open a text file over TEXT_OPEN_BYTES (returned `large`, unread); read up to LARGE_TEXT_BYTES. */
-  async preview(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact, whole = false): Promise<ArtifactPreview> {
+  async preview(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact, whole = false,
+    onTarget?: (info: PreviewTargetInfo) => void): Promise<ArtifactPreview> {
     const target = await this.target(workspace, reference, authorize);
+    onTarget?.({ base: target.base, absolute: target.absolute, external: target.external, hiddenRoots: target.hiddenRoots, privacyRoots: target.privacyRoots });
     const { path } = target, name = posix.basename(target.absolute) || '/';
     const ext = posix.extname(name).toLowerCase();
     const office = officeExtensions.has(ext), av = avExtensions.has(ext), textual = !office && !av && !mediaExtensions.has(ext);
@@ -449,8 +461,10 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(content, { stream: content.length < size }); }
     catch { return binary(t('artifacts.notUtf8')); }
     const markdown = /^(?:\.md|\.markdown|\.mdown)$/i.test(ext);
+    const html = /^(?:\.html|\.htm)$/i.test(ext);
     const code = codeExtensions.has(ext) || /^(?:dockerfile|makefile|cmakelists\.txt|\.gitignore)$/i.test(name);
-    const kind = markdown ? 'markdown' : code ? 'code' : 'text', type = markdown ? 'text/markdown' : 'text/plain';
+    const kind = markdown ? 'markdown' : html ? 'html' : code ? 'code' : 'text';
+    const type = markdown ? 'text/markdown' : html ? 'text/html' : 'text/plain';
     // Too large to open at once: the user chooses to open (whole) or download it.
     if (!whole && size > limit) return { ...base, kind, mime: type, large: true, truncated: true };
     return { ...base, kind, mime: type, text, truncated: content.length < size };
@@ -511,6 +525,69 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
     const start = Number(content.toString('ascii', 0, startEnd)), mode = content.toString('ascii', startEnd + 1, modeEnd);
     if (modeEnd < 0 || !Number.isSafeInteger(start) || (mode !== 'tail' && mode !== 'from' && mode !== 'before')) throw new Error(t('artifacts.fileResponseIncomplete'));
     return { ...base, start, mode, bytes: content.subarray(modeEnd + 1) };
+  }
+
+  /** Read a relative resource for an active HTML preview (`lectern-preview://`) without escaping its root via symlinks. */
+  async readPreviewFile(
+    workspace: Workspace,
+    rootAbsolute: string,
+    absolutePath: string,
+    allowOutsideRoot = false,
+  ): Promise<{ ok: true; bytes: Buffer } | { ok: false; status: 403 | 404 | 413 }> {
+    validateWorkspace(workspace);
+    if (!rootAbsolute.startsWith('/') || !absolutePath.startsWith('/') || asciiControl.test(rootAbsolute)
+      || asciiControl.test(absolutePath) || !within(absolutePath, rootAbsolute)) {
+      return { ok: false, status: 403 };
+    }
+    const relative = posix.relative(rootAbsolute, absolutePath);
+    if (!relative || relative === '.' || relative.startsWith('..')) return { ok: false, status: 404 };
+    const components = relative.split('/').filter(Boolean);
+    const directorySteps = components.slice(0, -1).map(part => 'enter ' + q(part)).join('\n');
+    const leaf = components.at(-1)!;
+    const ext = posix.extname(leaf).toLowerCase();
+    const limit = avExtensions.has(ext) ? AV_BYTES : LARGE_TEXT_BYTES;
+    const script = `set -ef
+export LC_ALL=C
+cd -P ${q(rootAbsolute)} 2>/dev/null || { printf 'missing\\0'; exit 0; }
+root=$(pwd -P)
+in_root() {
+  [ "$root" = "/" ] || [ "$1" = "$root" ] && return 0
+  case "$1" in ("$root"/*) return 0;; esac
+  return 1
+}
+enter() {
+  [ -d "./$1" ] || { printf 'missing\\0'; exit 0; }
+  cd -P "./$1" 2>/dev/null || { printf 'forbidden\\0'; exit 0; }
+  ${allowOutsideRoot ? '' : 'in_root "$(pwd -P)" || { printf \'forbidden\\0\'; exit 0; }'}
+}
+${directorySteps}
+item=${q('./' + leaf)}
+[ -f "$item" ] || { printf 'missing\\0'; exit 0; }
+${allowOutsideRoot ? '' : `if [ -L "$item" ]; then
+  real=$(readlink -f "$item" 2>/dev/null || realpath "$item" 2>/dev/null || true)
+  [ -n "$real" ] && in_root "$real" || { printf 'forbidden\\0'; exit 0; }
+fi`}
+exec 3<"$item" 2>/dev/null || { printf 'forbidden\\0'; exit 0; }
+size=$(stat -f '%z' <&3 2>/dev/null || stat -Lc '%s' /proc/self/fd/0 <&3 2>/dev/null || true)
+case "$size" in (''|*[!0-9]*) printf 'missing\\0'; exit 0;; esac
+if [ "$size" -gt ${limit} ]; then printf 'too_large\\0'; exit 0; fi
+printf 'ok\\0%s\\0' "$size"
+if [ "$size" -gt 0 ]; then head -c "$size" <&3; fi`;
+    const result = await this.transport.run(workspace, script, {
+      tag: 'artifact.html_resource',
+      maxBytes: limit + MAX_WIRE_HEADER,
+      timeoutMs: limit > MEDIA_BYTES ? 60_000 : 15_000,
+    });
+    const out = result.stdout;
+    if (out.toString('ascii', 0, 8) === 'missing\0') return { ok: false, status: 404 };
+    if (out.toString('ascii', 0, 10) === 'forbidden\0') return { ok: false, status: 403 };
+    if (out.toString('ascii', 0, 10) === 'too_large\0') return { ok: false, status: 413 };
+    if (out.toString('ascii', 0, 3) !== 'ok\0') throw new Error(t('artifacts.fileResponseIncomplete'));
+    const end = out.indexOf(0, 3);
+    const size = end > 3 ? Number(out.toString('ascii', 3, end)) : NaN;
+    const bytes = end > 3 ? out.subarray(end + 1) : Buffer.alloc(0);
+    if (!Number.isSafeInteger(size) || size < 0 || bytes.length !== size) throw new Error(t('artifacts.previewIncomplete'));
+    return { ok: true, bytes };
   }
 
   async prepareDownload(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact) {

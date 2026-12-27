@@ -35,6 +35,25 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.0-rc.1',
+    features: [
+      ['重构为类 Chrome 多窗口对话中心架构，支持将任意对话页签拖出为独立窗口、跨窗拖回合并，以及快捷键新建窗口。',
+        'Redesigned into a Chrome-style multi-window workspace supporting tab tear-off, cross-window tab dragging, and new windows via shortcut.'],
+      ['文件浏览器、文件预览与会话活动归属到每个独立对话，切换对话时自动切换，支持侧栏、堆叠与切换三档自适应布局。',
+        'Scoped the file explorer, previews, and session activity panel to each conversation with adaptive side-by-side, stacked, and switch layouts.'],
+      ['侧栏新增四态 Harness 切换器（全部 / Claude / Antigravity / Codex）与居中折叠拉手，打开设置或用量页签时自动收起侧栏。',
+        'Added a 4-state sidebar harness switcher (All / Claude / Antigravity / Codex) with a centered collapse handle and auto-collapse for Settings and Usage.'],
+      ['支持在工作目录中直接渲染预览本地与 SSH 的 HTML 文件，默认加载外部 CDN 与相对路径资源，并可随时切换源码视图。',
+        'Added rendered HTML preview for local and SSH files with relative assets, external CDN support, and instant source toggle.'],
+    ],
+    fixes: [
+      ['重构 Antigravity 与 Codex 多段“执行过程”折叠逻辑，长对话穿插巡检或后台唤醒时保留正式回复，仅将短等待过渡句并入对应过程段。',
+        'Rebuilt multi-episode execution folding for Antigravity and Codex so substantive replies stay visible across cron/background wakeups while brief wait notes fold in.'],
+      ['修复长对话超过 128 条活动记录后早期后台任务状态丢失，以及同秒内完成通知与回复时间戳重合导致的折叠误判。',
+        'Fixed lifecycle eviction past 128 activity entries in long sessions and same-second completion notice timestamp ties during folding.'],
+    ],
+  },
+  {
     version: '0.5.10',
     features: [
       ['Codex 的定时等待（Persistent / clock.sleep）在界面各处单独显示为“休眠等待”及预计时长，不再显示为“正在回复”。',

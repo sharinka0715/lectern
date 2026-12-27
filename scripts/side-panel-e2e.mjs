@@ -67,7 +67,10 @@ async function expectStrips(expected, message) {
   assert.deepEqual(seen, expected, message);
 }
 const pressed = async control => (await control.getAttribute('aria-pressed')) === 'true';
-const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').side);
+const saved = () => page.evaluate(id => {
+  const panels = JSON.parse(localStorage.getItem('lectern.conversation-panels.v1') ?? '{}');
+  return panels[`notes:${id}`] ?? Object.values(panels)[0];
+}, first.sessionId);
 /** A side tab dragged onto `target` at its relative point (an HTML drag Chromium sends from the page). */
 const dragTab = (title, target, fx, fy) => page.evaluate(([title, selector, fx, fy]) => {
   const source = [...document.querySelectorAll('aside.side-panel .side-tabs .chat-tab')].find(node => node.querySelector('.chat-tab-title')?.textContent === title);
@@ -162,39 +165,36 @@ try {
   await expectStrips([['文件', '[package.json]', 'util.ts']]);
   await page.screenshot({ path: path.join(output, 'tree-and-tabs.png') });
 
-  // Another conversation's tabs stay beside the first's, each naming its conversation; its 活动 tab lists its tasks
-  // (none here), and the first conversation's say since when they are not updated while it is not on screen.
+  // Per-conversation side panel isolation: switching to a second conversation shows its own panel state,
+  // and returning to the first conversation restores its open files and activity tabs.
   await activityButton().click();
   await side().locator('.side-activity .subagent-note').waitFor();
+  await expectStrips([['文件', 'package.json', 'util.ts', '[活动]']]);
   await openKept(page, second.sessionId);
   await pane().getByText('乙 的回复', { exact: false }).first().waitFor();
+  await side().waitFor({ state: 'detached' });
   await filesButton().click();
-  await expectStrips([['文件', 'package.json', 'util.ts', '活动', '[文件]']]);
-  assert.deepEqual(await side().locator('.side-tab-owner').allTextContents(), [first.title, first.title, second.title], 'two conversations: each tab names its own');
-  assert.match(await tab('活动').locator('.chat-tab-main').getAttribute('title'), new RegExp(`^活动 · ${first.title} · 笔记$`));
-  await tab('活动').locator('.chat-tab-main').click();
-  await side().locator('.side-activity .side-note', { hasText: /这个对话没有显示，内容停在 \d\d:\d\d/ }).waitFor();
-  // The path row starts with the conversation: a click shows it.
-  await side().locator('.side-activity .side-path button', { hasText: first.title }).click();
+  await expectStrips([['[文件]']]);
+  await page.locator('.window-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: first.title }) }).locator('.chat-tab-main').click();
   await pane().getByText('甲 的回复', { exact: false }).first().waitFor();
-  await side().locator('.side-activity .side-note').waitFor({ state: 'detached' });
+  await expectStrips([['文件', 'package.json', 'util.ts', '[活动]']]);
   await page.screenshot({ path: path.join(output, 'two-conversations.png') });
 
   // Two groups. A tab dragged to the lower part of its group's content splits it off below.
   await tab('package.json').locator('.chat-tab-main').click();
   await dragTab('package.json', 'aside.side-panel .side-group .side-body', .5, .85);
-  await expectStrips([['文件', '[util.ts]', '活动', '文件'], ['[package.json]']]);
+  await expectStrips([['文件', '[util.ts]', '活动'], ['[package.json]']]);
   assert.notEqual(await groups().nth(1).getAttribute('data-active'), null, 'the new group is the active one');
   // What opens goes into the active group; Ctrl+click in a list opens beside, and with two groups a list opens what it
   // lists in the other group, so it stays in sight.
   await tab('文件').first().locator('.chat-tab-main').click();
   await row('src/app.ts').click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
-  await expectStrips([['[文件]', 'util.ts', '活动', '文件'], ['package.json', '[~app.ts]']]);
+  await expectStrips([['[文件]', 'util.ts', '活动'], ['package.json', '[~app.ts]']]);
   await row('README.md').click();
-  await expectStrips([['[文件]', 'util.ts', '活动', '文件'], ['package.json', '[~README.md]']]);
+  await expectStrips([['[文件]', 'util.ts', '活动'], ['package.json', '[~README.md]']]);
   // A tab dropped on the other group's strip moves there, kept.
   await dragTab('util.ts', 'aside.side-panel .side-group:nth-of-type(2) .side-tabs', .02, .5);
-  await expectStrips([['[文件]', '活动', '文件'], ['[util.ts]', 'package.json', '~README.md']]);
+  await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
   // The sash: arrow keys move it, a double click shares evenly.
   const sash = side().getByRole('separator', { name: '调整两组的大小' });
   await sash.focus();
@@ -210,14 +210,12 @@ try {
   const [left, right] = await Promise.all([groups().nth(0).boundingBox(), groups().nth(1).boundingBox()]);
   assert.ok(left.width >= 320 && right.width >= 320 && right.x >= left.x + left.width - 1, `two columns: ${JSON.stringify([left, right])}`);
   await page.screenshot({ path: path.join(output, 'columns.png') });
-  // No room for two columns beside the sidebar: stacked (the direction kept for later). A narrow window: over the
-  // conversation.
+  // Narrow window adapts to stacked layout below 920px surface width (and back to side at 1440px).
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
   await side().and(page.locator('[data-direction="rows"]')).waitFor();
   assert.equal((await saved()).direction, 'columns');
   await resizeWindow(app, page, 850, 820);
-  await side().and(page.locator('[data-overlay][data-direction="rows"]')).waitFor();
-  assert.equal(await side().evaluate(node => getComputedStyle(node).position), 'absolute');
+  await side().and(page.locator('[data-mode="stack"]')).waitFor();
   await page.screenshot({ path: path.join(output, 'narrow.png') });
   await resizeWindow(app, page, 1440, 900);
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();
@@ -249,23 +247,22 @@ try {
   await side().waitFor({ state: 'detached' });
   assert.equal(await pressed(filesButton()), false);
   await page.keyboard.press('Control+Alt+KeyB');
-  await expectStrips([['[文件]', '活动', '文件'], ['[util.ts]', 'package.json', '~README.md']]);
+  await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
   // Restored after a reload: the groups, their tabs (the preview one too), the direction, the ratio and the width.
   const kept = await saved();
   await page.reload();
   await side().waitFor();
-  await expectStrips([['[文件]', '活动', '文件'], ['[util.ts]', 'package.json', '~README.md']]);
+  await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
   assert.deepEqual(await saved(), kept);
   assert.ok(Math.abs((await side().boundingBox()).width - kept.width) <= 1);
-  // A conversation's last tab closed: its side tabs go with it; a file's tab is nobody's and stays.
-  const chatTab = title => pane().locator('.editor-tabbar .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: title }) });
+  // Closing second chat tab leaves first chat's own side panel untouched.
+  const chatTab = title => page.locator('.window-tabs .chat-tab').filter({ has: page.locator('.chat-tab-title', { hasText: title }) });
   await chatTab(second.title).locator('.chat-tab-close').click({ force: true });
   await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
-  assert.equal(await side().locator('.side-tab-owner').count(), 0, 'one conversation left: no names');
   // Closing a group's last tabs joins the groups; Ctrl/Cmd+W in the side panel closes its focused tab (not the chat tab) and keeps focus in the panel.
   for (const title of ['文件', '活动']) await tab(title).locator('.chat-tab-close').click();
   await expectStrips([['[util.ts]', 'package.json', '~README.md']]);
-  const chatTabsBefore = await pane().locator('.editor-tabbar .chat-tab').count();
+  const chatTabsBefore = await page.locator('.window-tabs .chat-tab').count();
   const modW = process.platform === 'darwin' ? 'Meta+w' : 'Control+w';
   await tab('util.ts').locator('.chat-tab-main').focus();
   await page.keyboard.press(modW);
@@ -273,7 +270,7 @@ try {
   await page.waitForFunction(() => !!document.activeElement?.closest('aside.side-panel'));
   await page.keyboard.press(modW);
   await expectStrips([['[~README.md]']]);
-  assert.equal(await pane().locator('.editor-tabbar .chat-tab').count(), chatTabsBefore, 'Ctrl/Cmd+W in side panel leaves chat tabs untouched');
+  assert.equal(await page.locator('.window-tabs .chat-tab').count(), chatTabsBefore, 'Ctrl/Cmd+W in side panel leaves chat tabs untouched');
   await page.keyboard.press(modW);
   await side().waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);

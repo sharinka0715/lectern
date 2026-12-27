@@ -1,4 +1,4 @@
-import type { ChatView, CompletionItem, CompletionQuery, Workspace } from '../shared/types';
+import type { CompletionItem, CompletionQuery, ViewSlot, Workspace } from '../shared/types';
 import { readCommandCatalog } from './completion-catalog';
 import { CLI_COMMANDS } from '../shared/cli-commands';
 import { cliOf } from '../shared/cli-kinds';
@@ -10,7 +10,7 @@ import type { FileIndex } from './file-index';
 /** Only two live requests (one per split). File names come from a bounded in-memory
  * index per workspace folder (file-index.ts), built when a conversation opens. */
 export class ComposerCompletions {
-  private active = new Map<ChatView, { request: string; controller: AbortController; workspace: string }>();
+  private active = new Map<ViewSlot, { request: string; controller: AbortController; workspace: string }>();
   private catalogs = new Map<string, { key: string; items: CompletionItem[]; until: number }>();
   /** Folders of a CLI other than Claude Code: the machine's skills its backend lists there (CliBackend.skillCatalog,
    * Antigravity CLI's from agy), the last read and the one under way. Claude Code's are read here (completion-catalog.ts). */
@@ -47,7 +47,7 @@ export class ComposerCompletions {
   /** Called with the workspace ID whenever a scan lands, so an open `@` list can refresh. */
   onFilesUpdated(listener: (workspaceId: string) => void): () => void { return this.files.fileIndex?.subscribe(listener) ?? (() => {}); }
 
-  cancel(view: ChatView, request: string) {
+  cancel(view: ViewSlot, request: string) {
     const slot = this.active.get(view);
     if (slot?.request === request) { this.active.delete(view); slot.controller.abort(); }
   }
@@ -75,7 +75,7 @@ export class ComposerCompletions {
     const wanted = name.toLowerCase();
     return cached.items.some(item => item.value.toLowerCase() === wanted);
   }
-  async query(ws: Workspace, view: ChatView, request: string, query: CompletionQuery, isolated = false): Promise<CompletionItem[]> {
+  async query(ws: Workspace, view: ViewSlot, request: string, query: CompletionQuery, isolated = false): Promise<CompletionItem[]> {
     validateWorkspace(ws);
     if (!(view === 'primary' || view === 'secondary') || typeof request !== 'string' || !/^[\w-]{1,80}$/.test(request) ||
       !query || (query.kind !== 'slash' && query.kind !== 'mention' && query.kind !== 'skill') || typeof query.prefix !== 'string' || query.prefix.length > 1024 || /[\x00-\x1f\x7f]/.test(query.prefix)) throw new Error(t('backend.invalidCompletion'));

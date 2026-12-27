@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, RotateCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, ExternalLink, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, RotateCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
@@ -33,6 +33,8 @@ export interface SidebarMenuActions {
   removeWorkspace(id: string): Promise<void>;
   open(workspace: Workspace, sessionId: string): void;
   openBeside(workspace: Workspace, session: SessionInfo): void;
+  openInNewWindow?(workspace: Workspace, session: SessionInfo): void;
+  moveFromWindow?(windowId: string, workspace: Workspace, session: SessionInfo): void;
   /** Show it read afresh (opened if it is not): what Lectern read of it goes, its pane and session stay. */
   reload(workspace: Workspace, sessionId: string): void;
   editConversationSettings(workspace: Workspace, session: SessionInfo): void;
@@ -118,7 +120,7 @@ export function folderMenu(workspace: Workspace, open: boolean, actions: Sidebar
   ].filter(Boolean) as MenuEntry[];
 }
 
-export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false, pinned = false): MenuEntry[] {
+export function sessionMenu(workspace: Workspace, session: SessionInfo, actions: SidebarMenuActions & { rename(): void }, unread = false, pinned = false, otherWindow?: { windowId: string; index: number }): MenuEntry[] {
   const title = session.title || t('app.newChat'), running = !!session.paneId;
   const pinDisabled = !pinned && desktopState().pinnedSessions.length >= maxPinnedSessions;
   // Another CLI's conversation under the id it gives it ("agy:<id>", "codex:<thread>"); a new chat's own id until then.
@@ -129,10 +131,18 @@ export function sessionMenu(workspace: Workspace, session: SessionInfo, actions:
       revisitTreeSession(workspace, session.id);
       actions.open(workspace, session.id);
     } },
+    ...(otherWindow && actions.moveFromWindow ? [{ label: t('workbench.moveToThisWindow'), icon: icon(MessageSquare), onSelect: () => {
+      revisitTreeSession(workspace, session.id);
+      actions.moveFromWindow!(otherWindow.windowId, workspace, session);
+    } }] : []),
     { label: t('sidebar.openBeside'), icon: icon(Columns2), onSelect: () => {
       revisitTreeSession(workspace, session.id);
       actions.openBeside(workspace, session);
     } },
+    ...(actions.openInNewWindow ? [{ label: t('workbench.openInNewWindow'), icon: icon(ExternalLink), onSelect: () => {
+      revisitTreeSession(workspace, session.id);
+      actions.openInNewWindow!(workspace, session);
+    } }] : []),
     { label: t('sidebar.reloadChat'), icon: icon(RotateCw), onSelect: () => {
       revisitTreeSession(workspace, session.id);
       actions.reload(workspace, session.id);

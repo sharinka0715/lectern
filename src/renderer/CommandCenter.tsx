@@ -29,6 +29,7 @@ interface Props {
   /** What the box shows: the focused pane's conversation and folder. */
   label: string;
   detail?: string;
+  compact?: boolean;
   mac: boolean;
   onOpenChat(workspace: Workspace, sessionId: string): void;
   onOpenFolder(workspace: Workspace): void;
@@ -37,7 +38,7 @@ interface Props {
 /** VS Code's command center: a search box in the middle of the title bar. A click, Ctrl+P (⌘P on macOS) or
  * Ctrl+Shift+P (actions only) opens a quick pick of conversations, folders and actions; arrow keys choose,
  * Enter opens, Esc closes. */
-export function CommandCenter({ sources, actions, label, detail, mac, onOpenChat, onOpenFolder }: Props) {
+export function CommandCenter({ sources, actions, label, detail, compact = false, mac, onOpenChat, onOpenFolder }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -113,13 +114,13 @@ export function CommandCenter({ sources, actions, label, detail, mac, onOpenChat
 
   let index = -1;
   return (
-    <div className="command-center" ref={box}>
+    <div className="command-center" data-compact={compact || undefined} ref={box}>
       <button type="button" className="command-center-trigger" aria-label={t('workbench.commandCenter')} aria-haspopup="dialog" aria-expanded={open}
         {...tip(`${t('workbench.commandCenter')} (${shortcut})`, t('workbench.commandCenterTip'))}
         onClick={() => open ? close() : show()}>
-        <Search size={14} aria-hidden="true" />
-        <span className="command-center-label">{label}</span>
-        {detail && <span className="command-center-detail">{detail}</span>}
+        <Search size={compact ? 15 : 14} aria-hidden="true" />
+        {!compact && <span className="command-center-label">{label}</span>}
+        {!compact && detail && <span className="command-center-detail">{detail}</span>}
       </button>
       {open && (
         <div className="quick-pick" role="dialog" aria-label={t('workbench.commandCenter')}>

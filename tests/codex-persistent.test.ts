@@ -36,7 +36,7 @@ test('persistent: one turn, two prompts (the second a steer); its answers in ord
   const [, first, steer, last] = messages;
   // The async message is the user's to read (its AgentMessage, delivery async), no card of the tool that sent it.
   assert.deepEqual(first.tools.map(tool => tool.name), ['Bash', 'Sleep', 'Sleep']);
-  assert.equal(first.processes?.length, 1, 'all work before the turn\'s final answer folds into one process');
+  assert.equal(first.processes?.length, 2, 'the command before the first answer, the sleeps before the async message');
   assert.equal(steer.steer, true);
   assert.equal(messages[0].steer, undefined);
   // Stopped during its last sleep: interrupted, the time since the steer (not the turn's whole time).

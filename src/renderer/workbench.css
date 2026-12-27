@@ -31,19 +31,40 @@
 .split-separator {
   touch-action: none;
   cursor: col-resize;
-  background: var(--line);
-  transition: background-color var(--dur-1) ease;
+  background: transparent;
   outline: none;
   position: relative;
   z-index: 2;
 }
+.split-separator::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  translate: -50% 0;
+  background: var(--line);
+  transition: width var(--dur-1) ease, height var(--dur-1) ease, background-color var(--dur-1) ease;
+}
 .split-workspace[data-direction="rows"] > .split-separator {
   cursor: row-resize;
 }
-.split-separator:hover,
-.split-separator:focus-visible,
-.split-separator:active {
+.split-workspace[data-direction="rows"] > .split-separator::before {
+  inset: 50% 0 auto 0;
+  width: auto;
+  height: 1px;
+  translate: 0 -50%;
+}
+.split-separator:hover::before,
+.split-separator:focus-visible::before,
+.split-separator:active::before {
+  width: 2px;
   background: var(--accent);
+}
+.split-workspace[data-direction="rows"] > .split-separator:hover::before,
+.split-workspace[data-direction="rows"] > .split-separator:focus-visible::before,
+.split-workspace[data-direction="rows"] > .split-separator:active::before {
+  width: auto;
+  height: 2px;
 }
 .app-shell.desk-secondary {
   position: relative;
