@@ -35,6 +35,25 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.5.10',
+    features: [
+      ['Codex 的定时等待（Persistent / clock.sleep）在界面各处单独显示为“休眠等待”及预计时长，不再显示为“正在回复”。',
+        'Displays Codex timed waits (Persistent / clock.sleep) as a dedicated Sleeping state with expected duration across the UI instead of "Replying".'],
+    ],
+    fixes: [
+      ['修复 Antigravity /goal 在长回复截断、大窗口扫描、/rewind 与 /fork 边界和工具中断后状态卡死或未同步的问题。',
+        'Fixes Antigravity /goal tracking across truncated replies, large windows, /rewind and /fork boundaries, and canceled tool steps.'],
+      ['补全 Codex 六种 /goal 状态与 /goal resume 恢复，并兼容 Claude Code 新版 ∷ 目标提示行。',
+        'Handles all six Codex /goal states (including blocked, usage_limited, and /goal resume), long-session goal probes, and Claude Code ∷ goal notice rows.'],
+      ['修复回复在等待后台任务或 /goal 续跑时提前折叠为“执行过程”的问题，改为仅在回复自然结束等待用户输入时折叠。',
+        'Fixes premature execution folding while waiting on background tasks or /goal continuations; folds only once a reply naturally finishes.'],
+      ['修复单步工具取消后模型继续执行时仍误判为“已中断”并定格旧时间的问题。',
+        'Fixes turns remaining falsely marked as interrupted with a stale timestamp after a single canceled tool step continues.'],
+      ['修复单条未解析的文件路径触发兜底查找超时，导致同批 Markdown 文件链接无法点击的问题。',
+        'Fixes a slow fallback file search on one unresolved path from timing out direct probes and breaking sibling Markdown file links.'],
+    ],
+  },
+  {
     version: '0.5.9',
     features: [
       ['支持在回复和 Markdown 预览中直接渲染 Mermaid 流程图，并可切换源码、复制和缩放拖拽查看。',
