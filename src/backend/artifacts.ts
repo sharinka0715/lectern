@@ -332,29 +332,49 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
       }
       // A bare name is searched for, except names searches skip (.env, keys): those only at the root.
       if (root && ref !== '.' && !ref.includes('/') && ref !== '~' && !secretName.test(ref)) { searchKeys.set(i, ref); continue; }
-      direct.set(i, target);
+      if (exact.get(i)?.absolute !== target.absolute) direct.set(i, target);
       // A relative path written from a subfolder: found below the root when it is not at the root.
       const relative = ref.replace(/^\.\//, '');
       if (root && !/^[~/]/.test(ref) && relative.includes('/') && posix.normalize(relative) === relative) {
         searchKeys.set(i, relative);
       }
     }
-    const keys = new Set(searchKeys.values());
-    if (!direct.size && !keys.size && !external.size && !exact.size) return matches;
+    const hasProbes = direct.size > 0 || external.size > 0 || exact.size > 0;
+    if (!hasProbes && !searchKeys.size) return matches;
     const base = root?.absolute ?? [...direct.values(), ...[...exact.values()].filter(target => !target.external)][0]?.base ?? '/';
-    const searched = new Set(paths.flatMap(ref => ref.split('/')).filter(name => outputDirectories.has(name)));
-    const result = await this.transport.run(workspace, referenceScript(base, direct, keys, root?.hiddenRoots ?? [], root?.privacyRoots ?? [], external, searched, exact), {
-      tag: 'artifact.resolve', maxBytes: 160 * 1024, timeoutMs: 8000,
-    });
+    // Phase 1: check exact, root-relative and outside paths directly (O(1), no tree walk) so a slow
+    // recursive `find` on a large workspace never blocks or discards paths that already exist.
+    if (hasProbes) {
+      const probe = await this.transport.run(workspace, referenceScript(base, direct, new Set(), root?.hiddenRoots ?? [], root?.privacyRoots ?? [], external, new Set(), exact), {
+        tag: 'artifact.resolve', maxBytes: 160 * 1024, timeoutMs: 8000,
+      });
+      for (const line of probe.stdout.toString('utf8').split('\n')) {
+        if (/^c\d+$/.test(line)) exactFound.add(Number(line.slice(1)));
+        else if (/^[de]\d+$/.test(line)) {
+          const i = Number(line.slice(1)), target = (line[0] === 'd' ? direct : external).get(i);
+          if (target) matches[i] = { path: target.path };
+        }
+      }
+    }
+    // Phase 2: only walk the workspace for references still unresolved after direct checks.
+    const keys = new Set([...searchKeys].filter(([i]) => !exactFound.has(i) && !matches[i]).map(([, key]) => key));
+    let searchStdout = '';
+    if (keys.size) {
+      const searched = new Set(paths.flatMap(ref => ref.split('/')).filter(name => outputDirectories.has(name)));
+      try {
+        // A signal keeps `find` off warm SSH channels and lets timeout kill its local process group.
+        const result = await this.transport.run(workspace, referenceScript(base, new Map(), keys, root?.hiddenRoots ?? [], root?.privacyRoots ?? [], new Map(), searched, new Map()), {
+          tag: 'artifact.resolve', maxBytes: 160 * 1024, timeoutMs: 8000, signal: new AbortController().signal,
+        });
+        searchStdout = result.stdout.toString('utf8');
+      } catch (error) { if (!hasProbes) throw error; }
+    }
     const found = new Map<string, string>(), seen = new Set<string>();
     let complete = false;
-    for (const line of result.stdout.toString('utf8').split('\n')) {
+    for (const line of searchStdout ? searchStdout.split('\n') : []) {
       if (line === '!') complete = true;
-      else if (line.startsWith('?')) seen.add(line.slice(1));
-      else if (/^c\d+$/.test(line)) exactFound.add(Number(line.slice(1)));
-      else if (/^[de]\d+$/.test(line)) {
-        const i = Number(line.slice(1)), target = (line[0] === 'd' ? direct : external).get(i);
-        if (target) matches[i] = { path: target.path };
+      else if (line.startsWith('?')) {
+        seen.add(line.slice(1));
       } else if (line.startsWith('=') && line.includes('\t') && !line.includes('�')) {
         const tab = line.indexOf('\t'), key = line.slice(1, tab), item = line.slice(tab + 1), path = item.slice(2);
         if (!keys.has(key) || !item.startsWith('./') || posix.normalize(path) !== path) continue;

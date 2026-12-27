@@ -189,6 +189,53 @@ test('an incomplete search leaves only its unresolved candidates undecided', asy
   assert.deepEqual(await artifacts.resolveReferences(workspace, references), [{ path: 'found.md' }, null, 'missing', null]);
 });
 
+test('direct and cwd-anchored hits skip recursive search and survive fallback search timeouts', posix, async t => {
+  const { cwd, workspace } = await fixture(t);
+  await mkdir(join(cwd, 'pear/results'), { recursive: true });
+  await mkdir(join(cwd, 'docs'), { recursive: true });
+  await mkdir(join(cwd, 'nested/deep'), { recursive: true });
+  await Promise.all([
+    writeFile(join(cwd, 'pear/results/summary.md'), '# summary\n'),
+    writeFile(join(cwd, 'docs/guide.md'), '# guide\n'),
+    writeFile(join(cwd, 'nested/deep/only.md'), '# only\n'),
+  ]);
+  const calls: { script: string; signal?: AbortSignal }[] = [];
+  let failSearch = false;
+  const host = new class extends Transport {
+    override run(ws: Workspace, script: string, options?: CommandOptions) {
+      if (options?.tag === 'artifact.resolve') {
+        calls.push({ script, signal: options.signal });
+        if (failSearch && script.includes('find -P')) {
+          return Promise.reject(new Error('Local command timed out; no input is retried automatically'));
+        }
+      }
+      return runCommand(ws, script, options);
+    }
+  }();
+  const artifacts = new WorkspaceArtifacts(host);
+  assert.deepEqual(await artifacts.resolveReferences(workspace, [
+    'pear/results/summary.md', { path: 'docs/guide.md', cwd }, { path: 'guide.md', cwd: join(cwd, 'docs') },
+  ]), [{ path: 'pear/results/summary.md' }, { path: 'docs/guide.md' }, { path: 'docs/guide.md' }]);
+  assert.equal(calls.length, 1, 'resolved direct/cwd references should not run a second search phase');
+  assert.equal(calls[0].script.includes('find -P'), false, 'direct probe script must not invoke find -P');
+
+  calls.length = 0;
+  failSearch = true;
+  assert.deepEqual(await artifacts.resolveReferences(workspace, [
+    'pear/results/summary.md', { path: 'docs/guide.md', cwd }, '/nonexistent/outside.md', 'only.md', 'deep/only.md',
+  ]), [{ path: 'pear/results/summary.md' }, { path: 'docs/guide.md' }, null, undefined, undefined]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].script.includes('find -P'), false);
+  assert.equal(calls[1].script.includes('find -P'), true);
+  assert.ok(calls[1].signal instanceof AbortSignal, 'fallback find must pass an AbortSignal for process-group / SSH cleanup');
+  assert.equal(calls[1].script.includes('pear/results/summary.md'), false, 'already-resolved paths are excluded from find');
+  assert.equal(calls[1].script.includes('docs/guide.md'), false);
+  assert.equal(calls[1].script.includes('only.md'), true);
+  assert.equal(calls[1].script.includes('deep/only.md'), true);
+
+  await assert.rejects(() => artifacts.resolveReferences(workspace, ['only.md']), /timed out/);
+});
+
 test('paged directory browsing reaches all children including a file named more, in file-name order across pages', posix, async t => {
   const { cwd, workspace, artifacts } = await fixture(t);
   await mkdir(join(cwd, 'dir'));
