@@ -1,5 +1,5 @@
 import { t } from '../shared/i18n';
-import { agySqliteScript } from './discovery';
+import { agyFullTranscriptPath, agySqliteScript } from './discovery';
 import { agyDatabasePath, protobufFields, stepTime } from './step-times';
 import type { TranscriptLine } from './transcript';
 
@@ -164,7 +164,7 @@ function rowCalls(row: Row): { name: string; args: Record<string, unknown> }[] |
 
 /** The lines with what came back put in place and the rest of the markers saying what was left out (`left`), except in
  * a tool call's arguments (JSON text, shown as the call's input). `rows`: parseRestoreRows of restoreScript(`cuts`). */
-export function applyRestores(lines: readonly TranscriptLine[], found: Truncations, cuts: readonly Cut[], rows: Row[] | undefined): { lines: TranscriptLine[]; restored: number; left: number } {
+export function applyRestores(lines: readonly TranscriptLine[], found: Truncations, cuts: readonly Cut[], rows: Row[] | undefined): { lines: TranscriptLine[]; restored: number; left: number; unresolved: number[] } {
   const byK = new Map((rows ?? []).map(row => [row.k, row]));
   const middles = new Map<Cut, string>(), calls = new Map<number, ReturnType<typeof rowCalls>>();
   cuts.forEach((cut, k) => {
@@ -175,8 +175,9 @@ export function applyRestores(lines: readonly TranscriptLine[], found: Truncatio
     if (bytes && text !== undefined && Buffer.byteLength(text) === bytes.length) middles.set(cut, text);
   });
   let restored = 0, left = 0;
-  const out = [...lines];
+  const out = [...lines], unresolved: number[] = [];
   for (const { index, step } of found.lines) {
+    const leftBefore = left;
     const fields = (step.truncated_fields as unknown[]).filter((field): field is string => typeof field === 'string' && field in step);
     for (const field of fields) for (const [path, text] of [...strings(step[field], [field])]) {
       if (!text.includes('<truncated ')) continue;
@@ -198,6 +199,42 @@ export function applyRestores(lines: readonly TranscriptLine[], found: Truncatio
       put(step, path, rebuilt + text.slice(last));
     }
     out[index] = { ...lines[index], text: JSON.stringify(step) };
+    if (left > leftBefore) unresolved.push(index);
   }
-  return { lines: out, restored, left };
+  return { lines: out, restored, left, unresolved };
+}
+
+/** Fallback when SQLite lacked or mismatched a truncated line: pull those exact steps from transcript_full.jsonl. */
+export function fullTranscriptRestoreScript(conversation: string, steps: readonly number[]): string {
+  const unique = [...new Set(steps.filter(step => Number.isSafeInteger(step) && step >= 0))];
+  if (!unique.length) return ':';
+  const want = `,${unique.join(',')},`;
+  return `f=${agyFullTranscriptPath(conversation)}\n[ -f "$f" ] || exit 0\nLC_ALL=C awk -v want=${quote(want)} 'match($0, /"step_index":[0-9]+/) { s = substr($0, RSTART + 13, RLENGTH - 13); if (index(want, "," s ",") > 0) print }' "$f"`;
+}
+
+/** Replaces unresolved truncated lines with matching full lines from transcript_full.jsonl (same step_index and created_at). */
+export function applyFullTranscriptRestores(lines: readonly TranscriptLine[], found: Truncations, fullOutput: string, only?: ReadonlySet<number>): { lines: TranscriptLine[]; restored: number } {
+  if (!fullOutput.trim()) return { lines: [...lines], restored: 0 };
+  const byStep = new Map<number, Record<string, unknown>[]>();
+  for (const raw of fullOutput.split('\n')) {
+    if (!raw.trim()) continue;
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { continue; }
+    if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(parsed.step_index)) continue;
+    const stepIndex = parsed.step_index as number;
+    const list = byStep.get(stepIndex) ?? [];
+    list.push(parsed);
+    byStep.set(stepIndex, list);
+  }
+  const out = [...lines];
+  let restored = 0;
+  for (const { index, step } of found.lines) {
+    if (only && !only.has(index)) continue;
+    const candidates = byStep.get(step.step_index);
+    if (!candidates?.length) continue;
+    const match = [...candidates].reverse().find(item => !step.created_at || item.created_at === step.created_at) ?? candidates.at(-1)!;
+    out[index] = { ...lines[index], text: JSON.stringify(match) };
+    restored++;
+  }
+  return { lines: out, restored };
 }

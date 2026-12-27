@@ -755,9 +755,12 @@ export class MessageDisplay {
   }
   private projectMessages(): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    for (const turn of this.turns) {
+    for (let i = 0; i < this.turns.length; i++) {
+      const turn = this.turns[i];
       const isLast = turn === this.foreground;
-      const cached = !isLast && this.settledMessages.get(turn);
+      const nextTurn = this.turns.slice(i + 1).find(item => !item.optimistic);
+      const nextTurnAt = nextTurn ? (nextTurn.user?.timestamp ?? nextTurn.timestamp) : undefined;
+      const cached = !isLast && nextTurn && this.settledMessages.get(turn);
       if (cached) { messages.push(...cached); continue; }
       const start = messages.length;
       if (turn.user) messages.push({ ...turn.user, tools: [],
@@ -771,7 +774,7 @@ export class MessageDisplay {
       // An interrupted turn keeps only what Claude Code saved.
       const text = turn.finished || turn.stopped ? canonical : alignPreview(canonical, turn.preview);
       const tools = this.toolsInOrder(turn);
-      const processes = this.processesOf(turn, tools);
+      const processes = this.processesOf(turn, tools, nextTurnAt);
       // Stopped before any answer and kept (a message was queued behind it, say): Claude Code shows
       // "Interrupted" under the prompt, and so does an empty reply marked interrupted.
       const stopped = !!turn.user && (!!turn.stopped || !!turn.userStopped);
@@ -803,7 +806,7 @@ export class MessageDisplay {
         ...timingOf(turn),
         ...(turn.beforeCompact && { beforeCompact: true, ...(turn.compactAfter && { compactAfter: turn.compactAfter }) }),
       });
-      if (!isLast) this.settledMessages.set(turn, messages.slice(start));
+      if (!isLast && nextTurn) this.settledMessages.set(turn, messages.slice(start));
     }
     if (!getDiagnosticsInfo().enabled) return messages;
     const state = messages.map(message => {
@@ -842,33 +845,47 @@ export class MessageDisplay {
     return tools.concat([...calls.values()]);
   }
 
-  /** Antigravity CLI: the work before each answer read in this turn (ChatMessage.processes). A stretch starts at the
-   * first step that called tools after the reply's start or the last answer (a notice before it, what woke agy, stays
-   * out) and ends where the answer's text starts. The first one takes in what comes before it in the reply (results of
-   * calls on an older page). A stretch with no answer yet, or none at all (stopped, an error), is shown as it is; so is
-   * one whose only calls keep agy's step list (update_steps, read as TodoWrite): that is no work, as a reply with no call. */
-  private processesOf(turn: Turn, tools: ToolBlock[]): ReplyProcess[] | undefined {
-    let processes: ReplyProcess[] | undefined, open: { from: ReplyPosition; startedAt?: string; work: boolean } | undefined, opened = false;
+  /** Antigravity / Codex CLI: fold the execution work before the final answer ONLY once the reply has naturally ended
+   * and is waiting for the user's next instruction — never when interrupted/stopped, never mid-process, never after a
+   * wakeup notification without a new final answer, and never while a non-daemon background task/subagent started or
+   * resumed by this turn is still running. A stretch whose only calls update the step list (TodoWrite) is not work. */
+  private processesOf(turn: Turn, tools: ToolBlock[], nextTurnAt?: string): ReplyProcess[] | undefined {
+    if (!turn.durationComplete && (turn.stopped || turn.userStopped || turn.interrupted)) return;
+    const parts = [...turn.parts.values()];
+    const last = parts.at(-1);
+    if (!last || last.agyStep !== 'answer') return;
+    const notices = turn.taskNotifications ?? [];
+    if (notices.slice(last.noticesBefore ?? 0).some(notice => !notice.goal)) return;
     let textLength = 0, toolCount = 0;
     while (toolCount < tools.length && tools[toolCount].textOffset === null) toolCount++;
     const seen = new Set<string>();
-    for (const part of turn.parts.values()) {
+    let firstProcess: { from: ReplyPosition; startedAt?: string } | undefined;
+    let hasWork = false, answerPos: ReplyPosition | undefined, answerTools = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
       const at: ReplyPosition = { textOffset: textLength, toolsBefore: toolCount, notificationsBefore: part.noticesBefore ?? 0 };
-      if (part.agyStep === 'process') {
-        const first = !opened && !at.textOffset && !at.notificationsBefore;
-        open ??= { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }), work: false };
-        open.work ||= part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
-        opened = true;
-      } else if (part.agyStep === 'answer' && open) {
-        // The answer's thinking comes before its text (agy/transcript.ts): it is part of the work.
-        const to = { ...at, toolsBefore: at.toolsBefore + part.tools.filter(tool => !seen.has(tool.id)).length };
-        if (open.work) (processes ??= []).push({ from: open.from, to, ...(open.startedAt && { startedAt: open.startedAt }), ...(part.at && { answeredAt: part.at }) });
-        open = undefined;
+      if (i < parts.length - 1) {
+        if (part.agyStep === 'process') {
+          if (!firstProcess) {
+            const first = !at.textOffset && !at.notificationsBefore;
+            firstProcess = { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }) };
+          }
+          hasWork ||= part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
+        }
+      } else {
+        answerPos = at;
+        answerTools = part.tools.filter(tool => !seen.has(tool.id)).length;
       }
       for (const tool of part.tools) if (!seen.has(tool.id)) { seen.add(tool.id); toolCount++; }
       if (part.text) textLength += (textLength ? '\n\n'.length : 0) + part.text.length;
     }
-    return processes;
+    if (!firstProcess || !hasWork || !answerPos) return;
+    const peerAfter = (turn.peerMessages ?? []).some(peer => peer.textOffset > answerPos!.textOffset
+      || peer.textOffset === answerPos!.textOffset && peer.toolsBefore > answerPos!.toolsBefore + answerTools);
+    if (peerAfter) return;
+    if (this.activity.pendingBackgroundFor(tools.map(tool => tool.id), nextTurnAt)) return;
+    const to: ReplyPosition = { ...answerPos, toolsBefore: answerPos.toolsBefore + answerTools };
+    return [{ from: firstProcess.from, to, ...(firstProcess.startedAt && { startedAt: firstProcess.startedAt }), ...(last.at && { answeredAt: last.at }) }];
   }
 
   /** Where each record's text starts in canonicalText (at the separator before it, where a call
@@ -1026,6 +1043,10 @@ export class MessageDisplay {
       if (this.current) {
         this.current.durationComplete = true;
         this.current.durationAt = row.timestamp;
+        this.current.stopped = false;
+        this.current.stoppedAt = undefined;
+        this.current.userStopped = false;
+        this.current.interrupted = false;
         if (row.durationMs !== undefined) (this.current.durations ??= new Map()).set(row.key, row.durationMs);
         this.current.backgroundAgents = row.backgroundAgents;
         this.current.backgroundWorkflows = row.backgroundWorkflows;
@@ -1045,6 +1066,12 @@ export class MessageDisplay {
     }
     if (row.kind !== 'assistant') return;
     const turn = this.current ??= this.newTurn();
+    // Subsequent model output in the same turn means an earlier canceled step (e.g. a single self-killed tool)
+    // did not stop the turn: clear stale interrupted state and timestamp.
+    turn.stopped = false;
+    turn.stoppedAt = undefined;
+    turn.userStopped = false;
+    turn.interrupted = false;
     if (refs) this.appendReplyAttachments(turn, refs, row.text);
     const sameResponse = !!row.responseId && turn.responseId === row.responseId;
     // Where an Antigravity step starts among the notices stays where it was first read (a re-read row keeps its place).

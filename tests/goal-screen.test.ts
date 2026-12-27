@@ -84,9 +84,28 @@ test("Claude Code's goal rows never become reply text: not met, achieved, could 
   }
   for (const row of ['◯ Goal not yet met… continuing', '✔ Goal achieved (2s · 2 turns · 96 tokens)', "✘ Goal couldn't be achieved (0s · 1 turn · 48 tokens)",
     '✘ Goal could not be achieved (0s · 1 turn · 48 tokens)', '● Goal still active · the goal check could not complete · retrying in 1 min (1/3) · send a message to',
-    '● Goal paused · goal checks kept finding it unmet this turn · send a message to continue', '● Goal check-in: background work still running', '● Ran 1 stop hook'])
+    '● Goal paused · goal checks kept finding it unmet this turn · send a message to continue', '● Goal check-in: background work still running', '● Ran 1 stop hook',
+    '∷ Goal still active · the goal check could not complete · retrying in 1 min (1/3)',
+    '∷ Goal paused · goal checks kept finding it unmet this turn · send a message to continue',
+    '∷ Goal check-in: background work still running', '∷ Claude set a goal · finish the refactor'])
     assert.ok(goalTranscriptRow.test(row), row);
   assert.ok(!goalTranscriptRow.test('● Goal: ship the release notes'), 'a reply about goals');
+  assert.ok(!goalTranscriptRow.test('∷ Goal: ship the release notes'), 'a reply about goals with 2.1.348 bullet');
+  // 2.1.348 uses `∷` for system goal notices; extractPreview must strip them rather than leak them into reply text.
+  const screen348 = [
+    '❯ /goal finish it',
+    '  ⎿  Goal set: finish it',
+    '● Working on step one.',
+    '∷ Goal still active · the goal check could not complete · retrying in 1 min (1/3)',
+    '∷ Goal paused · usage limit reached · send a message to continue',
+    '─'.repeat(80),
+    '❯ ',
+    '─'.repeat(80),
+  ].join('\n');
+  const painted348 = paintBullets(screen348, text => text.startsWith('Working on step one'));
+  const preview348 = extractPreview(painted348, '/goal finish it', 'Working on step one.').text;
+  assert.ok(!/Goal still active|Goal paused|usage limit/u.test(preview348), preview348);
+  assert.match(preview348, /Working on step one\./u);
 });
 
 test('the evaluator at work: "running Stop hook" in the spinner (2.1.326, 2.1.331)', () => {

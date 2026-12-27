@@ -216,6 +216,7 @@ function SessionRow({ workspace, session, state, duplicate, selected, splitOpen,
         data-session-persisted={!!session.path}
         data-status={state.kind}
         data-session-state={state.kind}
+        data-sleeping={state.sleeping || undefined}
         data-background={state.background || undefined}
         data-unread={state.unread || undefined}
         data-loading={state.loading || undefined}

@@ -27,7 +27,7 @@ import { codexOpenRolloutsScript, parseOpenRollouts, pickOpenThread } from './di
 import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_COMPACT, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
   codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
 import { parseCodexAutoCompact } from '../shared/compact-threshold';
-import { ZST_COPY_MINUTES, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, turnStarts, zstSweep } from './read';
+import { ZST_COPY_MINUTES, codexGoalBeforeScript, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, parseCodexGoalBefore, turnStarts, zstSweep } from './read';
 import { FIRST_EXTRA_BYTES, FIRST_SCREEN, MAX_EXTRA_BYTES, firstScreenPart, historyPage, screenCount, screenFull, type PageLine, type TurnPage } from './first-screen';
 import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
 import { isLegacyRollout, translateLegacyLines } from './legacy';
@@ -295,12 +295,13 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
   }
   /** A running pane's state by its screen (a dialog waits, the busy row works), with the background terminals Codex lists
    * over its box (`background`, as Claude Code's discovery gives it: the sidebar shows it for a conversation not open). */
-  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'background'> {
+  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background'> {
     if (!codexAlive(pane)) return { status: 'history' };
     if (!capture?.trim()) return { status: 'unknown' };
     const screen = parseCodexScreen(capture), status = codexScreenStatus(screen, pane.title);
+    const sleeping = status === 'working' && screen.hints?.persistent === 'sleeping';
     const background = status === 'idle' ? countsSummary({ shells: screen.backgroundTerminals ?? 0, agents: 0, monitors: 0, workflows: 0 }) : undefined;
-    return { status, ...(background && { background }) };
+    return { status, ...(sleeping && { sleeping: true }), ...(background && { background }) };
   }
   /** Idle live conversations whose subagents still run: the sidebar's background count with the screen's terminals
    * (`shells`, by pane), as the open conversation's (activity-backend.ts runningSubagents). */
@@ -739,11 +740,12 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const unlocated = live && !pane!.threadId && window.missing && !loading && !boxless;
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
         : loading || boxless ? 'unknown' : 'idle';
+      const sleeping = status === 'working' && screen?.hints?.persistent === 'sleeping';
       const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: stripTerminalEscapes(capture).replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
-          mapping: pane ? 'exact' : 'unbound', status,
+          mapping: pane ? 'exact' : 'unbound', status, ...(sleeping && { sleeping: true }),
           ...(loading ? { statusDetail: t('codex.loading') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
         screen: '', viewport: '', jsonl, reset, active: live,
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
@@ -774,6 +776,29 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
     const page = await this.olderPage(workspace, sessionId, cursor, Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024))));
     return page ? historyPage(page.lines, page.olderCursor) : { jsonl: Buffer.alloc(0) };
+  }
+  /** Active/paused goal from rollout bytes before `cursor` (when the first window starts past the goal's setting). */
+  async readGoalBefore(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<JsonRecord | undefined> {
+    if (cursor.before <= 0) return undefined;
+    const { lineage, files } = await this.historyOf(workspace, sessionId, cursor.inode);
+    const position = fileOffset(lineage, cursor.before);
+    if (!position) return undefined;
+    let index = lineage.segments.findIndex(segment => segment.rollout === position.rollout);
+    for (let first = true; index >= 0; index--, first = false) {
+      const segment = lineage.segments[index], file = files.get(segment.rollout);
+      if (!file) break;
+      const before = first ? position.offset : segment.end ?? 0;
+      if (before <= 0) continue;
+      const { stdout } = await this.transport.run(workspace, codexGoalBeforeScript(file.file, file.inode, before),
+        { tag: 'codex.goal_before', maxBytes: 4 * 1024 * 1024 });
+      const output = stdout.toString('utf8');
+      if (!output.startsWith('ok\n')) break;
+      const found = parseCodexGoalBefore(output.slice(3));
+      if (!found) continue;
+      if (found.kind === 'cleared' || found.status === 'complete' || found.status === 'budget_limited') return undefined;
+      return { type: 'attachment', sessionId, isSidechain: false, attachment: { type: 'goal_status', met: false, sentinel: true, condition: found.objective } };
+    }
+    return undefined;
   }
   /** readOlderHistory's page (`bytes` before the cursor, from a turn's start) as each line's records, with where its turns
    * start (first-screen.ts cuts it there); undefined at the history's start. */

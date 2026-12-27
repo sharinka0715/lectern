@@ -91,19 +91,20 @@ export class SessionViews {
   }
   private updateSidebarStatus(reader: Reader, snapshot: SessionSnapshot) {
     if (this.readers.get(reader.key) !== reader) return;
-    const { workspaceId, sessionId, paneId, status, navigationStatus, navigationStatusDetail, background, error } = snapshot;
+    const { workspaceId, sessionId, paneId, status, navigationStatus, navigationStatusDetail, sleeping, background, error } = snapshot;
     if (reader.key !== key(workspaceId, sessionId)) return;
     // When its screen was read: the sidebar weighs it against discovery's own reading of the screen (sidebar-status.ts).
     // A CLI whose screen is read through its adapter (Codex CLI) leaves screenCapturedAt out: now, just after that read.
     const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
     const observation = paneId && status !== 'connecting' && status !== 'offline'
-      ? { paneId, status, navigationStatus, navigationStatusDetail, background,
+      ? { paneId, status, navigationStatus, navigationStatusDetail, ...(sleeping && { sleeping: true }), background,
         ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }), error, at } : undefined;
     const previous = reader.sidebarStatus?.observation;
     const before = previous?.backgroundWork, after = observation?.backgroundWork;
     if (previous?.paneId === observation?.paneId && previous?.status === observation?.status &&
         previous?.navigationStatus === observation?.navigationStatus &&
         previous?.navigationStatusDetail === observation?.navigationStatusDetail &&
+        previous?.sleeping === observation?.sleeping &&
         previous?.background === observation?.background && previous?.error === observation?.error &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&

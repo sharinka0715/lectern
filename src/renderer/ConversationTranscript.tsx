@@ -31,6 +31,8 @@ interface Props {
   resume?: boolean;
   replyDetail: ReplyDetail;
   showThinkingAsText: boolean;
+  sleeping?: boolean;
+  sleepDurationMs?: number;
   messages?: ChatMessage[];
   tasks?: SessionSnapshot['tasks'];
   /** A finished turn's task list, at the end of that turn (turn-tasks.ts). */
@@ -807,8 +809,10 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
               <RewindHandlerRefContext.Provider value={this.rewindRef}><RewindEnabledContext.Provider value={!!this.props.onRewind}>
               {/* One flat list of keyed siblings: nested arrays would be keyed by position, and loading older messages
                   (which moves every position) would mount every message again. */}
-              {messages?.flatMap(message => {
+              {messages?.flatMap((message, index) => {
+                const last = index === messages.length - 1;
                 const shown = <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
+                  sleeping={last ? this.props.sleeping : undefined} sleepDurationMs={last ? this.props.sleepDurationMs : undefined}
                   onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onQuote={this.props.onQuote && this.quote} />;
                 return this.props.turnTasks?.id === message.id
                   ? [shown, <ConversationTaskList key={`${message.id}#tasks`} tasks={this.props.turnTasks.tasks} turn />] : [shown];

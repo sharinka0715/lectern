@@ -62,17 +62,16 @@ function says(s,   v) { v = s; gsub(/\\\\[nrt]/, "", v); gsub(/^ +/, "", v); ret
   o += len
 }
 # The first reply text a turn shows with its work folded (MessageDisplay.processesOf), its steps seq[m-1] (first) to
-# seq[0]: a stretch of steps with calls hides when an answer ends it after work; any other text shows.
-function opening(m,   i, x, open, busy, held) {
-  open = 0; busy = 0; held = ""
+# seq[0]: only a turn that ends with an answer after real work folds everything before that final answer.
+function opening(m,   i, x, busy, first) {
+  busy = 0; first = ""
   for (i = m - 1; i >= 0; i--) {
     x = seq[i]
-    if (x in calls) { if (!open) { open = 1; busy = 0; held = "" }; if (x in work) busy = 1 }
-    else if (open && (x in answer)) { open = 0; if (!busy && held != "") return held; if (x in text) return x; held = ""; continue }
-    else if (!open && (x in text)) return x
-    if (open && held == "" && (x in text)) held = x
+    if (first == "" && (x in text)) first = x
+    if (i > 0 && (x in work)) busy = 1
   }
-  return held
+  if (m > 0 && (seq[0] in answer) && busy && (seq[0] in text)) return seq[0]
+  return first
 }
 END {
   n = 0; cur = TIP; steps = 0; m = 0; answered = 0; stop = ""; root = ""

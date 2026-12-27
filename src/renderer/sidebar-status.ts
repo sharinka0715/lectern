@@ -5,12 +5,13 @@ import type {
 } from "../shared/types";
 import { agentWords, t, type MessageKey } from '../shared/i18n';
 
-type SessionDot = 'idle' | 'working' | 'background' | 'waiting' | 'error' | 'unread';
+type SessionDot = 'idle' | 'working' | 'sleeping' | 'background' | 'waiting' | 'error' | 'unread';
 interface ObservedState {
   kind: NavigationSessionStatus;
   label: string;
   detail: string;
   live: boolean | "unknown";
+  sleeping?: boolean;
 }
 const labelKeys: Record<NavigationSessionStatus, MessageKey> = {
   history: 'sidebar.history',
@@ -57,14 +58,18 @@ function observedState(session: SessionInfo, options: StatusOptions): ObservedSt
         live: snapshot.paneId ? true : "unknown",
       };
     if (snapshot.status === "working" || snapshot.status === "waiting") {
+      const sleeping = snapshot.status === "working" && !!snapshot.sleeping;
       return {
         kind: snapshot.status,
-        label: label(snapshot.status),
+        label: sleeping ? t('sidebar.sleeping') : label(snapshot.status),
         detail:
-          snapshot.status === "working"
-            ? t('sidebar.claudeReplying', agentWords(options.agent))
-            : t('sidebar.confirmInTerminal'),
+          sleeping
+            ? t('sidebar.claudeSleeping', agentWords(options.agent))
+            : snapshot.status === "working"
+              ? t('sidebar.claudeReplying', agentWords(options.agent))
+              : t('sidebar.confirmInTerminal'),
         live: snapshot.paneId ? true : "unknown",
+        ...(sleeping && { sleeping: true }),
       };
     }
     if (snapshot.navigationStatus === "unknown")
@@ -104,23 +109,27 @@ function observedState(session: SessionInfo, options: StatusOptions): ObservedSt
       live: "unknown",
     };
   const kind = session.status ?? (session.paneId ? "unknown" : "history");
+  const sleeping = kind === "working" && !!session.sleeping;
   return {
     kind,
-    label: label(kind),
+    label: sleeping ? t('sidebar.sleeping') : label(kind),
     detail:
       session.statusDetail ||
       (kind === "history"
         ? t('sidebar.savedHistory')
         : kind === "idle"
           ? t('sidebar.runningIdle')
-          : kind === "working"
-            ? t('sidebar.claudeReplying', agentWords(options.agent))
-            : kind === "waiting"
-              ? t('sidebar.confirmInTerminal')
-              : kind === "error"
-                ? t('sidebar.sessionError')
-                : t('sidebar.stateUnconfirmed')),
+          : sleeping
+            ? t('sidebar.claudeSleeping', agentWords(options.agent))
+            : kind === "working"
+              ? t('sidebar.claudeReplying', agentWords(options.agent))
+              : kind === "waiting"
+                ? t('sidebar.confirmInTerminal')
+                : kind === "error"
+                  ? t('sidebar.sessionError')
+                  : t('sidebar.stateUnconfirmed')),
     live: kind === "history" ? false : session.paneId ? true : "unknown",
+    ...(sleeping && { sleeping: true }),
   };
 }
 
@@ -161,7 +170,7 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
   const offline = options.snapshot?.status === 'offline' || (!options.snapshot && !!options.scanError);
   // A conversation at work shows so over an earlier reply not read yet (that one is still in its detail and label).
   const dot: SessionDot | undefined = offline || state.kind === 'error' ? 'error' : state.kind === 'waiting' ? 'waiting' :
-    state.kind === 'working' ? 'working' : options.unread ? 'unread' : state.live === true ? 'idle' : undefined;
+    state.sleeping ? 'sleeping' : state.kind === 'working' ? 'working' : options.unread ? 'unread' : state.live === true ? 'idle' : undefined;
   return {
     ...state, dot, detail: withUnread(state.detail),
     label: dot === 'unread' && state.kind !== 'working' ? t('sidebar.unread') : state.label,

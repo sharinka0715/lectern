@@ -40,6 +40,7 @@ export function goalStatusOf(record: JsonRecord): GoalStatusRecord | undefined {
 export function goalNoticeOf(content: string): GoalEvent | undefined {
   const notice = content.trim().slice(0, 4096);
   if (/^Goal paused(?: after \d+ automatic retries)? · \S/u.test(notice)) return { kind: 'paused', notice };
+  if (/^Goal resumed · \S/u.test(notice)) return { kind: 'resumed', notice };
   if (/^Goal still active · \S/u.test(notice)) return { kind: 'retry', notice };
   // Its condition is cut to 80 characters: the cleared record that goes with it has the whole one.
   if (/^Goal cleared after an unrecoverable error\b[\s\S]*\bRun \/goal again to continue\.?$/u.test(notice)) return { kind: 'cleared', notice };

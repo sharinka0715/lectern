@@ -87,6 +87,7 @@ export const activity = {
   termConnecting: ['正在读取', 'Reading'],
   termIdle: ['等待消息', 'Waiting for a message'],
   termWorking: ['正在回复', 'Replying'],
+  termSleeping: ['休眠等待', 'Sleeping'],
   termWaiting: ['等待确认', 'Waiting for confirmation'],
   termOffline: ['连接中断', 'Disconnected'],
   termError: ['运行异常', 'Error'],

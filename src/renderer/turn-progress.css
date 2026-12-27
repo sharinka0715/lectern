@@ -57,6 +57,19 @@
 .turn-progress-detail { display: inline-flex; align-items: center; gap: .55rem; color: var(--muted); }
 .turn-progress-live[data-turn-progress="compacting"] { border-color: color-mix(in srgb, var(--signal) 28%, var(--line)); background: color-mix(in srgb, var(--signal) 7%, var(--surface-raised)); }
 .turn-progress-live[data-turn-progress="compacting"] .turn-progress-dots { fill: var(--signal); }
+.turn-progress-live[data-turn-progress="sleeping"] {
+  border-color: color-mix(in srgb, var(--rail-ice) 32%, var(--line));
+  background: color-mix(in srgb, var(--rail-ice) 8%, var(--surface-raised));
+}
+.turn-progress-live[data-turn-progress="sleeping"] .turn-progress-label {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  color: var(--secondary-text);
+  animation: none;
+}
+.turn-progress-sleep-icon { flex: none; color: var(--rail-ice); opacity: .9; }
 .turn-progress-receipt > summary { width: fit-content; cursor: pointer; list-style: none; }
 .turn-progress-receipt > summary::-webkit-details-marker { display: none; }
 .turn-progress-receipt > summary::before {

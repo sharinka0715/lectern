@@ -6,6 +6,8 @@ export interface TranscriptUpdateProps {
   resume?: boolean;
   replyDetail: unknown;
   showThinkingAsText: boolean;
+  sleeping?: boolean;
+  sleepDurationMs?: number;
   messages?: readonly unknown[];
   tasks?: readonly unknown[];
   turnTasks?: unknown;
@@ -30,7 +32,8 @@ export function shouldTranscriptUpdate(prev: TranscriptUpdateProps, next: Transc
   if (prev.workspace !== next.workspace || prev.sessionId !== next.sessionId
     || prev.chat?.workspaceId !== next.chat?.workspaceId || prev.chat?.sessionId !== next.chat?.sessionId
     || prev.resume !== next.resume || prev.replyDetail !== next.replyDetail
-    || prev.showThinkingAsText !== next.showThinkingAsText || prev.messages !== next.messages
+    || prev.showThinkingAsText !== next.showThinkingAsText || prev.sleeping !== next.sleeping
+    || prev.sleepDurationMs !== next.sleepDurationMs || prev.messages !== next.messages
     || prev.tasks !== next.tasks || prev.turnTasks !== next.turnTasks
     || prev.historyPage !== next.historyPage || prev.dock !== next.dock
     || prev.dockQuiet !== next.dockQuiet || prev.dockKey !== next.dockKey

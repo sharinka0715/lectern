@@ -199,6 +199,9 @@ button.connection-status { cursor: pointer; }
 .connection-status[data-state="background"] > .connection-dot {
   background: transparent; box-shadow: inset 0 0 0 1.5px var(--live); animation: status-tag-pulse 2.4s ease-in-out infinite;
 }
+.connection-status[data-state="sleeping"] > .connection-dot {
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--rail-ice);
+}
 .connection-status:is([data-state="history"], [data-state="unknown"], [data-state="offline"], [data-state="disconnected"],
   [data-state="connecting"]) > .connection-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 @keyframes status-tag-pulse { 50% { opacity: .3; } }
@@ -219,7 +222,7 @@ button.connection-status { cursor: pointer; }
 /* Quiet states, with no background, in the secondary ink: replying, connected (to a conversation, or a folder's local
    or SSH connection), connecting, and a reply done with background work. :where() keeps the hover's ink above it. */
 .editor-breadcrumbs .connection-status:where([data-state="working"], [data-state="idle"], [data-state="local"], [data-state="ssh"],
-  [data-state="connecting"], [data-state="background"]) { color: var(--secondary-text); }
+  [data-state="connecting"], [data-state="background"], [data-state="sleeping"]) { color: var(--secondary-text); }
 /* The ones the tab's dot and the progress pill above the input box already say can be collapsed by
    --status-tag-collapse, not removed (text, title and click stay); hovering the row, keyboard focus or the open menu
    shows them then. */

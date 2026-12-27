@@ -153,6 +153,8 @@ export const telemetry = {
   noScreenTokens: ['原屏未显示 token 数', 'No token count shown on screen'],
   compacting: ['正在压缩上下文', 'Compacting context'],
   turnProgress: ['本轮进度', 'Turn progress'],
+  sleeping: ['休眠等待中', 'Sleeping'],
+  sleepingHelp: ['{assistant} 正在执行定时等待，当前未在生成回复也未转入后台；等待结束后会自动继续，你也可以随时发消息插话或点击停止。', '{assistant} is paused in a timed wait—neither generating nor in the background. It will continue when the wait ends, or you can steer or stop it at any time.'],
   compactingHelp: ['{cli} 正在把较早的对话压缩成摘要（/compact 或上下文快满时自动进行），完成后继续。\n压缩期间发送的消息会排队，压缩完成后发送。', '{cli} is compacting earlier conversation into a summary (from /compact, or automatically near the context limit) and continues afterwards.\nMessages sent meanwhile are queued and sent when it finishes.'],
   progressHelp: ['和终端里的状态行一致：当前动作、已用时间和本轮的 token 数。', "Mirrors the terminal's status line: the current action, elapsed time and this turn's tokens."],
   screenEstimate: ['原屏估算 {tokens}', 'On-screen estimate {tokens}'],

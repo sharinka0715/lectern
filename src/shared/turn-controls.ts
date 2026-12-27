@@ -31,6 +31,8 @@ export interface TurnControls {
   compacting?: boolean;
   /** Codex 0.178+ Persistent turn: Codex steers every message into the running turn (no end-of-turn queue). */
   steerOnly?: boolean;
+  /** Codex CLI: Persistent turn currently paused in a timed wait (∞ Sleeping / clock.sleep). */
+  sleeping?: boolean;
 }
 
 export type TurnAction =

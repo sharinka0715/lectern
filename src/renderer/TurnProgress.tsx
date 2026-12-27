@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Clock } from 'lucide-react';
 import type { CompactReceipt, SessionSnapshot } from '../shared/types';
+import { liveShellDuration } from '../shared/activity';
 import { tip } from './Tooltip';
 import { useAgentWords } from './agents';
 import './turn-progress.css';
@@ -74,9 +76,18 @@ function useStandIn(wanted: boolean, pill: boolean) {
 /** The pill above the input box: the native progress row while a reply runs (verb, time, tokens), or, while one
  * runs with no such row read (Antigravity's screen, a catch-up read, a settings menu in the way), the same pill
  * saying 正在回复: the breadcrumbs keep that state quiet, so it is always written near the input box. */
-export function TurnProgress({ snapshot, working }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact'> | null; working?: boolean }) {
-  const live = snapshot?.turnProgress, words = useAgentWords();
-  const standIn = useStandIn(!live && !!working, !!live);
+export function TurnProgress({ snapshot, working }: { snapshot?: Pick<SessionSnapshot, 'sessionId' | 'turnProgress' | 'lastCompact' | 'sleeping' | 'sleepDurationMs'> | null; working?: boolean }) {
+  const live = snapshot?.turnProgress, words = useAgentWords(), sleeping = !live && !!working && !!snapshot?.sleeping;
+  const standIn = useStandIn(!live && !sleeping && !!working, !!live || sleeping);
+  if (sleeping) {
+    const wait = snapshot?.sleepDurationMs ? liveShellDuration(snapshot.sleepDurationMs) : '';
+    return <div className="turn-progress turn-progress-live turn-progress-sleeping" data-turn-progress="sleeping"
+      {...tip(t('telemetry.sleeping'), t('telemetry.sleepingHelp', words))}>
+      <Clock size={13} className="turn-progress-sleep-icon" aria-hidden="true" />
+      <span role="status" className="turn-progress-label">{t('app.statusSleeping')}</span>
+      {wait && <span className="turn-progress-count">{wait}</span>}
+    </div>;
+  }
   if (!live && standIn) return <div className="turn-progress turn-progress-live" data-turn-progress="working">
     {dots}<span role="status" className="turn-progress-label">{t('app.statusWorking')}</span>
   </div>;

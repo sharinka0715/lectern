@@ -114,6 +114,8 @@ export interface SessionInfo {
   explicitlyBound?: boolean;
   status?: NavigationSessionStatus;
   statusDetail?: string;
+  /** Codex CLI: Persistent turn currently paused in a timed wait (clock.sleep / ∞ Sleeping), not actively generating. */
+  sleeping?: boolean;
   /** The reply is done but background shells, subagents, monitors or workflows still run. */
   background?: string;
   /** When discovery read the screen `status` comes from (ms, this machine's clock; Codex CLI): the sidebar takes it over
@@ -202,7 +204,7 @@ export interface MessageAttachment {
   directory?: true;
 }
 /** One event of Claude Code's native /goal shown in the chat (core/goal-records.ts). */
-export type GoalEventKind = 'set' | 'not-met' | 'met' | 'failed' | 'cleared' | 'paused' | 'retry' | 'checkin';
+export type GoalEventKind = 'set' | 'not-met' | 'met' | 'failed' | 'cleared' | 'paused' | 'resumed' | 'retry' | 'checkin';
 export interface GoalEvent {
   kind: GoalEventKind;
   condition?: string;
@@ -543,6 +545,10 @@ export interface SessionSnapshot {
   /** Fresh pane evidence, separate from the message reducer's pending-turn state. */
   navigationStatus?: NavigationSessionStatus;
   navigationStatusDetail?: string;
+  /** Codex CLI: turn is paused in a timed wait (clock.sleep / ∞ Sleeping), neither generating nor in the background. */
+  sleeping?: boolean;
+  /** Planned duration of the active Sleep wait tool (ms), when known from the transcript. */
+  sleepDurationMs?: number;
   /** The reply is done but background shells, subagents, monitors or workflows still run. */
   background?: string;
   /** Background shells, subagents, monitors and workflows of the live process, also during a reply. */
@@ -607,7 +613,7 @@ export interface SessionSnapshot {
 }
 /** The sidebar can use a live reader without sending an off-screen transcript. */
 export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId' |
-  'navigationStatus' | 'navigationStatusDetail' | 'background' | 'backgroundWork' | 'error'> & {
+  'navigationStatus' | 'navigationStatusDetail' | 'sleeping' | 'background' | 'backgroundWork' | 'error'> & {
   /** When the reader read the screen that gave this status (ms; it is sent again only when the status changes). */
   at?: number };
 export interface SidebarStatusUpdate {

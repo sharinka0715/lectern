@@ -76,9 +76,10 @@ export class GoalTracker {
       this.pendingError = undefined;
       return;
     }
-    const base = state?.condition === condition ? state : undefined;
+    const base = state && (!condition || state.condition === condition) ? state : undefined;
+    const effective = condition || base?.condition || '';
     const ended = (status: 'met' | 'failed' | 'cleared', extra: Partial<State> = {}) => {
-      this.state = { status, condition, checks: base?.checks ?? 0, ...base?.setAt && { setAt: base.setAt },
+      this.state = { status, condition: effective, checks: base?.checks ?? 0, ...base?.setAt && { setAt: base.setAt },
         ...base?.lastReason && { lastReason: base.lastReason }, ...at && { endedAt: at }, ...extra };
       this.promptAfterEnd = false;
     };
@@ -116,11 +117,18 @@ export class GoalTracker {
       }
     }
     if (goal && goal.kind !== 'checkin') {
-      // Claude Code's notice (system/informational): paused, retrying, or cleared by an error.
+      // Claude Code's notice (system/informational): paused, resumed, retrying, or cleared by an error.
       if (goal.kind === 'cleared') {
         // Whichever comes first, the error's notice or the cleared record, they describe one clearing.
         if (state?.status === 'cleared' && !this.promptAfterEnd) state.notice = goal.notice;
         else this.pendingError = goal.notice;
+      } else if (goal.kind === 'resumed') {
+        if (state?.status === 'active') { state.phase = state.checks ? 'not-met' : 'set'; delete state.notice; }
+        else if (!state) {
+          const cond = goal.notice?.replace(/^Goal resumed · /u, '') ?? '';
+          this.state = { status: 'active', phase: 'set', condition: cond, checks: 0 };
+          this.promptAfterEnd = false;
+        }
       } else if (state?.status === 'active') {
         state.phase = goal.kind === 'paused' ? 'paused' : 'retrying';
         state.notice = goal.notice;
@@ -134,6 +142,13 @@ export class GoalTracker {
       const summary = checkin.notice ?? '';
       state.deferred = { ...at && { at }, ...checkin.minutes !== undefined && { minutes: checkin.minutes }, tasks: checkin.tasks ?? [], summary };
       state.phase = /continuing after/u.test(summary) ? 'retrying' : /no longer running/u.test(summary) ? state.checks ? 'not-met' : 'set' : 'deferred';
+      return;
+    }
+    // A single self-cancelled tool in agy can emit a pause notice and immediately keep working in the same turn.
+    if (row.kind === 'assistant' && state?.status === 'active' && state.phase === 'paused'
+        && state.notice === 'Goal paused · the next message continues it') {
+      state.phase = state.checks ? 'not-met' : 'set';
+      delete state.notice;
       return;
     }
     // A turn's start (isTranscriptTurnStart): a prompt, or a command other than /goal.

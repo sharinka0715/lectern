@@ -31,8 +31,8 @@ import { tmuxLiteral } from '../backend/typed-input';
 import type { ActivityReadTarget } from '../core/session-activity';
 import { decodeActivityFiles } from '../backend/activity-files';
 import { decodeTaskOutput, type TaskOutputRead, type TaskOutputWindow } from '../backend/task-output-files';
-import { AgyTopology, primeTopology, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
-import { applyRestores, findTruncations, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
+import { AgyTopology, forkGoalClearedRecord, primeTopology, translateLines, untimed, type AgyStep, type TranscriptLine, type TranslateContext } from './transcript';
+import { applyFullTranscriptRestores, applyRestores, findTruncations, fullTranscriptRestoreScript, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
 import { SendStarts } from './send-start';
 import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-times';
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
@@ -119,7 +119,7 @@ export class AgyBackend implements CliBackend {
   /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
   /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
   private readonly reads = new Map<string, { inode: string; offset: number; missing?: boolean; pending: Buffer; conversation: string; lineage?: AgyLineage; topology: AgyTopology; commands?: Map<string, string>;
-    unended?: Unended[] }>();
+    unended?: Unended[]; goalBefore?: string }>();
   /** Resolved fork lineages (`parent_references` -> ordered ancestor segments), keyed by workspaceId:conversation. */
   private readonly lineages = new Map<string, AgyLineage>();
   /** When reply steps ended, as agy's database said in reads so far (step-times.ts), by conversation and step index: a
@@ -564,12 +564,26 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       if (lineage && prefixBytes > 0 && conversation && (window.missing || window.start === 0)) {
         const loaded = await this.readAncestorTail(workspace, conversation, location.cwd, sessionId, lineage, window.missing ? TAIL_BYTES : Math.max(0, TAIL_BYTES - window.size), topology, fresh, perl);
         ancestorRecords = loaded.records; ancestorBefore = loaded.logicalBefore;
+        if (topology.goal !== undefined) {
+          const ancestorGoal = topology.goal;
+          topology.goal = undefined;
+          const prev = ancestorRecords.at(-1);
+          if (prev && typeof prev.uuid === 'string') {
+            const cleared = forkGoalClearedRecord(conversation, sessionId, prev.uuid, ancestorGoal, typeof prev.timestamp === 'string' ? prev.timestamp : undefined);
+            ancestorRecords.push(cleared);
+            topology.redirectLatest(prev.uuid, cleared.uuid as string);
+          }
+        }
       } else {
-        if (lineage && prefixBytes > 0) for (let i = 0; i < lineage.segments.length - 1; i++) primeSegment(topology, lineage.segments[i]);
+        if (lineage && prefixBytes > 0) {
+          for (let i = 0; i < lineage.segments.length - 1; i++) primeSegment(topology, lineage.segments[i]);
+          topology.goal = undefined;
+        }
         for (const meta of window.index) topology.advance(meta);
         primeTopology(topology, window.state);
       }
     }
+    const goalBefore = reset ? (window.start > 0 ? topology.goal : undefined) : state!.goalBefore;
     const endOf = this.endsOf(conversation ?? sessionId, window.times);
     const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset || appeared ? window.start : window.start - state!.pending.length);
     const lines = conversation && read.length ? await this.restoreTruncated(workspace, conversation, read) : read;
@@ -582,7 +596,8 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const end = window.start + window.data.length;
     if (conversation && (!window.missing || prefixBytes > 0)) {
       this.reads.set(key, { inode: window.missing ? '' : window.inode, offset: window.missing ? 0 : end, ...(window.missing && { missing: true }),
-        pending: window.missing ? Buffer.alloc(0) : data.subarray(consumed), conversation, ...(lineage && { lineage }), topology, commands, unended: ends.waiting });
+        pending: window.missing ? Buffer.alloc(0) : data.subarray(consumed), conversation, ...(lineage && { lineage }), topology, commands, unended: ends.waiting,
+        ...(goalBefore !== undefined && { goalBefore }) });
     } else if (reset) this.reads.delete(key);
     const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')),
       ...foregroundSamples(parseStepPayloads(outputRows), running),
@@ -741,9 +756,25 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       }
     }
     const result = applyRestores(lines, found, cuts, rows);
+    let restoredLines = result.lines, restored = result.restored, left = result.left, fullFallback = 0;
+    if (result.unresolved.length) {
+      const only = new Set(result.unresolved);
+      const steps = found.lines.filter(item => only.has(item.index)).map(item => item.step.step_index);
+      try {
+        const fullOut = (await this.transport.run(workspace, fullTranscriptRestoreScript(conversation, steps),
+          { tag: 'agy.restore.full', maxBytes: 16 * 1024 * 1024 })).stdout.toString('utf8');
+        const fallback = applyFullTranscriptRestores(restoredLines, found, fullOut, only);
+        restoredLines = fallback.lines;
+        fullFallback = fallback.restored;
+        restored += fullFallback;
+        left = Math.max(0, left - fullFallback);
+      } catch (error) {
+        diagnostic.event('agy.restore.full_failed', { workspaceId: workspace.id, conversation, error: String(error) }, 'warn');
+      }
+    }
     diagnostic.event('agy.restore', { workspaceId: workspace.id, conversation, lines: found.lines.length, cuts: found.cuts.length,
-      asked: cuts.length, restored: result.restored, left: result.left, database: rows !== undefined }, result.left ? 'info' : 'debug');
-    return result.lines;
+      asked: cuts.length, restored, left, fullFallback, database: rows !== undefined }, left ? 'info' : 'debug');
+    return restoredLines;
   }
   private settleEnds(endOf: (step: AgyStep) => string | undefined, earlier: readonly Unended[] = [], fresh: readonly Unended[] = [], now = Date.now()) {
     const revised: JsonRecord[] = [], waiting: Unended[] = [];
@@ -938,6 +969,12 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     if (!conversation) return { jsonl: Buffer.alloc(0) };
     return this.olderPage(workspace, conversation, { sessionId }, cursor, sizeMiB);
   }
+  /** Active goal from lines before the first window (readSession primed topology from window.state). */
+  async readGoalBefore(workspace: Workspace, sessionId: string): Promise<JsonRecord | undefined> {
+    const state = this.reads.get(this.key(workspace, sessionId));
+    if (state?.goalBefore === undefined) return undefined;
+    return { type: 'attachment', sessionId, isSidechain: false, attachment: { type: 'goal_status', met: false, sentinel: true, condition: state.goalBefore } };
+  }
   /** The turns of the selected branch before `cursor`, walked back from `tip` (the line the oldest loaded record names
    * as its parent) to the nearest compaction or the start (turn-index.ts): one awk pass on the target. */
   async turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan> {
@@ -995,6 +1032,7 @@ ${stepEndsScript(conversation, byteRange(String(start), String(before - start), 
     const window = decodeWindow(Buffer.concat([Buffer.from(`${inode} ${cursor.size} ${start} ${header[1]}\n`), stdout.subarray(newline + 1)]));
     const topology = new AgyTopology(segment.conversation);
     for (let i = 0; i < segmentIndex; i++) primeSegment(topology, lineage.segments[i]);
+    if (segmentIndex > 0) topology.goal = undefined;
     for (const meta of window.index) topology.advance(meta, segment.conversation);
     primeTopology(topology, window.state);
     const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);

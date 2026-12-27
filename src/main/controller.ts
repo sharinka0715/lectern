@@ -1282,6 +1282,15 @@ export class Controller extends EventEmitter {
       const counts = result.active && !result.hasMore ? backgroundCounts(activity, pendingBackground, result.nativeStatus, result.nativeStartedAt, listed,
         cli ? cli.tasks() : undefined) : undefined;
       watch.afterTurn = status === 'idle' ? counts : undefined;
+      // Codex CLI clock.sleep / ∞ Sleeping: paused in a timed wait (neither actively generating nor in the background).
+      const lastAssistant = messages.at(-1)?.role === 'assistant' ? messages.at(-1) : undefined;
+      const pendingTools = lastAssistant?.tools.filter(tool => !tool.thought && tool.result === undefined) ?? [];
+      const pendingSleep = pendingTools.length > 0 && pendingTools.every(tool => tool.name === 'Sleep') ? pendingTools.at(-1) : undefined;
+      let sleepDurationMs: number | undefined;
+      if (pendingSleep) {
+        try { const ms = (JSON.parse(pendingSleep.input) as { duration_ms?: unknown })?.duration_ms; if (typeof ms === 'number' && ms > 0) sleepDurationMs = ms; } catch { /* ignore */ }
+      }
+      const sleeping = status === 'working' && (!!result.session.sleeping || !!pendingSleep);
       watch.snapshot = {
         workspaceId: watch.workspace.id, sessionId: watch.sessionId, paneId: result.session.paneId, panePid: result.panePid,
         transcriptPosition: result.transcriptPosition,
@@ -1290,6 +1299,7 @@ export class Controller extends EventEmitter {
         // The reply is done; background work Claude Code started still runs.
         background: watch.afterTurn ? countsSummary(watch.afterTurn) ?? result.session.background : undefined,
         backgroundWork: counts,
+        ...(sleeping && { sleeping: true, ...(sleepDurationMs !== undefined && { sleepDurationMs }) }),
         lastCompact: result.hasMore ? undefined : watch.compactSamples.receipt(watch.display.activity.currentCompact), turnProgress, goal,
         tasks: watch.nativeTasks ?? watch.display.tasks.list,
         messages, historyPage: historyPage(watch), screen: cli?.display() ?? result.screen, viewport: cli?.display() ?? result.viewport,
@@ -1361,7 +1371,7 @@ export class Controller extends EventEmitter {
         // Unread, the process may still run: its subagents are not called interrupted.
         watch.live = error instanceof Error && error.name === 'SessionGoneError' ? 'gone' : 'unknown';
         const { activity, listed } = activityOf(watch, watch.snapshot.cliVersion);
-        watch.snapshot = { ...watch.snapshot, question: undefined, questionBusy: undefined, questionUnconfirmed: undefined, permission: undefined, permissionBusy: undefined, permissionUnconfirmed: undefined, activity, subagentsListed: listed || undefined, turnProgress: undefined, turnControls: undefined, statusLine: undefined, endpointBilling: undefined, status: error instanceof Error && error.name === 'SessionMappingError' ? 'error' : 'offline', error: error instanceof Error ? error.message : String(error) };
+        watch.snapshot = { ...watch.snapshot, question: undefined, questionBusy: undefined, questionUnconfirmed: undefined, permission: undefined, permissionBusy: undefined, permissionUnconfirmed: undefined, activity, subagentsListed: listed || undefined, sleeping: undefined, sleepDurationMs: undefined, turnProgress: undefined, turnControls: undefined, statusLine: undefined, endpointBilling: undefined, status: error instanceof Error && error.name === 'SessionMappingError' ? 'error' : 'offline', error: error instanceof Error ? error.message : String(error) };
         diagnostic.event('controller.poll.failed', { failures: watch.failures, error: errorDetails(error) }, 'warn');
       }
     }

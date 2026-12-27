@@ -19,7 +19,8 @@ import { activityExcerpt, processSummary, replyMarkdown, replyParts, summarizeAc
 import './reply-activities.css';
 import { EditDiff } from "./EditDiff";
 import { ToolInput } from "./ToolInput";
-import { Check, ChevronRight, Copy, CornerDownLeft, Mail, Paperclip, SquareTerminal, Terminal } from "lucide-react";
+import { Check, ChevronRight, Clock, Copy, CornerDownLeft, Mail, Paperclip, SquareTerminal, Terminal } from "lucide-react";
+import { liveShellDuration } from '../shared/activity';
 import type { ChatMessage, GoalEvent, MessageAttachment, PeerMessage } from "../shared/types";
 import { reportActionError } from "./diagnostics";
 import type { ReplyDetail } from "./desktop-state";
@@ -47,12 +48,13 @@ function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActi
   const scope = useArtifactScope();
   const { tool, file, subject, changes } = row;
   const state = toolDisplayState(tool);
-  const stateLabel = t(({ error: 'chat.stateError', pending: 'chat.statePending', completed: 'chat.stateCompleted', discussion: 'chat.stateDiscussion', cancelled: 'chat.stateCancelled',
+  const sleepingWait = tool.name === 'Sleep' && state === 'pending';
+  const stateLabel = sleepingWait ? t('chat.stateSleeping') : t(({ error: 'chat.stateError', pending: 'chat.statePending', completed: 'chat.stateCompleted', discussion: 'chat.stateDiscussion', cancelled: 'chat.stateCancelled',
     interrupted: 'chat.stateInterrupted', incomplete: 'chat.stateIncomplete' } as const)[state]);
   const showDiff = row.category === 'write' && (tool.name !== 'Write' || !!tool.editPatch);
   // Paths in the call are from the directory it was made in; in its result, from where the command left it.
   const menuFile = file && tool.cwd?.startsWith('/') ? pathFromCwd(tool.cwd, file) : file;
-  return <ReplyCwd cwd={tool.cwd}><details ref={details} className={`tool-block${compact ? ' activity-row' : ''}`} data-tool-id={tool.id} data-tool-name={tool.name} data-tool-state={state}
+  return <ReplyCwd cwd={tool.cwd}><details ref={details} className={`tool-block${compact ? ' activity-row' : ''}`} data-tool-id={tool.id} data-tool-name={tool.name} data-tool-state={sleepingWait ? 'sleeping' : state}
     onToggle={event => setOpen(event.currentTarget.open)}
     onContextMenu={event => showContextMenu(event, toolMenu(event, tool, { file: menuFile, open, toggle: () => { if (details.current) details.current.open = !details.current.open; },
       onOpenPath, workspaceId: scope?.workspaceId }), tool.name)}>
@@ -85,7 +87,7 @@ function TaskNotification({ text, onOpenPath }: { text: string; onOpenPath: Open
 }
 
 const goalVerbs = { set: 'chat.goalSet', 'not-met': 'chat.goalNotMet', met: 'chat.goalMet', failed: 'chat.goalFailed', cleared: 'chat.goalCleared',
-  paused: 'chat.goalPaused', retry: 'chat.goalRetry', checkin: 'chat.goalCheckin' } as const;
+  paused: 'chat.goalPaused', resumed: 'chat.goalResumed', retry: 'chat.goalRetry', checkin: 'chat.goalCheckin' } as const;
 function checkinText(goal: GoalEvent) {
   const summary = goal.notice ?? '';
   const text = t(/no longer running/u.test(summary) ? 'chat.goalCheckinStopped' : /continuing after/u.test(summary) ? 'chat.goalCheckinRetry' : 'chat.goalCheckinRunning');
@@ -100,7 +102,7 @@ function GoalNotice({ goal }: { goal: GoalEvent }) {
   const stats = goal.kind === 'met' || goal.kind === 'failed' ? [goal.durationMs !== undefined && goalDurationText(goal.durationMs),
     goal.iterations !== undefined && t('telemetry.goalTurns', { n: goal.iterations }), goal.tokens !== undefined && t('telemetry.goalTokens', { tokens: formatNumber(goal.tokens) })].filter(Boolean).join(' · ') : '';
   const subject = goal.kind === 'set' || goal.kind === 'cleared' && !goal.notice ? goal.condition : goal.kind === 'checkin' ? checkinText(goal)
-    : goal.kind === 'met' ? stats || goal.reason : goal.kind === 'paused' || goal.kind === 'retry' || goal.kind === 'cleared' ? goal.notice : goal.reason ?? goal.condition;
+    : goal.kind === 'met' ? stats || goal.reason : goal.kind === 'paused' || goal.kind === 'resumed' || goal.kind === 'retry' || goal.kind === 'cleared' ? goal.notice : goal.reason ?? goal.condition;
   const reasons = goal.reasons ?? (goal.reason !== undefined ? [goal.reason] : []);
   return <details className="tool-block activity-row task-notice goal-notice" data-goal-event={goal.kind} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span className="activity-verb">{verb}</span>{subject && <span className="activity-subject">{activityExcerpt(subject)}</span>}<ChevronRight size={13} aria-hidden="true" /></summary>
@@ -270,9 +272,11 @@ function MessageRewindButton({ uuid, steer, onRewind }: { uuid: string; steer?: 
 
 /** Memoized: a long conversation renders again on every key typed and every snapshot; a message renders only
  * when its object changes (unchanged messages keep theirs, stable-messages.ts) or its options do. */
-export const MessageDisplay = memo(function MessageDisplay({ message, replyDetail, showThinkingAsText, onOpenPath, onOpenAttachment, onRewind, onQuote }: ReplyProps & {
+export const MessageDisplay = memo(function MessageDisplay({ message, replyDetail, showThinkingAsText, sleeping, sleepDurationMs, onOpenPath, onOpenAttachment, onRewind, onQuote }: ReplyProps & {
   replyDetail: ReplyDetail;
   showThinkingAsText: boolean;
+  sleeping?: boolean;
+  sleepDurationMs?: number;
   onRewind?: (uuid: string) => void;
   onQuote?: (text: string) => void;
 }) {
@@ -343,14 +347,19 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
         </div>}
       </div>
       {isUser && message.rewindUuid && <MessageRewindButton uuid={message.rewindUuid} steer={message.steer} onRewind={onRewind} />}
-      {!isUser && (markdown || message.timing) && (
+      {!isUser && (markdown || message.timing || (message.status === "streaming" && sleeping)) && (
         <div className="message-footer">
-          {message.status === "streaming" && (
+          {message.status === "streaming" && (sleeping ? (
+            <span className="stream-label stream-label-sleeping">
+              <Clock size={12} className="sleep-icon" aria-hidden="true" />
+              {sleepDurationMs && liveShellDuration(sleepDurationMs) ? `${t('chat.sleeping')} · ${liveShellDuration(sleepDurationMs)}` : t('chat.sleeping')}
+            </span>
+          ) : (
             <span className="stream-label">
               <span className="pulse-dot" />
               {t('chat.replying')}
             </span>
-          )}
+          ))}
           {markdown && <button
             className="icon-button copy-button"
             onClick={copy}

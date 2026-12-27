@@ -5,6 +5,7 @@ export const app = {
   statusConnecting: ['正在连接', 'Connecting'],
   statusIdle: ['已连接', 'Connected'],
   statusWorking: ['正在回复', 'Replying'],
+  statusSleeping: ['休眠等待中', 'Sleeping'],
   statusWaiting: ['等待你的操作', 'Needs your action'],
   statusOffline: ['未连接', 'Offline'],
   statusError: ['运行异常', 'Error'],

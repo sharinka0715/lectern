@@ -165,6 +165,11 @@ export function agyTranscriptPath(conversationId: string): string {
   if (!UUID.test(conversationId)) throw new Error('Invalid agy conversation id');
   return `${AGY_DIR}/brain/${conversationId.toLowerCase()}/.system_generated/logs/transcript.jsonl`;
 }
+/** The untruncated sibling transcript agy writes alongside transcript.jsonl. */
+export function agyFullTranscriptPath(conversationId: string): string {
+  if (!UUID.test(conversationId)) throw new Error('Invalid agy conversation id');
+  return `${AGY_DIR}/brain/${conversationId.toLowerCase()}/.system_generated/logs/transcript_full.jsonl`;
+}
 
 /** Where agy's transcripts stand, for the sidebar's unread markers (sidebar-receipts.ts): each one's inode and
  * size and, read from `after` (a line end the user has seen), where the newest finished reply ends (a done

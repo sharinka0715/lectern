@@ -89,9 +89,13 @@ BEGIN { at = 0; ng = 0; nt = 0; ls = "" }
     sx = ""; if (match($0, /"step_index":[0-9]+/)) sx = substr($0, RSTART + 13, RLENGTH - 13)
     ty = key("type")
     if (sx != "") { ls = sx; lc = ty == "USER_INPUT" && key("source") == "USER_EXPLICIT" && match($0, /"content":"<USER_REQUEST>\\n\/compact(\\[nrt]| |")/) }
-    if (sx != "" && (ty == "USER_INPUT" && index($0, "\"content\":\"<USER_REQUEST>\\n/goal") || ty == "SYSTEM_MESSAGE" && index($0, "Stop hook blocked termination") || ty == "PLANNER_RESPONSE" && index($0, "<!-- GOAL_"))) {
-      ix = index($0, "\"content\":"); rs = ix ? substr($0, ix) : ""
-      if (rs != "" && length(rs) <= 16384) { g[ng % 4] = "G {\"step_index\":" sx ",\"type\":\"" ty "\",\"status\":\"" key("status") "\",\"source\":\"" key("source") "\"," rs; ng++ } }
+    if (sx != "") {
+      if (ty == "PLANNER_RESPONSE" && (index($0, "<!-- GOAL_COMPLETE -->") || index($0, "<!-- GOAL_CANCELLED -->"))) {
+        mk = index($0, "<!-- GOAL_CANCELLED -->") > index($0, "<!-- GOAL_COMPLETE -->") ? "<!-- GOAL_CANCELLED -->" : "<!-- GOAL_COMPLETE -->"
+        g[ng % 4] = "G {\"step_index\":" sx ",\"type\":\"" ty "\",\"status\":\"" key("status") "\",\"source\":\"" key("source") "\",\"content\":\"" mk "\"}"; ng++
+      } else if (ty == "USER_INPUT" && (index($0, "\"content\":\"<USER_REQUEST>\\n/goal") || index($0, "/goal is a [Slash Command]:")) || ty == "SYSTEM_MESSAGE" && index($0, "Stop hook blocked termination")) {
+        ix = index($0, "\"content\":"); rs = ix ? substr($0, ix) : ""
+        if (rs != "" && length(rs) <= 65536) { g[ng % 4] = "G {\"step_index\":" sx ",\"type\":\"" ty "\",\"status\":\"" key("status") "\",\"source\":\"" key("source") "\"," rs; ng++ } } }
     if (sx != "" && ty == "PLANNER_RESPONSE") { ix = index($0, "\"tool_calls\":[")
       if (ix) { rs = substr($0, ix); if (length(rs) <= 4096 && (index(rs, "{\"name\":\"run_command\"") || index(rs, "{\"name\":\"schedule\""))) { c[nt % 32] = "T {\"step_index\":" sx "," rs; nt++ } } } }
   at += length($0) + 1 }
@@ -119,11 +123,14 @@ while (my $line = <$in>) {
   if ($limit eq '' || $o < $limit) {
     print "$o $s $t $n\n" if $s ne '';
     if ($s ne '') { $ls = $s; $lc = $t eq 'USER_INPUT' && key($line, 'source') eq 'USER_EXPLICIT' && $line =~ /"content":"<USER_REQUEST>\\n\/compact(?:\\[nrt]| |")/ ? 1 : 0 }
-    if ($s ne '' && ($t eq 'USER_INPUT' && index($line, '"content":"<USER_REQUEST>\\n/goal') >= 0 || $t eq 'SYSTEM_MESSAGE' && index($line, 'Stop hook blocked termination') >= 0
-        || $t eq 'PLANNER_RESPONSE' && index($line, '<!-- GOAL_') >= 0)) {
-      my $at = index($line, '"content":');
-      my $rs = $at >= 0 ? substr($line, $at) : '';
-      if ($rs ne '' && length($rs) <= 16384) { $g[$ng % 4] = 'G {"step_index":' . $s . ',"type":"' . $t . '","status":"' . key($line, 'status') . '","source":"' . key($line, 'source') . '",' . $rs; $ng++ } }
+    if ($s ne '') {
+      if ($t eq 'PLANNER_RESPONSE' && (index($line, '<!-- GOAL_COMPLETE -->') >= 0 || index($line, '<!-- GOAL_CANCELLED -->') >= 0)) {
+        my $mk = index($line, '<!-- GOAL_CANCELLED -->') > index($line, '<!-- GOAL_COMPLETE -->') ? '<!-- GOAL_CANCELLED -->' : '<!-- GOAL_COMPLETE -->';
+        $g[$ng % 4] = 'G {"step_index":' . $s . ',"type":"' . $t . '","status":"' . key($line, 'status') . '","source":"' . key($line, 'source') . '","content":"' . $mk . '"}'; $ng++
+      } elsif ($t eq 'USER_INPUT' && (index($line, '"content":"<USER_REQUEST>\\n/goal') >= 0 || index($line, '/goal is a [Slash Command]:') >= 0) || $t eq 'SYSTEM_MESSAGE' && index($line, 'Stop hook blocked termination') >= 0) {
+        my $at = index($line, '"content":');
+        my $rs = $at >= 0 ? substr($line, $at) : '';
+        if ($rs ne '' && length($rs) <= 65536) { $g[$ng % 4] = 'G {"step_index":' . $s . ',"type":"' . $t . '","status":"' . key($line, 'status') . '","source":"' . key($line, 'source') . '",' . $rs; $ng++ } } }
     if ($s ne '' && $t eq 'PLANNER_RESPONSE' && $i >= 0) {
       my $rs = substr($line, $i);
       if (length($rs) <= 4096 && (index($rs, '{"name":"run_command"') >= 0 || index($rs, '{"name":"schedule"') >= 0)) { $c[$nt % 32] = 'T {"step_index":' . $s . ',' . $rs; $nt++ } } }

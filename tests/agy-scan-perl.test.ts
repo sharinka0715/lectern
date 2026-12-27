@@ -61,6 +61,8 @@ function edges(): Buffer {
     step(10, 'PLANNER_RESPONSE', `,"content":"x"${calls('run_command')},"after":"${'z'.repeat(5000)}"`),
     step(11, 'SYSTEM_MESSAGE', `,"content":"Stop hook blocked termination ${'w'.repeat(17000)}"`),
     step(12, 'USER_INPUT', `,"source":"USER_EXPLICIT","content":"<USER_REQUEST>\\n/goal ${'v'.repeat(16300)}"`),
+    step(19, 'PLANNER_RESPONSE', `,"content":"${'p'.repeat(17000)} <!-- GOAL_COMPLETE -->","thinking":"${'q'.repeat(4000)}"`),
+    step(26, 'USER_INPUT', `,"source":"USER_EXPLICIT","content":"<USER_REQUEST>\\nplease do /goal mid\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>\\n/goal is a [Slash Command]:\\n</ADDITIONAL_METADATA>"`),
     `${step(13, 'GENERIC', ',"content":"result"')}\r`, '{"step_index": 14, "type": "PLANNER_RESPONSE"}',
     '{"type":"PLANNER_RESPONSE","step_index":15,"status":"DONE","content":"keys out of order"}',
     step(16, 'PLANNER_RESPONSE', ',"content":"\\"type\\":\\"CHECKPOINT\\" \\"step_index\\":3"'), step(123456, 'PLANNER_RESPONSE', ',"content":"a large index"'),
@@ -120,7 +122,7 @@ test('agy scans: the step ends query in Perl is awk\'s', { skip }, () => {
   for (const [name, data] of [...inputs(), ['4100 compactions', many] as [string, Buffer]])
     for (const extra of ['', '3,7', '5,,x,12,7,0012']) compare(`${name}, extra ${extra}`, awkEnds(data, extra), perlEnds(data, extra));
   assert.match(perlEnds(many, '').toString('utf8'), /idx between 0 and 8198$/);
-  assert.match(perlEnds(edges(), '').toString('utf8'), /idx in \(1,6,8,15,16,123456,18,81\)$/);
+  assert.match(perlEnds(edges(), '').toString('utf8'), /idx in \(1,6,8,19,15,16,123456,18,81\)$/);
 });
 
 test('agy scans: through the shell, Perl (byte ranges and step ends past PERL_FROM) counts bytes whatever its environment says; awk and tail below it or with no Perl', { skip }, () => {

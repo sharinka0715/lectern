@@ -26,13 +26,13 @@ const labels: Record<SessionStatus, MessageKey> = {
 export interface TerminalPanelHandle { close(): void }
 interface Props {
   workspaceId: string; sessionId: string; screen: string; frame?: TerminalFrame; paneId?: string;
-  status: SessionStatus; capturedAt?: string; observationStatus?: NavigationSessionStatus;
+  status: SessionStatus; sleeping?: boolean; capturedAt?: string; observationStatus?: NavigationSessionStatus;
   control?: TerminalControl; automatedBusy?: boolean;
   onBusyChange(busy: boolean): void; onClose(): void;
 }
 
 export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(function TerminalPanel(props, ref) {
-  const { workspaceId, sessionId, screen, frame, paneId, status, capturedAt, observationStatus, control, automatedBusy, onClose } = props;
+  const { workspaceId, sessionId, screen, frame, paneId, status, sleeping, capturedAt, observationStatus, control, automatedBusy, onClose } = props;
   const connected = !!paneId && status !== 'offline' && status !== 'connecting';
   const lease = connected && control?.paneId === paneId ? control : undefined;
   const manual = !!lease;
@@ -127,7 +127,8 @@ export const TerminalPanel = forwardRef<TerminalPanelHandle, Props>(function Ter
   const stamp = capturedAt ? new Date(capturedAt) : undefined;
   const time = stamp && Number.isFinite(+stamp) ? stamp.toLocaleTimeString(localeTag(), { hour12: false }) : undefined;
   const label = t(status === 'offline' || status === 'connecting' || status === 'error' ? labels[status] :
-    observationStatus === 'error' ? 'activity.termError' : observationStatus === 'unknown' && status === 'idle' ? 'activity.termUnconfirmed' : !paneId ? 'activity.termNoPane' : labels[status]);
+    observationStatus === 'error' ? 'activity.termError' : observationStatus === 'unknown' && status === 'idle' ? 'activity.termUnconfirmed'
+    : !paneId ? 'activity.termNoPane' : status === 'working' && sleeping ? 'activity.termSleeping' : labels[status]);
   const plain = <pre ref={viewport} tabIndex={0} aria-label={t('activity.readOnlyScreen')} onScroll={event => {
     const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24; setFollowing(follow.current);
   }}>{screen ? screen.replace(/\n[ \t\n]*$/, '\n') : t(paneId ? 'activity.waitingScreen' : 'activity.noTerminal')}</pre>;

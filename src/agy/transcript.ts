@@ -64,8 +64,30 @@ export interface LineMeta { offset: number; step: number; type?: string; calls: 
 /** How many recent tool calls the topology remembers by the step that answers them (`callAt`). */
 const RECENT_CALLS = 256;
 export class AgyTopology {
+  private _goal?: string;
+  private readonly goalAtStep = new Map<number, string | undefined>();
+  private lastGoalStep = -1;
   /** The goal agy is working toward as of the lines read so far (from `/goal <condition>` or a continuation). */
-  goal?: string;
+  get goal(): string | undefined { return this._goal; }
+  set goal(value: string | undefined) {
+    this._goal = value;
+    if (value === undefined) { this.goalAtStep.clear(); this.lastGoalStep = -1; }
+  }
+  /** Active goal on the current branch before `stepIndex` (rolls back to parent step on rewind). */
+  goalBefore(stepIndex: number): string | undefined {
+    if (stepIndex <= this.lastGoalStep) {
+      let inherited: string | undefined;
+      for (let s = stepIndex - 1; s >= 0; s--) if (this.goalAtStep.has(s)) { inherited = this.goalAtStep.get(s); break; }
+      for (const s of [...this.goalAtStep.keys()]) if (s >= stepIndex) this.goalAtStep.delete(s);
+      this._goal = inherited;
+    }
+    return this._goal;
+  }
+  recordGoal(stepIndex: number, value: string | undefined) {
+    this._goal = value;
+    this.goalAtStep.set(stepIndex, value);
+    this.lastGoalStep = stepIndex;
+  }
   /** A background command's name (its toolSummary, else the command) by its task id ("task-<step>"), from the call
    * read here; a notification names the task only. */
   readonly taskNames = new Map<string, string>();
@@ -86,6 +108,10 @@ export class AgyTopology {
   callAt(step: number): string | undefined { return this.calls.get(step); }
   /** The step that answers a tool call (one of the RECENT_CALLS latest). */
   stepOf(call: string): number | undefined { for (const [step, id] of this.calls) if (id === call) return step; }
+  /** Repoints any latest step pointing to `fromId` so subsequent steps chain after `toId` (e.g. a fork boundary record). */
+  redirectLatest(fromId: string, toId: string) {
+    for (const [step, id] of this.latest) if (id === fromId) this.latest.set(step, toId);
+  }
   advance(line: LineMeta, conversation = this.conversation): StepLink {
     const id = lineId(conversation, line.offset);
     // agy may leave a step out of its transcript (1.5.28: a model call that failed is shown, not written; the next
@@ -132,7 +158,7 @@ export function claudeTool(name: string, args: Record<string, unknown>): { name:
   const text = (key: string) => typeof args[key] === 'string' ? args[key] as string : undefined;
   switch (name) {
     case 'run_command':
-      return { name: 'Bash', input: { command: text('CommandLine') ?? '', ...(text('toolSummary') && { description: text('toolSummary') }) } };
+      return { name: 'Bash', input: { command: text('CommandLine') ?? '', ...(text('toolSummary') && { description: text('toolSummary') }), ...(args.IsDaemon === true && { daemon: true }) } };
     case 'read_file':
       return { name: 'Read', input: { file_path: text('Path') ?? '', ...(typeof args.StartLine === 'number' && { offset: args.StartLine }),
         ...(typeof args.StartLine === 'number' && typeof args.EndLine === 'number' && { limit: args.EndLine - args.StartLine + 1 }) } };
@@ -261,8 +287,21 @@ export function goalContinuation(content: string): { condition: string; continua
   return condition === undefined ? undefined : { condition, ...Number.isSafeInteger(continuation) && { continuation } };
 }
 const GOAL_MARKER = /\s*<!-- GOAL_(COMPLETE|CANCELLED) -->\s*/g;
+const AGY_GOAL_SLASH_META = /\n\/goal is a \[Slash Command\]:\n/;
 /** The goal typed as `/goal <condition>` (agy runs the bare command too, as a goal with no condition). */
 export const goalSet = (text: string) => /^\/goal(?:\s+([\s\S]*\S))?\s*$/i.exec(text.trim())?.[1];
+/** The goal activated by a USER_INPUT step: leading `/goal <condition>`, or any prompt agy's metadata expanded `/goal` for. */
+export function goalFromUserInput(content: string): string | undefined {
+  const text = userRequest(content);
+  const direct = goalSet(text);
+  if (direct !== undefined) return direct;
+  if (AGY_GOAL_SLASH_META.test(content)) return text.replace(/^\/goal\s*/iu, '').trim();
+}
+/** Synthetic cleared record placed at a fork boundary when an ancestor had an active goal (agy 1.6.4 cancels it on fork). */
+export function forkGoalClearedRecord(conversation: string, sessionId: string, parent: string | null, condition: string, timestamp?: string): JsonRecord {
+  return { uuid: uuidFrom(`agy:fork-goal-clear:${conversation}`), parentUuid: parent, ...(timestamp && { timestamp }),
+    sessionId, isSidechain: false, type: 'attachment', attachment: { type: 'goal_status', met: true, sentinel: true, condition } };
+}
 
 /** Same-turn non-daemon commands finishing cleanly under this threshold backfill their original Bash card instead of
  * emitting a standalone background task notification. */
@@ -343,7 +382,7 @@ function taskMessageNotice(message: { sender: string; text: string }, topology?:
 
 /** A tool result that names a subagent: its launch (invoke_subagent) or a message that wakes it (send_message). */
 function subagentResult(text: string): JsonRecord | undefined {
-  const created = /^Created the following subagent:\n(\{[\s\S]*?\n\})/.exec(text);
+  const created = /^Created the following subagent:\n(\{[\s\S]*?\})/.exec(text);
   if (created) {
     let id: unknown;
     try { id = (JSON.parse(created[1]) as JsonRecord).conversationId; } catch { return; }
@@ -381,9 +420,9 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       // agy records a typed /compact as input; Claude Code's bare command record reads as the command.
       if (/^\/compact(?:\s|$)/.test(text.trim())) return chain([{ ...base(), type: 'user', message: { role: 'user', content: text.trim() } }]);
       const prompt = { ...base(), type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: promptContent(text, step.media) } };
-      const condition = goalSet(text);
+      const condition = goalFromUserInput(step.content ?? '');
       // `/goal <condition>` sets the goal and starts working toward it in the same turn.
-      return chain(condition ? [goalStatus('goal', { met: false, sentinel: true, condition }), prompt] : [prompt]);
+      return chain(condition !== undefined ? [goalStatus('goal', { met: false, sentinel: true, condition }), prompt] : [prompt]);
     }
     case 'CHECKPOINT': {
       // A compaction (/compact or automatic): its summary for the model. Claude Code's boundary and summary records.
@@ -402,9 +441,10 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
     }
     case 'PLANNER_RESPONSE': {
       const marker = [...(step.content ?? '').matchAll(GOAL_MARKER)].at(-1)?.[1];
-      if (!marker && step.status === 'CANCELED' && goal !== undefined) {
-        // Esc pauses agy's goal: the next message goes on with it (Claude Code's own notice for a paused goal).
-        const records = plannerRecords(step, base, link, context.endOf?.(step));
+      if (step.status === 'CANCELED' && goal !== undefined) {
+        // Esc pauses agy's goal (even if a marker already streamed before Esc): the next message goes on with it.
+        const clean = marker ? { ...step, content: (step.content ?? '').replace(GOAL_MARKER, ' ').trim() } : step;
+        const records = plannerRecords(clean, base, link, context.endOf?.(step));
         const paused = { ...base('paused'), type: 'system', subtype: 'informational', content: 'Goal paused · the next message continues it' };
         return unended(chain([...records.slice(0, -1), paused, records.at(-1)!]), link.id);
       }
@@ -419,7 +459,7 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
       const end = (part?: string): JsonRecord[] => ends ? [{ ...base(part), timestamp: endAt, type: 'system', subtype: 'turn_duration' }] : [];
       const reply: Base = ends ? part => base(part ?? 'reply') : base;
       const slot = (records: JsonRecord[], part?: string) => unended(records, part ? uuidFrom(`${link.id}:${part}`) : link.id);
-      if (!marker) return slot(chain([...plannerRecords(step, reply, link, endAt), ...end()]));
+      if (!marker) return slot(chain([...plannerRecords(step, reply, link, endAt, goal !== undefined), ...end()]));
       const stripped = { ...step, content: (step.content ?? '').replace(GOAL_MARKER, ' ').trim() };
       if (goal === undefined || step.status === 'CANCELED') return slot(chain([...plannerRecords(stripped, reply, link, endAt), ...end()]));
       // The goal ends with this reply: met, or cancelled at the user's request. The goal record keeps the line's id.
@@ -439,7 +479,8 @@ export function translateStep(step: AgyStep, context: TranslateContext, link: St
         tool_use_id: link.answers ?? `${link.id}:orphan`, content: text, is_error: failed || commandFailed(step, text) }] }, ...(detail && { toolUseResult: detail }) };
       if (!stopped) return chain([result]);
       const at = toolCompletedAt(step.content ?? '');
-      return chain([result, { ...base(), ...(at && { timestamp: at }), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }]);
+      const paused = goal !== undefined ? [{ ...base('paused'), ...(at && { timestamp: at }), type: 'system', subtype: 'informational', content: 'Goal paused · the next message continues it' }] : [];
+      return chain([result, ...paused, { ...base(), ...(at && { timestamp: at }), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }]);
     }
     case 'SYSTEM_MESSAGE': {
       const continued = goalContinuation(step.content ?? '');
@@ -481,8 +522,9 @@ function promptContent(text: string, media: AgyStep['media']): string | JsonReco
 }
 
 type Base = (part?: string) => JsonRecord;
-/** `endAt`: when the step ended, if known: a cancelled one's interruption is at that time, else at none (no time shown). */
-function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: string): JsonRecord[] {
+/** `endAt`: when the step ended, if known: a cancelled one's interruption is at that time, else at none (no time shown).
+ * `waits`: the reply continues without waiting for user input (e.g. an active /goal step before completion). */
+function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: string, waits = false): JsonRecord[] {
   const calls = step.tool_calls ?? [];
   const content: JsonRecord[] = [];
   if (step.thinking?.trim()) content.push({ type: 'thinking', thinking: step.thinking, signature: '' });
@@ -495,9 +537,9 @@ function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: strin
   const usage = { input_tokens: (step.input_tokens ?? 0) - (step.cache_read_tokens ?? 0), output_tokens: step.output_tokens ?? 0,
     cache_read_input_tokens: step.cache_read_tokens ?? 0, cache_creation_input_tokens: 0 };
   // agy's loop goes on while the model calls tools and ends with the step that calls none (written once complete): that
-  // step is the answer, the ones before it since the last answer its process (folded under the answer, MessageDisplay).
+  // step is the answer (unless it continues an active goal), the ones before it its process (folded under the answer).
   // A cancelled step is neither: the turn stopped there.
-  const role = canceled ? undefined : calls.length ? 'process' : step.status === 'DONE' ? 'answer' : undefined;
+  const role = canceled ? undefined : calls.length ? 'process' : step.status === 'DONE' ? (waits ? 'process' : 'answer') : undefined;
   const reply: JsonRecord = { ...base(canceled ? 'reply' : undefined), type: 'assistant', ...(role && { agyStep: role }),
     message: { id: `agy-${link.id}`, role: 'assistant', model: step.model ?? 'agy', content,
       stop_reason: canceled ? null : calls.length ? 'tool_use' : 'end_turn', usage } };
@@ -509,7 +551,7 @@ function plannerRecords(step: AgyStep, base: Base, link: StepLink, endAt?: strin
 
 /** The goal after this step: set by `/goal <condition>`, named again by each continuation, ended by a marked reply. */
 function nextGoal(step: AgyStep, goal: string | undefined): string | undefined {
-  if (step.type === 'USER_INPUT' && step.source === 'USER_EXPLICIT') return goalSet(userRequest(step.content ?? '')) ?? goal;
+  if (step.type === 'USER_INPUT' && step.source === 'USER_EXPLICIT') return goalFromUserInput(step.content ?? '') ?? goal;
   if (step.type === 'SYSTEM_MESSAGE') return goalContinuation(step.content ?? '')?.condition ?? goal;
   if (step.type === 'PLANNER_RESPONSE' && step.status !== 'CANCELED' && /<!-- GOAL_(?:COMPLETE|CANCELLED) -->/.test(step.content ?? '')) return undefined;
   return goal;
@@ -542,7 +584,7 @@ export function primeTopology(topology: AgyTopology, rows: readonly { kind: 'goa
     try { step = JSON.parse(row.json) as AgyStep; } catch { continue; }
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index)) continue;
     if (row.kind === 'last') topology.lastStep = { index: step.step_index, compact: step.compact === true };
-    else if (row.kind === 'goal') topology.goal = nextGoal(step, topology.goal);
+    else if (row.kind === 'goal') topology.recordGoal(step.step_index, nextGoal(step, topology.goalBefore(step.step_index)));
     else nameTasks(step, topology, false);
   }
 }
@@ -560,8 +602,8 @@ export function translateLines(lines: TranscriptLine[], context: TranslateContex
     let step: AgyStep;
     try { step = JSON.parse(line.text) as AgyStep; } catch { return []; }
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.step_index) || step.step_index < 0) return [];
-    const link = topology.advance(lineMeta(line, step), context.conversation), goal = topology.goal;
-    topology.goal = nextGoal(step, goal);
+    const link = topology.advance(lineMeta(line, step), context.conversation), goal = topology.goalBefore(step.step_index);
+    topology.recordGoal(step.step_index, nextGoal(step, goal));
     if (step.type === 'PLANNER_RESPONSE') nameTasks(step, topology);
     return translateStep(step, context, link, goal, topology);
   });

@@ -129,6 +129,7 @@ export const chat = {
   goalFailed: ['无法达成', "Goal can't be met"],
   goalCleared: ['已清除目标', 'Goal cleared'],
   goalPaused: ['目标暂停', 'Goal paused'],
+  goalResumed: ['目标继续', 'Goal resumed'],
   goalRetry: ['目标重试', 'Goal retrying'],
   goalCheckin: ['目标检查延后', 'Goal check deferred'],
   goalCheckinRunning: ['后台任务仍在运行，目标检查已延后', 'Background work is still running; the goal check is deferred'],
@@ -178,5 +179,7 @@ export const chat = {
   rewindHere: ['回退到这里', 'Rewind to here'],
   rewindHereTitle: ['回到发送这条消息之前', 'Go back to just before this message was sent'],
   replying: ['正在回复', 'Replying'],
+  sleeping: ['休眠等待中', 'Sleeping'],
+  stateSleeping: ['休眠等待中', 'Sleeping'],
   copyReply: ['复制回复', 'Copy reply'],
 } as const satisfies Namespace;

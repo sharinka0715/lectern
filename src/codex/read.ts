@@ -243,3 +243,45 @@ export function decodeCodexHead(output: Buffer): { file: string; inode: string; 
   const end = body.indexOf(10);
   return { file, inode: header[1], line: body.subarray(0, end < 0 ? body.length : end).toString('utf8') };
 }
+
+/** Scans [0, before) of one Codex rollout file for goal state lines (thread_goal_updated, user_goal clear, create/update_goal). */
+export function codexGoalBeforeScript(file: string, inode: string, before: number): string {
+  const end = Math.max(0, Math.floor(before));
+  const filter = `index($0, "\\"thread_goal_updated\\"") || index($0, "User cleared the goal.") || (index($0, "_call_output\\"") && index($0, "\\"objective\\":"))`;
+  return `f=${q(file)}; before=${end}
+ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+[ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
+case "$f" in
+  (*.zst) command -v zstd >/dev/null 2>&1 || { printf 'nozstd\\n'; exit 0; }
+    printf 'ok\\n'; zstd -dcq "$f" 2>/dev/null | head -c "$before" | LC_ALL=C awk '${filter}' ;;
+  (*) printf 'ok\\n'; head -c "$before" "$f" | LC_ALL=C awk '${filter}' ;;
+esac
+exit 0`;
+}
+
+export type CodexGoalScan = { kind: 'goal'; objective: string; status: string } | { kind: 'cleared' };
+/** Chronologically last goal event in codexGoalBeforeScript's filtered lines, or undefined if none appeared. */
+export function parseCodexGoalBefore(output: string): CodexGoalScan | undefined {
+  let latest: CodexGoalScan | undefined;
+  for (const raw of output.split('\n')) {
+    if (!raw.trim()) continue;
+    let line: { type?: unknown; payload?: Record<string, unknown> };
+    try { line = JSON.parse(raw); } catch { continue; }
+    const p = line?.payload;
+    if (!p || typeof p !== 'object') continue;
+    if (line.type === 'event_msg' && p.type === 'thread_goal_updated') {
+      const g = p.goal && typeof p.goal === 'object' ? p.goal as Record<string, unknown> : undefined;
+      if (typeof g?.objective === 'string' && g.objective && typeof g.status === 'string') latest = { kind: 'goal', objective: g.objective, status: g.status };
+    } else if (line.type === 'response_item' && p.type === 'message' && p.role === 'user' && Array.isArray(p.content)) {
+      const cleared = p.content.some(part => part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string'
+        && /^<codex_internal_context source="user_goal">\s*User cleared the goal\./u.test((part as { text: string }).text));
+      if (cleared) latest = { kind: 'cleared' };
+    } else if (line.type === 'response_item' && (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && typeof p.output === 'string') {
+      try {
+        const g = (JSON.parse(p.output) as { goal?: Record<string, unknown> })?.goal;
+        if (typeof g?.objective === 'string' && g.objective && typeof g.status === 'string') latest = { kind: 'goal', objective: g.objective, status: g.status };
+      } catch { /* non-JSON output */ }
+    }
+  }
+  return latest;
+}

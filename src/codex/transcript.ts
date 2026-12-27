@@ -145,6 +145,9 @@ export class CodexTopology {
   /** A /review under way (its EnteredReviewMode read, not its ExitedReviewMode): its card's id. The reviewer runs in a
    * thread of its own, whose items Codex copies into this rollout (its prompt among them: no prompt of the user's). */
   review?: string;
+  /** The latest goal known in this rollout, and whether the preceding user_goal context line was a set or resume. */
+  goal?: { objective: string; status: string };
+  pendingGoalUserEvent?: 'set' | 'resume';
   constructor(midTurn = false) {
     if (midTurn) {
       this.start('', undefined, false);
@@ -504,10 +507,11 @@ export function reviewText(output: JsonRecord): string {
 
 /** A reply's text: AgentMessage content (Text items), with what Codex says about its role: commentary is work
  * (Lectern folds it with the tool calls around it, as Antigravity's agyStep), final_answer the answer. */
-export function agentMessage(item: JsonRecord): Draft[] {
+export function agentMessage(item: JsonRecord, waits = false): Draft[] {
   const body = list(item.content).map(object).filter(part => typeof part.text === 'string').map(part => part.text as string).join('\n');
   if (!body.trim()) return [hidden('empty-message')];
-  const step = item.phase === 'commentary' || item.phase === 'partial_answer' ? 'process' : item.phase === 'final_answer' ? 'answer' : undefined;
+  const step = item.phase === 'commentary' || item.phase === 'partial_answer' ? 'process'
+    : item.phase === 'final_answer' ? (waits ? 'process' : 'answer') : undefined;
   return [{ type: 'assistant', ...(step && { agyStep: step }),
     message: { content: [{ type: 'text', text: body }], stop_reason: step === 'process' ? 'tool_use' : 'end_turn' } }];
 }
@@ -561,7 +565,7 @@ function itemDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
     case 'AgentMessage': {
       const asked = asyncQuestionDrafts(item);
       if (asked && turn && id) for (const question of asyncQuestions(item)!) if (!turn.asked.includes(asyncQuestionKey({ call: id, index: question.index }))) turn.asked.push(asyncQuestionKey({ call: id, index: question.index }));
-      return work(asked ?? agentMessage(item));
+      return work(asked ?? agentMessage(item, topology.goal?.status === 'active'));
     }
     case 'Reasoning': {
       const thinking = [...list(item.summary_text), ...list(item.raw_content)].filter((part): part is string => typeof part === 'string' && !!part.trim()).join('\n\n');
@@ -664,27 +668,54 @@ export function callDrafts(payload: JsonRecord, shape: CallShape): Draft[] {
   }
 }
 
-/** Codex's note to the model of a user's /goal (`<codex_internal_context source="user_goal">`) saying it was cleared. */
-const goalCleared = (content: unknown[]) => content.map(object).some(part => /^<codex_internal_context source="user_goal">\s*User cleared the goal\./u.test(text(part.text) ?? ''));
+/** Codex's note to the model of a user's /goal (`<codex_internal_context source="user_goal">`). */
+function goalUserEvent(content: unknown[]): 'clear' | 'set' | 'resume' | undefined {
+  for (const part of content.map(object)) {
+    const raw = text(part.text) ?? '';
+    if (!/^<codex_internal_context source="user_goal">/u.test(raw)) continue;
+    if (/User cleared the goal\./u.test(raw)) return 'clear';
+    if (/User set the goal:/u.test(raw)) return 'set';
+    if (/User set goal status:\s*"active"\./u.test(raw)) return 'resume';
+  }
+}
 const goalStatus = (status: JsonRecord): Draft => ({ type: 'attachment', attachment: { type: 'goal_status', ...status } });
-/** A goal as Claude Code's goal records (core/goal-records.ts): set, met, paused, or stopped short (blocked, out of budget). */
-function goalDrafts(goal: JsonRecord, topology: CodexTopology, fresh: boolean, command = false): Draft[] {
+/** A goal as Claude Code's goal records (core/goal-records.ts): set, resumed, met, paused/stalled/usage-limited, or failed. */
+function goalDrafts(goal: JsonRecord, topology: CodexTopology, fresh: boolean, command = false, reason?: string): Draft[] {
+  const event = topology.pendingGoalUserEvent;
+  topology.pendingGoalUserEvent = undefined;
   const condition = text(goal.objective) ?? '', status = text(goal.status), turn = topology.turn;
   if (!condition) return [hidden('goal')];
+  const seconds = count(goal.timeUsedSeconds), tokens = count(goal.tokensUsed);
+  const metrics = { ...(seconds !== undefined && { durationMs: seconds * 1000 }), ...(tokens !== undefined && { tokens }) };
   // Set by the user between turns (/goal): Claude Code's command, the turns working toward it its turn, and its echo
   // ("Goal set: …", which Lectern reads as the set record; the command first: a page can start at it).
-  if (status === 'active') return !fresh ? [hidden('goal-active')] : command && (!turn || turn.ended) ? [
-    { type: 'user', message: { role: 'user', content: `<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>${condition}</command-args>` } },
-    { type: 'user', message: { role: 'user', content: `<local-command-stdout>Goal set: ${condition}</local-command-stdout>` } }]
-    : [goalStatus({ met: false, sentinel: true, condition })];
+  if (status === 'active') {
+    const resumed = event === 'resume' || (event !== 'set' && topology.goal?.objective === condition && topology.goal.status !== 'active');
+    topology.goal = { objective: condition, status: 'active' };
+    if (resumed) return [{ type: 'system', subtype: 'informational', content: `Goal resumed · ${firstLine(condition)}` }];
+    return !(event === 'set' || fresh) ? [hidden('goal-active')] : command && (!turn || turn.ended) ? [
+      { type: 'user', message: { role: 'user', content: `<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>${condition}</command-args>` } },
+      { type: 'user', message: { role: 'user', content: `<local-command-stdout>Goal set: ${condition}</local-command-stdout>` } }]
+      : [goalStatus({ met: false, sentinel: true, condition })];
+  }
   if (status === 'complete') {
+    topology.goal = { objective: condition, status: 'complete' };
     if (turn?.goalMet) return [hidden('goal-met')];
     if (turn) turn.goalMet = true;
-    const seconds = count(goal.timeUsedSeconds), tokens = count(goal.tokensUsed);
-    return [goalStatus({ met: true, condition, ...(seconds !== undefined && { durationMs: seconds * 1000 }), ...(tokens !== undefined && { tokens }) })];
+    return [goalStatus({ met: true, condition, ...metrics })];
   }
-  if (status === 'paused') return [{ type: 'system', subtype: 'informational', content: `Goal paused · ${firstLine(condition)}` }];
-  return status ? [goalStatus({ met: false, failed: true, condition, reason: status })] : [hidden('goal')];
+  if (status === 'paused' || status === 'blocked' || status === 'usage_limited') {
+    if (topology.goal?.objective === condition && topology.goal.status === status) return [hidden(`goal-${status}`)];
+    topology.goal = { objective: condition, status };
+    const detail = status === 'paused' ? firstLine(condition)
+      : status === 'blocked' ? (reason ? `stalled: ${firstLine(reason)}` : `stalled · ${firstLine(condition)}`)
+      : `usage limit reached · ${firstLine(condition)}`;
+    return [{ type: 'system', subtype: 'informational', content: `Goal paused · ${detail}` }];
+  }
+  if (!status) return [hidden('goal')];
+  if (topology.goal?.objective === condition && topology.goal.status === status) return [hidden(`goal-${status}`)];
+  topology.goal = { objective: condition, status };
+  return [goalStatus({ met: false, failed: true, condition, reason: status, ...metrics })];
 }
 
 /** A tool output line: the result of a shown call; images of one that shows through its item (view_image, a cell). */
@@ -697,7 +728,10 @@ function outputDrafts(payload: JsonRecord, topology: CodexTopology): Draft[] {
   const images = outputImages(output), body = outputText(output);
   const pictures = (): Draft[] => images.length ? [{ type: 'assistant', agyStep: 'process', message: { content: images, stop_reason: null } }] : [hidden('output')];
   if (!shape) return pictures();
-  if (shape.name === 'update_goal' || shape.name === 'create_goal') { const goal = object(object(json(body)).goal); return goal.objective ? goalDrafts(goal, topology, shape.name === 'create_goal') : [hidden('goal')]; }
+  if (shape.name === 'update_goal' || shape.name === 'create_goal') {
+    const goal = object(object(json(body)).goal);
+    return goal.objective ? goalDrafts(goal, topology, shape.name === 'create_goal', false, text(shape.args?.reason)) : [hidden('goal')];
+  }
   // A wait whose item did not come (extensionDrafts takes it when it does): the output says how it ended.
   if (turn?.sleeps.delete(id)) return [toolResult(id, body, false)];
   // Commands its call showed that have no item yet: still running in the background, or never run (settleCommands).
@@ -902,8 +936,17 @@ function responseDrafts(payload: JsonRecord, metadata: JsonRecord | undefined, c
       if (payload.role === 'developer' && turn) bindSession(topology, list(payload.content).map(object).map(part => text(part.text) ?? '').join(''));
       // The compaction request's answer: the context before it is the last count read.
       if (payload.role === 'assistant' && metadata?.compaction_output === true && turn) turn.preCompact = turn.context;
-      // /goal clear writes only Codex's note to the model ("User cleared the goal."): Claude Code's cleared record.
-      if (payload.role === 'user' && goalCleared(list(payload.content))) return [goalStatus({ met: true, sentinel: true, condition: '' })];
+      // /goal set, resume, and clear write Codex's user_goal context notes before thread_goal_updated (clear writes only this note).
+      if (payload.role === 'user') {
+        const goalEvent = goalUserEvent(list(payload.content));
+        if (goalEvent === 'set' || goalEvent === 'resume') { topology.pendingGoalUserEvent = goalEvent; return [hidden(`goal-user-${goalEvent}`)]; }
+        if (goalEvent === 'clear') {
+          const prev = topology.goal;
+          topology.goal = undefined;
+          if (prev && (prev.status === 'complete' || prev.status === 'budget_limited')) return [hidden('goal-cleared-after-end')];
+          return [goalStatus({ met: true, sentinel: true, condition: prev?.objective ?? '' })];
+        }
+      }
       return [hidden(`message:${String(payload.role)}`)];
     }
     case 'compaction': case 'context_compaction': if (turn) turn.preCompact ??= turn.context; return [hidden(String(payload.type))];

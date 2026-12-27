@@ -368,7 +368,29 @@ test('a failed check after a page that begins at the command, or after the comma
   display.seedGoal({ ...set, attachment: { ...(set.attachment as JsonRecord), met: true } });
   assert.equal(display.goal, undefined);
   display.seedGoal(set);
-  display.ingestJsonl(encode(rows.slice(notice + 1, clear + 1)));
+  display.ingestJsonl(encode(notice + 1 < clear + 1 ? rows.slice(notice + 1, clear + 1) : []));
   const after = (shown: MessageDisplay) => shown.goal;
   assert.deepEqual([after(display)?.source, after(display)?.current?.status], ['transcript', 'cleared']);
+});
+
+test('Goal resumed notice un-pauses active goals and empty-condition cleared/met inherits active condition', () => {
+  const c = conversation();
+  c.set('Finish the pipeline');
+  c.reply('Step 1.');
+  c.notMet('Finish the pipeline', 'missing step 2');
+  c.notice('Goal paused · stalled: waiting for input');
+  assert.equal(read(SID, c.rows).goals.current?.phase, 'paused');
+  c.notice('Goal resumed · Finish the pipeline');
+  const resumed = read(SID, c.rows).goals.current!;
+  assert.deepEqual([resumed.status, resumed.phase, resumed.condition, resumed.checks, resumed.notice], ['active', 'not-met', 'Finish the pipeline', 1, undefined]);
+  // Clearing without repeating the condition inherits the active condition, setAt, and checks.
+  const setAt = resumed.setAt;
+  c.status({ met: true, sentinel: true, condition: '' });
+  const cleared = read(SID, c.rows).goals.current!;
+  assert.deepEqual([cleared.status, cleared.condition, cleared.setAt, cleared.checks], ['cleared', 'Finish the pipeline', setAt, 1]);
+  // Resuming from a partial window without an earlier set record still activates the goal.
+  const partial = conversation();
+  partial.notice('Goal resumed · Recover mid-session');
+  assert.deepEqual([read(SID, partial.rows).goals.current?.status, read(SID, partial.rows).goals.current?.phase, read(SID, partial.rows).goals.current?.condition],
+    ['active', 'set', 'Recover mid-session']);
 });

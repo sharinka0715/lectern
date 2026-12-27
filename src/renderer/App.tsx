@@ -2279,13 +2279,13 @@ function ChatPane({ view, resumes, setResume }: {
     launch && launch.phase !== "creating" && launch.sessionId === sessionId ? launch.phase : "",
     snapshot?.pendingFork ? 1 : 0, savedSessionReady ? 1 : 0, controls?.queued.length ?? 0,
     controls?.rewind ? 1 : 0, snapshot?.btw?.open ? 1 : 0, snapshot?.goal ? 1 : 0,
-    snapshot?.turnProgress ? 1 : 0, activeStatus === "working" ? 1 : 0, rewindOpen ? 1 : 0,
+    snapshot?.turnProgress ? 1 : 0, snapshot?.sleeping ? 1 : 0, activeStatus === "working" ? 1 : 0, rewindOpen ? 1 : 0,
   ].join("|");
   // The shown conversation's transcript (kept for its tab when another one shows: TranscriptSlots.tsx).
   const transcriptElement = (
     <ConversationTranscript ref={transcript} dock={composerDock} dockQuiet={dockQuiet} dockKey={dockKey} workspace={workspace} sessionId={snapshot?.sessionId}
       chat={workspaceId && sessionId ? { workspaceId, sessionId } : undefined} resume={resumedSelection.current === selectionGeneration}
-      replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} onFollowLatest={setFollowingLatest}
+      replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} sleeping={!!snapshot?.sleeping} sleepDurationMs={snapshot?.sleepDurationMs} onFollowLatest={setFollowingLatest}
       tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage}
       loadEarlier={stableHandlers.loadEarlier} openArtifact={openArtifact}
       turnIndex={workspaceId && sessionId ? stableHandlers.turnIndex : undefined} loadThroughTurn={stableHandlers.loadThroughTurn}
@@ -2367,10 +2367,10 @@ function ChatPane({ view, resumes, setResume }: {
   const machineMessage = hostStatusInfo && "message" in hostStatusInfo ? hostStatusInfo.message : undefined;
   const statusKind = machineState === "disconnected" ? "disconnected" : machineState ? "problem"
     : navigationState?.kind === "history" || navigationState?.kind === "unknown" ? "offline" : (navigationState?.kind ?? activeStatus);
-  const statusTitle = !machineState && navigationState?.background ? navigationState.detail : undefined;
+  const statusTitle = !machineState && (navigationState?.background || navigationState?.sleeping) ? navigationState.detail : undefined;
   // data-state decides whether the tag shows and how (connection-status.ts, workbench-layout.css); it ends the row, so
   // its width can change without moving anything.
-  const shownStatus = connectionStatus({ machine: machineState, navigation: navigationState, status: activeStatus, chat: !!sessionId,
+  const shownStatus = connectionStatus({ machine: machineState, navigation: navigationState, status: activeStatus, sleeping: !!snapshot?.sleeping, chat: !!sessionId,
     workspace: workspace?.kind });
   const statusTag = (
     <ConnectionState className={`connection-status status-${statusKind}`} state={shownStatus.state} title={statusTitle}
@@ -2666,6 +2666,7 @@ function ChatPane({ view, resumes, setResume }: {
               frame={snapshot?.terminalFrame}
               paneId={paneId}
               status={activeStatus}
+              sleeping={!!snapshot?.sleeping}
               capturedAt={snapshot?.screenCapturedAt}
               observationStatus={snapshot?.navigationStatus}
               control={snapshot?.terminalControl}
@@ -2785,7 +2786,7 @@ function ChatPane({ view, resumes, setResume }: {
               aria-label={t('app.messageLabel', agentWords(workspace?.agent))}
               placeholder={promptSuggestion ?? composerPlaceholder({
                 workspace: !!workspace, sessionId: !!sessionId, snapshot: !!snapshot, paneId: !!paneId,
-                canSend, inTurn, compacting, steerOnly, terminalLocked, draftOccupied: !!controls?.draftOccupied,
+                canSend, inTurn, compacting, steerOnly, sleeping: !!snapshot?.sleeping, terminalLocked, draftOccupied: !!controls?.draftOccupied,
                 settingBusy: settingUIBusy || !!snapshot?.settingBusy, trustBusy: !!snapshot?.trustBusy,
                 questionBusy, rewind: !!controls?.rewind, busy, permission: !!permission,
                 status: activeStatus, navigationStatus: snapshot?.navigationStatus,

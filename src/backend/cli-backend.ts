@@ -46,6 +46,8 @@ export interface CliBackend {
   /** The conversation's new records (Claude Code shaped), its pane and status, and its screen as `cli` (CliRead). */
   readSession(workspace: Workspace, sessionId: string, again?: boolean, listSubagents?: boolean, activityTargets?: ActivityReadTarget[]): Promise<ReadResult>;
   readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage>;
+  /** The last goal record before the first page, if any (controller.ts probeGoal). */
+  readGoalBefore?(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<import('../core/jsonl').JsonRecord | undefined>;
   /** The turns older than `cursor` for the turn rail, walked back from `tip`. */
   turnIndex(workspace: Workspace, sessionId: string, cursor: HistoryCursor, tip: string): Promise<TurnScan>;
   /** A window of a background command's output. */

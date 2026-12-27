@@ -66,10 +66,10 @@ test('agy fold: thinking, narration and calls fold, the answer\'s thinking with 
   assert.deepEqual(layout(replyTo(messages, 'TWOCALLS')), [{ process: [['Bash'], 'MID-0 这是第 0 段。\nMID-1 这是第 1 段。\nMID-2 这是第 2 段。', ['Bash']] },
     'FINAL-0 这是第 0 段。\nFINAL-1 这是第 1 段。\nFINAL-2 这是第 2 段。\nFINAL-3 这是第 3 段。']);
   assert.equal(replyTo(messages, 'PLAIN').processes, undefined);
-  // /goal: the stop hook's message (the goal not met yet) starts the next stretch, as a prompt starts a turn.
+  // /goal: continuations before completion stay in the single process fold; only the final reply that ends the goal sits outside.
   const goal = layout(replyTo(messages, '/goal GOALTOOL'));
   assert.deepEqual(goal.map(part => typeof part === 'object' && !Array.isArray(part) ? part : String(part).replace(/^notice: .*/u, 'notice')),
-    [{ process: ['Goal step one.', ['Bash']] }, 'Not there yet.', 'notice', { process: ['Goal step two.', ['Bash']] }, 'Goal reached.', 'notice']);
+    [{ process: ['Goal step one.', ['Bash'], 'Not there yet.', 'notice: Goal not yet met: GOALTOOL finish', 'Goal step two.', ['Bash']] }, 'Goal reached.', 'notice']);
   // agy's error (shown on its screen only) and Esc while a command ran: no answer, the work stays.
   for (const prompt of ['ERRTURN', 'CANCEL']) assert.equal(replyTo(messages, prompt).processes, undefined, prompt);
   assert.equal(replyTo(messages, 'CANCEL').interrupted, true);
@@ -98,15 +98,14 @@ test('agy fold: a refused or cancelled tool, and an error, leave the work shown'
   assert.equal(declined.interrupted, true);
 });
 
-test('agy fold: a notice that wakes agy stays out; work after it folds on its own, a notice during the work folds with it', () => {
+test('agy fold: waiting on a running background task never folds prematurely; folds once all non-daemon background work finishes', () => {
+  // In background-manage.transcript.jsonl, task-2 (Slow counter) is still running at both "Waiting." and "Killed.".
   const messages = read('background-manage.transcript.jsonl');
   const reply = replyTo(messages, 'mtest');
-  assert.equal(reply.processes?.length, 2);
+  assert.equal(reply.processes, undefined, 'do not fold while a non-daemon background command from this turn is still running');
   const shown = layout(reply);
-  assert.deepEqual(shown.map(part => typeof part === 'object' && !Array.isArray(part) ? 'process' : part),
-    ['process', 'Waiting.', shown[2], 'process', 'Killed.']);
-  assert.match(String(shown[2]), /^notice: /);
-  assert.equal(answerText(reply), 'Waiting.\n\nKilled.');
+  assert.ok(shown.some(part => String(part).startsWith('notice: ')));
+  assert.equal(answerText(reply), reply.text);
 });
 
 test('agy fold: the overview counts the tool calls (not the thinking) and the time from the first step to the answer', () => {
@@ -260,4 +259,105 @@ test('agy fold: Claude Code replies are untouched (no process, no fold, the same
   const reply = display.getMessages()[1];
   assert.equal(reply.processes, undefined);
   assert.deepEqual(layout(reply), ['Running.', ['Bash'], 'Done.']);
+});
+
+test('agy fold: schedule timer, background command, and subagent waits only fold after work finishes; daemons fold immediately', () => {
+  const mk = () => {
+    const raw: string[] = [];
+    let idx = 0, sec = 0;
+    const at = () => new Date(Date.UTC(2026, 11, 27, 3, 0, sec += 5)).toISOString().replace('.000Z', 'Z');
+    const push = (type: string, status: string, body: object) => {
+      raw.push(JSON.stringify({ step_index: idx++, source: type === 'USER_INPUT' ? 'USER_EXPLICIT' : type === 'SYSTEM_MESSAGE' ? 'SYSTEM' : 'MODEL',
+        type, status, created_at: at(), ...body }));
+    };
+    const toLines = (): TranscriptLine[] => { let off = 0; return raw.map(text => { const l = { text, offset: off }; off += Buffer.byteLength(text) + 1; return l; }); };
+    const show = () => {
+      const d = new MessageDisplay(conversation);
+      d.ingestJsonl(encode(translateLines(toLines(), { conversation, sessionId: conversation })), true, false);
+      return d.getMessages();
+    };
+    return { push, show };
+  };
+  // 1) Schedule timer wait -> fire -> second wait -> fire -> final reply (mirrors CI polling turn)
+  const s = mk();
+  s.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\npush and watch CI\n</USER_REQUEST>' });
+  s.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"git push"' } }, { name: 'schedule', args: { DurationSeconds: 300, Prompt: '"check CI"' } }] });
+  s.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T11:00:05+08:00\nCompleted At: 2026-12-27T11:00:06+08:00\npushed' });
+  s.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T11:00:06+08:00\nTool is running as a background task with task id: ${conversation}/task-3` });
+  s.push('PLANNER_RESPONSE', 'DONE', { content: 'Pushed, checking CI in 5m.' });
+  assert.equal(s.show().at(-1)!.processes, undefined, 'waiting on timer: must NOT fold yet');
+  s.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T03:05:00Z sender=${conversation}/task-3 priority=HIGH content=check CI\n</SYSTEM_MESSAGE>` });
+  assert.equal(s.show().at(-1)!.processes, undefined, 'timer fired, waking agent: must NOT fold');
+  s.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"gh run view"' } }] });
+  s.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T11:05:05+08:00\nCompleted At: 2026-12-27T11:05:06+08:00\n9/9 passed' });
+  s.push('PLANNER_RESPONSE', 'DONE', { content: 'CI all green (9/9)!' });
+  const done = s.show().at(-1)!;
+  assert.equal(done.processes?.length, 1, 'folds once naturally ended waiting for user');
+  assert.equal(answerText(done), 'CI all green (9/9)!');
+  // 2) Intentional daemon (IsDaemon: true) folds immediately once reply ends
+  const dm = mk();
+  dm.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nstart dev server\n</USER_REQUEST>' });
+  dm.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"npm run dev"', IsDaemon: true } }] });
+  dm.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T11:00:05+08:00\nTool is running as a background task with task id: ${conversation}/task-2` });
+  dm.push('PLANNER_RESPONSE', 'DONE', { content: 'Server running at 127.0.0.1:3000.' });
+  assert.equal(dm.show().at(-1)!.processes?.length, 1, 'daemon command does not block natural turn folding');
+});
+
+test('agy fold & interrupt: subagent wait, preempted turn, and self-canceled tool recovery vs genuine Esc', () => {
+  const mk = () => {
+    const raw: string[] = [];
+    let idx = 0, sec = 0;
+    const at = () => new Date(Date.UTC(2026, 11, 27, 4, 0, sec += 5)).toISOString().replace('.000Z', 'Z');
+    const push = (type: string, status: string, body: object) => {
+      raw.push(JSON.stringify({ step_index: idx++, source: type === 'USER_INPUT' ? 'USER_EXPLICIT' : type === 'SYSTEM_MESSAGE' ? 'SYSTEM' : 'MODEL',
+        type, status, created_at: at(), ...body }));
+    };
+    const toLines = (): TranscriptLine[] => { let off = 0; return raw.map(text => { const l = { text, offset: off }; off += Buffer.byteLength(text) + 1; return l; }); };
+    const show = () => {
+      const d = new MessageDisplay(conversation);
+      d.ingestJsonl(encode(translateLines(toLines(), { conversation, sessionId: conversation })), true, false);
+      return d.getMessages();
+    };
+    return { push, show };
+  };
+  // 1) Subagent wait: not folded while running; folds once subagent goes idle and final reply arrives
+  const sub = mk(), agentId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  sub.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nresearch it\n</USER_REQUEST>' });
+  sub.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Researcher"', TypeName: '"research"', Prompt: '"check"' } }] });
+  sub.push('GENERIC', 'DONE', { content: `Created At: 2026-12-27T12:00:05+08:00\nCompleted At: 2026-12-27T12:00:06+08:00\nCreated the following subagent:\n{"conversationId":"${agentId}"}` });
+  sub.push('PLANNER_RESPONSE', 'DONE', { content: 'Subagent started, waiting.' });
+  assert.equal(sub.show().at(-1)!.processes, undefined, 'waiting on running subagent: must NOT fold');
+  sub.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T04:01:00Z sender=system priority=HIGH content=Subagent ${agentId} has gone idle. This was the subagent's most recent response: Found it.\n</SYSTEM_MESSAGE>` });
+  sub.push('PLANNER_RESPONSE', 'DONE', { content: 'Final summary: Found it.' });
+  assert.equal(sub.show().at(-1)!.processes?.length, 1);
+  assert.equal(answerText(sub.show().at(-1)!), 'Final summary: Found it.');
+  // 2) Turn 1 waiting on bg command preempted by user Turn 2: Turn 1 stays unfolded even after task ends in Turn 2; Turn 2 folds
+  const pre = mk();
+  pre.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nstart long job\n</USER_REQUEST>' });
+  pre.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"sleep 60"' } }] });
+  pre.push('GENERIC', 'RUNNING', { content: `Created At: 2026-12-27T12:00:05+08:00\nTool is running as a background task with task id: ${conversation}/task-2` });
+  pre.push('PLANNER_RESPONSE', 'DONE', { content: 'Job running in background.' });
+  pre.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\nquick read meanwhile\n</USER_REQUEST>' });
+  pre.push('SYSTEM_MESSAGE', 'DONE', { content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T04:02:00Z sender=${conversation}/task-2 priority=HIGH content=Task id "${conversation}/task-2" finished with result:\nDuration: 60s\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` });
+  pre.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'read_file', args: { Path: '"/tmp/a.txt"' } }] });
+  pre.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T12:02:05+08:00\nCompleted At: 2026-12-27T12:02:06+08:00\nok' });
+  pre.push('PLANNER_RESPONSE', 'DONE', { content: 'Read complete.' });
+  const preMsgs = pre.show();
+  assert.equal(replyTo(preMsgs, 'start long job').processes, undefined, 'preempted waiting turn stays unfolded');
+  assert.equal(replyTo(preMsgs, 'quick read meanwhile').processes?.length, 1, 'independent second turn folds cleanly');
+  // 3) Single self-canceled tool (GENERIC CANCELED) followed by continuing work clears false "已中断"
+  const rec = mk();
+  rec.push('USER_INPUT', 'DONE', { content: '<USER_REQUEST>\ncleanup and finish\n</USER_REQUEST>' });
+  rec.push('PLANNER_RESPONSE', 'DONE', { content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: '"pkill -f probe"' } }] });
+  rec.push('GENERIC', 'CANCELED', { content: 'Created At: 2026-12-27T12:00:05+08:00\nCompleted At: 2026-12-27T12:00:08+08:00\nStep was canceled' });
+  assert.equal(rec.show().at(-1)!.interrupted, true, 'genuine Esc right after canceled tool shows interrupted');
+  assert.equal(rec.show().at(-1)!.timing?.stopped, true);
+  rec.push('PLANNER_RESPONSE', 'DONE', { content: 'Continuing after canceled command.', tool_calls: [{ name: 'read_file', args: { Path: '"/tmp/b.txt"' } }] });
+  assert.equal(rec.show().at(-1)!.interrupted, undefined, 'continuing model reply clears stale interrupted state');
+  assert.equal(rec.show().at(-1)!.timing, undefined, 'stale stopped timestamp is cleared while still working');
+  rec.push('GENERIC', 'DONE', { content: 'Created At: 2026-12-27T12:00:15+08:00\nCompleted At: 2026-12-27T12:00:16+08:00\ndata' });
+  rec.push('PLANNER_RESPONSE', 'DONE', { content: 'All finished.' });
+  const recovered = rec.show().at(-1)!;
+  assert.equal(recovered.interrupted, undefined);
+  assert.equal(recovered.processes?.length, 1);
 });

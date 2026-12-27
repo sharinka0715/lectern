@@ -78,6 +78,8 @@ interface Entry { item: SessionActivity; stamp?: string; settledRead?: boolean; 
   boundAt?: string;
   /** Antigravity schedule early-termination condition ('any' or a sender id): cancelled silently when a matching message arrives. */
   timerCondition?: string;
+  /** Intentional long-running daemon (IsDaemon: true) not expected to finish before the reply ends. */
+  daemon?: boolean;
   /** Ended by an out-of-band sample (agy's database) rather than a transcript record. */
   sampledEnd?: boolean }
 type NoticeSource = 'enqueue' | 'remove' | 'delivery';
@@ -137,6 +139,28 @@ export class SessionActivityStore {
   }
 
   get active() { return [...this.entries.values()].some(e => e.item.status === 'running'); }
+
+  /** Whether any tool in `toolIds` started or resumed a non-daemon background task/subagent that had not
+   * ended before `nextTurnAt` (or is still running when `nextTurnAt` is undefined). */
+  pendingBackgroundFor(toolIds: Iterable<string>, nextTurnAt?: string): boolean {
+    const nextMs = nextTurnAt ? Date.parse(nextTurnAt) : NaN;
+    for (const id of toolIds) {
+      const entry = this.entries.get(id) ?? (this.messageCalls.has(id) ? this.byTask.get(this.messageCalls.get(id)!) : undefined);
+      if (!entry) continue;
+      const item = entry.item;
+      if (!item.background || entry.daemon || item.schedule?.daemon) continue;
+      if (item.kind !== 'shell' && item.kind !== 'schedule' && item.kind !== 'agent') continue;
+      if (item.status === 'running') {
+        const resumedMs = item.resumedAt ? Date.parse(item.resumedAt) : NaN;
+        if (Number.isFinite(nextMs) && Number.isFinite(resumedMs) && resumedMs >= nextMs) continue;
+        return true;
+      }
+      const end = entry.firstEnd ?? item.endedAt;
+      const endMs = end ? Date.parse(end) : NaN;
+      if (Number.isFinite(nextMs) && Number.isFinite(endMs) && endMs >= nextMs) return true;
+    }
+    return false;
+  }
 
   /** Background agents whose run was going at `at` and has ended since. A resumed
    * agent counts from its resume, so the run before it never offsets a later turn; one that
@@ -235,7 +259,8 @@ export class SessionActivityStore {
             ...(kind === 'schedule' && { schedule: Object.fromEntries(Object.entries({ delaySeconds: number(input.delay_seconds), cron: string(input.cron, 120),
               maxRuns: number(input.max_runs), daemon: input.daemon === true || undefined, runs: 0 }).filter(([, value]) => value !== undefined)) }) };
           const timerCondition = kind === 'schedule' ? string(input.timer_condition, 160) : undefined;
-          this.entries.set(b.id, { item, ...(timerCondition && { timerCondition }) });
+          const daemon = (kind === 'shell' || kind === 'schedule') && input.daemon === true;
+          this.entries.set(b.id, { item, ...(timerCondition && { timerCondition }), ...(daemon && { daemon }) });
         } else if (kind === 'agent' && this.entries.get(b.id)?.item.title === t('core.subagent') && string(input.description, 240)) {
           // The same call again, now with what names it (Codex CLI's function-tools subagent: its nickname comes with its start).
           this.entries.get(b.id)!.item.title = string(input.description, 240)!;

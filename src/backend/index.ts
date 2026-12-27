@@ -1560,8 +1560,8 @@ remaining=$(list_target)
   }
   /** The last goal record before the first page (TranscriptPages.lastGoalStatus); not across a resumed layout. */
   async readGoalBefore(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<JsonRecord | undefined> {
-    // Claude Code's records only (another CLI's transcript is translated as it is read).
-    if (this.cli(workspace)) return undefined;
+    const cli = this.cli(workspace);
+    if (cli) return cli.readGoalBefore?.(workspace, sessionId, cursor);
     if (cursor.layout || this.physicalPages.get(this.key(workspace, sessionId))) return;
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
     return new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).lastGoalStatus(cursor);

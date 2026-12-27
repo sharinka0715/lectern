@@ -15,6 +15,7 @@ export const composer = {
   draftInTerminal: ['原生终端中有草稿，可在终端内继续编辑…', 'There is a draft in the native terminal; keep editing it there…'],
   compactingQueue: ['正在压缩对话，新消息会排队，压缩完成后发送…', 'Compacting: new messages are queued and sent when it finishes…'],
   steerOnly: ['这一轮持续运行中，消息会直接插话并唤醒等待中的 {assistant}…', 'This turn runs continuously: messages steer and wake {assistant} right away…'],
+  sleepingSteer: ['休眠等待中，发消息会直接唤醒并插话，或点停止结束…', 'Sleeping — send a message to wake and steer, or click Stop to end…'],
   steerOrQueue: ['给当前回复补充指引，或加入队列…', 'Steer the current reply, or queue a message…'],
   chatPrompt: ['和 {assistant} 聊聊你的想法…', 'Tell {assistant} what you have in mind…'],
   switchingSetting: ['正在切换模型或 effort，完成后恢复输入…', 'Switching model or effort; input resumes when done…'],

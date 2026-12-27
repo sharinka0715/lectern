@@ -108,6 +108,7 @@
 .chat-tab .state-idle, .chat-tab .state-working { background: var(--live); }
 .chat-tab .state-working { animation: chat-tab-pulse 1.4s ease-in-out infinite; }
 .chat-tab .state-background { background: transparent; box-shadow: inset 0 0 0 1.5px var(--live); animation: chat-tab-pulse 2.4s ease-in-out infinite; }
+.chat-tab .state-sleeping { background: transparent; box-shadow: inset 0 0 0 1.5px var(--rail-ice); }
 .chat-tab .state-unread { background: var(--unread-dot); }
 .chat-tab .state-background.state-unread { background: transparent; box-shadow: inset 0 0 0 1.5px var(--unread-dot); }
 .chat-tab .state-waiting { background: var(--signal); }

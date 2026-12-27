@@ -602,6 +602,11 @@ code, pre, kbd { font-family: var(--font-mono); }
   background: color-mix(in srgb, var(--bubble) 55%, var(--surface-raised)); color: var(--secondary-text);
   font-size: var(--text-meta); line-height: 1; white-space: nowrap;
 }
+.stream-label-sleeping {
+  border-color: color-mix(in srgb, var(--rail-ice) 30%, var(--line));
+  background: color-mix(in srgb, var(--rail-ice) 8%, var(--surface-raised));
+}
+.stream-label-sleeping .sleep-icon { flex: none; color: var(--rail-ice); }
 .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--action); animation: action-pulse 1.6s ease-out infinite; }
 @keyframes action-pulse {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--action) 50%, transparent); }
@@ -731,6 +736,7 @@ details.tool-block[open]::details-content { opacity: 1; transition: opacity 160m
 .tool-block[data-tool-state="error"] { border-color: var(--danger-line); }
 .tool-block[data-tool-state="error"] > summary .tool-state { color: var(--danger); }
 .tool-block[data-tool-state="pending"] > summary .tool-state { color: var(--accent); }
+.tool-block[data-tool-state="sleeping"] > summary .tool-state { color: var(--rail-ice); }
 .tool-group > .tool-block { border-width: 1px 0 0; border-radius: 0; background: var(--surface); }
 .tool-group > .tool-block > summary { padding-left: 24px; }
 .tool-detail { border-top: 1px solid var(--line); padding: calc(10 * var(--ui-px)) 13px; }

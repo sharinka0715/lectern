@@ -67,7 +67,7 @@ export function parseGoalIndicator(viewport: string): GoalIndicator | undefined 
  * …" and "● Goal paused · …" (wrapped onto indented rows), "● Goal check-in: …", "● Goal cleared
  * after an unrecoverable error …", and "● Ran 1 stop hook" when the evaluator fails.
  */
-export const goalTranscriptRow = /^(?:◯ Goal not yet met… continuing|✔ Goal achieved(?: \(.+\))?|✘ Goal could(?:n't| not) be achieved(?: \(.+\))?|[●⏺] (?:Goal (?:still active|paused(?: after \d+ automatic retries)?) · .+|Goal check-in: .+|Goal cleared after an unrecoverable error.+|Ran \d+ stop hooks?))\s*$/u;
+export const goalTranscriptRow = /^(?:◯ Goal not yet met… continuing|✔ Goal achieved(?: \(.+\))?|✘ Goal could(?:n't| not) be achieved(?: \(.+\))?|[●⏺∷] (?:Goal (?:still active|paused(?: after \d+ automatic retries)?) · .+|Goal check-in: .+|Goal cleared after an unrecoverable error.+|Claude set a goal · .+|Ran \d+ stop hooks?))\s*$/u;
 
 /** The evaluator (or another Stop hook) runs: the spinner's "(running Stop hook · 3s · …)". */
 export const runningStopHook = /^running Stop hooks?$/iu;

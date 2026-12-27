@@ -14,6 +14,11 @@ import { parseCodexScreen, codexScreenStatus } from '../src/codex/screen';
 import { codexScreenAdapter } from '../src/codex/adapter';
 import { REPLY_AWK, stopScript } from '../src/codex/backend';
 import { quoteShell as q } from '../src/backend/transport';
+import { isActiveSidebarSession, sessionSidebarState } from '../src/renderer/sidebar-status';
+import { connectionStatus } from '../src/renderer/connection-status';
+import { composerPlaceholder } from '../src/renderer/composer-state';
+import { shouldTranscriptUpdate } from '../src/renderer/transcript-update';
+import { t } from '../src/shared/i18n';
 
 /** These run their command in /bin/sh with awk (the target's shell): Windows has neither as the target does. */
 const posix = process.platform === 'win32' && 'POSIX sh and awk';
@@ -31,7 +36,7 @@ test('persistent: one turn, two prompts (the second a steer); its answers in ord
   const [, first, steer, last] = messages;
   // The async message is the user's to read (its AgentMessage, delivery async), no card of the tool that sent it.
   assert.deepEqual(first.tools.map(tool => tool.name), ['Bash', 'Sleep', 'Sleep']);
-  assert.equal(first.processes?.length, 2, 'the command before the first answer, the sleeps before the async message');
+  assert.equal(first.processes?.length, 1, 'all work before the turn\'s final answer folds into one process');
   assert.equal(steer.steer, true);
   assert.equal(messages[0].steer, undefined);
   // Stopped during its last sleep: interrupted, the time since the steer (not the turn's whole time).
@@ -102,7 +107,32 @@ test('persistent 0.178+: codexScreenAdapter sets steerOnly only while a Persiste
     '  ← for agents · ? for shortcuts                                                    ∞ Persistent',
   ].join('\n'));
   const oldSleeping = parseCodexScreen(screen('async-sleep'));
-  assert.equal(codexScreenAdapter.turnControls({ screen: sleeping }, undefined, { running: true, canStop: true, queued: [] }).steerOnly, true);
+  const sleepingControls = codexScreenAdapter.turnControls({ screen: sleeping }, undefined, { running: true, canStop: true, queued: [] });
+  assert.equal(sleepingControls.steerOnly, true);
+  assert.equal(sleepingControls.sleeping, true);
   assert.equal(codexScreenAdapter.turnControls({ screen: idlePersistent }, undefined, { running: false, canStop: false, queued: [] }).steerOnly, undefined);
+  assert.equal(codexScreenAdapter.turnControls({ screen: idlePersistent }, undefined, { running: false, canStop: false, queued: [] }).sleeping, undefined);
   assert.equal(codexScreenAdapter.turnControls({ screen: oldSleeping }, undefined, { running: true, canStop: true, queued: [] }).steerOnly, undefined);
+});
+
+test('persistent sleeping UI: sidebar, breadcrumbs, composer placeholder, and transcript updates distinguish sleeping from replying', () => {
+  const base = { id: 's1', title: 'Watch CI', paneId: '%1', mapping: 'exact' as const, status: 'working' as const, sleeping: true };
+  const fromDiscovery = sessionSidebarState(base, { agent: 'codex' });
+  assert.deepEqual([fromDiscovery.kind, fromDiscovery.dot, fromDiscovery.sleeping, fromDiscovery.label], ['working', 'sleeping', true, t('sidebar.sleeping')]);
+  assert.equal(isActiveSidebarSession(fromDiscovery), true, 'sleeping session stays in active priority group');
+  const fromSnapshot = sessionSidebarState({ ...base, sleeping: undefined }, {
+    agent: 'codex',
+    snapshot: { status: 'working', paneId: '%1', navigationStatus: 'working', sleeping: true },
+  });
+  assert.deepEqual([fromSnapshot.dot, fromSnapshot.sleeping, fromSnapshot.label], ['sleeping', true, t('sidebar.sleeping')]);
+  assert.deepEqual(connectionStatus({ navigation: fromSnapshot, status: 'working', sleeping: true, chat: true, workspace: 'local' }),
+    { state: 'sleeping', label: 'app.statusSleeping' });
+  const placeholder = composerPlaceholder({
+    workspace: true, sessionId: true, snapshot: true, paneId: true, canSend: true, inTurn: true, steerOnly: true, sleeping: true,
+    terminalLocked: false, draftOccupied: false, settingBusy: false, trustBusy: false, questionBusy: false, rewind: false, busy: false, status: 'working', agent: 'codex',
+  });
+  assert.equal(placeholder, t('composer.sleepingSteer'));
+  const props = { replyDetail: 'compact', showThinkingAsText: false, sleeping: false, sleepDurationMs: undefined };
+  assert.equal(shouldTranscriptUpdate(props, { ...props, sleeping: true }), true);
+  assert.equal(shouldTranscriptUpdate({ ...props, sleeping: true }, { ...props, sleeping: true, sleepDurationMs: 60_000 }), true);
 });
