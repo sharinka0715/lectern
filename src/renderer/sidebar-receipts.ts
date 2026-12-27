@@ -184,3 +184,34 @@ export function forgetTreeReceipts(id: string) {
   if (entry) try { for (const version of [1, 2]) localStorage.removeItem(storageKey(entry.scope, version)); } catch { /* Read-only profile. */ }
   ledgers.delete(id);
 }
+/** Immediately mark a live completed reply unread so the blue dot aligns 1:1 with the completion chime. */
+export function markLiveCompletionUnread(ws: Workspace, id: string, position: TranscriptPosition, now = Date.now()): boolean {
+  const { scope, receipts } = workspaceReceipts(ws);
+  const wasUnread = receipts.unread(id);
+  const changed = receipts.observe({
+    id,
+    title: '',
+    mapping: 'exact',
+    paneId: 'live',
+    replyProgress: { inode: position.inode, offset: position.offset, completedThrough: position.offset },
+  }, now);
+  if (changed) store(scope, receipts);
+  const nowUnread = receipts.unread(id);
+  if (wasUnread !== nowUnread) listeners.forEach(fn => fn());
+  return !wasUnread && nowUnread;
+}
+/** Reload receipts updated by another Electron window via localStorage `storage` events. */
+export function syncTreeReceiptsFromStorage(key: string) {
+  const prefix = 'lectern.sidebar-receipts.v2:';
+  if (!key.startsWith(prefix)) return;
+  const scope = key.slice(prefix.length);
+  let touched = false;
+  for (const [id, entry] of ledgers) {
+    if (entry.scope !== scope) continue;
+    let saved: string | undefined;
+    try { saved = localStorage.getItem(key) ?? undefined; } catch { /* ignore */ }
+    ledgers.set(id, { scope, receipts: new ReplyReceipts(saved) });
+    touched = true;
+  }
+  if (touched) listeners.forEach(fn => fn());
+}

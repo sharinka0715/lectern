@@ -212,6 +212,7 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
   return {
     states: treeStates,
     expanded,
+    readable,
     refresh,
     expand,
     toggle,

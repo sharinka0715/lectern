@@ -620,6 +620,10 @@ export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId'
   at?: number;
   /** True when the latest assistant message was interrupted by the user (Esc / refused permission). */
   interrupted?: boolean;
+  /** True on the first non-connecting observation of a freshly created reader (not a live state transition). */
+  initial?: boolean;
+  /** Transcript EOF offset of a proven finished, non-interrupted reply (aligned with unread receipts & completion chimes). */
+  completedReplyOffset?: number;
   /** Latest transcript position observed at this status transition (for completion sound deduplication). */
   transcriptPosition?: TranscriptPosition };
 export interface SidebarStatusUpdate {

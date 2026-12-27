@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lecternRuns, observeTreeSessions, PANE_GRACE_MS, readTreeSession, ReplyReceipts, workspaceReceipts } from '../src/renderer/sidebar-receipts';
+import { lecternRuns, markLiveCompletionUnread, observeTreeSessions, PANE_GRACE_MS, readTreeSession, ReplyReceipts, syncTreeReceiptsFromStorage, workspaceReceipts } from '../src/renderer/sidebar-receipts';
 import type { SessionInfo, Workspace } from '../src/shared/types';
 
 // Only conversations Lectern runs (a pane of its own, or one the user bound to it) get unread marks (user 2026-12-15):
@@ -124,5 +124,16 @@ test('the saved receipts move from v1 to v2 once, their unread marks waiting for
   assert.equal(receipts.unread(id), false);
   assert.deepEqual(new ReplyReceipts(store.get(`lectern.sidebar-receipts.v2:${scope}`)).baselines()[id], { inode: 'i1', offset: 120 });
   readTreeSession(ws, id, { inode: 'i1', offset: 120 });
+  // Live completion immediately marks unread in sync with completion sound and syncs across windows via storage events.
+  assert.equal(markLiveCompletionUnread(ws, id, { inode: 'i1', offset: 240 }, T), true);
+  assert.equal(workspaceReceipts(ws).receipts.unread(id), true);
+  // Repeating the same offset from discovery does not re-trigger unread change; reading clears it.
+  assert.equal(markLiveCompletionUnread(ws, id, { inode: 'i1', offset: 240 }, T + 1000), false);
+  const v2Key = `lectern.sidebar-receipts.v2:${scope}`;
+  const cleared = new ReplyReceipts(store.get(v2Key));
+  cleared.read(id, { inode: 'i1', offset: 240 });
+  store.set(v2Key, cleared.serialize());
+  syncTreeReceiptsFromStorage(v2Key);
+  assert.equal(workspaceReceipts(ws).receipts.unread(id), false);
   delete (globalThis as any).localStorage;
 });

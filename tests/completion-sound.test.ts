@@ -139,13 +139,13 @@ test("preserves working across transient loading and deduplicates lagged discove
     item("w1\ns1", "claude", working(), { progress: { inode: "i1", offset: 1000, completedThrough: 1000 } }),
   ], { enabled: true, ready: true, now: 1000 });
 
-  // Switching tab briefly puts session into loading/connecting, then idle arrives -> chimes once.
+  // Switching tab briefly puts session into loading/connecting, then idle arrives -> chimes once with transcript position.
   assert.deepEqual(tracker.observe([
     item("w1\ns1", "claude", loading()),
   ], { enabled: true, ready: true, now: 1200 }), []);
   assert.deepEqual(tracker.observe([
     item("w1\ns1", "claude", idle(), { transcriptPosition: { inode: "i1", offset: 2500 } }),
-  ], { enabled: true, ready: true, now: 1500 }), [{ key: "w1\ns1", cli: "claude" }]);
+  ], { enabled: true, ready: true, now: 1500 }), [{ key: "w1\ns1", cli: "claude", position: { inode: "i1", offset: 2500 } }]);
 
   // Discovery catches up 2s later with completedThrough: 2500 -> must NOT double-chime.
   assert.deepEqual(tracker.observe([
@@ -155,10 +155,45 @@ test("preserves working across transient loading and deduplicates lagged discove
   // A fast reply finishes completely between two discovery polls (idle -> idle, completedThrough advances) -> chimes!
   assert.deepEqual(tracker.observe([
     item("w1\ns1", "claude", idle(), { progress: { inode: "i1", offset: 4200, completedThrough: 4200 } }),
-  ], { enabled: true, ready: true, now: 25_000 }), [{ key: "w1\ns1", cli: "claude" }]);
+  ], { enabled: true, ready: true, now: 25_000 }), [{ key: "w1\ns1", cli: "claude", position: { inode: "i1", offset: 4200 } }]);
 
   // Fast reply that leaves a background task running -> suppressed even though completedThrough advanced.
   assert.deepEqual(tracker.observe([
     item("w1\ns1", "claude", background(), { progress: { inode: "i1", offset: 5200, completedThrough: 5200 } }),
   ], { enabled: true, ready: true, now: 45_000 }), []);
+});
+
+test("switching into an already-completed session never chimes even with stale working state or cached completedThrough", () => {
+  const tracker = new CompletionSoundTracker();
+
+  // Initial discovery sees already-completed idle session B with EOF 50000 (completedThrough undefined)
+  // and session C with stale discovery status "working".
+  assert.deepEqual(tracker.observe([
+    item("w1\nsB", "agy", idle(), { progress: { inode: "iB", offset: 50_000 } }),
+    item("w1\nsC", "codex", working(), { progress: { inode: "iC", offset: 30_000 } }),
+  ], { enabled: true, ready: true, now: 1000 }), []);
+
+  // User switches to B (settling) and then discovery replays cached completedThrough=50000 after readTreeSession -> silent!
+  assert.deepEqual(tracker.observe([
+    item("w1\nsB", "agy", idle(), { progress: { inode: "iB", offset: 50_000 }, transcriptPosition: { inode: "iB", offset: 50_000 }, suppressTransition: true }),
+    item("w1\nsC", "codex", idle(), { progress: { inode: "iC", offset: 30_000 }, transcriptPosition: { inode: "iC", offset: 30_000 }, suppressTransition: true }),
+  ], { enabled: true, ready: true, now: 2000 }), []);
+  assert.deepEqual(tracker.observe([
+    item("w1\nsB", "agy", idle(), { progress: { inode: "iB", offset: 50_000, completedThrough: 50_000 } }),
+    item("w1\nsC", "codex", idle(), { progress: { inode: "iC", offset: 30_000, completedThrough: 30_000 } }),
+  ], { enabled: true, ready: true, now: 4000 }), []);
+
+  // Later, a genuinely NEW reply finishes in background session B (live completedReplyOffset advances past 50000) -> chimes once with position!
+  assert.deepEqual(tracker.observe([
+    item("w1\nsB", "agy", idle(), {
+      progress: { inode: "iB", offset: 50_000 },
+      transcriptPosition: { inode: "iB", offset: 54_000 },
+      completedReplyOffset: 54_000,
+    }),
+  ], { enabled: true, ready: true, now: 30_000 }), [{ key: "w1\nsB", cli: "agy", position: { inode: "iB", offset: 54_000 } }]);
+
+  // Discovery catches up with completedThrough=54000 -> deduplicated, no second chime.
+  assert.deepEqual(tracker.observe([
+    item("w1\nsB", "agy", idle(), { progress: { inode: "iB", offset: 54_000, completedThrough: 54_000 } }),
+  ], { enabled: true, ready: true, now: 35_000 }), []);
 });

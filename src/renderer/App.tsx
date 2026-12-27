@@ -147,6 +147,7 @@ import { defaultSettingsFilesState, loadDefaultSettingsFiles, useDefaultSettings
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
 import { CompletionSoundTracker, playCompletionSound, type CompletionTrackInput } from "./completion-sound";
+import { markLiveCompletionUnread, syncTreeReceiptsFromStorage } from "./sidebar-receipts";
 import { HistoryImportDialog } from "./HistoryImportDialog";
 import type { DiscoverMachine } from "./DiscoverMachinePicker";
 import { confirmAction, ContextMenuHost, showContextMenu, showToast, type MenuEntry } from "./ContextMenu";
@@ -464,6 +465,7 @@ function ChatPane({ view, resumes, setResume }: {
   const {
     states: workspaceStates,
     expanded: expandedWorkspaces,
+    readable: windowReadable,
     refresh,
     expand: expandWorkspace,
     toggle: toggleWorkspace,
@@ -472,8 +474,12 @@ function ChatPane({ view, resumes, setResume }: {
     trackWorkspace,
   } = useWorkspaceTree(workspaces, sidebarOpen, primary,
     readingChat && snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && prefs.active === view ? snapshot : undefined,
-    // The folders of the chats on screen are read first after launch.
-    [workspaceId || prefs.panes.primary?.workspaceId, prefs.split ? prefs.panes.secondary?.workspaceId : undefined].filter((id): id is string => !!id && id !== SPECIAL_TAB_WORKSPACE));
+    // Keep folders open in this window or any background Lectern window on the fast scan cadence.
+    [...new Set([
+      workspaceId || prefs.panes.primary?.workspaceId,
+      prefs.split ? prefs.panes.secondary?.workspaceId : undefined,
+      ...windowRoster.flatMap(entry => entry.tabs.map(tab => tab.workspaceId)),
+    ].filter((id): id is string => !!id && id !== SPECIAL_TAB_WORKSPACE))]);
   const discovery = workspaceStates[workspaceId]?.data;
   const workspaceError = workspaceStates[workspaceId]?.error;
   const loading = workspaceStates[workspaceId]?.loading ?? false;
@@ -1106,8 +1112,11 @@ function ChatPane({ view, resumes, setResume }: {
       void window.desktop.listWorkspaces().then(list => { workspacesRef.current = list; setWorkspaces(list); }).catch(() => {});
     });
     const onStorage = (event: StorageEvent) => {
-      if (event.key && (event.key.startsWith("lectern.desktop.") || event.key.startsWith("lectern.conversation-panels."))) {
+      if (!event.key) return;
+      if (event.key.startsWith("lectern.desktop.") || event.key.startsWith("lectern.conversation-panels.")) {
         reloadDesktopThemePreferences();
+      } else if (event.key.startsWith("lectern.sidebar-receipts.v2:")) {
+        syncTreeReceiptsFromStorage(event.key);
       }
     };
     window.addEventListener("storage", onStorage);
@@ -1126,10 +1135,17 @@ function ChatPane({ view, resumes, setResume }: {
     }
     return map;
   }, [windowRoster]);
-  // Completion sound: track every workspace's sessions across all CLIs; only one window plays audio.
+  // Completion sound & unread dot alignment: track every workspace's sessions across all CLIs;
+  // suppress false chimes when switching into already-completed chats, and sync unread marks + chimes together.
   const [soundObservations, setSoundObservations] = useState(() => new Map<string, SidebarStatusObservation>());
   const soundTrackerRef = useRef<CompletionSoundTracker | null>(null);
   if (!soundTrackerRef.current) soundTrackerRef.current = new CompletionSoundTracker();
+  const prevSelectedChatRef = useRef<string | undefined>(undefined);
+  const settlingChatRef = useRef<string | undefined>(undefined);
+  if (chatKey !== prevSelectedChatRef.current) {
+    prevSelectedChatRef.current = chatKey;
+    settlingChatRef.current = chatKey;
+  }
   useEffect(() => {
     if (!primary) return;
     return window.desktop?.onSidebarStatus?.(({ workspaceId: wsId, sessionId: sid, observation }) => {
@@ -1149,6 +1165,7 @@ function ChatPane({ view, resumes, setResume }: {
     const seen = new Set<string>();
     const wsById = new Map(workspaces.map(w => [w.id, w]));
     const visibleSnaps = [snapshot, otherSnapshot];
+    let settledKey: string | undefined;
     const pushSession = (ws: Workspace, session: SessionInfo, scanError?: string, unread?: boolean) => {
       const key = archiveKey(ws.id, session.id);
       if (seen.has(key)) return;
@@ -1158,13 +1175,22 @@ function ChatPane({ view, resumes, setResume }: {
       const state = sessionSidebarState(session, { snapshot: liveSnap, observation, scanError, unread, agent: ws.agent });
       const lastMessage = liveSnap?.messages?.at(-1);
       const interrupted = (lastMessage?.role === "assistant" && lastMessage.interrupted === true) || observation?.interrupted === true;
+      const liveCompletedOffset = liveSnap && liveSnap.status === "idle" && !liveSnap.background && !interrupted
+        && lastMessage?.role === "assistant" && lastMessage.status !== "streaming" && liveSnap.transcriptPosition
+        ? liveSnap.transcriptPosition.offset : observation?.completedReplyOffset;
+      const isSettling = settlingChatRef.current === key;
+      if (isSettling && liveSnap && liveSnap.status !== "connecting") settledKey = key;
+      // Suppress chimes when switching into an existing session or receiving a freshly attached reader's initial state.
+      const suppressTransition = isSettling || (!liveSnap && observation?.initial === true);
       inputs.push({
         key,
         cli: cliOf(ws),
         state,
         progress: session.replyProgress,
         transcriptPosition: liveSnap?.transcriptPosition ?? observation?.transcriptPosition,
+        completedReplyOffset: liveCompletedOffset,
         interrupted,
+        suppressTransition,
       });
     };
     for (const ws of workspaces) {
@@ -1185,14 +1211,20 @@ function ChatPane({ view, resumes, setResume }: {
       const ws = wsById.get(wsId);
       if (ws && sid) pushSession(ws, { id: sid, title: "", mapping: "exact", paneId: obs.paneId });
     }
-    const events = soundTrackerRef.current!.observe(inputs, { enabled: prefs.completionSound && isAudioHost, ready: loaded });
+    const events = soundTrackerRef.current!.observe(inputs, { enabled: true, ready: loaded });
+    if (settledKey && settlingChatRef.current === settledKey) settlingChatRef.current = undefined;
     for (const event of events) {
-      if (playCompletionSound(event.cli)) {
-        const [wsId, sid] = event.key.split("\n");
+      const [wsId, sid] = event.key.split("\n");
+      const ws = wsById.get(wsId);
+      const readingHere = windowReadable && readingChat && snapshot?.workspaceId === wsId && snapshot?.sessionId === sid && prefs.active === view;
+      if (ws && sid && !readingHere && event.position) {
+        markLiveCompletionUnread(ws, sid, event.position);
+      }
+      if (prefs.completionSound && isAudioHost && playCompletionSound(event.cli)) {
         reportDiagnostic({ kind: "action", message: "completion sound played", workspaceId: wsId, sessionId: sid, data: { cli: event.cli } });
       }
     }
-  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, prefs.completionSound, isAudioHost]);
+  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, prefs.completionSound, prefs.active, isAudioHost, windowReadable, readingChat, view]);
   // Settings / Usage focus mode: temporarily collapse the project sidebar while viewing a full-page Settings or Usage tab.
   const activeSpecialTab = primary ? specialTabKind(prefs.panes[prefs.split ? prefs.active : "primary"]) : undefined;
   const sidebarBeforeSpecial = useRef<boolean | null>(null);

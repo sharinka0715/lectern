@@ -10,6 +10,8 @@ interface Reader {
   opening?: Promise<SessionSnapshot>;
   shownAt: number;
   sidebarStatus?: SidebarStatusUpdate;
+  /** True once this reader has emitted at least one live status observation. */
+  hasEmittedStatus?: boolean;
   /** Read ahead because the user pointed at it; not shown yet. */
   speculative?: boolean;
 }
@@ -101,10 +103,16 @@ export class SessionViews {
     const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
     const lastMessage = snapshot.messages.at(-1);
     const interrupted = lastMessage?.role === 'assistant' && lastMessage.interrupted === true;
+    const completedReplyOffset = status === 'idle' && !background && !interrupted
+      && lastMessage?.role === 'assistant' && lastMessage.status !== 'streaming' && snapshot.transcriptPosition
+      ? snapshot.transcriptPosition.offset : undefined;
+    const isInitial = !reader.hasEmittedStatus;
     const observation = paneId && status !== 'connecting' && status !== 'offline'
       ? { paneId, status, navigationStatus, navigationStatusDetail, ...(sleeping && { sleeping: true }), background,
         ...(background && snapshot.backgroundWork && { backgroundWork: snapshot.backgroundWork }),
         ...(interrupted && { interrupted: true }),
+        ...(isInitial && { initial: true }),
+        ...(completedReplyOffset !== undefined && { completedReplyOffset }),
         ...(snapshot.transcriptPosition && { transcriptPosition: snapshot.transcriptPosition }),
         error, at } : undefined;
     const previous = reader.sidebarStatus?.observation;
@@ -115,9 +123,11 @@ export class SessionViews {
         previous?.sleeping === observation?.sleeping &&
         previous?.background === observation?.background && previous?.error === observation?.error &&
         previous?.interrupted === observation?.interrupted &&
+        previous?.completedReplyOffset === observation?.completedReplyOffset &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&
         before?.unknownShells === after?.unknownShells) return;
+    if (observation) reader.hasEmittedStatus = true;
     const update = { workspaceId, sessionId, observation };
     reader.sidebarStatus = observation ? update : undefined;
     this.emitSidebarStatus(update);

@@ -52,6 +52,8 @@ import { loadWindowColors, saveWindowColors, validateWindowColors } from './wind
 import { configureDiagnostics, diagnostic, errorDetails, getDiagnosticsInfo, setDiagnosticContent, flushDiagnostics, closeDiagnostics } from '../diagnostics';
 
 app.setName('Lectern');
+// Allow completion chimes to play even when all Lectern windows are minimized, occluded, or hidden in the background.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (process.platform === 'win32') app.setAppUserModelId('dev.lectern.desktop');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } },

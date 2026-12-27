@@ -11,13 +11,19 @@ export interface CompletionTrackInput {
   progress?: { inode: string; offset: number; completedThrough?: number; reset?: boolean };
   /** Active snapshot transcript position (used to avoid double-chiming when discovery catches up). */
   transcriptPosition?: { inode: string; offset: number };
+  /** Live reader proven finished reply offset (from SessionViews observation or live snapshot). */
+  completedReplyOffset?: number;
   /** True when the latest assistant message on an active snapshot was interrupted by the user. */
   interrupted?: boolean;
+  /** True when the session was just selected/switched to or received a reader's initial snapshot (sync state silently, never chime). */
+  suppressTransition?: boolean;
 }
 
 export interface CompletionSoundEvent {
   key: string;
   cli: CliKind;
+  /** Transcript position of the newly finished reply, when known (used to align unread blue dots in the same tick). */
+  position?: { inode: string; offset: number };
 }
 
 interface SessionRecord {
@@ -66,11 +72,14 @@ export class CompletionSoundTracker {
       const phase = soundPhaseOf(input.state);
       const prev = this.sessions.get(input.key);
       const inode = input.progress?.inode ?? input.transcriptPosition?.inode;
-      const completed = input.progress?.completedThrough;
+      const completed = Math.max(input.progress?.completedThrough ?? -1, input.completedReplyOffset ?? -1);
+      const completedOffset = completed >= 0 ? completed : undefined;
+      const eofOffset = Math.max(input.progress?.offset ?? 0, input.transcriptPosition?.offset ?? 0);
       const snapOffset = input.transcriptPosition?.offset;
 
       if (!prev) {
-        const initialCompleted = Math.max(completed ?? 0, phase === "idle" ? (snapOffset ?? 0) : 0);
+        // Seed with all bytes already present on disk/snapshot so existing replies never false-fire later.
+        const initialCompleted = Math.max(completedOffset ?? 0, eofOffset);
         this.sessions.set(input.key, { phase, inode, seenCompleted: initialCompleted });
         continue;
       }
@@ -80,12 +89,12 @@ export class CompletionSoundTracker {
       if (phase === "unknown") continue;
 
       const sameInode = !prev.inode || !inode || prev.inode === inode;
-      const progressAdvanced = completed !== undefined
-        && ((sameInode && completed > prev.seenCompleted) || (!sameInode && input.progress?.reset === true));
+      const progressAdvanced = completedOffset !== undefined
+        && ((sameInode && completedOffset > prev.seenCompleted) || (!sameInode && input.progress?.reset === true));
       const inCatchupWindow = prev.lastChimedAt !== undefined && now - prev.lastChimedAt >= 0 && now - prev.lastChimedAt < DISCOVERY_CATCHUP_MS;
 
       let fired = false;
-      if (canEmit && phase === "idle" && !input.interrupted) {
+      if (canEmit && phase === "idle" && !input.interrupted && !input.suppressTransition) {
         if (prev.phase === "working") {
           fired = true;
         } else if (progressAdvanced && !inCatchupWindow && (prev.phase === "idle" || prev.phase === "waiting" || prev.phase === "background")) {
@@ -93,14 +102,18 @@ export class CompletionSoundTracker {
         }
       }
 
-      if (fired) events.push({ key: input.key, cli: input.cli });
+      if (fired) {
+        const eventOffset = completedOffset ?? snapOffset ?? input.progress?.offset;
+        const position = inode && eventOffset !== undefined ? { inode, offset: eventOffset } : undefined;
+        events.push({ key: input.key, cli: input.cli, ...(position && { position }) });
+      }
 
       const nextInode = inode ?? prev.inode;
       const baseCompleted = nextInode && prev.inode && nextInode !== prev.inode ? 0 : prev.seenCompleted;
       const nextCompleted = Math.max(
         baseCompleted,
-        completed ?? 0,
-        fired && snapOffset !== undefined ? snapOffset : 0,
+        completedOffset ?? 0,
+        phase === "idle" ? eofOffset : 0,
       );
       const nextChimedAt = fired ? now : phase === "working" ? undefined : prev.lastChimedAt;
       this.sessions.set(input.key, { phase, inode: nextInode, seenCompleted: nextCompleted, lastChimedAt: nextChimedAt });

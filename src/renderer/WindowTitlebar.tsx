@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type DragEvent } from "react";
+import { memo, useEffect, useMemo, useState, type DragEvent } from "react";
 import { Columns2, Plus } from "lucide-react";
 import type { SessionSnapshot, Workspace } from "../shared/types";
 import {
@@ -75,6 +75,17 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
   const detail = chatTitle && workspace ? workspace.name : undefined;
   const canSplit = state.split || state.tabs.primary.length > 1 || ordered.length > 0;
   const [barDropOver, setBarDropOver] = useState(false);
+  useEffect(() => {
+    const clear = () => setBarDropOver(false);
+    window.addEventListener(chatDroppedEvent, clear);
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    return () => {
+      window.removeEventListener(chatDroppedEvent, clear);
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("drop", clear);
+    };
+  }, []);
   const titlebarDragOver = (event: DragEvent<HTMLElement>) => {
     if (!event.dataTransfer.types.includes(chatDragType)) return;
     event.preventDefault();
