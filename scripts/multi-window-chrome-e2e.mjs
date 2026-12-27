@@ -49,7 +49,8 @@ try {
   await page.waitForFunction(() => !document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed'));
 
   // 4. Settings tab auto-collapses left project sidebar and restores it on return
-  await page.locator('.sidebar-footer-btn').click();
+  assert.equal(await page.locator('.sidebar-footer .sidebar-footer-btn').count(), 5, 'sidebar footer expands all 5 utility buttons');
+  await page.locator('.sidebar-footer').getByRole('button', { name: '界面与连接设置', exact: true }).click();
   await page.locator('.settings-stream').waitFor();
   await page.locator('.app-shell.sidebar-collapsed').waitFor();
   // Verify completion sound setting defaults off, previews all 3 harnesses without CSP/page errors, and persists.

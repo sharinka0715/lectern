@@ -189,7 +189,7 @@
   margin-top: calc(15 * var(--ui-px, 1px) - 7px);
 }
 
-/* Quiet sidebar footer (no divider line, 12px top breathing room). */
+/* Quiet sidebar footer (5 direct utility buttons on the left + clickable version label on the right). */
 .sidebar-footer {
   flex: none;
   display: flex;
@@ -200,31 +200,43 @@
   margin-top: 8px;
   padding: 0 2px;
 }
-.sidebar-footer-btn {
+.sidebar-footer-actions {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: calc(28 * var(--ui-px));
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--rail-muted);
-  font-size: var(--text-label);
-  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
+  gap: 2px;
 }
-.sidebar-footer-btn:hover { color: var(--rail-text); background: var(--rail-hover); }
-.sidebar-footer-btn[aria-pressed="true"] { color: var(--rail-text); background: var(--rail-selected); }
-.sidebar-footer-more {
+.sidebar-footer-btn {
   display: grid;
   place-items: center;
-  width: 28px;
+  width: calc(28 * var(--ui-px));
   height: calc(28 * var(--ui-px));
   padding: 0;
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--rail-muted);
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-.sidebar-footer-more:hover { color: var(--rail-text); background: var(--rail-hover); }
+.sidebar-footer-btn:hover { color: var(--rail-text); background: var(--rail-hover); }
+.sidebar-footer-btn[aria-pressed="true"] { color: var(--rail-text); background: var(--rail-selected); }
+.sidebar-footer-version {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: calc(24 * var(--ui-px));
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--rail-muted);
+  opacity: 0.78;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--dur-1) ease, color var(--dur-1) ease, opacity var(--dur-1) ease;
+}
+.sidebar-footer-version:hover { opacity: 1; color: var(--rail-text); background: var(--rail-hover); }
 
 /* Centered quiet sidebar collapse handle: tucked flush inside the sidebar's right edge when expanded
    (never protruding into the conversation's .turn-rail), and seated inside its own 18px in-flow left rail

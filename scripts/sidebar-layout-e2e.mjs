@@ -541,7 +541,7 @@ try {
   await expectSidebarWidth(480);
 
   // Settings TOC shares the exact same width & drag range with the main left sidebar.
-  await page.locator('.sidebar-footer-btn').click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: '界面与连接设置', exact: true }).click();
   const settingsToc = page.locator('.settings-toc-shell');
   const settingsSep = settingsToc.locator('.sidebar-separator');
   await settingsToc.waitFor();

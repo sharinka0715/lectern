@@ -19,19 +19,19 @@ try {
   app = await _electron.launch({ executablePath, args: executablePath ? demo : ['.', ...demo], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
-  // The version is available on the sidebar footer "⋯" menu trigger and inside the release notes menu item.
-  const footerMore = page.locator(`.sidebar-footer .sidebar-footer-more[data-version="${version}"]`);
-  await footerMore.waitFor();
+  // The sidebar footer exposes the 5 direct utility buttons and the running version badge.
+  const versionBadge = page.locator(`.sidebar-footer .sidebar-footer-version[data-version="${version}"]`);
+  await versionBadge.waitFor();
+  assert.equal(await page.locator('.sidebar-footer .sidebar-footer-btn').count(), 5, '5 direct utility buttons in sidebar footer');
   const openFooterItem = async name => {
-    await footerMore.click();
-    await page.locator('.context-menu').getByRole('menuitem', { name }).click();
+    await page.locator('.sidebar-footer').getByRole('button', { name, exact: true }).click();
   };
-  await openFooterItem(/更新说明/);
+  await versionBadge.click();
   const dialog = page.getByRole('dialog', { name: '更新说明' });
   await dialog.waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
-  await openFooterItem(/更新说明/);
+  await openFooterItem('更新说明');
   await dialog.waitFor();
   const headings = await dialog.locator('.release-note h3').allTextContents();
   // At most one pending entry (next release, version not bumped yet) may precede it.
@@ -67,7 +67,7 @@ try {
   /** A click on the backdrop beside the dialog. */
   const outside = async () => { const view = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     await page.mouse.click(view.width - 8, Math.round(view.height / 2)); };
-  await openFooterItem(/更新说明/);
+  await openFooterItem('更新说明');
   await dialog.waitFor();
   const notes = await bars(dialog);
   assert.ok(notes.scrolls && notes.top <= 1 && notes.focused, `release notes: the title stays at the top while the notes scroll (${JSON.stringify(notes)})`);
@@ -75,7 +75,7 @@ try {
   await dialog.waitFor({ state: 'detached' });
 
   // The guide: groups of sections with contents at the left; an entry scrolls to its section and is marked.
-  await openFooterItem(/使用说明/);
+  await openFooterItem('使用说明');
   const guide = page.getByRole('dialog', { name: '使用说明' });
   await guide.waitFor();
   assert.equal(await guide.locator('.help-sections > section').count(), 12, 'twelve sections');

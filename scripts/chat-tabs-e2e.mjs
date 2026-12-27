@@ -314,8 +314,7 @@ try {
   await page.getByRole('region', { name: '设置', exact: true }).waitFor({ state: 'detached' });
   await expectTabs('primary', ['05', '03'], '03', 'Ctrl/Cmd+W closes the Settings tab');
   // Behind a modal dialog, Ctrl/Cmd+W closes no tab.
-  await page.locator('.sidebar-footer .sidebar-footer-more').click();
-  await page.getByRole('menuitem', { name: '使用说明', exact: true }).click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: '使用说明', exact: true }).click();
   const helpDialog = page.getByRole('dialog', { name: '使用说明' });
   await helpDialog.waitFor();
   await page.keyboard.press(modW);

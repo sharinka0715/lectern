@@ -344,8 +344,7 @@ try {
   // Exercise the actual diagnostic controls. This run uses only the isolated
   // demo workspace; its persistent test-results log directory is never shared
   // with the user's normal app profile or native Claude integration tests.
-  await page.locator('.sidebar-footer .sidebar-footer-more').click();
-  await page.getByRole('menuitem', { name: /诊断日志/ }).click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: '诊断日志', exact: true }).click();
   const diagnosticsDialog = page.getByRole('dialog', { name: '诊断日志', exact: true });
   await diagnosticsDialog.waitFor();
   const contentToggle = diagnosticsDialog.getByRole('switch', { name: '记录原屏与 JSONL 内容' });
@@ -368,8 +367,7 @@ try {
     const answer = [...document.querySelectorAll('.message-assistant[data-source="jsonl"]')].at(-1);
     return answer?.textContent.includes('LECTERN_E2E_METADATA_ONLY') && !document.querySelector('textarea')?.matches(':disabled, [aria-disabled="true"]');
   });
-  await page.locator('.sidebar-footer .sidebar-footer-more').click();
-  await page.getByRole('menuitem', { name: /诊断日志/ }).click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: '诊断日志', exact: true }).click();
   await contentToggle.waitFor();
   assert.equal(await contentToggle.isChecked(), false);
   await contentToggle.click();

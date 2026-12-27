@@ -57,7 +57,9 @@ try {
   await sidebar.getByRole('button', { name: /New conversation/ }).first().waitFor();
   await sidebar.getByRole('radiogroup', { name: 'Sidebar view', exact: true }).waitFor();
   await sidebar.getByText('Product Studio').first().waitFor();
-  await sidebar.getByRole('button', { name: 'Usage, guide & version', exact: true }).waitFor();
+  for (const label of ['Usage', 'Interface and connection settings', 'User guide', 'Diagnostic logs', "What's new"]) {
+    await sidebar.getByRole('button', { name: label, exact: true }).waitFor();
+  }
   await page.getByRole('textbox', { name: 'Message to Claude' }).waitFor();
   assert.ok((await menuLabels(app)).includes('Edit'), 'the application menu is in English');
   await page.waitForTimeout(500);
@@ -88,8 +90,7 @@ try {
 
   console.log('stage: welcome screen');
   // Release notes in English, falling back to Chinese only where a pending item has no translation.
-  await page.locator('.sidebar-footer-more').click();
-  await page.getByRole('menuitem', { name: /What's new/ }).click();
+  await page.locator('.sidebar-footer').getByRole('button', { name: "What's new", exact: true }).click();
   const notes = page.getByRole('dialog', { name: 'What\'s new' });
   await notes.waitFor();
   await page.waitForTimeout(400);

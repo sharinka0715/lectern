@@ -13,7 +13,7 @@ import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnec
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
 import { compareSidebarSessions } from "./sidebar-status";
 import { tabLabel, tabTitle } from "./chat-tabs";
-import { ChartColumn, Columns2, Download, Ellipsis, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
+import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
 import { HarnessSwitch, type HarnessView } from "./HarnessSwitch";
 import { ServerPlusIcon } from "./ServerPlusIcon";
@@ -2616,17 +2616,6 @@ function ChatPane({ view, resumes, setResume }: {
     ];
     showContextMenu(event, entries, t("workbench.moreActions"));
   };
-  const openSidebarFooterMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const entries: (MenuEntry | false | "separator")[] = [
-      { label: t("usage.tab"), icon: <ChartColumn size={14} />, onSelect: () => openUsageTab() },
-      { label: t("app.guide"), icon: <CircleHelp size={14} />, onSelect: () => setHelpOpen(true) },
-      { label: t("app.diagnostics"), icon: <Bug size={14} />, onSelect: () => setDiagnosticsOpen(true) },
-      { label: t("app.releaseNotes"), icon: <Sparkles size={14} />, hint: info.version ? `v${info.version}` : undefined, onSelect: () => setReleaseNotesOpen(true) },
-      !info.demo && "separator",
-      !info.demo && { label: t("update.menuCheck"), icon: <Download size={14} />, onSelect: checkForUpdatesFromMenu },
-    ];
-    showContextMenu(event, entries, t("workbench.sidebarFooterMore"));
-  };
   const content = (
     <div data-platform={info.platform} className={`app-shell${primary ? "" : " desk-secondary"}${sidebarOpen ? "" : " sidebar-collapsed"}`}>
       <div className="conversation-layout">
@@ -2690,27 +2679,67 @@ function ChatPane({ view, resumes, setResume }: {
           menuActions={stableMenuActions}
         />
         <div className="sidebar-footer">
-          <button
-            type="button"
-            className="sidebar-footer-btn"
-            aria-label={t("app.settingsTitle")}
-            aria-pressed={specialTabKind(visibleSelection) === "settings"}
-            onClick={stableHandlers.onSettings}
-          >
-            <Settings2 size={15} aria-hidden="true" />
-            <span>{t("prefs.title")}</span>
-          </button>
-          <button
-            type="button"
-            className="sidebar-footer-more"
-            aria-label={t("workbench.sidebarFooterMore")}
-            aria-haspopup="menu"
-            data-version={info.version || undefined}
-            {...tip(t("workbench.sidebarFooterMore"), info.version ? `v${info.version}` : undefined)}
-            onClick={openSidebarFooterMenu}
-          >
-            <Ellipsis size={15} aria-hidden="true" />
-          </button>
+          <div className="sidebar-footer-actions">
+            <button
+              type="button"
+              className="sidebar-footer-btn"
+              aria-label={t("usage.tab")}
+              aria-pressed={specialTabKind(visibleSelection) === "usage"}
+              {...tip(t("usage.tab"), t("app.usageTitle"))}
+              onClick={() => openUsageTab()}
+            >
+              <ChartColumn size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-footer-btn"
+              aria-label={t("app.settingsTitle")}
+              aria-pressed={specialTabKind(visibleSelection) === "settings"}
+              {...tip(t("app.settings"), t("app.settingsTitle"))}
+              onClick={stableHandlers.onSettings}
+            >
+              <Settings2 size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-footer-btn"
+              aria-label={t("app.guide")}
+              {...tip(t("app.guide"))}
+              onClick={() => setHelpOpen(true)}
+            >
+              <CircleHelp size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-footer-btn"
+              aria-label={t("app.diagnostics")}
+              {...tip(t("app.diagnostics"), t("app.diagnosticsTitle"))}
+              onClick={() => setDiagnosticsOpen(true)}
+            >
+              <Bug size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-footer-btn"
+              aria-label={t("app.releaseNotes")}
+              {...tip(t("app.releaseNotes"), [t("app.releaseNotesTitle"), info.version && t("workbench.versionTip", { version: info.version })].filter(Boolean).join("\n"))}
+              onClick={() => setReleaseNotesOpen(true)}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+            </button>
+          </div>
+          {info.version && (
+            <button
+              type="button"
+              className="sidebar-footer-version"
+              data-version={info.version}
+              aria-label={t("workbench.versionTip", { version: info.version })}
+              {...tip(t("workbench.versionTip", { version: info.version }), t("app.releaseNotesTitle"))}
+              onClick={() => setReleaseNotesOpen(true)}
+            >
+              v{info.version}
+            </button>
+          )}
         </div>
       </ResizableSidebar>}
 
