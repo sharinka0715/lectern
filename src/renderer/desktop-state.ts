@@ -239,6 +239,8 @@ export interface DesktopState extends ChatLayout, PreviewSettings {
   historyPageMiB: number;
   showCacheTtl: boolean;
   showSubscriptionQuota: boolean;
+  /** Play a distinct chime when a reply completely finishes (no background tasks running); off by default. */
+  completionSound: boolean;
   /** The zone of the 7d refill time and replies' end times: "" this computer's, "machine" each conversation's machine's
    * own (quota-time.ts MACHINE_ZONE), or a whole-hour UTC offset as IANA's Etc/GMT zone ("Etc/GMT-8" is UTC+8). A
    * region's zone saved before ("Asia/Shanghai") is read as its offset now (zonePreference). */
@@ -300,6 +302,7 @@ export const defaultAppearance = {
   showThinkingAsText: false,
   showCacheTtl: true,
   showSubscriptionQuota: true,
+  completionSound: false,
   quotaTimeZone: "",
 } as const;
 export const defaultSessionOptions = { settingSwitch: "inline", enableWorkflows: true, promptCacheTtlPreset: "default", dialogHooks: false, codexAsyncQuestions: true, warnSettingsOverrides: true, defaultLaunchMode: defaultLaunchModes(), autoCompactThresholds: defaultAutoCompactThresholds() } as const;
@@ -559,6 +562,7 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       historyPageMiB: historyPageSizeMiB(p.historyPageMiB),
       showCacheTtl: p.showCacheTtl !== false,
       showSubscriptionQuota: p.showSubscriptionQuota !== false,
+      completionSound: p.completionSound === true,
       quotaTimeZone: zonePreference(p.quotaTimeZone),
       sidebarOpen: p.sidebarOpen !== false,
       sidebarSort: p.sidebarSort === "recent" || p.sidebarSort === "priority" ? p.sidebarSort : defaults.sidebarSort,

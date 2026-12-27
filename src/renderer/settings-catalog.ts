@@ -116,6 +116,7 @@ export type SettingItemId =
   | "showThinkingAsText"
   | "showCacheTtl"
   | "showSubscriptionQuota"
+  | "completionSound"
   | "quotaTimeZone"
   | "previewSettings"
   | "historyPageMiB"
@@ -340,6 +341,17 @@ export const SETTING_ITEMS: readonly SettingItemMeta[] = [
     keywords: ["quota", "subscription", "billing", "5h", "7d", "usage", "status"],
     isModified: s => s.showSubscriptionQuota !== defaultAppearance.showSubscriptionQuota,
     reset: () => setDesktop({ showSubscriptionQuota: defaultAppearance.showSubscriptionQuota }),
+  },
+  {
+    id: "completionSound",
+    category: "chat",
+    subsection: "chat.messages",
+    common: true,
+    titleKey: "prefs.completionSound",
+    descKeys: ["prefs.completionSoundHelp"],
+    keywords: ["sound", "audio", "chime", "bell", "ring", "tone", "notification", "complete", "done", "finish"],
+    isModified: s => s.completionSound !== defaultAppearance.completionSound,
+    reset: () => setDesktop({ completionSound: defaultAppearance.completionSound }),
   },
   {
     id: "quotaTimeZone",

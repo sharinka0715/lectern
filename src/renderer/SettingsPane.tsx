@@ -13,9 +13,13 @@ import {
   Star,
   Text,
   UsersRound,
+  Volume2,
   X,
 } from "lucide-react";
-import type { CliKind } from "../shared/cli-kinds";
+import { SHOWN_CLIS, type CliKind } from "../shared/cli-kinds";
+import { agentLabel } from "./agents";
+import { agentMarks } from "./agent-marks";
+import { previewCompletionSound } from "./completion-sound";
 import { autoCompactEffectPreview, autoCompactThresholdProblem } from "../shared/compact-threshold";
 import type { DialogHookStatus } from "../shared/dialog-hooks";
 import { MAX_HISTORY_PAGE_MIB, MIN_HISTORY_PAGE_MIB } from "../shared/history-paging";
@@ -612,6 +616,40 @@ export function SettingsPane({
               />
               <span>{t("prefs.showQuota")}</span>
             </label>
+          ),
+        };
+      case "completionSound":
+        return {
+          desc: highlightText(t("prefs.completionSoundHelp"), terms),
+          control: (
+            <div className="vsc-sound-setting">
+              <label className="vsc-toggle-row">
+                <input
+                  type="checkbox"
+                  className="switch"
+                  aria-label={t("prefs.completionSound")}
+                  checked={settings.completionSound}
+                  onChange={e => setDesktop({ completionSound: e.currentTarget.checked })}
+                />
+                <span>{t("prefs.completionSound")}</span>
+              </label>
+              <div className="vsc-sound-previews">
+                {SHOWN_CLIS.map(cli => (
+                  <button
+                    key={cli}
+                    type="button"
+                    className="vsc-sound-preview-btn"
+                    data-sound-cli={cli}
+                    aria-label={t("prefs.completionSoundPreview", { cli: agentLabel(cli) })}
+                    onClick={() => previewCompletionSound(cli)}
+                  >
+                    {agentMarks[cli] && <img src={agentMarks[cli]} alt="" draggable={false} />}
+                    <span>{agentLabel(cli)}</span>
+                    <Volume2 size={13} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </div>
           ),
         };
       case "quotaTimeZone":

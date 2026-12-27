@@ -58,8 +58,16 @@ async function restart() {
   await launch();
 }
 
+async function ensureSidebarOpen() {
+  const sidebar = shell().locator('#workspace-sidebar');
+  if (await sidebar.isVisible()) return;
+  await shell().locator('.nav-handle').click();
+  await sidebar.waitFor({ state: 'visible' });
+}
+
 // Demo creates a new session on every launch, while the profile keeps the old selection.
 async function openDemoChat() {
+  await ensureSidebarOpen();
   const sidebar = shell().locator('.sidebar-tree');
   const folder = sidebar.locator('.workspace-row[data-workspace-id="demo-local"] .workspace-toggle');
   if (await folder.getAttribute('aria-expanded') === 'false') await folder.click();
@@ -70,8 +78,11 @@ async function openDemoChat() {
 }
 
 async function openSettings() {
-  await shell().getByRole('button', { name: '界面与连接设置', exact: true }).click();
-  await settings().waitFor();
+  if (!await settings().isVisible()) {
+    await ensureSidebarOpen();
+    await shell().getByRole('button', { name: '界面与连接设置', exact: true }).click();
+    await settings().waitFor();
+  }
   await settings().locator('nav').getByRole('button', { name: '外观与界面', exact: true }).click();
 }
 

@@ -45,6 +45,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Added a 4-state sidebar harness switcher (All / Claude / Antigravity / Codex) with a centered collapse handle and auto-collapse for Settings and Usage.'],
       ['支持在工作目录中直接渲染预览本地与 SSH 的 HTML 文件，默认加载外部 CDN 与相对路径资源，并可随时切换源码视图。',
         'Added rendered HTML preview for local and SSH files with relative assets, external CDN support, and instant source toggle.'],
+      ['新增回复完成提示音（默认关闭，可在设置中开启与试听），Claude Code、Antigravity 与 Codex 音色不同，后台任务运行时不触发。',
+        'Added optional per-CLI reply completion chimes (Claude Code, Antigravity, Codex) with Settings preview; suppressed while background tasks run.'],
     ],
     fixes: [
       ['重构 Antigravity 与 Codex 多段“执行过程”折叠逻辑，长对话穿插巡检或后台唤醒时保留正式回复，仅将短等待过渡句并入对应过程段。',

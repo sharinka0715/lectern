@@ -198,6 +198,14 @@ function broadcast(channel: string, ...args: unknown[]) {
   }
 }
 
+function broadcastExcept(excludeWindowId: string, channel: string, ...args: unknown[]) {
+  for (const [windowId, win] of managedWindows) {
+    if (windowId !== excludeWindowId && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, ...args);
+    }
+  }
+}
+
 function broadcastRoster() {
   broadcast('lectern:windows-changed', windowCoordinator.roster());
 }
@@ -749,11 +757,6 @@ async function boot() {
     },
     reportRendererDiagnostic: value => reportRenderer(value),
     listWorkspaces: () => controller.store.list(),
-    enableHistoryScan: async id => {
-      const saved = await controller.enableHistoryScan(id);
-      broadcast('lectern:workspaces-changed');
-      return saved;
-    },
     discoverHistoryProjects: target => {
       if (demo) throw new Error(t('main.demoNoHistoryScan'));
       if (sshOnly(process.platform) && target?.kind !== 'ssh') throw new Error(sshOnlyMessage());
@@ -799,26 +802,6 @@ async function boot() {
         line: typeof options.line === 'number' && Number.isInteger(options.line) && options.line > 0 ? options.line : undefined,
       } : undefined,
     ),
-    saveWorkspace: async w => {
-      if (demo) throw new Error(t('main.demoIsolatedOnly'));
-      validateWorkspace(w);
-      if (sshOnly(process.platform) && w.kind !== 'ssh') throw new Error(sshOnlyMessage());
-      artifactAccess.reset();
-      attachmentThumbnails.clear();
-      const previous = controller.store.list().find(workspace => workspace.id === w.id);
-      controllers.releaseWorkspace(w.id, !!previous && sessionSettingsTarget(previous) === sessionSettingsTarget(w));
-      const saved = await controller.saveWorkspace(w);
-      broadcast('lectern:workspaces-changed');
-      return saved;
-    },
-    removeWorkspace: async id => {
-      if (demo) throw new Error(t('main.demoFolderManaged'));
-      artifactAccess.reset();
-      attachmentThumbnails.clear();
-      controllers.releaseWorkspace(id);
-      await controller.removeWorkspace(id);
-      broadcast('lectern:workspaces-changed');
-    },
     previewMessageAttachment: async (ws, sid, id) => {
       const { attachment, check } = openedAttachment(ws, sid, id);
       const preview = await attachmentPreview(attachment, (name, bytes) => htmlPreviews.registerInline(name, bytes));
@@ -1135,6 +1118,31 @@ async function boot() {
     closeCurrentWindow: sender => {
       const win = managedWindows.get(sender.windowId);
       if (win && !win.isDestroyed()) win.close();
+    },
+    enableHistoryScan: async (sender, id) => {
+      const saved = await controller.enableHistoryScan(id);
+      broadcastExcept(sender.windowId, 'lectern:workspaces-changed');
+      return saved;
+    },
+    saveWorkspace: async (sender, w) => {
+      if (demo) throw new Error(t('main.demoIsolatedOnly'));
+      validateWorkspace(w);
+      if (sshOnly(process.platform) && w.kind !== 'ssh') throw new Error(sshOnlyMessage());
+      artifactAccess.reset();
+      attachmentThumbnails.clear();
+      const previous = controller.store.list().find(workspace => workspace.id === w.id);
+      controllers.releaseWorkspace(w.id, !!previous && sessionSettingsTarget(previous) === sessionSettingsTarget(w));
+      const saved = await controller.saveWorkspace(w);
+      broadcastExcept(sender.windowId, 'lectern:workspaces-changed');
+      return saved;
+    },
+    removeWorkspace: async (sender, id) => {
+      if (demo) throw new Error(t('main.demoFolderManaged'));
+      artifactAccess.reset();
+      attachmentThumbnails.clear();
+      controllers.releaseWorkspace(id);
+      await controller.removeWorkspace(id);
+      broadcastExcept(sender.windowId, 'lectern:workspaces-changed');
     },
     completeComposer: (sender, id, view, request, query) => controller.backend.completions.query(controller.store.get(id), viewSlotOf(sender, view), request, query, demo),
     cancelComposerCompletion: (sender, view, request) => controller.backend.completions.cancel(viewSlotOf(sender, view), request),

@@ -16,7 +16,13 @@ try {
   app = await electron.launch({ args: ['.', '--demo'], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
   await page.locator('.message-assistant').first().waitFor();
+  await page.evaluate(() => {
+    window.__cspViolations = [];
+    document.addEventListener('securitypolicyviolation', e => window.__cspViolations.push(`${e.effectiveDirective}: ${e.blockedURI}`));
+  });
   await resizeWindow(app, page, 1360, 900);
 
   // 1. Single Chrome top tab bar, no legacy ActivityBar or per-pane .editor-tabbar
@@ -46,6 +52,17 @@ try {
   await page.locator('.sidebar-footer-btn').click();
   await page.locator('.settings-stream').waitFor();
   await page.locator('.app-shell.sidebar-collapsed').waitFor();
+  // Verify completion sound setting defaults off, previews all 3 harnesses without CSP/page errors, and persists.
+  const soundToggle = page.getByRole('checkbox', { name: '回复完成提示音', exact: true });
+  await soundToggle.waitFor();
+  assert.equal(await soundToggle.isChecked(), false, 'completion sound defaults off');
+  for (const cli of ['claude', 'agy', 'codex']) {
+    await page.locator(`.vsc-sound-preview-btn[data-sound-cli="${cli}"]`).click();
+  }
+  await soundToggle.check();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').completionSound), true);
+  await soundToggle.uncheck();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') ?? '{}').completionSound), false);
   // Close Settings tab -> returns to conversation tab and restores sidebar!
   await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await page.waitForFunction(() => !document.querySelector('.app-shell')?.classList.contains('sidebar-collapsed'));
@@ -132,6 +149,8 @@ try {
   await win2.close();
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor({ state: 'detached' });
   assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).count(), 1, 'Window 1 stays alive with Chat A');
+  assert.deepEqual(pageErrors, [], 'no page errors');
+  assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'no CSP violations (audio assets load cleanly)');
 
   console.log('multi-window-chrome-e2e OK');
 } finally {

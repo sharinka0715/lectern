@@ -55,9 +55,9 @@ try {
   assert.equal((await page.evaluate(() => window.desktop.localeState())).locale, 'en');
   const sidebar = page.locator('.sidebar');
   await sidebar.getByRole('button', { name: /New conversation/ }).first().waitFor();
-  await sidebar.getByRole('toolbar', { name: 'Conversations', exact: true }).waitFor();
+  await sidebar.getByRole('radiogroup', { name: 'Sidebar view', exact: true }).waitFor();
   await sidebar.getByText('Product Studio').first().waitFor();
-  await page.getByRole('button', { name: 'What\'s new', exact: true }).waitFor();
+  await sidebar.getByRole('button', { name: 'Usage, guide & version', exact: true }).waitFor();
   await page.getByRole('textbox', { name: 'Message to Claude' }).waitFor();
   assert.ok((await menuLabels(app)).includes('Edit'), 'the application menu is in English');
   await page.waitForTimeout(500);
@@ -88,7 +88,8 @@ try {
 
   console.log('stage: welcome screen');
   // Release notes in English, falling back to Chinese only where a pending item has no translation.
-  await page.getByRole('button', { name: 'What\'s new', exact: true }).click();
+  await page.locator('.sidebar-footer-more').click();
+  await page.getByRole('menuitem', { name: /What's new/ }).click();
   const notes = page.getByRole('dialog', { name: 'What\'s new' });
   await notes.waitFor();
   await page.waitForTimeout(400);
@@ -126,11 +127,11 @@ try {
   const zhSettings = page.getByRole('region', { name: '设置' });
   await zhSettings.getByRole('heading', { name: '常用设置', exact: true }).waitFor();
   assert.equal(await zhSettings.getByRole('combobox', { name: '界面语言' }).inputValue(), 'zh-CN');
-  await page.locator('.sidebar').getByRole('button', { name: /新建对话/ }).first().waitFor();
   assert.ok((await menuLabels(app)).includes('编辑'), 'the application menu was rebuilt in Chinese');
   await page.screenshot({ path: path.join(shots, 'zh-settings.png') });
   await zhSettings.getByRole('button', { name: '关闭设置' }).click();
   await zhSettings.waitFor({ state: 'detached' });
+  await page.locator('.sidebar').getByRole('button', { name: /新建对话/ }).first().waitFor();
   const input = page.getByRole('textbox', { name: '发送给 Claude 的消息' });
   assert.equal(await input.inputValue(), draft, 'switching language keeps the typed draft (no remount)');
   await page.getByRole('heading', { name: '开始新对话' }).waitFor();

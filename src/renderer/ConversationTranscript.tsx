@@ -329,6 +329,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private keepPosition(viewportResized: boolean) {
     const viewport = this.viewport.current;
     if (!viewport) return;
+    if (this.restore) return;
     // A fold the reader just opened or closed: its row stays put, its content unfolds below it (this resize only).
     const held = this.held;
     this.held = undefined;
@@ -481,9 +482,13 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (element) {
       readingStep("restored", { index: at, messages: messages.length });
       this.restore = undefined;
+      if (this.followLatest) this.props.onFollowLatest(false);
+      this.followLatest = false;
       this.readPlace = { message: element, offset: position.offset, edge: viewport.getBoundingClientRect().top };
       viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - position.offset;
       this.lastScrollTop = viewport.scrollTop;
+      const readingEarlier = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 2;
+      if (this.state.readingEarlier !== readingEarlier) this.setState({ readingEarlier });
       this.recordBottom();
       return;
     }
@@ -579,7 +584,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       if (oldest && !this.props.messages?.some(message => message.recordUuid === oldest)) {
         readingStep("pages dropped", { before: previous.messages?.length ?? 0, after: this.props.messages?.length ?? 0 });
         this.restore = anchor.position;
-        this.restoreRounds = 0;
+        this.restoreRounds = this.restoreStalls = 0;
       }
     }
     this.lastScrollTop = viewport.scrollTop;
@@ -632,6 +637,9 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     const readingEarlier = viewport.scrollHeight - top - viewport.clientHeight > 2;
     // The reader scrolls (a dot of the turn rail, a search match too) before the kept place is back: theirs wins.
     if (this.restore && this.userScrolling) this.restore = undefined;
+    // While restoring a reading position (e.g. a connecting snapshot briefly empties the list or older pages are
+    // loading), programmatic/clamped scroll events must not flip followLatest back to true.
+    if (this.restore) return;
     // A scroll the reader did not make (zoom, a resized window or input box,
     // the browser restoring an offset) keeps the latest message in view.
     if (readingEarlier && this.followLatest && !this.userScrolling) {

@@ -617,7 +617,11 @@ export interface SessionSnapshot {
 export type SidebarStatusObservation = Pick<SessionSnapshot, 'status' | 'paneId' |
   'navigationStatus' | 'navigationStatusDetail' | 'sleeping' | 'background' | 'backgroundWork' | 'error'> & {
   /** When the reader read the screen that gave this status (ms; it is sent again only when the status changes). */
-  at?: number };
+  at?: number;
+  /** True when the latest assistant message was interrupted by the user (Esc / refused permission). */
+  interrupted?: boolean;
+  /** Latest transcript position observed at this status transition (for completion sound deduplication). */
+  transcriptPosition?: TranscriptPosition };
 export interface SidebarStatusUpdate {
   workspaceId: string;
   sessionId: string;

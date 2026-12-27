@@ -57,6 +57,7 @@ import type {
   SessionInfo,
   ChatMessage,
   SessionSnapshot,
+  SidebarStatusObservation,
   WindowRosterEntry,
   WindowTabSummary,
 
@@ -144,6 +145,7 @@ import { defaultSettingsFileFor } from "../shared/launch-defaults";
 import { defaultSettingsFilesState, loadDefaultSettingsFiles, useDefaultSettingsFiles } from "./default-settings-files";
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
+import { CompletionSoundTracker, playCompletionSound, type CompletionTrackInput } from "./completion-sound";
 import { HistoryImportDialog } from "./HistoryImportDialog";
 import type { DiscoverMachine } from "./DiscoverMachinePicker";
 import { confirmAction, ContextMenuHost, showContextMenu, showToast, type MenuEntry } from "./ContextMenu";
@@ -154,6 +156,7 @@ import { findImportedWorkspace } from "./history-import";
 import { sessionSettingsTarget } from "../shared/session-setting-ticket";
 import {
   reportActionError,
+  reportDiagnostic,
   reportSnapshotApplied,
   setDiagnosticContext,
 } from "./diagnostics";
@@ -1082,6 +1085,73 @@ function ChatPane({ view, resumes, setResume }: {
     }
     return map;
   }, [windowRoster]);
+  // Completion sound: track every workspace's sessions across all CLIs; only one window plays audio.
+  const [soundObservations, setSoundObservations] = useState(() => new Map<string, SidebarStatusObservation>());
+  const soundTrackerRef = useRef<CompletionSoundTracker | null>(null);
+  if (!soundTrackerRef.current) soundTrackerRef.current = new CompletionSoundTracker();
+  useEffect(() => {
+    if (!primary) return;
+    return window.desktop?.onSidebarStatus?.(({ workspaceId: wsId, sessionId: sid, observation }) => {
+      setSoundObservations(current => {
+        const key = archiveKey(wsId, sid);
+        if (!observation && !current.has(key)) return current;
+        const next = new Map(current);
+        if (observation) next.set(key, observation); else next.delete(key);
+        return next;
+      });
+    });
+  }, [primary]);
+  const isAudioHost = primary && (!windowRoster.length || windowRoster[0].windowId === currentWindowId());
+  useEffect(() => {
+    if (!primary || !loaded) return;
+    const inputs: CompletionTrackInput[] = [];
+    const seen = new Set<string>();
+    const wsById = new Map(workspaces.map(w => [w.id, w]));
+    const visibleSnaps = [snapshot, otherSnapshot];
+    const pushSession = (ws: Workspace, session: SessionInfo, scanError?: string, unread?: boolean) => {
+      const key = archiveKey(ws.id, session.id);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const liveSnap = visibleSnaps.find(item => item?.workspaceId === ws.id && item.sessionId === session.id);
+      const observation = soundObservations.get(key);
+      const state = sessionSidebarState(session, { snapshot: liveSnap, observation, scanError, unread, agent: ws.agent });
+      const lastMessage = liveSnap?.messages?.at(-1);
+      const interrupted = (lastMessage?.role === "assistant" && lastMessage.interrupted === true) || observation?.interrupted === true;
+      inputs.push({
+        key,
+        cli: cliOf(ws),
+        state,
+        progress: session.replyProgress,
+        transcriptPosition: liveSnap?.transcriptPosition ?? observation?.transcriptPosition,
+        interrupted,
+      });
+    };
+    for (const ws of workspaces) {
+      const entry = workspaceStates[ws.id];
+      for (const session of entry?.data?.sessions ?? []) {
+        pushSession(ws, session, entry?.error, entry?.unreadSessionIds?.has(session.id));
+      }
+    }
+    for (const liveSnap of visibleSnaps) {
+      const ws = liveSnap ? wsById.get(liveSnap.workspaceId) : undefined;
+      if (ws && liveSnap?.sessionId) {
+        pushSession(ws, { id: liveSnap.sessionId, title: "", mapping: "exact", paneId: liveSnap.paneId });
+      }
+    }
+    for (const [key, obs] of soundObservations) {
+      if (seen.has(key)) continue;
+      const [wsId, sid] = key.split("\n");
+      const ws = wsById.get(wsId);
+      if (ws && sid) pushSession(ws, { id: sid, title: "", mapping: "exact", paneId: obs.paneId });
+    }
+    const events = soundTrackerRef.current!.observe(inputs, { enabled: prefs.completionSound && isAudioHost, ready: loaded });
+    for (const event of events) {
+      if (playCompletionSound(event.cli)) {
+        const [wsId, sid] = event.key.split("\n");
+        reportDiagnostic({ kind: "action", message: "completion sound played", workspaceId: wsId, sessionId: sid, data: { cli: event.cli } });
+      }
+    }
+  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, prefs.completionSound, isAudioHost]);
   // Settings / Usage focus mode: temporarily collapse the project sidebar while viewing a full-page Settings or Usage tab.
   const activeSpecialTab = primary ? specialTabKind(prefs.panes[prefs.split ? prefs.active : "primary"]) : undefined;
   const sidebarBeforeSpecial = useRef<boolean | null>(null);
