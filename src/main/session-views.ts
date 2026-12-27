@@ -153,7 +153,6 @@ export class SessionViews {
         previous?.goalNeedsAttention === observation?.goalNeedsAttention &&
         previous?.nonReplyIdle === observation?.nonReplyIdle &&
         previous?.replyKey === observation?.replyKey &&
-        previous?.initial === observation?.initial &&
         previous?.completedReplyOffset === observation?.completedReplyOffset &&
         before?.agents === after?.agents && before?.shells === after?.shells &&
         before?.monitors === after?.monitors && before?.workflows === after?.workflows &&
