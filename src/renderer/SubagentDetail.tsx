@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, Check, CircleAlert, Loader2, Square, Unplug } from 'lucide-react';
 import { runningMs, type ActivityState } from '../shared/activity';
 import type { ChatView, SubagentFile, SubagentTranscript, Workspace } from '../shared/types';
@@ -44,16 +44,22 @@ interface Reading { agentId: string; data?: SubagentTranscript; error?: string }
 /** One subagent's conversation: read every second while it runs, once more when its state changes. */
 function useSubagentTranscript(workspaceId: string, sessionId: string, view: ChatView, agentId: string | undefined, toolUseId: string | undefined, status: ActivityState | undefined, attempt: number, live = true) {
   const [reading, setReading] = useState<Reading>();
+  const revisionRef = useRef<number | undefined>(undefined);
+  const loadedKey = useRef('');
   const pollState = status === 'running' ? 'running' : status === 'unobserved' ? 'unknown' : status ?? 'none';
   useEffect(() => {
     // Not on screen, its conversation's readers are gone: what was read stays.
     if (!agentId || !live) return;
-    let stopped = false, timer = 0, revision: number | undefined;
+    const key = `${workspaceId}\n${sessionId}\n${agentId}\n${toolUseId ?? ''}\n${pollState}\n${attempt}`;
+    // Already read a finished subagent before parking the side panel: keep it without re-reading.
+    if (pollState !== 'running' && pollState !== 'unknown' && loadedKey.current === key && revisionRef.current !== undefined) return;
+    let stopped = false, timer = 0;
     const tick = async () => {
       try {
-        const result = await window.desktop.readSubagent(workspaceId, sessionId, agentId, { revision, toolUseId }, view);
+        const result = await window.desktop.readSubagent(workspaceId, sessionId, agentId, { revision: revisionRef.current, toolUseId }, view);
         if (stopped) return;
-        revision = result.revision;
+        revisionRef.current = result.revision;
+        loadedKey.current = key;
         setReading(previous => ({ agentId, data: { ...result, messages: result.messages ?? (previous?.agentId === agentId ? previous.data?.messages : undefined) } }));
       } catch (error) {
         if (stopped) return;

@@ -2,6 +2,8 @@
    - side (W >= 920px): right column aligned with the 36px conversation context bar;
    - stack (520-919px wide, >= 672px tall): stacked cleanly above chat with draggable horizontal sash;
    - switch (narrow/short pane): overlays cleanly inside the pane. */
+/* Parked per-conversation side panel portals keep aside.side-panel a direct CSS grid item of .conversation-surface. */
+.side-panel-host, .side-panel-slot { display: contents; }
 .side-panel { position: relative; grid-area: panel; flex: none; display: flex; flex-direction: column; width: clamp(340px, 37cqw, 520px);
   min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--side-line); background: var(--side-bg); color: var(--text); --panel-enter-shift: 12px; }
 .side-panel[data-direction="columns"] { flex-direction: row; }

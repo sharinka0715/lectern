@@ -336,12 +336,12 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
         try {
           const result = id === undefined ? await window.desktop.previewInlineImageThumbnail(workspaceId, path!, document)
             : await window.desktop.previewMessageAttachmentThumbnail(workspaceId, sessionId!, id);
-          if (retired) return;
+          if (retired || result.kind !== 'image' || !result.data) return;
           url = imageUrl(result);
           setThumbnail(url);
         } catch { /* 单张图片失败不影响文字或后续缩略图。 */ }
       });
-    }, { root: frame.current?.closest('.conversation-scroll') });
+    }, { root: frame.current?.closest('.conversation-scroll, .artifact-content') });
     observer.observe(frame.current!);
     return () => { retired = true; cancel?.(); observer.disconnect(); if (url) URL.revokeObjectURL(url); };
   }, [workspaceId, path, sessionId, id, document]);

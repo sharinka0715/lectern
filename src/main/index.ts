@@ -42,7 +42,7 @@ import { CliPathsStore } from './cli-paths-store';
 import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
-import { computeDetachedBounds, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
+import { computeDetachedBounds, findTabBarDropTarget, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
 import { maxAttachmentBytes } from '../shared/attachments';
 import { sshOnly, sshOnlyMessage } from '../shared/supported-targets';
@@ -1052,6 +1052,18 @@ async function boot() {
       ...(item.special === 'settings' || item.special === 'usage' ? { special: item.special } : {}),
     };
   };
+  const sanitizeReadingPosition = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.message !== 'string' || typeof item.after !== 'number' || typeof item.offset !== 'number') return undefined;
+    if (!Number.isFinite(item.after) || !Number.isFinite(item.offset)) return undefined;
+    return {
+      message: item.message.slice(0, 512),
+      ...(typeof item.turn === 'string' ? { turn: item.turn.slice(0, 256) } : {}),
+      after: Math.max(0, Math.round(item.after)),
+      offset: Math.round(item.offset),
+    };
+  };
   const senderMethods: Record<string, (sender: ManagedWindowRecord, ...args: any[]) => unknown> = {
     windowReadable: sender => windowReadable(managedWindows.get(sender.windowId)),
     windowBootstrap: sender => sender.bootstrap,
@@ -1059,11 +1071,37 @@ async function boot() {
       if (Array.isArray(tabs) && windowCoordinator.updateTabs(sender.windowId, tabs)) broadcastRoster();
     },
     listWindows: () => windowCoordinator.roster(),
+    holdTabTransfer: (_sender, workspaceId: string, sessionId: string) => {
+      if (typeof workspaceId === 'string' && typeof sessionId === 'string') controllers.holdTransfer(workspaceId, sessionId);
+    },
     detachTabToWindow: (sender, payload: DetachedTabPayload) => {
       const tab = sanitizeTabSummary(payload?.tab);
       if (!tab) throw new Error('Invalid tab');
-      const pt = typeof payload?.screenX === 'number' && typeof payload?.screenY === 'number'
-        ? { x: Math.round(payload.screenX), y: Math.round(payload.screenY) } : undefined;
+      const readingPosition = sanitizeReadingPosition(payload?.readingPosition);
+      const hasCoords = typeof payload?.screenX === 'number' && typeof payload?.screenY === 'number'
+        && Number.isFinite(payload.screenX) && Number.isFinite(payload.screenY) && (payload.screenX !== 0 || payload.screenY !== 0);
+      const pt = hasCoords ? { x: Math.round(payload.screenX!), y: Math.round(payload.screenY!) }
+        : payload?.fromDrag ? screen.getCursorScreenPoint() : undefined;
+      if (pt) {
+        const candidates = [...managedWindows.entries()]
+          .filter(([, win]) => !win.isDestroyed() && !win.isMinimized() && (silentWindows || win.isVisible()))
+          .map(([id, win]) => ({ windowId: id, bounds: win.getBounds(), focused: id === windowCoordinator.focusedWindowId }));
+        const hit = findTabBarDropTarget(pt, candidates, sender.windowId);
+        if (hit) {
+          const targetWin = managedWindows.get(hit.windowId);
+          if (targetWin && !targetWin.isDestroyed()) {
+            if (!tab.special && tab.workspaceId && tab.sessionId) controllers.holdTransfer(tab.workspaceId, tab.sessionId);
+            targetWin.webContents.send('lectern:receive-tab', {
+              tab, sidePanel: payload?.sidePanel, ...(readingPosition ? { readingPosition } : {}), clientX: hit.clientX,
+            });
+            if (!silentWindows) bringForward(targetWin);
+            return { action: 'merged' as const, windowId: hit.windowId };
+          }
+        }
+      }
+      if (payload?.singleTab) return { action: 'noop' as const };
+      if (!tab.special && tab.workspaceId && tab.sessionId) controllers.holdTransfer(tab.workspaceId, tab.sessionId);
+      const initialSnapshot = !tab.special && tab.workspaceId && tab.sessionId ? controllers.peekSnapshot(tab.workspaceId, tab.sessionId) : undefined;
       const display = pt ? screen.getDisplayNearestPoint(pt) : screen.getPrimaryDisplay();
       const sourceWin = managedWindows.get(sender.windowId);
       const sourceSize = sourceWin && !sourceWin.isDestroyed() ? sourceWin.getBounds() : { width: 1120, height: 820 };
@@ -1072,11 +1110,13 @@ async function boot() {
       const bootstrap: WindowBootstrap = {
         windowId, primary: false, initialTab: tab,
         initialSidePanel: payload?.sidePanel,
+        ...(initialSnapshot ? { initialSnapshot } : {}),
+        ...(readingPosition ? { initialReadingPosition: readingPosition } : {}),
         initialSidebarOpen: payload?.sidebarOpen === true,
       };
       const opened = createWindow({ windowId, bootstrap, bounds });
       if (!silentWindows) bringForward(opened);
-      return { windowId };
+      return { action: 'detached' as const, windowId };
     },
     openNewWindow: (_sender, options?: { sidebarOpen?: boolean }) => {
       const display = screen.getPrimaryDisplay();
@@ -1095,13 +1135,17 @@ async function boot() {
       }
       return true;
     },
-    moveTabToWindow: (_sender, targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }) => {
+    moveTabToWindow: (_sender, targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; readingPosition?: unknown; insertIndex?: number; clientX?: number }) => {
       const win = typeof targetWindowId === 'string' ? managedWindows.get(targetWindowId) : undefined;
       const tab = sanitizeTabSummary(payload?.tab);
       if (!win || win.isDestroyed() || !tab) return false;
+      if (!tab.special && tab.workspaceId && tab.sessionId) controllers.holdTransfer(tab.workspaceId, tab.sessionId);
+      const readingPosition = sanitizeReadingPosition(payload?.readingPosition);
       win.webContents.send('lectern:receive-tab', {
         tab, sidePanel: payload?.sidePanel,
+        ...(readingPosition ? { readingPosition } : {}),
         ...(typeof payload?.insertIndex === 'number' && Number.isInteger(payload.insertIndex) && payload.insertIndex >= 0 ? { insertIndex: payload.insertIndex } : {}),
+        ...(typeof payload?.clientX === 'number' && Number.isFinite(payload.clientX) ? { clientX: Math.round(payload.clientX) } : {}),
       });
       bringForward(win);
       return true;

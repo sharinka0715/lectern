@@ -32,6 +32,8 @@ export class SessionViews {
   /** The conversations with a tab across all open windows, merged from openByWindow. */
   private open = new Map<string, { workspace: string; session: string }>();
   private readonly openByWindow = new Map<string, Map<string, { workspace: string; session: string }>>();
+  /** Short-lived pins keeping already-loaded readers alive while a tab moves between windows (zero reload). */
+  private readonly transferHolds = new Map<string, ReturnType<typeof setTimeout>>();
   /** setOpenChats came: until then no reader is let go for having no tab. */
   private openKnown = false;
   private opening?: Promise<void>;
@@ -144,9 +146,35 @@ export class SessionViews {
     opening.then(clear, () => { clear(); if (!reader.views.size) this.forget(reader); });
     return reader;
   }
+  /** Keep an already-loaded reader alive across a cross-window tab tear-off or merge so the destination inherits it without reloading. */
+  holdTransfer(workspace: string, session: string, ttlMs = 15_000) {
+    if (!workspace || !session) return;
+    const readerKey = key(workspace, session);
+    const prev = this.transferHolds.get(readerKey);
+    if (prev) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      this.transferHolds.delete(readerKey);
+      const reader = this.readers.get(readerKey);
+      if (reader && !reader.views.size && this.openKnown && !this.open.has(readerKey)) this.forget(reader);
+    }, ttlMs);
+    timer.unref?.();
+    this.transferHolds.set(readerKey, timer);
+  }
+  private clearTransfer(readerKey: string) {
+    const timer = this.transferHolds.get(readerKey);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.transferHolds.delete(readerKey);
+  }
+  /** Return the reader's already-loaded snapshot (if any) without triggering a fresh read. */
+  peekSnapshot(workspace: string, session: string): SessionSnapshot | undefined {
+    if (!workspace || !session) return undefined;
+    return this.find(workspace, session)?.controller.currentSnapshot;
+  }
   watch(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.view(view);
     const readerKey = key(workspace, session), existing = this.readers.get(readerKey);
+    this.clearTransfer(readerKey);
     const reopening = this.reopeningGoals.get(view);
     this.reopeningGoals.delete(view);
     let previousGoal = reopening?.key === readerKey ? reopening.goal : undefined;
@@ -213,8 +241,8 @@ export class SessionViews {
       if (reader.terminals.delete(view) && snapshot)
         reader.controller.setTerminalVisible(snapshot.workspaceId, snapshot.sessionId, reader.terminals.size > 0);
       if (!reader.views.size) {
-        // Its tab closed: what it read goes with it (opening it again reads it again).
-        if (this.openKnown && !this.open.has(reader.key)) { this.forget(reader); continue; }
+        // Its tab closed: what it read goes with it (unless pinned for an active cross-window tab transfer).
+        if (this.openKnown && !this.open.has(reader.key) && !this.transferHolds.has(reader.key)) { this.forget(reader); continue; }
         reader.shownAt = ++this.clock;
         reader.controller.setBackground(true);
       }
@@ -242,7 +270,7 @@ export class SessionViews {
     this.openKnown = true;
     for (const readerKey of closed) {
       const reader = this.readers.get(readerKey);
-      if (reader && !reader.views.size) this.forget(reader);
+      if (reader && !reader.views.size && !this.transferHolds.has(readerKey)) this.forget(reader);
     }
     for (const reader of this.readers.values()) {
       const kept = merged.has(reader.key);
@@ -259,7 +287,7 @@ export class SessionViews {
     this.open = merged;
     for (const slot of slots) this.release(slot);
     for (const reader of [...this.readers.values()]) {
-      if (!reader.views.size && this.openKnown && !this.open.has(reader.key)) this.forget(reader);
+      if (!reader.views.size && this.openKnown && !this.open.has(reader.key) && !this.transferHolds.has(reader.key)) this.forget(reader);
     }
     this.trim();
   }
@@ -288,7 +316,7 @@ export class SessionViews {
   }
   // Evict the least recently shown cached conversations, saved history first.
   private trim() {
-    const idle = [...this.readers.values()].filter(r => !r.views.size && !this.open.has(r.key))
+    const idle = [...this.readers.values()].filter(r => !r.views.size && !this.open.has(r.key) && !this.transferHolds.has(r.key))
       .sort((a, b) => Number(!!a.controller.currentSnapshot?.paneId) - Number(!!b.controller.currentSnapshot?.paneId) || a.shownAt - b.shownAt);
     for (let excess = this.readers.size - cachedLimit; excess > 0 && idle.length; excess--) this.forget(idle.shift()!);
   }
@@ -329,6 +357,8 @@ export class SessionViews {
   }
   close() {
     // No tab is open until a window says so again (readers still being started for tabs stop there).
+    for (const timer of this.transferHolds.values()) clearTimeout(timer);
+    this.transferHolds.clear();
     this.open = new Map();
     this.openByWindow.clear();
     const views = new Set<ViewSlot>(['primary', 'secondary']);

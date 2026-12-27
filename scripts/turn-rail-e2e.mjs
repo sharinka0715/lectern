@@ -157,6 +157,22 @@ try {
   });
   assert.ok(Math.abs(center.trackMiddle - center.railMiddle) <= 2, `centered beside the conversation: ${JSON.stringify(center)}`);
 
+  // Sidebar collapse & expand handle never overlaps the turn rail.
+  const handleRailGap = () => page.evaluate(() => {
+    const handle = document.querySelector(".nav-handle")?.getBoundingClientRect();
+    const track = document.querySelector('.desk-pane[data-view="primary"] .turn-rail-track')?.getBoundingClientRect();
+    return handle && track ? { handleRight: Math.round(handle.right), trackLeft: Math.round(track.left), gap: Math.round(track.left - handle.right) } : null;
+  });
+  const expandedGap = await handleRailGap();
+  assert.ok(expandedGap && expandedGap.gap >= 4, `expanded nav-handle clear of turn-rail: ${JSON.stringify(expandedGap)}`);
+  await page.locator(".nav-handle").click();
+  await page.locator(".nav-handle.nav-handle-collapsed").waitFor();
+  const collapsedGap = await handleRailGap();
+  assert.ok(collapsedGap && collapsedGap.gap >= 4, `collapsed nav-handle clear of turn-rail: ${JSON.stringify(collapsedGap)}`);
+  await page.screenshot({ path: path.join(output, "collapsed-rail-clear.png") });
+  await page.locator(".nav-handle.nav-handle-collapsed").click();
+  await page.locator("#workspace-sidebar").waitFor({ state: "visible" });
+
   // An older turn: its openings from the index, not loaded yet.
   const first = await hover(0);
   report.first = first;

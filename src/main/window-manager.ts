@@ -7,6 +7,31 @@ export interface WindowRect {
   height: number;
 }
 
+export interface WindowHitCandidate {
+  windowId: string;
+  bounds: WindowRect;
+  focused?: boolean;
+}
+
+/** Hit-test whether a screen cursor drop point lands on another Lectern window's top Chrome tab bar band. */
+export function findTabBarDropTarget(
+  point: { x: number; y: number } | undefined,
+  windows: readonly WindowHitCandidate[],
+  excludeWindowId?: string,
+): { windowId: string; clientX: number } | undefined {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return undefined;
+  const ordered = [...windows]
+    .filter(win => win.windowId !== excludeWindowId && win.bounds.width > 0 && win.bounds.height > 0)
+    .sort((a, b) => Number(!!b.focused) - Number(!!a.focused));
+  for (const win of ordered) {
+    const { x, y, width } = win.bounds;
+    if (point.x >= x - 8 && point.x <= x + width + 8 && point.y >= y - 16 && point.y <= y + 84) {
+      return { windowId: win.windowId, clientX: Math.max(0, Math.min(width, Math.round(point.x - x))) };
+    }
+  }
+  return undefined;
+}
+
 export interface ManagedWindowRecord {
   windowId: string;
   webContentsId: number;

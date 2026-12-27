@@ -346,7 +346,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   flex-direction: column;
   background: color-mix(in srgb, var(--rail) 65%, var(--page-surface));
   box-shadow: inset -1px 0 var(--rail-edge);
-  padding: 0 12px calc(4 * var(--ui-px));
+  padding: 0 14px calc(4 * var(--ui-px)) 12px;
   color: var(--rail-text);
   /* Opened again, its content enters from the left (ResizableSidebar.tsx, panel-entrance.css); closing is at once. */
   --panel-enter-shift: -8px;

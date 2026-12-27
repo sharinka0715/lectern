@@ -17,8 +17,10 @@ const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profil
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LECTERN_DEV_URL;
 const executablePath = process.argv[2];
-// Files are thumbnailed on their machine: sips on macOS, python3 with Pillow elsewhere. Embedded images need neither.
-const fileThumbnails = process.platform === 'darwin' || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
+// Files are thumbnailed on their machine: sips on macOS, python3 with Pillow or ffmpeg elsewhere. Embedded images need neither.
+const fileThumbnails = process.platform === 'darwin'
+  || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0
+  || spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 const palette = { red: [216, 50, 50], green: [46, 170, 74], blue: [42, 90, 216], yellow: [230, 200, 40], purple: [130, 70, 170] };
 const EXTRAS = 14;
 

@@ -152,9 +152,12 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
   /** Show the HTML tags of markdown-html.ts as elements, not as written. */
   html?: boolean;
 }) {
-  // Memoized: re-render on a language switch for its image and copy labels.
-  const locale = useLocale();
-  // 末尾正文持续写入时，已经展示的图片沿用同一组件和同一次读取。
+  // Re-render on language switches while keeping component identities stable so inline images & open lightboxes never unmount.
+  useLocale();
+  const latest = useRef({ onOpen, inlineImages });
+  latest.current = { onOpen, inlineImages };
+  const stableOpen = useRef<OpenPath>((path, lines) => latest.current.onOpen(path, lines)).current;
+  // 末尾正文持续写入或父组件轮询刷新时，始终沿用同一组件函数引用，避免图片和放大浮窗被卸载重建。
   const components = useMemo<Components>(() => ({
       pre: ({ node, children }) => {
         const codeChild = node?.children.find((child): child is Element => child.type === 'element' && child.tagName === 'code');
@@ -169,17 +172,17 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
       img: ({ src, alt, node }) => {
         if (node?.properties.dataLinkImage) return <span><ImageIcon size={13} /> {alt || t('files.image')}</span>;
         const path = typeof src === 'string' && artifactPath(src, true);
-        if (path && inlineImages) return <WorkspaceImage path={path} name={alt || pathBasename(path)} onOpen={onOpen} size={node && imageSize(node)} />;
-        return path ? <FileLink path={path} onOpen={onOpen}><ImageIcon size={13} />{alt || pathBasename(path)}</FileLink>
+        if (path && latest.current.inlineImages) return <WorkspaceImage path={path} name={alt || pathBasename(path)} onOpen={stableOpen} size={node && imageSize(node)} />;
+        return path ? <FileLink path={path} onOpen={stableOpen}><ImageIcon size={13} />{alt || pathBasename(path)}</FileLink>
           : <span className="image-placeholder">{t('files.imagePlaceholder', { alt: alt || t('files.imageAttachment') })}</span>;
       },
       a: ({ node, href, children }) => {
         const path = node?.properties.dataArtifactPath ?? (href && artifactPath(href, true));
         const start = node?.properties.dataLineStart, end = node?.properties.dataLineEnd;
         const lines = typeof start === 'number' && typeof end === 'number' ? { start, end } : !node?.properties.dataArtifactPath && href ? citedLines(href) : undefined;
-        const link = typeof path === 'string' && path ? <FileLink path={path} lines={lines} onOpen={onOpen} prose={!!node?.properties.dataArtifactPath} inline>{children}</FileLink>
+        const link = typeof path === 'string' && path ? <FileLink path={path} lines={lines} onOpen={stableOpen} prose={!!node?.properties.dataArtifactPath} inline>{children}</FileLink>
           : href && /^https?:\/\//i.test(href) ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> : <span>{children}</span>;
-        if (!inlineImages || !node) return link;
+        if (!latest.current.inlineImages || !node) return link;
         // 图片本身可放大，包裹图片的 Markdown 链接仍使用自己的目的地址。
         const images = node.children.filter((child): child is Element => child.type === 'element' && child.tagName === 'img');
         if (!images.length) return link;
@@ -189,10 +192,10 @@ export const ArtifactMarkdown = memo(function ArtifactMarkdown({ text, onOpen, i
           && node.children.every(child => child.type === 'element' && child.tagName === 'img' || child.type === 'text' && !child.value.trim());
         return <>{images.map((child, index) => {
           const src = sources[index];
-          return src && <WorkspaceImage key={index} path={src} name={String(child.properties.alt || pathBasename(src))} onOpen={onOpen} size={imageSize(child)} />;
+          return src && <WorkspaceImage key={index} path={src} name={String(child.properties.alt || pathBasename(src))} onOpen={stableOpen} size={imageSize(child)} />;
         })}{!self && link}</>;
       },
-    }), [inlineImages, onOpen, locale]);
+    }), [stableOpen]);
   return <Markdown remarkPlugins={html ? htmlPlugins : markdownPlugins} rehypePlugins={filePlugins} components={components}
     urlTransform={url => artifactPath(url, true) ? url : defaultUrlTransform(url)}>{text}</Markdown>;
 });

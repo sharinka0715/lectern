@@ -9,8 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { ZipFile } from 'yazl';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'lectern-artifacts-ui-'));
-// Workspace thumbnails come from the target: sips on macOS, python3 with Pillow elsewhere.
-const workspaceThumbnails = process.platform === 'darwin' || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
+// Workspace thumbnails come from the target: sips on macOS, python3 with Pillow or ffmpeg elsewhere.
+const workspaceThumbnails = process.platform === 'darwin'
+  || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0
+  || spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 const results = path.resolve('test-results');
 await mkdir(results, { recursive: true });
 const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_NODE_BINARY: process.execPath, LECTERN_DIAGNOSTIC_CONTENT: '0' };

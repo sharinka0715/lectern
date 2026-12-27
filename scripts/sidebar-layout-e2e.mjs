@@ -477,7 +477,7 @@ try {
 
   await launch();
   await resizeWindow(1280);
-  await expectSidebarWidth(256);
+  await expectSidebarWidth(304);
   assert.equal(await separator().getAttribute('aria-orientation'), 'vertical');
   const rows = await checkRows();
   const fonts = await page.evaluate(() => Object.fromEntries(['.markdown p', '.user-text', '.composer textarea'].map(selector =>
@@ -486,7 +486,7 @@ try {
   await page.screenshot({ path: path.join(resultDirectory, 'default.png') });
 
   await dragBy(80);
-  const preferred = 336;
+  const preferred = 384;
   await expectSidebarWidth(preferred);
   await separator().press('ArrowRight');
   await expectSidebarWidth(preferred + 16);
@@ -532,16 +532,33 @@ try {
   await expectSidebarWidth(preferred);
 
   await separator().press('Home');
-  await expectSidebarWidth(224);
+  await expectSidebarWidth(208);
   await dragBy(-150);
-  await expectSidebarWidth(224);
+  await expectSidebarWidth(208);
   await separator().press('End');
-  await expectSidebarWidth(360);
+  await expectSidebarWidth(480);
   await dragBy(250);
-  await expectSidebarWidth(360);
+  await expectSidebarWidth(480);
 
-  // At the 850 px minimum the sidebar leaves the chat 500 px (clamped at max 360 / 350).
-  const narrowest = Math.min(360, 850 - 500);
+  // Settings TOC shares the exact same width & drag range with the main left sidebar.
+  await page.locator('.sidebar-footer-btn').click();
+  const settingsToc = page.locator('.settings-toc-shell');
+  const settingsSep = settingsToc.locator('.sidebar-separator');
+  await settingsToc.waitFor();
+  assert.equal(Number(await settingsSep.getAttribute('aria-valuenow')), 480, 'Settings TOC inherits main sidebar width');
+  const settingsSepBox = await settingsSep.boundingBox();
+  await page.mouse.move(settingsSepBox.x + settingsSepBox.width / 2, settingsSepBox.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(settingsSepBox.x + settingsSepBox.width / 2 - 120, settingsSepBox.y + 80, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => Number(document.querySelector('.settings-toc-shell .sidebar-separator')?.getAttribute('aria-valuenow')) === 360);
+  await page.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await expectSidebarWidth(360);
+  await separator().press('End');
+  await expectSidebarWidth(480);
+
+  // At the 850 px minimum the sidebar leaves the chat 500 px (clamped at 350).
+  const narrowest = Math.min(480, 850 - 500);
   const openDrawer = () => page.getByRole('button', { name: '浏览工作目录', exact: true }).click();
   // Closing its 文件 tab closes the side panel with it (its last tab).
   const closeDrawer = async () => {
@@ -551,15 +568,15 @@ try {
   const drawer = page.locator('aside.side-panel');
   // The per-conversation side panel adapts across side (>=920px), stack (520-919px) and switch without resizing the sidebar.
   await separator().press('Home');
-  await expectSidebarWidth(224);
+  await expectSidebarWidth(208);
   await openDrawer();
   await drawer.getByText('此文件夹为空。', { exact: true }).waitFor();
-  await expectSidebarWidth(224);
+  await expectSidebarWidth(208);
   assert.equal(await drawer.getAttribute('data-mode'), 'side', 'A wide pane docks the panel beside the chat');
   const dockedChat = await width(main());
   assert.ok(dockedChat >= 499, 'Docked preview must leave room for the conversation');
   await separator().press('End');
-  await expectSidebarWidth(360);
+  await expectSidebarWidth(480);
   assert.ok(await width(main()) >= 499, 'Side panel leaves the conversation usable width');
   // Chrome top tab bar truncates long tab titles cleanly before the end controls.
   const header = await page.evaluate(() => {
@@ -573,7 +590,7 @@ try {
   assert.ok(header.crumbsEnd <= header.paneEnd + 1, 'Breadcrumbs stay within pane: ' + JSON.stringify(header));
   await page.screenshot({ path: path.join(resultDirectory, 'docked-preview.png') });
   await closeDrawer();
-  await expectSidebarWidth(360);
+  await expectSidebarWidth(480);
 
   await resizeWindow(850);
   await expectSidebarWidth(narrowest);
@@ -584,14 +601,14 @@ try {
   await page.screenshot({ path: path.join(resultDirectory, 'narrow-preview.png') });
   await closeDrawer();
   await resizeWindow(1280);
-  await expectSidebarWidth(360);
+  await expectSidebarWidth(480);
   await resizeWindow(850);
   await dragBy(400);
   await expectSidebarWidth(narrowest);
   assert.ok(await width(main()) >= 499, 'Dragging at minimum window width must keep the conversation usable');
   await resizeWindow(1280);
   await separator().dblclick({ position: { x: 2, y: 80 } });
-  await expectSidebarWidth(256);
+  await expectSidebarWidth(304);
 
   // A new reply in a chat no Lectern pane runs (saved history, or a terminal of the user's own) raises no unread
   // indicator: only conversations Lectern runs get one (sidebar-notifications-e2e).

@@ -94,6 +94,7 @@ const FIRST_QUEUED: Record<CliKind, MessageKey> = { claude: 'app.firstQueued', a
 import "./artifacts.css";
 import "./context-menu.css";
 import { ConversationTranscript } from "./ConversationTranscript";
+import { registerLiveReadingProvider, seedTransferredReading } from "./reading-position";
 import { TranscriptSlotsView, type TranscriptSlots } from "./TranscriptSlots";
 import { TranscriptLoadView } from "./TranscriptLoad";
 import { transcriptLoad } from "./transcript-load";
@@ -444,6 +445,12 @@ function ChatPane({ view, resumes, setResume }: {
   const [folderState, setFolderState] = useState<"resolving">();
   const folderResolving = folderState === "resolving";
   const transcript = useRef<ConversationTranscript>(null);
+  useEffect(() => registerLiveReadingProvider(chat => {
+    if (selected.current.workspaceId === chat.workspaceId && selected.current.sessionId === chat.sessionId) {
+      return transcript.current?.currentReadingPosition();
+    }
+    return undefined;
+  }), []);
   // The input area floats over the bottom of the conversation (see ConversationTranscript's dock).
   const [composerDock, setComposerDock] = useState<HTMLDivElement | null>(null);
   const [followingLatest, setFollowingLatest] = useState(true);
@@ -829,7 +836,10 @@ function ChatPane({ view, resumes, setResume }: {
   // `reveal`: open its folder in the sidebar's tree (see useWorkspaceTree's expand).
   const openSession = useCallback(
     // `reload`: the sidebar's 「重新加载对话」, read afresh (SessionViews.reload) and back where the reader was.
-    async (wsId: string, id: string, { reveal = true, workspaceChanged = false, reconnect = false, reload = false } = {}) => {
+    // `initialSnapshot`: already-loaded snapshot inherited across a window tear-off (zero reload flash).
+    async (wsId: string, id: string, { reveal = true, workspaceChanged = false, reconnect = false, reload = false, initialSnapshot }: {
+      reveal?: boolean; workspaceChanged?: boolean; reconnect?: boolean; reload?: boolean; initialSnapshot?: SessionSnapshot;
+    } = {}) => {
       const request = ++sessionRequest.current;
       const revision = snapshotRevision.current;
       const switching = selected.current.workspaceId !== wsId || selected.current.sessionId !== id;
@@ -848,10 +858,14 @@ function ChatPane({ view, resumes, setResume }: {
       if (targetWorkspace) expandWorkspace(targetWorkspace, reveal);
       setSessionId(id);
       resetPanel();
-      // While retrying this chat, keep its goal visible but wait for fresh data before enabling actions.
-      setSnapshot(current => !workspaceChanged && current?.workspaceId === wsId && current.sessionId === id && current.goal
-        ? { workspaceId: wsId, sessionId: id, messages: [], screen: "", status: "connecting", goal: current.goal }
-        : undefined);
+      // Inherit an already-loaded snapshot on tab tear-off (zero reload); otherwise wait for fresh data while keeping goal.
+      if (initialSnapshot && initialSnapshot.workspaceId === wsId && initialSnapshot.sessionId === id) {
+        setSnapshot(initialSnapshot);
+      } else {
+        setSnapshot(current => !workspaceChanged && current?.workspaceId === wsId && current.sessionId === id && current.goal
+          ? { workspaceId: wsId, sessionId: id, messages: [], screen: "", status: "connecting", goal: current.goal }
+          : undefined);
+      }
       setError("");
       setOpenFailure(undefined);
       setDraft(unsentDrafts.get(draftKey(wsId,id)) || "");
@@ -949,8 +963,16 @@ function ChatPane({ view, resumes, setResume }: {
       setError(t('app.needElectron'));
       return;
     }
+    let transferredSnapshot: SessionSnapshot | undefined;
     const bootPromise = primary && window.desktop.windowBootstrap
-      ? window.desktop.windowBootstrap().then(bootstrap => { if (alive && bootstrap) initWindowBootstrap(bootstrap); }).catch(() => {})
+      ? window.desktop.windowBootstrap().then(bootstrap => {
+          if (!alive || !bootstrap) return;
+          initWindowBootstrap(bootstrap);
+          if (bootstrap.initialTab && bootstrap.initialReadingPosition) {
+            seedTransferredReading(bootstrap.initialTab, bootstrap.initialReadingPosition);
+          }
+          if (bootstrap.initialSnapshot) transferredSnapshot = bootstrap.initialSnapshot;
+        }).catch(() => {})
       : Promise.resolve();
     void bootPromise.then(() => Promise.all([window.desktop.info(), window.desktop.listWorkspaces(), loadDefaultSettingsFiles()]))
       .then(([appInfo, list]) => {
@@ -973,7 +995,11 @@ function ChatPane({ view, resumes, setResume }: {
           workspacesRef.current = list;
         } else if (restored && restoredWorkspace) {
           workspacesRef.current = list;
-          if (restored.sessionId) void openSession(restored.workspaceId, restored.sessionId, { reveal });
+          if (restored.sessionId) {
+            const inherited = transferredSnapshot?.workspaceId === restored.workspaceId && transferredSnapshot.sessionId === restored.sessionId
+              ? transferredSnapshot : undefined;
+            void openSession(restored.workspaceId, restored.sessionId, { reveal, initialSnapshot: inherited });
+          }
           else if (restored.draft) enterDraft(restoredWorkspace, reveal);
           else selectWorkspace(restoredWorkspace, reveal);
         } else if (primary && currentWindowId() === "main" && list.length && !isSpecialTab(desktopState().panes[view])) {
@@ -1054,12 +1080,27 @@ function ChatPane({ view, resumes, setResume }: {
         if (ws) void selectPetSession.current(ws, sid, { keep: true, focus: true });
       }
     });
-    const offReceive = window.desktop.onReceiveTab?.(payload => receiveTabState(payload));
+    const offReceive = window.desktop.onReceiveTab?.(payload => {
+      if (payload.readingPosition) seedTransferredReading(payload.tab, payload.readingPosition);
+      let insertIndex = payload.insertIndex;
+      if (insertIndex === undefined && typeof payload.clientX === "number") {
+        const tabs = [...document.querySelectorAll<HTMLElement>(".window-tabs .chat-tab")];
+        const at = tabs.findIndex(tab => { const box = tab.getBoundingClientRect(); return payload.clientX! < box.left + box.width / 2; });
+        insertIndex = at < 0 ? desktopState().tabs.primary.length : at;
+      }
+      receiveTabState({ ...payload, insertIndex });
+    });
     const offRemove = window.desktop.onRemoveTab?.(targetChat => {
       const before = desktopState();
       const total = before.tabs.primary.length + (before.split ? before.tabs.secondary.length : 0);
       removeTabByTarget(targetChat);
-      if (total <= 1 && currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+      if (total <= 1) {
+        void window.desktop?.listWindows?.().then(list => {
+          if (list.length > 1 || currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+        }).catch(() => {
+          if (currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
+        });
+      }
     });
     const offWorkspaces = window.desktop.onWorkspacesChanged?.(() => {
       void window.desktop.listWorkspaces().then(list => { workspacesRef.current = list; setWorkspaces(list); }).catch(() => {});
@@ -2432,8 +2473,11 @@ function ChatPane({ view, resumes, setResume }: {
       });
     },
     moveFromWindow: (sourceWindowId, target, chat) => {
-      void window.desktop?.removeTabFromWindow?.(sourceWindowId, { workspaceId: target.id, sessionId: chat.id });
-      void paneRef.current.selectFromTree(target, chat.id, { keep: true, focus: true });
+      void (async () => {
+        await window.desktop?.holdTabTransfer?.(target.id, chat.id).catch(() => {});
+        await window.desktop?.removeTabFromWindow?.(sourceWindowId, { workspaceId: target.id, sessionId: chat.id });
+        void paneRef.current.selectFromTree(target, chat.id, { keep: true, focus: true });
+      })();
     },
     reload: (target, id) => paneRef.current.menuActions.reload(target, id),
     archiveSession: (target, chat) => paneRef.current.menuActions.archiveSession(target, chat),
@@ -3129,7 +3173,7 @@ function ChatPane({ view, resumes, setResume }: {
         </div>
         </div>
         </div>
-        <RightPanel scope={panel.scope} layout={panelLayout} workspaces={primary ? workspaces : undefined} platform={info.platform} demo={!!info.demo} vscode={!!info.vscode} primary={primary} />
+        <RightPanel view={view} scope={panel.scope} layout={panelLayout} workspaces={primary ? workspaces : undefined} platform={info.platform} demo={!!info.demo} vscode={!!info.vscode} primary={primary} />
         </div>
       </main>
       </SplitWorkspace>

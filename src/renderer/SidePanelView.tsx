@@ -1,17 +1,31 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import type { Workspace } from "../shared/types";
+import { Activity, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import type { ChatView, Workspace } from "../shared/types";
 import { sidePanelFor, updateSidePanel, updateSidePanelFor, useDesktopState, type SidePanel } from "./desktop-state";
 import { markPanelEntrance } from "./panel-entrance";
 import { feedWorkspaces } from "./side-feed";
 import { SideGroupView } from "./SideGroup";
 import { clampedRatio, closedSide, COLUMN_MIN, shownDirection, splitSide, steppedSide } from "./tabs/side-layout";
-import { resolveSessionLayout, type SessionLayoutResult, type SessionPanelMode } from "./tabs/session-layout";
+import { resolveSessionLayout, sessionScopeKey, type SessionLayoutResult, type SessionPanelMode } from "./tabs/session-layout";
 import { tabStep } from "./chat-tabs";
 import { t } from "../shared/i18n";
 import "./side-panel.css";
 
-const GROUP_MIN_HEIGHT = 120, FOLD_HEIGHT = 240, STRIP = 36;
+const GROUP_MIN_HEIGHT = 120, FOLD_HEIGHT = 240, STRIP = 36, MAX_PARKED_PANELS = 16;
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+let panelSlotClock = 0;
+
+interface PanelSlot {
+  host: HTMLDivElement;
+  shownAt: number;
+  layout?: SessionLayoutResult;
+}
+
+function SidePanelHost({ host }: { host: HTMLDivElement }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { box.current?.replaceChildren(host); }, [host]);
+  return <div ref={box} className="side-panel-host" />;
+}
 
 /** Measure an individual conversation pane's available width & height and resolve the 3-tier adaptive layout. */
 export function useSessionLayout(surfaceRef: RefObject<HTMLElement | null>, panel: SidePanel): SessionLayoutResult {
@@ -50,6 +64,7 @@ export function useSessionLayout(surfaceRef: RefObject<HTMLElement | null>, pane
  * - narrow/short pane: overlays cleanly in switch mode.
  */
 export const RightPanel = memo(function RightPanel({
+  view = "primary",
   scope,
   layout,
   workspaces,
@@ -58,6 +73,7 @@ export const RightPanel = memo(function RightPanel({
   vscode = false,
   primary = false,
 }: {
+  view?: ChatView;
   scope?: string;
   layout?: SessionLayoutResult;
   workspaces?: readonly Workspace[];
@@ -68,6 +84,7 @@ export const RightPanel = memo(function RightPanel({
 }) {
   const state = useDesktopState();
   const panel = scope ? sidePanelFor(state, scope) : state.side;
+  const slots = useRef(new Map<string, PanelSlot>());
   useLayoutEffect(() => {
     if (workspaces) feedWorkspaces(workspaces, platform, demo, vscode);
   }, [workspaces, platform, demo, vscode]);
@@ -92,14 +109,59 @@ export const RightPanel = memo(function RightPanel({
     window.addEventListener("keydown", toggle);
     return () => window.removeEventListener("keydown", toggle);
   }, [primary]);
-  if (!panel.open || !scope) return null;
-  return <OpenPanel scope={scope} panel={panel} layout={layout} />;
+  const openScopes = new Set(
+    state.tabs[view].map(tab => sessionScopeKey(tab)).filter((key): key is string => !!key),
+  );
+  const activeScope = panel.open && scope ? scope : undefined;
+  if (activeScope) {
+    let slot = slots.current.get(activeScope);
+    if (!slot) {
+      const host = document.createElement("div");
+      host.className = "side-panel-slot";
+      slots.current.set(activeScope, slot = { host, shownAt: 0, layout });
+    }
+    slot.layout = layout;
+  }
+  const parked = [...slots.current.entries()]
+    .filter(([key]) => key !== activeScope && openScopes.has(key) && sidePanelFor(state, key).groups.some(g => g.tabs.length > 0))
+    .sort(([, a], [, b]) => b.shownAt - a.shownAt)
+    .slice(0, MAX_PARKED_PANELS)
+    .map(([key]) => key);
+  const rendered = new Set([...(activeScope ? [activeScope] : []), ...parked]);
+  useLayoutEffect(() => {
+    if (activeScope) {
+      const slot = slots.current.get(activeScope);
+      if (slot) slot.shownAt = ++panelSlotClock;
+    }
+    for (const key of [...slots.current.keys()]) if (!rendered.has(key)) slots.current.delete(key);
+  });
+  const activeSlot = activeScope ? slots.current.get(activeScope) : undefined;
+  return <>
+    {activeSlot && <SidePanelHost host={activeSlot.host} />}
+    {[...slots.current.entries()].filter(([key]) => rendered.has(key)).map(([key, slot]) => {
+      const slotPanel = key === activeScope ? panel : sidePanelFor(state, key);
+      const slotLayout = key === activeScope ? layout : slot.layout;
+      return createPortal(
+        <Activity mode={key === activeScope ? "visible" : "hidden"}>
+          <OpenPanel scope={key} panel={slotPanel} layout={slotLayout} />
+        </Activity>,
+        slot.host,
+        key,
+      );
+    })}
+  </>;
 });
 
 function OpenPanel({ scope, panel, layout }: { scope: string; panel: SidePanel; layout?: SessionLayoutResult }) {
   const node = useRef<HTMLElement>(null);
+  const entered = useRef(false);
   const mutate = (change: (current: SidePanel) => SidePanel) => updateSidePanelFor(scope, change);
-  useLayoutEffect(() => { const element = node.current; return element ? markPanelEntrance(element) : undefined; }, []);
+  useLayoutEffect(() => {
+    if (entered.current) return;
+    entered.current = true;
+    const element = node.current;
+    return element ? markPanelEntrance(element) : undefined;
+  }, []);
   const mode: SessionPanelMode = layout?.mode ?? "side";
   const stacked = mode === "stack";
   const overlay = mode === "switch";

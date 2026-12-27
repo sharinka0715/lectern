@@ -1,7 +1,7 @@
 /* The turn rail (TurnRail.tsx): a dot per turn down the left of the conversation, centered in the part above
    the input area; the card of the hovered turn beside it. */
 .turn-rail {
-  position: absolute; z-index: 6; inset-block: 0 var(--dock-inset, 0px); left: 6px; width: 22px;
+  position: absolute; z-index: 6; inset-block: 0 var(--dock-inset, 0px); left: 8px; width: 22px;
   pointer-events: none;
 }
 .turn-rail-track {

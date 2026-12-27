@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArchiveRestore,
   ChevronDown,
@@ -20,6 +20,16 @@ import { SHOWN_CLIS, type CliKind } from "../shared/cli-kinds";
 import { agentLabel } from "./agents";
 import { agentMarks } from "./agent-marks";
 import { previewCompletionSound } from "./completion-sound";
+import {
+  clampSidebarWidth,
+  commitSidebarWidth,
+  NAV_HANDLE_RAIL_WIDTH,
+  setSidebarDraftWidth,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  useSharedSidebarWidth,
+} from "./sidebar-width";
 import { autoCompactEffectPreview, autoCompactThresholdProblem } from "../shared/compact-threshold";
 import type { DialogHookStatus } from "../shared/dialog-hooks";
 import { MAX_HISTORY_PAGE_MIB, MIN_HISTORY_PAGE_MIB } from "../shared/history-paging";
@@ -199,8 +209,25 @@ export function SettingsPane({
   const defaultFiles = useDefaultSettingsFiles();
   const navReq = useSettingsNavigation();
   const handledSeq = useRef(0);
+  const rootRef = useRef<HTMLElement>(null);
+  const tocDrag = useRef<{ id: number; startX: number; startWidth: number } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
+  const sharedSidebar = useSharedSidebarWidth();
+  const [tocDragging, setTocDragging] = useState(false);
+  const [paneWidth, setPaneWidth] = useState(() => window.innerWidth);
+  const [isLeftPane, setIsLeftPane] = useState(true);
+
+  useLayoutEffect(() => {
+    const node = rootRef.current;
+    if (!node) return;
+    setIsLeftPane(node.closest(".desk-pane")?.getAttribute("data-view") !== "secondary");
+    const measure = () => setPaneWidth(node.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const [zoneChoices] = useState(() => timeZoneChoices());
   const [language, setLanguage] = useState<LocaleState>();
@@ -933,73 +960,22 @@ export function SettingsPane({
 
   const modKey = platform === "darwin" ? "⌘" : "Ctrl+";
   const isManageView = activeCategory.startsWith("manage.");
+  const railInset = !settings.sidebarOpen && isLeftPane ? NAV_HANDLE_RAIL_WIDTH : 0;
+  const minSettingsStreamWidth = 420;
+  const tocLimit = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, paneWidth + railInset - minSettingsStreamWidth));
+  const clampToc = (value: number) => clampSidebarWidth(value, tocLimit);
+  const effectiveRailWidth = clampToc(sharedSidebar.draft ?? sharedSidebar.preferred);
+  const tocWidth = Math.max(SIDEBAR_MIN_WIDTH - railInset, effectiveRailWidth - railInset);
+  const stopTocDrag = () => {
+    tocDrag.current = null;
+    setTocDragging(false);
+    setSidebarDraftWidth(null);
+  };
 
   return (
-    <section className="desktop-settings" role="region" aria-label={t("prefs.title")} data-settings-view={filtering ? "search" : activeCategory}>
-      <header className="settings-topbar">
-        <div className="settings-search-row">
-          <div className="settings-search-box">
-            <Search size={15} aria-hidden="true" />
-            <input
-              ref={searchInput}
-              type="search"
-              aria-label={t("prefs.searchLabel")}
-              placeholder={t("prefs.searchPlaceholder")}
-              value={query}
-              onChange={e => setQuery(e.currentTarget.value)}
-              onKeyDown={e => {
-                if (e.key === "Escape" && (query || modifiedToggle)) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setQuery("");
-                  setModifiedToggle(false);
-                }
-              }}
-            />
-            {filtering && (
-              <span className="settings-search-count" role="status">
-                {t("prefs.searchMatchCount", { count: filtered.items.length + filtered.panels.length })}
-              </span>
-            )}
-            {query && (
-              <button type="button" className="icon-button settings-search-clear" aria-label={t("prefs.searchClear")} onClick={() => { setQuery(""); searchInput.current?.focus(); }}>
-                <X size={13} />
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            className="settings-modified-chip"
-            aria-pressed={filtered.parsed.modifiedOnly}
-            onClick={() => {
-              if (filtered.parsed.modifiedOnly && !modifiedToggle) {
-                setQuery(q => q.replace(/@modified/giu, "").trim());
-              } else {
-                setModifiedToggle(on => !on);
-              }
-            }}
-          >
-            <Filter size={13} aria-hidden="true" />
-            <span>{t("prefs.modifiedOnly")}</span>
-            {modifiedCount > 0 && <span className="settings-modified-badge">{modifiedCount}</span>}
-          </button>
-          <button
-            type="button"
-            className="icon-button settings-close-btn"
-            aria-label={t("prefs.close")}
-            {...tip(t("prefs.close"), `${modKey}W`)}
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
-        </div>
-        <div className="settings-meta-row">
-          <span>{t("prefs.shortcutsHint", { open: `${modKey},`, close: `${modKey}W` })}</span>
-        </div>
-      </header>
-
-      <div className="settings-body">
-        <nav className="settings-toc" aria-label={t("prefs.categories")}>
+    <section ref={rootRef} className="desktop-settings" role="region" aria-label={t("prefs.title")} data-settings-view={filtering ? "search" : activeCategory}>
+      <div className="settings-toc-shell" style={{ width: tocWidth }}>
+        <nav id="settings-sidebar" className="settings-toc" aria-label={t("prefs.categories")}>
           {filtering ? (
             <>
               <div className="settings-toc-label">
@@ -1130,7 +1106,122 @@ export function SettingsPane({
             </>
           )}
         </nav>
+        <div
+          className="sidebar-separator"
+          role="separator"
+          aria-label={t("workbench.resizeSidebar")}
+          aria-controls="settings-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
+          aria-valuemax={tocLimit}
+          aria-valuenow={effectiveRailWidth}
+          aria-valuetext={t("workbench.pixels", { width: effectiveRailWidth })}
+          title={t("workbench.resizeSidebarTitle")}
+          onDoubleClick={() => commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+          tabIndex={0}
+          data-dragging={tocDragging || undefined}
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0 || tocDrag.current) return;
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+            event.currentTarget.setPointerCapture(event.pointerId);
+            tocDrag.current = { id: event.pointerId, startX: event.clientX, startWidth: effectiveRailWidth };
+            setTocDragging(true);
+            setSidebarDraftWidth(effectiveRailWidth);
+          }}
+          onPointerMove={event => {
+            const start = tocDrag.current;
+            if (start?.id === event.pointerId) setSidebarDraftWidth(clampToc(start.startWidth + event.clientX - start.startX));
+          }}
+          onPointerUp={event => {
+            const start = tocDrag.current;
+            if (start?.id !== event.pointerId) return;
+            const next = clampToc(start.startWidth + event.clientX - start.startX);
+            tocDrag.current = null;
+            setTocDragging(false);
+            if (next !== start.startWidth) commitSidebarWidth(next);
+            else setSidebarDraftWidth(null);
+          }}
+          onPointerCancel={event => { if (tocDrag.current?.id === event.pointerId) stopTocDrag(); }}
+          onLostPointerCapture={event => { if (tocDrag.current?.id === event.pointerId) stopTocDrag(); }}
+          onKeyDown={event => {
+            if (tocDrag.current || event.altKey || event.ctrlKey || event.metaKey) return;
+            let next: number;
+            switch (event.key) {
+              case "ArrowLeft": next = clampToc(effectiveRailWidth - 16); break;
+              case "ArrowRight": next = clampToc(effectiveRailWidth + 16); break;
+              case "Home": next = SIDEBAR_MIN_WIDTH; break;
+              case "End": next = tocLimit; break;
+              default: return;
+            }
+            event.preventDefault();
+            if (next !== effectiveRailWidth) commitSidebarWidth(next);
+          }}
+        />
+      </div>
 
+      <div className="settings-main">
+        <header className="settings-topbar">
+          <div className="settings-search-row">
+            <div className="settings-search-box">
+              <Search size={15} aria-hidden="true" />
+              <input
+                ref={searchInput}
+                type="search"
+                aria-label={t("prefs.searchLabel")}
+                placeholder={t("prefs.searchPlaceholder")}
+                value={query}
+                onChange={e => setQuery(e.currentTarget.value)}
+                onKeyDown={e => {
+                  if (e.key === "Escape" && (query || modifiedToggle)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuery("");
+                    setModifiedToggle(false);
+                  }
+                }}
+              />
+              {filtering && (
+                <span className="settings-search-count" role="status">
+                  {t("prefs.searchMatchCount", { count: filtered.items.length + filtered.panels.length })}
+                </span>
+              )}
+              {query && (
+                <button type="button" className="icon-button settings-search-clear" aria-label={t("prefs.searchClear")} onClick={() => { setQuery(""); searchInput.current?.focus(); }}>
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="settings-modified-chip"
+              aria-pressed={filtered.parsed.modifiedOnly}
+              onClick={() => {
+                if (filtered.parsed.modifiedOnly && !modifiedToggle) {
+                  setQuery(q => q.replace(/@modified/giu, "").trim());
+                } else {
+                  setModifiedToggle(on => !on);
+                }
+              }}
+            >
+              <Filter size={13} aria-hidden="true" />
+              <span>{t("prefs.modifiedOnly")}</span>
+              {modifiedCount > 0 && <span className="settings-modified-badge">{modifiedCount}</span>}
+            </button>
+            <button
+              type="button"
+              className="icon-button settings-close-btn"
+              aria-label={t("prefs.close")}
+              {...tip(t("prefs.close"), `${modKey}W`)}
+              onClick={onClose}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div className="settings-meta-row">
+            <span>{t("prefs.shortcutsHint", { open: `${modKey},`, close: `${modKey}W` })}</span>
+          </div>
+        </header>
         <div ref={streamRef} className="settings-stream" onScroll={handleStreamScroll}>
           <div className={`settings-stream-inner${isManageView ? " wide" : ""}`}>
             {filtering ? (

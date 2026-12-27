@@ -775,12 +775,29 @@ export interface WindowTabSummary {
   special?: 'settings' | 'usage';
 }
 
+export interface SavedReadingPosition {
+  message: string;
+  turn?: string;
+  after: number;
+  offset: number;
+}
+
 export interface DetachedTabPayload {
   tab: WindowTabSummary;
   sidePanel?: unknown;
+  readingPosition?: SavedReadingPosition;
   screenX?: number;
   screenY?: number;
   sidebarOpen?: boolean;
+  /** True when initiated by an interactive dragend (allows merging into another window's tab bar). */
+  fromDrag?: boolean;
+  /** True when this is the sole tab in the source window (merges into another window; empty-space drop is a no-op). */
+  singleTab?: boolean;
+}
+
+export interface DetachTabResult {
+  action: 'detached' | 'merged' | 'noop';
+  windowId?: string;
 }
 
 export interface WindowRosterEntry {
@@ -795,6 +812,8 @@ export interface WindowBootstrap {
   primary: boolean;
   initialTab?: WindowTabSummary;
   initialSidePanel?: unknown;
+  initialSnapshot?: SessionSnapshot;
+  initialReadingPosition?: SavedReadingPosition;
   initialSidebarOpen?: boolean;
 }
 
@@ -1014,14 +1033,15 @@ export interface DesktopAPI {
   reportWindowTabs(tabs: WindowTabSummary[]): Promise<void>;
   listWindows(): Promise<WindowRosterEntry[]>;
   onWindowsChanged(callback: (roster: WindowRosterEntry[]) => void): () => void;
-  detachTabToWindow(payload: DetachedTabPayload): Promise<{ windowId: string }>;
+  detachTabToWindow(payload: DetachedTabPayload): Promise<DetachTabResult>;
+  holdTabTransfer(workspaceId: string, sessionId: string): Promise<void>;
   openNewWindow(options?: { sidebarOpen?: boolean }): Promise<{ windowId: string }>;
   focusWindowTab(windowId: string, workspaceId: string, sessionId: string): Promise<boolean>;
-  moveTabToWindow(targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }): Promise<boolean>;
+  moveTabToWindow(targetWindowId: string, payload: { tab: WindowTabSummary; sidePanel?: unknown; readingPosition?: SavedReadingPosition; insertIndex?: number; clientX?: number }): Promise<boolean>;
   removeTabFromWindow(sourceWindowId: string, target: { workspaceId: string; sessionId: string; special?: 'settings' | 'usage' }): Promise<boolean>;
   closeCurrentWindow(): Promise<void>;
   onActivateTab(callback: (target: { workspaceId: string; sessionId: string }) => void): () => void;
-  onReceiveTab(callback: (payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }) => void): () => void;
+  onReceiveTab(callback: (payload: { tab: WindowTabSummary; sidePanel?: unknown; readingPosition?: SavedReadingPosition; insertIndex?: number; clientX?: number }) => void): () => void;
   onRemoveTab(callback: (target: { workspaceId: string; sessionId: string; special?: 'settings' | 'usage' }) => void): () => void;
   onWorkspacesChanged(callback: () => void): () => void;
 }

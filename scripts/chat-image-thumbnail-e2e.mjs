@@ -13,8 +13,10 @@ const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profil
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LECTERN_DEV_URL;
 const executablePath = process.argv[2];
-// Workspace thumbnails come from the target: sips on macOS, python3 with Pillow elsewhere.
-const workspaceThumbnails = process.platform === 'darwin' || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0;
+// Workspace thumbnails come from the target: sips on macOS, python3 with Pillow or ffmpeg elsewhere.
+const workspaceThumbnails = process.platform === 'darwin'
+  || spawnSync('python3', ['-I', '-c', 'import PIL'], { stdio: 'ignore' }).status === 0
+  || spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 let app;
 try {
   app = await electron.launch({ ...(executablePath && { executablePath: path.resolve(executablePath) }), args: [...(executablePath ? [] : ['.']), '--demo'], env });

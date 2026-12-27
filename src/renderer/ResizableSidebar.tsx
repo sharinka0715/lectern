@@ -2,21 +2,17 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { t } from '../shared/i18n';
 import { markPanelEntrance } from "./panel-entrance";
+import {
+  clampSidebarWidth,
+  commitSidebarWidth,
+  setSidebarDraftWidth,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_CHAT_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  useSharedSidebarWidth,
+} from "./sidebar-width";
 import { tip } from "./Tooltip";
-
-const storageKey = "lectern.sidebar.width";
-const defaultWidth = 256;
-const minWidth = 224;
-const maxWidth = 360;
-const minChatWidth = 500;
-
-function loadWidth() {
-  try {
-    const saved = Number(localStorage.getItem(storageKey));
-    if (Number.isInteger(saved) && saved >= minWidth && saved <= maxWidth) return saved;
-  } catch { /* A read-only profile can still resize for this window. */ }
-  return defaultWidth;
-}
 
 export function ResizableSidebar({ children, collapsed = false, onToggleCollapse }: {
   children: ReactNode;
@@ -25,8 +21,8 @@ export function ResizableSidebar({ children, collapsed = false, onToggleCollapse
 }) {
   const sidebar = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; startX: number; startWidth: number } | null>(null);
-  const [preferred, setPreferred] = useState(loadWidth);
-  const [draft, setDraft] = useState<number | null>(null);
+  const { preferred, draft } = useSharedSidebarWidth();
+  const [dragging, setDragging] = useState(false);
   const [available, setAvailable] = useState(() => window.innerWidth);
 
   useLayoutEffect(() => {
@@ -56,17 +52,17 @@ export function ResizableSidebar({ children, collapsed = false, onToggleCollapse
     return () => { observer.disconnect(); stop?.(); };
   }, []);
 
-  const limit = Math.max(minWidth, Math.min(maxWidth, available - minChatWidth));
-  const clamp = (value: number) => Math.max(minWidth, Math.min(limit, Math.round(value)));
+  const limit = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, available - SIDEBAR_MIN_CHAT_WIDTH));
+  const clamp = (value: number) => clampSidebarWidth(value, limit);
   const width = clamp(draft ?? preferred);
 
   function remember(value: number) {
-    setPreferred(value);
-    try { localStorage.setItem(storageKey, String(value)); } catch { /* Keep the in-memory preference. */ }
+    commitSidebarWidth(value);
   }
   function stopDrag() {
     drag.current = null;
-    setDraft(null);
+    setDragging(false);
+    setSidebarDraftWidth(null);
   }
 
   const collapseLabel = collapsed ? t("workbench.expandSidebar") : t("workbench.collapseSidebar");
@@ -80,32 +76,35 @@ export function ResizableSidebar({ children, collapsed = false, onToggleCollapse
           aria-label={t('workbench.resizeSidebar')}
           aria-controls="workspace-sidebar"
           aria-orientation="vertical"
-          aria-valuemin={minWidth}
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
           aria-valuemax={limit}
           aria-valuenow={width}
           aria-valuetext={t('workbench.pixels', { width })}
           title={t('workbench.resizeSidebarTitle')}
-          onDoubleClick={() => remember(defaultWidth)}
+          onDoubleClick={() => remember(SIDEBAR_DEFAULT_WIDTH)}
           tabIndex={0}
-          data-dragging={draft !== null || undefined}
+          data-dragging={dragging || undefined}
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0 || drag.current) return;
             event.preventDefault();
             event.currentTarget.focus({ preventScroll: true });
             event.currentTarget.setPointerCapture(event.pointerId);
             drag.current = { id: event.pointerId, startX: event.clientX, startWidth: width };
-            setDraft(width);
+            setDragging(true);
+            setSidebarDraftWidth(width);
           }}
           onPointerMove={event => {
             const start = drag.current;
-            if (start?.id === event.pointerId) setDraft(clamp(start.startWidth + event.clientX - start.startX));
+            if (start?.id === event.pointerId) setSidebarDraftWidth(clamp(start.startWidth + event.clientX - start.startX));
           }}
           onPointerUp={event => {
             const start = drag.current;
             if (start?.id !== event.pointerId) return;
             const next = clamp(start.startWidth + event.clientX - start.startX);
+            drag.current = null;
+            setDragging(false);
             if (next !== start.startWidth) remember(next);
-            stopDrag();
+            else setSidebarDraftWidth(null);
           }}
           onPointerCancel={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
           onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) stopDrag(); }}
@@ -115,7 +114,7 @@ export function ResizableSidebar({ children, collapsed = false, onToggleCollapse
             switch (event.key) {
               case "ArrowLeft": next = clamp(width - 16); break;
               case "ArrowRight": next = clamp(width + 16); break;
-              case "Home": next = minWidth; break;
+              case "Home": next = SIDEBAR_MIN_WIDTH; break;
               case "End": next = limit; break;
               default: return;
             }
@@ -139,18 +138,20 @@ export function ResizableSidebar({ children, collapsed = false, onToggleCollapse
         )}
       </aside>
       {onToggleCollapse && collapsed && (
-        <button
-          type="button"
-          className="nav-handle nav-handle-collapsed"
-          aria-label={collapseLabel}
-          aria-controls="workspace-sidebar"
-          aria-expanded={false}
-          {...tip(collapseLabel)}
-          onClick={onToggleCollapse}
-        >
-          <span className="nav-handle-bar" aria-hidden="true" />
-          <ChevronRight className="nav-handle-chevron" aria-hidden="true" />
-        </button>
+        <div className="nav-handle-rail">
+          <button
+            type="button"
+            className="nav-handle nav-handle-collapsed"
+            aria-label={collapseLabel}
+            aria-controls="workspace-sidebar"
+            aria-expanded={false}
+            {...tip(collapseLabel)}
+            onClick={onToggleCollapse}
+          >
+            <span className="nav-handle-bar" aria-hidden="true" />
+            <ChevronRight className="nav-handle-chevron" aria-hidden="true" />
+          </button>
+        </div>
       )}
     </>
   );

@@ -6,9 +6,10 @@ import { workspaceAgent } from "./agents";
 import { otherView, tabIndex, tabLabel, tabStep } from "./chat-tabs";
 import { showContextMenu } from "./ContextMenu";
 import {
-  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, currentWindowId, detachTabState, draggedChatPayload, endChatDrag, focusChat, isSpecialTab, keepChatTab, openChat, placeChatTab,
-  receiveTabState, sameChat, specialTabKind, splitChat, useDesktopState, type ChatTarget,
+  archiveKey, beginChatDrag, chatDragType, closeChatTab, closeOtherChatTabs, currentWindowId, draggedChatPayload, endChatDrag, focusChat, isSpecialTab, keepChatTab, openChat, placeChatTab,
+  receiveTabState, sameChat, snapshotTabState, specialTabKind, splitChat, useDesktopState, type ChatTarget,
 } from "./desktop-state";
+import { peekReading, seedTransferredReading } from "./reading-position";
 import { sessionSidebarState, type SidebarSessionState } from "./sidebar-status";
 import { chatDroppedEvent } from "./SplitWorkspace";
 import { markNavigated } from "./ssh-machines";
@@ -83,9 +84,30 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
     closeChatTab(entry.pane, entry.tab);
     if (remaining <= 1 && currentWindowId() !== "main") void window.desktop?.closeCurrentWindow?.();
   };
-  const detachEntry = (entry: { tab: ChatTarget; pane: ChatView }, screenX?: number, screenY?: number) => {
-    const detached = detachTabState(entry.pane, entry.tab);
-    void window.desktop?.detachTabToWindow?.({ ...detached, screenX, screenY, sidebarOpen: false });
+  const detachEntry = async (
+    entry: { tab: ChatTarget; pane: ChatView },
+    screenX?: number,
+    screenY?: number,
+    options?: { fromDrag?: boolean; singleTab?: boolean },
+  ) => {
+    const payload = snapshotTabState(entry.tab);
+    const readingPosition = peekReading(entry.tab);
+    const remaining = prefs.tabs.primary.length + (prefs.split ? prefs.tabs.secondary.length : 0);
+    // Keep the tab & reader alive until main process pins the reader and creates/merges into the destination window.
+    const result = await window.desktop?.detachTabToWindow?.({
+      ...payload,
+      ...(readingPosition ? { readingPosition } : {}),
+      screenX,
+      screenY,
+      sidebarOpen: false,
+      ...(options?.fromDrag ? { fromDrag: true } : {}),
+      ...(options?.singleTab ? { singleTab: true } : {}),
+    });
+    if (!result || result.action === "noop") return;
+    closeChatTab(entry.pane, entry.tab);
+    if (remaining <= 1 && (result.action === "merged" || currentWindowId() !== "main")) {
+      void window.desktop?.closeCurrentWindow?.();
+    }
   };
   const step = useRef<(by: 1 | -1) => void>(undefined);
   step.current = by => { if (entries.length > 1) showEntry(entries[(Math.max(shownAt, 0) + by + entries.length) % entries.length]); };
@@ -164,13 +186,13 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
     onMenu={(event, key, at) => of(key, entry => menu(event, entry, at))}
     drag={{
       type: chatDragType,
-      begin: (data, key) => of(key, entry => beginChatDrag(data, { ...entry.tab, title: stripTabs[entries.indexOf(entry)]?.title ?? entry.tab.title })),
+      begin: (data, key) => of(key, entry => beginChatDrag(data, { ...entry.tab, title: stripTabs[entries.indexOf(entry)]?.title ?? entry.tab.title }, peekReading(entry.tab))),
       end: (event, key) => {
         endChatDrag();
-        if (!chrome || entries.length <= 1) return;
+        if (!chrome) return;
         if (event.dataTransfer.dropEffect !== "none") return;
         if (!outsideWindow(event)) return;
-        of(key, entry => detachEntry(entry, event.screenX, event.screenY));
+        of(key, entry => void detachEntry(entry, event.screenX, event.screenY, { fromDrag: true, singleTab: entries.length <= 1 }));
       },
       read: data => data.getData(chatDragType),
       drop: (text, at) => {
@@ -179,8 +201,14 @@ export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snaps
         if (!payload) return;
         const dest = dropTargetFor(at);
         if (payload.sourceWindowId && payload.sourceWindowId !== currentWindowId()) {
-          receiveTabState({ tab: { workspaceId: payload.chat.workspaceId, sessionId: payload.chat.sessionId, title: payload.chat.title, ...(payload.chat.draft ? { draft: true } : {}), ...(payload.chat.special ? { special: payload.chat.special } : {}) }, sidePanel: payload.sidePanel, insertIndex: dest.index }, dest.pane);
-          void window.desktop?.removeTabFromWindow?.(payload.sourceWindowId, payload.chat);
+          void (async () => {
+            if (!payload.chat.special && payload.chat.workspaceId && payload.chat.sessionId) {
+              await window.desktop?.holdTabTransfer?.(payload.chat.workspaceId, payload.chat.sessionId).catch(() => {});
+            }
+            if (payload.readingPosition) seedTransferredReading(payload.chat, payload.readingPosition);
+            receiveTabState({ tab: { workspaceId: payload.chat.workspaceId, sessionId: payload.chat.sessionId, title: payload.chat.title, ...(payload.chat.draft ? { draft: true } : {}), ...(payload.chat.special ? { special: payload.chat.special } : {}) }, sidePanel: payload.sidePanel, insertIndex: dest.index }, dest.pane);
+            void window.desktop?.removeTabFromWindow?.(payload.sourceWindowId!, payload.chat);
+          })();
           return;
         }
         placeChatTab(payload.chat, dest.pane, dest.index);

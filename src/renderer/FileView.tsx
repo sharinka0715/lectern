@@ -140,7 +140,9 @@ export function FileView({ workspace, sessionId, target, owner, onOpen, onClose,
     [workspace.id, sessionId, preview?.path, target]);
   const path = preview?.path ?? ('path' in target ? target.path : target.attachment.name);
   const title = path === '.' ? workspace.name : preview?.name || pathBasename(path);
-  const open: OpenPath = (next, nextLines) => onOpen(next, nextLines, {});
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const open = useCallback<OpenPath>((next, nextLines) => onOpenRef.current(next, nextLines, {}), []);
   async function download() {
     setSaving(true);
     setSaveError('');

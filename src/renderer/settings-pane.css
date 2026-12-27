@@ -14,15 +14,25 @@
   min-height: 0;
   container-type: inline-size;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   background: var(--surface);
   color: var(--text);
+}
+.desktop-settings:has(.sidebar-separator[data-dragging]) {
+  user-select: none;
+}
+.settings-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Top search & filter bar */
 .settings-topbar {
   flex: none;
-  padding: calc(14 * var(--ui-px)) 28px calc(10 * var(--ui-px));
+  padding: calc(14 * var(--ui-px)) 28px calc(10 * var(--ui-px)) 30px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   display: flex;
@@ -154,37 +164,48 @@
   color: var(--muted);
 }
 
-/* Main body: Left TOC tree + Right stream */
-.settings-body {
+/* Left collapsible TOC rail: shares width, resize separator, and warm rail material with .sidebar. */
+.settings-toc-shell {
+  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  --surface: var(--rail);
+  --surface-raised: var(--rail-raised);
+  --surface-muted: var(--rail-hover);
+  --line: var(--rail-line);
+  --text: var(--rail-text);
+  --secondary-text: var(--rail-secondary);
+  --muted: var(--rail-muted);
+  --hover: var(--rail-hover);
+  --selected: var(--rail-selected);
+  background: color-mix(in srgb, var(--rail) 65%, var(--page-surface));
+  box-shadow: inset -1px 0 var(--rail-edge);
+  color: var(--rail-text);
+}
+.settings-toc {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-}
-
-/* Left collapsible TOC tree */
-.settings-toc {
-  padding: calc(12 * var(--ui-px)) 10px calc(20 * var(--ui-px)) 14px;
-  border-right: 1px solid var(--line);
+  padding: calc(12 * var(--ui-px)) 12px calc(20 * var(--ui-px)) 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: calc(2 * var(--ui-px));
-  background: var(--surface);
 }
 .settings-toc-label {
-  padding: calc(10 * var(--ui-px)) 10px calc(4 * var(--ui-px));
+  padding: calc(10 * var(--ui-px)) 8px calc(4 * var(--ui-px));
   font-size: var(--text-caption);
   font-weight: var(--fw-semibold);
   letter-spacing: .04em;
-  color: var(--muted);
+  color: var(--rail-muted);
   text-transform: uppercase;
 }
 .settings-toc-divider {
   height: 1px;
-  background: var(--line);
-  margin: calc(8 * var(--ui-px)) 10px calc(2 * var(--ui-px));
+  background: var(--rail-line);
+  margin: calc(8 * var(--ui-px)) 8px calc(2 * var(--ui-px));
 }
 .settings-toc-row {
   display: flex;
@@ -197,7 +218,13 @@
   background: var(--hover);
 }
 .settings-toc-row[data-active="true"] {
-  background: var(--selected);
+  background: var(--rail-raised);
+  box-shadow: 0 0 0 1px var(--rail-line), 0 1px 2px rgb(var(--shadow-rgb) / 6%);
+}
+:root[data-sidebar-style="flat"] .settings-toc-row[data-active="true"],
+:root[data-sidebar-style="flat"] .settings-toc-btn:not(.settings-toc-row > *)[aria-current="page"] {
+  background: var(--rail-selected);
+  box-shadow: none;
 }
 .settings-toc-chevron {
   flex: none;
@@ -247,7 +274,8 @@
   font-weight: var(--fw-semibold);
 }
 .settings-toc-btn:not(.settings-toc-row > *)[aria-current="page"] {
-  background: var(--selected);
+  background: var(--rail-raised);
+  box-shadow: 0 0 0 1px var(--rail-line), 0 1px 2px rgb(var(--shadow-rgb) / 6%);
 }
 .settings-toc-btn > svg {
   flex: none;
@@ -297,6 +325,7 @@
 
 /* Right scrollable stream */
 .settings-stream {
+  flex: 1;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -642,9 +671,6 @@
   .settings-topbar {
     padding: calc(10 * var(--ui-px)) 16px calc(8 * var(--ui-px));
   }
-  .settings-body {
-    grid-template-columns: 168px minmax(0, 1fr);
-  }
   .settings-toc {
     padding: calc(10 * var(--ui-px)) 6px calc(16 * var(--ui-px)) 8px;
   }
@@ -655,17 +681,22 @@
     padding: calc(14 * var(--ui-px)) 16px calc(28 * var(--ui-px));
   }
 }
-@container (max-width: 440px) {
-  .settings-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+@container (max-width: 520px) {
+  .desktop-settings {
+    flex-direction: column;
+  }
+  .settings-toc-shell {
+    width: auto !important;
+    box-shadow: none;
+    border-bottom: 1px solid var(--rail-edge);
+  }
+  .settings-toc-shell > .sidebar-separator {
+    display: none;
   }
   .settings-toc {
     flex-direction: row;
     flex-wrap: wrap;
     max-height: 120px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
     padding: calc(6 * var(--ui-px)) 10px;
   }
   .settings-toc-label,

@@ -14,7 +14,9 @@ import { ArtifactAccess } from '../src/main/artifact-access';
 import type { ArtifactPreview, Workspace } from '../src/shared/types';
 
 const posix = { skip: process.platform === 'win32' ? 'Shell host fixtures run on POSIX' : false };
-const converter = process.platform === 'darwin' || spawnSync('python3', ['-I', '-c', 'import PIL.Image'], { cwd: '/', stdio: 'ignore' }).status === 0;
+const converter = process.platform === 'darwin'
+  || spawnSync('python3', ['-I', '-c', 'import PIL.Image'], { cwd: '/', stdio: 'ignore' }).status === 0
+  || spawnSync('ffmpeg', ['-version'], { cwd: '/', stdio: 'ignore' }).status === 0;
 
 /** An RGB PNG whose pixels come from `color(x, y)`. */
 function png(width: number, height: number, color: (x: number, y: number) => [number, number, number]) {
@@ -55,9 +57,11 @@ async function counted(t: TestContext) {
   const workspace: Workspace = { id: 'attached', name: 'Project', kind: 'local', cwd };
   fixtureClaudeConfig(join(cwd, '.claude'));
   const bodies: number[] = [];
-  const prefix = `lectern_count() { printf x >> ${quoteShell(counter)}; }
+  const prefix = `lectern_counted=0
+lectern_count() { [ "$lectern_counted" -eq 0 ] || return 0; lectern_counted=1; printf x >> ${quoteShell(counter)}; }
 od() { lectern_count; command od "$@"; }
 python3() { lectern_count; command python3 "$@"; }
+ffmpeg() { lectern_count; command ffmpeg "$@"; }
 `;
   const artifacts = new WorkspaceArtifacts(new class extends Transport {
     override async run(ws: Workspace, script: string, options?: CommandOptions) {

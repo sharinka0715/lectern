@@ -449,6 +449,11 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private held?: { element: Element; top: number; at: number };
   holdPlace = (element: Element) => { this.held = { element, top: element.getBoundingClientRect().top, at: performance.now() }; };
 
+  /** Public live reading position snapshot for cross-window tab transfer. */
+  currentReadingPosition(): ReadingPosition | undefined {
+    return this.restore ?? this.readingPosition();
+  }
+
   /** Where the reader is: none at the latest message. */
   private readingPosition(): ReadingPosition | undefined {
     const anchor = this.followLatest ? null : this.readPlace?.message.isConnected ? this.readPlace : this.topAnchor();

@@ -246,6 +246,7 @@ const api: DesktopAPI = {
     return () => { ipcRenderer.removeListener('lectern:windows-changed', listener); };
   },
   detachTabToWindow: payload => ipcRenderer.invoke('lectern:detachTabToWindow', payload),
+  holdTabTransfer: (workspaceId, sessionId) => ipcRenderer.invoke('lectern:holdTabTransfer', workspaceId, sessionId),
   openNewWindow: options => ipcRenderer.invoke('lectern:openNewWindow', options),
   focusWindowTab: (windowId, workspaceId, sessionId) => ipcRenderer.invoke('lectern:focusWindowTab', windowId, workspaceId, sessionId),
   moveTabToWindow: (targetWindowId, payload) => ipcRenderer.invoke('lectern:moveTabToWindow', targetWindowId, payload),

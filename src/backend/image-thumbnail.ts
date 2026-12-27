@@ -10,7 +10,10 @@ export const THUMB_INPUT_PIXELS = 16 * 1024 * 1024;
 // Restrict the decoder, not just the filename: in particular, never hand PDF,
 // SVG or a URL to a tool which might follow references or run a delegate.
 export const pillowThumbnail = `import io, sys
-from PIL import Image, ImageOps
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    sys.exit(3)
 Image.MAX_IMAGE_PIXELS = ${THUMB_INPUT_PIXELS}
 with Image.open(sys.stdin.buffer, formats=('PNG','JPEG','GIF','WEBP','BMP','ICO','AVIF')) as im:
     if im.width * im.height > Image.MAX_IMAGE_PIXELS: sys.exit(1)
@@ -42,8 +45,35 @@ if [ -x /usr/bin/sips ] && [ "$(uname -s)" = Darwin ]; then
   /usr/bin/sips "$@" -s format png "$dir/input" --out "$dir/thumb.png" >/dev/null 2>&1 || exit 0
   [ -f "$dir/thumb.png" ] && [ "$(wc -c < "$dir/thumb.png")" -le ${THUMB_BYTES} ] || exit 0
   head -c ${THUMB_BYTES} "$dir/thumb.png"
-elif command -v python3 >/dev/null 2>&1; then
-  python3 -I -c ${quoteShell(pillowThumbnail)} 2>/dev/null || :
+else
+  rc=3
+  if command -v python3 >/dev/null 2>&1; then
+    rc=0
+    python3 -I -c ${quoteShell(pillowThumbnail)} 2>/dev/null || rc=$?
+  fi
+  if [ "$rc" -eq 3 ] || [ "$rc" -eq 127 ]; then
+    if command -v ffmpeg >/dev/null 2>&1; then
+      umask 077
+      dir=$(mktemp -d /tmp/lectern-thumb.XXXXXXXX) || exit 1
+      trap 'rm -rf "$dir"' 0
+      trap 'exit 1' HUP INT TERM
+      head -c "$size" > "$dir/input" || exit 1
+      sig=$(od -An -tx1 -N12 "$dir/input" | tr -d ' \\n')
+      fmt=
+      case "$sig" in
+        (89504e470d0a1a0a*) fmt=png_pipe;;
+        (ffd8ff*) fmt=jpeg_pipe;;
+        (474946383761*|474946383961*) fmt=gif;;
+        (52494646????????57454250) fmt=webp_pipe;;
+        (424d*) fmt=bmp_pipe;;
+        (00000100*) fmt=ico;;
+        (*) exit 0;;
+      esac
+      ffmpeg -nostdin -v error -protocol_whitelist file,pipe -max_pixels ${THUMB_INPUT_PIXELS} -f "$fmt" -i "$dir/input" -frames:v 1 -map_metadata -1 -vf "scale=min(${THUMB_EDGE}\\,iw):min(${THUMB_EDGE}\\,ih):force_original_aspect_ratio=decrease:flags=lanczos" -f image2pipe -vcodec png "$dir/thumb.png" >/dev/null 2>&1 || exit 0
+      [ -f "$dir/thumb.png" ] && [ "$(wc -c < "$dir/thumb.png")" -le ${THUMB_BYTES} ] || exit 0
+      head -c ${THUMB_BYTES} "$dir/thumb.png"
+    fi
+  fi
 fi
 )`;
 

@@ -933,10 +933,15 @@ export function dropChat(chat: ChatTarget, edge: SplitEdge) {
 // The data of a drag is unreadable until the drop; the workspace needs to know
 // which conversation is coming to label its drop zones.
 let draggedChat: ChatTarget | null = null;
-export function beginChatDrag(data: DataTransfer, chat: ChatTarget) {
+export function beginChatDrag(data: DataTransfer, chat: ChatTarget, readingPosition?: unknown) {
   const scope = sessionScopeKey(chat);
   const panel = scope ? state.sidePanels[scope] : undefined;
-  data.setData(chatDragType, JSON.stringify({ ...chat, sourceWindowId: activeWindowId, ...(panel ? { sidePanel: panel } : {}) }));
+  data.setData(chatDragType, JSON.stringify({
+    ...chat,
+    sourceWindowId: activeWindowId,
+    ...(panel ? { sidePanel: panel } : {}),
+    ...(readingPosition ? { readingPosition } : {}),
+  }));
   data.effectAllowed = "copyMove";
   draggedChat = chat;
 }
@@ -944,17 +949,21 @@ export function endChatDrag() { draggedChat = null; }
 export const currentChatDrag = () => draggedChat;
 export const chatDragType = "application/x-lectern-chat";
 export const workspaceDragType = "application/x-lectern-workspace";
-export interface DraggedChatPayload { chat: ChatTarget; sourceWindowId?: string; sidePanel?: unknown }
+export interface DraggedChatPayload { chat: ChatTarget; sourceWindowId?: string; sidePanel?: unknown; readingPosition?: { message: string; turn?: string; after: number; offset: number } }
 export function draggedChatPayload(text: string): DraggedChatPayload | null {
   try {
     const raw = JSON.parse(text);
     const chat = target(raw);
     if (!chat) return null;
     const { preview: _, ...kept } = chat;
+    const rp = raw?.readingPosition && typeof raw.readingPosition === "object" && typeof raw.readingPosition.message === "string"
+      && typeof raw.readingPosition.after === "number" && typeof raw.readingPosition.offset === "number"
+      ? raw.readingPosition : undefined;
     return {
       chat: kept,
       ...(typeof raw?.sourceWindowId === "string" ? { sourceWindowId: raw.sourceWindowId } : {}),
       ...(raw?.sidePanel !== undefined ? { sidePanel: raw.sidePanel } : {}),
+      ...(rp ? { readingPosition: rp } : {}),
     };
   } catch {
     return null;
@@ -993,7 +1002,8 @@ export function updateSidePanel(change: (panel: SidePanel) => SidePanel) {
   if (side !== state.side) setDesktop({ side });
 }
 /** Remove a tab from this window (cross-window transfer or tear-off) and return its serialized side panel. */
-export function detachTabState(view: ChatView, tab: ChatTarget): { tab: WindowTabSummary; sidePanel?: SidePanel } {
+/** Build a non-destructive transfer payload (tab + side panel) before committing a detach or cross-window merge. */
+export function snapshotTabState(tab: ChatTarget): { tab: WindowTabSummary; sidePanel?: SidePanel } {
   const scope = sessionScopeKey(tab);
   const panel = scope ? state.sidePanels[scope] : undefined;
   const summary: WindowTabSummary = {
@@ -1003,8 +1013,12 @@ export function detachTabState(view: ChatView, tab: ChatTarget): { tab: WindowTa
     ...(tab.draft ? { draft: true as const } : {}),
     ...(tab.special ? { special: tab.special } : {}),
   };
-  closeChatTab(view, tab);
   return { tab: summary, ...(panel ? { sidePanel: panel } : {}) };
+}
+export function detachTabState(view: ChatView, tab: ChatTarget): { tab: WindowTabSummary; sidePanel?: SidePanel } {
+  const payload = snapshotTabState(tab);
+  closeChatTab(view, tab);
+  return payload;
 }
 /** Receive a tab transferred from another window into the active pane at `insertIndex`. */
 export function receiveTabState(payload: { tab: WindowTabSummary; sidePanel?: unknown; insertIndex?: number }, targetView?: ChatView) {

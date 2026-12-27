@@ -20,16 +20,20 @@ const baseName = (path: string) => path.replace(/\/+$/, '').slice(path.replace(/
 function useTaskOutput(workspaceId: string, sessionId: string, view: ChatView, toolId: string, status: ActivityState, source: string | undefined, attempt: number, live = true) {
   const [reading, setReading] = useState<Reading>();
   const revision = useRef<number | undefined>(undefined);
+  const loadedKey = useRef('');
   const pollState = status === 'running' ? 'running' : status === 'unobserved' ? 'unknown' : status;
   useEffect(() => {
     // Not on screen, its conversation's readers are gone: what was read stays.
     if (!live) return;
+    const key = `${workspaceId}\n${sessionId}\n${toolId}\n${source ?? ''}\n${pollState}\n${attempt}`;
+    if (pollState !== 'running' && pollState !== 'unknown' && loadedKey.current === key && revision.current !== undefined) return;
     let stopped = false, timer = 0;
     const tick = async () => {
       try {
         const result = await window.desktop.readTaskOutput(workspaceId, sessionId, toolId, { revision: revision.current, source }, view);
         if (stopped) return;
         revision.current = result.revision;
+        loadedKey.current = key;
         setReading(previous => ({ toolId, data: { ...result, text: result.text ?? (previous?.toolId === toolId ? previous.data?.text : undefined) } }));
       } catch (error) {
         if (stopped) return;

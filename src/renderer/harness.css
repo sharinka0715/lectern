@@ -226,21 +226,23 @@
 }
 .sidebar-footer-more:hover { color: var(--rail-text); background: var(--rail-hover); }
 
-/* Centered quiet sidebar collapse handle (24x48 hit target, subtle 3x28 bar -> 12px chevron on hover/focus). */
+/* Centered quiet sidebar collapse handle: tucked flush inside the sidebar's right edge when expanded
+   (never protruding into the conversation's .turn-rail), and seated inside its own 18px in-flow left rail
+   when collapsed so .turn-rail and .settings-toc stay completely clear. */
 .nav-handle {
   position: absolute;
   top: 50%;
-  right: -12px;
+  right: 0;
   z-index: 18;
   display: grid;
   place-items: center;
-  width: 24px;
+  width: 14px;
   height: 48px;
   padding: 0;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
-  color: var(--page-muted);
+  color: var(--rail-muted);
   translate: 0 -50%;
   cursor: pointer;
   -webkit-app-region: no-drag;
@@ -262,10 +264,27 @@
 }
 .nav-handle:is(:hover, :focus-visible) .nav-handle-bar { opacity: 0; }
 .nav-handle:is(:hover, :focus-visible) .nav-handle-chevron { opacity: 1; color: var(--page-text); }
+.nav-handle-rail {
+  flex: none;
+  width: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--page-surface);
+  z-index: 18;
+}
+.conversation-layout:has(> .split-workspace > .desk-pane[data-view="primary"] .desktop-settings) > .nav-handle-rail {
+  background: color-mix(in srgb, var(--rail) 65%, var(--page-surface));
+}
 .nav-handle-collapsed {
-  left: 0;
+  position: relative;
+  top: auto;
+  left: auto;
   right: auto;
-  width: 20px;
+  width: 18px;
+  height: 48px;
+  translate: none;
+  color: var(--page-muted);
 }
 
 /* Cross-window badge shown on conversations open in another Lectern window. */

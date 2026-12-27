@@ -1,16 +1,23 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState, type DragEvent } from "react";
 import { Columns2, Plus } from "lucide-react";
 import type { SessionSnapshot, Workspace } from "../shared/types";
 import {
   archiveKey,
+  chatDragType,
+  currentWindowId,
+  draggedChatPayload,
   mergeSplit,
   orderProjects,
+  placeChatTab,
+  receiveTabState,
   sameChat,
   specialTabKind,
   splitChat,
   openChat,
   useDesktopState,
 } from "./desktop-state";
+import { seedTransferredReading } from "./reading-position";
+import { chatDroppedEvent } from "./SplitWorkspace";
 import { ChatTabs } from "./ChatTabs";
 import { CommandCenter } from "./CommandCenter";
 import { tabTitle } from "./chat-tabs";
@@ -67,8 +74,47 @@ export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platfor
   const label = chatTitle ?? workspace?.name ?? t('workbench.commandCenterPlaceholder');
   const detail = chatTitle && workspace ? workspace.name : undefined;
   const canSplit = state.split || state.tabs.primary.length > 1 || ordered.length > 0;
+  const [barDropOver, setBarDropOver] = useState(false);
+  const titlebarDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes(chatDragType)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!barDropOver) setBarDropOver(true);
+  };
+  const titlebarDrop = (event: DragEvent<HTMLElement>) => {
+    setBarDropOver(false);
+    if (!event.dataTransfer.types.includes(chatDragType)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.dispatchEvent(new Event(chatDroppedEvent));
+    const payload = draggedChatPayload(event.dataTransfer.getData(chatDragType));
+    if (!payload) return;
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>(".window-tabs .chat-tab")];
+    const at = tabs.findIndex(tab => { const box = tab.getBoundingClientRect(); return event.clientX < box.left + box.width / 2; });
+    const insertIndex = at < 0 ? state.tabs.primary.length : at;
+    if (payload.sourceWindowId && payload.sourceWindowId !== currentWindowId()) {
+      void (async () => {
+        if (!payload.chat.special && payload.chat.workspaceId && payload.chat.sessionId) {
+          await window.desktop?.holdTabTransfer?.(payload.chat.workspaceId, payload.chat.sessionId).catch(() => {});
+        }
+        if (payload.readingPosition) seedTransferredReading(payload.chat, payload.readingPosition);
+        receiveTabState({
+          tab: { workspaceId: payload.chat.workspaceId, sessionId: payload.chat.sessionId, title: payload.chat.title,
+            ...(payload.chat.draft ? { draft: true } : {}), ...(payload.chat.special ? { special: payload.chat.special } : {}) },
+          sidePanel: payload.sidePanel,
+          insertIndex,
+        });
+        void window.desktop?.removeTabFromWindow?.(payload.sourceWindowId!, payload.chat);
+      })();
+      return;
+    }
+    placeChatTab(payload.chat, state.split ? state.active : "primary", insertIndex);
+  };
   return (
-    <header className="window-titlebar" data-platform={platform} aria-label={t('workbench.titlebar')}>
+    <header className="window-titlebar" data-platform={platform} data-tab-drop={barDropOver || undefined} aria-label={t('workbench.titlebar')}
+      onDragOver={titlebarDragOver}
+      onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setBarDropOver(false); }}
+      onDrop={titlebarDrop}>
       <div className="window-titlebar-safe">
         <div className="titlebar-tabs-zone">
           {platform !== "darwin" && <LecternMark className="titlebar-mark" small />}

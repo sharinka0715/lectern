@@ -21,8 +21,10 @@ const privateServer = createPrivateTmux(root);
 const output = path.resolve("test-results", "composer-chips");
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
-// Workspace image thumbnails need Pillow on Linux; without it the card keeps its placeholder.
-const fileThumbnails = process.platform === "darwin" || spawnSync("python3", ["-I", "-c", "import PIL"], { stdio: "ignore" }).status === 0;
+// Workspace image thumbnails use Pillow or ffmpeg on Linux; without either the card keeps its placeholder.
+const fileThumbnails = process.platform === "darwin"
+  || spawnSync("python3", ["-I", "-c", "import PIL"], { stdio: "ignore" }).status === 0
+  || spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
 // Files written into the folder during the run show in the @ list soon.
 const env = { ...privateServer.env, LECTERN_LOCALE: "zh-CN", TMPDIR: root, LECTERN_FILE_INDEX_TTL_MS: "300",
   LECTERN_USER_DATA: path.join(root, "profile"), CLAUDE_CONFIG_DIR: path.join(root, "claude"),

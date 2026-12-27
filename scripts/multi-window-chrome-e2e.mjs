@@ -79,6 +79,10 @@ try {
   });
   await writeFile(path.join(cwd, 'alpha-report.html'), '<!doctype html><html><body style="font-family:sans-serif;padding:24px"><h1 id="alpha">Alpha Report</h1><p>Per-conversation HTML preview.</p></body></html>');
   await writeFile(path.join(cwd, 'beta-notes.txt'), 'Beta conversation note\nLine 2\n');
+  // 1x1 valid PNG + Markdown referencing it inside a table to verify inline image rendering & lightbox persistence.
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+  await writeFile(path.join(cwd, 'sample-frame.png'), tinyPng);
+  await writeFile(path.join(cwd, 'visual-report.md'), '# Visual Report\n\n| Frame | View |\n| --- | --- |\n| 1 | ![frame](sample-frame.png) |\n');
   assert.ok(sessions.length >= 2, 'demo workspace provides at least two conversations');
   await page.locator(`.sidebar-tree .session-row[data-session-id="${sessions[1].id}"]`).waitFor();
 
@@ -86,7 +90,7 @@ try {
   const [chatA, chatB] = sessions;
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatA.id}"]`).dblclick();
   await page.locator('.editor-breadcrumbs .editor-action', { hasText: '文件' }).click();
-  await page.locator('aside.side-panel .tree-row[data-entry-path="alpha-report.html"]').click();
+  await page.locator('aside.side-panel .tree-row[data-entry-path="alpha-report.html"]').dblclick();
   await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]').waitFor();
   // Wide single pane (1360 - 256 = 1104px >= 920px) -> side mode, aligned 36px baseline
   assert.equal(await page.locator('aside.side-panel').getAttribute('data-mode'), 'side');
@@ -95,6 +99,34 @@ try {
     page.locator('aside.side-panel .side-tabbar').boundingBox(),
   ]);
   assert.ok(ctxBox && tabbarBox && Math.abs(ctxBox.height - tabbarBox.height) <= 2, 'context bar and file bar share unified 36px height');
+
+  // Verify Markdown inline image actually loads (even without Pillow) and its lightbox stays open across background updates.
+  await page.locator('.editor-breadcrumbs .editor-action', { hasText: '文件' }).click();
+  await page.locator('aside.side-panel .tree-row[data-entry-path="visual-report.md"]').click();
+  const mdDrawer = page.locator('aside.side-panel .artifact-drawer[data-artifact-path="visual-report.md"]');
+  await mdDrawer.waitFor();
+  const mdImg = mdDrawer.locator('.chat-image-open img');
+  await mdImg.waitFor({ timeout: 15_000 });
+  await mdDrawer.locator('.chat-image-open').click();
+  const lightbox = page.locator('dialog.chat-image-dialog[open]');
+  await lightbox.waitFor();
+  await lightbox.locator('img.chat-image-media').waitFor();
+  // Trigger a desktop preference/feed update while lightbox is open and wait 1.5s -> lightbox must remain open!
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  await page.waitForTimeout(1500);
+  assert.equal(await lightbox.count(), 1, 'Markdown image lightbox stays open across background updates');
+  await page.keyboard.press('Escape');
+  await lightbox.waitFor({ state: 'detached' });
+
+  // Switch back to alpha-report.html and mark its DOM node to prove background side-panel caching across tab switches.
+  await page.locator('aside.side-panel .side-tabs .chat-tab').filter({ hasText: 'alpha-report.html' }).locator('.chat-tab-main').click();
+  await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]').waitFor();
+  await page.evaluate(() => {
+    const el = document.querySelector('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]');
+    if (el) el.__cachedSidePanelMark = 'kept-alive';
+  });
 
   // Switch to Chat B -> Chat A's file panel must disappear cleanly!
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"]`).dblclick();
@@ -105,9 +137,11 @@ try {
   await page.locator('aside.side-panel .tree-row[data-entry-path="beta-notes.txt"]').click();
   await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="beta-notes.txt"]').waitFor();
 
-  // Switch back to Chat A -> alpha-report.html returns immediately!
+  // Switch back to Chat A -> alpha-report.html returns immediately WITH the exact cached DOM node (zero reload)!
   await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).locator('.chat-tab-main').click();
   await page.locator('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]').waitFor();
+  const keptMark = await page.evaluate(() => document.querySelector('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]')?.__cachedSidePanelMark);
+  assert.equal(keptMark, 'kept-alive', 'per-conversation side panel stays cached in background across tab switches');
 
   // 6. 3-tier adaptive layout in dual split: 1440px -> stacked; 1920px (sidebar collapsed) -> side-by-side
   const shots = path.resolve('test-results/chrome-e2e');
@@ -145,10 +179,26 @@ try {
   assert.match(badgeText ?? '', /窗口\s*2/);
   await page.screenshot({ path: path.join(shots, '5-win1-badge.png') });
 
-  // Closing Window 2 leaves Window 1 alive and clears the badge
-  await win2.close();
+  // Drag-drop Window 2's sole tab onto Window 1's Chrome tab bar -> merges back into Window 1 & auto-closes Window 2!
+  const win1Bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
+  const win2Closed = win2.waitForEvent('close');
+  const mergeResult = await win2.evaluate(async ({ x, y, chat }) => {
+    const [ws] = await window.desktop.listWorkspaces();
+    const res = await window.desktop.detachTabToWindow({
+      tab: { workspaceId: ws.id, sessionId: chat.id, title: chat.title },
+      screenX: x,
+      screenY: y,
+      fromDrag: true,
+      singleTab: true,
+    });
+    if (res.action === 'merged') await window.desktop.closeCurrentWindow();
+    return res;
+  }, { x: win1Bounds.x + Math.round(win1Bounds.width * 0.6), y: win1Bounds.y + 20, chat: chatB });
+  assert.equal(mergeResult.action, 'merged', 'dropping onto another window tab bar merges instead of opening a new window');
+  await win2Closed;
   await page.locator(`.sidebar-tree .session-row[data-session-id="${chatB.id}"] .session-window-badge`).waitFor({ state: 'detached' });
   assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatA.title }).count(), 1, 'Window 1 stays alive with Chat A');
+  assert.equal(await page.locator('.window-tabs .chat-tab').filter({ hasText: chatB.title }).count(), 1, 'Chat B merged directly into Window 1 tab strip');
   assert.deepEqual(pageErrors, [], 'no page errors');
   assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'no CSP violations (audio assets load cleanly)');
 

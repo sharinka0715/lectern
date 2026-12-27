@@ -444,7 +444,10 @@ function sampleGif() {
   // Two 480×4 frames: red, then blue.
   return Buffer.from('R0lGODdh4AEEAIEAAP8AAAAAAAAAAAAAACwAAAAA4AEEAAAISAABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs2fHgAAh+QQBAAABACwAAAAA4AEEAIEAAP8AAAAAAAAAAAAISAABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs2fHgAA7', 'base64');
 }
-const hostConverter = process.platform === 'darwin' || spawnSync('python3', ['-I', '-c', 'import PIL.Image'], { cwd: '/', stdio: 'ignore' }).status === 0;
+const hostFfmpeg = spawnSync('ffmpeg', ['-version'], { cwd: '/', stdio: 'ignore' }).status === 0;
+const hostConverter = process.platform === 'darwin'
+  || spawnSync('python3', ['-I', '-c', 'import PIL.Image'], { cwd: '/', stdio: 'ignore' }).status === 0
+  || hostFfmpeg;
 
 test('workspace thumbnails send only bounded target-encoded frames over the selected SSH machine', posix, async t => {
   const { cwd, workspace } = await fixture(t);
@@ -529,12 +532,31 @@ test('automatic thumbnails never use outside grants or original-byte fallbacks',
   }
   const noTools = new WorkspaceArtifacts(new class extends Transport {
     override run(ws: Workspace, script: string, options?: CommandOptions) {
-      return runCommand(ws, 'uname() { printf Linux; }; python3() { return 127; };\n' + script, options);
+      return runCommand(ws, 'uname() { printf Linux; }; python3() { return 127; }; ffmpeg() { return 127; };\n' + script, options);
     }
   }());
   const placeholder = await noTools.thumbnail(workspace, 'allowed.gif');
   assert.equal(placeholder.kind, 'binary'); assert.equal(placeholder.data, undefined);
   assert.deepEqual(Buffer.from((await artifacts.preview(workspace, 'allowed.gif')).data!), gif);
+  if (hostFfmpeg) {
+    // When python3 lacks Pillow on a Linux target, ffmpeg still encodes bounded thumbnails and rejects non-raster/huge inputs.
+    const ffmpegOnly = new WorkspaceArtifacts(new class extends Transport {
+      override run(ws: Workspace, script: string, options?: CommandOptions) {
+        return runCommand(ws, 'uname() { printf Linux; }; python3() { return 127; };\n' + script, options);
+      }
+    }());
+    const png = samplePng();
+    await writeFile(join(cwd, 'ff.png'), png);
+    const ffPng = await ffmpegOnly.thumbnail(workspace, 'ff.png');
+    assert.equal(ffPng.kind, 'image'); assert.equal(ffPng.mime, 'image/png');
+    const ffBytes = Buffer.from(ffPng.data!);
+    assert.deepEqual([ffBytes.readUInt32BE(16), ffBytes.readUInt32BE(20)], [THUMB_EDGE, THUMB_EDGE / 2]);
+    const ffGif = await ffmpegOnly.thumbnail(workspace, 'allowed.gif');
+    assert.equal(ffGif.kind, 'image');
+    const ffGifBytes = Buffer.from(ffGif.data!);
+    assert.deepEqual([ffGifBytes.readUInt32BE(16), ffGifBytes.readUInt32BE(20)], [THUMB_EDGE, 2]);
+    assert.equal((await ffmpegOnly.thumbnail(workspace, 'not.png')).kind, 'binary');
+  }
 });
 
 test('embedded thumbnails decode once per revision, share in-flight work, and leave the original intact', posix, async () => {

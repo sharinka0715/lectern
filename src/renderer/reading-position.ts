@@ -56,7 +56,30 @@ export function anchorIndex(messages: readonly ChatMessage[], position: ReadingP
 }
 
 const positions = new Map<string, { chat: Chat; position: ReadingPosition }>();
+const liveProviders = new Set<(chat: Chat) => ReadingPosition | undefined>();
 const hasTab = (chat: Chat) => !!chatTabIn({ ...chat, title: "" });
+
+/** Register a live visible pane's reading position getter so tab detach/transfer inherits scroll offset immediately. */
+export function registerLiveReadingProvider(provider: (chat: Chat) => ReadingPosition | undefined) {
+  liveProviders.add(provider);
+  return () => { liveProviders.delete(provider); };
+}
+
+/** Non-destructively read the live or parked reading position for `chat` (used during cross-window tab transfer). */
+export function peekReading(chat: Chat): ReadingPosition | undefined {
+  if (!chat.workspaceId || !chat.sessionId) return undefined;
+  for (const provider of liveProviders) {
+    const live = provider(chat);
+    if (live) return live;
+  }
+  return positions.get(archiveKey(chat.workspaceId, chat.sessionId))?.position;
+}
+
+/** Seed a reading position for a tab arriving from another window (even before its tab is committed into state). */
+export function seedTransferredReading(chat: Chat, position: ReadingPosition | undefined) {
+  if (!position || !chat.workspaceId || !chat.sessionId) return;
+  positions.set(archiveKey(chat.workspaceId, chat.sessionId), { chat: { workspaceId: chat.workspaceId, sessionId: chat.sessionId }, position });
+}
 
 /** The reader leaves `chat` reading older messages there; none: at its latest message (nothing to bring back). */
 export function keepReading(chat: Chat, position: ReadingPosition | undefined) {
