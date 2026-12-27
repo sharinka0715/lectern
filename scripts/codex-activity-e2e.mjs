@@ -146,7 +146,7 @@ try {
     // In the reply's work (folded once the answer comes): attached, not necessarily shown.
     await wait.waitFor({ state: 'attached', timeout: 20000 });
     assert.equal((await wait.locator('.activity-subject').textContent())?.trim(), '6 秒');
-    assert.equal(await wait.evaluate(node => node.closest('details.tool-block')?.getAttribute('data-tool-state')), 'pending', 'waiting while it sleeps');
+    assert.equal(await wait.evaluate(node => node.closest('details.tool-block')?.getAttribute('data-tool-state')), 'sleeping', 'sleeping while it waits');
     await page.locator('.new-chat-button').click();
     await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.classList.contains('active'), id);
     const states = [];

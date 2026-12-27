@@ -51,8 +51,8 @@ try {
     await input.fill('SCHED now');
     await page.locator('form.composer .send-button').click();
     await waitReply('Timer set; waiting.');
+    assert.equal(await page.locator('article.message-assistant details.process-fold').count(), 0, 'waiting on timer does not prematurely fold');
     const row = page.locator('details.tool-block summary', { has: page.locator('.activity-verb', { hasText: /^定时$/ }) }).first();
-    // The call sits in the folded process once the answer is in: its text, not what shows.
     assert.equal((await row.locator('.activity-subject').textContent())?.trim(), prompt);
     if (!await page.locator('.activity-float').isVisible()) await page.locator('.activity-float-pill').click();
     const section = page.locator('.activity-float-section').filter({ has: page.locator('.activity-float-title', { hasText: '定时任务' }) });
@@ -67,8 +67,9 @@ try {
 
     step('it fires: the firing shows before the reply it woke, and the schedule is done');
     const notice = page.locator('details.task-notice', { hasText: `Scheduled prompt fired: ${prompt}` });
-    await notice.waitFor({ timeout: 30000 });
+    await notice.waitFor({ state: 'attached', timeout: 30000 });
     await waitReply('Timer handled.');
+    assert.equal(await page.locator('article.message-assistant details.process-fold').count(), 1, 'folds into one process once naturally finished');
     const order = await page.evaluate(text => {
       const nodes = [...document.querySelectorAll('details.task-notice, article.message-assistant .markdown')];
       return [nodes.findIndex(node => node.textContent.includes(`Scheduled prompt fired: ${text}`)), nodes.findIndex(node => node.textContent.includes('Timer handled.'))];

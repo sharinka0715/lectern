@@ -128,7 +128,7 @@ test('agy turn index: a step agy left out (a failed model call it only shows) do
 test('agy turn index: a reply opens with its answer, the work before it folded, as the loaded rail does', { skip: process.platform === 'win32' }, () => {
   const path = fileURLToPath(new URL('./fixtures/agy/process.transcript.jsonl', import.meta.url)), lines = linesOf(path);
   const replies = scan(path, statSync(path).size, lines.at(-1)!.offset).entries.map(entry => entry.reply);
-  assert.deepEqual(replies.map(reply => reply?.slice(0, 12)), ['ANSWER-0 这是第', 'FINAL-0 这是第 ', 'PLAIN-0 这是第 ', 'Not there ye', 'About to fai', 'Starting a l'],
+  assert.deepEqual(replies.map(reply => reply?.slice(0, 12)), ['ANSWER-0 这是第', 'FINAL-0 这是第 ', 'PLAIN-0 这是第 ', 'Goal reached', 'About to fai', 'Starting a l'],
     'no answer (an error, Esc): the first reply text');
   // Loaded, the opening goes on into the next answer of a /goal turn (the scan reads one step's text).
   const loaded = railTurns(wholeRail(lines).messages, { entries: [] }).turns.map(turn => turn.reply);
