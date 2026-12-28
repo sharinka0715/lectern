@@ -2,7 +2,7 @@
   "name": "lectern",
   "productName": "Lectern",
   "version": "0.6.1",
-  "description": "A desktop lectern for terminal coding agents' TUI sessions managed through tmux, locally or over SSH (currently Claude Code)",
+  "description": "A unified desktop workspace for terminal coding agents (Claude Code, Antigravity CLI, and Codex CLI) managed through tmux, locally or over SSH",
   "repository": {
     "type": "git",
     "url": "https://github.com/sharinka0715/lectern.git"
@@ -154,7 +154,7 @@
         }
       ],
       "syncDesktopName": true,
-      "description": "在桌面上阅读和操作经 tmux 管理的终端编程代理 TUI 会话（目前支持 Claude Code）。"
+      "description": "面向终端编程代理（Claude Code、Antigravity CLI、Codex CLI）的统一桌面工作台，通过 tmux 管理本机与 SSH 会话。"
     },
     "extraResources": [
       {
