@@ -35,6 +35,21 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.1',
+    features: [
+      ['侧栏左下角新增三家 CLI 订阅额度剩余栏，支持 5 小时与周剩余额度展示（无 5 小时额度时仅显示周额度）。',
+        'Added a bottom-left sidebar quota bar for Claude Code, Antigravity, and Codex showing 5h and weekly remaining percentages (or weekly-only when no 5h window exists).'],
+      ['支持多机器、多账号按添加顺序展开浮窗查看并切换左下角展示账号及 Antigravity 分组，同时持久化记录 Claude 额度。',
+        'Added an upward multi-machine, multi-account quota picker ordered by addition time to pin each CLI account and Antigravity group, with persisted Claude quota tracking.'],
+      ['为每个账号卡片与悬停提示补充「上次更新时间」（含相对时长、具体时间与来源机器）并联动时区设置。',
+        'Added explicit last-updated timestamps (relative age, time-zone-aware clock time, and source machine) to quota cards and chip tooltips.'],
+    ],
+    fixes: [
+      ['重构回复完成提示音状态机，修复续接对话、新建启动、分支、重连与预启动回退等场景误响提示音的问题。',
+        'Rebuilt the completion chime tracker to require positive reply proof, fixing false chimes on resume, new-chat boot, fork, relaunch, re-bind, and pre-launch rewind.'],
+    ],
+  },
+  {
     version: '0.6.0',
     features: [
       ['重构为类 Chrome 多窗口对话中心架构，支持跟手重排、拖离即独立成窗且无缝继承内容、跨窗磁吸合并及 Esc 取消。',
