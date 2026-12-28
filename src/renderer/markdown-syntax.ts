@@ -195,12 +195,64 @@ const autolinkEnds: Step = (tree, source, read) => {
   walk(tree, undefined);
 };
 
+/** Strips balanced `{...}` arguments of TeX commands (e.g. `\text{第一项：采样}`) so prose inside `\text{}` is ignored by bare-prose heuristics. */
+function stripTexCommandArgs(tex: string): string {
+  let out = '';
+  for (let i = 0; i < tex.length; i++) {
+    const ch = tex[i];
+    if (ch === '\\') {
+      if (i + 1 >= tex.length) { out += ch; break; }
+      const next = tex[i + 1];
+      if (/[A-Za-z]/.test(next)) {
+        let j = i + 2;
+        while (j < tex.length && /[A-Za-z]/.test(tex[j])) j++;
+        let k = j;
+        while (k < tex.length && (tex[k] === ' ' || tex[k] === '\t')) k++;
+        if (tex[k] === '{') {
+          let depth = 1;
+          k++;
+          while (k < tex.length && depth > 0) {
+            if (tex[k] === '\\' && k + 1 < tex.length) { k += 2; continue; }
+            if (tex[k] === '{') depth++;
+            else if (tex[k] === '}') depth--;
+            k++;
+          }
+          i = k - 1;
+          continue;
+        }
+      }
+      out += ch + next;
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+const singleDollarForbiddenEnd = /(?:[\s"({]|[\u2018-\u201f\u2026\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65])$/u;
+const cjkSentencePunct = /[，。、；：！？]/u;
+const englishMathSuffix = /^(?:s|th|st|nd|rd)(?=$|[\s,.;:!?)\]}\u3000-\u303f\uff00-\uffef])/u;
+
+/** True when a single-`$` span `$inner$` followed by `after` is genuine inline math rather than prices or shell variables like `$O/path`, `"$HOME"`, or `编译。$O/dir`. */
+function isValidSingleDollarMath(inner: string, after: string): boolean {
+  if (!inner || /^\s/u.test(inner) || singleDollarForbiddenEnd.test(inner)) return false;
+  const nextChar = after[0] ?? '';
+  if (/[A-Za-z0-9_{]/.test(nextChar)) {
+    const allowedSuffix = /[A-Za-z0-9)\]}]$/.test(inner) && englishMathSuffix.test(after);
+    if (!allowedSuffix) return false;
+  }
+  if (cjkSentencePunct.test(stripTexCommandArgs(inner))) return false;
+  return true;
+}
+
 /**
  * remark-math reads every `$…$` as a formula, but replies also write prices and shell variables
- * ("costs $5 and $10", "$HOME and $PATH"). One `$` opens a formula only as Pandoc reads it: no
- * space just inside either `$`, and no digit right after the closing one. Otherwise that `$` is
- * text and the rest of its parent is read again from after it (a later `$x$` stays a formula).
- * `$$…$$` is always a formula; alone in a paragraph it is set as a display formula.
+ * ("costs $5 and $10", "$HOME and $PATH", '编译。$O/dir', '--recipes "$O/a" --costs "$O/b"').
+ * One `$` opens a formula only when its boundaries and content pass `isValidSingleDollarMath`;
+ * otherwise that `$` is text and the rest of its parent is read again from after it (a later
+ * `$x$` stays a formula). `$$…$$` is always a formula; alone in a paragraph it is set as a display
+ * formula.
  */
 const dollarMath: Step = (tree, source, read) => {
   function reread(parent: Parent, index: number, from: number) {
@@ -232,7 +284,7 @@ const dollarMath: Step = (tree, source, read) => {
         }
         if (!source.startsWith('$', at[0]) || source.startsWith('$$', at[0])) continue;
         const inner = source.slice(at[0] + 1, at[1] - 1);
-        if (inner && !/^\s|\s$/u.test(inner) && !/\d/u.test(source[at[1]] ?? '')) continue;
+        if (isValidSingleDollarMath(inner, source.slice(at[1]))) continue;
         reread(parent, i, at[0] + 1);
         return;
       }

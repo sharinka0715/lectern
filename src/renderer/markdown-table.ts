@@ -30,6 +30,12 @@ type TokenizeContext = {
 const isLineEnding = (code: Code) => code !== null && code < -2;
 const isSpace = (code: Code) => code === -2 || code === -1 || code === 32;
 const isLineEndingOrSpace = (code: Code) => code !== null && (code < 0 || code === 32);
+const isVarStart = (code: Code) => code !== null && (
+  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 123
+);
+const isForbiddenSingleDollarPrev = (code: Code) => isSpace(code) || code === 34 || code === 40 || code === 123 || (
+  code !== null && ((code >= 0x2018 && code <= 0x201f) || code === 0x2026 || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff01 && code <= 0xff0f) || (code >= 0xff1a && code <= 0xff20) || (code >= 0xff3b && code <= 0xff40) || (code >= 0xff5b && code <= 0xff65))
+);
 
 function consumeSpaces(effects: Effects, ok: State, type: string, max?: number): State {
   const limit = max ? max - 1 : Infinity;
@@ -118,8 +124,7 @@ function closingDollars(target: number): Construct {
           effects.consume(code);
           return dollars;
         }
-        const digitAfter = code !== null && code >= 48 && code <= 57;
-        if (run === target && hasContent && (target >= 2 || (!isSpace(prev) && !digitAfter))) return ok(code);
+        if (run === target && hasContent && (target >= 2 || (!isForbiddenSingleDollarPrev(prev) && !isVarStart(code)))) return ok(code);
         prev = 36;
         return scan(code);
       };
@@ -260,8 +265,7 @@ function makeRowData(effects: Effects, onBreak: State, respectCodeSpans: boolean
         effects.consume(code);
         return dollars;
       }
-      const digitAfter = code !== null && code >= 48 && code <= 57;
-      if (run === target && (target >= 2 || (!isSpace(prev) && !digitAfter))) return data(code);
+      if (run === target && (target >= 2 || (!isForbiddenSingleDollarPrev(prev) && !isVarStart(code)))) return data(code);
       prev = 36;
       return body(code);
     };

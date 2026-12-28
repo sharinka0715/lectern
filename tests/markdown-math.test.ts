@@ -44,6 +44,26 @@ test('prices and shell variables stay text: one $ is a formula only as Pandoc re
   assert.match(render('`$x$` and\n\n```\necho $HOME $x$\n```'), /<code>\$x\$<\/code>[\s\S]*echo \$HOME \$x\$/);
   assert.equal(formulas(render('`$x$`')), 0);
   assert.match(visible(render('range 20~100 and ~3, with $x$')), /range 20~100 and ~3, with/);
+  // Shell variables next to quotes, flags, or CJK punctuation (like `$O/path` in dense Chinese notes) must not merge into math.
+  const shellProse = [
+    '继续查 $O/validation02_{long,collect}.log。已完成 mirror plan。--recipes "$O/dev_grip16/recipes.json" --offset 31100500 --costs "$O/source_costs14.json"。',
+    '额外开发 $O/dev_deadline16 目标。\n单线程编译。$O/native_all03 通过。',
+    '见 $O/supplement/self_motion.json。完整工具链通过，$O/reverse_report.md。',
+    '运行 "$HOME/bin" 和 "$PATH"，路径 path=$a/foo:$b/bar，参数 --a=$O/1 --b=$O/2',
+    '见$O/a.json和$O/b.json，价格“$10”与“$20”。',
+  ];
+  for (const text of shellProse) assert.equal(formulas(render(text)), 0, text);
+  // A genuine formula immediately after a shell variable (even without spaces or inside parens) still recovers and renders.
+  assert.deepEqual(texList(render('见 $O/a.json，计算$x + 1$。')), ['x + 1']);
+  assert.deepEqual(texList(render('见 $O/a.json，计算$s = 1$。')), ['s = 1']);
+  assert.deepEqual(texList(render('见 $O/a.json，还有$\\alpha = 1$。')), ['\\alpha = 1']);
+  assert.deepEqual(texList(render('Run $O/a.json and ($\\alpha = 1$)')), ['\\alpha = 1']);
+  // Genuine math with CJK text, primes, quotes, or English ordinal/plural suffixes still renders.
+  assert.equal(formulas(render('当$s_t>\\gamma$时，设$a=1$，$b=2$，导数 $f\'$，引用 "$x+y$"。')), 5);
+  assert.equal(formulas(render('The $k$th and $n$th items, plus $x$s and $\\text{第一项：实际，采样} = 1$.')), 4);
+  const shellTable = render('| A | B |\n| --- | --- |\n| "$O/a" | "$O/b" |\n| 见$O/a | 见$O/b |');
+  assert.equal(formulas(shellTable), 0);
+  assert.equal((shellTable.match(/<td>/g) ?? []).length, 4);
 });
 
 test('a formula never runs trusted commands, and an invalid one shows its source', () => {
