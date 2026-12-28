@@ -108,6 +108,7 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { BindingDialog } from "./BindingDialog";
 import { HelpDialog } from "./HelpDialog";
 import { SidebarSortButton, SidebarTree, type ChatOpen } from "./SidebarTree";
+import { SidebarQuotaBar } from "./SidebarQuotaBar";
 import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
@@ -2750,6 +2751,14 @@ function ChatPane({ view, resumes, setResume }: {
           menuActions={stableMenuActions}
         />
         <div className="sidebar-footer">
+          <SidebarQuotaBar
+            platform={info.platform}
+            connections={prefs.connections}
+            workspaces={workspaces}
+            demo={info.demo}
+            onManageAccounts={stableHandlers.onSettings}
+          />
+          <div className="sidebar-footer-row">
           <div className="sidebar-footer-actions">
             <button
               type="button"
@@ -2811,6 +2820,7 @@ function ChatPane({ view, resumes, setResume }: {
               v{info.version}
             </button>
           )}
+          </div>
         </div>
       </ResizableSidebar>}
 

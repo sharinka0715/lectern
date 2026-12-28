@@ -189,16 +189,23 @@
   margin-top: calc(15 * var(--ui-px, 1px) - 7px);
 }
 
-/* Quiet sidebar footer (5 direct utility buttons on the left + clickable version label on the right). */
+/* Quiet sidebar footer (subscription quota strip + 5 direct utility buttons + version label). */
 .sidebar-footer {
   flex: none;
+  container-type: inline-size;
+  container-name: sidebar-footer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 0 2px;
+}
+.sidebar-footer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: calc(40 * var(--ui-px));
-  margin-top: 8px;
-  padding: 0 2px;
+  height: calc(36 * var(--ui-px));
 }
 .sidebar-footer-actions {
   flex: none;

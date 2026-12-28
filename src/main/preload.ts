@@ -106,6 +106,13 @@ const api: DesktopAPI = {
     return () => { ipcRenderer.removeListener('lectern:accounts-progress', listener); };
   },
   refreshAccounts: (endpoints, clis) => ipcRenderer.invoke('lectern:refreshAccounts', endpoints, clis),
+  claudeQuotaState: () => ipcRenderer.invoke('lectern:claudeQuotaState'),
+  onClaudeQuotaChanged: callback => {
+    const listener = (_: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
+    ipcRenderer.on('lectern:claude-quota', listener);
+    return () => { ipcRenderer.removeListener('lectern:claude-quota', listener); };
+  },
+  refreshClaudeQuota: endpoints => ipcRenderer.invoke('lectern:refreshClaudeQuota', endpoints),
   accountConversations: (target, cli) => ipcRenderer.invoke('lectern:accountConversations', target, cli),
   closeAccountConversation: conversation => ipcRenderer.invoke('lectern:closeAccountConversation', conversation),
   scanAccountProcesses: (target, cli) => ipcRenderer.invoke('lectern:scanAccountProcesses', target, cli),

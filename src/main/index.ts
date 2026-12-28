@@ -35,6 +35,7 @@ import { knownUnreachable, QuitFlow, summarizeRunning, quitPromptEnabled, withDe
 import { QuitSettings } from './quit-settings';
 import { AccountsStore } from './accounts-store';
 import { AccountsService } from './accounts-service';
+import { ClaudeQuotaService, ClaudeQuotaStore } from './claude-quota-service';
 import { isAccountCli, type AccountCli, type AccountConversation } from '../shared/accounts';
 import { endpointKey } from '../shared/quit';
 import { SshSettings } from './ssh-settings';
@@ -104,6 +105,8 @@ let cliPathsStore: CliPathsStore | undefined;
 let usage: UsageService | undefined;
 let accountsStore: AccountsStore | undefined;
 let accounts: AccountsService | undefined;
+let claudeQuotaStore: ClaudeQuotaStore | undefined;
+let claudeQuota: ClaudeQuotaService | undefined;
 let shutdownState: ShutdownState = 'running';
 // Logging out or shutting down: never ask, never hold a window open.
 let systemEnding = false;
@@ -469,7 +472,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await usage?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await petWrites;
+    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await usage?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await claudeQuotaStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -568,6 +571,17 @@ async function boot() {
       const session = controller.backend.knownRunning(workspaceId).sessions.find(item => item.id === sessionId);
       return session?.titleSource ? session.title : undefined;
     } });
+  claudeQuotaStore = new ClaudeQuotaStore(app.getPath('userData'));
+  if (!demo) await claudeQuotaStore.load();
+  claudeQuota = new ClaudeQuotaService({
+    store: claudeQuotaStore,
+    readProfile: endpoint => controller.backend.readClaudeProfile(endpoint),
+    emit: state => broadcast('lectern:claude-quota', state),
+    title: (workspaceId, sessionId) => {
+      const session = controller.backend.knownRunning(workspaceId).sessions.find(item => item.id === sessionId);
+      return session?.titleSource ? session.title : undefined;
+    },
+  });
   // Settings → Usage: each machine's recorded model requests, read anew only where transcripts grew (none in the demo).
   usage = new UsageService(path.join(app.getPath('userData'), 'usage'), {
     list: (target, cli) => controller.backend.listUsage(target, cli), read: (target, plans, cli) => controller.backend.readUsage(target, plans, cli),
@@ -928,6 +942,12 @@ async function boot() {
       if (!Array.isArray(endpoints) || endpoints.length > 200) throw new Error(t('main.invalidSshMachine'));
       return accounts!.refresh(endpoints.map(accountEndpoint), Array.isArray(clis) ? clis.filter(isAccountCli) : undefined);
     },
+    claudeQuotaState: () => claudeQuota!.state(),
+    refreshClaudeQuota: endpoints => {
+      if (demo) return claudeQuota!.state();
+      if (!Array.isArray(endpoints) || endpoints.length > 200) throw new Error(t('main.invalidSshMachine'));
+      return claudeQuota!.refresh(endpoints.map(accountEndpoint));
+    },
     accountConversations: (target, cli) => accounts!.conversations(accountEndpoint(target), accountCli(cli)),
     closeAccountConversation: conversation => {
       if (!conversation || typeof conversation !== 'object' || typeof conversation.workspaceId !== 'string' || typeof conversation.sessionId !== 'string'
@@ -1263,7 +1283,10 @@ async function boot() {
     update => broadcast('lectern:sidebar-status', update));
   controllers.observer = snapshot => {
     const workspace = controller.store.list().find(item => item.id === snapshot.workspaceId);
-    if (workspace && !demo) accounts?.observe(snapshot, workspace);
+    if (workspace && !demo) {
+      accounts?.observe(snapshot, workspace);
+      claudeQuota?.observe(snapshot, workspace);
+    }
   };
   const onMenuAction = (action: MenuAction) => {
     if (action === 'newWindow') {

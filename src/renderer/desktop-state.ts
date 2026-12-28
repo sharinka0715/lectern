@@ -261,6 +261,10 @@ export interface DesktopState extends ChatLayout, PreviewSettings {
    * first-launch question (SidebarLayoutPrompt.tsx) asks; a profile from before the choice existed has none either. */
   sidebarLayout?: SidebarLayout;
   sidebarFolds: SidebarFolds;
+  /** Selected account key per CLI shown in the sidebar bottom-left subscription quota bar (defaults to first added). */
+  sidebarQuotaAccounts: Partial<Record<CliKind, string>>;
+  /** Preferred Antigravity quota group shown in the compact sidebar quota bar ("gemini" or "3p"). */
+  sidebarAgyQuotaGroup: "gemini" | "3p";
   split: boolean;
   direction: SplitDirection;
   ratio: number;
@@ -321,6 +325,8 @@ const defaults: DesktopState = {
   sidebarMoreCount: DEFAULT_SIDEBAR_MORE_COUNT,
   sidebarAgent: "claude",
   sidebarFolds: noFolds,
+  sidebarQuotaAccounts: {},
+  sidebarAgyQuotaGroup: "gemini",
   split: false,
   direction: "columns",
   ratio: 0.5,
@@ -574,6 +580,16 @@ export function loadDesktopState(storage?: Pick<Storage, "getItem">): DesktopSta
       sidebarAgent: isShownCli(p.sidebarAgent) ? p.sidebarAgent : "claude",
       ...isSidebarLayout(p.sidebarLayout) && { sidebarLayout: p.sidebarLayout },
       sidebarFolds: sidebarFoldsOf(p.sidebarFolds, "sidebarFolds" in p ? null : legacy()),
+      sidebarQuotaAccounts: (() => {
+        const raw = p.sidebarQuotaAccounts;
+        if (!raw || typeof raw !== "object") return {};
+        const out: Partial<Record<CliKind, string>> = {};
+        for (const cli of ["claude", "agy", "codex"] as const) {
+          if (typeof raw[cli] === "string" && raw[cli]) out[cli] = raw[cli];
+        }
+        return out;
+      })(),
+      sidebarAgyQuotaGroup: p.sidebarAgyQuotaGroup === "3p" ? "3p" : "gemini",
       // In-window split has been retired in favor of Chrome-style multi-window splitting:
       // migrate any persisted secondary pane tabs into primary so nothing is lost on upgrade.
       split: false,

@@ -948,6 +948,10 @@ export interface DesktopAPI {
   onAccountsProgress(callback: (update: import('./accounts').AccountStepProgress) => void): () => void;
   /** Check machines' CLIs (who they are signed in as, the accounts kept there). */
   refreshAccounts(endpoints: WorkspaceEndpoint[], clis?: import('./accounts').AccountCli[]): Promise<import('./accounts').AccountsState>;
+  /** Claude Code per-account subscription quota observed from running sessions. */
+  claudeQuotaState?(): Promise<import('./claude-quota').ClaudeQuotaState>;
+  onClaudeQuotaChanged?(callback: (state: import('./claude-quota').ClaudeQuotaState) => void): () => void;
+  refreshClaudeQuota?(endpoints: WorkspaceEndpoint[]): Promise<import('./claude-quota').ClaudeQuotaState>;
   accountConversations(target: WorkspaceEndpoint, cli: import('./accounts').AccountCli): Promise<import('./accounts').AccountConversation[]>;
   /** Close one listed conversation (checked first); the conversation to resume it as. */
   closeAccountConversation(conversation: import('./accounts').AccountConversation): Promise<{ workspaceId: string; sessionId: string }>;
