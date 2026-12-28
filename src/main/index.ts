@@ -21,7 +21,10 @@ import { Controller } from './controller';
 import { SessionViews } from './session-views';
 import { WorkspaceStore } from './store';
 import { ArtifactAccess } from './artifact-access';
+import { DownloadManager } from './download-manager';
+import { isUnsafeAutoOpenFilename, type DownloadOptions } from '../shared/downloads';
 import { allowHtmlPreviewRequest, HTML_PREVIEW_SCHEME, HtmlPreviewRegistry, previewFrameNavigation } from './html-preview';
+import { allowMediaPreviewRequest, MEDIA_PREVIEW_SCHEME, MediaPreviewRegistry } from './media-preview';
 import { assertVsCodeSshPortCompatible, buildVsCodeArgs, detectVsCode, launchVsCode } from './vscode';
 import { SessionSettingsCache } from './session-settings-cache';
 import { SessionSettingsDiskStore } from './session-settings-disk-store';
@@ -60,6 +63,7 @@ if (process.platform === 'win32') app.setAppUserModelId('dev.lectern.desktop');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'lectern-pet', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: HTML_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: MEDIA_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
 const appIcon = app.isPackaged
@@ -472,7 +476,7 @@ function shutDown() {
   for (const timer of quitTimers.values()) clearTimeout(timer);
   void (async () => {
     diagnostic.event('app.stopping', {}, 'info');
-    await stopUpdates?.(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await usage?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await claudeQuotaStore?.flush(); await petWrites;
+    await stopUpdates?.(); await artifactAccess?.reset(); await controllers?.dispose(); await cleanup?.(); await settingsWrite; await quitSettings?.flush(); await sshSettings?.flush(); await cliPathsStore?.flush(); await usage?.flush(); await controller?.backend.flushConversationSettings(); await accountsStore?.flush(); await claudeQuotaStore?.flush(); await petWrites;
     diagnostic.event('app.stopped', {}, 'info');
     await closeDiagnostics();
   })().catch(error => { diagnostic.event('app.shutdown_failed', { error: errorDetails(error) }, 'error'); return flushDiagnostics(); })
@@ -487,10 +491,15 @@ async function boot() {
     userData: app.getPath('userData'), tempDir: app.getPath('temp'),
   });
   const htmlPreviews = new HtmlPreviewRegistry();
+  const mediaPreviews = new MediaPreviewRegistry();
   protocol.handle('lectern-pet', request => pets.response(request.url));
   protocol.handle(HTML_PREVIEW_SCHEME, request => htmlPreviews.handleRequest(
     request,
     (session, absolutePath, isEntry) => artifactAccess.readHtmlPreviewResource(session, absolutePath, isEntry),
+  ));
+  protocol.handle(MEDIA_PREVIEW_SCHEME, request => mediaPreviews.handleRequest(
+    request,
+    entry => artifactAccess.verifyMediaPreview(entry),
   ));
   const pet = petWindow = new PetWindow({
     library: pets, userData: app.getPath('userData'), devUrl,
@@ -533,7 +542,14 @@ async function boot() {
       frame: details.frame,
       initiatorOrigin: details.initiatorOrigin,
     });
-    const allowed = inlineMedia || localPdf || pdfViewer || appAsset || htmlPreview || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
+    const mediaPreview = allowMediaPreviewRequest({
+      url: details.url,
+      resourceType: details.resourceType,
+      isMainWindow: isManaged,
+      frame: details.frame,
+      initiatorOrigin: details.initiatorOrigin,
+    });
+    const allowed = inlineMedia || localPdf || pdfViewer || appAsset || htmlPreview || mediaPreview || details.url.startsWith('devtools:') || details.url.startsWith('lectern-pet://');
     callback({ cancel: !allowed });
   });
   // Read before the backend's first SSH connection: it decides which master commands use.
@@ -594,23 +610,50 @@ async function boot() {
   controller.onModelCatalogUpdated(() => broadcast('lectern:model-catalog'));
   // The glass material follows GPU compositing: the renderer hears when the GPU process confirms it or goes away.
   const gpuCompositing = watchGpuCompositing(enabled => broadcast('lectern:gpu-compositing', enabled));
+  const saveAsDialog = async (name: string) => {
+    // A remote filename is a display suggestion, never a host path.
+    const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download';
+    const parent = activeOrPrimaryWindow();
+    const result = parent
+      ? await dialog.showSaveDialog(parent, { title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) })
+      : await dialog.showSaveDialog({ title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) });
+    return result.canceled ? undefined : result.filePath;
+  };
+  const openLocalPath = async (fullPath: string) => {
+    if (demo || process.env.LECTERN_TEST_NO_OPEN === '1') return;
+    const resolved = path.resolve(fullPath);
+    if (isUnsafeAutoOpenFilename(path.basename(resolved))) {
+      shell.showItemInFolder(resolved);
+      return;
+    }
+    const err = await shell.openPath(resolved);
+    if (err) throw new Error(err);
+  };
+  const downloadManager = new DownloadManager({
+    defaultDir: () => process.env.LECTERN_DOWNLOAD_DIR || path.join(app.getPath('downloads'), 'Lectern'),
+    saveAs: saveAsDialog,
+    openFile: openLocalPath,
+    revealFile: fullPath => {
+      if (demo || process.env.LECTERN_TEST_NO_OPEN === '1') return;
+      shell.showItemInFolder(path.resolve(fullPath));
+    },
+    openFolder: async dirPath => {
+      if (demo || process.env.LECTERN_TEST_NO_OPEN === '1') return;
+      const err = await shell.openPath(path.resolve(dirPath));
+      if (err) throw new Error(err);
+    },
+    broadcast: items => broadcast('lectern:downloads', items),
+  });
   artifactAccess = new ArtifactAccess(id => controller.store.get(id), controller.backend.artifacts, {
     // Files outside the folder open like its own, without an extra prompt; credentials,
     // Claude configuration and system paths stay refused by the backend.
     allowOutside: async () => true,
-    saveAs: async name => {
-      // A remote filename is a display suggestion, never a host path.
-      const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download';
-      const parent = activeOrPrimaryWindow();
-      const result = parent
-        ? await dialog.showSaveDialog(parent, { title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) })
-        : await dialog.showSaveDialog({ title: t('menu.downloadTitle'), buttonLabel: t('menu.save'), defaultPath: path.join(app.getPath('downloads'), filename) });
-      return result.canceled ? undefined : result.filePath;
-    },
+    saveAs: saveAsDialog,
     reveal: fullPath => {
       if (demo) throw new Error(t('main.revealLocalItemOnly'));
       shell.showItemInFolder(path.resolve(fullPath));
     },
+    openFile: openLocalPath,
     openInVsCode: async target => {
       if (demo) throw new Error(t('main.vsCodeDemoOnly'));
       const executable = await detectVsCode();
@@ -620,7 +663,7 @@ async function boot() {
       }
       await launchVsCode(executable, buildVsCodeArgs(target));
     },
-  }, htmlPreviews);
+  }, htmlPreviews, downloadManager, mediaPreviews);
   const attachmentThumbnails = new AttachmentThumbnails();
   function openedAttachment(ws: string, sid: string, id: string) {
     // 只允许读取当前会话中已解析的附件。
@@ -813,7 +856,19 @@ async function boot() {
     resolveArtifactReferences: (id, references, identity) => artifactAccess.resolve(id, references, identity),
     listArtifactDirectory: (id, reference, offset) => artifactAccess.list(id, reference, offset),
     previewArtifact: (id, reference, whole) => artifactAccess.preview(id, reference, whole === true),
-    downloadArtifact: (id, reference) => artifactAccess.download(id, reference),
+    downloadArtifact: (id, reference, options) => artifactAccess.download(
+      id,
+      reference,
+      options && typeof options === 'object' ? { mode: (options as DownloadOptions).mode } : undefined,
+    ),
+    openArtifactExternal: (id, reference) => artifactAccess.openExternal(id, reference),
+    getDownloads: async () => downloadManager.list(),
+    cancelDownload: async id => { downloadManager.cancel(id); },
+    openDownloadedFile: id => downloadManager.openFile(id),
+    revealDownloadedFile: id => downloadManager.revealFile(id),
+    openDownloadsFolder: () => downloadManager.openDownloadsFolder(),
+    dismissDownload: async id => { downloadManager.dismiss(id); },
+    clearDownloads: async () => { downloadManager.clearFinished(); },
     revealArtifact: (id, reference) => artifactAccess.reveal(id, reference),
     openArtifactInVsCode: (id, reference, options) => artifactAccess.openInVsCode(
       id,
@@ -842,21 +897,31 @@ async function boot() {
       check();
       return preview;
     },
-    downloadMessageAttachment: async (ws, sid, id) => {
+    downloadMessageAttachment: async (ws, sid, id, options) => {
       const { attachment, check } = openedAttachment(ws, sid, id);
-      const target = await dialog.showSaveDialog(activeOrPrimaryWindow()!, { title: t('menu.saveAttachmentTitle'), buttonLabel: t('menu.save'), defaultPath: attachment.ref.name, properties: ['showOverwriteConfirmation'] });
-      if (target.canceled || !target.filePath) return false;
-      check();
-      const bytes = attachmentBytes(attachment);
-      const temp = path.join(path.dirname(target.filePath), '.lectern-' + randomUUID() + '.tmp');
-      try {
-        await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+      const mode = options && typeof options === 'object' && (options as DownloadOptions).mode === 'saveAs' ? 'saveAs' : 'open';
+      return downloadManager.run(attachment.ref.name, mode, async () => {
         check();
-        await rename(temp, target.filePath);
-      } finally {
-        await rm(temp, { force: true });
-      }
-      return true;
+        const bytes = attachmentBytes(attachment);
+        return {
+          name: attachment.ref.name,
+          totalBytes: bytes.length,
+          write: async (destination, { signal, onProgress }) => {
+            check();
+            if (signal.aborted) throw new Error(t('main.downloadCancelled'));
+            const temp = path.join(path.dirname(destination), '.lectern-' + randomUUID() + '.tmp');
+            try {
+              await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
+              check();
+              if (signal.aborted) throw new Error(t('main.downloadCancelled'));
+              onProgress(bytes.length);
+              await rename(temp, destination);
+            } finally {
+              await rm(temp, { force: true });
+            }
+          },
+        };
+      });
     },
     sshLogin: async (loginId, target) => {
       if (demo) throw new Error(t('main.demoNoSshLogin'));

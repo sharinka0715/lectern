@@ -39,6 +39,19 @@ test('the code view shows the plain text at once, one box per line, without a tr
   assert.doesNotMatch(plain, /data-language/);
 });
 
+test('CodePreview chunks huge multi-line files and caps ultra-long single lines to prevent UI freezes', () => {
+  const manyLines = Array.from({ length: 5000 }, (_, i) => `line-${i + 1}`).join('\n') + '\n';
+  const html = renderToStaticMarkup(createElement(CodePreview, { text: manyLines, name: 'big.log', highlight: false, lineNumbers: true, wrap: false }));
+  assert.equal((html.match(/class="code-line"/g) ?? []).length, 2000, 'only initial 2000 lines mount at once');
+  assert.match(html, /class="code-preview-more"/);
+  assert.match(html, /2000 \/ 5000/);
+
+  const singleLongLine = 'a'.repeat(450_000);
+  const longHtml = renderToStaticMarkup(createElement(CodePreview, { text: singleLongLine, name: 'min.json', highlight: false, lineNumbers: false, wrap: true }));
+  assert.match(longHtml, /class="code-preview-more"/);
+  assert.ok(longHtml.length < 250_000, 'single ultra-long line must be capped on initial render');
+});
+
 test('preview settings keep valid values and fall back per field', () => {
   const read = (value: unknown) => loadDesktopState({ getItem: () => JSON.stringify(value) });
   const fresh = loadDesktopState({ getItem: () => null });

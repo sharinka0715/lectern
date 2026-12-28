@@ -395,7 +395,6 @@ export const SidebarTree = memo(function SidebarTree({
   onLogin,
   onNavigateMachine,
   onOpenMachine,
-  onOpenDraft,
   draftWorkspaceId,
   splitOpen,
   onScanHistory,
@@ -410,7 +409,7 @@ export const SidebarTree = memo(function SidebarTree({
   connections: ConnectionProfile[];
   /** Every CLI's machines, folders and conversations in one tree (sidebar-merge.ts): `workspaces` and `connections`
    * are all of them, a folder row is a group of the CLIs' folders at one path, each conversation row marked with its
-   * CLI. The handlers then get the group's first folder (`onNew`, `onOpenDraft`, `onEdit`: App picks the member). */
+   * CLI. The handlers then get the group's first folder (`onNew`, `onEdit`: App picks the member). */
   merged?: boolean;
   /** The merged tree's folder row opened or closed: all its members together. */
   onToggleGroup?(members: Workspace[], open: boolean): void;
@@ -434,9 +433,8 @@ export const SidebarTree = memo(function SidebarTree({
   onLogin?(machine: WorkspaceMachine): void;
   /** The user went to a machine, from its heading. */
   onNavigateMachine?(machine: WorkspaceMachine): void;
-  /** A machine's or folder's name: a new chat there (nothing starts until it is sent). */
+  /** A machine's name: a new chat there (nothing starts until it is sent). */
   onOpenMachine?(machine: WorkspaceMachine): void;
-  onOpenDraft?(workspace: Workspace): void;
   /** The folder whose new chat the active split shows. */
   draftWorkspaceId?: string;
   /** What the split pane without the focus shows (desktop-state's `unfocusedChat`):
@@ -455,6 +453,27 @@ export const SidebarTree = memo(function SidebarTree({
   const draggingFolder = useRef<{ id: string; machineKey: string } | null>(null);
   const [overMachine, setOverMachine] = useState<{ key: string; edge: DropEdge } | null>(null);
   const draggingMachine = useRef("");
+  const pendingFolderClick = useRef<{ id: string; timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
+  const cancelFolderClick = (id?: string) => {
+    const pending = pendingFolderClick.current;
+    if (!pending || (id !== undefined && pending.id !== id)) return;
+    clearTimeout(pending.timer);
+    pendingFolderClick.current = null;
+  };
+  const scheduleFolderClick = (id: string, run: () => void) => {
+    const pending = pendingFolderClick.current;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingFolderClick.current = null;
+      if (pending.id !== id) pending.run();
+    }
+    const timer = setTimeout(() => {
+      if (pendingFolderClick.current?.timer === timer) pendingFolderClick.current = null;
+      run();
+    }, 200);
+    pendingFolderClick.current = { id, timer, run };
+  };
+  useEffect(() => () => cancelFolderClick(), []);
   const [rename, setRename] = useState<{ workspaceId: string; session: SessionInfo } | null>(null);
   const resumedOnly = prefs.sidebarResumedOnly;
   const initialSessions = prefs.sidebarInitialCount;
@@ -689,7 +708,7 @@ export const SidebarTree = memo(function SidebarTree({
               data-status={folderStatus}
               data-split-open={splitMark}
               draggable
-              onDragStart={e => { draggingFolder.current = { id: workspace.id, machineKey: machine.key }; e.dataTransfer.setData(workspaceDragType, workspace.id); e.dataTransfer.effectAllowed = "move"; }}
+              onDragStart={e => { cancelFolderClick(workspace.id); draggingFolder.current = { id: workspace.id, machineKey: machine.key }; e.dataTransfer.setData(workspaceDragType, workspace.id); e.dataTransfer.effectAllowed = "move"; }}
               onDragEnd={() => { draggingFolder.current = null; setOver(null); }}
               onContextMenu={menuActions && (event => showContextMenu(event, folderMenu(workspace, open, { ...menuActions, toggle,
                 collapseSessions: collapsible ? collapseSessions : undefined }, merged ? members : undefined), workspace.name))}
@@ -701,7 +720,7 @@ export const SidebarTree = memo(function SidebarTree({
                 aria-expanded={open}
                 aria-controls={childrenId}
                 title={t(open ? 'sidebar.collapseList' : 'sidebar.expandList')}
-                onClick={toggle}
+                onClick={() => { cancelFolderClick(workspace.id); toggle(); }}
               >
                 {open ? (
                   <ChevronDown className="workspace-chevron" size={12} />
@@ -710,21 +729,33 @@ export const SidebarTree = memo(function SidebarTree({
                 )}
               </button>
               <button
+                type="button"
                 className="workspace-select"
                 aria-label={workspace.name}
+                aria-expanded={open}
+                aria-controls={childrenId}
                 aria-current={draftWorkspaceId && ids.has(draftWorkspaceId) ? "page" : undefined}
                 aria-description={[folderDetail, splitNote].filter(Boolean).join(t('sidebar.ariaJoin')) || undefined}
-                onClick={() => onOpenDraft ? onOpenDraft(workspace) : toggle()}
+                onClick={(event) => {
+                  if (event.detail === 0) { cancelFolderClick(workspace.id); toggle(); return; }
+                  if (event.detail >= 2) { cancelFolderClick(workspace.id); return; }
+                  scheduleFolderClick(workspace.id, toggle);
+                }}
+                onDoubleClick={() => {
+                  cancelFolderClick(workspace.id);
+                  onNew(workspace);
+                }}
                 onKeyDown={(event) => {
                   if (
                     (event.key === "ArrowRight" && !open) ||
                     (event.key === "ArrowLeft" && open)
                   ) {
                     event.preventDefault();
+                    cancelFolderClick(workspace.id);
                     toggle();
                   }
                 }}
-                title={`${workspace.name}\n${workspace.kind === "ssh" ? `${workspace.host}:` : ""}${workspace.cwd}${merged ? "\n" + t('merged.folderCliList', { clis: members.map(member => agentLabel(cliOf(member))).join(" · ") }) : ""}${splitNote ? "\n" + splitNote : ""}${onOpenDraft ? "\n" + t('sidebar.clickToStart') : ""}`}
+                title={`${workspace.name}\n${workspace.kind === "ssh" ? `${workspace.host}:` : ""}${workspace.cwd}${merged ? "\n" + t('merged.folderCliList', { clis: members.map(member => agentLabel(cliOf(member))).join(" · ") }) : ""}${splitNote ? "\n" + splitNote : ""}\n${t('sidebar.clickToStart')}`}
               >
                 <Folder className="workspace-folder-icon" size={14} />
                 <span className="workspace-name">{workspace.name}</span>

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { open, rename, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { finished } from 'node:stream/promises';
 import type { ArtifactDirectory, ArtifactEntry, ArtifactPreview, ArtifactReference, ArtifactReferenceResult, ArtifactResolution, Workspace } from '../shared/types';
 import { quoteShell as q, Transport, validateWorkspace } from './transport';
-import { extractOfficeText } from './office-preview';
+import { extractOfficePreview, extractOfficePreviewFromFile } from './office-preview';
 import { THUMB_BYTES, THUMB_INPUT_BYTES, ThumbnailCache, thumbnailPreview, thumbnailShell } from './image-thumbnail';
 import { FileIndex, type FileIndexLimits, type FileScope } from './file-index';
-import { artifactMediaType, AV_BYTES, avExtensions, avMediaType, isStaticSvg, LARGE_TEXT_BYTES, MEDIA_BYTES, mediaExtensions, officeExtensions, SNIFF_BYTES, TEXT_BYTES, TEXT_OPEN_BYTES } from './artifact-media';
+import { artifactMediaType, AV_BYTES, avExtensions, avMediaType, isStaticSvg, LARGE_TEXT_BYTES, MEDIA_BYTES, mediaExtensions, OFFICE_BYTES, officeExtensions, SNIFF_BYTES, TEXT_BYTES, TEXT_OPEN_BYTES } from './artifact-media';
 import { t } from '../shared/i18n';
 import { compareFileEntries, LISTING_BYTES, LISTING_CHUNK, listingChunk, listingPage } from '../shared/file-order';
 
@@ -58,6 +59,9 @@ export interface PreviewTargetInfo {
   external: boolean;
   hiddenRoots: string[];
   privacyRoots: string[];
+  stamp?: string;
+  size?: number;
+  streamMedia?: boolean;
 }
 export type AuthorizeArtifact = (absolutePath: string) => Promise<void>;
 type Request = 'preview' | 'thumbnail' | 'list' | 'metadata' | 'download' | 'range';
@@ -414,45 +418,122 @@ ${aliases.map(alias => `if [ "$(uname -s)" = Darwin ] && [ -L /${alias} ] && [ "
     return readDirectory(target.path, result.stdout, offset);
   }
 
-  /** `whole`: the user chose to open a text file over TEXT_OPEN_BYTES (returned `large`, unread); read up to LARGE_TEXT_BYTES. */
-  async preview(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact, whole = false,
-    onTarget?: (info: PreviewTargetInfo) => void): Promise<ArtifactPreview> {
+  /** Stream a remote (or arbitrary) target file directly into a private temp file on disk without RAM buffering. */
+  private async streamTargetToTemp(workspace: Workspace, target: Target, size: number, stamp: string): Promise<string> {
+    const temp = join(tmpdir(), '.lectern-preview-' + randomUUID());
+    const file = await open(temp, 'wx', 0o600);
+    const output = file.createWriteStream();
+    let keep = false;
+    try {
+      await this.transport.run(workspace, readScript(target, 'download', size, 0, stamp), {
+        tag: 'artifact.preview_stream',
+        maxBytes: size,
+        timeoutMs: 60_000,
+        output,
+      });
+      if ((await stat(temp)).size !== size) throw new Error(t('artifacts.previewIncomplete'));
+      keep = true;
+      return temp;
+    } finally {
+      output.destroy();
+      await finished(output).catch(() => {});
+      await file.close();
+      if (!keep) await rm(temp, { force: true }).catch(() => {});
+    }
+  }
+
+  /** Streams a verified target file to a private temp file on disk for large SSH previews (`lectern-media://` / large HTML). */
+  async streamToTempFile(workspace: Workspace, reference: string, size: number, stamp: string, authorize?: AuthorizeArtifact): Promise<string> {
     const target = await this.target(workspace, reference, authorize);
-    onTarget?.({ base: target.base, absolute: target.absolute, external: target.external, hiddenRoots: target.hiddenRoots, privacyRoots: target.privacyRoots });
+    return this.streamTargetToTemp(workspace, target, size, stamp);
+  }
+
+  private async extractLargeOffice(workspace: Workspace, target: Target, name: string, size: number, stamp: string) {
+    if (workspace.kind === 'local') {
+      return extractOfficePreviewFromFile(name, target.absolute);
+    }
+    const temp = await this.streamTargetToTemp(workspace, target, size, stamp);
+    try {
+      return await extractOfficePreviewFromFile(name, temp);
+    } finally {
+      await rm(temp, { force: true }).catch(() => {});
+    }
+  }
+
+  /** `whole`: the user chose to open a file over its default preview limit (returned `large`, unread). */
+  async preview(workspace: Workspace, reference: string, authorize?: AuthorizeArtifact, whole = false,
+    onTarget?: (info: PreviewTargetInfo) => void, options?: { streamMedia?: boolean }): Promise<ArtifactPreview> {
+    const target = await this.target(workspace, reference, authorize);
+    const targetInfo: PreviewTargetInfo = {
+      base: target.base, absolute: target.absolute, external: target.external,
+      hiddenRoots: target.hiddenRoots, privacyRoots: target.privacyRoots,
+    };
+    onTarget?.(targetInfo);
     const { path } = target, name = posix.basename(target.absolute) || '/';
     const ext = posix.extname(name).toLowerCase();
     const office = officeExtensions.has(ext), av = avExtensions.has(ext), textual = !office && !av && !mediaExtensions.has(ext);
-    const limit = av ? AV_BYTES : !textual ? MEDIA_BYTES : whole ? LARGE_TEXT_BYTES : TEXT_OPEN_BYTES;
+    const limit = av ? AV_BYTES : office ? OFFICE_BYTES : !textual ? MEDIA_BYTES : whole ? LARGE_TEXT_BYTES : TEXT_OPEN_BYTES;
     const read = (max: number, mode: PreviewRead, stamp?: string) => this.transport.run(workspace, readScript(target, 'preview', max, 0, stamp, undefined, undefined, mode), {
       tag: 'artifact.preview', maxBytes: Math.max(MAX_LIST_BYTES, max + MAX_WIRE_HEADER), timeoutMs: max > MEDIA_BYTES ? 60_000 : undefined,
     });
-    const { stdout } = await read(limit, !textual ? 'whole' : whole ? 'head' : 'sniff');
+    const mode: PreviewRead = !textual ? 'sniff' : whole ? 'head' : 'sniff';
+    const { stdout } = await read(limit, mode);
     if (stdout.toString('ascii', 0, 10) === 'directory\0') {
       return { ...readDirectory(path, stdout, 0), kind: 'directory', name, size: 0, mime: 'inode/directory' };
     }
     const { size, stamp, content } = decodeFile(stdout);
-    // Media is read all or nothing: the script sends no bytes for a file over the limit. Text over
-    // the open-at-once bound sends its head, enough to tell binary, media or text.
-    const expected = !textual ? (size > limit ? 0 : size) : whole || size <= limit ? Math.min(size, limit) : Math.min(size, SNIFF_BYTES);
+    targetInfo.stamp = stamp;
+    targetInfo.size = size;
+    // Files over their open-at-once limit send only their 64 KiB head (`sniff`) so we identify real
+    // media/PDF/Office/text cleanly and offer "Open anyway" without reading gigabytes into memory.
+    const expected = mode === 'head' || size <= limit ? Math.min(size, limit) : Math.min(size, SNIFF_BYTES);
     if (content.length !== expected) throw new Error(t('artifacts.previewIncomplete'));
     const base = { path, name, size, truncated: false };
     const binary = (notice: string, truncated = false): ArtifactPreview => ({ ...base, kind: 'binary', mime: 'application/octet-stream', notice, truncated });
-    const tooLarge = (bound: number) => binary(t('artifacts.tooLargeToPreview', { size: bound / 1024 / 1024 }), true);
-    if (!expected && size) return tooLarge(limit);
     const mime = ext === '.svg' && content.length === size && isStaticSvg(content) ? 'image/svg+xml'
       : av ? avMediaType(content, ext) ?? artifactMediaType(content) : artifactMediaType(content) ?? avMediaType(content, ext);
     if (mime) {
       const playable = /^(?:audio|video)\//.test(mime), bound = playable ? AV_BYTES : MEDIA_BYTES;
-      if (size > bound) return tooLarge(bound);
+      const kind = mime === 'application/pdf' ? 'pdf' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'image';
+      if (size > bound) {
+        if (!whole) {
+          return { ...base, kind, mime, large: true, truncated: true, notice: t('artifacts.tooLargeToPreview', { size: bound / 1024 / 1024 }) };
+        }
+        if (options?.streamMedia) {
+          targetInfo.streamMedia = true;
+          return { ...base, kind, mime };
+        }
+        return binary(t('artifacts.tooLargeToPreview', { size: bound / 1024 / 1024 }), true);
+      }
       const bytes = content.length === size ? content : decodeFile((await read(bound, 'whole', stamp)).stdout).content;
       if (bytes.length !== size) throw new Error(t('artifacts.previewIncomplete'));
-      const kind = mime === 'application/pdf' ? 'pdf' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'image';
       return { ...base, kind, mime, data: new Uint8Array(bytes) };
     }
     if (office) {
+      const isZip = content.length >= 4 && content[0] === 0x50 && content[1] === 0x4b;
+      if (size > OFFICE_BYTES) {
+        if (!isZip) return binary(t('artifacts.documentUnreadable'));
+        if (!whole) {
+          return { ...base, kind: 'document', mime: 'text/plain', large: true, truncated: true, notice: t('artifacts.tooLargeToPreview', { size: OFFICE_BYTES / 1024 / 1024 }) };
+        }
+        try {
+          const document = await this.extractLargeOffice(workspace, target, name, size, stamp);
+          return {
+            ...base, kind: 'document', mime: 'text/plain',
+            ...(document.office ? (document.truncated ? { notice: t('artifacts.partialDocument') } : {})
+              : { notice: document.truncated ? t('artifacts.partialDocument') : t('artifacts.documentText') }),
+            ...document,
+          };
+        } catch { return binary(t('artifacts.documentUnreadable')); }
+      }
       try {
-        const document = await extractOfficeText(name, content);
-        return { ...base, kind: 'document', mime: 'text/plain', notice: document.truncated ? t('artifacts.partialDocument') : t('artifacts.documentText'), ...document };
+        const document = await extractOfficePreview(name, content);
+        return {
+          ...base, kind: 'document', mime: 'text/plain',
+          ...(document.office ? (document.truncated ? { notice: t('artifacts.partialDocument') } : {})
+            : { notice: document.truncated ? t('artifacts.partialDocument') : t('artifacts.documentText') }),
+          ...document,
+        };
       } catch { return binary(t('artifacts.documentUnreadable')); }
     }
     if (mediaExtensions.has(ext) || av) return binary(t('artifacts.unknownMedia'));
@@ -596,14 +677,24 @@ if [ "$size" -gt 0 ]; then head -c "$size" <&3; fi`;
     const { size, stamp } = decodeFile(result.stdout);
     return {
       name: posix.basename(target.absolute),
-      saveTo: async (destination: string) => {
-        // Keep the destination intact if SSH disconnects or the source changes.
+      size,
+      saveTo: async (destination: string, options?: { signal?: AbortSignal; onProgress?: (receivedBytes: number) => void }) => {
+        // Keep the destination intact if SSH disconnects, user cancels, or the source changes.
         const temp = join(dirname(destination), '.lectern-download-' + randomUUID());
         const file = await open(temp, 'wx', 0o600);
         const output = file.createWriteStream();
         try {
-          await this.transport.run(workspace, readScript(target, 'download', size, 0, stamp), { tag: 'artifact.download', maxBytes: size, timeoutMs: 60000, output });
+          await this.transport.run(workspace, readScript(target, 'download', size, 0, stamp), {
+            tag: 'artifact.download',
+            maxBytes: size,
+            timeoutMs: 60000,
+            output,
+            signal: options?.signal,
+            onProgress: options?.onProgress,
+          });
+          if (options?.signal?.aborted) throw new Error(t('main.downloadCancelled'));
           if ((await stat(temp)).size !== size) throw new Error(t('artifacts.downloadIncomplete'));
+          options?.onProgress?.(size);
           await rename(temp, destination);
         } finally {
           output.destroy();

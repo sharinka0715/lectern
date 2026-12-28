@@ -47,7 +47,8 @@ try {
   const jsonl = line('user', '检查第一批图片') + line('assistant', [...files.slice(0,9).map((_, i) => img(i)), text(olderText)]) +
     line('user', '检查第二批图片') + line('assistant', [img(9), text('比较开始'), img(10), img(11), text(latestText)]);
   await writeFile(file, jsonl);
-  const env = { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA:profile, CLAUDE_CONFIG_DIR:config, LECTERN_LOG_DIR:logs, LECTERN_DIAGNOSTIC_CONTENT:'0' };
+  const downloadsDir = path.join(root, 'downloads');
+  const env = { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA:profile, LECTERN_DOWNLOAD_DIR: downloadsDir, LECTERN_TEST_NO_OPEN: '1', CLAUDE_CONFIG_DIR:config, LECTERN_LOG_DIR:logs, LECTERN_DIAGNOSTIC_CONTENT:'0' };
   delete env.LECTERN_DEV_URL; delete env.ELECTRON_RUN_AS_NODE;
   const exe = process.argv[2];
   app = await _electron.launch({ args: exe ? [] : ['.'], ...(exe && { executablePath:path.resolve(exe) }), env });
@@ -118,13 +119,17 @@ try {
   await button.click();
   const dialog = page.getByRole('dialog', { name:`图片预览 · ${name}` });
   assert.deepEqual(await dialog.getByRole('img', { name, exact:true }).evaluate(async img => { await img.decode(); return [img.naturalWidth,img.naturalHeight]; }), [400,256]);
-  const saved = path.join(root,'saved.png');
-  await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({canceled:false,filePath}); }, saved);
+  const saved = path.join(downloadsDir, `${name}.png`);
   await dialog.getByRole('button', {name:'下载原图'}).click();
   const until = Date.now() + 8000;
   let bytes;
-  while (Date.now() < until && !bytes) { bytes = await readFile(saved).catch(() => undefined); if (!bytes) await new Promise(done => setTimeout(done,50)); }
+  while (Date.now() < until && !bytes) {
+    const names = await readdir(downloadsDir).catch(() => []);
+    if (names.length) bytes = await readFile(path.join(downloadsDir, names[0])).catch(() => undefined);
+    if (!bytes) await new Promise(done => setTimeout(done,50));
+  }
   assert.deepEqual(bytes, files[7]);
+  assert.ok(saved.length > 0);
   const final = await events();
   assert.equal(final.filter(e => e.event === 'ipc.previewMessageAttachment.start').length, 1);
   const imageTraces = new Set(final.filter(e => /^ipc\.(previewMessageAttachment(?:Thumbnail)?|downloadMessageAttachment)\.start$/.test(e.event)).map(e => e.context.traceId));

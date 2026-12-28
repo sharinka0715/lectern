@@ -77,8 +77,10 @@ export type ArtifactPreview = {
   notice?: string;
   text?: string;
   data?: Uint8Array;
-  /** Cross-origin lectern-preview:// URL used to render HTML previews with relative subresources. */
+  /** Cross-origin lectern-preview:// (HTML) or lectern-media:// (streamed large media/PDF) URL. */
   previewUrl?: string;
+  /** Structured read-only preview for Office documents (.docx / .xlsx / .pptx). */
+  office?: import('./office').OfficePreviewData;
   /** A text file too large to open at once: nothing was read, the user chooses to open or download it. */
   large?: boolean;
 } & (
@@ -989,12 +991,23 @@ export interface DesktopAPI {
   previewMessageAttachment(workspaceId: string, sessionId: string, id: string): Promise<ArtifactPreview>;
   /** Embedded images are encoded on this computer; images attached by path, on the machine they are on. */
   previewMessageAttachmentThumbnail(workspaceId: string, sessionId: string, id: string): Promise<ArtifactPreview>;
-  downloadMessageAttachment(workspaceId: string, sessionId: string, id: string): Promise<boolean>;
+  downloadMessageAttachment(workspaceId: string, sessionId: string, id: string, options?: import('./downloads').DownloadOptions): Promise<boolean>;
   resolveArtifactReferences(workspaceId: string, references: ArtifactReference[], workspaceIdentity?: string): Promise<ArtifactReferenceResult[]>;
   listArtifactDirectory(workspaceId: string, path?: string, offset?: number): Promise<ArtifactDirectory>;
   /** `whole`: a text file over the open-at-once bound (`large`) is read anyway, up to its own bound. */
   previewArtifact(workspaceId: string, path: string, whole?: boolean): Promise<ArtifactPreview>;
-  downloadArtifact(workspaceId: string, path: string): Promise<boolean>;
+  downloadArtifact(workspaceId: string, path: string, options?: import('./downloads').DownloadOptions): Promise<boolean>;
+  /** Open a local workspace file directly with the system's default application. */
+  openArtifactExternal(workspaceId: string, path: string): Promise<void>;
+  /** Current & recent file downloads with live progress. */
+  getDownloads(): Promise<import('./downloads').DownloadItem[]>;
+  onDownloads(callback: (items: import('./downloads').DownloadItem[]) => void): () => void;
+  cancelDownload(id: string): Promise<void>;
+  openDownloadedFile(id: string): Promise<void>;
+  revealDownloadedFile(id: string): Promise<void>;
+  openDownloadsFolder(): Promise<void>;
+  dismissDownload(id: string): Promise<void>;
+  clearDownloads(): Promise<void>;
   /** Show a local (this computer) file or folder in Finder / Explorer / the file manager. */
   revealArtifact(workspaceId: string, path: string): Promise<void>;
   /** Open a local or SSH file/folder in VS Code (only offered when VS Code is installed). */

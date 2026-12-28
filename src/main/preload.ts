@@ -150,11 +150,24 @@ const api: DesktopAPI = {
   },
   previewMessageAttachment: (ws, sid, id) => ipcRenderer.invoke('lectern:previewMessageAttachment', ws, sid, id),
   previewMessageAttachmentThumbnail: (ws, sid, id) => ipcRenderer.invoke('lectern:previewMessageAttachmentThumbnail', ws, sid, id),
-  downloadMessageAttachment: (ws, sid, id) => ipcRenderer.invoke('lectern:downloadMessageAttachment', ws, sid, id),
+  downloadMessageAttachment: (ws, sid, id, options) => ipcRenderer.invoke('lectern:downloadMessageAttachment', ws, sid, id, options),
   resolveArtifactReferences: (id, paths, identity) => ipcRenderer.invoke('lectern:resolveArtifactReferences', id, paths, identity),
   listArtifactDirectory: (id, path, offset) => ipcRenderer.invoke('lectern:listArtifactDirectory', id, path, offset),
   previewArtifact: (id, path, whole) => ipcRenderer.invoke('lectern:previewArtifact', id, path, whole),
-  downloadArtifact: (id, path) => ipcRenderer.invoke('lectern:downloadArtifact', id, path),
+  downloadArtifact: (id, path, options) => ipcRenderer.invoke('lectern:downloadArtifact', id, path, options),
+  openArtifactExternal: (id, path) => ipcRenderer.invoke('lectern:openArtifactExternal', id, path),
+  getDownloads: () => ipcRenderer.invoke('lectern:getDownloads'),
+  onDownloads: callback => {
+    const listener = (_: Electron.IpcRendererEvent, items: import('../shared/downloads').DownloadItem[]) => callback(items);
+    ipcRenderer.on('lectern:downloads', listener);
+    return () => { ipcRenderer.removeListener('lectern:downloads', listener); };
+  },
+  cancelDownload: id => ipcRenderer.invoke('lectern:cancelDownload', id),
+  openDownloadedFile: id => ipcRenderer.invoke('lectern:openDownloadedFile', id),
+  revealDownloadedFile: id => ipcRenderer.invoke('lectern:revealDownloadedFile', id),
+  openDownloadsFolder: () => ipcRenderer.invoke('lectern:openDownloadsFolder'),
+  dismissDownload: id => ipcRenderer.invoke('lectern:dismissDownload', id),
+  clearDownloads: () => ipcRenderer.invoke('lectern:clearDownloads'),
   revealArtifact: (id, path) => ipcRenderer.invoke('lectern:revealArtifact', id, path),
   openArtifactInVsCode: (id, path, options) => ipcRenderer.invoke('lectern:openArtifactInVsCode', id, path, options),
   discover: (id, baselines) => ipcRenderer.invoke('lectern:discover', id, baselines),

@@ -77,7 +77,88 @@ function closingBackticks(target: number): Construct {
   };
 }
 
-/** Consumes cell data, keeping `|` inside same-line matched backtick code spans as cell content. */
+/** Lookahead: succeeds iff a same-line matching closing `$` run exists (respecting Pandoc single-`$` rules so `| $5 | $10 |` stays two cells). */
+function closingDollars(target: number): Construct {
+  return {
+    tokenize(effects, ok, nok) {
+      let run = 0;
+      let prev: Code = null;
+      let hasContent = false;
+      const start: State = code => {
+        if (code === null || isLineEnding(code)) return nok(code);
+        if (target === 1 && isSpace(code)) return nok(code);
+        return scan(code);
+      };
+      const scan: State = code => {
+        if (code === null || isLineEnding(code)) return nok(code);
+        if (code === 92) {
+          hasContent = true;
+          effects.consume(code);
+          return esc;
+        }
+        if (code === 36) {
+          run = 1;
+          effects.consume(code);
+          return dollars;
+        }
+        if (!isSpace(code)) hasContent = true;
+        prev = code;
+        effects.consume(code);
+        return scan;
+      };
+      const esc: State = code => {
+        if (code === null || isLineEnding(code)) return nok(code);
+        prev = code;
+        effects.consume(code);
+        return scan;
+      };
+      const dollars: State = code => {
+        if (code === 36) {
+          run++;
+          effects.consume(code);
+          return dollars;
+        }
+        const digitAfter = code !== null && code >= 48 && code <= 57;
+        if (run === target && hasContent && (target >= 2 || (!isSpace(prev) && !digitAfter))) return ok(code);
+        prev = 36;
+        return scan(code);
+      };
+      return start;
+    },
+  };
+}
+
+/** Lookahead: succeeds iff a same-line unescaped `\)` or `\]` closes this LaTeX span. */
+function closingLatexMath(closeCode: number): Construct {
+  return {
+    tokenize(effects, ok, nok) {
+      let hasContent = false;
+      const scan: State = code => {
+        if (code === null || isLineEnding(code)) return nok(code);
+        if (code === 92) {
+          effects.consume(code);
+          return afterBs;
+        }
+        if (!isSpace(code)) hasContent = true;
+        effects.consume(code);
+        return scan;
+      };
+      const afterBs: State = code => {
+        if (code === null || isLineEnding(code)) return nok(code);
+        if (code === closeCode && hasContent) {
+          effects.consume(code);
+          return ok;
+        }
+        if (!isSpace(code)) hasContent = true;
+        effects.consume(code);
+        return scan;
+      };
+      return scan;
+    },
+  };
+}
+
+/** Consumes cell data, keeping `|` inside same-line matched code spans and inline math as cell content. */
 function makeRowData(effects: Effects, onBreak: State, respectCodeSpans: boolean): State {
   const data: State = code => {
     if (code === null || code === 124 || isLineEndingOrSpace(code)) {
@@ -97,12 +178,31 @@ function makeRowData(effects: Effects, onBreak: State, respectCodeSpans: boolean
       };
       return openTicks;
     }
+    if (respectCodeSpans && code === 36) {
+      let openSize = 1;
+      effects.consume(code);
+      const openDollars: State = next => {
+        if (next === 36) {
+          openSize++;
+          effects.consume(next);
+          return openDollars;
+        }
+        return effects.check(closingDollars(openSize), inDollars(openSize), data)(next);
+      };
+      return openDollars;
+    }
     effects.consume(code);
     return code === 92 ? escape : data;
   };
   const escape: State = code => {
-    // Escaped `\`, `|`, or `` ` `` stays literal data (so `\` ` never opens a code span).
-    if (code === 92 || code === 124 || (respectCodeSpans && code === 96)) {
+    // Keep `|` inside same-line `\(...\)` or `\[...\]` as cell data too.
+    if (respectCodeSpans && (code === 40 || code === 91)) {
+      const closeCode = code === 40 ? 41 : 93;
+      effects.consume(code);
+      return effects.check(closingLatexMath(closeCode), inLatexMath(closeCode), data);
+    }
+    // Escaped `\`, `|`, `$`, or `` ` `` stays literal data (so `\` ` or `\$` never opens a span).
+    if (code === 92 || code === 124 || (respectCodeSpans && (code === 96 || code === 36))) {
       effects.consume(code);
       return data;
     }
@@ -127,6 +227,60 @@ function makeRowData(effects: Effects, onBreak: State, respectCodeSpans: boolean
         return ticks;
       }
       return run === target ? data(code) : body(code);
+    };
+    return body;
+  };
+  const inDollars = (target: number): State => {
+    let run = 0;
+    let prev: Code = null;
+    const body: State = code => {
+      if (code === null || isLineEnding(code)) return data(code);
+      if (code === 92) {
+        effects.consume(code);
+        return esc;
+      }
+      if (code === 36) {
+        run = 1;
+        effects.consume(code);
+        return dollars;
+      }
+      prev = code;
+      effects.consume(code);
+      return body;
+    };
+    const esc: State = code => {
+      if (code === null || isLineEnding(code)) return data(code);
+      prev = code;
+      effects.consume(code);
+      return body;
+    };
+    const dollars: State = code => {
+      if (code === 36) {
+        run++;
+        effects.consume(code);
+        return dollars;
+      }
+      const digitAfter = code !== null && code >= 48 && code <= 57;
+      if (run === target && (target >= 2 || (!isSpace(prev) && !digitAfter))) return data(code);
+      prev = 36;
+      return body(code);
+    };
+    return body;
+  };
+  const inLatexMath = (closeCode: number): State => {
+    const body: State = code => {
+      if (code === null || isLineEnding(code)) return data(code);
+      if (code === 92) {
+        effects.consume(code);
+        return afterBs;
+      }
+      effects.consume(code);
+      return body;
+    };
+    const afterBs: State = code => {
+      if (code === null || isLineEnding(code)) return data(code);
+      effects.consume(code);
+      return code === closeCode ? data : body;
     };
     return body;
   };

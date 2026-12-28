@@ -86,7 +86,7 @@ async function cliLocations(page) {
   await writeFile(codexPath, '#!/usr/bin/env node\nnot JavaScript: only the node beside it runs this\n', { mode: 0o755 });
   await writeFile(path.join(npmBin, 'node'), `#!/bin/sh\necho 'codex-cli ${version}'\n`, { mode: 0o755 });
   await showAgentView(page, 'Codex');
-  await page.locator('.sidebar .workspace-row[data-workspace-id="codex-folder"] .workspace-select').click();
+  await page.locator('.sidebar .workspace-row[data-workspace-id="codex-folder"] .workspace-select').dblclick();
   const codexNotice = page.locator('.host-tools-notice[data-machine-key="local"][data-missing="codex"]');
   const settings = page.getByRole('region', { name: '设置' }), form = settings.locator('[data-cli-paths-machine="local"]');
   const field = form.getByRole('textbox', { name: 'Codex CLI 的位置（本机）' }), row = form.locator('label[data-cli="codex"]');
@@ -204,7 +204,7 @@ try {
 
   // 3b. An Antigravity folder with an Antigravity CLI older than the tested release: a gentle warning and its update command.
   await showAgentView(page, 'Antigravity');
-  await page.locator('.sidebar .workspace-row[data-workspace-id="agy-folder"] .workspace-select').click();
+  await page.locator('.sidebar .workspace-row[data-workspace-id="agy-folder"] .workspace-select').dblclick();
   const agyVersion = page.locator('.host-tools-outdated[data-agy-version="older"]');
   await agyVersion.waitFor();
   // The tested release as the app has it, so a new one needs no change here.

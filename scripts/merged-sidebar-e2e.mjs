@@ -148,8 +148,17 @@ try {
   assert.equal(await prompt().count(), 0, 'not asked again');
   assert.equal(await page.locator('.hs-view[data-view="all"][aria-checked="true"]').count(), 1);
 
-  step('a new chat: the CLI last used; its draft goes to a CLI the row has no folder for, which adds it, the text with it');
+  step('single click on a merged folder row expands/collapses all its members; double click opens a new chat');
+  const libGroup = page.getByRole('group', { name: 'lib 的会话', exact: true });
+  const libOpenBefore = await libRow().locator('.workspace-select').getAttribute('aria-expanded') === 'true';
   await libRow().locator('.workspace-select').click();
+  if (libOpenBefore) await libGroup.waitFor({ state: 'detached' }); else await libGroup.waitFor();
+  assert.equal(await page.locator('.draft-cli').count(), 0, 'single click only toggles the merged folder');
+  await libRow().locator('.workspace-select').click();
+  if (libOpenBefore) await libGroup.waitFor(); else await libGroup.waitFor({ state: 'detached' });
+
+  step('a new chat: the CLI last used; its draft goes to a CLI the row has no folder for, which adds it, the text with it');
+  await libRow().locator('.workspace-select').dblclick();
   const switcher = page.locator('.draft-cli [role="radiogroup"]');
   await switcher.waitFor();
   const started = await page.evaluate(() => window.desktop.listWorkspaces());
@@ -169,7 +178,6 @@ try {
   assert.deepEqual(await folderRows(), ['cc-app ag-app cx-app', `cc-lib ag-lib ${added[0].id}`], 'still one row for lib');
 
   step('the added folder\'s note is its own line, with its mark; scanning it lists its conversation in the row');
-  const libGroup = page.getByRole('group', { name: 'lib 的会话', exact: true });
   const note = libGroup.locator('.tree-note-scan[data-agent="codex"]');
   await note.waitFor();
   assert.match(await note.innerText(), /^Codex：/);

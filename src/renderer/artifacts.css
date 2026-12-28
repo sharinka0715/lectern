@@ -117,7 +117,7 @@
 .code-preview .hljs-deletion { color: var(--code-keyword); background: var(--danger-bg); }
 .code-preview .hljs-emphasis { font-style: italic; }
 .code-preview .hljs-strong { font-weight: var(--fw-bold); }
-.artifact-content-pdf, .artifact-content-html { display: flex; flex-direction: column; }
+.artifact-content-pdf, .artifact-content-html, .artifact-content-office { display: flex; flex-direction: column; }
 .artifact-pdf { border: 0; width: 100%; min-height: 200px; flex: 1; }
 .artifact-html { border: 0; width: 100%; min-height: 240px; flex: 1; color-scheme: light; background: Canvas; }
 .artifact-loading, .artifact-unavailable { padding: calc(30 * var(--ui-px)) 20px; display: flex; gap: 8px; align-items: center; color: var(--secondary-text); font-size: var(--text-ui); }
@@ -127,6 +127,8 @@
 .artifact-large-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .artifact-note, .artifact-error { margin: calc(10 * var(--ui-px)) 14px; font-size: var(--text-label); line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
 .artifact-error { color: var(--danger); }
+.code-preview-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: calc(10 * var(--ui-px)) 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-label); }
+.code-preview-more button { padding: calc(3 * var(--ui-px)) 10px; font-size: var(--text-label); }
 .artifact-more { margin: calc(10 * var(--ui-px)) 0; }
 /* The handoff history's preview: a bar over the side panel's file view (ArtifactDrawer.tsx). */
 .artifact-drawer > .file-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }

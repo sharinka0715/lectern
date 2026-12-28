@@ -1,7 +1,7 @@
 // The sidebar steps the opt-in native scripts (real SSH hosts, real model requests: nothing runs
 // them on CI) share, done the way a user does them:
-// - a folder folds with its arrow (.workspace-toggle, aria-expanded); clicking its name
-//   (.workspace-select) opens a new-chat draft instead;
+// - a folder folds with its arrow (.workspace-toggle) or a single click on its name
+//   (.workspace-select, aria-expanded); double-clicking its name or clicking + opens a new-chat draft;
 // - a folder added through 添加项目文件夹 lists only running Lectern panes until 扫描所有对话
 //   (Workspace.historyScan === false); folders saved with desktop.saveWorkspace scan at once;
 // - 新建对话 opens a draft, and its Claude Code starts with the first message: a real request

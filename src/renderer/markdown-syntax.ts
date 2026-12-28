@@ -1,5 +1,6 @@
 import type { Link, Parent, PhrasingContent, Root, RootContent } from 'mdast';
 import type { Processor } from 'unified';
+import { latexMathSyntax } from './markdown-math-syntax';
 import { codeSpanTable } from './markdown-table';
 
 /** One fix-up of a parsed reply. `read` parses inline text again, every fix-up applied. */
@@ -121,6 +122,7 @@ export function cjkEmphasis(this: Processor) {
 export function replySyntax(this: Processor) {
   cjkEmphasis.call(this);
   codeSpanTable.call(this);
+  latexMathSyntax.call(this);
   const processor = this, steps: Step[] = [autolinkEnds, dollarMath, keepTildes];
   const run = (tree: Root, source: string) => { for (const step of steps) step(tree, source, read); };
   // Read as the middle of a line: a zero-width space first (as a character reference, so it counts
@@ -212,9 +214,23 @@ const dollarMath: Step = (tree, source, read) => {
   function walk(parent: Parent) {
     for (let i = 0; i < parent.children.length; i++) {
       const child = parent.children[i];
+      if (child.type === 'math' && !child.value.includes('\n')) {
+        const trimmed = child.value.trim();
+        if (trimmed !== child.value) {
+          child.value = trimmed;
+          const code = (child.data?.hChildren as [{ children?: [{ value?: string }] }] | undefined)?.[0];
+          if (code?.children?.[0]) code.children[0].value = trimmed;
+        }
+        continue;
+      }
       if (child.type === 'inlineMath') {
         const at = offsets(child);
-        if (!at || source.startsWith('$$', at[0])) continue;
+        if (!at) continue;
+        if (source.startsWith('\\[', at[0])) {
+          child.data = { ...child.data, hProperties: { ...child.data?.hProperties, className: ['language-math', 'math-display'] } };
+          continue;
+        }
+        if (!source.startsWith('$', at[0]) || source.startsWith('$$', at[0])) continue;
         const inner = source.slice(at[0] + 1, at[1] - 1);
         if (inner && !/^\s|\s$/u.test(inner) && !/\d/u.test(source[at[1]] ?? '')) continue;
         reread(parent, i, at[0] + 1);

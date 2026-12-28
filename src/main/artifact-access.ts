@@ -1,15 +1,19 @@
 import type { ArtifactReference, Workspace } from '../shared/types';
+import type { DownloadOptions } from '../shared/downloads';
 import { stat } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { within, type AuthorizeArtifact, type PreviewTargetInfo, type WorkspaceArtifacts } from '../backend/artifacts';
 import { t } from '../shared/i18n';
+import type { DownloadManager } from './download-manager';
 import type { HtmlPreviewRegistry, PreviewResourceResult, WorkspaceHtmlPreviewSession } from './html-preview';
+import type { MediaPreviewEntry, MediaPreviewRegistry } from './media-preview';
 import type { VsCodeOpenTarget } from './vscode';
 
 interface Dialogs {
   allowOutside(workspace: Workspace, path: string): Promise<boolean>;
   saveAs(name: string): Promise<string | undefined>;
   reveal?(path: string): Promise<void> | void;
+  openFile?(path: string): Promise<void> | void;
   openInVsCode?(target: VsCodeOpenTarget): Promise<void> | void;
 }
 
@@ -21,10 +25,13 @@ export class ArtifactAccess {
     private readonly artifacts: WorkspaceArtifacts,
     private readonly dialogs: Dialogs,
     private readonly htmlPreviews?: HtmlPreviewRegistry,
+    private readonly downloads?: DownloadManager,
+    private readonly mediaPreviews?: MediaPreviewRegistry,
   ) {}
-  reset() {
+  async reset() {
     this.grants = new Map();
     this.htmlPreviews?.clear();
+    await this.mediaPreviews?.clear();
   }
   private context(id: string) {
     const workspace = this.getWorkspace(id), identity = JSON.stringify(workspace);
@@ -81,10 +88,53 @@ export class ArtifactAccess {
   async preview(id: string, path: string, whole = false) {
     const request = this.context(id);
     let target: PreviewTargetInfo | undefined;
-    const result = await this.artifacts.preview(request.workspace, path, request.authorize, whole, info => { target = info; });
+    const result = await this.artifacts.preview(
+      request.workspace,
+      path,
+      request.authorize,
+      whole,
+      info => { target = info; },
+      { streamMedia: !!this.mediaPreviews },
+    );
     request.remember(result.kind === 'directory' ? 'directory' : 'file');
+    if (target?.streamMedia && this.mediaPreviews) {
+      let previewUrl: string;
+      if (request.workspace.kind === 'local') {
+        previewUrl = this.mediaPreviews.registerLocal({
+          workspaceId: id,
+          workspaceIdentity: request.identity,
+          filePath: target.absolute,
+          fileName: result.name,
+          size: result.size,
+          mime: result.mime,
+        });
+      } else {
+        if (!target.stamp || target.size === undefined) throw new Error(t('artifacts.previewIncomplete'));
+        const tempPath = await this.artifacts.streamToTempFile(request.workspace, path, target.size, target.stamp, request.authorize);
+        request.check();
+        previewUrl = this.mediaPreviews.registerTemp({
+          workspaceId: id,
+          workspaceIdentity: request.identity,
+          filePath: tempPath,
+          fileName: result.name,
+          size: result.size,
+          mime: result.mime,
+        });
+      }
+      return { ...result, previewUrl };
+    }
     if (result.kind === 'html' && !result.large && this.htmlPreviews && target) {
       const rootAbsolute = target.external ? posix.dirname(target.absolute) : target.base;
+      let entryFile: { path: string; tempFile: boolean } | undefined;
+      if (result.truncated && whole) {
+        if (request.workspace.kind === 'local') {
+          entryFile = { path: target.absolute, tempFile: false };
+        } else if (target.stamp && target.size !== undefined) {
+          const tempPath = await this.artifacts.streamToTempFile(request.workspace, path, target.size, target.stamp, request.authorize);
+          request.check();
+          entryFile = { path: tempPath, tempFile: true };
+        }
+      }
       const previewUrl = this.htmlPreviews.registerWorkspace({
         workspaceId: id,
         workspaceIdentity: request.identity,
@@ -93,10 +143,16 @@ export class ArtifactAccess {
         hiddenRoots: target.hiddenRoots,
         privacyRoots: target.privacyRoots,
         initialEntry: !result.truncated && result.text !== undefined ? Buffer.from(result.text, 'utf8') : undefined,
+        entryFile,
       });
       return { ...result, previewUrl };
     }
     return result;
+  }
+  verifyMediaPreview(entry: MediaPreviewEntry): boolean {
+    try {
+      return JSON.stringify(this.getWorkspace(entry.workspaceId)) === entry.workspaceIdentity;
+    } catch { return false; }
   }
   async readHtmlPreviewResource(
     session: WorkspaceHtmlPreviewSession,
@@ -115,7 +171,7 @@ export class ArtifactAccess {
     const authorize = document === undefined ? undefined : await this.documentImages(request, document);
     const preview = await this.artifacts.preview(request.workspace, path, authorize);
     request.check();
-    if (preview.kind !== 'image') throw new Error(preview.notice || t('main.notAnImage'));
+    if (preview.kind !== 'image' || (!preview.data && !preview.previewUrl)) throw new Error(preview.notice || t('main.notAnImage'));
     return preview;
   }
   async previewInlineImageThumbnail(id: string, path: string, document?: string) {
@@ -134,15 +190,42 @@ export class ArtifactAccess {
     request.check();
     return preview;
   }
-  async download(id: string, path: string) {
+  async download(id: string, path: string, options?: DownloadOptions) {
     const request = this.context(id);
-    const source = await this.artifacts.prepareDownload(request.workspace, path, request.authorize);
-    request.remember('file');
-    const destination = await this.dialogs.saveAs(source.name);
-    if (!destination) return false;
+    const mode = options?.mode === 'saveAs' ? 'saveAs' : 'open';
+    if (!this.downloads) {
+      const source = await this.artifacts.prepareDownload(request.workspace, path, request.authorize);
+      request.remember('file');
+      const destination = await this.dialogs.saveAs(source.name);
+      if (!destination) return false;
+      request.check();
+      await source.saveTo(destination);
+      return true;
+    }
+    const hintName = posix.basename(path) || 'download';
+    return this.downloads.run(hintName, mode, async () => {
+      const source = await this.artifacts.prepareDownload(request.workspace, path, request.authorize);
+      request.remember('file');
+      return {
+        name: source.name,
+        totalBytes: source.size,
+        write: async (destination, hooks) => {
+          request.check();
+          await source.saveTo(destination, hooks);
+        },
+      };
+    });
+  }
+  async openExternal(id: string, path: string) {
+    const request = this.context(id);
+    if (request.workspace.kind !== 'local') throw new Error(t('main.openLocalItemOnly'));
+    const target = await this.artifacts.locate(request.workspace, path);
     request.check();
-    await source.saveTo(destination);
-    return true;
+    if (target.external) await request.authorize(target.absolute);
+    await stat(target.absolute).catch(() => { throw new Error(t('artifacts.pathMissing')); });
+    request.check();
+    if (!this.dialogs.openFile) throw new Error(t('main.openLocalItemOnly'));
+    await this.dialogs.openFile(target.absolute);
   }
   async reveal(id: string, path: string) {
     const request = this.context(id);

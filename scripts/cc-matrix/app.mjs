@@ -85,7 +85,7 @@ export function ui(page, sandbox) {
   const helpers = {
     page, composer,
     async openDraft(workspaceName) {
-      await page.locator(sel.workspace(workspaceName)).click();
+      await page.locator(sel.workspace(workspaceName)).dblclick();
       await page.waitForFunction(selector => { const el = document.querySelector(selector); return el && !el.disabled && el.getAttribute('aria-disabled') !== 'true'; }, sel.composer, { timeout: 30_000 });
     },
     async ready(timeout = 60_000) {

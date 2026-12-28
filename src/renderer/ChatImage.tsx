@@ -75,9 +75,11 @@ async function copyPixels(image: HTMLImageElement) {
   } finally { canvas.width = canvas.height = 0; }
 }
 
-function imageUrl(preview: ArtifactPreview) {
-  if (preview.kind !== 'image' || !preview.data) throw new Error(preview.notice || t('files.notImage'));
-  return URL.createObjectURL(new Blob([new Uint8Array(preview.data)], { type: preview.mime }));
+function imageUrl(preview: ArtifactPreview): { url: string; revoke: boolean } {
+  if (preview.kind !== 'image') throw new Error(preview.notice || t('files.notImage'));
+  if (preview.previewUrl) return { url: preview.previewUrl, revoke: false };
+  if (!preview.data) throw new Error(preview.notice || t('files.notImage'));
+  return { url: URL.createObjectURL(new Blob([new Uint8Array(preview.data)], { type: preview.mime })), revoke: true };
 }
 
 /** An error as the user should read it, without Electron's "Error invoking remote method" wrapper. */
@@ -89,10 +91,10 @@ async function copyImage(shown: HTMLImageElement | null, readOriginal: () => Pro
   const image = shown ?? new Image();
   const temporary = shown ? undefined : imageUrl(await readOriginal());
   try {
-    if (temporary) image.src = temporary;
+    if (temporary) image.src = temporary.url;
     await image.decode();
     await copyPixels(image);
-  } finally { if (temporary) URL.revokeObjectURL(temporary); }
+  } finally { if (temporary?.revoke) URL.revokeObjectURL(temporary.url); }
 }
 
 /**
@@ -101,8 +103,9 @@ async function copyImage(shown: HTMLImageElement | null, readOriginal: () => Pro
  */
 type ZoomMode = 'fit' | 'actual' | 'custom';
 
-export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, onViewFile, onClose }: {
-  name: string; thumbnail?: string; readOriginal: () => Promise<ArtifactPreview>; download: () => Promise<unknown>;
+export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, saveAs, onViewFile, onClose }: {
+  name: string; thumbnail?: string; readOriginal: () => Promise<ArtifactPreview>;
+  download?: () => Promise<unknown>; saveAs?: () => Promise<unknown>;
   onViewFile?: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -121,16 +124,17 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
 
   useLayoutEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
   useEffect(() => {
-    let retired = false, url: string | undefined;
+    let retired = false;
+    let opened: { url: string; revoke: boolean } | undefined;
     setNatural(null);
     setMode('fit');
     setPan({ x: 0, y: 0 });
     void readOriginal().then(preview => {
       if (retired) return;
-      url = imageUrl(preview);
-      setOriginal(url);
+      opened = imageUrl(preview);
+      setOriginal(opened.url);
     }).catch(error => { if (!retired) setLoadError(readable(error)); });
-    return () => { retired = true; if (url) URL.revokeObjectURL(url); };
+    return () => { retired = true; if (opened?.revoke) URL.revokeObjectURL(opened.url); };
   }, [readOriginal]);
 
   useLayoutEffect(() => {
@@ -233,17 +237,19 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
     else if (event.key === '1') { event.preventDefault(); setActual(); }
   }
 
-  async function act(action: ImageAction) {
+  async function act(action: ImageAction | 'saveAs') {
     setActionError('');
     try {
-      if (action === 'download') await download();
+      if (action === 'download') await download?.();
+      else if (action === 'saveAs') await saveAs?.();
       else await copyImage(fullImage.current, readOriginal);
     } catch (error) { setActionError(readable(error)); }
   }
   function contextMenu(event: MouseEvent) {
     showContextMenu(event, [
       { label: t('files.copyImage'), icon: <Copy size={14} />, onSelect: () => act('copy') },
-      { label: t('files.downloadImage'), icon: <Download size={14} />, onSelect: () => act('download') },
+      !!download && { label: t('files.downloadImage'), icon: <Download size={14} />, onSelect: () => act('download') },
+      !!saveAs && { label: t('files.saveAs'), icon: <Download size={14} />, onSelect: () => act('saveAs') },
     ], t('files.imageActions'));
   }
   // An information dialog: a click outside closes it (closedby), and the focus starts on the dialog, not its close button.
@@ -255,7 +261,7 @@ export function ImagePreviewDialog({ name, thumbnail, readOriginal, download, on
       <span className="chat-image-dialog-name">{name}</span>
       {original && !loadError && <small className="chat-image-dialog-hint">{t('files.imageViewerHint')}</small>}
       <button type="button" className="icon-button" title={t('files.copyImage')} disabled={!original || !!loadError} onClick={() => void act('copy')}><Copy size={17} /></button>
-      <button type="button" className="icon-button" title={t('files.downloadImage')} onClick={() => void act('download')}><Download size={17} /></button>
+      {download && <button type="button" className="icon-button" title={t('files.downloadImage')} onClick={() => void act('download')}><Download size={17} /></button>}
       <button type="button" className="icon-button" aria-label={t('files.closeImage')} onClick={() => dialog.current?.close()}><X size={19} /></button>
     </div>
     <div className="chat-image-canvas" ref={canvas} data-actual-size={actualSize} data-zoom={Math.round(scale * 100)}
@@ -323,11 +329,13 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
   const readOriginal = useCallback(() => path !== undefined && explicit ? window.desktop.previewArtifact(workspaceId, path)
     : path !== undefined && id === undefined ? window.desktop.previewInlineImage(workspaceId, path, document)
     : window.desktop.previewMessageAttachment(workspaceId, sessionId!, id!), [workspaceId, path, sessionId, id, explicit, document]);
-  const download = useCallback(() => path === undefined && id !== undefined ? window.desktop.downloadMessageAttachment(workspaceId, sessionId!, id)
-    : window.desktop.downloadArtifact(workspaceId, path!), [workspaceId, path, sessionId, id]);
+  const download = useCallback((mode: 'open' | 'saveAs' = 'open') => path === undefined && id !== undefined
+    ? window.desktop.downloadMessageAttachment(workspaceId, sessionId!, id, { mode })
+    : window.desktop.downloadArtifact(workspaceId, path!, { mode }), [workspaceId, path, sessionId, id]);
+  const saveAs = useCallback(() => download('saveAs'), [download]);
 
   useEffect(() => {
-    let retired = false, url: string | undefined, cancel: (() => void) | undefined;
+    let retired = false, opened: { url: string; revoke: boolean } | undefined, cancel: (() => void) | undefined;
     const observer = new IntersectionObserver(entries => {
       if (retired) return;
       if (!entries.at(-1)?.isIntersecting) { cancel?.(); cancel = undefined; return; }
@@ -336,27 +344,29 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
         try {
           const result = id === undefined ? await window.desktop.previewInlineImageThumbnail(workspaceId, path!, document)
             : await window.desktop.previewMessageAttachmentThumbnail(workspaceId, sessionId!, id);
-          if (retired || result.kind !== 'image' || !result.data) return;
-          url = imageUrl(result);
-          setThumbnail(url);
+          if (retired || result.kind !== 'image' || (!result.data && !result.previewUrl)) return;
+          opened = imageUrl(result);
+          setThumbnail(opened.url);
         } catch { /* 单张图片失败不影响文字或后续缩略图。 */ }
       });
     }, { root: frame.current?.closest('.conversation-scroll, .artifact-content') });
     observer.observe(frame.current!);
-    return () => { retired = true; cancel?.(); observer.disconnect(); if (url) URL.revokeObjectURL(url); };
+    return () => { retired = true; cancel?.(); observer.disconnect(); if (opened?.revoke) URL.revokeObjectURL(opened.url); };
   }, [workspaceId, path, sessionId, id, document]);
 
   function contextMenu(event: MouseEvent) {
     showContextMenu(event, [
       { label: t('files.copyImage'), icon: <Copy size={14} />, onSelect: () => act('copy') },
       { label: t('files.downloadImage'), icon: <Download size={14} />, onSelect: () => act('download') },
+      { label: t('files.saveAs'), icon: <Download size={14} />, onSelect: () => act('saveAs') },
       !expanded && { label: t('files.zoom'), icon: <ImageIcon size={14} />, onSelect: () => { setActionError(''); setExpanded(true); } },
     ], t('files.imageActions'));
   }
-  async function act(action: ImageAction) {
+  async function act(action: ImageAction | 'saveAs') {
     setActionError('');
     try {
-      if (action === 'download') await download();
+      if (action === 'download') await download('open');
+      else if (action === 'saveAs') await saveAs();
       else await copyImage(null, readOriginal);
     } catch (error) { setActionError(error instanceof Error ? error.message : String(error)); }
   }
@@ -380,7 +390,7 @@ export function ImageView({ workspaceId, source, name, onOpen, variant = 'inline
       {image || <ImageIcon size={19} aria-hidden="true" />}
     </button>}
     {!expanded && errorNotice}
-    {expanded && <ImagePreviewDialog name={name} thumbnail={shown} readOriginal={readOriginal} download={download}
+    {expanded && <ImagePreviewDialog name={name} thumbnail={shown} readOriginal={readOriginal} download={() => download('open')} saveAs={saveAs}
       onViewFile={onOpen} onClose={() => setExpanded(false)} />}
   </span>;
 }

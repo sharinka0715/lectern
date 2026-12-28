@@ -115,9 +115,9 @@ async function send(text) {
   await input().fill(text);
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
 }
-/** A new chat in the folder of `workspaceId` (a click on the folder starts one), started with a message naming `tag`. */
+/** A new chat in the folder of `workspaceId` (double-clicking the folder starts one), started with a message naming `tag`. */
 async function newChat(workspaceId, tag) {
-  await page.locator(`.workspace-row[data-workspace-id="${workspaceId}"] .workspace-select`).first().click();
+  await page.locator(`.workspace-row[data-workspace-id="${workspaceId}"] .workspace-select`).first().dblclick();
   await page.waitForFunction(() => document.querySelector('.draft-settings'), null, { timeout: 60_000 });
   // (Not "你好": the mock answers that with its greeting, which does not repeat the tag.)
   await send(`${tag} 开始`);

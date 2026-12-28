@@ -85,33 +85,37 @@ test('tool menus copy the Bash command separately from the full input and output
   const element = { contains: () => false } as unknown as Element;
   const entries = toolMenu({ currentTarget: element, target: null }, tool, { open: false, toggle: noop, onOpenPath: noop });
   assert.deepEqual(labels(entries), ['展开详情', '—', '复制命令', '复制完整输入', '复制输出']);
-  assert.deepEqual(labels(fileEntries('/a/b.ts', noop, 'w')), ['预览文件', '复制文件路径', '下载文件']);
+  assert.deepEqual(labels(fileEntries('/a/b.ts', noop, 'w')), ['预览文件', '复制文件路径', '下载并打开', '另存为…']);
   assert.deepEqual(labels(fileEntries(undefined, noop)), []);
 });
 
 test('file tree menus reveal local files and folders in the system file manager and download remote files', () => {
   const file = { kind: 'file' as const, name: 'app.ts', path: 'src/app.ts' };
   const dir = { kind: 'directory' as const, name: 'src', path: 'src' };
-  const revealed: string[] = [], downloaded: string[] = [];
+  const revealed: string[] = [], downloaded: string[] = [], openedExt: string[] = [];
   const base = {
     workspaceId: 'w', open: false, onToggle: noop, onOpen: noop, onCopy: noop,
     onReveal: (id: string, p: string) => { revealed.push(`${id}:${p}`); },
-    onDownload: (id: string, p: string) => { downloaded.push(`${id}:${p}`); },
+    onOpenExternal: (id: string, p: string) => { openedExt.push(`${id}:${p}`); },
+    onDownload: (id: string, p: string, mode?: string) => { downloaded.push(`${id}:${p}:${mode ?? 'open'}`); },
   };
   const macFile = fileTreeMenu(file, { ...base, local: true, platform: 'darwin' });
-  assert.deepEqual(labels(macFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '在访达中显示']);
+  assert.deepEqual(labels(macFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '用默认应用打开', '在访达中显示']);
+  item(macFile, '用默认应用打开').onSelect();
   item(macFile, '在访达中显示').onSelect();
   const winDir = fileTreeMenu(dir, { ...base, local: true, platform: 'win32' });
   assert.deepEqual(labels(winDir), ['展开', '—', '复制路径', '复制名称', '在资源管理器中显示']);
   item(winDir, '在资源管理器中显示').onSelect();
   const linuxFile = fileTreeMenu(file, { ...base, local: true, platform: 'linux', demo: true });
-  assert.ok(labels(linuxFile).includes('在文件管理器中显示') && !labels(linuxFile).includes('下载'));
+  assert.ok(labels(linuxFile).includes('在文件管理器中显示') && !labels(linuxFile).includes('下载并打开'));
   assert.equal(item(linuxFile, '在文件管理器中显示').disabled, true);
   assert.deepEqual(revealed, ['w:src/app.ts', 'w:src']);
+  assert.deepEqual(openedExt, ['w:src/app.ts']);
   const sshFile = fileTreeMenu(file, { ...base, local: false, platform: 'darwin' });
-  assert.deepEqual(labels(sshFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '下载']);
-  item(sshFile, '下载').onSelect();
-  assert.deepEqual(downloaded, ['w:src/app.ts']);
+  assert.deepEqual(labels(sshFile), ['预览', '保持打开', '在另一组打开', '—', '复制路径', '复制名称', '下载并打开', '另存为…']);
+  item(sshFile, '下载并打开').onSelect();
+  item(sshFile, '另存为…').onSelect();
+  assert.deepEqual(downloaded, ['w:src/app.ts:open', 'w:src/app.ts:saveAs']);
   const sshDir = fileTreeMenu(dir, { ...base, local: false, platform: 'darwin' });
   assert.deepEqual(labels(sshDir), ['展开', '—', '复制路径', '复制名称']);
   const openedVsCode: string[] = [];

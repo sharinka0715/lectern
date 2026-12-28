@@ -75,8 +75,12 @@ try {
   assert.equal((await shown('甲项目')).length, 7);
   await button('收起 甲项目').click();
   await group('甲项目').waitFor({ state: 'detached' });
+  await button('乙项目').click();
+  await expectTree('folded with chevron and opened by clicking folder name');
+  await button('乙项目').click();
+  await group('乙项目').waitFor({ state: 'detached' });
   await button('展开 乙项目').click();
-  await expectTree('folded and opened by hand');
+  await expectTree('re-expanded with chevron');
 
   // The list across projects: opening 甲's oldest conversation there leaves the tree alone.
   await sortBy('最近更新');

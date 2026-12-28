@@ -3,6 +3,7 @@ import { appendFile, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { _electron as electron, resizeWindow } from './fixtures/electron.mjs';
 import { refreshFolderUntil } from './fixtures/sidebar-refresh.mjs';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +16,8 @@ const workspaceThumbnails = process.platform === 'darwin'
   || spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
 const results = path.resolve('test-results');
 await mkdir(results, { recursive: true });
-const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_NODE_BINARY: process.execPath, LECTERN_DIAGNOSTIC_CONTENT: '0' };
+const downloadsDir = path.join(profile, 'downloads');
+const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DOWNLOAD_DIR: downloadsDir, LECTERN_TEST_NO_OPEN: '1', LECTERN_NODE_BINARY: process.execPath, LECTERN_DIAGNOSTIC_CONTENT: '0' };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LECTERN_DEV_URL;
 
@@ -384,9 +386,19 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   await writeFile(path.join(cwd, '.claude/CLAUDE.md'), '# 项目规则\n\n只用相对路径。\n');
   const big = Array.from({ length: 70_000 }, (_, i) => `{"entry": ${i + 1}, "ok": true}`).join('\n') + '\n';
   await writeFile(path.join(cwd, 'demo/big.jsonl'), big);
+  // Real > 12 MiB PNG (valid tEXt padding before IEND) and > 12 MiB PDF to test Open anyway streaming via lectern-media://.
+  const basePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const textPayload = Buffer.concat([Buffer.from('Comment\0'), Buffer.alloc(12 * 1024 * 1024 + 65_536, 0x41)]);
+  const textType = Buffer.from('tEXt');
+  const textLen = Buffer.alloc(4); textLen.writeUInt32BE(textPayload.length, 0);
+  const textCrc = Buffer.alloc(4); textCrc.writeUInt32BE(crc32(Buffer.concat([textType, textPayload])), 0);
+  const hugePng = Buffer.concat([basePng.subarray(0, basePng.length - 12), textLen, textType, textPayload, textCrc, basePng.subarray(basePng.length - 12)]);
+  await writeFile(path.join(cwd, 'demo/huge.png'), hugePng);
+  const hugePdf = Buffer.from(redPage(12 * 1024 * 1024 + 65_536));
+  await writeFile(path.join(cwd, 'demo/huge.pdf'), hugePdf);
   await appendRows([
     row('user', { role: 'user', content: '在哪里改？' }),
-    row('assistant', { id: randomUUID(), role: 'assistant', content: '改 `demo/lines.ts:262-281`，规则见 `.claude/CLAUDE.md`，日志在 demo/big.jsonl 。', stop_reason: 'end_turn' }),
+    row('assistant', { id: randomUUID(), role: 'assistant', content: '改 `demo/lines.ts:262-281`，规则见 `.claude/CLAUDE.md`，日志在 demo/big.jsonl ，大图在 `demo/huge.png`，大文档在 `demo/huge.pdf`。', stop_reason: 'end_turn' }),
   ]);
   const reply = page.locator('.message-assistant:not([data-leaving])').filter({ hasText: '规则见' });
   const drawer = sideFile(page);
@@ -412,13 +424,49 @@ async function verifyLinesAndLargeFiles(app, page, row, appendRows, cwd) {
   await drawer.screenshot({ path: path.join(results, 'desktop-large-file.png') });
   const saved = path.join(profile, 'saved big.jsonl');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, saved);
-  await question.getByRole('button', { name: '下载到本地' }).click();
+  await question.getByRole('button', { name: '另存为…' }).click();
   await drawer.locator('.side-tools [title="已保存"]').waitFor();
   assert.equal(await readFile(saved, 'utf8'), big);
+  const clearTray = page.locator('.download-tray button[title="清除已完成"]');
+  if (await clearTray.isVisible().catch(() => false)) {
+    await clearTray.click();
+    await page.locator('.download-tray').waitFor({ state: 'detached' });
+  }
   await question.getByRole('button', { name: '仍然打开' }).click();
-  // Seventy thousand lines: a slow runner takes its time to lay them out.
-  await drawer.locator('.code-line').nth(69_999).waitFor({ state: 'attached', timeout: 60_000 });
+  // Chunked rendering mounts only the first 2,000 lines immediately so 70,000 lines never freeze the UI.
+  await drawer.locator('.code-line').nth(1_999).waitFor({ state: 'attached', timeout: 10_000 });
+  assert.equal(await drawer.locator('.code-line').count(), 2_000, 'large text starts chunked at 2,000 lines');
   assert.equal(await drawer.locator('.code-preview').getAttribute('data-highlighted'), null, 'No syntax highlighting over 1 MiB');
+  await drawer.locator('.code-preview-more button').click();
+  await drawer.locator('.code-line').nth(3_999).waitFor({ state: 'attached', timeout: 10_000 });
+  await closeSide(page);
+
+  // Oversized PNG (> 12 MiB) asks first, then streams via lectern-media:// and zooms cleanly without freezing.
+  await reply.getByRole('button', { name: 'demo/huge.png', exact: true }).click();
+  const pngPrompt = drawer.getByRole('group', { name: `文件较大（${(hugePng.length / 1024 / 1024).toFixed(1)} MB），是否打开？` });
+  await pngPrompt.waitFor();
+  await pngPrompt.getByRole('button', { name: '仍然打开' }).click();
+  const streamedImg = drawer.locator('.artifact-image img');
+  await streamedImg.waitFor();
+  assert.match((await streamedImg.getAttribute('src')) ?? '', /^lectern-media:\/\//);
+  assert.equal(await streamedImg.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1);
+  await drawer.locator('.artifact-image-open').click();
+  const lightbox = page.getByRole('dialog', { name: '图片预览 · huge.png' });
+  const lightboxImg = lightbox.getByRole('img', { name: 'huge.png', exact: true });
+  await lightboxImg.waitFor();
+  assert.equal(await lightboxImg.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 1);
+  await page.keyboard.press('Escape');
+  await lightbox.waitFor({ state: 'detached' });
+  await closeSide(page);
+
+  // Oversized PDF (> 12 MiB) asks first, then streams via lectern-media:// into the PDF viewer iframe.
+  await reply.getByRole('button', { name: 'demo/huge.pdf', exact: true }).click();
+  const pdfPrompt = drawer.getByRole('group', { name: `文件较大（${(hugePdf.length / 1024 / 1024).toFixed(1)} MB），是否打开？` });
+  await pdfPrompt.waitFor();
+  await pdfPrompt.getByRole('button', { name: '仍然打开' }).click();
+  const streamedPdf = drawer.locator('iframe.artifact-pdf');
+  await streamedPdf.waitFor();
+  assert.match((await streamedPdf.getAttribute('src')) ?? '', /^lectern-media:\/\//);
   await closeSide(page);
 }
 
@@ -779,17 +827,28 @@ try {
     assert.equal(await drawer.getAttribute('data-artifact-kind'), tag);
   }
   await pickEntry('sample.docx');
-  await drawer.getByText('离线文档正文').waitFor();
+  await drawer.locator('.office-doc-page').getByText('离线文档正文').waitFor();
   await pickEntry('unknown.blob');
   await drawer.getByText('此格式暂不支持预览').waitFor();
-  // Only the native picker is replaced. IPC, target read, write and atomic rename stay live.
+  // Save As path: canceled dialog stays quiet, confirmed dialog saves atomically and appears in DownloadTray.
   await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' }); });
-  await pick('下载原文件');
+  await drawer.getByRole('button', { name: '另存为…' }).click();
   const downloadPath = path.join(profile, 'saved unknown.blob');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, downloadPath);
-  await pick('下载原文件');
+  await drawer.getByRole('button', { name: '另存为…' }).click();
   await drawer.locator('.side-tools [title="已保存"]').waitFor();
   assert.deepEqual(await readFile(downloadPath), bytes);
+  // Direct one-click Download & Open saves into Lectern's default download folder with progress tray.
+  await pick('下载并打开');
+  const directBlob = path.join(downloadsDir, 'unknown.blob');
+  const directDeadline = Date.now() + 5000;
+  while (Date.now() < directDeadline && !(await readFile(directBlob).catch(() => undefined))?.equals(bytes)) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(await readFile(directBlob), bytes);
+  await page.locator('.download-tray').waitFor();
+  await page.locator('.download-tray').getByRole('button', { name: '清除已完成' }).click();
+  await page.locator('.download-tray').waitFor({ state: 'detached' });
   await close();
   const attached = page.getByRole('button', { name: '放大 粘贴图片.gif', exact: true });
   await attached.scrollIntoViewIfNeeded();
@@ -819,9 +878,14 @@ try {
   await enlarged.waitFor({ state: 'detached' });
   await attached.click({ button: 'right' });
   await page.getByRole('menuitem', { name: '下载原图' }).click();
+  const directImage = path.join(downloadsDir, '粘贴图片.gif');
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline && !(await readFile(downloadPath)).equals(image)) await new Promise(resolve => setTimeout(resolve, 50));
-  assert.deepEqual(await readFile(downloadPath), image);
+  while (Date.now() < deadline && !(await readFile(directImage).catch(() => undefined))?.equals(image)) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(await readFile(directImage), image);
+  if (await page.locator('.download-tray').isVisible()) {
+    await page.locator('.download-tray').getByRole('button', { name: '清除已完成' }).click();
+    await page.locator('.download-tray').waitFor({ state: 'detached' });
+  }
   await page.getByRole('button', { name: 'PDF', exact: true }).click();
   await drawer.locator('iframe').waitFor();
   // Check actual red page pixels in the native PDF surface, not the existence of an iframe or PDF toolbar.

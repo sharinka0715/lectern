@@ -37,7 +37,7 @@ try {
     }
   };
   await focusWindow();
-  // The chevron collapses the list; the folder name itself opens a new chat.
+  // The chevron and single-clicking the folder name collapse/expand the list; double-clicking or + opens a new chat.
   const live = page.locator('.session-row.active'), folder = page.locator('.workspace-select').first(), folderToggle = page.locator('.workspace-toggle').first();
   const folderDot = folder.locator('.session-status-dot');
   const inspect = async (row, state, name) => {

@@ -112,7 +112,7 @@ export const sidebar = {
   toggleFolder: ['{open, select, true {收起} other {展开}} {name}', '{open, select, true {Collapse} other {Expand}} {name}'],
   collapseList: ['收起对话列表', 'Collapse conversation list'],
   expandList: ['展开对话列表', 'Expand conversation list'],
-  clickToStart: ['点击新建对话', 'Click to start a conversation'],
+  clickToStart: ['单击展开/收起，双击新建对话', 'Click to expand or collapse; double-click to start a conversation'],
   collapseChatsOf: ['收起 {name} 的对话', 'Show fewer conversations in {name}'],
   collapseChatsTitle: ['收起对话，只显示前 {count} 个', 'Show only the first {count}'],
   newChatIn: ['在 {name} 新建对话', 'New conversation in {name}'],

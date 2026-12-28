@@ -109,6 +109,7 @@ import { BindingDialog } from "./BindingDialog";
 import { HelpDialog } from "./HelpDialog";
 import { SidebarSortButton, SidebarTree, type ChatOpen } from "./SidebarTree";
 import { SidebarQuotaBar } from "./SidebarQuotaBar";
+import { DownloadTray } from "./DownloadTray";
 import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
@@ -2502,7 +2503,6 @@ function ChatPane({ view, resumes, setResume }: {
     },
     onSelect: (w: Workspace, id: string, options?: ChatOpen) => void paneRef.current.selectFromTree(w, id, options),
     onNavigateMachine: (machine: WorkspaceMachine) => paneRef.current.navigateTo(machine.endpoint),
-    onOpenDraft: (target: Workspace) => { paneRef.current.navigateTo(target); paneRef.current.openDraft(paneRef.current.draftFolder(target), paneRef.current.prefs.active, { keep: false }); },
     onOpenMachine: (machine: WorkspaceMachine) => {
       if (machine.folders.length) paneRef.current.openDraft(paneRef.current.draftFolder(machine.folders[0]), paneRef.current.prefs.active, { keep: false });
       else if (!paneRef.current.info.demo) paneRef.current.setWorkspaceModal({ machine });
@@ -2738,7 +2738,6 @@ function ChatPane({ view, resumes, setResume }: {
           otherWindows={otherWindows}
           onSelect={stableHandlers.onSelect}
           onNavigateMachine={stableHandlers.onNavigateMachine}
-          onOpenDraft={stableHandlers.onOpenDraft}
           onOpenMachine={stableHandlers.onOpenMachine}
           draftWorkspaceId={visibleSelection?.draft ? visibleSelection.workspaceId : undefined}
           splitOpen={unfocusedChat(prefs)}
@@ -3334,6 +3333,7 @@ function ChatPane({ view, resumes, setResume }: {
       {layoutAsked && <UpdatePrompt />}
       {primary && <SshLoginHost />}
       {primary && <AccountDialogHost />}
+      <DownloadTray />
       <TooltipHost />
       {diagnosticsOpen && (
         <DiagnosticsPanel onClose={() => setDiagnosticsOpen(false)} />

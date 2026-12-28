@@ -189,9 +189,34 @@ try {
   await expectTabs('primary', ['05', '02', '03', '04', '01'], '05', 'dragged');
   await expectPreview(page, 'primary', null);
   results.previewEntries = true;
-  // A click on the folder previews its new chat; typing in it keeps the tab (an edited file stays in VS Code).
+  // A single click on a folder toggles expand/collapse without opening a new chat; double-clicking or the + button opens a kept draft.
   const draftTitle = '新对话 · 设计稿';
-  await page.locator('.workspace-row[data-workspace-id="designs"] .workspace-select').click();
+  const designsFolder = page.locator('.workspace-row[data-workspace-id="designs"] .workspace-select');
+  const designsGroup = page.locator('#workspace-children-designs');
+  await designsGroup.waitFor();
+  await designsFolder.click();
+  await designsGroup.waitFor({ state: 'detached' });
+  assert.equal(await designsFolder.getAttribute('aria-expanded'), 'false');
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '05', 'single-click on folder only collapses');
+  await designsFolder.click();
+  await designsGroup.waitFor();
+  assert.equal(await designsFolder.getAttribute('aria-expanded'), 'true');
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '05', 'single-click on folder only expands');
+  await designsFolder.dblclick();
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-title.draft', { hasText: draftTitle }).waitFor();
+  await expectPreview(page, 'primary', null);
+  assert.equal(await designsFolder.getAttribute('aria-expanded'), 'true', 'double-click does not collapse an expanded folder');
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '02');
+  await page.getByRole('button', { name: '在 设计稿 新建对话', exact: true }).click();
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-title.draft', { hasText: draftTitle }).waitFor();
+  await expectPreview(page, 'primary', null);
+  await page.locator('.window-tabs .chat-tab[data-shown] .chat-tab-close').click();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '03');
+  await tab('primary', '05').click();
+  await expectTabs('primary', ['05', '02', '03', '04', '01'], '05');
+  // A click on the machine heading previews a new chat; typing in it keeps the tab (an edited file stays in VS Code).
+  await page.locator('.machine-open').first().click();
   await expectPreview(page, 'primary', draftTitle);
   assert.equal(await page.locator('.window-tabs .chat-tab[data-preview] .chat-tab-title').evaluate(el => el.classList.contains('draft')), true);
   const box = pane('primary').locator('form.composer textarea');

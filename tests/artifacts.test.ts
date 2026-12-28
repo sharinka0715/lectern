@@ -280,7 +280,7 @@ test('text and media previews have separate bounds and full downloads preserve a
   const filename = join(cwd, 'large.pdf'), saved = join(base, 'saved copy.pdf');
   await writeFile(filename, file);
   const large = await artifacts.preview(workspace, 'large.pdf');
-  assert.equal(large.kind, 'binary'); assert.equal(large.data, undefined); assert.equal(large.truncated, true);
+  assert.equal(large.kind, 'pdf'); assert.equal(large.large, true); assert.equal(large.data, undefined); assert.equal(large.truncated, true);
   const download = await artifacts.prepareDownload(workspace, 'large.pdf');
   await download.saveTo(saved);
   assert.deepEqual(await readFile(saved), file);
@@ -317,12 +317,12 @@ test('audio and video are recognised from their headers and read whole under the
   await writeFile(join(cwd, 'long.mp4'), box('isom'));
   await truncate(join(cwd, 'long.mp4'), 64 * 1024 * 1024 + 1);
   const long = await artifacts.preview(workspace, 'long.mp4');
-  assert.equal(long.kind, 'binary'); assert.equal(long.truncated, true); assert.match(long.notice!, /64 MiB/);
+  assert.equal(long.kind, 'video'); assert.equal(long.large, true); assert.equal(long.truncated, true); assert.match(long.notice!, /64 MiB/);
   // Images keep the 12 MiB bound even under a video name.
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   await writeFile(join(cwd, 'still.mp4'), Buffer.concat([png, Buffer.alloc(13 * 1024 * 1024)]));
   const still = await artifacts.preview(workspace, 'still.mp4');
-  assert.equal(still.kind, 'binary'); assert.match(still.notice!, /12 MiB/);
+  assert.equal(still.kind, 'image'); assert.equal(still.large, true); assert.match(still.notice!, /12 MiB/);
 });
 
 test('automatic name searches from a home-folder workspace never walk into macOS privacy folders', { skip: process.platform !== 'darwin' }, async t => {

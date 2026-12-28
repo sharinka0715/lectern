@@ -259,7 +259,7 @@ async function run(locale) {
     await expectMarks(designs[2], newest, 'split again');
     await pane('primary').getByText(L.reply(chats[6]), { exact: true }).click();
     await focusedPane('primary');
-    await folder('notes').locator('.workspace-select').click();
+    await folder('notes').locator('.workspace-select').dblclick();
     await page.waitForFunction(() => document.querySelector('.workspace-row[data-workspace-id="notes"] .workspace-select')?.getAttribute('aria-current') === 'page');
     await expectMarks(null, designs[2], 'the focused pane holds a draft');
     assert.equal(await folder('notes').getAttribute('data-split-open'), null, 'the focused draft keeps its own mark');

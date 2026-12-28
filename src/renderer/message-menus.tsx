@@ -30,7 +30,10 @@ export function fileEntries(file: string | undefined, onOpenPath: OpenPath, work
   return [
     { label: t('composer.previewFile'), icon: icon(FileText), onSelect: () => onOpenPath(file) },
     { label: t('composer.copyFilePath'), icon: icon(Copy), onSelect: () => copyWithToast(file) },
-    workspaceId ? { label: t('composer.downloadFile'), icon: icon(Download), onSelect: () => window.desktop.downloadArtifact(workspaceId, file) } : "separator",
+    ...(workspaceId ? [
+      { label: t('files.downloadAndOpen'), icon: icon(Download), onSelect: () => window.desktop.downloadArtifact(workspaceId, file, { mode: 'open' }) },
+      { label: t('files.saveAs'), icon: icon(Download), onSelect: () => window.desktop.downloadArtifact(workspaceId, file, { mode: 'saveAs' }) },
+    ] : []),
     "separator",
   ];
 }

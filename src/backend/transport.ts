@@ -50,7 +50,7 @@ export function validateWorkspace(value: Workspace): Workspace {
 }
 
 export interface CommandOptions {
-  signal?: AbortSignal; input?: string | Buffer; timeoutMs?: number; maxBytes?: number; controlPath?: string; controlPersist?: number; sshConfigPath?: string; reuseExistingMaster?: boolean; tag?: string; output?: Writable;
+  signal?: AbortSignal; input?: string | Buffer; timeoutMs?: number; maxBytes?: number; controlPath?: string; controlPersist?: number; sshConfigPath?: string; reuseExistingMaster?: boolean; tag?: string; output?: Writable; onProgress?: (receivedBytes: number) => void;
   /** Skip the channel's request/output files for sensitive command data. */
   privateContent?: boolean;
   /** Called once the command's process is gone, which for SSH means its session has ended on the target
@@ -213,7 +213,7 @@ export async function runCommand(workspace: Workspace, script: string, options: 
       else child.kill();
       reject(error);
     };
-    if (ssh) options.signal?.addEventListener('abort', abort, { once: true });
+    options.signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => { diagnostic.event('transport.command.timeout', { timeoutMs: options.timeoutMs ?? 20_000, stdoutBytes: size }, 'warn'); fail(new Error(`${workspace.kind === 'ssh' ? 'SSH' : 'Local'} command timed out; no input is retried automatically`)); }, options.timeoutMs ?? 20_000);
     let written = Promise.resolve();
     if (options.output) {
@@ -222,6 +222,7 @@ export async function runCommand(workspace: Workspace, script: string, options: 
       const count = new Transform({ transform(chunk: Buffer, _encoding, callback) {
         size += chunk.length;
         timer.refresh();
+        options.onProgress?.(size);
         callback(size > (options.maxBytes ?? 20 * 1024 * 1024) ? new Error('File size changed during download') : null, chunk);
       } });
       written = pipeline(child.stdout, count, options.output);

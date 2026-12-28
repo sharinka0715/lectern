@@ -1,6 +1,12 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LineRange } from './artifact-paths';
 import type { Segment } from './syntax-highlight';
+import { t } from '../shared/i18n';
+
+const INITIAL_VISIBLE_LINES = 2000;
+const LINES_STEP = 2000;
+const INITIAL_LINE_CHARS = 200_000;
+const LINE_CHARS_STEP = 200_000;
 
 const byExtension: Record<string, string> = {
   c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', cxx: 'cpp', hpp: 'cpp', cu: 'cpp', cuh: 'cpp', cs: 'csharp',
@@ -35,12 +41,19 @@ export const CodePreview = memo(function CodePreview({ text, name, highlight, li
   text: string; name: string; highlight: boolean; lineNumbers: boolean; wrap: boolean; focus?: LineRange; className?: string;
 }) {
   const pre = useRef<HTMLPreElement>(null);
+  const language = highlight ? codeLanguage(name) : undefined;
+  const [highlighted, setHighlighted] = useState<{ text: string; language: string; lines: Segment[][] }>();
+  const minVisible = focus ? Math.max(INITIAL_VISIBLE_LINES, focus.end + 200) : INITIAL_VISIBLE_LINES;
+  const [visibleLines, setVisibleLines] = useState(minVisible);
+  const [lineCharLimit, setLineCharLimit] = useState(INITIAL_LINE_CHARS);
+  useEffect(() => {
+    setVisibleLines(minVisible);
+    setLineCharLimit(INITIAL_LINE_CHARS);
+  }, [text, minVisible]);
   useEffect(() => {
     const line = focus && pre.current?.querySelector('code')?.children[Math.max(0, focus.start - 1)];
     line?.scrollIntoView({ block: 'center', inline: 'nearest' });
-  }, [focus, text]);
-  const language = highlight ? codeLanguage(name) : undefined;
-  const [highlighted, setHighlighted] = useState<{ text: string; language: string; lines: Segment[][] }>();
+  }, [focus, text, visibleLines]);
   useEffect(() => {
     if (!language) return;
     let live = true;
@@ -50,19 +63,48 @@ export const CodePreview = memo(function CodePreview({ text, name, highlight, li
     }).catch(() => { /* Keep the plain text when a grammar cannot load or parse. */ });
     return () => { live = false; };
   }, [text, language]);
+  const plainLines = useMemo(() => {
+    const parts = text.split('\n');
+    return parts.length > 1 && parts.at(-1) === '' ? parts.slice(0, -1) : parts;
+  }, [text]);
   const current = highlighted && highlighted.text === text && highlighted.language === language ? highlighted.lines : undefined;
-  const source: (Segment[] | string)[] = current ?? text.split('\n');
-  // A final newline ends the last line rather than starting an empty one.
-  const last = source.at(-1);
-  const lines = source.length > 1 && (typeof last === 'string' ? !last : !last?.length) ? source.slice(0, -1) : source;
+  const lines: (Segment[] | string)[] = useMemo(() => {
+    if (!current) return plainLines;
+    const last = current.at(-1);
+    return current.length > 1 && !last?.length ? current.slice(0, -1) : current;
+  }, [current, plainLines]);
+  const shownCount = Math.min(lines.length, visibleLines);
+  const displayed = shownCount < lines.length ? lines.slice(0, shownCount) : lines;
+  const hasClippedLine = !current && displayed.some(line => typeof line === 'string' && line.length > lineCharLimit);
+  const hasMoreLines = shownCount < lines.length;
   const focused = (index: number) => !!focus && index + 1 >= focus.start && index + 1 <= focus.end || undefined;
-  return <pre ref={pre} className={`code-preview ${className}`.trim()} data-wrap={wrap} data-line-numbers={lineNumbers}
+  const block = <pre ref={pre} className={`code-preview ${className}`.trim()} data-wrap={wrap} data-line-numbers={lineNumbers}
     data-language={language} data-highlighted={!!current || undefined}
     style={{ '--line-digits': String(Math.max(2, String(lines.length).length)) } as CSSProperties}>
-    <code>{lines.map((line, index) => <span className="code-line" key={index} data-focus={focused(index)}><span className="code-text">
-      {typeof line === 'string' ? line : line.map((segment, at) => segment.className
-        ? <span key={at} className={segment.className}>{segment.text}</span> : segment.text)}
+    <code>{displayed.map((line, index) => <span className="code-line" key={index} data-focus={focused(index)}><span className="code-text">
+      {typeof line === 'string'
+        ? (line.length > lineCharLimit ? `${line.slice(0, lineCharLimit)}…` : line)
+        : line.map((segment, at) => segment.className
+          ? <span key={at} className={segment.className}>{segment.text}</span> : segment.text)}
       {'\n'}
     </span></span>)}</code>
   </pre>;
+  if (!hasMoreLines && !hasClippedLine) return block;
+  return <>
+    {block}
+    <div className="code-preview-more" role="status">
+      {hasMoreLines && <>
+        <button type="button" className="secondary-button" onClick={() => setVisibleLines(n => Math.min(lines.length, n + LINES_STEP))}>
+          {t('files.codeLoadMoreLines', { count: Math.min(LINES_STEP, lines.length - shownCount) })}
+        </button>
+        <span>{t('files.codeLinesShown', { shown: shownCount, total: lines.length })}</span>
+      </>}
+      {hasClippedLine && <>
+        <button type="button" className="secondary-button" onClick={() => setLineCharLimit(n => n + LINE_CHARS_STEP)}>
+          {t('files.codeLoadMoreChars', { kb: Math.round(LINE_CHARS_STEP / 1000) })}
+        </button>
+        <span>{t('files.codeLongLineShown', { kb: Math.round(lineCharLimit / 1000) })}</span>
+      </>}
+    </div>
+  </>;
 });

@@ -5,7 +5,7 @@ import { THUMB_BYTES, THUMB_EDGE, THUMB_INPUT_BYTES, THUMB_INPUT_PIXELS, pillowT
 import type { ArtifactPreview } from '../shared/types';
 import type { TranscriptAttachment } from '../core/transcript-attachments';
 import { artifactMediaType, isStaticSvg, MEDIA_BYTES, officeExtensions, TEXT_BYTES } from '../backend/artifact-media';
-import { extractOfficeText } from '../backend/office-preview';
+import { extractOfficePreview } from '../backend/office-preview';
 import { t } from '../shared/i18n';
 
 export function attachmentBytes(attachment: TranscriptAttachment) {
@@ -106,7 +106,7 @@ export async function attachmentPreview(
   if (media) return { ...info, kind: media === 'application/pdf' ? 'pdf' : 'image', mime: media, data: new Uint8Array(data) };
   if (officeExtensions.has(extension)) {
     try {
-      return { ...info, kind: 'document', mime: 'text/plain', ...await extractOfficeText(ref.name, data) };
+      return { ...info, kind: 'document', mime: 'text/plain', ...await extractOfficePreview(ref.name, data) };
     } catch { return { ...info, kind: 'binary', notice: t('main.attachmentNoText') }; }
   }
   const html = mime === 'text/html' || extension === '.html' || extension === '.htm';

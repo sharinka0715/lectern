@@ -9,7 +9,8 @@ import { spawnSync } from 'node:child_process';
 
 const profile = await mkdtemp(path.join(tmpdir(), 'lectern-thumbnails-'));
 const logs = path.join(profile, 'logs');
-const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_LOG_DIR: logs, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_NODE_BINARY: process.execPath };
+const downloadsDir = path.join(profile, 'downloads');
+const env = { ...process.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: profile, LECTERN_DOWNLOAD_DIR: downloadsDir, LECTERN_TEST_NO_OPEN: '1', LECTERN_LOG_DIR: logs, LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_NODE_BINARY: process.execPath };
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LECTERN_DEV_URL;
 const executablePath = process.argv[2];
@@ -123,7 +124,7 @@ try {
   const saved = path.join(profile, 'saved.png');
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, saved);
   await embedded.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '下载原图' }).click();
+  await page.getByRole('menuitem', { name: '另存为…' }).click();
   const saveDeadline = Date.now() + 5000;
   while (!(await readFile(saved).catch(() => undefined)) && Date.now() < saveDeadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual(await readFile(saved), bytes);

@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
 import { posix } from 'node:path';
+import { Readable } from 'node:stream';
 import { isSecretArtifactPath, within } from '../backend/artifacts';
 
 export const HTML_PREVIEW_SCHEME = 'lectern-preview';
@@ -17,6 +20,8 @@ export interface WorkspaceHtmlPreviewSession {
   privacyRoots: string[];
   /** One-shot bytes already read during previewArtifact so initial render avoids a duplicate read. */
   initialEntry?: Buffer;
+  /** Optional local or SSH-cached temp file streamed directly for large (> 16 MiB) HTML entries. */
+  entryFile?: { path: string; tempFile: boolean };
 }
 
 export interface InlineHtmlPreviewSession {
@@ -36,6 +41,7 @@ export interface WorkspaceHtmlPreviewInput {
   hiddenRoots: string[];
   privacyRoots: string[];
   initialEntry?: Buffer;
+  entryFile?: { path: string; tempFile: boolean };
 }
 
 export type ResolvedPreviewRequest =
@@ -226,6 +232,42 @@ function byteResponse(bytes: Buffer, contentType: string, method: string, rangeH
   return new Response(method === 'HEAD' ? null : new Uint8Array(bytes), { status: 200, headers });
 }
 
+async function fileResponse(filePath: string, contentType: string, method: string, rangeHeader: string | null): Promise<Response> {
+  let fileSize: number;
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return new Response(null, { status: 404 });
+    fileSize = info.size;
+  } catch { return new Response(null, { status: 404 }); }
+  const headers = new Headers({
+    'Content-Type': contentType,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Accept-Ranges': 'bytes',
+  });
+  if (rangeHeader) {
+    const match = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader.trim());
+    if (match) {
+      const start = Number(match[1]);
+      const requestedEnd = match[2] ? Number(match[2]) : fileSize - 1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start >= fileSize || requestedEnd < start) {
+        headers.set('Content-Range', `bytes */${fileSize}`);
+        return new Response(null, { status: 416, headers });
+      }
+      const end = Math.min(requestedEnd, fileSize - 1);
+      headers.set('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      headers.set('Content-Length', String(end - start + 1));
+      const body = method === 'HEAD' ? null : Readable.toWeb(createReadStream(filePath, { start, end, highWaterMark: 256 * 1024 })) as unknown as ReadableStream<Uint8Array>;
+      return new Response(body, { status: 206, headers });
+    }
+  }
+  headers.set('Content-Length', String(fileSize));
+  if (method === 'HEAD' || fileSize === 0) return new Response(method === 'HEAD' ? null : new Uint8Array(0), { status: 200, headers });
+  const body = Readable.toWeb(createReadStream(filePath, { start: 0, end: fileSize - 1, highWaterMark: 256 * 1024 })) as unknown as ReadableStream<Uint8Array>;
+  return new Response(body, { status: 200, headers });
+}
+
 /**
  * Bounded per-window registry mapping random cross-origin preview tokens (`lectern-preview://<token>/...`)
  * to either a workspace/file directory root or an inline message attachment buffer.
@@ -234,7 +276,14 @@ export class HtmlPreviewRegistry {
   private readonly sessions = new Map<string, HtmlPreviewSession>();
   constructor(private readonly maxSessions = 64) {}
 
+  private cleanupSession(session: HtmlPreviewSession | undefined) {
+    if (session?.kind === 'workspace' && session.entryFile?.tempFile) {
+      void rm(session.entryFile.path, { force: true }).catch(() => {});
+    }
+  }
+
   clear() {
+    for (const session of this.sessions.values()) this.cleanupSession(session);
     this.sessions.clear();
   }
 
@@ -243,6 +292,7 @@ export class HtmlPreviewRegistry {
     while (this.sessions.size > this.maxSessions) {
       const oldest = this.sessions.keys().next().value;
       if (oldest === undefined) break;
+      this.cleanupSession(this.sessions.get(oldest));
       this.sessions.delete(oldest);
     }
   }
@@ -264,6 +314,7 @@ export class HtmlPreviewRegistry {
       hiddenRoots: [...input.hiddenRoots],
       privacyRoots: [...input.privacyRoots],
       initialEntry: input.initialEntry,
+      entryFile: input.entryFile,
     });
     return `${HTML_PREVIEW_SCHEME}://${token}/${encodeRelativePath(relative)}`;
   }
@@ -325,6 +376,9 @@ export class HtmlPreviewRegistry {
     const range = request.headers.get('range');
     if (resolved.kind === 'inline') {
       return byteResponse(resolved.session.bytes, contentType, method, range);
+    }
+    if (resolved.isEntry && resolved.session.entryFile) {
+      return fileResponse(resolved.session.entryFile.path, contentType, method, range);
     }
     if (resolved.isEntry && resolved.session.initialEntry) {
       const bytes = resolved.session.initialEntry;
