@@ -90,6 +90,7 @@ export interface CodexObservationInput {
  */
 export function codexObservation(input: CodexObservationInput): NativeStatusLineObservation | undefined {
   const { sessionId, line, sample, catalog, compactLimit, now = Date.now() / 1000 } = input;
+  if (line?.animating) return;
   const row = line?.model !== undefined ? catalog?.models.find(item => item.label === line.model || item.value === line.model) : undefined;
   const modelId = row?.value ?? line?.model;
   if (!modelId) return;

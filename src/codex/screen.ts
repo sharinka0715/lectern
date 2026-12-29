@@ -184,11 +184,13 @@ function dimFrom(row: StyledRow | undefined, from: number): boolean {
 
 const RULE = /^─{20,}$/u;
 const PROMPT_ROW = /^([›»!])(?: (.*))?$/u;
+/** Placeholder Codex draws when viewing a sub-agent thread (direct input is disabled even if its prompt glyph is bold). */
+export const SUBAGENT_VIEW_PLACEHOLDER = 'Viewing sub-agent — direct input is disabled';
 /** The grey text Codex shows in an empty box (chatwidget.rs, bottom_pane/mod.rs): told by its style when the
  * capture has styles, by this list when not. */
 export const PLACEHOLDERS = ['Ask Codex to do anything', 'Ask a follow-up question', 'Answer the questions to continue.',
   'Respond to the tool suggestion to continue.', 'Respond to the MCP server request to continue.',
-  'Complete user verification to continue.', 'Shutting down...'];
+  'Complete user verification to continue.', 'Shutting down...', SUBAGENT_VIEW_PLACEHOLDER];
 const fullRule = (screen: ScreenRows, index: number) => RULE.test(screen.lines[index] ?? '') && cells(screen.lines[index]) >= Math.max(20, screen.width - 1);
 /** Under the box: the status line and the hint row (blank when it has nothing), at most four rows. */
 const FOOTER_ROWS = 4;
@@ -247,6 +249,7 @@ function readComposer(screen: ScreenRows, bounds: { top: number; bottom: number;
     composer.empty = true;
     composer.placeholder = text;
     composer.text = '';
+    if (text === SUBAGENT_VIEW_PLACEHOLDER) composer.disabled = true;
   }
   const images = composer.text.match(IMAGE)?.length;
   if (images) composer.images = images;
@@ -520,6 +523,7 @@ export function parseCodexTitle(title: string): CodexTitle {
 export function codexLoading(screen: CodexScreen, threadKnown = false): boolean {
   if (!screen.composer || screen.dialog) return false;
   const line = screen.statusLine;
+  if (line?.animating) return false;
   return line ? !line.threadId && (line.approval === 'Approval mode unknown' || line.permissions === 'Permissions unknown') : !threadKnown;
 }
 

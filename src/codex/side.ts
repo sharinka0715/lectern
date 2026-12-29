@@ -15,13 +15,17 @@ import { CODEX_HOME, UUID } from './discovery';
 import { parseCodexScreen, type CodexScreen } from './screen';
 
 const plain = (capture: string) => stripTerminalEscapes(capture).split('\n');
-const SIDE_BOX = /(?:^|│)› Ask a follow-up question\s*$/u;
+const SIDE_BOX = /(?:^|│)[›»] Ask a follow-up question\s*$/u;
+/** A multi-agent v2 subagent path on the status line ("`/root/worker`" or "/root/worker [explorer]"). */
+const SUBAGENT_PATH = /^`?\/root\/[^`\s]+`?(?: \[[^\]]+\])?$/u;
 /** The screen shows a thread other than the pane's own one, so its status line's id is not the pane's: a side
- * conversation (split or whole screen), or a subagent's view ("· Mencius", "· Robie [explorer]"). */
+ * conversation (split or whole screen), or a subagent's view ("· Mencius", "· Robie [explorer]", "· `/root/builder`"). */
 export function otherThreadView(capture: string, screen: CodexScreen): boolean {
   if (plain(capture).some(row => SIDE_BOX.test(row.trimEnd()))) return true;
   if (screen.hints?.text.includes('Side from main')) return true;
-  return (screen.statusLine?.unknown ?? []).some(item => item === 'Agent' || /^[A-Z][a-z]+(?: \[[^\]]+\])?$/u.test(item) && !/^Main \[/u.test(item));
+  if (screen.composer?.placeholder === 'Viewing sub-agent — direct input is disabled') return true;
+  return (screen.statusLine?.unknown ?? []).some(item => item === 'Agent' || SUBAGENT_PATH.test(item)
+    || /^[A-Z][a-z]+(?: \[[^\]]+\])?$/u.test(item) && !/^Main \[/u.test(item));
 }
 /** Where the side is on the screen: open (split or whole), its box empty and focused (`box`: that row), the archive
  * question (`archive`: its rows, whether Archive is focused, and `move`: 'Down' for 0.179.0's popup, else 'Right'). */

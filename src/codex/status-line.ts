@@ -50,6 +50,8 @@ export interface CodexStatusLine {
   serviceTier?: string;
   /** Items none of the above patterns took (a custom effort, profile or tier name). */
   unknown: string[];
+  /** Codex's Max / Ultra effort-switch banner ("U   L   T   R   A", "M   A   X") temporarily replacing the status line. */
+  animating?: boolean;
 }
 
 const RUN_STATES = new Set<string>(['Starting', 'Ready', 'Working', 'Waiting', 'Thinking']);
@@ -65,6 +67,8 @@ const TOKENS = /^(\d+(?:\.\d+)?)([KMBT]?) used$/u;
 const LIMIT = /^(5h|daily|weekly|monthly|annual|usage|secondary usage) (\d{1,3})% left$/u;
 const SCALE: Record<string, number> = { '': 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12 };
 const SEPARATOR = ' · ';
+/** Codex 0.180+'s animated Max / Ultra splash banner that replaces the status line for ~2.5 s on effort switch. */
+const EFFORT_SPLASH = /^(?:U(?:\s+L\s+T\s+R\s+A|LTRA)|M(?:\s+A\s+X|AX))$/u;
 
 /** The status line's rows as one line: a row break at a separator or a space is a space; inside a word (a thread id
  * broken after a hyphen) nothing. */
@@ -91,6 +95,7 @@ export function parseCodexStatusLine(rows: string[] | string): CodexStatusLine {
   const cut = truncated && !/[\s·]…$/u.test(line);
   if (truncated) line = line.replace(/\s*·?\s*…$/u, '');
   const items = line.split(SEPARATOR).map(item => item.replace(/^·\s*|\s*·$/gu, '').trim()).filter(Boolean);
+  if (!truncated && items.length === 1 && EFFORT_SPLASH.test(items[0])) return { items, truncated: false, unknown: [], animating: true };
   const result: CodexStatusLine = { items, truncated, unknown: [] };
   for (const [index, item] of items.entries()) {
     // A cut last item is not read for its value (its number may be cut short).

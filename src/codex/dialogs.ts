@@ -288,6 +288,25 @@ export function codexDialogCard(dialog: CodexDialog): 'permission' | 'question' 
   if (dialog.kind === 'mcp' && /^Field \d+\/\d+\b/u.test(dialog.title) && !isMcpApproval(dialog)) return 'question';
   return 'permission';
 }
+/** Whether an approval dialog belongs to a subagent thread ("Thread: /root/…" or "o to open thread"). */
+export const isSubagentApproval = (dialog: Pick<CodexDialog, 'content' | 'hints'>) =>
+  dialog.content.some(line => /^Thread:\s+\S/u.test(line)) || dialog.hints.some(hint => hint.key === 'o' && /^open\b/u.test(hint.action));
+/** Footer marker for the synthetic card that opens Codex's `/subagents` approval dialog when `! Approval needed in …` persists. */
+export const SUBAGENT_REVIEW_FOOTER = '/subagents to review requests';
+export const isSubagentReviewScreen = (card: Pick<NativePermissionScreen, 'kind' | 'footer'>) =>
+  card.kind === 'native-dialog' && card.footer === SUBAGENT_REVIEW_FOOTER;
+/** Synthetic in-chat card surfaced when `! Approval needed in <agent>` stays on screen without auto-promoting the dialog. */
+export function codexSubagentReviewScreen(agents: readonly string[]): NativePermissionScreen {
+  return {
+    kind: 'native-dialog',
+    title: t('codexDialogs.subagentApprovalTitle'),
+    subtitle: [t('codexDialogs.subagentApprovalBody'), ...agents.map(name => `• ${name}`)],
+    content: [],
+    question: '',
+    options: [{ number: 1, label: t('codexDialogs.subagentApprovalReview'), focused: true }],
+    footer: SUBAGENT_REVIEW_FOOTER,
+  };
+}
 /** A Codex dialog as Lectern's permission card shows it: tool approvals (an MCP tool's included) as permission dialogs,
  * the rest by the common layout ('native-dialog'). Choices keep Codex's numbers; a choice Codex lists without one gets
  * its place in the list. "No, and tell Codex what to do differently" takes the user's words (written, then sent as the
@@ -298,11 +317,12 @@ export function codexPermissionScreen(dialog: CodexDialog): NativePermissionScre
   const title = mcp ? dialog.content[0] ?? dialog.title : dialog.title, content = mcp ? dialog.content.slice(1) : dialog.content;
   const esc = dialog.hints.find(hint => hint.key.split('/').includes('esc'));
   const interrupts = dialog.kind === 'exec' || dialog.kind === 'patch' || dialog.kind === 'network';
+  const escNotice = isSubagentApproval(dialog) ? t('codexDialogs.escEndsSubagentTurn') : t('codexDialogs.escEndsTurn');
   return { ...(!tool && { kind: 'native-dialog' as const }), title, subtitle: [], content,
     question: dialog.question?.text ?? title,
     options: dialog.options.map((option, index) => ({ number: option.number ?? index + 1, label: option.label, focused: option.focused,
       ...(option.label.startsWith(TELL_CODEX) && { writeIn: true }) })),
-    footer: dialog.footer, ...(esc && { escape: esc.action }), ...(interrupts && { notice: [t('codexDialogs.escEndsTurn')] }) };
+    footer: dialog.footer, ...(esc && { escape: esc.action }), ...(interrupts && { notice: [escNotice] }) };
 }
 /** Whether a dialog on screen is still the one a card was made from: same kind, title and choices (by their words). */
 export function sameCodexDialog(dialog: CodexDialog, other: Pick<CodexDialog, 'kind' | 'title' | 'options'>): boolean {

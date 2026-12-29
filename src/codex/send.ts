@@ -41,7 +41,7 @@ export function codexPasteLanded(composer: CodexComposer | undefined, pasted: st
  * for this message (attachments.ts) and nothing else, which is no draft. */
 export function codexBoxRefusal(screen: CodexScreen, images = 0): 'no-box' | 'draft' | 'popup' | 'shell' | undefined {
   const box = screen.composer;
-  if (!box || screen.dialog || screen.panel || screen.view) return 'no-box';
+  if (!box || box.disabled || screen.dialog || screen.panel || screen.view) return 'no-box';
   if (box.shell) return 'shell';
   if (box.popup) return 'popup';
   if (!box.empty && !(images > 0 && imagesAttached(box, images) && (box.images ?? 0) === images)) return 'draft';

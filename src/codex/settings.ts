@@ -64,7 +64,7 @@ export function codexSwitchRows(lines: string[]): CodexSwitchRow[] {
   let open = false;
   for (const line of lines) {
     if (/^[•■] /u.test(line)) { items.push(line.trimEnd()); open = true; }
-    else if (open && line.trim() && !/^\s*[•■›↳└▸✗✓⚠│╭╰]/u.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+    else if (open && line.trim() && !/^\s*[•■›»↳└▸✗✓⚠│╭╰]/u.test(line)) items[items.length - 1] += ` ${line.trim()}`;
     else { open = false; if (line.trim()) items.push(''); }
   }
   return items.flatMap((text): CodexSwitchRow[] => {
@@ -127,6 +127,7 @@ export function codexSwitchOutcome(before: string, after: string, expected: { mo
   }
   // No row (yet): the status line already showing what was asked (the model's name, the level) is enough.
   const line = parseCodexScreen(after).statusLine, was = parseCodexScreen(before).statusLine;
+  if (line?.animating) return { state: 'pending' };
   const shows = !!line && (expected.label === undefined || line.model === expected.label) && (expected.effort === undefined || line.reasoning === level(expected.effort));
   const changed = !!was && (was.model !== line?.model || was.reasoning !== line?.reasoning);
   return shows && changed ? { state: 'confirmed', ...(line!.reasoning && { effort: line!.reasoning }), by: 'status-line' } : { state: 'pending' };

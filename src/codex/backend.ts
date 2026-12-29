@@ -35,6 +35,7 @@ import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentC
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
 import { codexBoxHolds, codexGuardGap, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
+import type { CodexStatusLine } from './status-line';
 import { codexGoalIndicator } from './goal';
 import { codexLastTurn } from './preview';
 import { codexEndpointBilling, codexExecutionMode, codexObservation } from './observation';
@@ -43,12 +44,12 @@ import { CodexCatalogs, codexModelCatalog, codexModelsScript, parseCodexModelsOu
 import { codexSwitchCommand, codexSwitchOutcome } from './settings';
 import { codexBoxRefusal, codexPasteLanded, codexPasteText } from './send';
 import { codexImageMentions, codexPastedPath, imageOutcome, imagesAttached } from './attachments';
-import { CodexKeyNotSent, answerCodexDialog, sendGuidance } from './dialog-keys';
+import { CodexKeyNotSent, answerCodexDialog, openCodexSubagentApproval, sendGuidance } from './dialog-keys';
 import { answerCodexQuestion } from './question-keys';
 import { rememberAnswer, rememberQuestions, type CodexQuestionMemo } from './questions';
 import { CodexNotices } from './notices';
 import { setCodexPlanMode } from './plan-mode';
-import { CODEX_TRUST_CHOICE, codexDialogCard, isMcpApproval } from './dialogs';
+import { CODEX_TRUST_CHOICE, codexDialogCard, isMcpApproval, isSubagentReviewScreen } from './dialogs';
 import type { NativeQuestionScreen } from '../shared/native-question';
 import type { QuestionAction } from '../shared/question-action';
 import { codexSkillItems, codexSkillsScript } from './skills';
@@ -84,6 +85,10 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const LOADING_BOX_MS = 20_000;
 /** How long a screen still showing a turn Lectern read as ended is read again before keys (settledScreen). */
 const SCREEN_SETTLE_MS = 5000;
+/** Grace period before surfacing a synthetic review card for `! Approval needed in …` (Codex 0.180 auto-promotes in ~1 s). */
+const SUBAGENT_APPROVAL_GRACE_MS = 1500;
+/** How long a confirmed effort/model switch keeps its cached status line across Codex's Max/Ultra wipe-splash animation (~2.5 s). */
+const SWITCH_SPLASH_MS = 4000;
 const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
 interface CodexLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
@@ -167,6 +172,10 @@ export class CodexBackend implements CliBackend {
   /** What became of non-blocking questions beyond the records, by pane (its process): Lectern's answers and skips, and
    * those Codex dropped while their turn ran (shared/codex-async.ts AsyncSettled), by asyncQuestionKey. */
   private readonly asyncMemos = new Map<string, { pid: number; settled: Map<string, AsyncSettled>; emptyReads: number }>();
+  /** Last non-animating status line per pane, preserved across Codex's Max/Ultra effort-switch splash animation. */
+  private readonly lastStatusLines = new Map<string, { pid: number; line: CodexStatusLine; switched?: { at: number; effort?: string; label?: string } }>();
+  /** First time `! Approval needed in …` was seen without an open dialog on each pane. */
+  private readonly elsewhereSince = new Map<string, { pid: number; since: number }>();
   setAsyncQuestions(allowed: boolean): void { this.asyncQuestions = allowed; }
   /** Custom model_auto_compact_token_limit from Settings → Session (undefined = leave to Codex config/catalog). */
   private compactLimit?: number;
@@ -294,12 +303,59 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       { tag: 'codex.rebind' }).catch(error => diagnostic.event('codex.rebind.failed', { paneId, error: String(error) }, 'warn'));
     diagnostic.event('codex.rebind', { workspaceId: workspace.id, paneId, sessionId, thread });
   }
+  private effectiveStatusLine(pane: CodexPane, line: CodexStatusLine | undefined, otherView: boolean): CodexStatusLine | undefined {
+    let kept = this.lastStatusLines.get(pane.id);
+    if (kept && kept.pid !== pane.pid) { this.lastStatusLines.delete(pane.id); kept = undefined; }
+    if (otherView) return line;
+    if (line?.animating) return kept?.line;
+    if (kept?.switched) {
+      const wantEffort = kept.switched.effort === 'none' ? 'default' : kept.switched.effort;
+      const settled = !!line && !line.animating && !!line.runState && !!line.permissions
+        && (!wantEffort || line.reasoning === wantEffort) && (!kept.switched.label || line.model === kept.switched.label);
+      if (!settled && Date.now() - kept.switched.at < SWITCH_SPLASH_MS) return kept.line;
+      kept.switched = undefined;
+    }
+    if (line && !line.animating && line.model) {
+      this.lastStatusLines.set(pane.id, { pid: pane.pid, line });
+      while (this.lastStatusLines.size > 64) this.lastStatusLines.delete(this.lastStatusLines.keys().next().value!);
+    }
+    return line;
+  }
+  private noteSwitchedStatusLine(pane: CodexPane, before: CodexStatusLine | undefined, expected: { effort?: string; label?: string }) {
+    const base = before && !before.animating ? before : this.lastStatusLines.get(pane.id)?.line;
+    if (!base) return;
+    const reasoning = expected.effort === 'none' ? 'default' : expected.effort ?? base.reasoning;
+    const model = expected.label ?? base.model;
+    this.lastStatusLines.set(pane.id, { pid: pane.pid, line: { ...base, ...(model && { model }), ...(reasoning && { reasoning }) },
+      switched: { at: Date.now(), ...(expected.effort && { effort: expected.effort }), ...(expected.label && { label: expected.label }) } });
+  }
+  private subagentApprovalReview(pane: CodexPane, screen: CodexScreen): string[] | undefined {
+    if (screen.dialog?.title === 'Subagents') {
+      const needing = screen.dialog.options.filter(option => /\(needs approval\)/u.test(option.label))
+        .map(option => option.label.replace(/^[•\s]+|\s*\(needs approval\)\s*$/gu, '').trim()).filter(Boolean);
+      return needing.length ? needing : undefined;
+    }
+    if (screen.approvalsElsewhere?.length && !screen.dialog) {
+      const now = Date.now(), prev = this.elsewhereSince.get(pane.id);
+      const since = prev?.pid === pane.pid ? prev.since : now;
+      if (prev?.pid !== pane.pid) {
+        this.elsewhereSince.set(pane.id, { pid: pane.pid, since });
+        while (this.elsewhereSince.size > 64) this.elsewhereSince.delete(this.elsewhereSince.keys().next().value!);
+      }
+      return now - since >= SUBAGENT_APPROVAL_GRACE_MS ? screen.approvalsElsewhere : undefined;
+    }
+    this.elsewhereSince.delete(pane.id);
+    return undefined;
+  }
   /** A running pane's state by its screen (a dialog waits, the busy row works), with the background terminals Codex lists
    * over its box (`background`, as Claude Code's discovery gives it: the sidebar shows it for a conversation not open). */
   private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background' | 'goalActive'> {
     if (!codexAlive(pane)) return { status: 'history' };
     if (!capture?.trim()) return { status: 'unknown' };
-    const screen = parseCodexScreen(capture), status = codexScreenStatus(screen, pane.title);
+    const screen = parseCodexScreen(capture);
+    const review = this.subagentApprovalReview(pane, screen);
+    const viewingSubagent = otherThreadView(capture, screen) && !!screen.composer?.disabled && !screen.dialog && !screen.busy;
+    const status = review?.length ? 'waiting' : viewingSubagent ? 'unknown' : codexScreenStatus(screen, pane.title);
     const sleeping = status === 'working' && screen.hints?.persistent === 'sleeping';
     const background = status === 'idle' ? countsSummary({ shells: screen.backgroundTerminals ?? 0, agents: 0, monitors: 0, workflows: 0 }) : undefined;
     const goalActive = codexGoalIndicator(screen).indicator?.state === 'active';
@@ -724,33 +780,39 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       // The screen decides: a dialog that asks waits, the busy row works. A message just sent whose turn Codex has not
       // drawn yet is at work (agy/send-start.ts; Codex 0.177.3 drew it 27 ms after Enter here).
       const starting = live && this.starts.starting(pane!.id, !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
-      const shown = screen ? codexScreenStatus(screen, pane!.title) : undefined;
+      const otherView = live && otherThreadView(capture, screen!);
+      const effectiveLine = live ? this.effectiveStatusLine(pane!, screen!.statusLine, otherView) : undefined;
+      const effectiveScreen = screen && effectiveLine && effectiveLine !== screen.statusLine ? { ...screen, statusLine: effectiveLine } : screen;
+      const subagentReview = live ? this.subagentApprovalReview(pane!, screen!) : undefined;
+      const shown = subagentReview?.length ? 'waiting' : effectiveScreen ? codexScreenStatus(effectiveScreen, pane!.title) : undefined;
       const nativeStatus = !live ? undefined : shown === 'waiting' ? 'waiting' : shown === 'working' || starting ? 'busy' : screen!.backgroundTerminals ? 'shell' : 'idle';
-      const nativeWaitingFor = nativeStatus === 'waiting' ? waitingFor(screen!) ?? 'dialog open' : undefined;
+      const nativeWaitingFor = nativeStatus === 'waiting' ? (subagentReview?.length ? 'permission prompt' : waitingFor(screen!) ?? 'dialog open') : undefined;
       // Model, level, context against where Codex compacts, quota (observation.ts), with the machine's list once read.
       const catalog = this.sessionCatalog(workspace, sessionId);
-      const observation = live ? codexObservation({ sessionId, line: screen!.statusLine, sample: tokens, catalog,
+      const observation = live ? codexObservation({ sessionId, line: effectiveLine, sample: tokens, catalog,
         ...(pane?.compactLimit && { compactLimit: pane.compactLimit }) }) : undefined;
-      const lastTurn = live ? codexLastTurn(capture, screen) : undefined;
-      const asyncState = live ? this.asyncState(pane!, screen!, state?.topology.turn) : undefined;
+      const lastTurn = live ? codexLastTurn(capture, effectiveScreen) : undefined;
+      const asyncState = live ? this.asyncState(pane!, effectiveScreen!, state?.topology.turn) : undefined;
       // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message
       // waits (the renderer sends it at an idle status only).
-      const loading = live && nativeStatus === 'idle' && codexLoading(screen!, !!thread);
+      const loading = live && nativeStatus === 'idle' && codexLoading(effectiveScreen!, !!thread);
       // No box and no dialog (a full-screen view such as the Agent Command Center a declined folder trust goes back to, a
       // panel, a frame between two of them): nothing can be sent until the box is back, as discovery reads it (paneState).
+      const viewingSubagent = live && otherView && !!screen!.composer?.disabled && !screen!.dialog && nativeStatus !== 'busy';
       const boxless = live && shown === 'unknown' && nativeStatus !== 'busy';
       // A live pane not bound to its thread whose records are found nowhere (its id cut on screen, its process holding
       // no one file): the chat says its history is not synced rather than show the pane idle over an old preview.
-      const unlocated = live && !pane!.threadId && window.missing && !loading && !boxless;
+      const unlocated = live && !pane!.threadId && window.missing && !loading && !boxless && !viewingSubagent;
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
-        : loading || boxless ? 'unknown' : 'idle';
+        : loading || boxless || viewingSubagent ? 'unknown' : 'idle';
       const sleeping = status === 'working' && screen?.hints?.persistent === 'sleeping';
-      const read: CodexRead = { screen: screen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
+      const read: CodexRead = { screen: effectiveScreen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
+        ...(subagentReview?.length && { subagentApprovalReview: subagentReview }),
         ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
         ...(live && { display: stripTerminalEscapes(capture).replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
           mapping: pane ? 'exact' : 'unbound', status, ...(sleeping && { sleeping: true }),
-          ...(loading ? { statusDetail: t('codex.loading') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
+          ...(loading ? { statusDetail: t('codex.loading') } : viewingSubagent ? { statusDetail: t('codex.viewingSubagent') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
         screen: '', viewport: '', jsonl, reset, active: live,
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
@@ -1318,9 +1380,9 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       let after = await this.keyCommand(workspace, pane, frame, { top: typed!.span.top, footer: typed!.span.bottom }, ['Enter'])
         .catch(error => { if (error instanceof CodexKeyNotSent) throw new Error(t('codex.notSent')); throw error; });
       const expected = kind === 'model' ? { model: value, label, ...(command.includes('--reasoning=') && { effort: screen.statusLine?.reasoning }) } : { effort: value };
-      for (const end = Date.now() + 3000; ; await delay(120), after = await this.capture(workspace, pane.id, true)) {
+      for (const end = Date.now() + 4500; ; await delay(120), after = await this.capture(workspace, pane.id, true)) {
         const outcome = codexSwitchOutcome(before, after, expected);
-        if (outcome.state === 'confirmed') return;
+        if (outcome.state === 'confirmed') { this.noteSwitchedStatusLine(pane, screen.statusLine, expected); return; }
         if (outcome.state === 'refused' && outcome.retry && attempt === 0) { await delay(1000); break; }
         // A model Codex's list does not have yet: its TUI can start with that list empty (a ChatGPT sign-in, GitHub's Linux
         // runner: the status line showed the slug, /model's picker listed the model). The picker fetches it: once.
@@ -1461,10 +1523,17 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
    * when the dialog closed (the card can go now). */
   async answerPermission(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativePermissionScreen, action: PermissionAction): Promise<boolean> {
     const started = Date.now();
+    if (isSubagentReviewScreen(card)) {
+      const closed = await openCodexSubagentApproval(this.dialogDriver(workspace, sessionId, paneId, panePid), action);
+      diagnostic.event('codex.dialog.subagent_review', { workspaceId: workspace.id, sessionId, closed, ms: Date.now() - started });
+      return closed;
+    }
     const answer = await answerCodexDialog(this.dialogDriver(workspace, sessionId, paneId, panePid), card, action);
-    diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
-    // "No, and tell Codex what to do differently": Codex ended the turn; the words go in as the next message.
-    if (answer.guidance !== undefined) await sendGuidance(() => this.sendMessage(workspace, sessionId, answer.guidance!), () => this.capture(workspace, paneId, true), answer.guidance);
+    diagnostic.event('codex.dialog.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, subagent: !!answer.subagent, ms: Date.now() - started });
+    // "No, and tell Codex what to do differently": Codex ended the turn (or the subagent's step while Main runs on).
+    if (answer.guidance !== undefined) {
+      await sendGuidance(mode => this.sendMessage(workspace, sessionId, answer.guidance!, mode), () => this.capture(workspace, paneId, true), answer.guidance, undefined, !!answer.subagent);
+    }
     // Folder trust declined (its other choice, or Esc): Codex goes back to its Agent Command Center, which Lectern does not
     // drive. As Claude Code's "No, exit", this Codex ends: a new chat goes back to its draft, a resumed one to its history.
     if (answer.closed && answer.kind === 'trust' && !answer.choice?.startsWith(CODEX_TRUST_CHOICE)) {

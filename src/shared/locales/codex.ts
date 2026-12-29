@@ -28,4 +28,6 @@ export const codex = {
   bypassNotAppliedNew: ['Codex CLI 没有以完全放行模式启动（目标机的 requirements.toml 可能不允许，可在终端里按 F2 查看它的警告），这次以「{mode}」模式启动。',
     "Codex CLI did not start with full access (the machine's requirements.toml may not allow it; press F2 in the terminal to see its warnings): started in {mode} mode instead."],
   commandInTerminal: ['Lectern 还不能从输入框向 Codex CLI 发送 {name}，可以在终端里输入。', "Lectern can't send {name} to Codex CLI from its box yet; type it in the terminal."],
+  viewingSubagent: ['终端当前停留在子代理视图（禁止直接输入），请在终端里按 Alt+← 或 /subagents 切回主对话。',
+    'The terminal is viewing a subagent (direct input disabled); switch back to Main in the terminal with Alt+← or /subagents.'],
 };

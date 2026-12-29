@@ -3,6 +3,13 @@
 export const codexDialogs = {
   escEndsTurn: ['拒绝（或按 Esc 取消）会让 Codex 跳过这一步并结束本轮。选「No, and tell Codex what to do differently」可以写下接下来怎么做，Codex 结束本轮后 Lectern 把它作为下一条消息发出。',
     'Declining (or Esc to cancel) makes Codex skip this step and end the turn. With "No, and tell Codex what to do differently" you can write what to do instead; once Codex has ended the turn, Lectern sends it as the next message.'],
+  escEndsSubagentTurn: ['拒绝（或按 Esc 取消）会跳过子代理这一步，主对话会继续运行。选「No, and tell Codex what to do differently」写下说明后，Lectern 会把它发回主对话引导后续处理。',
+    'Declining (or Esc to cancel) skips this subagent step while the main turn keeps running. With "No, and tell Codex what to do differently", Lectern sends your guidance back to the main conversation.'],
+  subagentApprovalTitle: ['子代理需要审批', 'Subagent approval needed'],
+  subagentApprovalBody: ['以下子代理正在等待审批，主对话会停下等待直至处理完成：', 'The following subagent(s) are waiting for approval; the main turn waits until handled:'],
+  subagentApprovalReview: ['打开子代理审批卡片', 'Open subagent approval'],
+  subagentApprovalDraftBlocked: ['Codex CLI 的输入框里已有未发送内容，无法自动打开 /subagents 审批列表，请先在终端里处理。',
+    "Codex CLI's input box holds an unsent draft, so Lectern won't type /subagents over it; review the approval in the terminal."],
   guidanceNotSent: ['Codex 已经拒绝并结束本轮，但你写的说明没有发出：{reason}。你写的是：{text}', 'Codex declined and ended the turn, but what you wrote was not sent: {reason}. You wrote: {text}'],
   actionUnavailable: ['Codex CLI 的问答现在不能这样操作（先写完或结束备注），请重新查看。', "Codex CLI's question can't do that right now (finish or close the notes first); take another look."],
   planModeIdleOnly: ['只能在 Codex CLI 空闲、没有对话框时切换计划模式。', 'Plan mode can be switched only while Codex CLI is idle with no dialog open.'],
