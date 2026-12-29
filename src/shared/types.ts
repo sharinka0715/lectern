@@ -1079,6 +1079,8 @@ export interface DesktopAPI {
    * sessions); 'menu' picks in the native menu for this session only. */
   setSessionSetting(workspaceId: string, sessionId: string, token: string, optionId: string, mode?: SettingSwitchMode): Promise<SessionSettingSnapshot>;
   onSnapshot(callback: (snapshot: SessionSnapshot) => void): () => void;
+  /** Compact snapshot stream omitting unchanged `messages` across IPC and contextBridge (snapshot-wire.ts). */
+  onSnapshotWire?(callback: (packet: import('./snapshot-wire').SnapshotWirePacket) => void): () => void;
   onSidebarStatus(callback: (update: SidebarStatusUpdate) => void): () => void;
   /** Update check (src/main/updates.ts): state, actions and pushed changes. */
   updateState(): Promise<UpdateState>;

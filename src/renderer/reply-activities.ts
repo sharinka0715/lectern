@@ -4,6 +4,7 @@ import { diffLines } from 'diff';
 import type { ChatMessage, MessageAttachment, PeerMessage, ReplyNotice, ReplyPosition, ReplyProcess, ToolBlock } from '../shared/types';
 import { artifactPath } from './artifact-paths';
 import { liveShellDuration } from '../shared/activity';
+import { sameValue } from './stable-messages';
 
 export type LineChanges = { added: number; removed: number };
 type Category = 'thought' | 'command' | 'read' | 'write' | 'agent' | 'listAgents' | 'sent' | 'received' | 'other';
@@ -127,9 +128,32 @@ export function toolActivity(tool: ToolBlock): ToolActivity {
     changes: category === 'write' ? appliedChanges(tool) : undefined };
 }
 
+/** Per-message cache of parsed ToolActivity rows across streaming updates. */
+export interface ToolActivityCache {
+  locale: string;
+  entries: Map<string, { tool: ToolBlock; activity: ToolActivity }>;
+}
+
+export function sameToolBlock(a: ToolBlock, b: ToolBlock): boolean {
+  if (a === b) return true;
+  return a.id === b.id && a.name === b.name && a.input === b.input && a.result === b.result
+    && a.isError === b.isError && a.textOffset === b.textOffset && a.cwd === b.cwd
+    && a.resultCwd === b.resultCwd && a.unfinished === b.unfinished
+    && !!a.thought === !!b.thought && a.thought?.durationMs === b.thought?.durationMs
+    && sameValue(a.editPatch, b.editPatch) && sameValue(a.cellEdit, b.cellEdit) && sameValue(a.answers, b.answers);
+}
+
 /** Interleave using both recorded cursors: a delivery may sit between calls at the very same text offset. */
 export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMessages' | 'taskNotifications' | 'attachments' | 'cwds' | 'processes'>,
-  compact: boolean, showThinkingAsText = false): ReplyPart[] {
+  compact: boolean, showThinkingAsText = false, toolCache?: ToolActivityCache): ReplyPart[] {
+  const cachedToolActivity = (tool: ToolBlock): ToolActivity => {
+    if (!toolCache) return toolActivity(tool);
+    const hit = toolCache.entries.get(tool.id);
+    if (hit && sameToolBlock(hit.tool, tool)) return hit.activity;
+    const activity = toolActivity(tool);
+    toolCache.entries.set(tool.id, { tool, activity });
+    return activity;
+  };
   const parts: (ReplyPart | Edge)[] = [];
   const cwds = message.cwds ?? [];
   let cursor = 0, nextTool = 0, textKey = 'start';
@@ -174,7 +198,7 @@ export function replyParts(message: Pick<ChatMessage, 'text' | 'tools' | 'peerMe
         const key = `tool:${tool.id}`;
         parts.push({ kind: 'question', key, tool });
         textKey = `after:${key}`;
-      } else add(toolActivity(tool), tool.textOffset, position);
+      } else add(cachedToolActivity(tool), tool.textOffset, position);
     }
   }
   const notices = message.taskNotifications ?? [];

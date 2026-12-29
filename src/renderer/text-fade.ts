@@ -158,22 +158,45 @@ interface Ledger { shown: string; fading: Fading[] }
 interface Split { kept: string; rest: (Text | HTMLElement)[]; changed: boolean }
 interface TextRun { node: Text; start: number; length: number }
 
-/** A reply's visible text and the text nodes holding it, in order. */
-function replyText(message: Element) {
-  const runs: TextRun[] = [];
-  let text = '';
-  for (const block of message.querySelectorAll(REPLY_TEXT)) {
-    // A formula (KaTeX) is laid out from its own spans: splitting its text would break it.
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT,
-      { acceptNode: node => node.parentElement?.closest('.katex, .katex-error') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      const visible = visibleText(node.data);
-      if (!visible) continue;
-      runs.push({ node, start: text.length, length: visible.length });
-      text += visible;
-    }
+type LikeElement = { classList?: { contains(name: string): boolean }; hasAttribute?(name: string): boolean; closest?(sel: string): LikeElement | null; parentElement?: LikeElement | null };
+type LikeMutation = { type: string; target: LikeElement | { parentElement?: LikeElement | null }; addedNodes: ArrayLike<unknown>; removedNodes: ArrayLike<unknown> };
+
+const isLikeElement = (node: unknown): node is LikeElement => !!node && typeof node === 'object' && 'classList' in node;
+
+/** True when a DOM mutation could affect visible text inside a reply's `.markdown` blocks. */
+export function touchesReplyMarkdown(record: LikeMutation): boolean {
+  const target = isLikeElement(record.target) ? record.target : record.target?.parentElement;
+  if (!target) return false;
+  const md = target.closest?.('.markdown:not([data-fade-placeholder])');
+  if (md && md.parentElement?.classList?.contains('message-content')) return true;
+  if (record.type !== 'childList') return false;
+  const isReplyMd = (node: unknown) => isLikeElement(node) && !!node.classList?.contains('markdown') && !node.hasAttribute?.('data-fade-placeholder');
+  if (target.classList?.contains('message-content')) {
+    for (let i = 0; i < record.addedNodes.length; i++) if (isReplyMd(record.addedNodes[i])) return true;
+    for (let i = 0; i < record.removedNodes.length; i++) if (isReplyMd(record.removedNodes[i])) return true;
+    return false;
   }
-  return { text, runs };
+  if (target.classList?.contains('message')) {
+    const isContent = (node: unknown) => isLikeElement(node) && !!node.classList?.contains('message-content');
+    for (let i = 0; i < record.addedNodes.length; i++) if (isContent(record.addedNodes[i])) return true;
+    for (let i = 0; i < record.removedNodes.length; i++) if (isContent(record.removedNodes[i])) return true;
+  }
+  return false;
+}
+
+/** Walk one `.markdown` block's non-KaTeX visible text (and optionally collect its TextRuns starting at `base`). */
+function scanMarkdownBlock(block: Element, base: number, runs?: TextRun[]): string {
+  let text = '';
+  // A formula (KaTeX) is laid out from its own spans: splitting its text would break it.
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT,
+    { acceptNode: node => node.parentElement?.closest('.katex, .katex-error') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const visible = visibleText(node.data);
+    if (!visible) continue;
+    runs?.push({ node, start: base + text.length, length: visible.length });
+    text += visible;
+  }
+  return text;
 }
 
 /** True when a childList mutation only replaces pending `.artifact-link` element(s) with identical visible text
@@ -193,6 +216,7 @@ export function isArtifactLinkMutation(record: { type: string; addedNodes: Array
 /** The text fades of one conversation (see the top of this file), driven by content-fade.ts. */
 export class TextFades {
   private ledgers = new WeakMap<Element, Ledger>();
+  private blockCache = new WeakMap<Element, string>();
   private splits = new Map<Text, Split>();
   private started = new WeakMap<Element, number>();
   private sweepTimer?: number;
@@ -213,11 +237,17 @@ export class TextFades {
     }
     for (const record of records) {
       if (record.type === 'characterData') { const split = this.splits.get(record.target as Text); if (split) split.changed = true; }
-      if (!this.splits.size && isArtifactLinkMutation(record as unknown as Parameters<typeof isArtifactLinkMutation>[0])) continue;
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
-      if (!target?.classList.contains('conversation')) { const message = target?.closest('.message'); if (message) touched.add(message); }
-      // A new message: what it shows now fades in with it, what comes later fades as text.
-      else if (live) for (const node of record.addedNodes) if (node instanceof Element && node.classList.contains('message')) touched.add(node);
+      const md = target?.closest('.markdown');
+      if (md) this.blockCache.delete(md);
+      if (!this.splits.size && isArtifactLinkMutation(record as unknown as Parameters<typeof isArtifactLinkMutation>[0])) continue;
+      if (target?.classList.contains('conversation')) {
+        // A new message: what it shows now fades in with it, what comes later fades as text.
+        if (live) for (const node of record.addedNodes) if (node instanceof Element && node.classList.contains('message')) touched.add(node);
+      } else if (touchesReplyMarkdown(record)) {
+        const message = target?.closest('.message');
+        if (message) touched.add(message);
+      }
     }
     const now = performance.now();
     for (const message of touched) this.read(message, live, now);
@@ -235,11 +265,31 @@ export class TextFades {
     this.unwrap(message);
     const ledger = this.ledgers.get(message);
     if (!message.isConnected || message.hasAttribute('data-leaving') || (!ledger && !live)) return;
-    const { text, runs } = replyText(message);
+    const blocks = [...message.querySelectorAll(REPLY_TEXT)];
+    const spans: { block: Element; start: number; end: number }[] = [];
+    let text = '';
+    for (const block of blocks) {
+      let visible = this.blockCache.get(block);
+      if (visible === undefined) {
+        visible = scanMarkdownBlock(block, 0);
+        this.blockCache.set(block, visible);
+      }
+      const start = text.length;
+      text += visible;
+      spans.push({ block, start, end: text.length });
+    }
     if (!ledger || !live) { this.ledgers.set(message, { shown: text, fading: [] }); return; }
     if (ledger.shown === text && !ledger.fading.length) return;
     const plan = planTextFades(ledger.shown, text, ledger.fading, now);
     ledger.shown = text;
+    if (!plan.length) { ledger.fading = []; return; }
+    const planMin = plan[0].from, planMax = plan[plan.length - 1].to;
+    const runs: TextRun[] = [];
+    for (const { block, start, end } of spans) {
+      if (end <= planMin) continue;
+      if (start >= planMax) break;
+      scanMarkdownBlock(block, start, runs);
+    }
     ledger.fading = this.wrap(runs, plan, now);
     if (ledger.fading.length) this.schedule();
   }
@@ -296,6 +346,8 @@ export class TextFades {
     for (const [node, split] of this.splits) {
       if (node.isConnected && !message.contains(node)) continue;
       this.splits.delete(node);
+      const md = node.parentElement?.closest('.markdown');
+      if (md) this.blockCache.delete(md);
       const parent = node.parentNode;
       if (parent && !split.changed && node.data === split.kept && split.rest.every(part => part.parentNode === parent))
         node.appendData(split.rest.map(part => part.textContent).join(''));
@@ -311,6 +363,8 @@ export class TextFades {
       // React changed it since: the update that follows (already queued) reads it again.
       if (!node.parentNode || split.changed || node.data !== split.kept) return false;
       const text = document.createTextNode(span.textContent ?? '');
+      const md = node.parentElement?.closest('.markdown');
+      if (md) this.blockCache.delete(md);
       span.replaceWith(text);
       const nodes = [node, ...split.rest];
       nodes[index + 1] = text;

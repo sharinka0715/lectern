@@ -15,7 +15,8 @@ import { mentionCandidates } from './composer-chips';
 import { AnsweredQuestionCard } from './AnsweredQuestionCard';
 import { CodexAsyncContext, asyncAsked, asyncQuestionState, type CodexAsyncScope } from './codex-async-scope';
 import { ReviewCard } from './ReviewCard';
-import { activityExcerpt, processSummary, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity } from './reply-activities';
+import { activityExcerpt, processSummary, replyMarkdown, replyParts, summarizeActivities, toolDisplayState, type Activity, type LineChanges, type ReplyPart, type ToolActivity, type ToolActivityCache } from './reply-activities';
+import { sameValue } from './stable-messages';
 import './reply-activities.css';
 import { EditDiff } from "./EditDiff";
 import { ToolInput } from "./ToolInput";
@@ -42,7 +43,7 @@ function ChangeCount({ changes, partial }: { changes?: LineChanges; partial?: bo
   </span>;
 }
 
-function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActivity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
+const ToolCall = memo(function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActivity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
   const [open, setOpen] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
   const scope = useArtifactScope();
@@ -75,7 +76,7 @@ function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActi
       </div>}
     </div>}
   </details>{state === 'pending' && !grouped && <LiveShellOutput toolId={tool.id} />}</ReplyCwd>;
-}
+});
 
 function TaskNotification({ text, onOpenPath }: { text: string; onOpenPath: OpenPath }) {
   const [open, setOpen] = useState(false);
@@ -117,7 +118,7 @@ function GoalNotice({ goal }: { goal: GoalEvent }) {
   </details>;
 }
 
-function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }) {
+const PeerDelivery = memo(function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }) {
   const label = t(({ agent: 'chat.peerAgent', handback: 'chat.peerHandback', session: 'chat.peerSession', coordinator: 'chat.peerCoordinator' } as const)[peer.source]);
   const notice = peer.unverified && <span className="peer-unverified">{t('chat.unverifiedSource')}</span>;
   if (!compact) return <aside className="peer-delivery" data-peer-source={peer.source} data-peer-id={peer.id}>
@@ -128,10 +129,10 @@ function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }
     <summary><span className="activity-verb">{label}</span><span className="activity-subject">{peer.sender || activityExcerpt(peer.text)}</span>{notice}<ChevronRight size={13} aria-hidden="true" /></summary>
     <div className="tool-detail activity-peer-body">{peer.text}</div>
   </details>;
-}
+});
 
 /** Reasoning folded as in Claude Code ("Thought for Ns"); the text opens on demand. */
-function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
+const ThoughtRow = memo(function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
   const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
   const [open, setOpen] = useState(false);
   return <details className="tool-block activity-row thought-row" data-tool-id={row.tool.id} data-thought
@@ -140,14 +141,26 @@ function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPa
       {row.subject && <span className="activity-subject">{row.subject}</span>}<ChevronRight size={13} aria-hidden="true" /></summary>
     {open && <div className="tool-detail thought-text"><div className="markdown"><ReplyCwd cwd={row.tool.cwd}><ArtifactMarkdown onOpen={onOpenPath} text={row.tool.result ?? ''} html={html} /></ReplyCwd></div></div>}
   </details>;
-}
+});
 
-function ActivityRow({ row, compact, onOpenPath, grouped }: { row: Activity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
+const ActivityRow = memo(function ActivityRow({ row, compact, onOpenPath, grouped }: { row: Activity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
   if (row.kind === 'tool' && row.category === 'thought') return <ThoughtRow row={row} onOpenPath={onOpenPath} />;
   return row.kind === 'tool' ? <ToolCall row={row} compact={compact} onOpenPath={onOpenPath} grouped={grouped} /> : <PeerDelivery peer={row.peer} compact={compact} />;
+});
+
+function sameActivityRows(a: readonly Activity[], b: readonly Activity[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x.kind !== y.kind || x.key !== y.key || x.kind === 'tool') return false;
+    if (x.peer !== (y as typeof x).peer && !sameValue(x.peer, (y as typeof x).peer)) return false;
+  }
+  return true;
 }
 
-function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: OpenPath }) {
+const ActivityGroup = memo(function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: OpenPath; locale: string }) {
   const { labels, pending, failed, interrupted, incomplete, changes, partialChanges } = summarizeActivities(rows);
   const label = labels.join(t('sidebar.ariaJoin'));
   const status = [failed && t('chat.failedCount', { count: failed }), pending && t('chat.pendingCount', { count: pending }),
@@ -159,7 +172,7 @@ function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: Ope
       <ChangeCount changes={changes} partial={partialChanges} /><ChevronRight size={13} aria-hidden="true" /></summary>
     <div className="activity-rows">{rows.map(row => <ActivityRow key={row.key} row={row} compact onOpenPath={onOpenPath} grouped />)}</div>
   </details>{rows.map(row => row.kind === 'tool' && toolDisplayState(row.tool) === 'pending' && <LiveShellOutput key={row.key} toolId={row.tool.id} />)}</>;
-}
+}, (prev, next) => prev.onOpenPath === next.onOpenPath && prev.locale === next.locale && sameActivityRows(prev.rows, next.rows));
 
 type ProcessPart = Extract<ReplyPart, { kind: 'process' }>;
 /** Antigravity CLI: the work before an answer (ChatMessage.processes) under one row, how long it took and how many tools
@@ -192,7 +205,7 @@ function waitsForAnswer(part: ProcessPart, scope: CodexAsyncScope | undefined): 
     .some(question => asyncQuestionState(scope, inner.tool.id, question).state === 'open'));
 }
 
-function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean }) {
+function ReplyContent({ message, parts, compact, locale, onOpenPath, onOpenAttachment }: ReplyProps & { parts: ReplyPart[]; compact: boolean; locale: string }) {
   const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
   // A user message shows the files its @-mentions name as chips in their place, like the input box,
   // with its images (and attached files it does not name) in a row above the text. A mention
@@ -253,7 +266,7 @@ function ReplyContent({ message, parts, compact, onOpenPath, onOpenAttachment }:
       <ReplyCwd cwd={part.cwd}><ArtifactMarkdown onOpen={onOpenPath} text={part.text} inlineImages html={html} /></ReplyCwd>
     </div>;
     return part.rows.length === 1 ? <ActivityRow key={part.key} row={part.rows[0]} compact={compact} onOpenPath={onOpenPath} />
-      : <ActivityGroup key={part.key} rows={part.rows} onOpenPath={onOpenPath} />;
+      : <ActivityGroup key={part.key} rows={part.rows} locale={locale} onOpenPath={onOpenPath} />;
   };
   const content = parts.map(render);
   if (!layout?.row.length) return shell ? <>{shell}{content}</> : content;
@@ -289,9 +302,18 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
   // Activity verbs and summaries are written in the current language.
   const locale = useLocale();
   const showThoughts = !isUser && showThinkingAsText;
+  const toolCache = useRef<ToolActivityCache>({ locale, entries: new Map() });
   // ReplyContent shows a user message's files as chips and cards, leaving only inline images here.
-  const parts = useMemo(() => replyParts(isUser ? { ...message, attachments: message.attachments?.filter(file => file.image && !file.path) } : message,
-    compact, showThoughts), [message, message.text, message.attachments, isUser, compact, showThoughts, locale]);
+  const parts = useMemo(() => {
+    if (toolCache.current.locale !== locale) toolCache.current = { locale, entries: new Map() };
+    const result = replyParts(isUser ? { ...message, attachments: message.attachments?.filter(file => file.image && !file.path) } : message,
+      compact, showThoughts, toolCache.current);
+    if (toolCache.current.entries.size > message.tools.length * 2 + 64) {
+      const live = new Set(message.tools.map(tool => tool.id));
+      for (const id of toolCache.current.entries.keys()) if (!live.has(id)) toolCache.current.entries.delete(id);
+    }
+    return result;
+  }, [message, message.text, message.attachments, isUser, compact, showThoughts, locale]);
   // A `!` command's reply copies what it printed, then the model's answer to it (if any).
   // With its processes folded (Antigravity CLI), the reply copies and quotes its answers (answerText): the text it shows.
   const markdown = useMemo(() => [!isUser && message.shell ? shellOutputText(message.shell) : '', showThoughts ? replyMarkdown(parts) : answerText(message)]
@@ -337,7 +359,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, replyDetai
         </div>
       )}
       <div className="message-content">
-        <ReplyContent message={message} parts={parts} compact={compact} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />
+        <ReplyContent message={message} parts={parts} compact={compact} locale={locale} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />
         {message.interrupted && <p className="message-interrupted">{t('chat.interrupted')}</p>}
         {!!files?.length && <div className="artifact-attachments">
           {files.map(ref => ref.path

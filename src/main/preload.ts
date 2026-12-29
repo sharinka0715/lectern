@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { SnapshotWireReceiver, type SnapshotWirePacket } from '../shared/snapshot-wire';
 import type { DesktopAPI, LocaleState, MenuAction, SessionSnapshot, SidebarStatusUpdate, SshLoginPrompt, TerminalFrameEvent } from '../shared/types';
 import type { UpdateState } from '../shared/update-check';
 import type { QuitPrompt } from '../shared/quit';
@@ -9,6 +10,15 @@ let pendingMenuAction: MenuAction | undefined;
 ipcRenderer.on('lectern:menu-action', (_event, action: MenuAction) => {
   if (!menuListeners.size) pendingMenuAction = action;
   else menuListeners.forEach(listener => listener(action));
+});
+const snapshotWire = new SnapshotWireReceiver();
+const snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
+const snapshotWireListeners = new Map<(packet: SnapshotWirePacket) => void, Map<string, number>>();
+ipcRenderer.on('lectern:snapshot', (_event, raw: SnapshotWirePacket | SessionSnapshot) => {
+  const hydrated = snapshotWire.decode(raw);
+  if (!hydrated) return;
+  for (const listener of snapshotListeners) listener(hydrated);
+  for (const [listener, seen] of snapshotWireListeners) listener(snapshotWire.forwardFor(seen, raw, hydrated));
 });
 const api: DesktopAPI = {
   onWindowReadable: callback => {
@@ -221,9 +231,12 @@ const api: DesktopAPI = {
     return () => { ipcRenderer.removeListener('lectern:terminal-frame', listener); };
   },
   onSnapshot: callback => {
-    const listener = (_: Electron.IpcRendererEvent, snapshot: SessionSnapshot) => callback(snapshot);
-    ipcRenderer.on('lectern:snapshot', listener);
-    return () => { ipcRenderer.removeListener('lectern:snapshot', listener); };
+    snapshotListeners.add(callback);
+    return () => { snapshotListeners.delete(callback); };
+  },
+  onSnapshotWire: callback => {
+    snapshotWireListeners.set(callback, new Map());
+    return () => { snapshotWireListeners.delete(callback); };
   },
   onSidebarStatus: callback => {
     const listener = (_: Electron.IpcRendererEvent, update: SidebarStatusUpdate) => callback(update);

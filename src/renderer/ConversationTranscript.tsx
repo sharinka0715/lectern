@@ -127,6 +127,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private observedContent?: Element | null;
   private observedDock?: HTMLElement | null;
   private bottomAnchor?: BottomAnchor;
+  private bottomAnchorFrame?: number;
   // Only the reader's own scrolling (wheel, touch, keys, scrollbar) leaves the
   // latest message; zoom, window and input box changes never do.
   private intentAt = -Infinity;
@@ -199,6 +200,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.restore = this.restoreRead = undefined;
     this.restoreRounds = this.restoreStalls = 0;
     this.readPlace = undefined;
+    this.cancelRecordBottom();
     this.bottomAnchor = undefined;
     // A turn of the rail still being read when the reader left is not brought into view later.
     this.revealUuid = undefined;
@@ -344,21 +346,47 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       this.onScroll();
       return;
     }
-    if (this.followLatest) viewport.scrollTop = viewport.scrollHeight;
-    else if (this.bottomAnchor?.element.isConnected) {
-      const box = viewport.getBoundingClientRect(), now = this.bottomAnchor.element.getBoundingClientRect().top - this.visibleBottom(box);
-      viewport.scrollTop += now - this.bottomAnchor.offset;
+    let shifted = false;
+    const anchorAlive = !!this.bottomAnchor?.element.isConnected;
+    if (this.followLatest) {
+      viewport.scrollTop = viewport.scrollHeight;
+      shifted = true;
+    } else if (anchorAlive) {
+      const box = viewport.getBoundingClientRect(), now = this.bottomAnchor!.element.getBoundingClientRect().top - this.visibleBottom(box);
+      const delta = now - this.bottomAnchor!.offset;
+      if (Math.abs(delta) >= 0.5) {
+        viewport.scrollTop += delta;
+        shifted = true;
+      }
       // The view's top edge moved (a notice above it came, went or wrapped) and this kept what is shown where it was:
       // the place keeps its spot on the screen too, so the tab comes back as it was left.
       if (viewportResized && this.readPlace) this.readPlace.offset -= box.top - this.readPlace.edge;
     }
     if (this.readPlace) this.readPlace.edge = viewport.getBoundingClientRect().top;
     this.lastScrollTop = viewport.scrollTop;
-    this.recordBottom();
+    if (this.followLatest || viewportResized || shifted || !anchorAlive) this.recordBottom();
+  }
+
+  private cancelRecordBottom() {
+    if (this.bottomAnchorFrame !== undefined) {
+      cancelAnimationFrame(this.bottomAnchorFrame);
+      this.bottomAnchorFrame = undefined;
+    }
+  }
+
+  /** Coalesce bottom-edge hit-testing to once per animation frame during scroll or non-shifting updates. */
+  private scheduleRecordBottom() {
+    if (this.followLatest) { this.cancelRecordBottom(); this.bottomAnchor = undefined; return; }
+    if (this.bottomAnchorFrame !== undefined) return;
+    this.bottomAnchorFrame = requestAnimationFrame(() => {
+      this.bottomAnchorFrame = undefined;
+      if (this.mounted && !this.followLatest) this.recordBottom();
+    });
   }
 
   /** Remember the block at the bottom edge while reading older messages. */
   private recordBottom() {
+    this.cancelRecordBottom();
     const viewport = this.viewport.current;
     if (!viewport || this.followLatest) { this.bottomAnchor = undefined; return; }
     const box = viewport.getBoundingClientRect();
@@ -393,31 +421,42 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     return id ? { ...anchor, preResizeShift, position: readingAnchor(previous.messages ?? [], id, anchor.offset) } : { ...anchor, preResizeShift };
   }
 
-  /** The first message in view (or below the top edge) and how far its top is below that edge. */
-  private topAnchor(): ScrollAnchor | null {
+  /** The first message in view (or below the top edge) and how far its top is below that edge.
+   * `includeShown`: collect visible blocks inside `data-process-folds` replies (only needed before DOM updates). */
+  private topAnchor(includeShown = true): ScrollAnchor | null {
     const viewport = this.viewport.current;
     if (!viewport) return null;
     const messages = viewport.getElementsByClassName("message");
-    const top = viewport.getBoundingClientRect().top;
+    const viewBox = viewport.getBoundingClientRect();
+    const top = viewBox.top;
     let first = 0;
     let end = messages.length;
     while (first < end) {
-      const middle = Math.floor((first + end) / 2);
+      const middle = (first + end) >> 1;
       if (messages[middle].getBoundingClientRect().bottom <= top) first = middle + 1;
       else end = middle;
     }
     const message = messages[first];
     if (!message) return null;
     const offset = message.getBoundingClientRect().top - top;
-    if (!viewport.querySelector(".message[data-process-folds]")) return { message, offset };
-    // Antigravity replies fold their work (ProcessFold) when an answer comes: with one in view, what is in view block by block.
-    const bottom = this.visibleBottom(viewport.getBoundingClientRect()), shown: ShownBlock[] = [];
+    if (!includeShown || !viewport.querySelector(".message[data-process-folds]")) return { message, offset };
+    // Antigravity/Codex replies fold their work (ProcessFold) when an answer comes: with one in view, what is in view block by block.
+    const bottom = this.visibleBottom(viewBox), shown: ShownBlock[] = [];
     for (let i = first; i < messages.length; i++) {
       const box = messages[i].getBoundingClientRect();
       if (box.top >= bottom) break;
       if (!messages[i].hasAttribute("data-process-folds")) { shown.push({ element: messages[i], offset: box.top - top }); continue; }
-      for (const child of messages[i].querySelector(":scope > .message-content")?.children ?? []) {
-        const block = child.getBoundingClientRect();
+      const children = messages[i].querySelector(":scope > .message-content")?.children;
+      if (!children?.length) continue;
+      let cFirst = 0, cEnd = children.length;
+      while (cFirst < cEnd) {
+        const mid = (cFirst + cEnd) >> 1;
+        if (children[mid].getBoundingClientRect().bottom <= top) cFirst = mid + 1;
+        else cEnd = mid;
+      }
+      while (cFirst > 0 && children[cFirst - 1].getBoundingClientRect().bottom > top) cFirst--;
+      for (let j = cFirst; j < children.length; j++) {
+        const child = children[j], block = child.getBoundingClientRect();
         if (block.top >= bottom) break;
         if (block.bottom > top) shown.push({ element: child, offset: block.top - top, message: messages[i], within: block.top - box.top });
       }
@@ -456,7 +495,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
 
   /** Where the reader is: none at the latest message. */
   private readingPosition(): ReadingPosition | undefined {
-    const anchor = this.followLatest ? null : this.readPlace?.message.isConnected ? this.readPlace : this.topAnchor();
+    const anchor = this.followLatest ? null : this.readPlace?.message.isConnected ? this.readPlace : this.topAnchor(false);
     const id = anchor?.message.getAttribute("data-message-id");
     return id ? readingAnchor(this.props.messages ?? [], id, anchor!.offset) : undefined;
   }
@@ -563,22 +602,34 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       if (this.followLatest && this.fitDock()) {
         viewport.scrollTop = viewport.scrollHeight;
         this.lastScrollTop = viewport.scrollTop;
+      } else if (!this.followLatest && previous.dockKey !== this.props.dockKey) {
+        // A dock card/pill entered or left without messages changing: re-anchor to the new dock edge
+        // so the ResizeObserver that follows does not shift the line being read by the pill's height.
+        this.fitDock();
+        this.recordBottom();
       }
       return;
     }
     this.observeContent();
+    let shifted = false;
     if (this.followLatest) {
       this.fitDock();
       viewport.scrollTop = viewport.scrollHeight;
+      shifted = true;
     }
     else if (anchor?.message.isConnected) {
       const kept = this.processAnchor(anchor), element = kept?.element ?? anchor.message;
       const box = viewport.getBoundingClientRect();
       const offset = element.getBoundingClientRect().top - box.top;
-      viewport.scrollTop += offset - (kept?.offset ?? anchor.offset);
+      const delta = offset - (kept?.offset ?? anchor.offset);
+      if (Math.abs(delta) >= 0.5) {
+        viewport.scrollTop += delta;
+        shifted = true;
+      }
       if (anchor.preResizeShift && Math.abs(anchor.preResizeShift) > 0.5) {
         this.fitDock();
         viewport.scrollTop += anchor.preResizeShift;
+        shifted = true;
         if (this.readPlace) this.readPlace.offset -= box.top - this.readPlace.edge;
       }
       if (this.readPlace) this.readPlace.edge = box.top;
@@ -593,7 +644,10 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       }
     }
     this.lastScrollTop = viewport.scrollTop;
-    this.recordBottom();
+    const dockMoved = previous.dockKey !== this.props.dockKey
+      || (!!this.bottomAnchor && Math.abs(this.visibleBottom(viewport.getBoundingClientRect()) - this.bottomAnchor.viewBottom) >= 0.5);
+    if (this.followLatest || shifted || dockMoved) this.recordBottom();
+    else if (!this.bottomAnchor?.element.isConnected) this.scheduleRecordBottom();
     if (this.revealUuid) this.revealLoaded();
     if (!this.resumeChecked) this.resumeReading();
     else if (this.restore) this.restoreReading();
@@ -607,6 +661,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (!this.followLatest) this.props.onFollowLatest(true);
     this.followLatest = true;
     if (this.state.readingEarlier) this.setState({ readingEarlier: false });
+    this.cancelRecordBottom();
     this.bottomAnchor = undefined;
     if (viewport) {
       viewport.scrollTop = viewport.scrollHeight;
@@ -658,9 +713,9 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // While something fades out and gives back its height, each frame moves the input area or the
     // content before the ResizeObserver corrects the position: the scroll that correction caused
     // must not take the moved line as the new anchor (only the reader's own scrolling does).
-    if (this.userScrolling || performance.now() >= this.fadingUntil) this.recordBottom();
+    if (this.userScrolling || performance.now() >= this.fadingUntil) this.scheduleRecordBottom();
     if (this.userScrolling) {
-      const anchor = readingEarlier ? this.topAnchor() : null;
+      const anchor = readingEarlier ? this.topAnchor(false) : null;
       this.readPlace = anchor ? { message: anchor.message, offset: anchor.offset, edge: viewport.getBoundingClientRect().top } : undefined;
     }
     if (upwards && top < 120) void this.loadEarlier();

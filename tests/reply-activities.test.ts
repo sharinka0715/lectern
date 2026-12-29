@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ToolBlock } from '../src/shared/types';
-import { replyMarkdown, replyParts, summarizeActivities, toolActivity, type ReplyPart } from '../src/renderer/reply-activities';
+import { replyMarkdown, replyParts, sameToolBlock, summarizeActivities, toolActivity, type ReplyPart, type ToolActivityCache } from '../src/renderer/reply-activities';
 
 const call = (id: string, name: string, textOffset: number | null | undefined, input = {}, extra: Partial<ToolBlock> = {}): ToolBlock =>
   ({ id, name, input: JSON.stringify(input), textOffset, ...extra });
@@ -146,4 +146,29 @@ test('an AskUserQuestion the user is done with is a card of its own in the reply
   const cancelled = ask('cancel', 0, { isError: true, result: rejected + 'STOP what you are doing and wait for the user to tell you how to proceed.' });
   const failed = ask('failed', 0, { isError: true, result: 'Error: something else' });
   assert.deepEqual(layout({ text: '', tools: [cancelled, failed] }), ['question:cancel', ['failed']], 'cancelled is a card; another error stays a row');
+});
+
+test('replyParts ToolActivityCache reuses identical ToolActivity objects across streaming snapshots', () => {
+  const cache: ToolActivityCache = { locale: 'zh-CN', entries: new Map() };
+  const t1 = call('t1', 'Bash', 0, { command: 'echo 1' }, { result: '1' });
+  const t2 = call('t2', 'Read', 0, { file_path: 'a.ts' }, { result: 'ok' });
+  const first = replyParts({ text: 'hi', tools: [t1, t2] }, true, false, cache);
+  const firstRows = first[0].kind === 'activities' ? first[0].rows : [];
+  assert.equal(firstRows.length, 2);
+
+  // Clone tools (as IPC does) and append t3: t1 & t2 reuse cached ToolActivity references!
+  const t3 = call('t3', 'Bash', 2, { command: 'echo 3' });
+  const next = replyParts({ text: 'hi more', tools: [structuredClone(t1), structuredClone(t2), t3] }, true, false, cache);
+  const nextRows = next[0].kind === 'activities' ? next[0].rows : [];
+  assert.equal(nextRows[0], firstRows[0], 'unchanged cloned tool keeps ToolActivity object ref');
+  assert.equal(nextRows[1], firstRows[1], 'second unchanged cloned tool keeps ToolActivity object ref');
+  assert.equal(sameToolBlock(t1, structuredClone(t1)), true);
+
+  // Mutating t2 result recomputes only t2 while keeping t1
+  const t2Changed = { ...structuredClone(t2), result: 'updated', isError: true };
+  assert.equal(sameToolBlock(t2, t2Changed), false);
+  const third = replyParts({ text: 'hi more', tools: [structuredClone(t1), t2Changed, structuredClone(t3)] }, true, false, cache);
+  const thirdRows = third[0].kind === 'activities' ? third[0].rows : [];
+  assert.equal(thirdRows[0], firstRows[0]);
+  assert.notEqual(thirdRows[1], firstRows[1]);
 });

@@ -215,11 +215,14 @@ export function fullStateJson(messages: string, state: Pick<SessionSnapshot, 'st
   return rest === '{}' ? `{"messages":${messages}}` : `{"messages":${messages},${rest.slice(1)}`;
 }
 function presentedMessages(watch: Watch) {
-  const messages = watch.display.getMessages();
-  if (!watch.inactiveHistory) return messages;
+  const raw = watch.display.getMessages();
   // An archived unanswered turn has no live generation.
-  return messages.filter(message => message.role !== 'assistant' || message.text || message.tools.length || message.peerMessages?.length || message.taskNotifications?.length || message.attachments?.length)
-    .map(message => message.status === 'streaming' ? { ...message, status: 'complete' as const } : message);
+  const next = !watch.inactiveHistory ? raw
+    : raw.filter(message => message.role !== 'assistant' || message.text || message.tools.length || message.peerMessages?.length || message.taskNotifications?.length || message.attachments?.length)
+      .map(message => message.status === 'streaming' ? { ...message, status: 'complete' as const } : message);
+  const previous = watch.snapshot?.messages;
+  if (previous && previous.length === next.length && isDeepStrictEqual(previous, next)) return previous;
+  return next;
 }
 
 export class Controller extends EventEmitter {

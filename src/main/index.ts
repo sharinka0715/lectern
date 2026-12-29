@@ -45,6 +45,7 @@ import { SshSettings } from './ssh-settings';
 import { CliPathsStore } from './cli-paths-store';
 import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
+import { SnapshotWireSender } from '../shared/snapshot-wire';
 import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, TabDragMovePayload, TabDragStartPayload, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
 import { computeDetachedBounds, findTabBarDropTarget, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
 import { TabDragCoordinator } from './tab-drag';
@@ -203,9 +204,21 @@ function activeOrPrimaryWindow(): BrowserWindow | undefined {
   return allManagedWindows()[0];
 }
 
+const snapshotWire = new SnapshotWireSender<Electron.WebContents>();
+
 function broadcast(channel: string, ...args: unknown[]) {
   for (const win of allManagedWindows()) {
     if (!win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+  }
+}
+
+function broadcastSnapshot(snapshot: SessionSnapshot) {
+  for (const win of allManagedWindows()) {
+    const wc = win.webContents;
+    if (wc.isDestroyed()) continue;
+    // Before preload finishes loading the main frame, send full snapshot without caching a reuse sequence.
+    if (wc.isLoadingMainFrame()) wc.send('lectern:snapshot', snapshot);
+    else wc.send('lectern:snapshot', snapshotWire.encode(wc, snapshot));
   }
 }
 
@@ -317,7 +330,11 @@ function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap
     const items = editMenuItems(params);
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
+  win.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) snapshotWire.reset(win.webContents);
+  });
   win.webContents.on('render-process-gone', (_event, details) => {
+    snapshotWire.reset(win.webContents);
     diagnostic.event('renderer.process_gone', { ...details, windowId }, 'error');
     const pending = quitFlow?.current;
     if (pending && pending.phase !== 'closing' && managedWindows.size <= 1) void nativeQuitPrompt(pending);
@@ -1343,7 +1360,7 @@ async function boot() {
   };
   for (const [name, handler] of Object.entries(methods)) registerIpc(name, (_sender, args) => handler(...args));
   for (const [name, handler] of Object.entries(senderMethods)) registerIpc(name, (sender, args) => handler(sender, ...args));
-  controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => broadcast('lectern:snapshot', snapshot),
+  controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => broadcastSnapshot(snapshot),
     frame => broadcast('lectern:terminal-frame', frame),
     update => broadcast('lectern:sidebar-status', update));
   controllers.observer = snapshot => {

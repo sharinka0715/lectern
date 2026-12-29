@@ -171,6 +171,7 @@ import { rich } from './i18n';
 import { planStop, stopShown, type StopIntent } from './stop-intent';
 import { connectionStatus } from './connection-status';
 import { reuseMessages, sameValue } from './stable-messages';
+import { SnapshotWireReceiver } from '../shared/snapshot-wire';
 
 // Message keys, translated when shown.
 /** The command center's "bind a tmux pane" (for the focused pane: the detail names it). */
@@ -501,6 +502,7 @@ function ChatPane({ view, resumes, setResume }: {
   const snapshotShown = !!snapshot && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId;
   /** Back on a kept transcript before the conversation's snapshot is in: it shows as it was until then. */
   const keptTranscript = !snapshotShown && chatKey ? slots.current.get(transcriptKey)?.element as ReactElement<{ messages?: ChatMessage[]; resume?: boolean;
+    dockKey?: string; dockQuiet?: string;
     loadEarlier?: (cursor: string) => Promise<void>; loadThroughTurn?: (uuid: string) => Promise<void> }> | undefined : undefined;
   const snapshotRevision = useRef(0);
   const workspace = workspaces.find((item) => item.id === workspaceId);
@@ -1021,7 +1023,7 @@ function ChatPane({ view, resumes, setResume }: {
       .catch((e) => {
         if (alive) setError(errorText(e));
       });
-    const unsubscribe = window.desktop.onSnapshot((next) => {
+    const handleSnapshot = (next: SessionSnapshot) => {
       const secondary = desktopState().panes.secondary;
       if (primary && desktopState().split && secondary?.workspaceId === next.workspaceId && secondary.sessionId === next.sessionId)
         setOtherSnapshot(next);
@@ -1032,7 +1034,11 @@ function ChatPane({ view, resumes, setResume }: {
         ++snapshotRevision.current;
         setSnapshot(next);
       }
-    });
+    };
+    const wireReceiver = window.desktop.onSnapshotWire ? new SnapshotWireReceiver() : undefined;
+    const unsubscribe = wireReceiver && window.desktop.onSnapshotWire
+      ? window.desktop.onSnapshotWire((packet) => { const next = wireReceiver.decode(packet); if (next) handleSnapshot(next); })
+      : window.desktop.onSnapshot(handleSnapshot);
     return () => {
       alive = false;
       unsubscribe();
@@ -3009,7 +3015,7 @@ function ChatPane({ view, resumes, setResume }: {
         <CodexAsyncContext.Provider value={asyncScope}>
         <TranscriptSlotsView slots={slots.current} keep={snapshotShown}
           live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
-            element: keptTranscript ? cloneElement(keptTranscript, { resume: resumedSelection.current === selectionGeneration,
+            element: keptTranscript ? cloneElement(keptTranscript, { dockKey, dockQuiet, resume: resumedSelection.current === selectionGeneration,
               loadEarlier: stableHandlers.loadEarlier, loadThroughTurn: stableHandlers.loadThroughTurn }) : transcriptElement }}
           kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
         </CodexAsyncContext.Provider>

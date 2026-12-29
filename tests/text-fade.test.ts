@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MAX_TEXT_EDITS, TEXT_FADE_MS, alignShown, alignWork, graphemeEdge, isArtifactLinkMutation, planTextFades, visibleOffsets, visibleText, type Fading } from '../src/renderer/text-fade';
+import { MAX_TEXT_EDITS, TEXT_FADE_MS, alignShown, alignWork, graphemeEdge, isArtifactLinkMutation, planTextFades, touchesReplyMarkdown, visibleOffsets, visibleText, type Fading } from '../src/renderer/text-fade';
 
 // What fades when the visible text went from `before` to `after` (both as rendered, whitespace and all).
 const fresh = (before: string, after: string, fading: Fading[] = [], now = 1000) => {
@@ -103,6 +103,43 @@ test('isArtifactLinkMutation ignores pending FileLink unwraps whose visible text
   assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [link('foo.ts')], addedNodes: [textNode('bar.ts')] }), false);
   assert.equal(isArtifactLinkMutation({ type: 'childList', removedNodes: [span('foo.ts')], addedNodes: [textNode('foo.ts')] }), false);
   assert.equal(isArtifactLinkMutation({ type: 'characterData', removedNodes: [link('foo.ts')], addedNodes: [textNode('foo.ts')] }), false);
+});
+
+test('touchesReplyMarkdown filters out tool/image/footer mutations while catching reply markdown changes', () => {
+  const mk = (classes: string[], parent?: any, attrs: Record<string, string> = {}) => {
+    const el: any = {
+      parentElement: parent ?? null,
+      classList: { contains: (c: string) => classes.includes(c) },
+      hasAttribute: (a: string) => Object.prototype.hasOwnProperty.call(attrs, a),
+      closest(sel: string) {
+        if (sel === '.markdown:not([data-fade-placeholder])') {
+          for (let cur = el; cur; cur = cur.parentElement) {
+            if (cur.classList.contains('markdown') && !cur.hasAttribute('data-fade-placeholder')) return cur;
+          }
+        }
+        return null;
+      },
+    };
+    return el;
+  };
+  const msg = mk(['message']);
+  const content = mk(['message-content'], msg);
+  const md = mk(['markdown'], content);
+  const placeholder = mk(['markdown'], content, { 'data-fade-placeholder': '' });
+  const tool = mk(['tool-block'], content);
+  const img = mk(['chat-image'], content);
+  const footer = mk(['message-footer'], msg);
+  const thoughtMd = mk(['markdown'], mk(['thought-text'], tool));
+
+  assert.equal(touchesReplyMarkdown({ type: 'characterData', target: { parentElement: md }, addedNodes: [], removedNodes: [] }), true);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: content, addedNodes: [md], removedNodes: [] }), true);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: content, addedNodes: [], removedNodes: [md] }), true);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: content, addedNodes: [tool], removedNodes: [] }), false);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: content, addedNodes: [placeholder], removedNodes: [] }), false);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: img, addedNodes: [mk(['img'], img)], removedNodes: [] }), false);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: tool, addedNodes: [mk(['tool-detail'], tool)], removedNodes: [] }), false);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: thoughtMd, addedNodes: [mk(['p'], thoughtMd)], removedNodes: [] }), false);
+  assert.equal(touchesReplyMarkdown({ type: 'childList', target: footer, addedNodes: [mk(['span'], footer)], removedNodes: [] }), false);
 });
 
 test('the stylesheet fades text for as long as the code expects, only its opacity', () => {
