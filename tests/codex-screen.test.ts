@@ -235,4 +235,25 @@ test('codex screen: 0.178+ Persistent hint-row indicators (idle, working, sleepi
   ].join('\n'));
   assert.equal(noRunState.busy?.source, 'hint');
   assert.equal(codexScreenStatus(noRunState), 'working');
+  // Compact 0.180+ hint row drops the "∞" glyph and separates right-hand indicators with "|".
+  const compactWorking = readHintRow('  ← for agents | ? for shortcuts                                             Persistent (1s) | ⚠ 1 warning · f2 to view');
+  assert.equal(compactWorking.persistent, 'working');
+  assert.equal(compactWorking.warnings, 1);
+  const compactSleeping = readHintRow('  ← for agents | ? for shortcuts                                             Sleeping | ⚠ 1 warning · f2 to view');
+  assert.equal(compactSleeping.persistent, 'sleeping');
+  assert.equal(compactSleeping.warnings, 1);
+  const compactIdle = readHintRow('  ← for agents | ? for shortcuts                                             Plan mode (shift+tab to cycle) | Persistent | ⚠ 2 warnings · f2 to view');
+  assert.equal(compactIdle.persistent, 'idle');
+  assert.equal(compactIdle.planMode, true);
+  assert.equal(compactIdle.warnings, 2);
+  const compactDraft = parseCodexScreen([
+    '• Working (1s • esc to interrupt)',
+    rule,
+    '› steer draft',
+    rule,
+    '  Fake Astra · persistent · Working · Context 0% used · Ask for approval · Workspace · Standard',
+    '                                                                                   Persistent (1s)',
+  ].join('\n'));
+  assert.equal(compactDraft.hints?.persistent, 'working');
+  assert.deepEqual(compactDraft.statusLine?.unknown, []);
 });

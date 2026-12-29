@@ -359,7 +359,7 @@ function seconds(timer: string): number {
 }
 
 /** The hint row has nothing (a draft in an idle box), or one of its hints or indicators. */
-const HINT_ROW = /\bfor (?:agents|shortcuts)\b|\bto (?:interrupt|queue)\b|^ {2}esc again\b|^ {2}Browsing transcript\b|^ {2}reverse-i-search:|\blatest\b|\? \/ esc close|\bShell mode$|\bPlan mode\b|\bgoal\b|\bGoal\b|∞ (?:Persistent|Sleeping)\b|⚠ \d|\bIDE(?: context)?$|\? shortcuts$/u;
+const HINT_ROW = /\bfor (?:agents|shortcuts)\b|\bto (?:interrupt|queue)\b|^ {2}esc again\b|^ {2}Browsing transcript\b|^ {2}reverse-i-search:|\blatest\b|\? \/ esc close|\bShell mode$|\bPlan mode\b|\bgoal\b|\bGoal\b|(?:^| {2,})(?:∞ )?(?:Persistent(?:\s+\([^)]*\))?|Sleeping(?:\s+\([^)]*\))?)(?=\s*(?:\||·|$))|⚠ \d|\bIDE(?: context)?$|\? shortcuts$/u;
 const hintRow = (line: string) => !line.trim() || HINT_ROW.test(line);
 const GOAL = /^(?:Pursuing goal|Goal (?:paused|stalled|hit usage limits|unmet|abandoned|achieved))\b.*$/u;
 /** The hint row under the status line: hints at the left, mode indicators right-aligned after a wide gap. */
@@ -372,15 +372,15 @@ export function readHintRow(line: string): CodexHintRow {
     planMode: false, shellMode: false, ideContext: false };
   if (/^esc again to edit previous message$/u.test(left)) result.backtrack = 'primed';
   else if (/^Browsing transcript\b/u.test(left)) result.backtrack = 'browsing';
-  for (const item of right.join('   ').split(/\s{3,}|\s+·\s+(?=⚠)/u).map(part => part.trim()).filter(Boolean)) {
+  for (const item of right.join('   ').split(/\s{3,}|\s+\|\s+|\s+·\s+(?=⚠)/u).map(part => part.trim()).filter(Boolean)) {
     const warnings = /^⚠ (\d+)\b/u.exec(item);
     if (/^Plan mode\b/u.test(item)) result.planMode = true;
     else if (item === 'Shell mode') result.shellMode = true;
     else if (/^IDE(?: context)?$/u.test(item)) result.ideContext = true;
     else if (warnings) result.warnings = Number(warnings[1]);
     else if (GOAL.test(item)) result.goal = item;
-    else if (item === '∞ Sleeping') result.persistent = 'sleeping';
-    else if (/^∞ Persistent(?:\s+\([^)]*\))?$/u.test(item)) result.persistent = item.includes('(') ? 'working' : 'idle';
+    else if (/^(?:∞ )?Sleeping(?:\s+\([^)]*\))?$/u.test(item)) result.persistent = 'sleeping';
+    else if (/^(?:∞ )?Persistent(?:\s+\([^)]*\))?$/u.test(item)) result.persistent = item.includes('(') ? 'working' : 'idle';
   }
   return result;
 }
