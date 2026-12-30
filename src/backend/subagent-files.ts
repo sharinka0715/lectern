@@ -143,11 +143,12 @@ export function subagentPollScript(projectDirs: string[], sessionId: string, sta
 if [ -d "$lectern_sd" ] && [ ! -L "$lectern_sd" ] && [ ! -L "\${lectern_sd%/*}" ]; then
 ${body(i)}
 fi`).join('\n');
+  // "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder; inline, no function for macOS bash 3.2).
+  const readEnd = `lectern_e="agent-$lectern_id.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] && tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$lectern_id" ${q(INTERRUPTED_AWK)}`;
   return `(
 lectern_known=${q(known)}; lectern_started=${q(started)}; lectern_open=${q(open)}; lectern_all=
-# "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder; inline, no function for macOS bash 3.2).
 ${visit(i => `lectern_m${i}=$(${stat('agent-*.meta.json', 'meta')}); lectern_j${i}=$(${stat('agent-*.jsonl', 'name')})
-lectern_x${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0; for lectern_id in $lectern_open; do lectern_e="agent-$lectern_id.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] && tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$lectern_id" ${q(INTERRUPTED_AWK)}; done)
+lectern_x${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0; for lectern_id in $lectern_open; do ${readEnd}; done)
 lectern_all="$lectern_all|${i}|$lectern_m${i}|$lectern_j${i}|$lectern_x${i}"`)}
 lectern_sum=$(printf '%s' "$lectern_all" | cksum)
 if [ "$lectern_sum" = ${q(state.fingerprint ?? '')} ]; then printf '=%s\\0' "$lectern_sum"; exit 0; fi
@@ -183,7 +184,7 @@ for lectern_n in $lectern_read; do
   case "$lectern_open" in (*" $lectern_id "*) continue;; esac
   [ "$lectern_tails" -lt ${OPEN_LIMIT} ] || break
   LC_ALL=C grep -q '"finished":true' "$lectern_n" 2>/dev/null && continue
-  lectern_tails=$((lectern_tails + 1)); lectern_end "$lectern_id"
+  lectern_tails=$((lectern_tails + 1)); ${readEnd}
 done
 printf '\\0'
 [ -z "$lectern_read" ] || LC_ALL=C grep -a -H '' $lectern_read 2>/dev/null | head -c 4194304 | base64

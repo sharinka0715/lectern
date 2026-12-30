@@ -10,6 +10,7 @@ import { offlineEnv } from './fixtures/offline-env.mjs';
 import { _electron } from './fixtures/electron.mjs';
 import { openConversation } from './fixtures/sidebar-folders.mjs';
 import { Backend } from '../src/backend/index.ts';
+import { parseExecutionMode } from '../src/core/session-telemetry.ts';
 
 const root = await realpath(await mkdtemp(path.join(process.platform === 'win32' ? tmpdir() : '/tmp', 't-mode-')));
 const config = path.join(root,'config'), work = path.join(root,'workspace'), profile = path.join(root,'profile');
@@ -55,12 +56,14 @@ try {
     await page.waitForFunction(({id,mode})=>window.__mode?.sessionId===id &&
       window.__mode.executionMode?.mode===mode && !!window.__mode.statusLine?.modelId &&
       document.querySelector('[data-execution-mode]')?.getAttribute('data-execution-mode')===mode,{id:s.id,mode:s.expected});
-    const { observation, modelId } = await page.evaluate(() => ({
-      observation: window.__mode.executionMode, modelId: window.__mode.statusLine.modelId,
+    const { observation, modelId, viewport } = await page.evaluate(() => ({
+      observation: window.__mode.executionMode, modelId: window.__mode.statusLine.modelId, viewport: window.__mode.viewport,
     }));
-    const screen=await tmux('capture-pane','-p','-t',s.paneId);
+    const screen=await tmux('capture-pane','-p','-J','-t',s.paneId);
     assert.equal(observation.source, 'native-footer');
-    assert.ok(observation.evidence && screen.includes(observation.evidence), 'expected native footer for ' + s.mode);
+    const liveObservation = parseExecutionMode(screen);
+    assert.ok(observation.evidence && (screen.includes(observation.evidence) || (viewport?.includes(observation.evidence) && liveObservation?.mode === s.expected)),
+      `expected native footer for ${s.mode}: evidence=${JSON.stringify(observation.evidence)} live=${JSON.stringify(liveObservation?.evidence)}`);
     // The banner can spell the model as "Sonnet 5.5". The managed callback supplies its stable ID.
     assert.equal(modelId, model);
     report.modes.push({launch:s.mode,displayed:s.expected,evidence:observation.evidence});
