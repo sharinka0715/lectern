@@ -12,6 +12,7 @@ import { machineConnection, sshMachines, useMachineConnections } from "./ssh-mac
 import { machineKey } from "./workspace-machines";
 import { zonedPastTime } from "./quota-time";
 import { tip } from "./Tooltip";
+import { watchUsage } from "./usage-reader";
 import "./usage.css";
 
 interface Machine { key: string; name: string; endpoint: WorkspaceEndpoint }
@@ -19,10 +20,24 @@ type Range = "7" | "30" | "90" | "all";
 const RANGE_KEY = "lectern.usage.range";
 const errorText = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 
-const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01"
-  : new Intl.NumberFormat(localeTag(getLocale()), { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", maximumFractionDigits: value >= 100 ? 0 : 2 }).format(value);
-const compact = (value: number) => new Intl.NumberFormat(localeTag(getLocale()), { notation: "compact", maximumFractionDigits: 1 }).format(value);
-const whole = (value: number) => new Intl.NumberFormat(localeTag(getLocale())).format(value);
+// Reuse the formatters across all table cells. A locale change invalidates each lazily.
+function format(options?: Intl.NumberFormatOptions) {
+  let tag: string | undefined, formatter: Intl.NumberFormat | undefined;
+  return (value: number) => {
+    const next = localeTag();
+    if (!formatter || tag !== next) {
+      formatter = new Intl.NumberFormat(next, options);
+      tag = next;
+    }
+    return formatter.format(value);
+  };
+}
+const usd = { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol" } as const;
+const dollars = format({ ...usd, maximumFractionDigits: 0 });
+const cents = format({ ...usd, maximumFractionDigits: 2 });
+const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01" : value >= 100 ? dollars(value) : cents(value);
+const compact = format({ notation: "compact", maximumFractionDigits: 1 });
+const whole = format();
 /** The local day of an hour bucket (the offset at that hour, so a change of daylight saving time falls right). */
 const localDay = (hour: string) => bucketDay(hour, -new Date(Date.parse(`${hour}:00:00Z`)).getTimezoneOffset());
 const today = () => { const now = new Date(); return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
@@ -37,40 +52,61 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
   const [range, setRange] = useState<Range>(() => (["7", "30", "90", "all"] as const).find(item => item === localStorage.getItem(RANGE_KEY)) ?? "30");
   const [machine, setMachine] = useState("");
   const [cli, setCli] = useState<UsageCli | "">("");
-  const machines: Machine[] = [
+  const locale = getLocale();
+  const machines = useMemo<Machine[]>(() => [
     ...sshOnly(platform) ? [] : [{ key: "local", name: t("usage.local"), endpoint: { kind: "local" as const } }],
     ...sshMachines(connections, workspaces).map(item => {
       const endpoint: WorkspaceEndpoint = { kind: "ssh", host: item.host, ...(item.port && { port: item.port }) };
       return { key: machineKey(endpoint), name: item.name, endpoint };
     }),
-  ];
+  ], [platform, locale, connections, workspaces]);
   const refresh = (force: boolean) => {
     if (demo) return;
     // A machine the user disconnected stays so for this run (its cached usage is still shown).
     const reachable = machines.filter(item => item.endpoint.kind === "local" || machineConnection(item.key)?.state !== "disconnected");
     setBusy(true); setError("");
-    void window.desktop.refreshUsage(reachable.map(item => item.endpoint), force).then(setReport, cause => setError(errorText(cause))).finally(() => setBusy(false));
+    void window.desktop.refreshUsage(reachable.map(item => item.endpoint), force).catch(cause => setError(errorText(cause))).finally(() => setBusy(false));
   };
   useEffect(() => {
     if (demo) return;
-    let live = true;
-    void window.desktop.usageReport().then(value => { if (live) setReport(value); });
-    const stop = window.desktop.onUsageChanged(value => { if (live) setReport(value); });
+    const stop = watchUsage(window.desktop, setReport, cause => setError(errorText(cause)));
     refresh(false);
-    return () => { live = false; stop(); };
+    return stop;
   }, [demo]);
   const pickRange = (value: Range) => { setRange(value); localStorage.setItem(RANGE_KEY, value); };
 
   const names = new Map(machines.map(item => [item.key, item.name]));
   const machineName = (key: string) => names.get(key) ?? (key === "local" ? t("usage.local") : (() => { try { return (JSON.parse(key) as string[])[1]; } catch { return key; } })());
   const from = range === "all" ? "" : shiftDay(today(), 1 - Number(range));
-  const shown = useMemo(() => (report?.buckets ?? []).filter(bucket => (!machine || bucket.machine === machine) && (!cli || bucket.cli === cli) && (!from || localDay(bucket.hour) >= from)), [report, machine, cli, from]);
-  const totals = shown.reduce<UsageTotals>((sum, bucket) => addTotals(sum, bucket), emptyTotals());
+  const buckets = report?.buckets;
+  const { shown, totals, unpricedModels } = useMemo(() => {
+    const shown = (buckets ?? []).filter(bucket => (!machine || bucket.machine === machine)
+      && (!cli || bucket.cli === cli) && (!from || localDay(bucket.hour) >= from));
+    const totals = shown.reduce<UsageTotals>((sum, bucket) => addTotals(sum, bucket), emptyTotals());
+    const unpricedModels = [...new Set(shown.filter(bucket => bucket.unpriced).map(bucket => bucket.model))];
+    return { shown, totals, unpricedModels };
+  }, [buckets, machine, cli, from]);
   const scanning = busy || report?.machines.some(item => item.state === "scanning");
-  const unpricedModels = [...new Set(shown.filter(bucket => bucket.unpriced).map(bucket => bucket.model))];
-  const reportMachines = new Set((report?.buckets ?? []).map(bucket => bucket.machine));
-  const reportClis = USAGE_CLIS.filter(item => report?.buckets.some(bucket => bucket.cli === item));
+  const reportMachines = useMemo(() => new Set((buckets ?? []).map(bucket => bucket.machine)), [buckets]);
+  const reportClis = useMemo(() => USAGE_CLIS.filter(item => buckets?.some(bucket => bucket.cli === item)), [buckets]);
   const unreadable = (report?.machines ?? []).reduce((sum, item) => sum + (item.unreadable ?? 0), 0);
+  // Status updates and background chat polls should never regroup or sort unmodified buckets.
+  const tables = useMemo(() => shown.length ? <>
+    <DailyChart buckets={shown} from={from} />
+    <UsageTable title={t("usage.byModel")} rows={groupUsage(shown, bucket => bucket.model).map(row => ({ ...row, name: row.key }))} />
+    {reportClis.length > 1 && !cli && <UsageTable title={t("usage.byCli")} rows={groupUsage(shown, bucket => bucket.cli).map(row => ({ ...row, name: CLI_INFO[row.key].label }))} />}
+    {reportMachines.size > 1 && !machine && <UsageTable title={t("usage.byMachine")} rows={groupUsage(shown, bucket => bucket.machine).map(row => ({ ...row, name: machineName(row.key) }))} />}
+    <UsageTable title={t("usage.byFolder")} rows={groupUsage(shown, bucket => `${bucket.machine}\0${bucket.cwd}`).map(row => {
+      const [key, cwd] = row.key.split("\0");
+      const several = reportMachines.size > 1 && !machine;
+      return { ...row, name: several ? `${folderName(cwd)} · ${machineName(key)}` : folderName(cwd), detail: several ? `${machineName(key)}: ${cwd}` : cwd };
+    })} />
+    <UsageTable title={t("usage.bySession")} limit={15} rows={groupUsage(shown, bucket => `${bucket.session}\0${bucket.cwd}`).map(row => {
+      const [session, cwd] = row.key.split("\0");
+      return { ...row, name: `${folderName(cwd)} · ${session.slice(0, 8)}`, detail: `${cwd}\n${session}` };
+    })} />
+  </> : <p className="usage-empty">{t("usage.empty")}</p>,
+    [shown, from, machine, cli, machines, reportMachines.size, reportClis.length, locale]);
 
   return <div className="usage-settings">
     <h3>{t("usage.tab")}</h3>
@@ -101,21 +137,7 @@ export function UsageSettings({ platform, demo, connections, workspaces }: { pla
         <Tile label={t("usage.cacheHit")} detail={t("usage.cacheHitDetail")}
           value={totals.cacheRead + totals.input + totals.cacheWrite ? `${Math.round(100 * totals.cacheRead / (totals.cacheRead + totals.input + totals.cacheWrite))}%` : "–"} />
       </div>
-      {shown.length ? <>
-        <DailyChart buckets={shown} from={from} />
-        <UsageTable title={t("usage.byModel")} rows={groupUsage(shown, bucket => bucket.model).map(row => ({ ...row, name: row.key }))} />
-        {reportClis.length > 1 && !cli && <UsageTable title={t("usage.byCli")} rows={groupUsage(shown, bucket => bucket.cli).map(row => ({ ...row, name: CLI_INFO[row.key].label }))} />}
-        {reportMachines.size > 1 && !machine && <UsageTable title={t("usage.byMachine")} rows={groupUsage(shown, bucket => bucket.machine).map(row => ({ ...row, name: machineName(row.key) }))} />}
-        <UsageTable title={t("usage.byFolder")} rows={groupUsage(shown, bucket => `${bucket.machine}\0${bucket.cwd}`).map(row => {
-          const [key, cwd] = row.key.split("\0");
-          const several = reportMachines.size > 1 && !machine;
-          return { ...row, name: several ? `${folderName(cwd)} · ${machineName(key)}` : folderName(cwd), detail: several ? `${machineName(key)}: ${cwd}` : cwd };
-        })} />
-        <UsageTable title={t("usage.bySession")} limit={15} rows={groupUsage(shown, bucket => `${bucket.session}\0${bucket.cwd}`).map(row => {
-          const [session, cwd] = row.key.split("\0");
-          return { ...row, name: `${folderName(cwd)} · ${session.slice(0, 8)}`, detail: `${cwd}\n${session}` };
-        })} />
-      </> : <p className="usage-empty">{t("usage.empty")}</p>}
+      {tables}
       {unreadable > 0 && <p className="usage-note"><TriangleAlert size={13} aria-hidden="true" />{t("usage.unreadableNote", { count: whole(unreadable) })}</p>}
       {unpricedModels.length > 0 && <p className="usage-note"><TriangleAlert size={13} aria-hidden="true" />
         {t("usage.unpricedNote", { count: whole(totals.unpriced), models: unpricedModels.join(", ") })}</p>}

@@ -72,23 +72,29 @@ const which = (name: string) => ['/bin', '/usr/bin', '/usr/local/bin', '/opt/hom
 const cli = (output: string) => `#!/bin/sh\necho ${JSON.stringify(output)}\n`;
 
 // Each shell's profile puts ~/tools/bin on the PATH (with a greeting, an alias and a function to ignore): only a run
-// that reads the profile finds codex there; the same HOME without it finds nothing.
+// that reads the profile finds the test's codex. System directories can contain any CLI.
+// Plant a real executable behind the alias and function so reporting either as a path fails.
 const shells: { name: string; files: Record<string, string> }[] = [
-  { name: 'bash', files: { '.bash_profile': '. "$HOME/.bashrc"\n', '.bashrc': 'echo "Welcome, bash user"\nexport PATH="$HOME/tools/bin:$PATH"\nalias agy=/nowhere/agy\nclaude() { echo not a path; }\n' } },
-  { name: 'zsh', files: { '.zshrc': 'print -P "%F{green}zsh ready%f"\nexport PATH="$HOME/tools/bin:$PATH"\nalias agy=/nowhere/agy\nclaude() { echo not a path }\n' } },
-  { name: 'dash', files: { '.profile': 'echo "dash here"\nexport PATH="$HOME/tools/bin:$PATH"\nalias agy=/nowhere/agy\nclaude() { echo not a path; }\n' } },
-  { name: 'fish', files: { '.config/fish/config.fish': 'echo "Hello from fish"\nset -gx PATH $HOME/tools/bin $PATH\nalias agy=/nowhere/agy\nfunction claude; echo not a path; end\n' } },
+  { name: 'bash', files: { '.bash_profile': '. "$HOME/.bashrc"\n', '.bashrc': 'echo "Welcome, bash user"\nexport PATH="$HOME/tools/bin"\nalias agy=/nowhere/agy\nclaude() { echo not a path; }\n' } },
+  { name: 'zsh', files: { '.zshrc': 'print -P "%F{green}zsh ready%f"\nexport PATH="$HOME/tools/bin"\nalias agy=/nowhere/agy\nclaude() { echo not a path }\n' } },
+  { name: 'dash', files: { '.profile': 'echo "dash here"\nexport PATH="$HOME/tools/bin"\nalias agy=/nowhere/agy\nclaude() { echo not a path; }\n' } },
+  { name: 'fish', files: { '.config/fish/config.fish': 'echo "Hello from fish"\nset -gx PATH $HOME/tools/bin\nalias agy=/nowhere/agy\nfunction claude; echo not a path; end\n' } },
 ];
 for (const { name, files } of shells) {
   const shell = which(name);
   test(`${name}: the profile's PATH finds codex; aliases and functions do not count`, { skip: posix || (!shell && `${name} is not installed`) }, async () => {
-    const root = await home({ ...files, 'tools/bin/codex': cli('codex-cli 0.177.4') });
+    const root = await home({ ...files, 'tools/bin/codex': cli('codex-cli 0.177.4'),
+      'tools/bin/agy': cli('actual agy'), 'tools/bin/claude': cli('actual claude') });
     const bare = await home({ 'tools/bin/codex': cli('codex-cli 0.177.4') });
     try {
       const found = await lookUp(shell!, root);
-      assert.deepEqual({ ...found, ranks: {} }, { shell, state: 'ran', paths: { codex: join(root, 'tools/bin/codex') }, ranks: {} });
+      assert.deepEqual(found, { shell, state: 'ran', paths: {
+        codex: join(root, 'tools/bin/codex'), claude: join(root, 'tools/bin/claude'), agy: join(root, 'tools/bin/agy'),
+      }, ranks: { codex: 0, claude: 0, agy: 0 } });
       assert.deepEqual(searchDirectories({}, found), [join(root, 'tools/bin')]);
-      assert.deepEqual(await lookUp(shell!, bare), { shell, state: 'ran', paths: {}, ranks: {} }, 'without the profile');
+      const baseline = await lookUp(shell!, bare);
+      assert.equal(baseline.state, 'ran');
+      assert.notEqual(baseline.paths.codex, join(bare, 'tools/bin/codex'), 'without the profile');
     } finally { await rm(root, { recursive: true, force: true }); await rm(bare, { recursive: true, force: true }); }
   });
 }
@@ -127,7 +133,7 @@ test('no login shell, or one that is not run (csh): nothing is looked up', { ski
 test('fnm: a path in its per-shell directory is taken as the installation it links to', { skip: posix }, async () => {
   const install = '.local/share/fnm/node-versions/v22.17.0/installation';
   const root = await home({ [`${install}/bin/codex`]: cli('codex-cli 0.177.4'),
-    '.bash_profile': 'export PATH="$HOME/.local/state/fnm_multishells/4242_1700000000000/bin:$PATH"\n' });
+    '.bash_profile': 'export PATH="$HOME/.local/state/fnm_multishells/4242_1700000000000/bin"\n' });
   try {
     await mkdir(join(root, '.local/state/fnm_multishells'), { recursive: true });
     await symlink(join(root, install), join(root, '.local/state/fnm_multishells/4242_1700000000000'));

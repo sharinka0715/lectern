@@ -64,7 +64,7 @@ export const DIALOG_PLANS = {
   aqend: endedAsync(), aqskip: endedAsync(),
   // Two questions while the turn waits at the gate (answered in their countdown, or after it ran out); two the turn works
   // on past (two commands with output), never waiting for them, then ends (aqwork; aqwork2 for a second run).
-  aqcount: heldAsync('aqcount', 2), aqexpire: heldAsync('aqexpire', 2), aqcountlat: heldAsync('aqcountlat', 2), aqexpirelat: heldAsync('aqexpirelat', 2),
+  aqcount: heldAsync('aqcount', 2), aqcountlat: heldAsync('aqcountlat', 2), aqexpirelat: heldAsync('aqexpirelat', 2),
   aqwork: workedAsync(), aqwork2: workedAsync(), aqworke2e: workedAsync(),
   // request_user_input_async (ASYNC_MODELS): answered {"accepted":true} at once.
   asyncq: [{ calls: [call.fn('request_user_input_async', { questions: [{ title: 'Pick a color?', options: ['red', 'blue'] }, { title: 'Any notes?' }] })] },

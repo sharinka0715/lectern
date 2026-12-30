@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import type { ChatMessage } from '../src/shared/types';
-import { closeChatTab, closeSplit, desktopState, openChat, placeChatTab, setDesktop, splitChat, type ChatTarget } from '../src/renderer/desktop-state';
-import { anchorIndex, keepReading, readingAnchor, takeReading } from '../src/renderer/reading-position';
+import { closeChatTab, desktopState, openChat, placeChatTab, receiveTabState, setDesktop, snapshotTabState, subscribeDesktop, type ChatTarget } from '../src/renderer/desktop-state';
+import { anchorIndex, keepReading, peekReading, readingAnchor, seedTransferredReading, takeReading } from '../src/renderer/reading-position';
 
 const message = (id: string, recordUuid?: string): ChatMessage =>
   ({ id, role: recordUuid ? 'user' : 'assistant', text: id, tools: [], source: 'jsonl', status: 'complete', ...(recordUuid && { recordUuid }) });
@@ -57,19 +57,52 @@ test('a tab keeps where it was read until it shows again', t => {
   assert.equal(takeReading(chat('c')), undefined, 'no tab (closed, or replaced in place): nothing kept');
 });
 
-test('closing a tab forgets where it was read; moving it to the other pane does not', t => {
+test('closing a tab drops the reading position, reordering and cancelled transfers keep it', t => {
   tabs(t, [chat('a'), chat('b'), chat('c'), chat('d')]);
   keepReading(chat('b'), at);
   keepReading(chat('c'), at);
   closeChatTab('primary', chat('b'));
   assert.equal(takeReading(chat('b')), undefined, 'closed');
-  splitChat(chat('c'), 'right');
-  assert.equal(desktopState().panes.secondary?.sessionId, 'c');
-  keepReading(chat('a'), at);
-  placeChatTab(chat('a'), 'secondary');
-  assert.deepEqual(takeReading(chat('c')), at, 'moved beside');
-  assert.deepEqual(takeReading(chat('a')), at, 'moved to the other pane');
+  placeChatTab(chat('c'), 'primary', 0);
+  assert.deepEqual(desktopState().tabs.primary.map(t => t.sessionId), ['c', 'a', 'd']);
+  const exported = snapshotTabState(chat('c'));
+  assert.equal(exported.tab.sessionId, 'c');
+  assert.deepEqual(peekReading(chat('c')), at);
+  assert.deepEqual(takeReading(chat('c')), at, 'no removal event arrived');
   keepReading(chat('c'), at);
-  closeSplit('secondary');
-  assert.equal(takeReading(chat('c')), undefined, 'its pane closed with it');
+  closeChatTab('primary', chat('c'));
+  assert.equal(takeReading(chat('c')), undefined);
+});
+
+test('receiving a tab and its file panel preserves the transferred reading position from the first notification', t => {
+  tabs(t, [chat('a'), chat('b')]);
+  const incoming = chat('c');
+  const changes: string[] = [];
+  const off = subscribeDesktop(() => changes.push(desktopState().panes.primary?.sessionId ?? ''));
+  seedTransferredReading(incoming, at);
+  try {
+    const file = { key: 'file:w:notes.md', kind: 'file', title: 'notes.md', path: 'notes.md' };
+    receiveTabState({ tab: incoming, sidePanel: { open: true, groups: [{ tabs: [file], shown: file.key }] }, insertIndex: 1 });
+  } finally { off(); }
+  assert.deepEqual(takeReading(incoming), at);
+  assert.deepEqual(changes, ['c']);
+  assert.equal(desktopState().side.open, true);
+  assert.equal(desktopState().side.groups[0].shown, 'file:w:notes.md');
+  assert.deepEqual(desktopState().tabs.primary.map(t => t.sessionId), ['a', 'c', 'b']);
+});
+
+test('200 parked conversations retain distinct positions across reorder, deduplication and bulk close', t => {
+  const all = Array.from({ length: 200 }, (_, i) => ({ ...chat(String(i % 50)), workspaceId: 'w' + Math.floor(i / 50) }));
+  tabs(t, all);
+  all.forEach((tab, i) => keepReading(tab, { ...at, offset: -i }));
+  const incoming = chat('incoming');
+  seedTransferredReading(incoming, at);
+  setDesktop({ sidebarOpen: !desktopState().sidebarOpen });
+  assert.deepEqual(peekReading(incoming), at, 'unrelated notifications do not discard a pending transfer');
+  const remaining = all.filter((_, i) => i % 3).reverse();
+  setDesktop({ panes: { primary: incoming, secondary: null },
+    tabs: { primary: [...remaining, ...remaining.map(tab => ({ ...tab })), incoming], secondary: [] } });
+  assert.deepEqual(desktopState().tabs.primary, [...remaining, incoming]);
+  assert.deepEqual(takeReading(incoming), at);
+  all.forEach((tab, i) => assert.deepEqual(takeReading(tab), i % 3 ? { ...at, offset: -i } : undefined));
 });

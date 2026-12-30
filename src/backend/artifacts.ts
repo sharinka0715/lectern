@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { finished } from 'node:stream/promises';
 import type { ArtifactDirectory, ArtifactEntry, ArtifactPreview, ArtifactReference, ArtifactReferenceResult, ArtifactResolution, Workspace } from '../shared/types';
-import { quoteShell as q, Transport, validateWorkspace } from './transport';
+import { quoteShell as q, quoteTargetPath, Transport, validateWorkspace } from './transport';
 import { extractOfficePreview, extractOfficePreviewFromFile } from './office-preview';
 import { THUMB_BYTES, THUMB_INPUT_BYTES, ThumbnailCache, thumbnailPreview, thumbnailShell } from './image-thumbnail';
 import { FileIndex, type FileIndexLimits, type FileScope } from './file-index';
@@ -31,9 +31,6 @@ export function isSecretArtifactPath(relativePath: string): boolean {
   return relativePath.split('/').some(part => !!part && secretName.test(part));
 }
 
-function homePath(path: string) {
-  return path === '~' ? '"$HOME"' : path.startsWith('~/') ? '"$HOME"/' + q(path.slice(2)) : q(path);
-}
 export function within(path: string, root: string) { return path === root || path.startsWith(root.replace(/\/$/, '') + '/'); }
 function assertReference(path: string) {
   if (typeof path !== 'string' || !path || Buffer.byteLength(path) > 4096 || asciiControl.test(path)
@@ -255,7 +252,7 @@ export class WorkspaceArtifacts {
     // macOS exposes /tmp, /var and /etc as fixed aliases. Verify them on the target host.
     const aliases = ['tmp', 'var', 'etc'].filter(alias => references.some(path => within(path, '/' + alias)));
     const script = `set -e
-cd ${homePath(workspace.cwd)}
+cd ${quoteTargetPath(workspace.cwd)}
 config=${config}
 physical_dir() { (cd -P "$1" 2>/dev/null && pwd -P) || true; }
 printf '%s\\0' "$(pwd -L)" "$(pwd -P)" "$HOME" "$config" "$(physical_dir "$config")" "$(physical_dir "$HOME/.claude")" "$(physical_dir "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}")"

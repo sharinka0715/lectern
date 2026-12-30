@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { watchUsage } from '../src/renderer/usage-reader';
 import { Transport } from '../src/backend/transport';
 import { AGY_USAGE_AWK, CODEX_USAGE_AWK, listUsageFiles, parseUsageListing, parseUsageReads, readUsageFiles, USAGE_AWK, usageBatches, usageSession } from '../src/backend/usage-scan';
 import { UsageService, usagePlans, type UsageScanner } from '../src/main/usage-service';
-import { bucketDay, groupUsage, priceId, requestCost, type PriceTable, type UsageRequest } from '../src/shared/usage';
+import { bucketDay, groupUsage, priceId, requestCost, requestPricer, type PriceTable, type UsageProgress, type UsageReport, type UsageRequest } from '../src/shared/usage';
 
 const posix = process.platform !== 'win32';
 const SESSION = '11111111-2222-4333-8444-555555555555';
@@ -98,6 +99,48 @@ test('a machine\'s transcripts are listed and read where they grew', { skip: !po
   }
 });
 
+test('concurrent tabs share one scan, no-op scans do not replace caches and metadata changes regroup requests', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lectern-usage-refresh-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = './' + SESSION + '/.system_generated/logs/transcript.jsonl';
+  let lists = 0, reads = 0, cwd = '/one';
+  const scanner: UsageScanner = {
+    async list(_target, cli) {
+      lists++;
+      return { config: cli, files: cli === 'agy' ? [{ path: file, inode: '1', size: 150 }] : [], meta: { [file]: { cwd } } };
+    },
+    async read() {
+      reads++;
+      return [{ path: file, consumed: 150, state: '', cwd: '', requests: [{ id: 'q', at: '2026-01-01T08:00:00Z',
+        model: 'unknown', input: 1, output: 1, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, reasoning: 0 }] }];
+    },
+  };
+  const notifications: UsageProgress[] = [];
+  const service = new UsageService(root, scanner, progress => notifications.push(progress));
+  const target = { kind: 'local' as const }, scan = () => service.refresh([target, target], true);
+  const [before] = await Promise.all([scan(), scan(), service.load()]);
+  assert.deepEqual([lists, reads], [3, 1]);
+  const files = await readdir(root);
+  const stamps = () => Promise.all(files.map(async name => (await stat(join(root, name))).ino));
+  const saved = await stamps();
+  const again = await scan();
+  assert.deepEqual(await stamps(), saved);
+  assert.equal(again.buckets[0], before.buckets[0]);
+  assert.equal(again.revision, before.revision);
+  assert.equal(notifications.at(-1)?.revision, again.revision);
+  assert.ok(notifications.every(progress => !('buckets' in progress)), 'scan progress never broadcasts bucket contents');
+  assert.deepEqual(notifications.at(-1)?.machines.map(item => item.state), ['ok', 'ok', 'ok']);
+  cwd = '/two';
+  const regrouped = await scan();
+  assert.equal(regrouped.buckets[0].cwd, cwd);
+  assert.ok(regrouped.revision > before.revision);
+  assert.equal(before.buckets[0].cwd, '/one');
+  assert.equal(reads, 1);
+  const restarted = new UsageService(root, scanner, () => {});
+  await restarted.load();
+  assert.equal(restarted.report().buckets[0].cwd, cwd);
+});
+
 test('the listing keeps only transcripts, and plans read a replaced or shortened file again', () => {
   const listing = parseUsageListing(`C\t/home/u/.claude\nF 5 100 ./-a/${SESSION}.jsonl\nF 6 50 ./-a/../x.jsonl\nF 7 10 ./-a/${OTHER}.jsonl\nF 8 0 ./-a/${SESSION}/subagents/agent-x.jsonl\n`);
   assert.deepEqual(listing.files.map(file => file.inode), ['5', '7', '8']);
@@ -132,7 +175,12 @@ test('models are priced as OpenRouter lists them, long prompts at their tier', (
   close(requestCost('claude', request('claude-3-5-sonnet', { cacheRead: 1e6, cacheWrite5m: 1e6, cacheWrite1h: 1e6 }), prices), 3 + 3.75 + 6);
   close(requestCost('claude', request('claude-haiku-5-5', { input: 100, output: 1e6 }), prices), 100 / 1e6 + 5);
   close(requestCost('claude', request('claude-haiku-5-5', { input: 101, output: 1e6 }), prices), 202 / 1e6 + 10);
-  assert.equal(requestCost('claude', request('unknown', { input: 1 }), prices), undefined);
+  const cached = requestPricer('claude', prices);
+  for (const input of [101, 50, 100, 101]) {
+    const item = request('claude-haiku-5-5', { input, output: 1e6 });
+    close(cached(item), requestCost('claude', item, prices)!);
+    assert.equal(cached(request('unknown', { input })), undefined);
+  }
 });
 
 test('the committed price table has the current Claude models', () => {
@@ -251,4 +299,41 @@ insert into conversation_summaries values ('${SESSION}', '["file:///work/my%20ap
     for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('usage pane coalesces advances in flight, preserves status-only data and ignores late reads after close', async () => {
+  const shown: UsageReport[] = [], errors: unknown[] = [];
+  const reads: ((value: UsageReport) => void)[] = [];
+  let notify!: (progress: UsageProgress) => void, stopped = false;
+  const report = (revision: number): UsageReport => ({ revision, buckets: [], machines: [], priceSource: '', pricesFetchedAt: '' });
+  const stop = watchUsage({
+    usageReport: () => new Promise(resolve => { reads.push(resolve); }),
+    onUsageChanged: listener => { notify = listener; return () => { stopped = true; }; },
+  }, value => shown.push(value), error => errors.push(error));
+  assert.equal(reads.length, 1, 'opening the pane loads its cache');
+  for (let revision = 1; revision <= 50; revision++) notify({ revision, machines: [] });
+  assert.equal(reads.length, 1, 'at most one report in flight');
+  reads[0](report(0));
+  await Promise.resolve();
+  assert.equal(shown.length, 0, 'no stale counts while catching up');
+  assert.equal(reads.length, 2);
+  const data = report(50);
+  notify({ revision: 50, machines: [{ machine: 'local', cli: 'agy', state: 'scanning' }] });
+  reads[1](data);
+  await Promise.resolve();
+  assert.equal(shown.at(-1)?.machines[0].state, 'scanning');
+  notify({ revision: 50, machines: [{ machine: 'local', cli: 'agy', state: 'ok' }] });
+  assert.equal(shown.at(-1)?.buckets, data.buckets);
+  assert.equal(shown.at(-1)?.machines[0].state, 'ok');
+  notify({ revision: 49, machines: [] });
+  assert.equal(reads.length, 2, 'no full read on machine status or a stale notification');
+  notify({ revision: 51, machines: [] });
+  stop();
+  reads[2](report(51));
+  notify({ revision: 52, machines: [] });
+  await Promise.resolve();
+  assert.equal(stopped, true);
+  assert.equal(reads.length, 3);
+  assert.deepEqual(shown.map(item => item.revision), [50, 50]);
+  assert.deepEqual(errors, []);
 });

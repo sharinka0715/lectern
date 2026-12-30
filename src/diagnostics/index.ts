@@ -13,6 +13,7 @@ const DEFAULT_FILE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_FILES = 10;
 const CAPTURE_LIMIT = 2 * 1024 * 1024;
 const QUEUE_LIMIT = 16 * 1024 * 1024;
+const WRITE_BATCH_BYTES = 128 * 1024;
 const SENSITIVE_KEY = /^(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|secret|api[-_]?key|access[-_]?token|refresh[-_]?token|oauth[-_]?token|token|credentials?|private[-_]?key)$/i;
 
 /** Heuristic redaction; logs can still contain sensitive project/conversation text. */
@@ -139,7 +140,10 @@ class Sink {
       const match = /^events\.(\d+)\.jsonl$/.exec(name);
       if (match && (Number(match[1]) >= this.maxFiles || (await stat(path.join(this.directory, name))).size > this.maxFileBytes)) await rm(path.join(this.directory, name), { force: true });
     }
-    try { this.currentBytes = (await stat(this.filename(0))).size; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    try {
+      this.currentBytes = (await stat(this.filename(0))).size;
+      await chmod(this.filename(0), 0o600);
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     this.initialized = true;
   }
   private async rotate(): Promise<void> {
@@ -162,16 +166,26 @@ class Sink {
           const marker = this.serialize(this.entry('diagnostics.queue_dropped', { count: dropped, total: this.droppedEvents }, 'warn'));
           this.queue.push(marker); this.queuedBytes += Buffer.byteLength(marker);
         }
-        const line = this.queue.shift()!, bytes = Buffer.byteLength(line);
-        this.queuedBytes -= bytes;
+        // Drain adjacent events together without crossing a rotation boundary. Keep them in
+        // the bounded queue until the write succeeds, including during an asynchronous flush.
+        let bytes = Buffer.byteLength(this.queue[0]), count = 1;
         if (this.currentBytes + bytes > this.maxFileBytes) await this.rotate();
-        await appendFile(this.filename(0), line, { mode: 0o600 });
-        await chmod(this.filename(0), 0o600);
+        const limit = Math.min(WRITE_BATCH_BYTES, this.maxFileBytes - this.currentBytes);
+        while (count < this.queue.length && bytes < limit) {
+          const size = Buffer.byteLength(this.queue[count]);
+          if (bytes + size > limit) break;
+          bytes += size;
+          count++;
+        }
+        const chunk = count === 1 ? this.queue[0] : this.queue.slice(0, count).join('');
+        await appendFile(this.filename(0), chunk, { mode: 0o600 });
+        this.queue.splice(0, count);
+        this.queuedBytes -= bytes;
         this.currentBytes += bytes;
       }
     } catch (error) {
       this.lastError = String(errorDetails(error).message); this.failed = true;
-      this.droppedEvents += this.queue.length + 1;
+      this.droppedEvents += this.queue.length;
       this.queue = []; this.queuedBytes = 0; this.pendingDrops = 0;
       // A broken diagnostics directory must never crash or stall Claude sessions.
     }
@@ -200,6 +214,7 @@ export async function flushDiagnostics(): Promise<void> { await closing; await s
 export async function closeDiagnostics(): Promise<void> { await closing; await sink?.close(); }
 
 export const diagnostic = {
+  get enabled(): boolean { return sink !== undefined; },
   event(event: string, data: Record<string, unknown> = {}, level: Level = 'info'): void { sink?.write(event, data, level); },
   capture(kind: string, content: Buffer | string, data: Record<string, unknown> = {}): string | undefined {
     try { return sink?.capture(kind, content, data); }

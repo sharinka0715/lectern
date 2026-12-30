@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { onDisplayTick } from "./display-clock";
 import { BellOff, CircleHelp, Clock, Eye, FilePen, Hand, ListChecks, RotateCw, ShieldOff, Zap, type LucideIcon } from "lucide-react";
 import type { AgyQuotaGroup, EndpointBilling, NativeStatusLineObservation, QuotaWindow, SessionSnapshot, SubscriptionWindow } from "../shared/types";
 import { fullResetTime, quotaCountdown, zoneTitle, zonedAsOf, zonedPastTime, zonedReset, zonedResetTime, type Zone } from "./quota-time";
@@ -411,8 +412,7 @@ export function SessionTelemetryDisplay({
   useLineStarts(row);
   useEffect(() => {
     if (!activeCache && !nextReset) return;
-    const id = setInterval(() => tick(n => n + 1), activeCache ? 1000 : 15000);
-    return () => clearInterval(id);
+    return onDisplayTick(activeCache ? 1000 : 15000, () => tick(n => n + 1));
   }, [activeCache, nextReset]);
   const cacheText = cache.expires === undefined ? cache.label : cache.expires <= now ? t(cache.estimated ? 'telemetry.estimatedExpired' : 'telemetry.expired')
     : <>{cache.estimated && t('telemetry.estimated')}<Clock size={12} role="img" aria-label={t('telemetry.remaining')} />{countdown(cache.expires - now)}</>;

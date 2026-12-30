@@ -1,4 +1,5 @@
 // npm run test:cc-matrix -- [--versions 2.1.329,stable] [--scenarios new-chat,tools] [--keep | --keep-failed]
+//                           [--installed] (use only claude on PATH, no registry or installation)
 //                           [--shard 1/2] [--build] [--output dir] [--executable packaged-app]
 // Drives the desktop app against real Claude Code releases in tmux, each in a
 // sandbox with a loopback fake Anthropic API: no model requests, no access to the
@@ -11,21 +12,27 @@
 // release, default 36 minutes, 24 for a shard; also --version-timeout).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { offlineEnv } from '../fixtures/offline-env.mjs';
 import { ensureVersion } from './install.mjs';
 import { DIST_TAGS, resolveVersions } from './versions.mjs';
 import { startFakeApi } from './fake-api.mjs';
 import { createSandbox, descendants, reap } from './sandbox.mjs';
 import { launchApp, ui, writeWorkspaces, observeNativeNudges } from './app.mjs';
-import { FEATURES, SCENARIOS, prepareFolders } from './scenarios.mjs';
+import { matrixOptions, selectScenarios } from './plan.mjs';
+import { FEATURES, prepareFolders } from './scenarios.mjs';
 import { parseShard, shardScenarios } from './shards.mjs';
-import { writeReport } from './report.mjs';
+import { recordScenario, runFailed, writeReport } from './report.mjs';
 import { errorSummary, failureAnnotations, inGitHubActions, meaningfulLines } from '../gh-annotations.mjs';
 
-const args = process.argv.slice(2);
-const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const flag = name => args.includes(name);
+const options = matrixOptions(process.argv.slice(2));
+const selected = selectScenarios(options.scenarios ?? process.env.CC_MATRIX_SCENARIOS);
+const shard = parseShard(options.shard ?? process.env.CC_MATRIX_SHARD);
+const planned = shardScenarios(selected, shard);
+const scenarios = planned.scenarios;
+if (!scenarios.length) throw Error('No scenarios selected for this shard');
 
 // Electron needs a display; on a headless Linux box run under xvfb-run.
 if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.CC_MATRIX_NO_XVFB) {
@@ -33,27 +40,33 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.CC_MATR
   process.exit(result.status ?? 1);
 }
 
-const keep = flag('--keep') || process.env.CC_MATRIX_KEEP === '1';
-const shard = parseShard(option('--shard') ?? process.env.CC_MATRIX_SHARD);
+const keep = options.keep || process.env.CC_MATRIX_KEEP === '1';
 const sharded = shard && shard.count > 1;
 // Each release gets a bounded run; scenarios past the budget are reported, not run. The slowest
 // releases took up to 31.5 minutes on a GitHub runner with every scenario (2.1.321, 2026-12-10):
 // 36 leaves room. Half of that run is 14.8-16.6 minutes (shards.mjs): 24 leaves room within the job's 35.
-const budgetMs = Number(option('--version-timeout') ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? (sharded ? 24 : 36) * 60) * 1000;
-const executable = option('--executable');
-const output = path.resolve(option('--output') ?? path.join('test-results', 'cc-matrix'));
-const wanted = (option('--scenarios') ?? process.env.CC_MATRIX_SCENARIOS ?? '').split(/[\s,]+/).filter(Boolean);
-const selected = wanted.length ? SCENARIOS.filter(scenario => wanted.includes(scenario.id)) : SCENARIOS;
-if (wanted.length && selected.length !== wanted.length) throw new Error(`Unknown scenario: ${wanted.filter(id => !SCENARIOS.some(s => s.id === id)).join(', ')}. Known: ${SCENARIOS.map(s => s.id).join(', ')}`);
-const planned = shardScenarios(selected, shard);
-const scenarios = planned.scenarios;
+const budgetMs = Number(options['version-timeout'] ?? process.env.CC_MATRIX_VERSION_TIMEOUT ?? (sharded ? 24 : 36) * 60) * 1000;
+const executable = options.executable;
+const output = path.resolve(options.output ?? path.join('test-results', 'cc-matrix'));
 const log = (...parts) => console.log(`[cc-matrix ${new Date().toISOString().slice(11, 19)}]`, ...parts);
 
-if (!executable && (flag('--build') || !existsSync('dist/main/index.cjs'))) {
+if (!executable && (options.build || !existsSync('dist/main/index.cjs'))) {
   log('building the app');
   execFileSync('npm', ['run', 'build'], { stdio: 'inherit' });
 }
-const { versions, distTags } = await resolveVersions({ list: option('--versions') });
+async function installedClaude() {
+  const home = await mkdtemp(path.join(tmpdir(), 'lectern-version-'));
+  try {
+    const env = { ...offlineEnv(process.env, home), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
+    const call = (command, args) => execFileSync(command, args, { env, encoding: 'utf8', timeout: 15000 }).trim();
+    const binary = await realpath(call('sh', ['-c', 'command -v claude']));
+    const version = call(binary, ['--version']).match(/^(\d+\.\d+\.\d+)\b/)?.[1];
+    if (!version) throw Error('Cannot determine the installed Claude Code release');
+    return { versions: [version], distTags: {}, binary };
+  } finally { await rm(home, { recursive: true, force: true }); }
+}
+const { versions, distTags, binary: installed } = options.installed
+  ? await installedClaude() : await resolveVersions({ list: options.versions });
 log(`versions: ${versions.join(', ')}; ${sharded ? `shard ${shard.index}/${shard.count} (about ${Math.round(planned.seconds / 60)} min on a GitHub runner), ` : ''}scenarios: ${scenarios.map(s => s.id).join(', ') || 'none'}`);
 const appVersion = JSON.parse(await readFile('package.json', 'utf8')).version;
 const report = { generatedAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, appVersion, distTags,
@@ -92,7 +105,7 @@ for (const version of versions) {
   let api, watcher, watchError, watching = false;
   const phases = new Map();
   try {
-    const binary = await ensureVersion(version, { log });
+    const binary = installed ?? await ensureVersion(version, { log });
     api = await startFakeApi({ logFile: path.join(dir, 'fake-api.jsonl') });
     watching = true;
     // Each phase has its own app, account state and tmux environment.
@@ -133,7 +146,10 @@ for (const version of versions) {
           if (!scenario.features.includes(feature)) throw new Error(`${scenario.id} does not declare ${feature}`);
           try {
             const outcome = await fn();
-            results[feature] = outcome?.skip ? { status: 'skip', reason: outcome.skip } : { status: 'pass' };
+            // Multiple assertions can contribute to one feature (e.g. a
+            // background launch and its result). Never erase an earlier failure.
+            if (results[feature]?.status !== 'fail')
+              results[feature] = outcome?.skip ? { status: 'skip', reason: outcome.skip } : { status: 'pass' };
           } catch (error) {
             results[feature] = { status: 'fail', error: String(error?.stack ?? error).slice(0, 2000) };
             throw error;
@@ -145,7 +161,7 @@ for (const version of versions) {
       try {
         await Promise.race([scenario.run(ctx), cancellation,
           new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error(`scenario timed out after ${scenario.timeoutMs / 1000}s`)), scenario.timeoutMs); })]);
-      } catch (caught) { error = caught; }
+      } catch (caught) { error = caught || Error('scenario rejected without an error'); }
       finally { clearTimeout(timeout); }
       if (stopped) break;
       if (error) {
@@ -159,9 +175,7 @@ for (const version of versions) {
         annotations.push({ title: `claude-code ${version} · ${scenario.id}: ${scenario.features.filter(f => results[f]?.status !== 'pass').join(', ')}`,
           message: [errorSummary(error), ...(screen.length ? ['screen (last lines):', ...screen] : [])].join('\n') });
       }
-      // Rows the scenario never reached fail with it; rows it finished keep their result.
-      for (const feature of scenario.features) run.features[feature] = results[feature] ?? (error ? { status: 'fail', error: `not reached: ${String(error?.message ?? error).split('\n')[0]}` } : { status: 'pass' });
-      run.scenarios[scenario.id] = { ms: Date.now() - t0, ok: !error };
+      recordScenario(run, scenario, results, Date.now() - t0, error);
       await helpers.closeChat().catch(() => {});
       await launched.page.keyboard.press('Escape').catch(() => {});
     }
@@ -197,24 +211,23 @@ for (const version of versions) {
       await api.close();
     }
     run.nudges = [...nudges];
-    const anyFailed = Boolean(run.error) || Object.values(run.features).some(item => item.status === 'fail');
+    const anyFailed = runFailed(run);
     // Stop any remaining app workers before their tmux directories can disappear.
     const appLeftovers = await reap(appTrees);
     const leftovers = [
       ...appLeftovers,
-      ...(await Promise.all([...phases.values()].map(({ sandbox }) => sandbox.close({ keep: keep || anyFailed && process.env.CI !== 'true' && flag('--keep-failed') })))).flat(),
+      ...(await Promise.all([...phases.values()].map(({ sandbox }) => sandbox.close({ keep: keep || anyFailed && process.env.CI !== 'true' && options['keep-failed'] })))).flat(),
     ];
     // A process that outlives the run (a Claude, a shell, the app) is a bug in what was tested.
     run.leftovers = leftovers;
     run.features.cleanup = leftovers.length ? { status: 'fail', error: `still running after the run: ${leftovers.map(item => `${item.pid} ${item.command}`).join('; ')}` } : { status: 'pass' };
-    if (leftovers.length) failed += anyFailed ? 0 : 1;
     for (const id of ['isolation', 'cleanup']) {
       if (run.features[id]?.status === 'fail') annotations.push({ title: `claude-code ${version} · ${id}`, message: String(run.features[id].error ?? '').slice(0, 1200) });
     }
     const unrun = Object.entries(run.features).filter(([, item]) => item.status === 'fail' && /^not run: /.test(item.error ?? '')).map(([id]) => id);
     if (unrun.length) annotations.push({ title: `claude-code ${version}: ${unrun.length} features not run (time budget)`, message: unrun.join(', ') });
     run.durationMs = Date.now() - started;
-    if (anyFailed) failed++;
+    if (runFailed(run)) failed++;
     report.runs.push(run);
     await writeFile(path.join(dir, 'run.json'), JSON.stringify(run, null, 2));
     await writeReport(output, report, FEATURES);

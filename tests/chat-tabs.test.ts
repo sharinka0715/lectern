@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closedOtherTabs, closedTab, keptTab, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, splitLayout, tabLabel, tabStep, tabTitle,
+  closedOtherTabs, closedTab, keptTab, normalizedTabs, openedTab, placedTab, replacedTab, retitledTabs, tabLabel, tabStep, tabTitle,
   type PaneLayout,
 } from '../src/renderer/chat-tabs';
 import type { ChatTarget } from '../src/renderer/desktop-state';
@@ -88,24 +88,6 @@ test('dragging a tab reorders it, moves it to the other pane, and a pane left wi
   assert.deepEqual([ids(shown.tabs.primary), shown.panes.primary?.sessionId], ['a b c', 'c'], 'no position: its tab just shows');
 });
 
-test('opening beside: a tab moves into a new pane; while split, it opens in the pane at that edge', () => {
-  const layout = one([a, b, c], b);
-  const split = apply(layout, splitLayout(layout, b, 'right'));
-  assert.deepEqual([split.split, split.active, ids(split.tabs.primary), split.panes.primary?.sessionId, ids(split.tabs.secondary)],
-    [true, 'secondary', 'a c', 'c', 'b']);
-  const left = apply(layout, splitLayout(layout, a, 'left'));
-  assert.deepEqual([ids(left.tabs.primary), ids(left.tabs.secondary), left.panes.secondary?.sessionId, left.active],
-    ['a', 'b c', 'b', 'primary'], 'a tab not shown moves; the shown one stays');
-  const only = one([a]);
-  assert.deepEqual(splitLayout(only, a, 'right'), { active: 'primary' }, 'the only tab cannot split off a copy of itself');
-  const empty = apply(only, splitLayout(only, null, 'right'));
-  assert.deepEqual([empty.split, ids(empty.tabs.secondary), empty.panes.secondary], [true, '', null], 'an empty pane to pick a conversation in');
-  const pair = two([a], [b]);
-  assert.deepEqual(splitLayout(pair, b, 'left'), { active: 'secondary' }, 'shown in a pane: the focus goes there');
-  const opened = apply(pair, splitLayout(pair, c, 'right'));
-  assert.deepEqual([ids(opened.tabs.secondary), opened.panes.secondary?.sessionId], ['b c', 'c']);
-});
-
 test('tabs follow the shown conversations: stored before the tabs, doubled, or of a pane closed since', () => {
   const old: PaneLayout = { split: true, active: 'primary', panes: { primary: a, secondary: b }, tabs: { primary: [], secondary: [] } };
   assert.deepEqual(normalizedTabs(old), { primary: [a], secondary: [b] });
@@ -181,13 +163,12 @@ test('opening a tab already open shows it; to keep, a preview tab stays; double-
   assert.equal(keptTab(kept, 'primary', c), undefined, 'no tab of it');
 });
 
-test('a moved tab is kept: dragged, to the other pane, split off; in place it stays as it was', () => {
+test('moving a preview pins it while replacing its id keeps the preview state', () => {
   const layout = two([a, pv(b)], [c]);
   assert.equal(marks(apply(layout, placedTab(layout, b, 'primary', 0)).tabs.primary), 'b a', 'reordered');
   assert.equal(marks(apply(layout, placedTab(layout, b, 'secondary')).tabs.secondary), 'c b', 'to the other pane');
   assert.equal(marks(apply(layout, placedTab(layout, pv(d), 'secondary', 0)).tabs.secondary), 'd c', 'dropped from the sidebar');
   const single = one([a, pv(b)], b);
-  assert.equal(marks(apply(single, splitLayout(single, b, 'right')).tabs.secondary), 'b', 'split off');
   const inPlace = apply(single, replacedTab(single, 'primary', d));
   assert.equal(marks(inPlace.tabs.primary), 'a d*', 'a new id in place: still the preview tab');
   const draft: ChatTarget = { workspaceId: 'w', sessionId: '', title: '', draft: true };
@@ -200,4 +181,20 @@ test('one preview tab per pane, and the shown conversation does not make a tab p
   assert.deepEqual([marks(normalizedTabs(doubled).primary), marks(normalizedTabs(doubled).secondary)], ['a* b', 'c* d']);
   const stale: PaneLayout = { ...doubled, panes: { primary: pv(chat('a', 'new')), secondary: c }, tabs: { primary: [a, b], secondary: [c] } };
   assert.deepEqual([marks(normalizedTabs(stale).primary), normalizedTabs(stale).primary[0].title], ['a b', 'new']);
+});
+
+test('switching existing conversations keeps the strip unless the tab itself changes', () => {
+  const layout = one([a, b, c]);
+  const switched = apply(layout, openedTab(layout, 'primary', { ...c, title: '' }));
+  assert.equal(switched.tabs, layout.tabs);
+  assert.equal(switched.panes.primary, c);
+  assert.deepEqual(openedTab(switched, 'primary', { ...c }), {});
+  const renamed = apply(switched, openedTab(switched, 'primary', { ...c, title: 'new' }));
+  assert.equal(renamed.tabs.primary[2].title, 'new');
+  assert.equal(renamed.panes.primary, renamed.tabs.primary[2]);
+  assert.equal(c.title, 'c');
+  const draft = { ...a, sessionId: '', draft: true as const };
+  const folder = one([draft]);
+  const opened = apply(folder, openedTab(folder, 'primary', { ...a, sessionId: '' }));
+  assert.equal(opened.tabs.primary[0].draft, undefined);
 });

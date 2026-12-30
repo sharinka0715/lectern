@@ -34,7 +34,7 @@ test('交接原稿上翻中断时保留已读字节，重试补齐同一轮并�
   assert.throws(() => reader.read(backend, workspace, 'tip', page.cursor, 1, current), /页码已失效/);
 });
 
-test('同一旧段的不同分屏使用独立附件标识，释放的读取丢弃延迟结果', async () => {
+test('同一旧段的不同读取器使用独立附件标识，释放的读取丢弃延迟结果', async () => {
   const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'YQ==' } };
   const jsonl = Buffer.from(question + row('assistant', 'a', 'q', [image]));
   const backend = { async readHandoffHistory() { return { jsonl }; } } satisfies Pick<Backend, 'readHandoffHistory'>;

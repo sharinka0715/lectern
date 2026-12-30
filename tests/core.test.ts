@@ -36,6 +36,37 @@ test('JSONL decoder buffers trailing partial lines, skips bad rows and recovers 
   assert.equal(decoder.oversizedLines, 1);
 });
 
+test('split request prefixes release their buffers immediately and resume at the next UTF-8 line', () => {
+  const original = user('ok', '🧭 下一条');
+  const d = new JsonlDecoder(512);
+  for (const c of '{"type":"api-request') d.push(c);
+  assert.equal(d.stats.discarding, true);
+  const pieces = Buffer.from('-blob","data":"' + '🧭'.repeat(256 * 1024) + '"}\r\n' + jsonl(original));
+  const decoded = [];
+  for (let i = 0; i < pieces.length; i += 1021) {
+    decoded.push(...d.push(pieces.subarray(i, i + 1021)));
+    if (d.stats.discarding) assert.equal(d.stats.pendingBytes, 0);
+  }
+  assert.deepEqual(decoded, [original]);
+  assert.deepEqual([d.stats.totalLines, d.requestLines, d.oversizedLines, d.invalidLines], [2, 1, 0, 0]);
+  d.push('{"type":"api-request-blob"');
+  d.reset();
+  assert.deepEqual(d.push(jsonl(original)), [original]);
+  assert.equal(d.requestLines, 0);
+});
+
+test('long split data rows use the exact decoded byte count, even with a split surrogate', () => {
+  const d = new JsonlDecoder();
+  const row = user('long', '多轮🧭'.repeat(50_000));
+  const text = jsonl(row);
+  const split = text.indexOf('🧭') + 1;
+  d.push(text.slice(0, split));
+  for (let i = split; i < text.length - 1; i += 1021) d.push(text.slice(i, Math.min(text.length - 1, i + 1021)));
+  assert.equal(d.stats.pendingBytes, Buffer.byteLength(text) - 1);
+  assert.deepEqual(d.push('\n'), [row]);
+  assert.equal(d.stats.pendingBytes, 0);
+});
+
 test('preview updates in one assistant bubble, final JSONL replaces it in place byte for byte', () => {
   const display = new MessageDisplay(sessionId);
   display.optimisticUser('你好');

@@ -42,16 +42,22 @@ export function hookQuestionCall(hooks: DialogHookObservation | undefined, messa
 function inputKey(input: string): string | undefined {
   try { return canonical(JSON.parse(input)); } catch { return; }
 }
-/** The current turn's tool calls (after the last prompt), newest last. */
-function turnCalls(messages: ChatMessage[]): ToolBlock[] {
-  const calls: ToolBlock[] = [];
+/** Newest open match in this turn. If all matches finished, return a resolved
+ * one so a stale request is distinguished from a call not yet written. */
+function matchingTool(messages: ChatMessage[], name: string, key: string): ToolBlock | undefined {
+  let finished: ToolBlock | undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
-    // A send the transcript has not confirmed is not a new turn yet (pendingQuestionId).
-    if (messages[i].role === 'user' && messages[i].source === 'pending') continue;
-    if (messages[i].role === 'user') break;
-    calls.unshift(...messages[i].tools);
+    const message = messages[i];
+    if (message.role === 'user' && message.source === 'pending') continue;
+    if (message.role === 'user') break;
+    for (let j = message.tools.length - 1; j >= 0; j--) {
+      const tool = message.tools[j];
+      if (tool.name !== name || (finished && resolved(tool)) || inputKey(tool.input) !== key) continue;
+      if (!resolved(tool)) return tool;
+      finished = tool;
+    }
   }
-  return calls;
+  return finished;
 }
 
 /** A permission dialog's call by its PermissionRequest hook, which has no tool_use_id. */
@@ -73,15 +79,8 @@ export function hookPermissionCall(hooks: DialogHookObservation | undefined, mes
   const key = canonical(request.input);
   const pre = newest(hooks.records, r => r.event === 'PreToolUse' && !r.agentId && r.seq < request.seq
     && r.toolName === request.toolName && canonical(r.input) === key);
-  const same = turnCalls(messages).filter(tool => tool.name === request.toolName && inputKey(tool.input) === key);
-  let toolUseId = pre?.toolUseId;
-  if (toolUseId) {
-    const tool = findTool(messages, toolUseId);
-    if (tool && resolved(tool)) return;
-  } else {
-    const open = same.filter(tool => !resolved(tool));
-    if (!open.length && same.length) return;
-    toolUseId = open.at(-1)?.id;
-  }
+  const tool = pre?.toolUseId ? findTool(messages, pre.toolUseId) : matchingTool(messages, request.toolName, key);
+  if (tool && resolved(tool)) return;
+  const toolUseId = pre?.toolUseId || tool?.id;
   return { toolName: request.toolName, input: request.input, ...toolUseId && { toolUseId } };
 }

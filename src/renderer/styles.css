@@ -79,8 +79,7 @@
   --rail-field: light-dark(rgb(255 253 248 / 70%), rgb(0 0 0 / 20%));
   --rail-raised: light-dark(#fbf8f1, #2a2621);
   --rail-edge: light-dark(#e3dacb, #2b2723);
-  /* The split pane without the focus: its conversation's row is pale cobalt, apart from
-     the focused one's raised cream. */
+  /* Legacy split colors remain part of the theme format. */
   --rail-split: light-dark(#dfe7f6, #26314a);
   --rail-split-hover: light-dark(#d4dff3, #2d3a57);
   --rail-split-line: light-dark(#bccdeb, #3c4e73);
@@ -490,6 +489,9 @@ code, pre, kbd { font-family: var(--font-mono); }
   flex: 1; overflow-y: auto; min-height: 0; scroll-behavior: auto; overflow-anchor: none;
   padding-bottom: var(--dock-inset, 0px); scroll-padding-bottom: var(--dock-inset, 0px);
 }
+/* The insets belong to the scroll box and its overlays. Stop their
+   changes propagating through thousands of message and tick descendants. */
+.conversation, .turn-rail-track { --dock-inset: 0px; --search-height: 0px; }
 .conversation-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* One column for the conversation and the input area: the set width centered between the margins (the activity
    card floats over it, activity-float.css). The jump button below is centered on the same column. */
@@ -544,6 +546,10 @@ code, pre, kbd { font-family: var(--font-mono); }
 .history-page-control button:hover:not([aria-disabled="true"]) { background: var(--hover); color: var(--text); }
 .history-page-error { color: var(--danger); font-size: var(--text-meta); text-align: center; overflow-wrap: anywhere; }
 .conversation-end { height: calc(10 * var(--ui-px)); }
+/* Include the last message's margin in the saved height of its group.
+   Leave room for focus rings even when the group is paint-contained. */
+.transcript-group { display: flow-root; overflow-clip-margin: 36px; }
+.transcript-group + .conversation-tasks { margin-top: 0; }
 .scroll-latest {
   position: absolute;
   bottom: calc(var(--dock-inset, 0px) + 12px);
@@ -644,10 +650,27 @@ code, pre, kbd { font-family: var(--font-mono); }
   background: color-mix(in srgb, var(--rail-ice) 8%, var(--surface-raised));
 }
 .stream-label-sleeping .sleep-icon { flex: none; color: var(--rail-ice); }
-.pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--action); animation: action-pulse 1.6s ease-out infinite; }
+/* A fixed dot and a compositor-scaled halo avoid repainting a box-shadow every frame. */
+.pulse-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--action);
+}
+.pulse-dot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  pointer-events: none;
+  opacity: 0;
+  animation: action-pulse 1.6s ease-out infinite;
+}
 @keyframes action-pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--action) 50%, transparent); }
-  75%, 100% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--action) 0%, transparent); }
+  0% { transform: scale(1); opacity: .5; }
+  75%, 100% { transform: scale(3); opacity: 0; }
 }
 
 /* ───────── Markdown ───────── */

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
-import { joinList, t, type MessageKey } from '../shared/i18n';
+import { t, type MessageKey } from '../shared/i18n';
 import { useAgentWords } from './agents';
 import { DollarSign, File, Folder, Slash } from 'lucide-react';
 import type { ChatView, CompletionItem } from '../shared/types';

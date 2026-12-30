@@ -6,8 +6,33 @@ import { btwQuestion, btwText } from '../src/shared/btw';
 import { performBtwStep } from '../src/backend/native-btw';
 import type { TurnDriver } from '../src/backend/native-turn-controls';
 import { btwPresence, paneNavigationStatus } from '../src/backend/session-status';
-import { addBtw, btwFor, btwPending, observeBtw, type BtwMemory } from '../src/main/btw-memory';
+import { addBtw, btwFor, btwPending, btwState, observeBtw, type BtwMemory } from '../src/main/btw-memory';
 import { commandPolicy } from '../src/shared/native-commands';
+
+test('a stable side panel shares its immutable snapshot until a visible change', () => {
+  const memory: BtwMemory = { pane: '%1', pid: 41, open: false, exchanges: [] };
+  const exchange = addBtw(memory, 'question', 'asking');
+  const initial = btwState(memory)!;
+  memory.failures = 1;
+  assert.equal(btwState(memory), initial);
+  exchange.status = 'done';
+  exchange.answer = [{ indent: 0, runs: [{ text: 'answer' }] }];
+  const answered = btwState(memory)!;
+  assert.equal(initial.exchanges[0].status, 'asking');
+  assert.equal(initial.exchanges[0].answer, undefined);
+  assert.equal(btwState(memory), answered);
+  memory.open = false;
+  assert.equal(btwState(memory)!.open, false);
+  memory.busy = 'fork';
+  assert.equal(btwState(memory)!.busy, 'fork');
+  exchange.forked = true;
+  assert.equal(btwState(memory)!.exchanges[0].forked, true);
+  assert.equal(answered.exchanges[0].forked, undefined);
+  exchange.answer = [{ indent: 1, runs: [{ text: 'revised' }] }];
+  assert.equal(btwState(memory)!.exchanges[0].answer?.[0].indent, 1);
+  memory.exchanges = [];
+  assert.equal(btwState(memory)!.exchanges.length, 0);
+});
 
 // Claude Code's /btw panel, 2.1.300–2.1.332, in the matrix sandbox (fake content; capture-pane -e).
 const page = (name: string) => readFileSync(new URL(`./fixtures/btw/${name}.txt`, import.meta.url), 'utf8');

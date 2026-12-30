@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n";
 import { memo, useEffect, useMemo, useState, type DragEvent } from "react";
 import { Plus } from "lucide-react";
 import type { SessionSnapshot, Workspace } from "../shared/types";
@@ -41,6 +42,7 @@ interface Props {
 /** Single 40px Chrome-style top tab strip: top-level conversation tabs (flush active tab), `+` new tab,
  * window drag runway, compact search icon (CommandCenter) and split-view toggle. */
 export const WindowTitlebar = memo(function WindowTitlebar({ workspaces, platform, states, snapshot, origin, machine, actions, onOpenChat, onNewChat }: Props) {
+  useLocale();
   const state = useDesktopState();
   const selected = state.panes[state.active];
   const workspace = workspaces.find((w) => w.id === selected?.workspaceId);

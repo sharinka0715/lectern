@@ -261,6 +261,10 @@ export function classifySessionScreen(screen: string): SessionScreenClassificati
   return classifyLines(terminalLines(screen));
 }
 
+export function viewportStatus(viewport: string): SessionStatus {
+  return screenStatus(terminalLines(viewport));
+}
+
 function screenStatus(lines: string[]): SessionStatus {
   const classification = classifyLines(lines);
   // Preserve the chat's existing compatibility fallback; actual optimistic

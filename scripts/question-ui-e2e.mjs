@@ -70,6 +70,49 @@ try {
     const actual = await app.evaluate(()=>globalThis.questionUI.calls);
     assert.equal(actual.length,++calls, 'one explicit click must dispatch exactly one action'); assert.deepEqual(actual.at(-1), action);
   }
+  // A new write-in question can reuse the same PermissionCard while the IME
+  // still owns Enter on the previous input.
+  await app.evaluate(({ ipcMain }) => {
+    const f = globalThis.questionUI;
+    f.answers = [];
+    ipcMain.removeHandler('lectern:answerPermission');
+    ipcMain.handle('lectern:answerPermission', (_e, ws, sid, pane, pid, token, action) => {
+      f.answers.push({ ws, sid, pane, pid, token, action });
+    });
+  });
+  const writeIn = primary.locator('[data-permission-option="2"]');
+  const entry = primary.locator('[data-permission-write-in="2"] input');
+  async function chooseWriteIn(question, token) {
+    await app.evaluate(({}, { question, token }) => {
+      const f = globalThis.questionUI;
+      f.send({ ...f.base, status: 'waiting', navigationStatus: 'waiting', permission: {
+        kind: 'native-dialog', title: 'Question', subtitle: [], content: [], question, token,
+        options: [{ number: 1, label: 'A', focused: true },
+          { number: 2, label: 'Write-in...', focused: false, writeIn: true }],
+        footer: '↑/↓ Navigate · enter Select · esc Skip', escape: 'cancel', cardId: 'same-card',
+      } });
+    }, { question, token });
+    await primary.locator(`[data-permission-token="${token}"]`).waitFor();
+    await entry.waitFor({ state: 'detached' });
+    assert.match(await writeIn.innerText(), /Write-in\.\.\./);
+    await writeIn.click();
+    assert.equal(await entry.inputValue(), '');
+  }
+  await chooseWriteIn('第一题', 'first');
+  await entry.fill('未确认的内容');
+  await entry.dispatchEvent('compositionstart');
+  await entry.press('Enter');
+  assert.deepEqual(await app.evaluate(() => globalThis.questionUI.answers), []);
+  await chooseWriteIn('第二题', 'second');
+  await entry.fill('  柠檬水 🐾  ');
+  await entry.press('Enter');
+  await app.evaluate(() => { const f = globalThis.questionUI; f.send(f.base); });
+  await writeIn.waitFor({ state: 'detached' });
+  assert.deepEqual(await app.evaluate(() => globalThis.questionUI.answers), [{
+    ws: base.workspaceId, sid: base.sessionId, pane: base.paneId, pid: base.panePid, token: 'second',
+    action: { kind: 'write', number: 2, text: '柠檬水 🐾' },
+  }]);
+
   await show('single','start');
   assert.equal(await chat.count(),0); assert.equal(await page.locator('.waiting-banner').count(),0);
   assert.equal(await button('下一页').count(),0,'direct-submit questions do not advertise nonexistent review');
@@ -175,7 +218,7 @@ try {
     let previous, frame;
     const timeout = setTimeout(() => {
       cancelAnimationFrame(frame);
-      reject(new Error('Timed out waiting for the split question layout to settle'));
+      reject(new Error('Timed out waiting for the narrow question layout to settle'));
     }, 3000);
     // The dock can carry its old minimum height into a shorter pane while easing.
     function measure() {
@@ -195,9 +238,17 @@ try {
     frame = requestAnimationFrame(measure);
   }));
   assert.deepEqual(bounds,{scroll:true,contained:true,width:true});
-  await button('取消问答').scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(results,'scroll-split.png')});
+  await button('取消问答').scrollIntoViewIfNeeded(); await page.screenshot({path:path.join(results,'scroll-narrow.png')});
   await resizeWindow(app, page, 950, 640);
-  await show('other','focus'); await other.fill('不应跨题保留的草稿'); await clear();
+  await show('other','focus');
+  await other.fill('不应跨题保留的草稿');
+  await other.dispatchEvent('compositionstart');
+  await show('other','focus',{question:{ question:'新的一题' }});
+  assert.equal(await other.inputValue(), '');
+  await other.fill('下一份答案');
+  await other.press('Enter');
+  await expectCall({kind:'text',text:'下一份答案'});
+  await clear();
   await show('other','focus'); assert.equal(await other.inputValue(),'');
   await app.evaluate(()=>{const f=globalThis.questionUI; f.hold=true; f.fail=true;});
   await button('取消问答').click(); await expectCall({kind:'cancel'});

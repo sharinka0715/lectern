@@ -16,9 +16,7 @@ export interface StripTab {
   unread?: boolean;
   /** A new chat not started yet: its title quieter. */
   muted?: boolean;
-  /** The paired secondary pane's active tab when split view is active in the Chrome top strip. */
-  secondary?: boolean;
-  /** Which split pane owns this tab ('primary' | 'secondary') in the Chrome top strip. */
+  /** View identifier for the window tab strip. */
   pane?: string;
   /** Before the title: what it is (a CLI's mark, a kind's icon). */
   lead?: ReactNode;
@@ -444,7 +442,7 @@ export function TabStrip({ tabs, shown, label, focused, className, variant = "ch
           <Fragment key={tab.key}>
             {slotBefore && renderPlaceholder(`placeholder-${at}`)}
             <div className="chat-tab" data-tab-key={tab.key} data-pane={tab.pane || undefined} data-shown={selected || undefined}
-              data-split-secondary={tab.secondary || undefined} data-preview={tab.preview || undefined} data-unread={tab.unread || undefined}
+              data-preview={tab.preview || undefined} data-unread={tab.unread || undefined}
               data-drop={variant !== "chrome" && dropAt === at || undefined}
               data-dragging={isDragging || undefined}
               data-torn-off={isTornOff || undefined}

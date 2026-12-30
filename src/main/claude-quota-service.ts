@@ -2,6 +2,7 @@
 // Mirrors AccountsStore/AccountsService for Claude Code without altering Codex/Agy account switching.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { announceUsage, touchSession } from './quota-observations';
 import { LIVE_USAGE_MS } from '../shared/accounts';
 import {
   claudeAccountKey, isMachineFallbackClaudeKey, type ClaudeAccountProfile, type ClaudeQuotaRecord,
@@ -91,17 +92,20 @@ export class ClaudeQuotaStore {
     const key = mapped && this.accounts.has(mapped) ? mapped : claudeAccountKey({ machine });
     const existing = this.accounts.get(key);
     if (existing?.usage && existing.usage.at > usage.at) return false;
+    const sample = { ...usage };
     const machines = existing ? [...new Set([...existing.machines, machine])] : [machine];
     this.accounts.set(key, existing
-      ? { ...existing, machines, usage: { ...usage }, lastSeen: Math.max(existing.lastSeen, now) }
-      : { key, cli: 'claude', email: '', machines, usage: { ...usage }, firstSeen: now, lastSeen: now });
+      ? { ...existing, machines, usage: sample, lastSeen: Math.max(existing.lastSeen, now) }
+      : { key, cli: 'claude', email: '', machines, usage: sample, firstSeen: now, lastSeen: now });
     if (!mapped && isMachineFallbackClaudeKey(key)) {
       this.machines.set(machine, { key, checkedAt: 0 });
     }
+    if (!announceUsage(existing?.usage, sample)) { this.pendingTimestamp = true; return false; }
     this.changed();
     return true;
   }
 
+  private pendingTimestamp = false;
   private changed(): void {
     if (this.timer) return;
     this.timer = setTimeout(() => { this.timer = undefined; void this.write(); }, WRITE_DELAY_MS);
@@ -109,6 +113,7 @@ export class ClaudeQuotaStore {
   }
 
   private write(): Promise<void> {
+    this.pendingTimestamp = false;
     const contents = JSON.stringify({
       version: 1,
       accounts: [...this.accounts.values()],
@@ -123,7 +128,7 @@ export class ClaudeQuotaStore {
   }
 
   async flush(): Promise<void> {
-    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; await this.write(); }
+    if (this.timer || this.pendingTimestamp) { clearTimeout(this.timer); this.timer = undefined; await this.write(); }
     await this.writes.catch(() => {});
   }
 }
@@ -138,6 +143,7 @@ export interface ClaudeQuotaDeps {
 
 export class ClaudeQuotaService {
   private readonly running = new Map<string, number>();
+  private readonly retryAfter = new Map<string, number>();
   private readonly checks = new Map<string, Promise<void>>();
   private emitTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly deps: ClaudeQuotaDeps) {}
@@ -174,11 +180,15 @@ export class ClaudeQuotaService {
     if (!force && existing && existing.checkedAt > 0 && this.now() - existing.checkedAt < PROFILE_TTL_MS) {
       return Promise.resolve();
     }
+    if (!force && this.now() < (this.retryAfter.get(machine) ?? 0)) return Promise.resolve();
     let pending = this.checks.get(machine);
     if (!pending) {
+      // A missing profile or unavailable host must not launch another SSH command at every poll.
+      this.retryAfter.set(machine, this.now() + 60_000);
       pending = this.deps.readProfile(endpoint)
         .then(profile => {
           if (profile?.email && this.deps.store.rememberProfile(machine, profile, this.now())) {
+            this.retryAfter.delete(machine);
             this.emitSoon();
           }
         })
@@ -207,7 +217,7 @@ export class ClaudeQuotaService {
       if (this.running.delete(session)) this.emitSoon();
       return;
     }
-    this.running.set(session, now);
+    const appeared = touchSession(this.running, session, now);
     const endpoint: WorkspaceEndpoint = { kind: workspace.kind, ...(workspace.host && { host: workspace.host }), ...(workspace.port && { port: workspace.port }) };
     const machine = endpointKey(endpoint);
     const line = snapshot.statusLineManaged ? snapshot.statusLine : undefined;
@@ -223,6 +233,6 @@ export class ClaudeQuotaService {
       sessionId: snapshot.sessionId,
       ...(title && { title }),
     }, now);
-    if (changed) this.emitSoon();
+    if (changed || appeared) this.emitSoon();
   }
 }

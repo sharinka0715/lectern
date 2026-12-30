@@ -163,8 +163,16 @@ export function parseTurnIndex(output: string, sessionId: string, base = 0): { e
     answered ||= candidate.answered;
     reply = candidate.reply || reply;
     if (!found || found.command && !found.shell && !answered) continue;
-    entries.unshift({ uuid: candidate.uuid, offset: candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }), prompt: found.prompt, ...(reply && { reply }) });
+    entries.push({ uuid: candidate.uuid, offset: candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }), prompt: found.prompt, ...(reply && { reply }) });
     answered = false; reply = '';
   }
-  return { entries, ...(missing && { missing }), ...(compaction && { compaction }) };
+  return { entries: entries.reverse(), ...(missing && { missing }), ...(compaction && { compaction }) };
+}
+
+/** Each segment is chronological, but we read the segments newest first and stop
+ * at the nearest compaction. A large segment may exceed the JS argument limit. */
+export function joinTurnScans(scans: readonly TurnScan[]): TurnScan {
+  const compaction = scans.at(-1)?.compaction;
+  const entries = scans.length === 1 ? scans[0].entries : scans.map(scan => scan.entries).reverse().flat();
+  return { entries, ...(compaction && { compaction }) };
 }

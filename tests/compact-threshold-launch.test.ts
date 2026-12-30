@@ -50,19 +50,25 @@ setInterval(() => {}, 10_000);
     // Default (empty): agy gets no override beyond ambient env; codex gets no -c model_auto_compact_token_limit and no @lectern_codex_compact.
     const agyPlain = await backend.createSession(agyWs);
     const codexPlain = await backend.createSession(codexWs);
+    assert.ok(agyPlain.paneId && codexPlain.paneId);
+    assert.notEqual(agyPlain.paneId, codexPlain.paneId);
+    assert.equal(await paneOption(agyPlain.paneId, PANE_COMPACT), '');
     assert.equal((await readRows(agyLog))[0].override, process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? null);
     assert.equal((await readRows(codexLog))[0].argv.some((arg: string) => arg.includes('model_auto_compact_token_limit')), false);
-    assert.equal(await paneOption(codexPlain.paneId!, PANE_COMPACT), '');
+    assert.equal(await paneOption(codexPlain.paneId, PANE_COMPACT), '');
 
     // Configured thresholds: agy exports AGY_CLI_AUTO_COMPACT_OVERRIDE=300K; codex passes -c model_auto_compact_token_limit=200000 and records @lectern_codex_compact.
     backend.setLaunchPreferences({ enableWorkflows: true, autoCompactThresholds: { agy: '300K', codex: '200K' } });
     const agyCustom = await backend.createSession(agyWs);
     const codexCustom = await backend.createSession(codexWs);
+    assert.ok(agyCustom.paneId && codexCustom.paneId);
+    assert.equal(new Set([agyPlain.paneId, agyCustom.paneId, codexPlain.paneId, codexCustom.paneId]).size, 4);
+    assert.equal(await paneOption(agyCustom.paneId, PANE_COMPACT), '', 'Codex settings stay on Codex panes');
     assert.equal((await readRows(agyLog))[1].override, '300K');
     const codexArgs = (await readRows(codexLog))[1].argv as string[];
     const flagIndex = codexArgs.indexOf('model_auto_compact_token_limit=200000');
     assert.ok(flagIndex > 0 && codexArgs[flagIndex - 1] === '-c', `expected -c model_auto_compact_token_limit=200000 in ${JSON.stringify(codexArgs)}`);
-    assert.equal(await paneOption(codexCustom.paneId!, PANE_COMPACT), '200000');
+    assert.equal(await paneOption(codexCustom.paneId, PANE_COMPACT), '200000');
   } finally {
     await backend.dispose();
     privateServer.cleanup();

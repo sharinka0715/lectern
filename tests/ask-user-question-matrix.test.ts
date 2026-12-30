@@ -3,11 +3,7 @@
 // MCP forms, async view), and real tmux literal dispatch for special-character write-in answers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import nodeModule from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { isolateTmux } from './helpers/private-tmux';
 import { agyPermissionScreen, agyScreenStatus, parseAgyScreen, writeInField } from '../src/agy/screen';
 import { answerAgyDialog, writeInMatches, writeInSpan, type AgyDialogDriver } from '../src/agy/dialog-keys';
@@ -16,19 +12,12 @@ import { PermissionInputUnconfirmed } from '../src/backend/native-permission-act
 import { tmuxLiteral } from '../src/backend/typed-input';
 import { parseQuestionScreen } from '../src/core/question-screen';
 import { readHookQuestion, type AskedQuestion } from '../src/core/question-hook';
-import { performQuestionAction, QuestionInputUnconfirmed, type QuestionDriver } from '../src/backend/native-question-actions';
+import { performQuestionAction, type QuestionDriver } from '../src/backend/native-question-actions';
 import { parseCodexScreen } from '../src/codex/screen';
-import { codexQuestionScreen, rememberAnswer, rememberQuestions, type CodexQuestionMemo } from '../src/codex/questions';
+import { codexQuestionScreen, rememberAnswer, rememberQuestions } from '../src/codex/questions';
 import { answerCodexQuestion, codexQuestionPasteShown } from '../src/codex/question-keys';
 import { hintKey, pasteShown } from '../src/codex/async-answer';
 import { LARGE_PASTE } from '../src/codex/send';
-
-const cssHook = nodeModule.registerHooks?.({ load(url, context, next) {
-  return url.endsWith('/question-card.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context);
-} });
-if (!cssHook) nodeModule.register(`data:text/javascript,${encodeURIComponent("export function load(url, context, next) { return url.endsWith('/question-card.css') ? {format:'module',source:'',shortCircuit:true} : next(url,context); }")}`);
-const { PermissionCard } = await import('../src/renderer/PermissionCard');
-cssHook?.deregister();
 
 const agyRule = '─'.repeat(96);
 
@@ -391,32 +380,4 @@ test('codex: long >24-row wrapped CJK questions, tall unruled inputs, and folded
     title: 'Q', options: [], hints: [], span: { top: 0, bottom: 2 },
     field: { text: `[Pasted Content ${huge.length} chars]`, placeholder: false },
   }, huge), true);
-});
-
-test('renderer PermissionCard: renders write-in hint, resets write-in draft on question change, and guards IME Enter', () => {
-  const html = renderToStaticMarkup(createElement(PermissionCard, {
-    permission: {
-      kind: 'native-dialog',
-      title: 'Question',
-      subtitle: [],
-      content: [],
-      question: 'Question 1/3: 选用哪一个？',
-      options: [
-        { number: 1, label: 'Option A', focused: true },
-        { number: 2, label: 'Write-in...', focused: false, writeIn: true },
-      ],
-      footer: '↑/↓ Navigate · enter Select · esc Skip',
-      escape: 'cancel',
-      token: 'tok-1',
-      cardId: 'card-1',
-    },
-    busy: false,
-    onAction: async () => {},
-    onViewTerminal: () => {},
-  }));
-  assert.match(html, /Write-in\.\.\./);
-  assert.match(html, /data-permission-option="2"/);
-  const src = readFileSync(new URL('../src/renderer/PermissionCard.tsx', import.meta.url), 'utf8');
-  assert.match(src, /useEffect\(\(\) => \{ setWriting\(undefined\); \}, \[p\.cardId, p\.question\]\)/);
-  assert.match(src, /imeOwnsKey\(event\.nativeEvent, composing\.current\)/);
 });

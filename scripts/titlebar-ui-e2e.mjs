@@ -24,10 +24,10 @@ delete env.ELECTRON_RUN_AS_NODE;
 const projects = [
   { name: '设计项目', reply: '设计对话的历史回复' },
   { name: '开发项目', reply: '开发对话的历史回复' },
-  { name: '长名称工作目录 · 跨项目协作和分屏会话的标题栏导航验证', reply: '分屏对话的历史回复' },
+  { name: '长名称工作目录 · 跨项目协作和多窗口会话的标题栏导航验证', reply: '跨项目对话的历史回复' },
   { name: '空白项目' },
 ];
-const newProject = { name: '从分屏添加的目录', reply: '新目录里的历史回复' };
+const newProject = { name: '从侧栏添加的目录', reply: '新目录里的历史回复' };
 let app, page;
 const errors = [];
 const pane = view => page.locator('.desk-pane[data-view="' + view + '"]');
@@ -203,14 +203,14 @@ try {
   await chooseProject(collaboration);
   await activeProject('primary', collaboration);
   await checkLayout();
-  await page.screenshot({ path: path.join(output, 'split-projects.png') });
+  await page.screenshot({ path: path.join(output, 'switch-projects.png') });
   // Each conversation owns its own per-conversation side panel inside its conversation surface.
   await button(pane('primary'), '浏览工作目录').click();
   await pane('primary').locator('aside.side-panel .file-tree').waitFor();
   const [pBox, panel] = await Promise.all([pane('primary').boundingBox(), pane('primary').locator('aside.side-panel').boundingBox()]);
   assert.ok(panel.x >= pBox.x - 1 && panel.x + panel.width <= pBox.x + pBox.width + 1, 'the side panel stays within its own pane');
   await checkLayout();
-  await page.screenshot({ path: path.join(output, 'split-side-panels.png') });
+  await page.screenshot({ path: path.join(output, 'chat-side-panel.png') });
   await button(pane('primary'), '浏览工作目录').click();
   await page.locator('aside.side-panel').waitFor({ state: 'detached' });
 
@@ -219,7 +219,7 @@ try {
   await button(pane('primary'), '浏览工作目录').click();
   await page.locator('aside.side-panel .file-tree').waitFor();
   const minimum = await checkLayout();
-  await page.screenshot({ path: path.join(output, 'minimum-split-drawer.png') });
+  await page.screenshot({ path: path.join(output, 'minimum-panel-drawer.png') });
   // Here it lies over the conversations (and their buttons): its tab's own close button closes it.
   await page.locator('aside.side-panel .side-tabs .chat-tab[data-shown] .chat-tab-close').click();
   await page.locator('aside.side-panel').waitFor({ state: 'detached' });

@@ -88,6 +88,7 @@ test("SessionViews.holdTransfer keeps an already-loaded reader alive across wind
       sibling: () => makeFakeController(),
       setKept(v: boolean) { this.kept = v; },
       setBackground(v: boolean) { this.background = v; },
+      setWindowsHidden() {},
       releaseHandoffHistory() {},
       releaseSubagents() {},
       releaseTaskOutputs() {},

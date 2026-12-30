@@ -5,6 +5,8 @@ import test from 'node:test';
 import { agyRead } from '../src/agy/adapter';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
@@ -20,8 +22,12 @@ const command = (line: string, summary: string) => ({ name: 'run_command', args:
 // A loop no other test runs, to see whether it outlives agy. (agy runs commands it deems safe, a bare sleep, in its own
 // sandbox without asking; loops it asks for, and runs them outside.)
 const LONG = 'for i in $(seq 1 293); do sleep 1; done; echo lectern-agy-bg-test';
+// Keep the command alive through the sidebar and quit checks, even on
+// slow CI. A bounded loop also exits if the test runner is interrupted.
+const release = '.finish-short';
+const SHORT = `for i in $(seq 1 60); do test -f ${release} && break; echo short $i; sleep 1; done; test -f ${release}`;
 const plans = {
-  SHORTBG: [{ text: 'Starting it.', calls: [command('for i in $(seq 1 8); do echo short $i; sleep 1; done', 'Short sleeper')] }, { text: 'It runs.' }],
+  SHORTBG: [{ text: 'Starting it.', calls: [command(SHORT, 'Short sleeper')] }, { text: 'It runs.' }],
   LONGBG: [{ text: 'Starting the long one.', calls: [command(LONG, 'Long sleeper')] }, { text: 'Long one runs.' }],
 };
 const until = async <T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 30000): Promise<T> => {
@@ -92,6 +98,10 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     // When the process started, to the second (this machine is the target).
     assert.ok(idle.nativeStartedAt !== undefined && idle.nativeStartedAt > before - 2000 && idle.nativeStartedAt <= Date.now(), `${idle.nativeStartedAt} vs ${before}`);
     assert.equal(idle.nativeStatus, 'idle');
+    // Until named, the index's preview can advance from "hello" to the
+    // next prompt between two reads. Give both consumers a stable title.
+    const title = 'Background command';
+    await backend.renameSession(workspace, id, title);
     await backend.sendMessage(workspace, id, 'SHORTBG now');
     await allow(id, 'It runs.');
     // The reply done, its command runs on: listed under the box, agy's "shell", the conversation idle, one shell running.
@@ -104,10 +114,11 @@ test('agy backend: background commands after the reply, in the sidebar, and acro
     const quitting = (await backend.runningSessions(workspace)).find(session => session.id === id);
     assert.deepEqual([quitting?.title, quitting?.status, quitting?.background, quitting?.paneId, quitting?.panePid],
       [listed?.title, 'idle', '1 个终端仍在运行', running.session.paneId, running.panePid]);
-    assert.notEqual(listed?.title, '新对话');
+    assert.equal(listed?.title, title);
     await assert.rejects(backend.closeSession(workspace, id, running.session.paneId!, running.panePid!, true));
     assert.equal((await read(id)).active, true);
-    // It ends: agy reports it, then nothing runs.
+    // Let it finish. agy reports it, then nothing runs.
+    await writeFile(join(folder.path, release), '');
     const ended = await until(async () => { const r = await read(id); return !agyRead(r)?.screen.busy && !agyRead(r)?.screen.tasks && shells('completed').length ? r : undefined; }, 'the command\'s end');
     assert.deepEqual([ended.nativeStatus, counts(ended).shells], ['idle', 0]);
     assert.equal((await backend.discover(workspace)).sessions.find(session => session.id === id)?.background, undefined);

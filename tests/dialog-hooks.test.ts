@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, constants, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { DialogHookStore, decodeDialogHookFile, decodeDialogHookFrame, dialogHookCommand, dialogHookDir, dialogHookPrefix,
-  dialogHookSettings, readDialogHooks, removeDialogHookDir, HOOK_READ_FILES } from '../src/backend/dialog-hooks';
+import { decodeDialogHookFrame, dialogHookCommand, dialogHookPrefix,
+  dialogHookSettings, readDialogHooks, removeDialogHookDir } from '../src/backend/dialog-hooks';
 import { launchSettings } from '../src/backend/launch-settings';
 
 const posix = { skip: process.platform === 'win32' ? 'POSIX shells; Windows runs no local commands' : false };

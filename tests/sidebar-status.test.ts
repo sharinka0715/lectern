@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, isActiveSidebarSession, prioritySidebarGroup, sessionSidebarState } from '../src/renderer/sidebar-status';
+import { aggregateSidebarState, compareActiveSidebarSessions, compareSidebarSessions, folderSidebarState, isActiveSidebarSession, isResumedSidebarSession, prioritySidebarGroup, sessionSidebarState } from '../src/renderer/sidebar-status';
 import { loadDesktopState } from '../src/renderer/desktop-state';
 import { ReplyReceipts } from '../src/renderer/sidebar-receipts';
 import { completedReplyOffset } from '../src/core/reply-completion';
-import type { NavigationSessionStatus, SessionInfo, SessionSnapshot } from '../src/shared/types';
+import type { NavigationSessionStatus, SessionInfo, SessionSnapshot, Workspace } from '../src/shared/types';
 
 const session: SessionInfo = { id: 'session', title: 'Conversation', path: '/history/session.jsonl', mapping: 'exact' };
 const snapshot: SessionSnapshot = { workspaceId: 'work', sessionId: session.id, messages: [], screen: '', status: 'idle' };
@@ -240,4 +240,62 @@ test('an open reader\'s observation gives way to discovery\'s reading of the scr
   assert.equal(sessionSidebarState(live, { observation: { ...observation, at: 3000 }, unread: true }).kind, 'working');
   assert.equal(sessionSidebarState({ ...live, statusAt: undefined }, { observation, unread: true }).kind, 'working');
   assert.equal(sessionSidebarState(live, { observation: { ...observation, at: undefined } }).kind, 'working');
+});
+
+test('reopening Codex uses a newer idle screen only with proof the replayed turn ended', () => {
+  const position = { inode: '1', offset: 120 };
+  const progress = { ...position, offset: 220, completedThrough: 200 };
+  const live = { ...session, paneId: '%3', status: 'idle' as const, statusAt: 2000, replyProgress: progress };
+  const replay = { ...snapshot, paneId: '%3', status: 'working' as const, navigationStatus: 'working' as const,
+    transcriptPosition: position, screenCapturedAt: new Date(1000).toISOString() };
+  const observation = { paneId: '%3', status: 'working' as const, at: 1000 };
+  const ended = sessionSidebarState(live, { snapshot: replay, observation, unread: true });
+  assert.deepEqual([ended.kind, ended.dot, ended.unread], ['idle', 'unread', true]);
+  for (const change of [
+    { statusAt: 900 }, { statusAt: undefined }, { paneId: '%4' }, { replyProgress: undefined },
+    { replyProgress: { ...progress, completedThrough: 120 } }, { replyProgress: { ...progress, completedThrough: undefined } },
+    { replyProgress: { ...progress, inode: '2' } }, { replyProgress: { ...progress, reset: true } },
+  ]) {
+    const current = sessionSidebarState({ ...live, ...change }, { snapshot: replay, unread: true });
+    assert.deepEqual([current.kind, current.dot, current.unread], ['working', 'working', true], JSON.stringify(change));
+  }
+  // A confirmed subsequent observation, a pending send and a dialog all retain their priority.
+  assert.equal(sessionSidebarState(live, { snapshot: replay, observation: { ...observation, at: 3000 } }).kind, 'working');
+  assert.equal(sessionSidebarState(live, { snapshot: { ...replay, navigationStatus: 'idle' } }).kind, 'working');
+  assert.equal(sessionSidebarState(live, { snapshot: { ...replay, status: 'waiting' } }).kind, 'waiting');
+});
+
+test('a folded merged project has the same dot as the full list, including hidden pages and stale history', () => {
+  const workspace: Workspace = { id: 'work', name: 'Project', kind: 'local', cwd: '/project' };
+  const other: Workspace = { ...workspace, id: 'other', agent: 'codex' };
+  const members = [workspace, other];
+  const saved = Array.from({ length: 5000 }, (_, i) => ({ ...session, id: 'old' + i }));
+  const unreadSessionIds = new Set(['old4999']);
+  const entries = { work: { unreadSessionIds }, other: { unreadSessionIds: new Set([session.id]) } };
+  for (const resumedOnly of [true, false]) {
+    for (const status of ['working', 'waiting', 'error', 'history', undefined] as const) {
+      const active = { ...snapshot, status: 'working' as const, paneId: '%5' };
+      const listed = (w: Workspace) => w === workspace ? [session, ...saved] : [
+        { ...session, status }, { ...session, id: 'new', paneId: '%1', status: 'idle' as const, background: 'busy' },
+      ];
+      let calls = 0;
+      const display = (w: Workspace, s: SessionInfo) => {
+        calls++;
+        return sessionSidebarState(s, {
+          unread: (w === workspace ? entries.work : entries.other).unreadSessionIds.has(s.id),
+          snapshot: w === workspace && s === session ? active : undefined,
+        });
+      };
+      const actual = folderSidebarState(members, entries, listed, display, resumedOnly, active);
+      assert.ok(calls <= 3, 'ordinary saved history should never build localized row labels');
+      const rows = members.flatMap(w => listed(w).flatMap(s => {
+        const state = display(w, s);
+        return !resumedOnly || isResumedSidebarSession(s, state) ? [state] : [];
+      }));
+      assert.equal(actual, aggregateSidebarState(rows));
+    }
+  }
+  assert.equal(folderSidebarState(members, { other: { error: 'offline' } }, () => [], () => assert.fail(), true), 'error');
+  assert.equal(folderSidebarState([workspace], entries, () => saved, () => assert.fail(), false), 'unread');
+  assert.equal(folderSidebarState([workspace], entries, () => saved, () => assert.fail(), true), undefined);
 });

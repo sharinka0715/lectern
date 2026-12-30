@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { configureDiagnostics, diagnostic, closeDiagnostics, flushDiagnostics, getDiagnosticsInfo, setDiagnosticContent, summarize } from '../src/diagnostics';
 import { runCommand } from '../src/backend';
+// @ts-expect-error: plain .mjs probe fixture without declarations
+import { commandWindows } from '../scripts/fixtures/command-windows.mjs';
 
 async function records(directory: string): Promise<any[]> {
   const files = (await readdir(directory)).filter(name => /^events\.\d+\.jsonl$/.test(name)).sort().reverse();
@@ -126,4 +128,88 @@ test('logging I/O failure is reported in info and never throws into the applicat
   assert.ok(getDiagnosticsInfo().droppedEvents > 0);
   assert.doesNotThrow(() => diagnostic.capture('jsonl', Buffer.from('ignored after failure')));
   await assert.doesNotReject(closeDiagnostics());
+}));
+
+test('incremental checkpoints match the complete JSON after streaming, replacement, prepend and rewind', async () => {
+  const { JsonArrayDigest } = await import('../src/diagnostics/json-array-digest');
+  const plain = new JsonArrayDigest(), full = new JsonArrayDigest('{"messages":');
+  const row = (n: number) => ({ n, text: '🙂 "行"\n' + n, tools: [{ content: '\udfff', absent: undefined }] });
+  const history = Array.from({ length: 300 }, (_, i) => row(i));
+  const rewound = history.slice(0, 100), appended = [...history, row(301)];
+  const edited = [...appended];
+  edited[33] = row(-33);
+  for (const rows of [[], [row(1)], [row(2), row(3)], history, history, appended, edited, [...edited].reverse(),
+    [row(-1), ...history], rewound, [...rewound, row(2)], []]) {
+    assert.deepEqual(plain.measure(rows), summarize(JSON.stringify(rows)));
+    for (const status of ['working', 'idle', '异常']) {
+      const expected = JSON.stringify({ messages: rows, status });
+      assert.deepEqual(full.measure(rows, `,"status":"${status}"}`), summarize(expected));
+    }
+  }
+});
+
+test('batched writes keep adjacent events ordered across rotation and a concurrent flush', () => fixture(async directory => {
+  configureDiagnostics({ directory, maxFileBytes: 4096, maxFiles: 40 });
+  const burst = (from: number) => {
+    for (let i = from; i < from + 120; i++) diagnostic.event('ordered', { index: i, text: '汉'.repeat(39) });
+  };
+  burst(0);
+  const first = flushDiagnostics();
+  burst(120);
+  await first;
+  const all = await records(directory);
+  assert.deepEqual(all.filter(e => e.event === 'ordered').map(e => e.data.index), Array.from({ length: 240 }, (_, n) => n));
+  assert.equal(getDiagnosticsInfo().droppedEvents, 0);
+  for (const file of await readdir(directory)) assert.ok((await stat(path.join(directory, file))).size <= 4096);
+}));
+
+test('appending a turn or just changing its status never reserializes a large settled row', async () => {
+  const { JsonArrayDigest } = await import('../src/diagnostics/json-array-digest');
+  const array = new JsonArrayDigest('{"messages":');
+  let calls = 0;
+  const heavy = { toJSON() { calls++; return { text: '工具输出'.repeat(40_000) }; } };
+  const first = [{ text: 'prompt' }, heavy];
+  array.measure(first, ',"status":"working"}');
+  assert.equal(calls, 1);
+  array.measure(first, ',"status":"idle"}');
+  array.measure([...first], ',"status":"error"}');
+  const second = [...first, { text: 'next' }, { text: 'partial' }];
+  array.measure(second);
+  array.measure([...second.slice(0, -1), { text: 'changed' }]);
+  assert.equal(calls, 1, 'the first answer is before the latest streaming pair');
+  const earlier = [{ text: 'previous page' }, ...second];
+  array.measure(earlier);
+  assert.equal(calls, 2, 'prepending rebuilds the hash');
+});
+
+test('large tool results keep array delimiters and exact UTF-8 lengths across digest chunks', async () => {
+  const { JsonArrayDigest } = await import('../src/diagnostics/json-array-digest');
+  const array = new JsonArrayDigest('{"messages":');
+  const row = (n: number) => ({ tools: [{ content: '你😀\n"'.repeat(n) }] });
+  const history = [row(2), row(30_000), row(50_000), row(0), row(2)];
+  for (const rows of [history, [...history, row(60_000)], history.slice(1), [history[2]], []]) {
+    const expected = JSON.stringify({ messages: rows, state: '完成' });
+    assert.deepEqual(array.measure(rows, ',"state":"完成"}'), summarize(expected));
+  }
+});
+
+test('long desktop probe counts complete commands once across a split character and two log rotations', () => fixture(async dir => {
+  const sample = commandWindows(dir);
+  const current = path.join(dir, 'events.000.jsonl'), first = path.join(dir, 'events.001.jsonl');
+  const line = (ms: number, transport = 'ssh', event = 'transport.command.request') => JSON.stringify({
+    event, timestamp: new Date(ms).toISOString(), context: { transport, commandTag: '刷新 🐾' },
+  }) + '\n';
+  const half = Buffer.from(line(201)), offset = half.indexOf('🐾') + 2;
+  await writeFile(current, Buffer.concat([Buffer.from(line(99) + line(100)), half.subarray(0, offset)]));
+  assert.deepEqual(await sample(100, 200), { ssh: 1, local: 0, tags: { 'ssh:刷新 🐾': 1 } });
+  await appendFile(current, half.subarray(offset));
+  await rename(current, path.join(dir, 'events.002.jsonl'));
+  await writeFile(first, line(260, 'local'));
+  await writeFile(current, line(300) + line(301) + line(280, 'local', 'transport.command.response'));
+  assert.deepEqual(await sample(201, 300), { ssh: 2, local: 1, tags: { 'ssh:刷新 🐾': 2, 'local:刷新 🐾': 1 } });
+  await appendFile(current, line(400));
+  assert.deepEqual(await sample(400, 500), { ssh: 1, local: 0, tags: { 'ssh:刷新 🐾': 1 } });
+  await rm(current);
+  await rm(first);
+  await assert.rejects(sample(501, 600), /rotation overtook/);
 }));

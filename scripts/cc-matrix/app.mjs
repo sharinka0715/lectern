@@ -4,7 +4,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { _electron, resizeWindow } from '../fixtures/electron.mjs';
 import { besideTaskList, closeSide, sidePanel } from '../fixtures/side-panel.mjs';
 import { SESSION_PREFIX } from './sandbox.mjs';
 
@@ -66,6 +65,8 @@ export async function writeWorkspaces(sandbox, folders) {
 }
 
 export async function launchApp(sandbox, { output, executable } = {}) {
+  // CI reads the scenario catalog before installing any desktop dependencies.
+  const { _electron, resizeWindow } = await import('../fixtures/electron.mjs');
   await mkdir(output, { recursive: true });
   // The scenarios' few text selectors are Chinese; pin the UI language (the sandbox LANG is en_US).
   const env = { ...sandbox.env, LECTERN_LOCALE: 'zh-CN', LECTERN_USER_DATA: sandbox.profile, LECTERN_LOG_DIR: path.join(output, 'diagnostics'), LECTERN_LOG_MAX_FILES: '40', LECTERN_DIAGNOSTIC_CONTENT: '1' };

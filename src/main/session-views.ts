@@ -1,4 +1,5 @@
-import { isValidViewSlot, type ResumeOptions, type SessionSnapshot, type SidebarStatusUpdate, type TerminalFrameEvent, type ViewSlot } from '../shared/types';
+import { isValidViewSlot, type ResumeOptions, type SessionInfo, type SessionSnapshot, type SidebarStatusUpdate, type TerminalFrameEvent, type ViewSlot } from '../shared/types';
+import { scopedViewSlot } from './window-manager';
 import { snapshotCompletionMeta } from '../shared/completion-meta';
 import { Controller } from './controller';
 import { t } from '../shared/i18n';
@@ -17,6 +18,8 @@ interface Reader {
   lastPaneId?: string;
   /** Read ahead because the user pointed at it; not shown yet. */
   speculative?: boolean;
+  /** Only discovered by the sidebar, never opened. */
+  automatic?: boolean;
 }
 
 // Conversations stay parsed after leaving a pane, until the app quits or the
@@ -31,6 +34,7 @@ const key = (workspace: string, session: string) => JSON.stringify([workspace, s
 // they share its JSONL cursor, input lock and terminal-control token.
 export class SessionViews {
   private readonly readers = new Map<string, Reader>();
+  private readonly hidden = new Set<ViewSlot>();
   // A folder save drops its readers. Keep only the goals of attached views when the target stayed the same.
   private readonly reopeningGoals = new Map<ViewSlot, { workspace: string; key: string; goal: NonNullable<SessionSnapshot['goal']> }>();
   private clock = 0;
@@ -47,8 +51,8 @@ export class SessionViews {
   /** Every reader's snapshots, shown or not (account usage, main/accounts-service.ts). */
   observer?: (snapshot: SessionSnapshot) => void;
 
-  constructor(private readonly primary: Controller, private readonly emit: (snapshot: SessionSnapshot) => void,
-    private readonly emitFrame: (event: TerminalFrameEvent) => void = () => {},
+  constructor(private readonly primary: Controller, private readonly emit: (snapshot: SessionSnapshot, views: ReadonlySet<ViewSlot>) => void,
+    private readonly emitFrame: (event: TerminalFrameEvent, views: ReadonlySet<ViewSlot>) => void = () => {},
     private readonly emitSidebarStatus: (update: SidebarStatusUpdate) => void = () => {}) {}
 
   private view(value: ViewSlot): ViewSlot {
@@ -69,6 +73,13 @@ export class SessionViews {
     if (!reader) throw new Error(t('main.conversationLeftPane'));
     return reader.controller;
   }
+  /** A new view of an already visible reader can join without a foreground
+   * event. Return its current snapshot only while that view is still attached. */
+  readWatchedSnapshot(workspace: string, session: string, view: ViewSlot) {
+    const reader = this.find(workspace, session);
+    if (!reader?.views.has(this.view(view))) throw new Error(t('main.conversationLeftPane'));
+    return reader.controller.currentSnapshot!;
+  }
   /** A pane closed its subagent column; nothing to do once the chat left the pane. */
   releaseSubagents(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.find(workspace, session)?.controller.releaseSubagents(this.view(view));
@@ -81,7 +92,9 @@ export class SessionViews {
    * history; one immediate read binds it to the resumed pane. */
   async resumeSession(workspace: string, session: string, nonce?: string, options: ResumeOptions = {}) {
     const k = key(workspace, session);
-    this.resumingUntil.set(k, Date.now() + 30_000);
+    const now = Date.now();
+    for (const [key, until] of this.resumingUntil) if (until <= now) this.resumingUntil.delete(key);
+    this.resumingUntil.set(k, now + 30_000);
     const existing = this.find(workspace, session);
     if (existing) existing.hasEmittedStatus = false;
     try {
@@ -113,7 +126,7 @@ export class SessionViews {
     const { workspaceId, sessionId, paneId, status, navigationStatus, navigationStatusDetail, sleeping, background, error } = snapshot;
     if (reader.key !== key(workspaceId, sessionId)) return;
     // When its screen was read: the sidebar weighs it against discovery's own reading of the screen (sidebar-status.ts).
-    // A CLI whose screen is read through its adapter (Codex CLI) leaves screenCapturedAt out: now, just after that read.
+    // A read with no sampled screen (e.g. launch) falls back to the time this observation was made.
     const captured = Date.parse(snapshot.screenCapturedAt ?? ''), at = Number.isFinite(captured) ? captured : Date.now();
     const meta = snapshotCompletionMeta(snapshot);
     const liveObs = !!(paneId && status !== 'connecting' && status !== 'offline');
@@ -175,9 +188,13 @@ export class SessionViews {
     const controller = this.primary.sibling();
     const reader: Reader = { key: key(workspace, session), controller, views: new Set(), terminals: new Set(), shownAt: ++this.clock };
     controller.setKept(this.open.has(reader.key));
-    controller.on('snapshot', (snapshot: SessionSnapshot) => { this.observer?.(snapshot); if (reader.views.size) this.emit(snapshot); });
+    controller.on('snapshot', (snapshot: SessionSnapshot) => {
+      if (this.readers.get(reader.key) !== reader) return;
+      this.observer?.(snapshot);
+      if (reader.views.size) this.emit(snapshot, reader.views);
+    });
     controller.on('sidebar-status', (snapshot: SessionSnapshot) => this.updateSidebarStatus(reader, snapshot));
-    controller.on('terminal-frame', (event: TerminalFrameEvent) => { if (reader.views.size) this.emitFrame(event); });
+    controller.on('terminal-frame', (event: TerminalFrameEvent) => { if (reader.terminals.size) this.emitFrame(event, reader.terminals); });
     controller.setBackground(background);
     this.readers.set(reader.key, reader);
     for (const [view, reopening] of this.reopeningGoals) {
@@ -216,6 +233,20 @@ export class SessionViews {
     if (!workspace || !session) return undefined;
     return this.find(workspace, session)?.controller.currentSnapshot;
   }
+  setWindowHidden(id: string, hidden: boolean) {
+    const left = scopedViewSlot(id, 'primary'), right = scopedViewSlot(id, 'secondary');
+    if (this.hidden.has(left) === hidden) return;
+    for (const slot of [left, right]) {
+      if (hidden) this.hidden.add(slot);
+      else this.hidden.delete(slot);
+    }
+    for (const reader of this.readers.values()) {
+      if (reader.views.has(left) || reader.views.has(right)) this.updateVisibility(reader);
+    }
+  }
+  private updateVisibility(reader: Reader) {
+    reader.controller.setWindowsHidden(reader.views.size > 0 && [...reader.views].every(view => this.hidden.has(view)));
+  }
   watch(workspace: string, session: string, view: ViewSlot = 'primary') {
     this.view(view);
     const readerKey = key(workspace, session), existing = this.readers.get(readerKey);
@@ -232,13 +263,15 @@ export class SessionViews {
     } else if (existing) {
       if (!existing.views.has(view)) this.release(view);
       existing.views.add(view);
-      existing.speculative = false;
+      existing.speculative = existing.automatic = false;
       existing.shownAt = ++this.clock;
+      this.updateVisibility(existing);
       existing.controller.setBackground(false);
       return existing.opening ?? Promise.resolve(existing.controller.currentSnapshot!);
     } else this.release(view);
     const reader = this.create(workspace, session, false, previousGoal);
     reader.views.add(view);
+    this.updateVisibility(reader);
     return reader.opening!;
   }
   /**
@@ -258,10 +291,30 @@ export class SessionViews {
     if (existing) this.forget(existing);
     const reader = this.create(workspace, session, false, previousGoal);
     for (const other of [view, ...elsewhere]) reader.views.add(other);
+    this.updateVisibility(reader);
     for (const other of terminals) reader.terminals.add(other);
     if (terminals.length) reader.controller.setTerminalVisible(workspace, session, true);
     this.trim();
     return reader.opening!;
+  }
+  /** Discovery already supplies idle pane status. Avoid opening up to six full transcripts
+   * per directory simply for listing them. Once both the reader and discovery agree that an
+   * automatically watched task settled, release its poller. Open tabs and transfers stay pinned. */
+  prefetchRunning(workspace: string, sessions: readonly SessionInfo[]) {
+    const busy = sessions.filter(s => s.paneId && (s.status !== 'idle' || s.sleeping || s.background || s.goalActive));
+    const live = new Set(busy.map(s => key(workspace, s.id)));
+    for (const reader of this.readers.values()) {
+      const s = reader.controller.currentSnapshot;
+      if (!reader.automatic || reader.opening || reader.views.size || this.open.has(reader.key)
+        || this.transferHolds.has(reader.key) || s?.workspaceId !== workspace || live.has(reader.key)) continue;
+      const settled = s.status === 'idle' && !s.sleeping && !s.background && !s.turnControls?.running && s.goal?.status !== 'active';
+      if (settled || s.status === 'error' || s.status === 'offline') this.forget(reader);
+    }
+    for (const s of busy.slice(0, 6)) {
+      if (this.readers.size >= cachedLimit) break;
+      if (!this.readers.has(key(workspace, s.id)) && !this.open.has(key(workspace, s.id)))
+        this.create(workspace, s.id, true).automatic = true;
+    }
   }
   /** Start reading a conversation that no pane shows yet: a running one, or
    * one the user points at (`speculative`), so opening it shows at once. */
@@ -291,6 +344,7 @@ export class SessionViews {
         reader.shownAt = ++this.clock;
         reader.controller.setBackground(true);
       }
+      this.updateVisibility(reader);
     }
     this.trim();
   }
@@ -320,17 +374,20 @@ export class SessionViews {
     for (const reader of this.readers.values()) {
       const kept = merged.has(reader.key);
       reader.controller.setKept(kept);
-      if (kept) reader.speculative = false;
+      if (kept) reader.speculative = reader.automatic = false;
     }
     if (!this.opening) this.opening = this.openKept(available).finally(() => { this.opening = undefined; });
   }
   releaseWindow(windowId: string) {
     this.openByWindow.delete(windowId);
-    const slots: ViewSlot[] = windowId === 'main' ? ['primary', 'secondary'] : [`${windowId}:primary`, `${windowId}:secondary`];
+    const slots = [scopedViewSlot(windowId, 'primary'), scopedViewSlot(windowId, 'secondary')];
     const merged = new Map<string, { workspace: string; session: string }>();
     for (const entries of this.openByWindow.values()) for (const [k, v] of entries) merged.set(k, v);
     this.open = merged;
-    for (const slot of slots) this.release(slot);
+    for (const slot of slots) {
+      this.release(slot);
+      this.hidden.delete(slot);
+    }
     for (const reader of [...this.readers.values()]) {
       if (!reader.views.size && this.openKnown && !this.open.has(reader.key) && !this.transferHolds.has(reader.key)) this.forget(reader);
     }
@@ -404,6 +461,8 @@ export class SessionViews {
     // No tab is open until a window says so again (readers still being started for tabs stop there).
     for (const timer of this.transferHolds.values()) clearTimeout(timer);
     this.transferHolds.clear();
+    this.resumingUntil.clear();
+    this.reopeningGoals.clear();
     this.open = new Map();
     this.openByWindow.clear();
     const views = new Set<ViewSlot>(['primary', 'secondary']);

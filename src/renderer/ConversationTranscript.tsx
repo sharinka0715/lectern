@@ -2,6 +2,7 @@ import { Component, createRef, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Laptop, Server } from "lucide-react";
 import type { ChatMessage, MessageAttachment, SessionSnapshot, TurnScan, Workspace } from "../shared/types";
 import { TurnRail } from "./TurnRail";
+import { GROUP_SIZE, groupOrigin, messageEdge, ParkedTranscript } from "./transcript-groups";
 import type { RailTurn } from "./turn-rail";
 import type { ArtifactTarget } from "./ArtifactDrawer";
 import type { LineRange } from "./artifact-paths";
@@ -19,7 +20,7 @@ import { anchorIndex, keepReading, readingAnchor, takeReading, type ReadingPosit
 import { reportDiagnostic } from "./diagnostics";
 import { ConversationClock } from "./conversation-zone";
 import "./content-fade.css";
-import { t } from '../shared/i18n';
+import { onLocaleChange, t } from '../shared/i18n';
 
 interface Props {
   workspace?: Workspace;
@@ -31,6 +32,7 @@ interface Props {
   resume?: boolean;
   replyDetail: ReplyDetail;
   showThinkingAsText: boolean;
+  working?: boolean;
   sleeping?: boolean;
   sleepDurationMs?: number;
   messages?: ChatMessage[];
@@ -124,6 +126,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private loading = false;
   private mounted = false;
   private resize?: ResizeObserver;
+  private readonly parked = new ParkedTranscript();
+  private origin?: ReturnType<typeof groupOrigin>;
   private observedContent?: Element | null;
   private observedDock?: HTMLElement | null;
   private bottomAnchor?: BottomAnchor;
@@ -158,10 +162,15 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
    * wraps (a narrower pane) moves only that edge, not what is shown: the place moves with it (keepPosition). */
   private readPlace?: { message: Element; offset: number; edge: number };
 
+  private unsubscribeLocale?: () => void;
+
   componentDidMount() {
     this.mounted = true;
+    // A kept transcript can keep the same props across a language change.
+    this.unsubscribeLocale = onLocaleChange(() => this.forceUpdate());
     // The pane reloads this conversation (retry, a reconnected machine, a saved folder): from its latest message.
     if (!this.props.resume && this.props.chat) takeReading(this.props.chat);
+    this.parked.check(this.viewport.current);
     this.scrollToLatest();
     this.props.onFollowLatest(true);
     const viewport = this.viewport.current;
@@ -172,7 +181,11 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
       // padding kept under the input area is not a resize.
       this.resize = new ResizeObserver(entries => {
         const viewChanged = entries.some(entry => entry.target === viewport || entry.target === this.observedDock);
-        if (viewChanged) this.fitDock();
+        this.parked.check(viewport);
+        if (viewChanged) {
+          this.fitDock();
+          this.parked.show(viewport);
+        }
         this.keepPosition(viewChanged);
       });
       this.resize.observe(viewport, { box: "border-box" });
@@ -188,9 +201,12 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     window.addEventListener("pointercancel", this.releasePointer);
     this.readTurnIndex();
     this.resumeReading();
+    this.parked.show(viewport);
+    this.parked.stream(viewport, !!this.props.working, this.props.messages?.length ?? 0);
   }
 
   componentWillUnmount() {
+    this.unsubscribeLocale?.();
     this.mounted = false;
     // The pane shows something else: where the reader is now (the messages are still laid out here) is kept for
     // its tab, or the place still to be restored. Nothing shown yet: what was kept stays.
@@ -206,6 +222,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     this.revealUuid = undefined;
     this.resize?.disconnect();
     this.fade?.dispose();
+    this.parked.park(this.viewport.current);
     this.endDockFade();
     this.observedContent = this.observedDock = undefined;
     window.removeEventListener("pointerup", this.releasePointer);
@@ -394,8 +411,14 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if (bottom <= box.top) return;
     let element = document.elementFromPoint(box.left + box.width / 2, bottom - 6);
     if (!element || element === viewport || element === this.observedContent || !viewport.contains(element)) {
-      const messages = [...viewport.getElementsByClassName("message")];
-      element = messages.filter(message => message.getBoundingClientRect().top < bottom).at(-1) ?? null;
+      const messages = viewport.getElementsByClassName("message");
+      let low = 0, high = messages.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (messages[mid].getBoundingClientRect().top < bottom) low = mid + 1;
+        else high = mid;
+      }
+      element = messages[low - 1] ?? null;
     }
     while (element && element.parentElement && element.parentElement !== viewport && getComputedStyle(element).display.startsWith("inline"))
       element = element.parentElement;
@@ -433,7 +456,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     let end = messages.length;
     while (first < end) {
       const middle = (first + end) >> 1;
-      if (messages[middle].getBoundingClientRect().bottom <= top) first = middle + 1;
+      if (messageEdge(messages[middle], "bottom", top) <= top) first = middle + 1;
       else end = middle;
     }
     const message = messages[first];
@@ -587,6 +610,8 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     // layout are not news: nothing fades. (A new chat's sent message, replaced by the saved one, is.)
     const head = (messages?: ChatMessage[]) => messages?.find(message => message.source !== "pending")?.id;
     const layoutChanged = replyLayoutChanged(previous, this.props);
+    if (layoutChanged || (previous.messages?.length ?? 0) - (this.props.messages?.length ?? 0) >= GROUP_SIZE)
+      this.parked.check(this.viewport.current, true);
     const quiet = layoutChanged || (previous.historyPage?.cursor ?? "") !== (this.props.historyPage?.cursor ?? "") ||
       (head(previous.messages) !== undefined && head(previous.messages) !== head(this.props.messages));
     this.fade?.flush(!quiet);
@@ -598,6 +623,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
     if ((page?.cursor ?? "") !== (now?.cursor ?? "") || !!page?.hasOlder !== !!now?.hasOlder) this.readTurnIndex();
     const viewport = this.viewport.current;
     if (!viewport) return;
+    this.parked.stream(viewport, !!this.props.working, this.props.messages?.length ?? 0);
     if (previous.messages === this.props.messages && !layoutChanged && previousState.error === this.state.error) {
       if (this.followLatest && this.fitDock()) {
         viewport.scrollTop = viewport.scrollHeight;
@@ -691,6 +717,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private onScroll = () => {
     const viewport = this.viewport.current;
     if (!viewport) return;
+    this.parked.show(viewport);
     const top = viewport.scrollTop;
     const upwards = top < this.lastScrollTop;
     this.lastScrollTop = top;
@@ -829,6 +856,47 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
   private openAttachment = (attachment: MessageAttachment) =>
     this.props.openArtifact(attachment.path ? { path: attachment.path } : { attachment });
 
+  // Reuse elements for unchanged rows. Stable group boundaries keep their
+  // parents, folds and selections in place across a history prepend.
+  private rowCache = new WeakMap<ChatMessage, { node: ReactNode; sleeping?: boolean; duration?: number }>();
+  private rowOptions?: string;
+  private messageRows(messages: ChatMessage[]) {
+    const { replyDetail, showThinkingAsText, turnTasks, onQuote } = this.props;
+    const options = JSON.stringify([replyDetail, showThinkingAsText, !!onQuote]);
+    if (options !== this.rowOptions) {
+      this.rowOptions = options;
+      this.rowCache = new WeakMap();
+    }
+    this.origin = groupOrigin(messages, this.origin);
+    const start = this.origin?.start ?? 0;
+    const groups: ReactNode[] = [];
+    let rows: ReactNode[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      const message = messages[i], last = i === messages.length - 1;
+      const sleeping = last ? this.props.sleeping : undefined, duration = last ? this.props.sleepDurationMs : undefined;
+      let row = this.rowCache.get(message);
+      if (!row || row.sleeping !== sleeping || row.duration !== duration) {
+        const node = <MessageDisplay key={message.id} message={message} replyDetail={replyDetail} showThinkingAsText={showThinkingAsText}
+          sleeping={sleeping} sleepDurationMs={duration}
+          onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onQuote={onQuote && this.quote} />;
+        this.rowCache.set(message, row = { node, sleeping, duration });
+      }
+      rows.push(row.node);
+      if (turnTasks?.id === message.id)
+        rows.push(<ConversationTaskList key={`${message.id}#tasks`} tasks={turnTasks.tasks} turn />);
+      if (last || (start + i + 1) % GROUP_SIZE === 0) {
+        groups.push(<div key={Math.floor((start + i) / GROUP_SIZE)} className="transcript-group">{rows}</div>);
+        rows = [];
+      }
+    }
+    // Keep one empty group ahead. Appending or withdrawing a turn across
+    // a boundary now adds/removes the actual messages in a mounted parent,
+    // so the fade observer can pair drafts and measure each departing row.
+    if (messages.length) groups.push(<div key={Math.floor((start + messages.length - 1) / GROUP_SIZE) + 1}
+      className="transcript-group" />);
+    return groups;
+  }
+
   shouldComponentUpdate(nextProps: Props, nextState: State): boolean {
     return nextState !== this.state || shouldTranscriptUpdate(this.props, nextProps);
   }
@@ -875,16 +943,7 @@ export class ConversationTranscript extends Component<Props, State, ScrollAnchor
             </div>}
             <ScrollHold.Provider value={this.holdPlace}><ArtifactReferenceScope workspace={workspace} sessionId={this.props.sessionId}>
               <RewindHandlerRefContext.Provider value={this.rewindRef}><RewindEnabledContext.Provider value={!!this.props.onRewind}>
-              {/* One flat list of keyed siblings: nested arrays would be keyed by position, and loading older messages
-                  (which moves every position) would mount every message again. */}
-              {messages?.flatMap((message, index) => {
-                const last = index === messages.length - 1;
-                const shown = <MessageDisplay key={message.id} message={message} replyDetail={this.props.replyDetail} showThinkingAsText={this.props.showThinkingAsText}
-                  sleeping={last ? this.props.sleeping : undefined} sleepDurationMs={last ? this.props.sleepDurationMs : undefined}
-                  onOpenPath={this.openPath} onOpenAttachment={this.openAttachment} onQuote={this.props.onQuote && this.quote} />;
-                return this.props.turnTasks?.id === message.id
-                  ? [shown, <ConversationTaskList key={`${message.id}#tasks`} tasks={this.props.turnTasks.tasks} turn />] : [shown];
-              })}
+              {messages && this.messageRows(messages)}
               </RewindEnabledContext.Provider></RewindHandlerRefContext.Provider>
             </ArtifactReferenceScope></ScrollHold.Provider>
             <ConversationTaskList tasks={this.props.tasks} />

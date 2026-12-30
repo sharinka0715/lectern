@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Eraser, GitFork, Loader2, MessageCircleQuestion, X } from 'lucide-react';
 import { btwText, type BtwLine, type BtwRun, type BtwState } from '../shared/btw';
 import type { TurnAction } from '../shared/turn-controls';
@@ -18,6 +18,12 @@ function AnswerLine({ line }: { line: BtwLine }) {
     {line.runs.map((run, i) => <span key={i} className={runClass(run)}>{run.text}</span>)}
   </div>;
 }
+
+// A busy main conversation can refresh several times a second. Answers
+// arrive as immutable line arrays independent of the main transcript.
+const AnswerLines = memo(function AnswerLines({ lines }: { lines?: BtwLine[] }) {
+  return <div className="btw-lines">{lines?.map((line, i) => <AnswerLine key={i} line={line}/>)}</div>;
+});
 
 /**
  * Claude Code's /btw side question over the input box, like its own panel: the question, its answer
@@ -58,7 +64,7 @@ export function BtwPanel({ state, busy, act }: { state?: BtwState; busy: boolean
       {exchange.status === 'asking' || exchange.status === 'answering' ? <p className="btw-note"><Loader2 size={13} className="rotating"/>{t(exchange.status === 'asking' ? 'composer.btwAsking' : 'composer.btwAnswering', words)}</p>
         : exchange.status === 'failed' ? <p className="btw-note btw-error">{exchange.error ?? t('composer.btwFailed')}</p>
         : exchange.status === 'cancelled' ? <p className="btw-note">{t('composer.btwCancelled')}</p>
-        : <div className="btw-lines">{(exchange.answer ?? []).map((line, i) => <AnswerLine key={i} line={line}/>)}</div>}
+        : <AnswerLines lines={exchange.answer}/>}
     </div>
     <footer>
       <span className="btw-hint">{exchange.forked ? t('composer.btwForked') : t(agent === 'agy' ? 'composer.btwHintAgy' : agent === 'codex' ? 'composer.btwHintCodex' : 'composer.btwHint')}</span>

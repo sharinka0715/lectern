@@ -44,7 +44,7 @@ export interface CliBackend {
 
   // Reading.
   /** The conversation's new records (Claude Code shaped), its pane and status, and its screen as `cli` (CliRead). */
-  readSession(workspace: Workspace, sessionId: string, again?: boolean, listSubagents?: boolean, activityTargets?: ActivityReadTarget[]): Promise<ReadResult>;
+  readSession(workspace: Workspace, sessionId: string, again?: boolean, listSubagents?: boolean, activityTargets?: ActivityReadTarget[], signal?: AbortSignal): Promise<ReadResult>;
   readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage>;
   /** The last goal record before the first page, if any (controller.ts probeGoal). */
   readGoalBefore?(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<import('../core/jsonl').JsonRecord | undefined>;
@@ -53,9 +53,10 @@ export interface CliBackend {
   /** A window of a background command's output. */
   readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead>;
   listSubagents(workspace: Workspace, sessionId: string): Promise<SubagentFile[]>;
-  readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead>;
+  readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor, signal?: AbortSignal): Promise<SubagentRead>;
   readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage>;
   /** Forget where the conversation's reads were: the next read starts over (a reload, a retry). */
+  invalidateWorkspace(workspaceId: string): void;
   resetRead(workspaceId: string, sessionId: string): void;
   /** What it leaves on the machines it read to tidy as the app quits (Codex's .zst copies). */
   dispose?(): Promise<void>;

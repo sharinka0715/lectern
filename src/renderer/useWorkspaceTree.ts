@@ -1,18 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { setDisplayVisible } from "./display-clock";
 import type { SessionInfo, SessionSnapshot, Workspace, WorkspaceDiscovery } from "../shared/types";
-import { forgetTreeReceipts, observeTreeSessions, onReceiptChange, readTreeSession, workspaceReceipts } from './sidebar-receipts';
+import { flushTreeReads, forgetTreeReceipts, observeTreeSessions, onReceiptChange, readTreeSession, workspaceReceipts } from './sidebar-receipts';
 import {
   discoveryLane,
   plannedReads,
   WorkspaceDiscoveryCache,
   type WorkspaceDiscoveryState,
 } from "./workspace-discovery-cache";
+import { finishedSinceReplay, type SidebarSnapshot } from "./sidebar-status";
 import { reportDiagnostic } from "./diagnostics";
 import { machineDisconnected, reportMachineResult } from "./ssh-machines";
 import { noteFolderRead } from "./host-tools";
 import { desktopState, setSidebarFolds, useDesktopState } from "./desktop-state";
 
-// Both split views can have an in-flight directory scan when a sidebar edit finishes.
+/** Sidebar rows use a pane's state, never its transcript. Ignore a new clock sample
+ * or streaming offset unless it changes which of the two screen readings wins. */
+export function useSidebarSnapshot(snapshot: SessionSnapshot | undefined,
+  states: Record<string, WorkspaceDiscoveryState>): SidebarSnapshot | undefined {
+  const rows = snapshot && states[snapshot.workspaceId]?.data?.sessions;
+  const row = useMemo(() => rows?.find(item => item.id === snapshot?.sessionId), [rows, snapshot?.sessionId]);
+  const stale = snapshot && row && finishedSinceReplay(row, snapshot);
+  const counts = snapshot?.backgroundWork;
+  return useMemo(() => {
+    if (!snapshot) return;
+    const { workspaceId, sessionId, status, paneId, navigationStatus, navigationStatusDetail, sleeping,
+      background, backgroundWork, error, screenCapturedAt, transcriptPosition } = snapshot;
+    return { workspaceId, sessionId, status, paneId, navigationStatus, navigationStatusDetail, sleeping,
+      background, backgroundWork, error, ...(stale && { screenCapturedAt, transcriptPosition }) };
+  }, [snapshot?.workspaceId, snapshot?.sessionId, snapshot?.paneId, snapshot?.status, snapshot?.navigationStatus,
+    snapshot?.navigationStatusDetail, snapshot?.sleeping, snapshot?.background, snapshot?.error, counts?.agents,
+    counts?.shells, counts?.monitors, counts?.workflows, counts?.schedules, counts?.unknownShells,
+    stale && snapshot?.screenCapturedAt, stale && snapshot?.transcriptPosition]);
+}
+
+// Multiple views can have an in-flight directory scan when a sidebar edit finishes.
 const onRename = new Set<(workspaceId: string, session: SessionInfo) => void>();
 export async function renameTreeSession(workspaceId: string, sessionId: string, title: string) {
   const updated = await window.desktop.renameSession(workspaceId, sessionId, title);
@@ -27,16 +49,25 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
   const [receiptRevision, setReceiptRevision] = useState(0);
   useEffect(() => onReceiptChange(() => setReceiptRevision(n => n + 1)), []);
   const [readable, setReadable] = useState(false);
-  useEffect(() => window.desktop?.onWindowReadable(setReadable), []);
+
   const readingWorkspace = workspaces.find(w => w.id === reading?.workspaceId);
   const position = reading?.transcriptPosition;
+  const streaming = reading?.status === 'working' && !reading.sleeping && reading.messages.at(-1)?.status === 'streaming';
+  useEffect(() => {
+    if (!readable || !readingWorkspace || !reading?.sessionId) return;
+    window.addEventListener('pagehide', flushTreeReads);
+    return () => {
+      window.removeEventListener('pagehide', flushTreeReads);
+      flushTreeReads();
+    };
+  }, [readable, readingWorkspace?.id, reading?.sessionId]);
   useEffect(() => {
     // A selected tab is not a receipt. Wait for a consumed snapshot in the
-    // active split, including on refocus without a subsequent transcript write.
+    // active window, including on refocus without a subsequent transcript write.
     if (readable && readingWorkspace && reading && position && reading.status !== 'connecting' && reading.status !== 'offline') {
-      readTreeSession(readingWorkspace, reading.sessionId, position);
+      readTreeSession(readingWorkspace, reading.sessionId, position, streaming);
     }
-  }, [readable, readingWorkspace, reading?.sessionId, reading?.status, position?.inode, position?.offset]);
+  }, [readable, readingWorkspace, reading?.sessionId, reading?.status, position?.inode, position?.offset, streaming]);
   const [states, setStates] = useState<Record<string, WorkspaceDiscoveryState>>(
     {},
   );
@@ -57,6 +88,15 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
   const visibleRef = useRef(visible);
   const focusRef = useRef(focus);
   const tickRef = useRef<(() => void) | undefined>(undefined);
+  const shownRef = useRef(true);
+  useEffect(() => window.desktop?.onWindowReadable((focused, shown) => {
+    setReadable(focused);
+    if (!remember) return;
+    setDisplayVisible(shown);
+    if (shownRef.current === shown) return;
+    shownRef.current = shown;
+    if (shown) tickRef.current?.();
+  }), [remember]);
   workspacesRef.current = workspaces;
   visibleRef.current = visible;
   focusRef.current = focus;
@@ -176,6 +216,12 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
   useEffect(() => {
     const apply = (id: string, session: SessionInfo) => cacheRef.current?.applyRenamedSession(id, session);
     onRename.add(apply);
+    const stopFollowing = remember ? window.desktop?.onFolderReadStarted((id, startedAt) => {
+      const ws = workspacesRef.current.find(item => item.id === id);
+      if (!ws || (ws.kind === "ssh" && machineDisconnected(ws))) return;
+      void cache().follow(id, startedAt, () =>
+        window.desktop.joinFolderRead(ws, workspaceReceipts(ws).receipts.baselines()));
+    }) : undefined;
     const tick = () => {
       if (!remember || !window.desktop) return;
       // Even collapsed/never-expanded projects participate. Never fill the
@@ -184,12 +230,13 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
       const entries = cache();
       const reachable = workspacesRef.current.filter(ws => ws.kind !== "ssh" || !machineDisconnected(ws));
       for (const id of plannedReads(reachable, id => entries.get(id), { now: Date.now(), slots: laneSlots,
-        expanded: expandedRef.current, visible: visibleRef.current, focus: focusRef.current })) void refresh(id);
+        expanded: expandedRef.current, visible: visibleRef.current, focus: focusRef.current, hidden: !shownRef.current })) void refresh(id);
     };
     tickRef.current = tick;
     tick();
     const timer = setInterval(tick, 2000);
     return () => {
+      stopFollowing?.();
       onRename.delete(apply);
       tickRef.current = undefined;
       clearInterval(timer);
@@ -205,12 +252,14 @@ export function useWorkspaceTree(workspaces: Workspace[], visible: boolean, reme
       const entry = states[ws.id];
       if (!entry?.data) continue;
       const { receipts } = workspaceReceipts(ws);
-      next[ws.id] = { ...entry, unreadSessionIds: new Set(entry.data.sessions.filter(s => receipts.unread(s.id)).map(s => s.id)) };
+      next[ws.id] = { ...entry, unreadSessionIds: receipts.unreadFor(entry.data.sessions) };
     }
     return next;
   }, [states, workspaces, receiptRevision]);
   return {
     states: treeStates,
+    // Receipt-only updates do not affect tab titles or completion evidence.
+    discoveryStates: states,
     expanded,
     readable,
     refresh,

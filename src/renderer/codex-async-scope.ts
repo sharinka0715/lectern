@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { ChatMessage, ToolBlock } from '../shared/types';
-import { asyncQuestionKey, asyncWords, type AsyncQuestionAction, type AsyncQuestionTarget, type CodexAsyncSnapshot } from '../shared/codex-async';
+import { asyncAsked, asyncQuestionKey, asyncWords, type AsyncQuestionAction, type AsyncQuestionTarget, type CodexAsyncSnapshot } from '../shared/codex-async';
 
 /** What the cards of Codex CLI's non-blocking questions (AnsweredQuestionCard.tsx) need beyond their own call: the
  * conversation's answers, the live state, and a way to answer. App.tsx provides it for the conversation shown. */
@@ -20,18 +20,7 @@ export interface CodexAsyncScope {
 }
 export const CodexAsyncContext = createContext<CodexAsyncScope | undefined>(undefined);
 
-/** A card's call: its questions (title, suggested answers, place in the call); undefined for any other tool. */
-export function asyncAsked(tool: Pick<ToolBlock, 'input'>): { question: string; options: string[]; index: number }[] | undefined {
-  try {
-    const input = JSON.parse(tool.input) as { async?: unknown; questions?: unknown };
-    if (input.async !== true || !Array.isArray(input.questions)) return undefined;
-    return input.questions.flatMap((item, at) => {
-      const { question, options, index } = (item ?? {}) as { question?: unknown; options?: unknown; index?: unknown };
-      return typeof question === 'string' ? [{ question, index: Number.isSafeInteger(index) ? index as number : at,
-        options: Array.isArray(options) ? options.flatMap(option => typeof option?.label === 'string' ? [option.label as string] : []) : [] }] : [];
-    });
-  } catch { return undefined; }
-}
+export { asyncAsked };
 const asyncCard = (tool: ToolBlock) => tool.name === 'AskUserQuestion' && tool.input.includes('"async":true') && !!asyncAsked(tool);
 
 /** The answers the conversation's prompts carry, and the cards a later prompt (not an answer) superseded. */

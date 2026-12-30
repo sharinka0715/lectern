@@ -241,9 +241,13 @@ export class TextFades {
       const md = target?.closest('.markdown');
       if (md) this.blockCache.delete(md);
       if (!this.splits.size && isArtifactLinkMutation(record as unknown as Parameters<typeof isArtifactLinkMutation>[0])) continue;
-      if (target?.classList.contains('conversation')) {
+      if (target?.classList.contains('conversation') || target?.classList.contains('transcript-group')) {
         // A new message: what it shows now fades in with it, what comes later fades as text.
-        if (live) for (const node of record.addedNodes) if (node instanceof Element && node.classList.contains('message')) touched.add(node);
+        if (live) for (const node of record.addedNodes) if (node instanceof Element) {
+          if (node.classList.contains('message')) touched.add(node);
+          if (node.classList.contains('transcript-group'))
+            for (const child of node.querySelectorAll(':scope > .message')) touched.add(child);
+        }
       } else if (touchesReplyMarkdown(record)) {
         const message = target?.closest('.message');
         if (message) touched.add(message);

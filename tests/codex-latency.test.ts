@@ -20,8 +20,13 @@ const plans = { ...DEMO_PLANS, long: [{ chunks: Array.from({ length: 10 }, (_, i
 test('codex over a slow link: send, queue, stop, an approval and /quit, each once', { skip: skipWithoutCodex, timeout: 400_000 }, async () => {
   const world = await codexWorld({ tmux: 'cxlatency', fake: { plans } });
   const transport = new Transport(undefined, {});
+  const commands: string[] = [];
   const slow = new Proxy(transport, { get: (target, key) => key === 'run'
-    ? async (...args: Parameters<Transport['run']>) => { await new Promise(resolve => setTimeout(resolve, ROUND_TRIP_MS)); return target.run(...args); }
+    ? async (...args: Parameters<Transport['run']>) => {
+      commands.push(args[2]?.tag ?? '');
+      await new Promise(resolve => setTimeout(resolve, ROUND_TRIP_MS));
+      return target.run(...args);
+    }
     : Reflect.get(target, key) });
   const backend = new CodexBackend(slow, (...args) => ['tmux', '-L', 'cxlatency', ...args].map(q).join(' '), world.sandbox.binary);
   const workspace: Workspace = { id: 'codex-slow', name: 'work', kind: 'local', cwd: world.sandbox.work, agent: 'codex' };
@@ -37,7 +42,11 @@ test('codex over a slow link: send, queue, stop, an approval and /quit, each onc
     const { id } = await backend.createSession(workspace);
     display = new MessageDisplay(id);
     await idle(id);
+    commands.length = 0;
     await backend.sendMessage(workspace, id, 'first over a slow link');
+    // A redraw can require another capture. Session verification itself costs no extra round trip.
+    assert.equal(commands.includes('codex.panes'), false);
+    assert.deepEqual(commands.filter(tag => tag !== 'codex.capture'), ['codex.input_observe', 'codex.paste', 'codex.keys']);
     await until(async () => (await read(id), display.getMessages().some(message => message.role === 'assistant' && message.text === 'REPLY to: first over a slow link') || undefined), 'the first reply', 60_000);
     // During a reply: queued with Tab, sent after it as a turn of its own (once).
     await idle(id);

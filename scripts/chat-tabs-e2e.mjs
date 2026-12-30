@@ -1,7 +1,7 @@
 // Run after npm run build. An optional first argument selects a packaged Electron executable.
 // Conversation tabs: a click in the sidebar opens a tab (or shows its tab), tabs switch the
 // pane, × and the middle button close them (the neighbour shows), Ctrl+Tab steps through them,
-// drags reorder them and move them to the other pane, the last tab of a pane closes it, and
+// drags reorder them, a tab can move to a new window, and
 // the tabs come back after a restart. Preview tabs (UI v3 T02): a single click opens the pane's
 // one preview tab, replaced by the next; a double click, Enter, the middle button, the command
 // center, a drag, typing or Keep Open in its menu keep it; it stays a preview across a restart; the
@@ -61,7 +61,7 @@ async function expectTabs(view, want, shown, why) {
   const read = () => page.evaluate(view => {
     const tabs = [...document.querySelectorAll(`.window-tabs .chat-tab[data-pane="${view}"]`)];
     return { names: tabs.map(tab => tab.querySelector('.chat-tab-title')?.textContent),
-      shown: tabs.find(tab => tab.hasAttribute('data-shown') || tab.hasAttribute('data-split-secondary'))?.querySelector('.chat-tab-title')?.textContent ?? null };
+      shown: tabs.find(tab => tab.hasAttribute('data-shown'))?.querySelector('.chat-tab-title')?.textContent ?? null };
   }, view);
   const expected = { names: want.map(chatTitle), shown: shown && chatTitle(shown) };
   let got;
@@ -72,6 +72,9 @@ async function expectTabs(view, want, shown, why) {
 }
 /** Drags `from` over `to` and drops it there, `at` of the way across. */
 async function drag(from, to, at = 0.25) {
+  // The previous tab switch may still be animating a reorder. Wait for
+  // stable geometry without moving the pointer or starting a second drag.
+  await Promise.all([from, to].map(tab => tab.hover({ trial: true })));
   const a = await from.boundingBox(), b = await to.boundingBox();
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();

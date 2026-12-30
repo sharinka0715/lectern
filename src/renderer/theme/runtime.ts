@@ -211,7 +211,7 @@ export function bundledFontsReady(limit = 1500): Promise<void> {
 export function installThemeRuntime(): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key === themesKey || event.key === null) storeChanged();
-    if (event.key === desktopPreferencesKey || event.key === null) reloadDesktopThemePreferences();
+    if (event.key === desktopPreferencesKey || event.key === null) reloadDesktopThemePreferences(event);
   };
   const offDesktop = subscribeDesktop(() => {
     if (desktopState().colorTheme !== handledThemeId) applyActiveTheme();

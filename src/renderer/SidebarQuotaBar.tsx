@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onDisplayTick } from "./display-clock";
 import { createPortal } from "react-dom";
 import { Check, RefreshCw, X } from "lucide-react";
 import type { CliKind } from "../shared/cli-kinds";
@@ -234,9 +235,7 @@ export function SidebarQuotaBar({
   );
 
   useEffect(() => {
-    const interval = openTab ? 30_000 : 60_000;
-    const id = setInterval(() => setNow(Date.now()), interval);
-    return () => clearInterval(id);
+    return onDisplayTick(openTab ? 30_000 : 60_000, setNow);
   }, [openTab]);
 
   const zone = useMemo(

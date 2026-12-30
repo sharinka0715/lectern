@@ -76,8 +76,19 @@ export class ModelCatalogs extends EventEmitter {
     return { status: 'loading' };
   }
 
-  isChangeFor(workspace: Workspace, changed: unknown, file: string | null = null): boolean {
-    return changed === this.get(workspace, file);
+  // A catalog can back many tabs. Keep the subscribers scoped to its machine,
+  // CLI and settings file so that an unrelated probe never wakes these tabs.
+  private readonly subscribers = new WeakMap<CatalogEntry, Set<() => void>>();
+  subscribe(workspace: Workspace, file: string | null, notify: () => void) {
+    const entry = this.entry(workspace, file);
+    let listeners = this.subscribers.get(entry);
+    if (!listeners) this.subscribers.set(entry, listeners = new Set());
+    listeners.add(notify);
+    return () => { listeners.delete(notify); };
+  }
+  private notify(entry: CatalogEntry) {
+    const listeners = this.subscribers.get(entry);
+    if (listeners) for (const listener of [...listeners]) listener();
   }
 
   /** The cached list, or one probe shared by every concurrent caller. */
@@ -93,14 +104,14 @@ export class ModelCatalogs extends EventEmitter {
     const loading = this.probe(workspace, entry, file).finally(() => {
       entry.loading = undefined;
       if (this.closed) return;
-      this.emit('change', entry);
+      this.notify(entry);
       if (entry.again) {
         entry.again = false;
         void this.start(workspace, entry, file).catch(() => {});
       }
     });
     entry.loading = loading;
-    this.emit('change', entry);
+    this.notify(entry);
     return loading;
   }
 
@@ -192,7 +203,7 @@ export class ModelCatalogs extends EventEmitter {
     entry.error = undefined;
     entry.catalog = catalog;
     entry.rowIds = catalog.models.map((_, index) => entry.rowIds[index] ?? randomUUID());
-    this.emit('change', entry);
+    this.notify(entry);
     this.emit('updated', entry);
   }
 
@@ -210,7 +221,7 @@ export class ModelCatalogs extends EventEmitter {
       entry.generation += 1;
       entry.catalog = undefined;
       entry.error = undefined;
-      this.emit('change', entry);
+      this.notify(entry);
     }
   }
 

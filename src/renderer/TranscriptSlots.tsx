@@ -4,13 +4,29 @@
 // what came meanwhile as a small update. A transcript not shown is rendered into a detached element (no layout, no
 // style work, out of every document query) inside <Activity mode="hidden"> (its effects and observers are let go
 // until it shows again: ConversationTranscript keeps the reader's place on the way out and restores it on the way
-// back, reading-position.ts). At most MAX_PARKED per pane, the most recently shown: an older one mounts afresh.
+// back, reading-position.ts). Keep recent views that fit both budgets. An evicted view mounts afresh.
 import { Activity, useLayoutEffect, useRef, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { AgentContext } from "./agents";
 import type { AgentKind } from "./desktop-state";
 
 export const MAX_PARKED = 20;
+// A code block with highlighted tokens can create more DOM than hundreds
+// of plain replies. Charge actual element counts, once a view leaves the
+// foreground. The main reader still owns all loaded pages after eviction.
+export const MAX_PARKED_ELEMENTS = 60_000;
+export function parkedKeys(recent: ReadonlyArray<readonly [string, { elements: { length: number } }]>) {
+  let remaining = MAX_PARKED_ELEMENTS;
+  const keys: string[] = [];
+  for (const [key, item] of recent) {
+    const size = item.elements.length;
+    if (size > remaining) continue;
+    keys.push(key);
+    remaining -= size;
+    if (keys.length === MAX_PARKED) break;
+  }
+  return keys;
+}
 
 export interface TranscriptSlot {
   /** The element the transcript renders into: in the pane while shown, detached otherwise. */
@@ -21,6 +37,9 @@ export interface TranscriptSlot {
   /** The transcript as last shown with its own snapshot: what shows while it is kept, and again at first. */
   element?: ReactElement;
   shownAt: number;
+  /** A live collection, updated by the browser on subtree changes. Reading its
+   * length needs no layout and an unchanged detached tree can reuse the count. */
+  elements: HTMLCollection;
 }
 export type TranscriptSlots = Map<string, TranscriptSlot>;
 
@@ -32,7 +51,7 @@ export function slotOf(slots: TranscriptSlots, key: string, chat: string | undef
   if (!slot) {
     const host = document.createElement("div");
     host.className = "transcript-slot";
-    slots.set(key, slot = { host, chat, agent, shownAt: 0 });
+    slots.set(key, slot = { host, chat, agent, shownAt: 0, elements: host.getElementsByTagName('*') });
   }
   return slot;
 }
@@ -56,8 +75,8 @@ export function TranscriptSlotsView({ slots, live, keep, kept }: {
   kept: (chat: string, key: string) => boolean;
 }) {
   const shownSlot = slotOf(slots, live.key, live.chat, live.agent);
-  const parked = [...slots].filter(([key, slot]) => key !== live.key && slot.element && slot.chat && kept(slot.chat, key))
-    .sort(([, a], [, b]) => b.shownAt - a.shownAt).slice(0, MAX_PARKED).map(([key]) => key);
+  const parked = parkedKeys([...slots].filter(([key, slot]) => key !== live.key && slot.element && slot.chat && kept(slot.chat, key))
+    .sort(([, a], [, b]) => b.shownAt - a.shownAt));
   const rendered = new Set([live.key, ...parked]);
   useLayoutEffect(() => {
     shownSlot.shownAt = ++clock;

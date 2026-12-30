@@ -2,9 +2,8 @@ name: claude-code-compat
 # Lectern against real Claude Code releases with a loopback fake Anthropic API: no
 # model requests, no secrets. The releases are read from the npm registry at run time
 # (scripts/cc-matrix/versions.mjs): those the stable, latest and next dist-tags point
-# at, each once. Each release runs in two jobs side by side, each with half of the
-# scenarios (--shard, scripts/cc-matrix/shards.mjs); the report job puts the halves
-# together and fails when any job failed or reported nothing.
+# at, each once. The planner assigns one job per nonempty shard (two for
+# the full suite). The report job verifies each release against the plan.
 #
 # It runs when release.yml calls it for a pushed v* tag (the release only
 # publishes if every version passes) or by hand from the Actions tab.
@@ -46,6 +45,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      catalog: ${{ steps.pick.outputs.catalog }}
+      plan: ${{ steps.pick.outputs.plan }}
+      shards: ${{ steps.pick.outputs.shards }}
+      count: ${{ steps.pick.outputs.count }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,7 +59,8 @@ jobs:
       - id: pick
         env:
           CC_MATRIX_VERSIONS: ${{ inputs.versions }}
-        run: echo "matrix=$(node scripts/cc-matrix/versions.mjs --json)" >> "$GITHUB_OUTPUT"
+          CC_MATRIX_SCENARIOS: ${{ inputs.scenarios }}
+        run: node scripts/cc-matrix/plan.mjs >> "$GITHUB_OUTPUT"
 
   compat:
     needs: versions
@@ -68,8 +72,8 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.versions.outputs.matrix) }}
-        shard: [1, 2]
-    name: claude-code ${{ matrix.version }} (${{ matrix.shard }}/2)
+        shard: ${{ fromJSON(needs.versions.outputs.shards) }}
+    name: claude-code ${{ matrix.version }} (${{ matrix.shard }}/${{ needs.versions.outputs.count }})
     env:
       CC_MATRIX_CACHE: ${{ github.workspace }}/../cc-versions
     steps:
@@ -101,8 +105,10 @@ jobs:
       - run: npm run bundle
       - name: Compatibility matrix
         env:
+          CC_MATRIX_CATALOG: ${{ needs.versions.outputs.catalog }}
+          CC_MATRIX_VERSION_TIMEOUT: '1440'  # same budget for a selected subset running as 1/1
           CC_MATRIX_SCENARIOS: ${{ inputs.scenarios }}
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' npm run test:cc-matrix -- --versions ${{ matrix.version }} --shard ${{ matrix.shard }}/2 --output test-results/cc-matrix
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' npm run test:cc-matrix -- --versions ${{ matrix.version }} --shard ${{ matrix.shard }}/${{ needs.versions.outputs.count }} --output test-results/cc-matrix
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -125,12 +131,13 @@ jobs:
         with:
           pattern: cc-matrix-*
           path: artifacts
-      # One column per release (its two shards together); fails when a release or a shard failed or is missing.
+      # Verify the releases, shards, scenarios and features before combining the columns.
       - env:
           VERSIONS: ${{ needs.versions.outputs.matrix }}
+          PLAN: ${{ needs.versions.outputs.plan }}
         run: |
           shopt -s nullglob
-          node scripts/cc-matrix/report.mjs merge test-results/cc-matrix --versions "$VERSIONS" --shards 2 artifacts/*/report.json >> "$GITHUB_STEP_SUMMARY"
+          node scripts/cc-matrix/report.mjs merge test-results/cc-matrix --versions "$VERSIONS" --plan "$PLAN" artifacts/*/report.json >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v7
         with:

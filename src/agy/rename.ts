@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { checkedBufferLoad } from '../backend/paste-buffer';
 import type { Transport } from '../backend/transport';
 import { quoteShell as q } from '../backend/transport';
 import type { Workspace } from '../shared/types';
@@ -53,9 +54,10 @@ exit 1`;
       if (parsed.dialog?.kind === 'trust') throw new Error(t('backend.renameNeedsTrust', agentWords('agy')));
       if (!sent && parsed.composer?.empty && !parsed.busy && !parsed.dialog) {
         receipts = renameReceipts(text, title);
-        const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
-        await transport.run(workspace, `${tmux} load-buffer -b ${buffer} - && ${tmux} paste-buffer -p -d -b ${buffer} -t rename:`,
-          { tag: 'agy.rename.paste', input: `/rename ${title}` });
+        const buffer = `lectern-agy-${randomUUID()}`, input = `/rename ${title}`;
+        const load = checkedBufferLoad((...args) => tmux + ' ' + args.map(q).join(' '), buffer, Buffer.byteLength(input));
+        await transport.run(workspace, `${load} && ${tmux} paste-buffer -p -d -b ${buffer} -t rename:`,
+          { tag: 'agy.rename.paste', input });
         const want = squash(`/rename ${title}`);
         for (let attempt = 0; ; attempt++) {
           const box = parseAgyScreen(await screen()).composer;

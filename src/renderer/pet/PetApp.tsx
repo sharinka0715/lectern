@@ -5,7 +5,7 @@ import {
   petKindLabels, petSizes, petTargetKey,
   type PetEvent, type PetLayout, type PetScreenPoint, type PetSessionItem, type PetTarget, type PetWindowAPI, type PetWindowState,
 } from '../../shared/pet';
-import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationPointerLeave, animationReduced, animationWave, createAnimation } from './animation';
+import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationPointerLeave, animationReduced, animationWave, createAnimation, nextFrameMs } from './animation';
 import { clearBubbles, createBubbles, receiveBubbles, reminderStatus, visibleBubbles } from './bubbles';
 import { classifyPetClick, doubleClickWindowMs } from './clicks';
 
@@ -99,27 +99,38 @@ export function PetApp() {
   const items = useMemo(() => state?.summary.items.filter(item => item.group === 'active' || item.group === 'open') ?? [], [state]);
   const current = reminders[0];
   const panelKind = panelOpen ? 'conversations' : current ? 'reminders' : undefined;
+  const reschedule = useRef<() => void>(() => {});
   const drawFrame = () => {
+    reschedule.current();
     const { row, frame } = animation.current;
     setFrame(current => current.row === row && current.frame === frame ? current : { row, frame });
   };
 
   useEffect(() => {
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
-    let last = performance.now(), request = 0, first = true;
-    const tick = (now: number) => {
-      const previous = animation.current;
-      animation.current = advanceAnimation(previous, now - last);
-      last = now;
-      if (animation.current.row !== previous.row || animation.current.frame !== previous.frame) drawFrame();
-      request = requestAnimationFrame(tick);
+    let last = performance.now(), timer = 0, first = true;
+    let scheduled = animation.current;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      scheduled = animation.current;
+      if (document.hidden || motion.matches) return;
+      timer = window.setTimeout(() => {
+        const now = performance.now();
+        animation.current = advanceAnimation(animation.current, now - last);
+        last = now;
+        schedule();
+        drawFrame();
+      }, nextFrameMs(scheduled));
     };
     const visibility = () => {
-      cancelAnimationFrame(request);
-      if (!document.hidden && !motion.matches) {
-        last = performance.now();
-        request = requestAnimationFrame(tick);
-      }
+      last = performance.now();
+      schedule();
+    };
+    reschedule.current = () => {
+      // A new mood, wave or drag starts immediately. Repeated status updates or
+      // pointer moves within the same frame must never postpone the next frame.
+      const { row, frame } = animation.current;
+      if (scheduled.row !== row || scheduled.frame !== frame) visibility();
     };
     const motionChanged = () => {
       animation.current = animationReduced(animation.current, motion.matches);
@@ -145,7 +156,8 @@ export function PetApp() {
     void window.pet.ready().catch(() => {});
     return () => {
       unsubscribe();
-      cancelAnimationFrame(request);
+      reschedule.current = () => {};
+      window.clearTimeout(timer);
       clearTimeout(pendingClick.current?.timer);
       pendingClick.current = undefined;
       motion.removeEventListener('change', motionChanged);

@@ -133,7 +133,7 @@ test('attached thumbnails cache failures, skip oversized files and read links an
   assert.equal((await access.attachmentThumbnail(workspace.id, join(outside, 'ok.png'))).path, join(outside, 'ok.png'));
 });
 
-test('attached thumbnails stay out of macOS privacy folders unless the project folder is inside one', { skip: process.platform !== 'darwin' }, async t => {
+test('attached thumbnails stay out of macOS privacy folders unless the project folder is inside one', { skip: process.platform !== 'darwin' && 'macOS only' }, async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'lectern-home-')));
   const previous = process.env.HOME;
   process.env.HOME = home;

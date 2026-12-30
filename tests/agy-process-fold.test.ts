@@ -10,7 +10,7 @@ import { MessageDisplay } from '../src/core/message-display';
 import { recordRow } from '../src/core/transcript-store';
 import type { JsonRecord } from '../src/core/jsonl';
 import { translateLines, type TranscriptLine } from '../src/agy/transcript';
-import { replyParts, processSummary, type ReplyPart } from '../src/renderer/reply-activities';
+import { replyParts, processSummary, toolActivity, type ReplyPart } from '../src/renderer/reply-activities';
 import { railTurns } from '../src/renderer/turn-rail';
 import { answerText } from '../src/shared/reply-process';
 import type { ChatMessage } from '../src/shared/types';
@@ -48,6 +48,22 @@ const shape = (part: ReplyPart): unknown => part.kind === 'text' ? (part.thought
   : part.kind === 'process' ? { process: part.parts.map(shape) } : part.kind === 'notice' ? `notice: ${part.notice.text.split('\n')[0]}`
   : part.kind === 'question' ? `question: ${part.tool.name}` : part.kind;
 const layout = (message: ChatMessage, showThinkingAsText = false) => replyParts(message, true, showThinkingAsText).map(shape);
+
+test('a large activity group fits in the summary without expanding it as function arguments', () => {
+  const tool = (name: string) => ({ id: name, name, input: '{}', result: 'ok' });
+  const command = toolActivity(tool('Bash'));
+  const rows = Array(180_000).fill(command);
+  rows.push(toolActivity(tool('TodoWrite')), toolActivity({ ...tool('thinking'), thought: {} }));
+  const from = { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 };
+  const summary = processSummary({
+    kind: 'process', key: 'large', index: 0, process: { from, to: { ...from, toolsBefore: rows.length + 1 } },
+    parts: [{ kind: 'activities', key: 'body', offset: 0, rows },
+      { kind: 'question', key: 'ask', tool: tool('AskUserQuestion') }],
+  });
+  assert.equal(summary.tools, 180_000);
+  assert.equal(summary.questions, 1);
+  assert.equal(summary.pending, 0);
+});
 
 test('agy fold: thinking, narration and calls fold, the answer\'s thinking with them; a goal folds each stretch of work', () => {
   const messages = read('process.transcript.jsonl');

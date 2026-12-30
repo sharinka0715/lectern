@@ -194,6 +194,18 @@ function fontconfigFamilies() {
 async function verifyFontChoice() {
   assert.deepEqual(await fontChoices().locator('.font-card-name').allTextContents(), ['默认', '系统', '自定义']);
   assert.equal(await fontChoice('默认').getAttribute('aria-checked'), 'true');
+  // Check the compiled renderer and its actual local fonts. A computed family
+  // alone still looks right if a stylesheet or a packaged font is missing.
+  const loaded = await page.evaluate(async () => {
+    const styles = [['Lectern Sans', 'normal', 'A'], ['Lectern Sans', 'italic', 'A'],
+      ['Lectern Sans SC', '400', '中'], ['Lectern Sans SC', '500', '中'], ['Lectern Sans SC', '600', '中'],
+      ['Lectern Mono', 'normal', '1'], ['Lectern Mono', 'italic', '1']];
+    return Promise.all(styles.map(async ([name, style, glyph]) => {
+      const faces = await document.fonts.load(`${style} 14px "${name}"`, glyph);
+      return faces.some(face => face.status === 'loaded' && face.family.replace(/["']/g, '') === name);
+    }));
+  });
+  assert.deepEqual(loaded, Array(7).fill(true));
   const samples = await fontChoices().locator('.font-card-sample').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontFamily));
   assert.match(samples[0], /^"Lectern Sans", "Lectern Sans SC"/);
   assert.match(samples[1], /^-apple-system/);

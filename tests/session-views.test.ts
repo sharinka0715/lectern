@@ -17,6 +17,8 @@ class Reader extends EventEmitter {
     this.currentSnapshot = { workspaceId, sessionId, messages: [], screen: '', status: 'idle', goal };
     return this.currentSnapshot;
   }
+  hidden = false;
+  setWindowsHidden(value: boolean) { this.hidden = value; }
   setBackground(value: boolean) { this.background = value; }
   kept = false;
   setKept(value: boolean) { this.kept = value; }
@@ -48,8 +50,12 @@ test('concurrent views of one conversation share a reader, and release only thei
   views.release('primary');
   assert.equal(reader.terminalVisible, true);
   assert.equal(reader.background, false);
+  assert.throws(() => views.readWatchedSnapshot('w', 'a', 'primary'));
+  assert.equal(views.readWatchedSnapshot('w', 'a', 'secondary'), snapshots[0]);
+  assert.equal(reader.refreshed, 0);
   views.release('secondary');
   assert.equal(reader.terminalVisible, false);
+  assert.throws(() => views.readWatchedSnapshot('w', 'a', 'secondary'));
   // Out of both panes, the conversation stays cached for a later reopen.
   assert.equal(reader.background, true);
   assert.equal(reader.currentSnapshot?.sessionId, 'a');
@@ -337,4 +343,110 @@ test('reloading a conversation two panes show leaves both on the new reader', as
   assert.equal(fresh.background, false, 'still shown in the other pane');
   views.release('secondary');
   assert.equal(fresh.background, true);
+});
+
+test('transcripts follow the scoped views, terminal frames only the windows displaying the terminal', async () => {
+  const primary = new Reader(), transcripts: string[][] = [], terminals: string[][] = [];
+  const views = new SessionViews(primary as unknown as Controller,
+    (_, targets) => transcripts.push([...targets]), (_, targets) => terminals.push([...targets]));
+  await views.watch('w', 'a', 'primary');
+  await views.watch('w', 'a', 'other:primary');
+  await views.watch('w', 'b', 'third:primary');
+  const [reader] = primary.created;
+  const publish = () => {
+    reader.emit('snapshot', reader.currentSnapshot);
+    reader.emit('terminal-frame', {});
+  };
+  views.setTerminalVisible('w', 'a', true, 'other:primary');
+  publish();
+  views.release('other:primary');
+  publish();
+  views.release('primary');
+  publish();
+  assert.deepEqual(transcripts, [['primary', 'other:primary'], ['primary']]);
+  assert.deepEqual(terminals, [['other:primary']]);
+  views.close();
+});
+
+test('listing idle panes does not start readers, active work is tracked until both sources settle', async () => {
+  const primary = new Reader();
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  const idle = Array.from({ length: 100 }, (_, n) => ({ title: 'chat', mapping: 'exact' as const,
+    id: String(n), paneId: '%' + n, status: 'idle' as const }));
+  views.prefetchRunning('w', idle);
+  assert.deepEqual(opened(primary), []);
+  const active = [...idle.slice(6), { ...idle[0], status: 'working' as const }, { ...idle[1], status: 'waiting' as const },
+    { ...idle[2], goalActive: true }, { ...idle[3], background: 'shell' }];
+  views.prefetchRunning('w', active);
+  views.prefetchRunning('w', active);
+  assert.deepEqual(opened(primary), ['0', '1', '2', '3']);
+  const [working, tab, goal, shell] = primary.created;
+  working.currentSnapshot!.status = 'working';
+  shell.currentSnapshot!.background = 'shell';
+  await views.watch('w', '1');
+  views.prefetchRunning('w', idle);
+  assert.ok(goal.detached);
+  assert.equal(tab.detached || working.detached || shell.detached, false);
+  working.currentSnapshot!.status = 'idle';
+  shell.currentSnapshot!.background = undefined;
+  views.prefetchRunning('w', idle);
+  assert.ok(working.detached && shell.detached);
+  assert.equal(tab.detached, false);
+  views.close();
+});
+
+test('a vanished automatic reader stops retrying, late events cannot overwrite the new reader', async () => {
+  const primary = new Reader();
+  const updates: SessionSnapshot[] = [];
+  const views = new SessionViews(primary as unknown as Controller, () => {});
+  views.observer = snapshot => updates.push(snapshot);
+  const running = [{ id: 'one', title: 'session', paneId: '%1', mapping: 'exact' as const, status: 'working' as const }];
+  views.prefetchRunning('w', running);
+  const old = primary.created[0];
+  await Promise.resolve();
+  old.currentSnapshot!.status = 'offline';
+  views.prefetchRunning('w', running);
+  assert.equal(old.detached, false, 'discovery still sees the task');
+  views.prefetchRunning('w', []);
+  assert.equal(old.detached, true);
+  const current = await views.watch('w', 'one');
+  primary.created[1].emit('snapshot', current);
+  old.emit('snapshot', old.currentSnapshot);
+  assert.deepEqual(updates, [current]);
+  views.close();
+});
+
+test('only the last hidden window slows the shared reader, without detaching its terminal or notification listener', async () => {
+  const primary = new Reader(), sent: string[][] = [];
+  const views = new SessionViews(primary as unknown as Controller, (_, slots) => sent.push([...slots]));
+  await views.watch('w', 'a', 'primary');
+  views.setTerminalVisible('w', 'a', true, 'primary');
+  await views.watch('w', 'a', 'right:secondary');
+  const [shared] = primary.created;
+  views.setWindowHidden('main', true);
+  assert.equal(shared.hidden, false);
+  views.setWindowHidden('right', true);
+  assert.equal(shared.hidden, true);
+  assert.equal(shared.background, false);
+  assert.equal(shared.terminalVisible, true);
+  shared.emit('snapshot', shared.currentSnapshot);
+  assert.deepEqual(sent, [['primary', 'right:secondary']]);
+  views.setWindowHidden('right', false);
+  assert.equal(shared.hidden, false);
+  views.releaseWindow('right');
+  assert.equal(shared.hidden, true);
+  await views.reload('w', 'a', 'primary');
+  const second = primary.created[1];
+  assert.equal(second.hidden, true);
+  assert.equal(second.terminalVisible, true);
+  views.setWindowHidden('main', false);
+  assert.equal(second.hidden, false);
+  // A detached window can be hidden before its first watch.
+  views.setWindowHidden('other', true);
+  await views.watch('w', 'b', 'other:primary');
+  assert.equal(primary.created[2].hidden, true);
+  views.releaseWindow('other');
+  await views.watch('w', 'a', 'other:secondary');
+  views.setWindowHidden('main', true);
+  assert.equal(second.hidden, false, 'reusing a closed window id must not inherit its visibility');
 });

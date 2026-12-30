@@ -15,7 +15,7 @@ const noop = () => {};
 const actions = (patch: Partial<SidebarMenuActions> = {}): SidebarMenuActions => ({
   platform: 'darwin', demo: false, busy: false, connections: [], agent: 'claude', addFolder: noop, login: noop, editConnections: noop, importHistory: noop,
   newSession: noop, refresh: noop, scanHistory: noop, editWorkspace: noop, saveWorkspace: async () => {}, removeWorkspace: async () => {},
-  open: noop, openBeside: noop, reload: noop, archiveSession: noop, editConversationSettings: noop, ...patch,
+  open: noop, reload: noop, archiveSession: noop, editConversationSettings: noop, ...patch,
 });
 
 test('menus drop empty entries and leading, doubled or trailing separators', () => {

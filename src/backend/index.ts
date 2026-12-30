@@ -20,12 +20,13 @@ import { applySubagentShells, subagentShellListing, subagentShellScript, subagen
 import { decodeTaskOutput, taskOutputScript, type TaskOutputRead, type TaskOutputWindow } from './task-output-files';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { basename, posix } from 'node:path';
-import { gunzipSync } from 'node:zlib';
-import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, TurnIndexEntry, TurnScan, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
+import type { ResumeOptions, ResumedSession, SettingSwitchMode, DirectoryTrustDecision, DirectoryTrustResult, DirectoryTrustSnapshot, HistoryScan, HistoryTarget, ReplyBaselines, TranscriptPosition, NativeStatusLineObservation, PaneInfo, SessionInfo, SessionSettingKind, SessionSettingSnapshot, TerminalFrame, TerminalInput, TerminalKey, TurnScan, Workspace, WorkspaceDirectoryPage, WorkspaceDiscovery, WorkspaceEndpoint } from '../shared/types';
 import { TERMINAL_KEYS } from '../shared/types';
 import type { SshConnectionPreferences, SshDisconnectResult } from '../shared/ssh-connections';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
-import { Transport, quoteShell as q, validateWorkspace, type TransportOptions } from './transport';
+import { Transport, quoteShell as q, quoteTargetPath as expandPath, validateWorkspace, type TransportOptions } from './transport';
 import { loginShellScript, parseLoginShell, searchDirectories, type LoginShellLookup } from './login-shell';
 import type { CliPaths } from '../shared/cli-paths';
 import { uploadAttachment } from './attachment-upload';
@@ -33,6 +34,8 @@ import { gitChanges, privacyGuarded } from './git-changes';
 import type { AnswerPrompt } from './ssh-login';
 import { linkScript, startTerminalLink, type TerminalLink } from './terminal-link';
 import { inputSteps, tmuxLiteral } from './typed-input';
+import { checkedBufferLoad } from './paste-buffer';
+import { stoppedPaneLookup } from './stopped-pane';
 import { AgyBackend } from '../agy/backend';
 import { CodexBackend } from '../codex/backend';
 import type { CliBackend, CliRead } from './cli-backend';
@@ -72,12 +75,10 @@ import type { NativeQuestionScreen } from '../shared/native-question';
 import type { AskedQuestion } from '../core/question-hook';
 import type { PermissionCall } from '../core/permission-hook';
 import { forkReceipt, hasForkLineage, submitNativeFork } from './native-fork';
-import type { TurnAction } from '../shared/turn-controls';
 import { boxHolds, turnComposer, rewindGuardLines } from '../core/turn-controls';
 import { parseAutoModeNudge, stripTerminalEscapes } from '../core/screen';
-import { parseDirectoryTrust } from '../core/trust-screen';
 import { BYPASS_FLAG, bypassRefusal, bypassStartMode } from './bypass-launch';
-import { focusedSettingCommandHistory, hasPendingSettingCommand, isIdleEmptyComposer, parseSettingScreen } from '../core/settings-screen';
+import { hasPendingSettingCommand, isIdleEmptyComposer } from '../core/settings-screen';
 import { NativeDirectoryTrust, DirectoryTrustError, TrustKeyNotSent, type TrustDriver, type TrustObservation } from './native-trust';
 import { agentWords, t } from '../shared/i18n';
 import { hostProbeScript, HostToolsError, parseHostProbe } from './host-probe';
@@ -89,6 +90,7 @@ export { HostToolsError } from './host-probe';
 const UUID = SESSION_UUID;
 const DIRECTORY_PAGE_SIZE = 250;
 // The scrollback with colours (capture-pane -e): about an eighth larger than without.
+const unpack = promisify(gunzip);
 const STYLED_LIMIT = 3 * 1024 * 1024;
 const KEYS = new Set<string>(TERMINAL_KEYS);
 // Unrecognized tmux key names are silently typed as literal words.
@@ -104,9 +106,18 @@ const RECENT_DISCOVERY_MS = 2_000;
 const REDRAW_POLLS = 40;
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_current_path}', '#{session_name}', '#{pane_current_command}', '#{pane_dead}', '#{@lectern_session_id}', '#{@lectern_mapping}', '#{@lectern_cwd}', '#{@lectern_claude_dir}', '#{pane_width}', '#{pane_height}', '#{cursor_x}', '#{cursor_y}', '#{pane_dead_status}', '#{pane_dead_signal}', '#{window_id}', '#{pid}:#{start_time}', `#{=255:${statusLineMarker}}`, '#{@lectern_settings_file}', '#{@lectern_fork_origin}', `#{=1024:${dialogHookOption}}`, '#{@lectern_bypass}', '#{pane_title}'].join(SEP);
 interface ProcessRow { pid: number; ppid: number; pgid: number; tpgid: number; args: string }
+const VIEWPORT_TTL_MS = 2500;
+// Start a guarded SSH refresh on the last half second of the lease. A poll
+// dispatched just before expiry can otherwise require a second round trip.
+const VIEWPORT_SSH_LEAD_MS = 500;
+interface CachedScreen {
+  identity: string; checksum: string; screen: string; styledScreen?: string;
+  viewport: string; styledViewport?: string; nativeTasks?: ConversationTask[]; capturedAt: number; scrollbackAt: number;
+}
 interface InternalPane extends PaneInfo { processSettings?: ConversationSettingsRecord; bypass?: boolean; previousSessionId?: string; forkOrigin?: string; /** The launch's recording-hook folder as the pane option names it (dialog-hooks.ts). */ hooksDir?: string; pid: number; claudePid?: number; native?: NativePresence; presenceFingerprint?: string; presenceTorn?: boolean; boundSessionId?: string; identityError?: string; nativeTarget: string; serverInstance?: string; statusMarker?: string; dead: boolean; deadStatus?: number; deadSignal?: string; boundCwd?: string; boundClaudeDir?: string; width: number; height: number; cursorX: number; cursorY: number }
 interface Location { tmuxVersion: string; cwd: string; cwdAliases: string[]; claudeDir: string; projectDirs: string[]; /** `uname -s` of the target. */ os?: string }
 interface SettingRuntime { panePid?: number; instanceId?: string }
+interface PaneSample { location: Location; stdout: Buffer }
 function runtimeIdentity(workspace: Workspace, location: Location, pane?: InternalPane): string | undefined {
   if (pane?.active && pane.native?.registrationId && pane.serverInstance) {
     return createHash('sha256').update(JSON.stringify([workspace.kind, workspace.host, workspace.port,
@@ -158,7 +169,6 @@ export { projectSlug };
 const hostKey = (machine: WorkspaceEndpoint) => JSON.stringify([machine.kind, machine.kind === 'ssh' ? machine.host : null, machine.kind === 'ssh' ? machine.port ?? null : null]);
 function assertSessionId(value: string): void { if (!UUID.test(value)) throw new Error('Invalid Claude session UUID'); }
 function assertPaneId(value: string): void { if (!/^%\d+$/.test(value)) throw new Error('Invalid tmux pane ID'); }
-function expandPath(value: string): string { return value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value); }
 function parseProcesses(raw: string): ProcessRow[] {
   return raw.split('\n').flatMap(line => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(.*)$/.exec(line);
@@ -230,13 +240,15 @@ export class Backend {
   /** What the session polls have read of each session's subagent folder (at most 64 sessions). */
   private readonly subagentPolls = new Map<string, SubagentPollState>();
   private readonly subagentShells = new Map<string, SubagentShellState>();
-  private readonly readGenerations = new Map<string, number>();
-  private screenCache?: { identity: string; checksum: string; screen: string; styledScreen?: string; viewport: string; nativeTasks?: ConversationTask[]; capturedAt: number; scrollbackAt: number };
+  private readonly readGenerations = new Map<string, { generation: number; controller: AbortController }>();
+  private nextGeneration = 0;
+  private readonly screens = new Map<string, { pane: InternalPane; sample?: CachedScreen }>();
   // Once a pane publishes native identity, a torn/missing record cannot
   // silently restore the static tag's write authority, even following /clear.
   private readonly registeredPanes = new Map<string, Map<string, string | undefined>>();
-  private readonly navigationCache = new Map<string, { identity: string; time: number; observed: NavigationStatus }>();
-  private readonly inputGuards = new Map<string, string>();
+  private readonly navigationCache = new Map<string, { session: string; identity: string; time: number; observed: NavigationStatus }>();
+  private inputEpoch = 0;
+  private readonly inputGuards = new Map<string, { script: string; pane: InternalPane }>();
   private readonly sending = new Set<string>();
   // A lost reply after Enter is ambiguous. Retries of the same source process
   // may finish verification/resume but may never submit a second slash command.
@@ -246,6 +258,9 @@ export class Backend {
   private readonly directoryTrust = new NativeDirectoryTrust();
   private readonly autoModeNudges = new Map<string, { attempts: number; running: boolean }>();
   private readonly loggedRuntimes = new Set<string>();
+  // A simultaneous Git read from another window can reuse the pending
+  // command. Do not retain a result or let an automatic refresh block a click.
+  private readonly gitReads = new Map<string, ReturnType<typeof gitChanges>>();
   // One host check per machine (kind, host, port); a definite answer stays until a recheck.
   private readonly hostChecks = new Map<string, Promise<HostCheck>>();
   /** Each machine's last login shell lookup (hostKey), for its PATH when Settings change before the next check. */
@@ -382,11 +397,21 @@ printf '%s\\0' "$lectern_rows"
 lectern_foreground=$(printf '%s\\n' "$lectern_rows" | awk '$3==$4 && $4>0 {print $1}')
 ${presenceReadScript(location.claudeDir)}`;
   }
-  private async probe(workspace: Workspace): Promise<InternalPane[]> {
+  /** Run one input step, then take the next pane sample on the same trip.
+   * Never put the step in probe's retry loop, even when its reply is torn. */
+  private async inputThenProbe(workspace: Workspace, command: string, input?: string): Promise<PaneSample> {
+    const location = await this.locate(workspace);
+    const tag = input === undefined ? 'tmux.paste_probe' : 'tmux.stage_probe';
+    const { stdout } = await this.transport.run(workspace, `${command} || exit 1
+${this.probeScript(location)}`, { tag, input });
+    return { location, stdout };
+  }
+  private async probe(workspace: Workspace, sample?: PaneSample): Promise<InternalPane[]> {
     const location = await this.locate(workspace);
     // A torn native record (see tornPresence) is read again shortly, at most twice.
     for (let attempt = 0; ; attempt++) {
-      const { stdout } = await this.transport.run(workspace, this.probeScript(location), { tag: 'tmux.probe' });
+      const { stdout } = attempt === 0 && sample?.location === location
+        ? sample : await this.transport.run(workspace, this.probeScript(location), { tag: 'tmux.probe' });
       const panes = this.parseProbe(workspace, location, stdout);
       if (attempt >= 2 || !panes.some(pane => pane.presenceTorn)) { await this.inheritSettings(workspace, location, panes); return panes; }
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -478,31 +503,45 @@ ${presenceReadScript(location.claudeDir)}`;
   }
   private rememberNavigation(workspace: Workspace, pane: InternalPane, observed: NavigationStatus, time: number): void {
     const identity = this.navIdentity(pane);
-    if (identity) this.navigationCache.set(this.key(workspace, pane.id), { identity, observed, time });
+    const session = pane.sessionId?.toLowerCase();
+    if (identity && session && !this.sending.has(session)) {
+      this.navigationCache.set(this.key(workspace, pane.id), { session, identity, observed, time });
+    }
   }
   private async applyNavigationStatuses(workspace: Workspace, sessions: SessionInfo[], panes: InternalPane[]): Promise<void> {
-    const selections = new Map<string, InternalPane | undefined>();
+    // Match panes once, including the newest retained exit. Two live matches
+    // are ambiguous even if a later row for this session is inactive.
+    const bySession = new Map<string, InternalPane | null>();
+    for (const pane of panes) {
+      if (!pane.sessionId) continue;
+      const old = bySession.get(pane.sessionId);
+      if (old === null) continue;
+      if (old?.active && pane.active) bySession.set(pane.sessionId, null);
+      else if (!old || !old.active && (pane.active || Number(pane.id.slice(1)) > Number(old.id.slice(1))))
+        bySession.set(pane.sessionId, pane);
+    }
+    const selections = new Map<string, InternalPane>();
     for (const session of sessions) {
-      const mapped = panes.filter(pane => pane.sessionId === session.id), active = mapped.filter(pane => pane.active);
-      if (active.length > 1) { session.status = 'error'; session.statusDetail = t('backend.multiplePanes'); continue; }
-      const latest = [...mapped].sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1)))[0];
-      selections.set(session.id, active[0] ?? latest);
+      const pane = bySession.get(session.id);
+      if (pane === null) { session.status = 'error'; session.statusDetail = t('backend.multiplePanes'); }
+      else if (pane) selections.set(session.id, pane);
     }
     const now = Date.now(), fresh = new Map<string, NavigationStatus>(), toCapture: InternalPane[] = [];
     for (const [key, entry] of this.navigationCache) if (now - entry.time >= 2500) this.navigationCache.delete(key);
-    for (const pane of new Set(selections.values())) {
-      if (!pane) continue;
+    for (const pane of selections.values()) {
       const entry = this.navigationCache.get(this.key(workspace, pane.id));
-      if (entry && entry.identity === this.navIdentity(pane) && !this.sending.size) fresh.set(pane.id, entry.observed);
+      if (entry && entry.session === pane.sessionId?.toLowerCase() && entry.identity === this.navIdentity(pane)
+        && !this.sending.has(entry.session)) fresh.set(pane.id, entry.observed);
       else toCapture.push(pane);
     }
+    const epoch = this.inputEpoch;
     const viewports = await this.navigationViewports(workspace, toCapture);
     for (const session of sessions) {
-      if (!selections.has(session.id)) continue;
+      if (bySession.get(session.id) === null) continue;
       const pane = selections.get(session.id), cached = pane && fresh.get(pane.id);
       const observed = cached ?? paneNavigationStatus(pane, pane ? viewports.get(pane.id) : undefined);
       Object.assign(session, { background: undefined, goalActive: undefined }, observed);
-      if (pane && !cached && viewports.get(pane.id)?.screen !== undefined) this.rememberNavigation(workspace, pane, observed, now);
+      if (pane && !cached && epoch === this.inputEpoch && viewports.get(pane.id)?.screen !== undefined) this.rememberNavigation(workspace, pane, observed, now);
     }
     diagnostic.event('backend.navigation_status.result', { workspaceId: workspace.id, sessionCount: sessions.length, states: sessions.map(session => ({ sessionId: session.id, paneId: session.paneId, status: session.status, statusDetail: session.statusDetail, background: session.background })) }, 'debug');
   }
@@ -792,7 +831,10 @@ exit 1`;
     for (const key of new Set([...this.physicalPages.keys(), ...layouts.keys()])) {
       if (!key.startsWith(workspace.id + ':')) continue;
       const next = layouts.get(key), old = this.physicalPages.get(key);
-      if (old?.key !== next?.key && this.cursors.has(key)) this.resetRead(workspace.id,key.slice(workspace.id.length+1));
+      // A poll can request this proof itself after the tip was replaced.
+      // Invalidate the old bytes without closing that reader. A concurrent
+      // poll still has to match the layout key before publishing its cursor.
+      if (old?.key !== next?.key && this.cursors.has(key)) this.clearReadBuffers(key);
       if (next) this.physicalPages.set(key,next); else this.physicalPages.delete(key);
     }
     for (const info of sessions) {
@@ -949,7 +991,7 @@ exit 1`;
     try {
       const command = [...invocation.argv, ...PROBE_ARGS, ...invocation.settingsArgs].map(q).join(' ');
       const script = `${invocation.environment}cd ~ || exit 1\nprintf '%s' ${q(PROBE_INPUT)} | ${command}${file ? ' 2>/dev/null' : ''}`;
-      const { stdout } = await this.transport.run(machine, script, { tag: 'claude.model_probe', privateContent: true, timeoutMs: 45_000, maxBytes: 8 * 1024 * 1024 });
+      const { stdout } = await this.transport.run(machine, script, { tag: 'claude.model_probe', cancelOnDispose: true, privateContent: true, timeoutMs: 45_000, maxBytes: 8 * 1024 * 1024 });
       const reply = stdout.toString('utf8');
       const issues = modelProbeSettingsErrors(reply, invocation.staged?.path, file ?? undefined);
       return { issues, catalog: requireValid && issues.length ? undefined : parseModelProbe(reply) };
@@ -1093,20 +1135,27 @@ ${usual} 2>/dev/null; echo timeout`, { tag: 'bypass.launch.ready', timeoutMs: 45
       if (mode) return mode.started ? undefined : { mode: mode.mode, ...(mode.notice && { notice: mode.notice }) };
     }
   }
-  /** A new conversation. Model and effort choices apply to this session only. */
   /** The working changes of the folder's git repository. A local macOS folder inside
    * Desktop, Documents, … is read only when the user asks (`explicit`). */
   async gitChanges(workspace: Workspace, explicit = false): Promise<GitChangesResult> {
     validateWorkspace(workspace);
     if (!explicit && privacyGuarded(workspace)) return { kind: 'guarded' };
-    const changes = await gitChanges(this.transport, workspace);
-    return changes ? { kind: 'repo', changes } : { kind: 'none' };
+    const key = JSON.stringify([workspace.id, hostKey(workspace), workspace.cwd]);
+    const pending = (!explicit && this.gitReads.get(key)) || gitChanges(this.transport, workspace);
+    this.gitReads.set(key, pending);
+    try {
+      const changes = await pending;
+      return changes ? { kind: 'repo', changes } : { kind: 'none' };
+    } finally {
+      if (this.gitReads.get(key) === pending) this.gitReads.delete(key);
+    }
   }
   /** A pasted or dropped file, copied into the target's temporary directory; its path there. */
   uploadAttachment(workspace: Workspace, name: string, data: Buffer): Promise<string> {
     return uploadAttachment(this.transport, validateWorkspace(workspace), name, data);
   }
-  /** `bypass`: with full access, as resumeSession's (a refusal throws, another mode is told). */
+  /** A new conversation. Model and effort choices apply to this session only.
+   * `bypass`: with full access, as resumeSession's (a refusal throws, another mode is told). */
   async createSession(workspace: Workspace, choices: LaunchChoices = {}, file: string | null = null, launch?: { id: string; nonce: string }, bypass = false): Promise<ResumedSession> {
     const cli = this.cli(workspace);
     if (cli) return cli.createSession(workspace, launch, choices, file, bypass);
@@ -1389,13 +1438,7 @@ while kill -0 ${proc} 2>/dev/null; do
  tries=$((tries + 1)); [ "$tries" -lt 80 ] || { echo ${q(t('backend.claudeStillExiting'))} >&2; exit 1; }
  sleep 0.1
 done
-list_target() {
- if all=$(${this.tmux('list-panes', '-a', '-F', identity + '|#{pane_dead}|#{pane_current_command}')} 2>&1); then
-  printf '%s\\n' "$all" | awk -F '|' -v id=${q(expectedPane)} '$1 == id'
- else
-  case "$all" in (*'no server running'*|*'no sessions'*|*'No such file or directory'*) return 0;; (*) echo "$all" >&2; return 1;; esac
- fi
-}
+${stoppedPaneLookup(this.tmux('list-panes', '-a', '-F', identity + '|#{pane_dead}|#{pane_current_command}'), expectedPane)}
 remaining=$(list_target)
 expected=${q(expected)}
 exited=${q(exited)}
@@ -1448,18 +1491,39 @@ remaining=$(list_target)
     this.sessions.set(this.key(workspace, sessionId), { ...session, paneId, mapping: 'manual', explicitlyBound: true });
     diagnostic.event('backend.mapping.bound', { workspaceId: workspace.id, sessionId, paneId, previousPaneId: session.paneId, mapping: 'manual' });
   }
+  // A closed tab may still have SSH output in flight. Never let it repopulate the
+  // next reader's cursor, even if both started with an empty transcript.
+  private readGeneration(key: string) {
+    let entry = this.readGenerations.get(key);
+    if (!entry) {
+      entry = { generation: ++this.nextGeneration, controller: new AbortController() };
+      this.readGenerations.set(key, entry);
+    }
+    return entry;
+  }
+  private releaseCursor(key: string) {
+    this.readGenerations.get(key)?.controller.abort();
+    this.readGenerations.delete(key);
+    this.clearReadBuffers(key);
+  }
+  private clearReadBuffers(key: string) {
+    this.screens.delete(key);
+    this.cursors.delete(key);
+    this.subagentPolls.delete(key);
+    this.subagentShells.delete(key);
+  }
   resetRead(workspaceId: string, sessionId: string): void {
     const key = `${workspaceId}:${sessionId}`;
-    this.screenCache = undefined;
-    this.cursors.delete(key);
+    const generation = this.readGenerations.get(key)?.generation;
+    this.releaseCursor(key);
     // Another CLI's read state too (Antigravity CLI's): a new reader of it (a reload, a retry, a closed tab opened
     // again) went on from the old reader's offset and showed only what came since, often nothing.
     for (const cli of Object.values(this.cliBackends)) cli.resetRead(workspaceId, sessionId);
-    this.readGenerations.set(key, (this.readGenerations.get(key) ?? 0) + 1);
-    diagnostic.event('backend.jsonl.cursor_reset', { workspaceId, sessionId, generation: this.readGenerations.get(key) }, 'debug');
+    diagnostic.event('backend.jsonl.cursor_reset', { workspaceId, sessionId, generation }, 'debug');
   }
   invalidateWorkspace(workspaceId: string): void {
     this.completions.reset(workspaceId);
+    for (const key of this.screens.keys()) if (key.startsWith(workspaceId + ':')) this.screens.delete(key);
     this.historyIndexes.get(workspaceId)?.invalidate();
     this.historyIndexes.delete(workspaceId);
     this.runningHistoryIndexes.get(workspaceId)?.invalidate();
@@ -1471,9 +1535,9 @@ remaining=$(list_target)
     this.workspaceConfigRevisions.set(workspaceId, this.configRevision(workspaceId) + 1);
     for (const key of this.sessions.keys()) if (key.startsWith(workspaceId + ':')) this.sessions.delete(key);
     for (const key of new Set([...this.cursors.keys(), ...this.readGenerations.keys()])) if (key.startsWith(workspaceId + ':')) {
-      this.cursors.delete(key);
-      this.readGenerations.set(key, (this.readGenerations.get(key) ?? 0) + 1);
+      this.releaseCursor(key);
     }
+    for (const cli of Object.values(this.cliBackends)) cli.invalidateWorkspace(workspaceId);
     const signature = this.workspaceSignatures.get(workspaceId);
     if (signature) this.locations.delete(signature);
     this.workspaceSignatures.delete(workspaceId);
@@ -1530,7 +1594,7 @@ remaining=$(list_target)
    * page first (reset), then appended bytes from `cursor`. */
   async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
     const cli = this.cli(workspace);
-    if (cli) return cli.readSubagent(workspace, sessionId, agentId, cursor);
+    if (cli) return cli.readSubagent(workspace, sessionId, agentId, cursor, this.readGeneration(this.key(workspace, sessionId)).controller.signal);
     const files = subagentPaths(await this.subagentDirs(workspace, sessionId), sessionId, agentId);
     const response = await this.transport.run(workspace, liveTranscriptScript(files, cursor, true), { tag: 'session.subagent', maxBytes: 2 * 1024 * 1024 });
     const window = decodeFileWindow(response.stdout);
@@ -1597,10 +1661,70 @@ remaining=$(list_target)
     const { entries, compaction } = await new TranscriptPages(this.transport, workspace, sessionId, this.transcriptPaths(session, location)).turnIndex(cursor, tip);
     return { entries, ...(compaction && { compaction }) };
   }
+  private capturePlan(workspace: Workspace, location: Location, sessionId: string, pane: InternalPane,
+    terminalVisible: boolean, previous?: CachedScreen, hookDir?: string) {
+    const key = this.key(workspace, sessionId);
+    const marker = `\n__LECTERN_CAPTURE_${randomUUID()}__:`;
+    const capture = (...bounds: string[]) => this.tmux('capture-pane', '-p', '-J', ...bounds, '-t', pane.id);
+    // Native /clear can retain the old UUID's tmux scrollback. Only the
+    // current viewport may contribute provisional text to that new session.
+    const onlyVisible = !!pane.forkOrigin || !!pane.native && pane.boundSessionId !== sessionId;
+    const after = pane.claudePid ? presenceReadScript(location.claudeDir, pane.claudePid) : '';
+    // The largest field is often the 2,000-line styled history. Keep local reads and
+    // targets without gzip on plain base64. The marker and expanded size remain checked.
+    const pack = workspace.kind === 'ssh'
+      ? `if command -v gzip >/dev/null 2>&1; then printf 'gzip:'; gzip -1 -c | base64; else base64; fi`
+      : 'base64';
+    const captureScript = `lectern_painted=$({ ${capture('-e')} 2>&1; printf '%s%s' ${q(marker)} "$?"; } | head -c 65664)
+printf '%s' "$lectern_painted" | ${pack}
+printf '\\0'
+lectern_visible=$(printf '%s' "$lectern_painted" | LC_ALL=C awk '{ gsub(/\\033\\[[0-9;:]*m/, ""); print }')
+lectern_checksum=$(printf '%s' "\${lectern_visible%${q(marker + '0')}}" | cksum)
+printf '%s\\0' "$lectern_checksum"
+${onlyVisible ? '' : `if [ "$lectern_checksum" != ${q(previous?.checksum ?? '')} ]; then
+ { ${capture('-e', '-S', '-2000')} 2>&1; printf '%s%s' ${q(marker)} "$?"; } | head -c ${STYLED_LIMIT + 128} | ${pack}
+fi`}
+printf '\\0'
+${terminalVisible ? `{ ${this.tmux('capture-pane', '-p', '-e', '-t', pane.id, ';', 'display-message', '-p', '-t', pane.id, '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}')} 2>/dev/null; printf '%s%s' ${q(marker)} "$?"; } | head -c 262272 | ${pack}` : ''}
+printf '\\0'
+${taskListFrame(location.claudeDir, sessionId)}
+printf '\\0'
+${hookDir ? readDialogHooks(hookDir, this.dialogHooks.wantsStarted(key)) : ''}
+printf '\\0'
+${after}`;
+    return { marker, onlyVisible, captureScript };
+  }
+
+  /** A known managed SSH pane can deliver its next fresh frame with the transcript. Check
+   * the tmux server, process and binding on target first. A miss still uses the normal capture
+   * after the full process/presence probe. Never issue input through this path. */
+  private inlineCapture(workspace: Workspace, session: SessionInfo, location: Location, fresh: boolean, terminal: boolean) {
+    if (workspace.kind !== 'ssh' || !session.paneId) return;
+    const entry = this.screens.get(this.key(workspace, session.id));
+    if (!entry) return;
+    const { pane, sample } = entry;
+    if (sample && !fresh && !terminal && Date.now() - sample.capturedAt < VIEWPORT_TTL_MS - VIEWPORT_SSH_LEAD_MS) return;
+    if (!pane.active || !pane.managed || pane.id !== session.paneId || !pane.serverInstance || pane.hooksDir
+      || pane.forkOrigin || pane.boundSessionId !== session.id || !pane.claudePid || pane.identityError) return;
+    const previous = sample && Date.now() - sample.scrollbackAt < 5000 ? sample : undefined;
+    const plan = this.capturePlan(workspace, location, session.id, pane, terminal, previous);
+    const format = '#{pane_id}:#{pane_pid}:#{pid}:#{start_time}:#{@lectern_session_id}:#{@lectern_mapping}:#{pane_dead}';
+    const target = [pane.id, pane.pid, pane.serverInstance, session.id, 'exact', 0].join(':');
+    const separator = `__LECTERN_FRAME_${randomUUID()}__`;
+    const command = `printf '%s' ${q(separator)}
+if [ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null)" = ${q(target)} ]; then
+${plan.captureScript}
+fi`;
+    return { command, separator, pane, plan, previous };
+  }
+
   async readSession(workspace: Workspace, sessionId: string, forceViewport = false, activityTargets: ActivityReadTarget[] = [], tailFirst = false, terminalVisible = false, recheckLayout = true, listSubagents = false, findSessionProcess = false, scanSubagentShells = false): Promise<ReadResult> {
-    const cli = this.cli(workspace);
+    const cli = this.cli(workspace), key = this.key(workspace, sessionId);
+    const epoch = this.inputEpoch;
+    const { generation, controller: { signal } } = this.readGeneration(key);
     if (cli) {
-      const result = await cli.readSession(workspace, sessionId, true, listSubagents, activityTargets);
+      const result = await cli.readSession(workspace, sessionId, true, listSubagents, activityTargets, signal);
+      signal.throwIfAborted();
       // A new chat's settings file and gateway launch also under the conversation the CLI named, which lists it once
       // this app no longer knows the chat's own id (or that id names another conversation, after a rewind).
       const conversation = result.cli?.kind === 'agy' ? result.cli.read.conversationId : result.cli?.kind === 'codex' ? result.cli.read.threadId : undefined;
@@ -1608,9 +1732,8 @@ remaining=$(list_target)
       return result;
     }
     return diagnostic.operation('backend.read', { workspaceId: workspace.id, sessionId }, async () => {
-    const key = this.key(workspace, sessionId), generation = this.readGenerations.get(key) ?? 0;
-    this.readGenerations.set(key, generation);
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
+    signal.throwIfAborted();
     const cursor = this.cursors.get(key), layout = this.physicalPages.get(key);
     const candidates = this.transcriptPaths(session, location);
     const script = liveTranscriptScript(candidates, cursor, tailFirst);
@@ -1625,6 +1748,7 @@ remaining=$(list_target)
     const shellPoll = scanSubagentShells ? this.subagentShellPoll(key) : undefined;
     const subagentPoll = listSubagents ? this.subagentPoll(key) : undefined, bsd = /^(Darwin|.*BSD)$/.test(location.os ?? '');
     const subagentDirs = [...(session.path ? [posix.dirname(session.path)] : []), ...location.projectDirs];
+    const inline = this.inlineCapture(workspace, session, location, forceViewport, terminalVisible);
     const pollScript = `${readStatusLineSample(session.paneId, this.options.tmuxSocket)}
 ${activitySeparator ? readActivityFiles(sessionId, location.projectDirs, activityTargets) + '\nprintf %s ' + q(activitySeparator) : ''}
 ${subagentPoll ? subagentPollScript(subagentDirs, sessionId, subagentPoll, bsd) + '\nprintf %s ' + q(subagentSeparator) : ''}
@@ -1634,8 +1758,14 @@ ${processSeparator ? '(\n' + sessionPresenceScript(location.claudeDir, sessionId
 ${this.probeScript(location)}
 )
 printf '%s' ${q(separator)}
-${script}`;
-    const response = await this.transport.run(workspace, pollScript, { tag: 'session.poll', maxBytes: 20 * 1024 * 1024 });
+${inline ? `set -e
+(
+${script}
+)
+set +e
+${inline.command}` : script}`;
+    const response = await this.transport.run(workspace, pollScript, { tag: 'session.poll', maxBytes: (inline ? 26 : 20) * 1024 * 1024 });
+    signal.throwIfAborted();
     const boundary = response.stdout.indexOf(separator);
     if (boundary < 0) throw new Error('Incomplete session poll response');
     const statusEnd = response.stdout.indexOf(0);
@@ -1660,7 +1790,11 @@ ${script}`;
     const elsewhere = processSeparator ? sessionProcess(response.stdout.subarray(processStart, processEnd).toString('ascii').split('\0'), sessionId) : undefined;
     const paneData = this.parseProbe(workspace, location, response.stdout.subarray(processEnd + processSeparator.length, boundary));
     await this.inheritSettings(workspace, location, paneData);
-    const record = { stdout: response.stdout.subarray(boundary + separator.length) };
+    signal.throwIfAborted();
+    const end = inline ? response.stdout.lastIndexOf(inline.separator) : response.stdout.length;
+    if (end < boundary + separator.length) throw new Error('Incomplete inline capture response');
+    const record = { stdout: response.stdout.subarray(boundary + separator.length, end) };
+    const frame = inline && response.stdout.subarray(end + inline.separator.length);
     const pane = this.currentPane(paneData, session, location, true);
     // This launch's recording-hook folder (dialog-hooks.ts): named by the pane option, bound to the
     // launch by the status line's verified nonce. A folder of a process gone or replaced is removed.
@@ -1674,7 +1808,9 @@ ${script}`;
     if (layout && (reset || layout.source.file.id !== sessionId) && recheckLayout && !layout.matchesTip(window)) {
       // The tip may have appended between sidebar discovery and opening it.
       // Reverify the edge once; a replacement must not inherit the old prefix.
+      signal.throwIfAborted();
       await this.discover(workspace);
+      signal.throwIfAborted();
       return this.readSession(workspace,sessionId,forceViewport,activityTargets,tailFirst,terminalVisible,false,listSubagents,findSessionProcess,scanSubagentShells);
     }
     if (layout && layout.source.file.id !== sessionId && !layout.matchesTip(window)) throw new Error(t('backend.aliasCopyChanged'));
@@ -1696,44 +1832,37 @@ ${script}`;
     let nativeTasks: ConversationTask[] | undefined;
     const identity = pane && JSON.stringify([key, pane.nativeTarget, pane.cwd, pane.pid, pane.claudePid, pane.native?.procStart, pane.native?.registrationId, pane.serverInstance,
       pane.native?.status, pane.native?.waitingFor, pane.width, pane.height, pane.cursorX, pane.cursorY]);
-    const cached = identity && this.screenCache?.identity === identity ? this.screenCache : undefined;
+    const sample = this.screens.get(key)?.sample;
+    const cached = identity && sample?.identity === identity ? sample : undefined;
     // A question tab or composer can change its style without changing its text.
     const stable = pane?.native?.status && ['idle', 'shell', 'waiting'].includes(pane.native.status)
       && !cached?.viewport.includes('✔ Submit  →') && !turnComposer(cached?.viewport ?? '')?.text;
-    if (cached && stable && !this.sending.size && !forceViewport && !terminalVisible && !reset && !jsonl.length && Date.now() - cached.capturedAt < 2500) {
-      screen = cached.screen; styledScreen = cached.styledScreen; viewport = cached.viewport; capturedAt = cached.capturedAt; nativeTasks = cached.nativeTasks;
+    // Keep an early refresh when it was already taken. Never extend the
+    // validity of the old frame just because the response was slow.
+    if (!inline && cached && stable && !this.sending.has(sessionId.toLowerCase()) && !forceViewport && !terminalVisible &&
+        !reset && !jsonl.length && Date.now() - cached.capturedAt < VIEWPORT_TTL_MS) {
+      screen = cached.screen; styledScreen = cached.styledScreen; styledViewport = cached.styledViewport; viewport = cached.viewport; capturedAt = cached.capturedAt; nativeTasks = cached.nativeTasks;
     } else if (pane && identity && !pane.identityError) {
-      const marker = `\n__LECTERN_CAPTURE_${randomUUID()}__:`;
-      const previous = cached && Date.now() - cached.scrollbackAt < 5000 ? cached : undefined;
-      const capture = (...bounds: string[]) => this.tmux('capture-pane', '-p', '-J', ...bounds, '-t', pane.id);
-      // Native /clear can retain the old UUID's tmux scrollback. Only the
-      // current viewport may contribute provisional text to that new session.
-      const onlyVisible = !!pane.forkOrigin || !!pane.native && pane.boundSessionId !== sessionId;
-      const after = pane.claudePid ? presenceReadScript(location.claudeDir, pane.claudePid) : '';
-      // Even a small styled viewport can carry more escape bytes than text.
-      const encodeVisible = workspace.kind === 'ssh' ? `if command -v gzip >/dev/null 2>&1; then
- printf 'gzip:'; printf '%s' "$lectern_painted" | gzip -1 -c | base64
-else
- printf '%s' "$lectern_painted" | base64
-fi` : `printf '%s' "$lectern_painted" | base64`;
-      const captureScript = `lectern_painted=$({ ${capture('-e')} 2>&1; printf '%s%s' ${q(marker)} "$?"; } | head -c 65664)
-${encodeVisible}
-printf '\\0'
-lectern_visible=$(printf '%s' "$lectern_painted" | LC_ALL=C awk '{ gsub(/\\033\\[[0-9;:]*m/, ""); print }')
-lectern_checksum=$(printf '%s' "\${lectern_visible%${q(marker + '0')}}" | cksum)
-printf '%s\\0' "$lectern_checksum"
-${onlyVisible ? '' : `if [ "$lectern_checksum" != ${q(previous?.checksum ?? '')} ]; then
- { ${capture('-e', '-S', '-2000')} 2>&1; printf '%s%s' ${q(marker)} "$?"; } | head -c ${STYLED_LIMIT + 128} | base64
-fi`}
-printf '\\0'
-${terminalVisible ? `{ ${this.tmux('capture-pane', '-p', '-e', '-t', pane.id, ';', 'display-message', '-p', '-t', pane.id, '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}')} 2>/dev/null; printf '%s%s' ${q(marker)} "$?"; } | head -c 262272 | base64` : ''}
-printf '\\0'
-${taskListFrame(location.claudeDir, sessionId)}
-printf '\\0'
-${hookDir ? readDialogHooks(hookDir, this.dialogHooks.wantsStarted(key)) : ''}
-printf '\\0'
-${after}`;
-      const captured = await this.transport.run(workspace, captureScript, { tag: 'tmux.session_capture', maxBytes: (terminalVisible ? 6 : 5) * 1024 * 1024 + (hookDir ? 2 * 1024 * 1024 : 0) });
+      // Accept only the same launch as the current probe. If a stale checksum could have
+      // suppressed scrollback we need, take a fresh unconditionally complete capture.
+      const firstEnd = frame?.indexOf(0) ?? -1;
+      const checksumEnd = frame && firstEnd >= 0 ? frame.indexOf(0, firstEnd + 1) : -1;
+      const hasHistory = checksumEnd >= 0 && !!frame?.[checksumEnd + 1];
+      const useInline = inline && frame?.length && !hookDir && !pane.hooksDir && !pane.forkOrigin && pane.managed
+        && pane.boundSessionId === sessionId && pane.id === inline.pane.id && pane.pid === inline.pane.pid
+        && pane.serverInstance === inline.pane.serverInstance && pane.claudePid === inline.pane.claudePid
+        && pane.nativeTarget === inline.pane.nativeTarget && pane.native?.registrationId === inline.pane.native?.registrationId
+        && pane.native?.procStart === inline.pane.native?.procStart
+        && (!inline.previous || cached === inline.previous || hasHistory);
+      // Check the history TTL once per command, at dispatch. A slow round trip
+      // may cross it with an unchanged checksum. Keep the original scrollbackAt
+      // so the next poll still renews the history.
+      const previous = useInline ? inline.previous
+        : cached && Date.now() - cached.scrollbackAt < 5000 ? cached : undefined;
+      const { marker, onlyVisible, captureScript } = useInline ? inline.plan
+        : this.capturePlan(workspace, location, sessionId, pane, terminalVisible, previous, hookDir);
+      const captured = useInline ? { stdout: frame }
+        : await this.transport.run(workspace, captureScript, { tag: 'tmux.session_capture', maxBytes: (terminalVisible ? 6 : 5) * 1024 * 1024 + (hookDir ? 2 * 1024 * 1024 : 0) });
       const [visibleFrame, checksum, historyFrame, styledFrame, taskFrame, hookFrame, ...postCapture] = captured.stdout.toString('utf8').split('\0');
       if (hookDir && hookFrame !== undefined) this.dialogHooks.ingest(key, hookDir, hookFrame, sessionId);
       if (pane.claudePid) {
@@ -1741,17 +1870,17 @@ ${after}`;
         const frame = observed.frames.get(pane.claudePid);
         const native = frame ? matchPresence(frame, pane.nativeTarget, presenceDirectories(location, pane)) : undefined;
         if (observed.unsafe || (frame || pane.native) && (!native || native.sessionId !== sessionId || pane.native && (native.procStart !== pane.native.procStart || native.registrationId !== pane.native.registrationId))) {
-          this.screenCache = undefined;
+          if (!signal.aborted) this.screens.delete(key);
           throw new SessionMappingError(t('backend.identityChangedDuringCapture'));
         }
         if (native && frame) { pane.native = native; pane.presenceFingerprint = frame.fingerprint; }
       }
-      const decode = (encoded: string | undefined, limit: number): ViewportObservation => {
+      const decode = async (encoded: string | undefined, limit: number): Promise<ViewportObservation> => {
         if (encoded === undefined) return { error: t('backend.captureIncomplete') };
         const compressed = encoded.startsWith('gzip:');
         let bytes: Buffer = Buffer.from(compressed ? encoded.slice(5) : encoded, 'base64');
         if (compressed) {
-          try { bytes = gunzipSync(bytes, { maxOutputLength: limit + 128 }); }
+          try { bytes = await unpack(bytes, { maxOutputLength: limit + 128 }); }
           catch { return { error: t('backend.captureIncomplete') }; }
         }
         const output = bytes.toString('utf8'), at = output.lastIndexOf(marker);
@@ -1762,7 +1891,7 @@ ${after}`;
       // Keep escape sequences and physical wraps out of the chat/status parsers.
       // One tmux command list samples the rows and cursor for this pane together.
       if (styledFrame && terminalVisible) {
-        const physical = decode(styledFrame, 262144).screen;
+        const physical = (await decode(styledFrame, 262144)).screen;
         const dims = physical?.match(/\n(\d+) (\d+) (\d+) (\d+) ([01])\n$/);
         if (physical && dims && dims.index !== undefined) {
           const [, cols, rows, x, y, visible] = dims.map(Number);
@@ -1770,13 +1899,13 @@ ${after}`;
             terminalFrame = { paneId: pane.id, ansi: physical.slice(0, dims.index), cols, rows, cursorX: Math.min(cols - 1, x), cursorY: y, cursorVisible: !!visible };
         }
       }
-      const visible = decode(visibleFrame, 65536);
+      const visible = await decode(visibleFrame, 65536);
       styledViewport = visible.screen;
       viewport = styledViewport ? stripTerminalEscapes(styledViewport) : ''; viewportError = visible.error;
       if (onlyVisible) { screen = viewport; styledScreen = styledViewport; }
       else if (!historyFrame && previous && previous.checksum === checksum) { screen = previous.screen; styledScreen = previous.styledScreen; }
       else {
-        const historyScreen = decode(historyFrame, STYLED_LIMIT);
+        const historyScreen = await decode(historyFrame, STYLED_LIMIT);
         if (historyScreen.error) throw new Error(historyScreen.error);
         styledScreen = historyScreen.screen!;
         // Without escapes it is the plain capture, character for character (probe-preview-rows.mjs).
@@ -1787,24 +1916,31 @@ ${after}`;
       if (!viewportError) {
         const panel = nativeTaskPanel(stripTerminalEscapes(viewport).split('\n'));
         if (panel) nativeTasks = panel.tasks ?? decodeTaskList(taskFrame);
-        this.screenCache = { identity, checksum, screen, styledScreen, viewport, capturedAt, scrollbackAt, nativeTasks };
+        if (!signal.aborted && epoch === this.inputEpoch && this.physicalPages.get(key)?.key === layout?.key) {
+          this.screens.delete(key);
+          this.screens.set(key, { pane, sample: { identity, checksum, screen, styledScreen, viewport, styledViewport, capturedAt, scrollbackAt, nativeTasks } });
+          // Each history is bounded by STYLED_LIMIT. Keep a small number across concurrent readers.
+          if (this.screens.size > 8) this.screens.delete(this.screens.keys().next().value!);
+        }
       }
       diagnostic.event('backend.pane.viewport', { workspaceId: workspace.id, sessionId, paneId: pane.id, ...summarize(viewport), error: viewportError }, viewportError ? 'warn' : 'debug');
     }
-    if (pane) diagnostic.event('backend.pane.captured', { workspaceId: workspace.id, sessionId, paneId: pane.id, width: pane.width, height: pane.height, cursorX: pane.cursorX, cursorY: pane.cursorY, joinWrappedLines: true, scrollbackStart: -2000, active: pane.active, dead: pane.dead, ...summarize(screen) }, 'debug');
+    if (pane && diagnostic.enabled) diagnostic.event('backend.pane.captured', { workspaceId: workspace.id, sessionId, paneId: pane.id, width: pane.width, height: pane.height, cursorX: pane.cursorX, cursorY: pane.cursorY, joinWrappedLines: true, scrollbackStart: -2000, active: pane.active, dead: pane.dead, ...summarize(screen) }, 'debug');
     if (!pane && paneData.some(p => p.boundSessionId === sessionId && p.native && p.native.sessionId !== sessionId) && inode === 'missing') {
       throw new SessionMappingError(t('backend.newUuidSelect'));
     }
     if (inode === 'missing' && (!pane || pane.dead)) {
+      signal.throwIfAborted();
       this.sessions.delete(key);
       this.resetRead(workspace.id, sessionId);
       throw new SessionGoneError('Session transcript no longer exists and no live Claude pane is bound to it');
     }
+    signal.throwIfAborted();
     if (this.physicalPages.get(key)?.key !== layout?.key) throw new Error(t('backend.resumedHistoryChanged'));
-    if (this.readGenerations.get(key) === generation) this.cursors.set(key, { offset: nextOffset, inode, skipPartial, stamp: window.stamp, guard: window.guard });
+    this.cursors.set(key, { offset: nextOffset, inode, skipPartial, stamp: window.stamp, guard: window.guard });
     const currentSession: SessionInfo = { ...session, paneId: pane?.active ? pane.id : undefined, mapping: pane?.active ? (pane.managed ? 'exact' : 'manual') : 'unbound', background: undefined, goalActive: undefined, ...paneNavigationStatus(pane, pane ? { screen: viewport, styled: styledViewport, error: viewportError } : undefined) };
-    if (pane && capturedAt && !viewportError) this.rememberNavigation(workspace, pane, { status: currentSession.status!, statusDetail: currentSession.statusDetail, background: currentSession.background, ...(currentSession.goalActive && { goalActive: true }) }, capturedAt);
-    diagnostic.event('backend.jsonl.read', { workspaceId: workspace.id, sessionId, path: session.path ?? candidates[0], pathInferred: !session.path, inode, offset, windowBytes: window.data.length, selectedBytes: jsonl.length, fileSize: size, olderBefore: page?.olderCursor?.before, ...summarize(jsonl), reset, hasMore: nextOffset < size, generation, cursorCommitted: this.readGenerations.get(key) === generation }, 'debug');
+    if (pane && capturedAt && !viewportError && epoch === this.inputEpoch) this.rememberNavigation(workspace, pane, { status: currentSession.status!, statusDetail: currentSession.statusDetail, background: currentSession.background, ...(currentSession.goalActive && { goalActive: true }) }, capturedAt);
+    diagnostic.event('backend.jsonl.read', { workspaceId: workspace.id, sessionId, path: session.path ?? candidates[0], pathInferred: !session.path, inode, offset, windowBytes: window.data.length, selectedBytes: jsonl.length, fileSize: size, olderBefore: page?.olderCursor?.before, ...summarize(jsonl), reset, hasMore: nextOffset < size, generation, cursorCommitted: !signal.aborted }, 'debug');
     if (this.sessions.get(key) === session) this.sessions.set(key, currentSession);
     const directoryTrust = this.directoryTrust.observe({ workspaceId: workspace.id, sessionId, targetKey: `${workspaceSignature(workspace)}:${this.configRevision(workspace.id)}` }, { paneId: pane?.id, active: !!pane?.active && !viewportError, viewport, cwdAliases: location.cwdAliases });
     if (pane?.active && pane.managed && !viewportError && viewport && parseAutoModeNudge(viewport)) this.declineAutoModeNudge(workspace, sessionId, pane.id);
@@ -1821,25 +1957,35 @@ ${after}`;
     return { dialogHooks, subagents, subagentShells, sessionProcess: elsewhere, rewindStartedAt, folderPaths: location.cwdAliases, nativeTasks, endpointBilling: this.endpointBilling?.observe(workspace, location.claudeDir, Date.now(), pane?.processSettings ? pane.processSettings.settingsFile : this.conversationSettings(workspace, sessionId)?.settingsFile), transcriptPosition: { inode, offset: nextOffset }, olderCursor: page?.olderCursor, skippedHistoryRecords: page?.skippedHistoryRecords, activitySamples, statusLineManaged: !!registration, statusLine, session: currentSession, screen, styledScreen, viewport, styledViewport, terminalFrame, jsonl, reset, active: pane?.active ?? false, hasMore: nextOffset < size, panePid: pane?.pid, runtimeInstanceId, screenCapturedAt: capturedAt ? new Date(capturedAt).toISOString() : undefined, nativeStatus: btwPresence(pane?.native, viewport)?.status, nativeWaitingFor: btwPresence(pane?.native, viewport)?.waitingFor, nativeStartedAt: pane?.native?.startedAt, directoryTrust };
     });
   }
-  private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime): Promise<string> {
+  private async livePane(workspace: Workspace, sessionId: string, expected?: SettingRuntime, sample?: PaneSample): Promise<string> {
     const cli = this.cli(workspace);
     if (cli) { this.inputGuards.delete(this.key(workspace, sessionId)); return (await cli.paneOf(workspace, sessionId, expected?.panePid)).id; }
     const session = await this.getSession(workspace, sessionId), location = await this.locate(workspace);
-    const pane = this.currentPane(await this.probe(workspace), session, location);
+    const pane = this.currentPane(await this.probe(workspace, sample), session, location);
     if (!pane?.active) throw new Error('Claude is not running in this pane. Resume the conversation before sending; input was not sent.');
+    // A tmux id can be reused or respawned between staging, paste and Enter.
+    const key = this.key(workspace, sessionId);
+    const prior = this.inputGuards.get(key)?.pane;
+    if (prior && (prior.pid !== pane.pid || prior.serverInstance !== pane.serverInstance ||
+        prior.claudePid !== pane.claudePid || (prior.native?.registrationId && prior.native.registrationId !== pane.native?.registrationId))) {
+      throw new Error(t('controller.sessionOrTerminalChanged'));
+    }
     if ((expected?.panePid !== undefined && pane.pid !== expected.panePid) ||
         (expected?.instanceId !== undefined && runtimeIdentity(workspace, location, pane) !== expected.instanceId))
       throw new Error('Terminal pane process changed; enable control again before sending input');
     // Refused before any key of the command: callers may read again and retry (keysNotSent).
-    this.inputGuards.set(this.key(workspace, sessionId), this.nativeGuard(pane, location, t('native.presenceChangedNoKeys')));
+    this.inputGuards.set(key, { pane, script: this.nativeGuard(pane, location, t('native.presenceChangedNoKeys')) });
     return pane.id;
   }
   private nativeGuard(pane: InternalPane, location: Location, message?: string): string {
     return pane.claudePid && pane.presenceFingerprint ? presenceUnchangedGuard(location.claudeDir, pane.claudePid, pane.presenceFingerprint, message) + '\n' : '';
   }
-  private sendPaneInput(workspace: Workspace, sessionId: string, command: string) {
+  private guardedInput(workspace: Workspace, sessionId: string, command: string) {
     // livePane refreshed this guard during the current withInput transaction.
-    return this.transport.run(workspace, (this.inputGuards.get(this.key(workspace, sessionId)) ?? '') + command);
+    return (this.inputGuards.get(this.key(workspace, sessionId))?.script ?? '') + command;
+  }
+  private sendPaneInput(workspace: Workspace, sessionId: string, command: string) {
+    return this.transport.run(workspace, this.guardedInput(workspace, sessionId, command));
   }
   /** Lectern starts its sessions with auto mode as the default (launch-settings.ts),
    * which keeps Claude Code from asking "Make auto mode your default permission
@@ -1878,9 +2024,21 @@ ${after}`;
     const lease = sessionId.toLowerCase();
     if (this.sending.has(lease)) { const error = new Error(t('backend.inputBusy')); error.name = 'SessionInputBusyError'; throw error; }
     this.sending.add(lease);
-    this.navigationCache.clear();
-    this.screenCache = undefined;
-    try { return await operation(); } finally { this.sending.delete(lease); this.inputGuards.delete(this.key(workspace, sessionId)); this.screenCache = undefined; }
+    const invalidate = () => {
+      this.inputEpoch++;
+      // Drop this UUID on every route to its pane. Other machines and chats
+      // retain their independent samples until their own state or TTL changes.
+      for (const [key, entry] of this.navigationCache) if (entry.session === lease) this.navigationCache.delete(key);
+      // Keep only the pane hint for a guarded, read-only inline capture.
+      // Never reuse pre-input pixels, history or their checksum after a key.
+      for (const [key, entry] of this.screens) if (key.toLowerCase().endsWith(':' + lease)) entry.sample = undefined;
+    };
+    invalidate();
+    try { return await operation(); } finally {
+      this.sending.delete(lease);
+      this.inputGuards.delete(this.key(workspace, sessionId));
+      invalidate();
+    }
   }
   async sendMessage(workspace: Workspace, sessionId: string, text: string, expectedEmptyPane?: string): Promise<void> {
     const cli = this.cli(workspace);
@@ -1993,40 +2151,52 @@ ${after}`;
     const { ok, frame } = await waitFor(text, 2000 + Math.ceil(text.length / 10));
     if (ok === false) throw await notSent(frame, 'whole');
   }
-  private async submitText(workspace: Workspace, sessionId: string, text: string, expectedPane?: string): Promise<void> {
-    const bufferName = `lectern-${randomUUID()}`;
-    diagnostic.event('backend.send.request', { workspaceId: workspace.id, sessionId, ...summarize(text), automaticRetry: false });
+  /** paste-buffer -d consumes the named buffer. A failed load, lost receipt or
+   * refused paste still needs cleanup. Never retry the input on a lost receipt. */
+  private async withPasteBuffer<T>(workspace: Workspace, buffer: string, input: string,
+    paste: (sample?: PaneSample) => Promise<T>, afterLoad?: 'probe'): Promise<T> {
     try {
-      const paneId = await this.livePane(workspace, sessionId);
-      if (expectedPane && paneId !== expectedPane) throw new SessionSettingError(t('backend.settingPaneChangedNoCommand'));
-      const typing = this.typedInput(paneId, text);
-      if (typing && await new NativeKeybindings(this.transport, workspace).permits((await this.locate(workspace)).claudeDir, 'ctrl+j', ['Chat'])) {
-        // Recheck immediately before typing and before Enter. Never silently retry an uncertain send.
-        if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
-        await this.typeChecked(workspace, sessionId, paneId, text, typing);
-        diagnostic.event('backend.send.typed', { paneId, lines: text.split('\n').length, newlineKey: 'ctrl+j' });
-        if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
-        await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'Enter'));
-        diagnostic.event('backend.send.enter_accepted', { paneId, receipt: 'tmux_command_completed', claudeAcknowledged: false, automaticRetry: false });
-        return;
-      }
-      await this.transport.run(workspace, this.tmux('load-buffer', '-b', bufferName, '-'), { input: text });
-      diagnostic.event('backend.send.buffer_loaded', { paneId, bufferName });
-      // Recheck immediately before paste and before Enter. Never silently retry an uncertain send.
+      const load = checkedBufferLoad(this.tmux.bind(this), buffer, Buffer.byteLength(input));
+      if (afterLoad === 'probe') return await paste(await this.inputThenProbe(workspace, load, input));
+      await this.transport.run(workspace, load, { input });
+      return await paste();
+    } catch (error) {
+      await this.transport.run(workspace, `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null || true`).catch(() => {});
+      throw error;
+    }
+  }
+  private async submitText(workspace: Workspace, sessionId: string, text: string, expectedPane?: string): Promise<void> {
+    diagnostic.event('backend.send.request', { workspaceId: workspace.id, sessionId, ...summarize(text), automaticRetry: false });
+    const paneId = await this.livePane(workspace, sessionId);
+    if (expectedPane && paneId !== expectedPane) throw new SessionSettingError(t('backend.settingPaneChangedNoCommand'));
+    const typing = this.typedInput(paneId, text);
+    if (typing && await new NativeKeybindings(this.transport, workspace).permits((await this.locate(workspace)).claudeDir, 'ctrl+j', ['Chat'])) {
+      // Recheck immediately before typing and before Enter. Never silently retry an uncertain send.
       if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
+      await this.typeChecked(workspace, sessionId, paneId, text, typing);
+      diagnostic.event('backend.send.typed', { paneId, lines: text.split('\n').length, newlineKey: 'ctrl+j' });
+      if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
+      await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'Enter'));
+      diagnostic.event('backend.send.enter_accepted', { paneId, receipt: 'tmux_command_completed', claudeAcknowledged: false, automaticRetry: false });
+      return;
+    }
+    const bufferName = `lectern-${randomUUID()}`;
+    const afterPaste = await this.withPasteBuffer(workspace, bufferName, text, async afterLoad => {
+      diagnostic.event('backend.send.buffer_loaded', { paneId, bufferName });
+      // Each sample was taken after the preceding action. Recheck it before
+      // issuing the next one, with the same guards as separate round trips.
+      if (await this.livePane(workspace, sessionId, undefined, afterLoad) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
       if (expectedPane) {
         const observation = await this.settingDriver(workspace, sessionId).inspect();
         if (observation.paneId !== expectedPane || !isIdleEmptyComposer(stripTerminalEscapes(observation.viewport), observation.viewport)) throw new SessionSettingError(t('backend.settingComposerChanged'));
       }
-      await this.sendPaneInput(workspace, sessionId, this.tmux('paste-buffer', '-p', '-r', '-d', '-b', bufferName, '-t', paneId));
-      diagnostic.event('backend.send.pasted', { paneId, bracketedPaste: true, preserveNewlines: true });
-      await new Promise(resolve => setTimeout(resolve, 100));
-      if (await this.livePane(workspace, sessionId) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
-      await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'Enter'));
-      diagnostic.event('backend.send.enter_accepted', { paneId, receipt: 'tmux_command_completed', claudeAcknowledged: false, automaticRetry: false });
-    } finally {
-      await this.transport.run(workspace, `${this.tmux('delete-buffer', '-b', bufferName)} 2>/dev/null || true`).catch(() => {});
-    }
+      const paste = this.guardedInput(workspace, sessionId, this.tmux('paste-buffer', '-p', '-r', '-d', '-b', bufferName, '-t', paneId));
+      return this.inputThenProbe(workspace, `${paste} || exit 1\nsleep 0.1`);
+    }, 'probe');
+    diagnostic.event('backend.send.pasted', { paneId, bracketedPaste: true, preserveNewlines: true });
+    if (await this.livePane(workspace, sessionId, undefined, afterPaste) !== paneId) throw new Error('The pane binding changed while sending; input was not submitted');
+    await this.sendPaneInput(workspace, sessionId, this.tmux('send-keys', '-t', paneId, 'Enter'));
+    diagnostic.event('backend.send.enter_accepted', { paneId, receipt: 'tmux_command_completed', claudeAcknowledged: false, automaticRetry: false });
   }
   async sendKey(workspace: Workspace, sessionId: string, key: TerminalKey): Promise<void> {
     return diagnostic.operation('backend.key', { workspaceId: workspace.id, sessionId, key }, async () => {
@@ -2060,7 +2230,7 @@ ${after}`;
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
     const buffer = 'lectern-link-' + randomUUID();
     const script = linkScript({
-      sendKeys: this.tmux('send-keys', '-t', paneId), loadBuffer: this.tmux('load-buffer', '-b', buffer, '-'),
+      sendKeys: this.tmux('send-keys', '-t', paneId), loadBuffer: checkedBufferLoad(this.tmux.bind(this), buffer),
       pasteBuffer: this.tmux('paste-buffer', '-p', '-r', '-d', '-b', buffer, '-t', paneId),
       capture: this.tmux('capture-pane', '-p', '-e', '-t', paneId, ';', 'display-message', '-p', '-t', paneId, '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}'),
       identity: this.tmux('display-message', '-p', '-t', paneId, '#{pane_pid}:#{pane_dead}'), expected: `${panePid}:0`,
@@ -2093,16 +2263,13 @@ ${after}`;
           return;
         }
         const bufferName = `lectern-terminal-${randomUUID()}`;
-        try {
-          await this.transport.run(workspace, this.tmux('load-buffer', '-b', bufferName, '-'), { input: input.text });
+        await this.withPasteBuffer(workspace, bufferName, input.text, async () => {
           diagnostic.event('backend.terminal_input.buffer_loaded', { paneId, bufferName, captureId });
           if (await this.livePane(workspace, sessionId, expected) !== paneId) throw new Error('The pane binding changed while pasting terminal text; input was not pasted');
           assertOwned?.();
           await this.sendPaneInput(workspace, sessionId, this.tmux('paste-buffer', '-p', '-r', '-d', '-b', bufferName, '-t', paneId));
           diagnostic.event('backend.terminal_input.accepted', { paneId, type: 'text', captureId, bracketedPaste: true, preserveNewlines: true, automaticEnter: false, receipt: 'tmux_command_completed' });
-        } finally {
-          await this.transport.run(workspace, `${this.tmux('delete-buffer', '-b', bufferName)} 2>/dev/null || true`).catch(() => {});
-        }
+        });
       });
     });
   }
@@ -2148,7 +2315,7 @@ ${after}`;
     if (!cli?.answerAsyncQuestion) throw new Error(t('backend.notSupported', agentWords(workspace.agent)));
     assertPaneId(paneId);
     if (!Number.isSafeInteger(panePid) || panePid < 2) throw new Error(t('backend.invalidPanePid'));
-    return cli.answerAsyncQuestion(workspace, sessionId, paneId, panePid, target, action);
+    return this.withInput(workspace, sessionId, () => cli.answerAsyncQuestion!(workspace, sessionId, paneId, panePid, target, action));
   }
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, screen: NativeQuestionScreen,
     action: QuestionAction, expected: SettingRuntime, position: TranscriptPosition | undefined, assertCurrent: () => void, asked?: AskedQuestion[]): Promise<boolean | void> {
@@ -2221,7 +2388,7 @@ ${after}`;
     // mapping in the same round trip. A changed or ambiguous binding discards
     // both captures. Two equal frames separated by a probe and a settle interval
     // can satisfy the native menu's stability check without another SSH call.
-    const read = async (settle: boolean, input = '', rejectedNavigation?: string, switchSession = false, torn = 0): Promise<{ paneId: string; viewport: string; stable: boolean; earlierViewport?: string }> => {
+    const read = async (settle: boolean, input = '', rejectedNavigation?: string, switchSession = false, torn = 0, stdin?: string): Promise<{ paneId: string; viewport: string; stable: boolean; earlierViewport?: string }> => {
       const { session, location, revision } = await (resolved ??= resolve());
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
       if (options.dialog) bindings.prefetch(location.claudeDir);
@@ -2246,7 +2413,7 @@ ${this.probeScript(location)}
 printf '\\0%s\\0' ${q(marker)}
 ${settle ? 'wait "$lectern_delay"' : ''}
 lectern_frame`;
-      const { stdout } = await this.transport.run(workspace, script, { tag: input ? 'settings.input_observe' : 'settings.observe' });
+      const { stdout } = await this.transport.run(workspace, script, { tag: input ? 'settings.input_observe' : 'settings.observe', input: stdin });
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
       // Which guard refused the key (nothing was sent), for the diagnostics log.
       const refused = (reason: string) => diagnostic.event('backend.turn.key.refused', { workspaceId: workspace.id, sessionId, reason });
@@ -2306,7 +2473,10 @@ ${this.nativeGuard(pane, location, t('native.presenceChangedNoKeys'))}lectern_di
     // Foreground discovery also rejects a second active pane claiming this
     // UUID. Check all panes before each input, then bind the dispatch itself to
     // both the observed target and the last parsed viewport on the target.
-    const input = async (paneId: string, key: string, contexts: Parameters<NativeKeybindings['guard']>[2], command: string, settle: boolean, tailLines?: number, settingPaste = false, switchSession = false, recordBound = true, rewindBatch = false, dialog = false) => {
+    const input = async (paneId: string, key: string, contexts: Parameters<NativeKeybindings['guard']>[2], command: string, settle: boolean, tailLines?: number,
+      flags: { settingPaste?: boolean; switchSession?: boolean; recordBound?: boolean; rewindBatch?: boolean;
+        dialog?: boolean; stdin?: string } = {}) => {
+      const { settingPaste = false, switchSession = false, recordBound = true, rewindBatch = false, dialog = false } = flags;
       const { session, location, revision } = await (resolved ??= resolve());
       this.assertCurrentWorkspaceConfiguration(workspace, revision);
       // A single pane with a verified native Claude can check uniqueness on
@@ -2354,7 +2524,7 @@ END {
 ` : '';
       options.assertCurrent?.();
       try {
-        return await read(settle, topologyGuard + recordGuard + keymap + guard(paneId, frameKind, rejectedNavigation, tailLines) + command, rejectedNavigation, switchSession);
+        return await read(settle, topologyGuard + recordGuard + keymap + guard(paneId, frameKind, rejectedNavigation, tailLines) + command, rejectedNavigation, switchSession, 0, flags.stdin);
       } catch (error) {
         // Only a pre-send refusal can try again with full discovery.
         if (singlePane && error instanceof NavigationKeyNotSent) inlineRewindProbe = false;
@@ -2394,7 +2564,7 @@ END {
           const command = this.tmux('send-keys', '-t', pane.id, ...Array<string>(count).fill(binding));
           // Let the buffered keys reach the TUI before the first capture. The
           // second capture on the target is at least another 60 ms later.
-          return rewindObservation(await input(pane.id, binding, ['Select', 'Confirmation'], command + '\nsleep 0.06', true, lines, false, false, true, true));
+          return rewindObservation(await input(pane.id, binding, ['Select', 'Confirmation'], command + '\nsleep 0.06', true, lines, { rewindBatch: true }));
         },
         observe: async () => rewindObservation(await read(true)),
       },
@@ -2402,15 +2572,19 @@ END {
         if (!last) throw new Error(t('backend.questionScreenUnchecked'));
         const paneId = last.pane.id, binding = key === 'BTab' ? 'shift+tab' : key.replace(/^C-/, 'ctrl+');
         return turnFrame(await input(paneId, binding, ['Question', 'Select', 'Confirmation', 'Tabs', 'TextInput'],
-          afterDialogInput(paneId, this.tmux('send-keys', '-t', paneId, key), redraw), false, tailLines, false, false, true, false, true));
+          afterDialogInput(paneId, this.tmux('send-keys', '-t', paneId, key), redraw), false, tailLines, { dialog: true }));
       },
       pasteQuestion: async text => {
         if (!last) throw new Error(t('backend.questionInputUnchecked'));
         const paneId = last.pane.id, name = 'lectern-answer-' + randomUUID();
         // Loaded only once the guards passed, and deleted by the paste itself: nothing is left on a refusal.
-        const paste = `printf '%s' ${q(text)} | ${this.tmux('load-buffer', '-b', name, '-')}\n${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', name, '-t', paneId)}`;
+        const paste = `${checkedBufferLoad(this.tmux.bind(this), name, Buffer.byteLength(text))} || exit 1
+${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', name, '-t', paneId)} || {
+  ${this.tmux('delete-buffer', '-b', name)} 2>/dev/null || true
+  exit 1
+}`;
         return turnFrame(await input(paneId, 'Enter', ['Question', 'Select', 'Confirmation', 'TextInput'], afterDialogInput(paneId, paste, true),
-          false, undefined, false, false, true, false, true));
+          false, undefined, { dialog: true, stdin: text }));
       },
       keyForTurn: async (action, footerOnly, observeAfter, count = 1) => {
         if (!last) throw new Error(t('backend.nativeScreenUnchecked'));
@@ -2427,7 +2601,7 @@ END {
         const contexts: Parameters<NativeKeybindings['guard']>[2] = ['up','down','accept','cancel','close'].includes(action) ? ['Select','Confirmation'] : ['Chat'];
         const tail = footerOnly && turnComposer(viewport)?.tailLines;
         const frame = await input(pane.id, binding, contexts, afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...Array.from({ length: count }, () => tmuxKeys).flat()), observeAfter), false,
-          tail ? tail - 1 : rewindGuardLines(viewport), false, action === 'switchSession', action !== 'erase' && action !== 'close');
+          tail ? tail - 1 : rewindGuardLines(viewport), { switchSession: action === 'switchSession', recordBound: action !== 'erase' && action !== 'close' });
         if (observeAfter) return turnFrame(frame);
       },
       typeForTurn: async text => {
@@ -2446,7 +2620,7 @@ END {
         const [binding, keys] = key === 'close' ? ['Escape', ['Escape']] : key === 'down' ? ['Down', Array<string>(count).fill('Down')]
           : key === 'home' ? ['Home', ['Home']] : key === 'fork' ? ['f', ['f']] : ['x', ['x']];
         // The panel takes no keybinding context of its own: only a global rebinding of the key refuses it.
-        const frame = await input(pane.id, binding, [], afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...keys), observeAfter), false, tail, false, false, false);
+        const frame = await input(pane.id, binding, [], afterTurnInput(this.tmux('send-keys', '-t', pane.id, ...keys), observeAfter), false, tail, { recordBound: false });
         if (observeAfter) return turnFrame(frame);
       },
       pasteForTurn: async (text, footerOnly, observeAfter) => {
@@ -2490,7 +2664,7 @@ END {
               if (firstOnly && attempt < 3) continue;
               let cleared = false;
               if (firstOnly) try {
-                await input(pane.id, 'ctrl+u', ['Chat'], this.tmux('send-keys', '-t', pane.id, 'C-u'), false, footer(), false, false, false);
+                await input(pane.id, 'ctrl+u', ['Chat'], this.tmux('send-keys', '-t', pane.id, 'C-u'), false, footer(), { recordBound: false });
                 await new Promise(resolve => setTimeout(resolve, 100));
                 cleared = turnComposer((await read(false)).viewport)?.empty === true;
               } catch { /* reported below */ }
@@ -2499,12 +2673,11 @@ END {
             }
           }
         }
-        try {
-          await this.transport.run(workspace, this.tmux('load-buffer','-b',name,'-'), { input: text });
+        return this.withPasteBuffer(workspace, name, text, async () => {
           const command = this.tmux('paste-buffer','-p','-r','-d','-b',name,'-t',pane.id);
           const frame = await input(pane.id, 'Enter', ['Chat'], afterTurnInput(command, observeAfter), false, tail ? tail - 1 : undefined);
           if (observeAfter) return turnFrame(frame);
-        } finally { await this.transport.run(workspace, `${this.tmux('delete-buffer','-b',name)} 2>/dev/null || true`).catch(() => {}); }
+        });
       },
       guardsViewport: true,
       permitsPageKey: async key => Boolean(last && (!this.options.claudeCommand || basename(this.options.claudeCommand) === 'claude')
@@ -2528,7 +2701,7 @@ END {
         let pasted = await sendGuarded(() => input(paneId, 'Enter', ['Chat'], `${this.tmux('set-buffer', '-b', buffer, command)}
 trap ${q(this.tmux('delete-buffer', '-b', buffer) + ' 2>/dev/null || true')} 0
 ${this.tmux('paste-buffer', '-p', '-r', '-d', '-b', buffer, '-t', paneId)}
-sleep 0.1`, false, undefined, true), async () => {
+sleep 0.1`, false, undefined, { settingPaste: true }), async () => {
           const frame = await read(false);
           if (frame.paneId !== paneId || !isIdleEmptyComposer(frame.viewport)) throw new SessionSettingError(t('backend.composerNotEmpty'));
           idleViewport = frame.viewport;
@@ -2685,6 +2858,8 @@ sleep 0.1`, false, undefined, true), async () => {
   }
   async dispose(): Promise<void> {
     this.completions.reset();
+    for (const key of this.readGenerations.keys()) this.releaseCursor(key);
+    this.screens.clear();
     await Promise.all(Object.values(this.cliBackends).map(cli => cli.dispose?.().catch(() => {})));
     await this.transport.dispose(); await this.options.historyIndexStore?.flush();
   }

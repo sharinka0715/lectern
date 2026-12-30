@@ -74,7 +74,7 @@ test('a prefetched index answers the first @ and every keystroke without rescann
 });
 
 test('heavy and crowded folders are listed but entered only when the user @s into them', posixOnly, async t => {
-  const { ws, values, scans } = await fixture(t);
+  const { values, scans } = await fixture(t);
   assert.deepEqual(await values('index'), [], 'node_modules was not walked');
   assert.deepEqual(await values('file-0'), [], 'big (more than the fanout) was not walked');
   assert.equal(scans(), 1);
@@ -90,7 +90,7 @@ test('heavy and crowded folders are listed but entered only when the user @s int
 });
 
 test('an expired index answers at once, rescans in the background and shows new and deleted files', posixOnly, async t => {
-  const { cwd, ws, clock, index, values, updated, scans } = await fixture(t);
+  const { cwd, clock, index, values, updated, scans } = await fixture(t);
   assert.ok((await values('')).includes('README.md'));
   await write(join(cwd, 'added.md'));
   await rm(join(cwd, 'README.md'));

@@ -121,8 +121,17 @@ test('runtime repairs a missing selection, responds to storage and keeps preview
     assert.deepEqual(diagnostics, ['theme fallback']);
     let changes = 0;
     win.addEventListener(themeChangeEvent, () => changes++);
-    store.setItem(desktopPreferencesKey, JSON.stringify({ colorTheme: 'lagoon' }));
-    win.dispatchEvent(Object.assign(new Event('storage'), { key: desktopPreferencesKey }));
+    const before = desktopState();
+    const notify = (oldValue: string, next: object) => {
+      const newValue = JSON.stringify(next);
+      store.setItem(desktopPreferencesKey, newValue);
+      win.dispatchEvent(Object.assign(new Event('storage'), { key: desktopPreferencesKey, oldValue, newValue }));
+      return newValue;
+    };
+    const saved = store.getItem(desktopPreferencesKey)!;
+    const changedTabs = notify(saved, { ...JSON.parse(saved), tabs: { primary: [], secondary: [] }, sidebarOpen: !before.sidebarOpen });
+    assert.equal(desktopState(), before, 'a remote window layout does not redraw this one');
+    notify(changedTabs, { colorTheme: 'lagoon' });
     assert.equal(dataset.colorTheme, 'sky');
     assert.equal(dataset.sidebarStyle, 'flat');
     assert.match(style()!.textContent, /--page-surface:light-dark\(#ffffff,#1a1d23\)/);

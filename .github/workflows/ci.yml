@@ -146,18 +146,22 @@ jobs:
             [ "$(cat "$RUNNER_TEMP/$name.exit")" = 0 ] || exit 1
           done
           DISABLE_AUTOUPDATER=1 claude --version
-          AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version
           # The version Lectern tells users it is tested with (TESTED_AGY): this run tests the latest instead.
-          installed=$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version | head -1)
+          version=$(AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version)
+          printf '%s\n' "$version"
+          installed=$(printf '%s\n' "$version" | head -1)
+          test -n "$installed"
           tested=$(sed -n "s/^export const TESTED_AGY = '\(.*\)';$/\1/p" src/shared/host-tools.ts)
           [ "$installed" = "$tested" ] || echo "::warning::Antigravity CLI $installed is installed, TESTED_AGY in src/shared/host-tools.ts says $tested"
           # Codex outside a sandbox never updates itself here: no version check at start, no background daemon
           # (its updater fetches an installer). Codex has no environment variable for either, only config.toml.
           mkdir -p "$HOME/.codex"
           printf '%s\n' 'check_for_update_on_startup = false' '' '[features]' 'daemon_auto_start = false' 'daemon_updates = false' > "$HOME/.codex/config.toml"
-          codex --version
           # The version Lectern tells users it is tested with (TESTED_CODEX): this run tests the latest instead.
-          installed=$(codex --version | sed -n 's/^codex-cli //p' | head -1)
+          version=$(codex --version)
+          printf '%s\n' "$version"
+          installed=$(printf '%s\n' "$version" | sed -n 's/^codex-cli //p' | head -1)
+          test -n "$installed"
           tested=$(sed -n "s/^export const TESTED_CODEX = '\(.*\)';$/\1/p" src/shared/host-tools.ts)
           [ "$installed" = "$tested" ] || echo "::warning::Codex CLI $installed is installed, TESTED_CODEX in src/shared/host-tools.ts says $tested"
       - name: Tests (npm run test:all, shard ${{ matrix.shard }})

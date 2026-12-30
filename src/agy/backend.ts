@@ -3,7 +3,10 @@ import { credentialStampScript, parseCredentialStamp } from '../backend/account-
 import { posix } from 'node:path';
 import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
-import { quoteShell as q } from '../backend/transport';
+import { boundedProbe, quoteShell as q, quoteTargetPath as expandPath } from '../backend/transport';
+import { inputFrame, inputPaneMatches } from '../backend/input-frame';
+import { PaneCache, paneScope } from '../backend/pane-state';
+import { checkedBufferLoad } from '../backend/paste-buffer';
 import type { ReadResult, SubagentRead } from '../backend';
 import type { CliBackend } from '../backend/cli-backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
@@ -23,7 +26,7 @@ import { mergeSettings, normalizeSettingsPath, readSettingsFile, settingsOverrid
 import { renameReceipts, renameSavedConversation } from './rename';
 import { agyLastTurn, agyScreenStatus, composerSpan, composerWhole, parseAgyBtw, parseAgyRewindMenu, type AgyBtw, type AgyComposer, parseAgyScreen, queueSpan, rewindCommandRow, rewindRowIs, type AgyMenu, type AgyScreen, type AgyTurnOnScreen } from './screen';
 import { matchQueued, withdrawnInBox } from './withdraw';
-import { TAIL_BYTES, byteRange, completeLines, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
+import { TAIL_BYTES, byteRange, completeLines, liveLines, emptyLine, type PartialLine, decodeWindow, linesBefore, transcriptWindowScript, type AgyCursor } from './read';
 import { agyActivityScript, agyStepOutputScript, agyTaskOutputScript, agyTaskStatesScript, foregroundSamples, parseStepPayloads, parseTaskStates, taskStateSamples } from './tasks';
 import { DialogKeyNotSent, answerAgyDialog } from './dialog-keys';
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
@@ -35,6 +38,7 @@ import { AgyTopology, forkGoalClearedRecord, primeTopology, translateLines, unti
 import { applyFullTranscriptRestores, applyRestores, findTruncations, fullTranscriptRestoreScript, parseRestoreRows, restorable, restoreOutputBytes, restoreScripts } from './truncation';
 import { SendStarts } from './send-start';
 import { parseStepTimes, stepEnd, stepEndsScript, type StepTime } from './step-times';
+import { joinTurnScans } from '../backend/turn-index';
 import { agyTurnIndexScript, parseAgyTurnIndex, parseAgyTurnRootStep } from './turn-index';
 import { agyAncestorTailScript, agyOlderTarget, agyParentRefsScript, agyResolveSegmentsScript, agyStepAnchorScript, ancestorTipBefore, findLineInLineage, parseAgyParentRefs, parseAncestorTail, parseResolvedSegments, planAncestorTail, primeSegment, singleAgyLineage, type AgyForkParent, type AgyLineage } from './lineage';
 import { agyExecutionMode, agyGatewayObservation, agyLaunchMarker, agyNativeActivity, agyStatusEncodedLimit, agyStatusLineLaunch, agyStatusObservation, decodeAgyStatus, readAgyStatusSample, type AgyStatus } from './status-line';
@@ -59,7 +63,6 @@ const SAVED_LIMIT = 256 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Text compared with what agy shows: no whitespace (the box wraps and indents rows). */
 const squash = (text: string) => text.replace(/\s+/gu, '');
-const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
 /** The terminal view: the pane's visible rows, with colours, as the poll captured them. */
 function frame(pane: AgyPane, capture: string): TerminalFrame {
@@ -107,7 +110,7 @@ export class AgyBackend implements CliBackend {
   /** A new chat's own id (the pane's) → the conversation agy named once the first message went out. */
   private readonly aliases = new Map<string, string>();
   /** Panes Lectern is rewinding (until when): a new conversation id there is the rewind's, not a /clear. */
-  private readonly rewinding = new Map<string, number>();
+  private readonly rewinding = new PaneCache<number>();
   /** Ids of new chats this app started (they name no conversation by themselves). */
   private readonly provisional = new Set<string>();
   /** Model ids → the names agy reports them by (its model lists as read): what a `/model <id>` switch is confirmed by. */
@@ -118,7 +121,7 @@ export class AgyBackend implements CliBackend {
   private machine(workspace: Workspace) { return JSON.stringify([workspace.kind, workspace.kind === 'ssh' ? workspace.host : null, workspace.kind === 'ssh' ? workspace.port ?? null : null]); }
   /** `commands`: commands running in the foreground as of the read (tool_use id → command line; readSession). */
   /** `unended`: turn end records read before agy's database had the step's end, asked for again (settleEnds). */
-  private readonly reads = new Map<string, { inode: string; offset: number; missing?: boolean; pending: Buffer; conversation: string; lineage?: AgyLineage; topology: AgyTopology; commands?: Map<string, string>;
+  private readonly reads = new Map<string, { inode: string; offset: number; missing?: boolean; pending: PartialLine; conversation: string; lineage?: AgyLineage; topology: AgyTopology; commands?: Map<string, string>;
     unended?: Unended[]; goalBefore?: string }>();
   /** Resolved fork lineages (`parent_references` -> ordered ancestor segments), keyed by workspaceId:conversation. */
   private readonly lineages = new Map<string, AgyLineage>();
@@ -133,13 +136,13 @@ export class AgyBackend implements CliBackend {
   /** Each session's last subagent listing: its revision changes with the rows; `ids` may be read (readSubagent). */
   private readonly subagentLists = new Map<string, { fingerprint: string; revision: number; ids: Set<string> }>();
   /** Each pane's feedback survey while it shows: when 0 last went to it and how often (dismissSurvey). */
-  private readonly surveys = new Map<string, { at: number; tries: number }>();
+  private readonly surveys = new PaneCache<{ at: number; tries: number }>();
   private readonly surveyKeys = new Map<string, Promise<boolean>>();
   /** Messages sent until their replies show (send-start.ts): at work meanwhile. */
   private readonly starts = new SendStarts();
   /** Messages Lectern sent while a reply ran (agy queued them), by pane and its process, oldest first: the text "Back
    * to the box" returns (agy's queue rows show only first lines). The latest QUEUED_KEPT. */
-  private readonly queuedSent = new Map<string, { pid: number; texts: string[] }>();
+  private readonly queuedSent = new PaneCache<string[]>();
   /** Dynamically observed auto-compact thresholds (`total_input_tokens / used_percentage` on agy >= 1.5.30),
    * keyed by target + normalized model name, so 0% new chats and 100%-clamped samples reuse the measured limit. */
   private readonly compactThresholds = new Map<string, number>();
@@ -182,10 +185,19 @@ export class AgyBackend implements CliBackend {
   }
   invalidateWorkspace(workspaceId: string) {
     for (const key of [...this.reads.keys()]) if (key.startsWith(`${workspaceId}:`)) this.reads.delete(key);
+    for (const map of [this.subagentLists, this.launched]) {
+      for (const key of map.keys()) if (key.startsWith(`${workspaceId}:`)) map.delete(key);
+    }
     for (const key of [...this.lineages.keys()]) if (key.startsWith(`${workspaceId}:`)) this.lineages.delete(key);
     this.locations.clear();
   }
-  resetRead(workspaceId: string, sessionId: string) { this.reads.delete(`${workspaceId}:${sessionId}`); }
+  resetRead(workspaceId: string, sessionId: string) {
+    const key = `${workspaceId}:${sessionId}`;
+    this.reads.delete(key);
+    this.subagentLists.delete(key);
+    this.launched.delete(key);
+    for (const read of this.reads.keys()) if (read.startsWith(`${key}:agent:`)) this.reads.delete(read);
+  }
 
   /** The conversation a session id names: itself, or the one a new chat became. */
   conversationOf(sessionId: string, pane?: AgyPane): string | undefined {
@@ -503,9 +515,10 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
   }
   /** `listSubagents`: also the subagents the conversation launched (their own conversations in agy's index).
    * `activityTargets`: background tasks whose logs to sample (SessionActivityStore.targets). */
-  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false, activityTargets: ActivityReadTarget[] = []): Promise<ReadResult> {
+  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false, activityTargets: ActivityReadTarget[] = [], signal?: AbortSignal): Promise<ReadResult> {
     return diagnostic.operation('agy.read', { workspaceId: workspace.id, sessionId }, async () => {
     const location = await this.locate(workspace);
+    signal?.throwIfAborted();
     const key = this.key(workspace, sessionId);
     const conversation = this.conversationOf(sessionId);
     let state = this.reads.get(key);
@@ -520,6 +533,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const checkParentRefs = !!conversation && !state && !this.lineages.has(this.key(workspace, conversation));
     const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, conversation, state?.missing ? undefined : state, separator, listSubagents, state?.pending.length,
       extra, activityTargets, running.map(item => item.step), state?.unended?.map(item => item.step.step_index), perl, checkParentRefs), { tag: 'agy.poll', maxBytes: 20 * 1024 * 1024 });
+    signal?.throwIfAborted();
     const at = stdout.indexOf(separator);
     if (at < 0) throw new Error('Incomplete agy poll response');
     const [main = '', activityFrame = '', outputRows = '', taskStateRows = ''] = stdout.subarray(0, at).toString('utf8').split(extra);
@@ -529,13 +543,13 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const live = !!pane && agyAlive(pane);
     const status = live && statusFrame ? decodeAgyStatus(statusFrame) : undefined;
     const reported = status && status.pid === pane!.pid ? status.conversationId : '';
-    const rewound = !!pane && (this.rewinding.get(pane.id) ?? 0) > Date.now();
+    const rewound = !!pane && (this.rewinding.get(paneScope(workspace, pane)) ?? 0) > Date.now();
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId && rewound) {
       // Rewinding to the first prompt starts a new conversation: the session follows it.
       await this.rebind(workspace, pane.id, sessionId, reported);
       this.alias(sessionId, reported);
-      this.rewinding.delete(pane.id);
-      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
+      this.rewinding.delete(paneScope(workspace, pane));
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets, signal) : this.unread(sessionId);
     }
     if (pane && live && reported && pane.conversationId && reported !== pane.conversationId) {
       // /clear in this pane: agy works on a new conversation now, listed on its own; this one is history, still the
@@ -543,20 +557,19 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       await this.rebind(workspace, pane.id, reported, reported);
       await this.inheritSettings(workspace, sessionId, reported);
       this.alias(sessionId, pane.conversationId);
-      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets) : this.unread(sessionId);
+      return again ? this.readSession(workspace, sessionId, false, listSubagents, activityTargets, signal) : this.unread(sessionId);
     }
     const named = pane?.conversationId ?? (reported || undefined);
     if (pane && live && reported && !pane.conversationId) await this.rebind(workspace, pane.id, sessionId, reported);
     if (named && named !== sessionId) this.alias(sessionId, named);
     // A new chat named its conversation in this read: read its transcript right away.
-    if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents, activityTargets);
+    if (named && named !== conversation && again) return this.readSession(workspace, sessionId, false, listSubagents, activityTargets, signal);
     const window = decodeWindow(stdout.subarray(at + separator.length));
     const stillMissing = !!state?.missing && window.missing;
     const appeared = !!state?.missing && !window.missing && window.start === 0;
     const reset = !state || (!stillMissing && !appeared && (window.missing || window.inode !== state.inode || window.start !== state.offset));
     const lineage = reset && conversation ? await this.lineageOf(workspace, conversation, perl, checkParentRefs ? parentRefRows : undefined) : state?.lineage;
     const prefixBytes = lineage?.segments.at(-1)?.logicalStart ?? 0;
-    const data = reset || appeared ? window.data : Buffer.concat([state!.pending, window.data]);
     // Every line before this chunk places the lines in it (a rewind reuses step indices): the live state,
     // or on a first read any fork ancestors plus the index of the lines before the window.
     const fresh: Unended[] = [];
@@ -587,8 +600,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     }
     const goalBefore = reset ? (window.start > 0 ? topology.goal : undefined) : state!.goalBefore;
     const endOf = this.endsOf(conversation ?? sessionId, window.times);
-    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset || appeared ? window.start : window.start - state!.pending.length);
+    const { lines: read, skipped, pending, oversized } = liveLines(window.data, window.start, !reset || window.start === 0, reset || appeared ? undefined : state!.pending);
     const lines = conversation && read.length ? await this.restoreTruncated(workspace, conversation, read) : read;
+    signal?.throwIfAborted();
     const ownRecords = conversation && lines.length ? translateLines(lines, { conversation, cwd: location.cwd, sessionId, endOf,
       unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology) : [];
     const records = ancestorRecords.length ? [...ancestorRecords, ...ownRecords] : ownRecords;
@@ -598,7 +612,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     const end = window.start + window.data.length;
     if (conversation && (!window.missing || prefixBytes > 0)) {
       this.reads.set(key, { inode: window.missing ? '' : window.inode, offset: window.missing ? 0 : end, ...(window.missing && { missing: true }),
-        pending: window.missing ? Buffer.alloc(0) : data.subarray(consumed), conversation, ...(lineage && { lineage }), topology, commands, unended: ends.waiting,
+        pending: window.missing ? emptyLine : pending, conversation, ...(lineage && { lineage }), topology, commands, unended: ends.waiting,
         ...(goalBefore !== undefined && { goalBefore }) });
     } else if (reset) this.reads.delete(key);
     const activitySamples = [...decodeActivityFiles(Buffer.from(activityFrame, 'utf8')),
@@ -614,7 +628,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // agy's feedback survey over the box goes at once (dismissSurvey); a later read shows the box.
     if (live && screen.survey) await this.dismissSurvey(workspace, sessionId, { paneId: pane!.id, pid: pane!.pid })
       .catch(error => diagnostic.event('agy.survey.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
-    else if (pane) this.surveys.delete(pane.id);
+    else if (pane) this.surveys.delete(paneScope(workspace, pane));
     const lastTurn = live ? agyLastTurn(capture) : undefined;
     const activity = agyNativeActivity(status);
     // The screen decides: a dialog waits, the spinner row works. The status line can lag (agy runs the command
@@ -622,7 +636,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     // Idle with background commands agy lists under its box: Claude Code's "shell" (background-work.ts counts them from
     // that list; idle then means none, a command killed with an earlier agy included).
     // A message just sent whose reply agy has not drawn yet is at work (send-start.ts).
-    const starting = live && this.starts.starting(pane!.id, !!screen.busy || !!screen.dialog,
+    const starting = live && this.starts.starting(paneScope(workspace, pane!), !!screen.busy || !!screen.dialog,
       records.some(record => record.type === 'system' && record.subtype === 'turn_duration'));
     const nativeStatus = !live ? undefined : screen.dialog ? 'waiting' : screen.busy || starting ? 'busy' : activity.status === 'waiting' ? 'waiting'
       : screen.tasks ? 'shell' : 'idle';
@@ -636,6 +650,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     return { session: { id: sessionId, title: status?.title ?? t('backend.newConversation'), ...(conversation && { path: `agy:${conversation}` }),
         ...(pane && { paneId: pane.id }), mapping: pane ? 'exact' : 'unbound', status: live ? nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working' : 'idle' : 'history' },
       screen: '', viewport: '', jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, active: live,
+      ...(oversized && { skippedHistoryRecords: oversized }),
       hasMore: !window.missing && end < window.size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }), ...(activitySamples.length && { activitySamples }),
       transcriptPosition: { inode: window.inode, offset: end }, ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
       ...(nativeStartedAt !== undefined && { nativeStartedAt }),
@@ -731,8 +746,9 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
         if (logicalBefore === undefined) logicalBefore = slice.segment.logicalStart + slice.start + skipped;
       } else if (logicalBefore === undefined) logicalBefore = slice.segment.logicalStart;
       const lines = await this.restoreTruncated(workspace, conversation, read);
-      records.push(...translateLines(lines, { conversation: slice.segment.conversation, cwd, sessionId, endOf,
-        unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology));
+      const translated = translateLines(lines, { conversation: slice.segment.conversation, cwd, sessionId, endOf,
+        unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology);
+      for (const record of translated) records.push(record);
     }
     return { records, logicalBefore: logicalBefore ?? prefixBytes };
   }
@@ -843,7 +859,7 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
     return id;
   }
   /** A subagent's own conversation, read like the session's: its end first, then what agy appends. */
-  async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
+  async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor, signal?: AbortSignal): Promise<SubagentRead> {
     const location = await this.locate(workspace), id = await this.subagentOf(workspace, sessionId, agentId);
     const key = `${this.key(workspace, sessionId)}:agent:${id}`;
     let state = this.reads.get(key);
@@ -853,20 +869,21 @@ ${conversation ? transcriptWindowScript(agyTranscriptPath(conversation), cursor,
       { tag: 'agy.subagent', maxBytes: 4 * 1024 * 1024 });
     const window = decodeWindow(stdout);
     const reset = !state || window.missing || window.inode !== state.inode || window.start !== state.offset;
-    const data = reset ? window.data : Buffer.concat([state!.pending, window.data]);
     let topology = reset ? undefined : state!.topology;
     if (!topology) { topology = new AgyTopology(id); for (const meta of window.index) topology.advance(meta); primeTopology(topology, window.state); }
-    const { lines: read, skipped, consumed } = completeLines(data, !reset || window.start === 0, reset ? window.start : window.start - state!.pending.length);
+    const { lines: read, skipped, pending, oversized } = liveLines(window.data, window.start, !reset || window.start === 0, reset ? undefined : state!.pending);
     const lines = await this.restoreTruncated(workspace, id, read);
+    signal?.throwIfAborted();
     const endOf = this.endsOf(id, window.times), fresh: Unended[] = [];
     const records = translateLines(lines, { conversation: id, cwd: location.cwd, sessionId, agentId: id, endOf,
       unended: (record, step) => fresh.push({ record, step, since: Date.now() }) }, topology);
     const ends = this.settleEnds(endOf, reset ? [] : state!.unended, fresh);
     diagnostic.event('agy.subagent.read', { sessionId, agentId: id, reset, lines: lines.length, records: records.length, missing: window.missing }, 'debug');
     const end = window.start + window.data.length;
-    if (!window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending: data.subarray(consumed), conversation: id, topology, unended: ends.waiting });
+    if (!window.missing) this.reads.set(key, { inode: window.inode, offset: end, pending, conversation: id, topology, unended: ends.waiting });
     else this.reads.delete(key);
     return { jsonl: Buffer.from([...records, ...ends.revised].map(record => JSON.stringify(record) + '\n').join('')), reset, missing: window.missing, hasMore: !window.missing && end < window.size,
+      ...(oversized && { skippedHistoryRecords: oversized }),
       ...(reset && !window.missing && window.start + skipped > 0 && { olderCursor: { before: window.start + skipped, inode: window.inode, size: window.size } }),
       cursor: { offset: end, inode: window.inode } };
   }
@@ -985,7 +1002,7 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     const lineage = await this.lineageOf(workspace, conversation, slowAwk(location));
     const found = findLineInLineage(lineage, tip), target = agyOlderTarget(lineage, cursor.before);
     if (!found || !target || found.segmentIndex > target.segmentIndex) return { entries: [] };
-    const entries: TurnScan['entries'] = [];
+    const scans: TurnScan[] = [];
     let segmentIndex = found.segmentIndex, segTip = found.offset;
     for (;;) {
       const segment = lineage.segments[segmentIndex];
@@ -999,15 +1016,15 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
       if (!output.startsWith('ok\n')) throw new Error(t('backend.transcriptChanged'));
       const body = output.slice(3);
       const scan = parseAgyTurnIndex(body, { conversation: segment.conversation, cwd: location.cwd, sessionId }, segment.logicalStart);
-      entries.unshift(...scan.entries);
-      if (scan.compaction) return { entries, compaction: scan.compaction };
+      scans.push(scan);
+      if (scan.compaction) break;
       const rootStep = parseAgyTurnRootStep(body);
       const prev = rootStep !== undefined ? ancestorTipBefore(lineage, segmentIndex, rootStep) : undefined;
       if (!prev) break;
       segmentIndex = prev.segmentIndex;
       segTip = prev.offset;
     }
-    return { entries };
+    return joinTurnScans(scans);
   }
   /** The page of a conversation's transcript before `cursor` (the session's or a subagent's). */
   private async olderPage(workspace: Workspace, conversation: string, context: Omit<TranslateContext, 'conversation' | 'cwd'>, cursor: HistoryCursor, sizeMiB: number): Promise<HistoryPage> {
@@ -1073,14 +1090,13 @@ ${stepEndsScript(conversation, byteRange(String(start), String(before - start), 
     const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
     const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
     const refused = `LECTERN_AGY_NOT_SENT_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
-    const key = 'commands' in send ? send.commands.join('\n')
+    const key = 'commands' in send ? send.commands.join(' &&\n')
       : 'text' in send ? this.tmux('send-keys', '-l', '-t', pane.id, '--', tmuxLiteral(send.text)) : this.tmux('send-keys', '-t', pane.id, ...send.keys);
     // `settle`: the screen changed is not enough while this shell test (on $lectern_now) holds.
     const { stdout } = await this.transport.run(workspace, `[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || { printf '%s' ${q(refused)}; exit 0; }
-lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
-[ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || { printf '%s' ${q(refused)}; exit 0; }
+${boxGuard(capture, frame, span, `{ printf '%s' ${q(refused)}; exit 0; }`)}
 lectern_before=$(${capture})
-${key}
+${key} || exit 1
 lectern_wait=0
 while [ "$lectern_wait" -lt ${settle?.polls ?? REDRAW_POLLS} ]; do sleep 0.02; lectern_now=$(${capture}); [ "$lectern_now" != "$lectern_before" ] && ! { ${settle?.holds ?? 'false'}; } && break; lectern_wait=$((lectern_wait + 1)); done
 printf '%s' ${q(sent)}
@@ -1107,74 +1123,130 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (!text.trim()) throw new Error(t('controller.invalidMessage'));
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n/g, '\n'))) throw new Error(t('controller.invalidMessage'));
-    const pane = await this.livePane(workspace, sessionId);
-    let before = await this.boxScreen(workspace, sessionId, pane);
+    const { pane, frame } = await this.observe(workspace, sessionId);
+    let { screen: before, frame: empty } = await this.boxFrame(workspace, sessionId, pane, frame);
     // No box and no dialog: agy is still drawing it (a new chat's first message, agy connecting to its sandbox in its
     // auto mode on a slow machine) or redrawing. Nothing is typed until it shows; a dialog still refuses at once.
     for (const end = Date.now() + BOX_WAIT_MS; !before.dialog && !before.composer && Date.now() < end;) {
       await new Promise(resolve => setTimeout(resolve, 200));
-      before = await this.boxScreen(workspace, sessionId, pane);
+      ({ screen: before, frame: empty } = await this.boxFrame(workspace, sessionId, pane));
     }
     if (before.dialog) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer) throw new Error(t('controller.nativeInputBusyWait'));
     if (!before.composer.empty) throw new Error(t('agy.draftInBox'));
     if (before.attachments) throw new Error(t('agy.attachmentsInBox'));
     const images = agyImageMentions(text, (await this.locate(workspace)).cwd);
-    for (const [index, path] of images.entries()) await this.attachImage(workspace, pane.id, path, index);
-    // A text ending in an @-mention leaves agy's @ list open, where Enter picks a file instead of sending: a space
-    // after it closes the list (agy trims it).
-    await this.paste(workspace, pane.id, text.replace(/\r\n/g, '\n') + (/(?:^|\s)@\S*$/u.test(text) ? ' ' : ''));
-    const want = squash(text);
-    for (let attempt = 0; ; attempt++) {
-      const screen = parseAgyScreen(await this.capture(workspace, pane.id)), box = screen.composer;
-      // A list still open (other than a slash command's, where Enter runs it) would take the Enter.
-      if (box && (screen.attachments ?? 0) === images.length && (!screen.completion || text.trimStart().startsWith('/')) &&
-        (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0 && box.text.includes('\n')))) break;
-      if (attempt >= 15) {
-        if (images.length && box?.empty) await this.discardDraft(workspace, pane.id);
-        throw new Error(t('agy.notLanded'));
-      }
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
+    for (const [index, path] of images.entries()) empty = await this.attachImage(workspace, pane, empty, path, index);
+    const landed = await this.pasteMessage(workspace, pane, empty, text, images.length);
     // While a reply runs agy queues it (alt+m too, until the step ends): kept for "Back to the box" (withdrawQueue).
-    const queues = steer || !!before.busy || before.queued.length > 0 || this.starts.pending(pane.id);
-    await this.keys(workspace, pane.id, steer ? 'M-m' : 'Enter');
-    if (queues) this.noteQueued(pane, text.replace(/\r\n/g, '\n'));
+    const queues = steer || !!before.busy || before.queued.length > 0 || this.starts.pending(paneScope(workspace, pane));
+    await this.composerKey(workspace, pane, landed, steer ? 'M-m' : 'Enter');
+    if (queues) this.noteQueued(paneScope(workspace, pane), text.replace(/\r\n/g, '\n'));
     // A slash command may run at once with no reply at all (/clear, /rename): only a message waits for its reply.
-    if (!text.trimStart().startsWith('/')) this.starts.note(pane.id);
+    if (!text.trimStart().startsWith('/')) this.starts.note(paneScope(workspace, pane));
     diagnostic.event('agy.sent', { workspaceId: workspace.id, sessionId, paneId: pane.id, steer, length: text.length, images: images.length });
   }
-  private paste(workspace: Workspace, paneId: string, text: string) {
-    const buffer = `lectern-agy-${randomUUID().slice(0, 8)}`;
-    return this.transport.run(workspace, `${this.tmux('load-buffer', '-b', buffer, '-')} && ${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', paneId)}`,
-      { tag: 'agy.paste', input: text });
+  private async pasteMessage(workspace: Workspace, pane: AgyPane, empty: string, text: string, images: number, signal?: AbortSignal) {
+    if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+    // Close an @-mention list with a trailing space (agy trims it).
+    const input = text.replace(/\r\n/g, '\n') + (/(?:^|\s)@\S*$/u.test(text) ? ' ' : '');
+    let frame = await this.paste(workspace, pane, empty, input, workspace.kind === 'ssh');
+    const want = squash(text);
+    for (let attempt = 0; ; attempt++) {
+      if (!frame || attempt) frame = await this.capture(workspace, pane.id);
+      const screen = parseAgyScreen(frame), box = screen.composer;
+      const shown = box && squash(box.text);
+      const landed = !screen.dialog && box && (screen.attachments ?? 0) === images
+        && (!screen.completion || text.trimStart().startsWith('/'))
+        && (box.folded || shown === want || (shown && want.endsWith(shown) && box.text.includes('\n')));
+      if (signal?.aborted) {
+        // Leave an edited draft alone even when cancellation raced the echo.
+        if (landed) await this.discardDraft(workspace, pane, frame, text, 0).catch(() => {});
+        throw new Error(t('composer.btwCancelled'));
+      }
+      if (landed) return frame;
+      if (attempt >= 15) {
+        if (images && box?.empty) await this.discardDraft(workspace, pane, frame, text, images).catch(() => {});
+        throw new Error(t('agy.notLanded'));
+      }
+      await this.waitStep(100, signal);
+    }
+  }
+  private async composerKey(workspace: Workspace, pane: AgyPane, frame: string, key: 'Enter' | 'M-m' | 'C-u') {
+    const span = composerSpan(frame);
+    if (!span) throw new Error(t('agy.notLanded'));
+    const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
+    const changed = `LECTERN_AGY_CHANGED_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
+    const refuse = `{ printf '%s' ${q(changed)}; exit 0; }`;
+    const { stdout } = await this.transport.run(workspace, `${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || ${refuse}
+${boxGuard(capture, frame, span, refuse)}
+${this.tmux('send-keys', '-t', pane.id, key)} || exit 1
+printf '%s' ${q(sent)}`, { tag: 'agy.keys' });
+    const receipt = stdout.toString('utf8');
+    if (receipt === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
+    if (receipt !== sent) throw new Error(t('native.commandUnconfirmed'));
+  }
+  private async paste(workspace: Workspace, pane: AgyPane, frame: string, text: string, echo = false) {
+    const span = composerSpan(frame);
+    if (!span) throw new Error(t('controller.nativeInputBusyWait'));
+    const buffer = `lectern-agy-${randomUUID()}`, changed = `LECTERN_AGY_CHANGED_${randomUUID()}`;
+    const load = checkedBufferLoad(this.tmux, buffer, Buffer.byteLength(text));
+    const cleanup = `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null || true`;
+    const refuse = `{ ${cleanup}; printf '%s' ${q(changed)}; exit 0; }`;
+    const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
+    // Over SSH, give the TUI time to draw locally and carry the first
+    // sample home with the paste. Further attempts only read the box.
+    const { stdout } = await this.transport.run(workspace, `${load} || exit 1
+${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || ${refuse}
+${boxGuard(capture, frame, span, refuse)}
+${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)} || { ${cleanup}; exit 1; }
+${echo ? `sleep 0.03\n${capture} || true` : ''}`, { tag: 'agy.paste', input: text });
+    const result = stdout.toString('utf8');
+    if (result === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
+    return result;
   }
   /** Paste the image's path alone; agy attaches it (`index` were before it). One agy keeps as text instead (missing,
    * unreadable) is taken back with the images attached so far, and the message is not sent. */
-  private async attachImage(workspace: Workspace, paneId: string, path: string, index: number) {
-    await this.paste(workspace, paneId, agyPastedPath(path));
+  private async attachImage(workspace: Workspace, pane: AgyPane, frame: string, path: string, index: number) {
+    const input = agyPastedPath(path);
+    await this.paste(workspace, pane, frame, input);
+    let current = '';
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 100));
-      const screen = parseAgyScreen(await this.capture(workspace, paneId));
-      if ((screen.attachments ?? 0) > index && screen.composer?.empty) return;
+      current = await this.capture(workspace, pane.id);
+      const screen = parseAgyScreen(current);
+      if (screen.attachments === index + 1 && screen.composer?.empty && !screen.dialog) return current;
+      if ((screen.attachments ?? 0) > index || screen.dialog) break;
       if (screen.composer && !screen.composer.empty) break;
     }
-    await this.discardDraft(workspace, paneId);
+    await this.discardDraft(workspace, pane, current, input, index).catch(() => {});
     throw new Error(t('agy.imageNotAttached', { name: posix.basename(path) }));
   }
-  /** Take back what Lectern put in agy's box for a message it does not send: a line of text (Ctrl+U; two Esc leave a
-   * box starting with "/" as it is), then the attachments (two Esc on a box with attachments and no text; not while
-   * a reply runs, where Esc stops it). */
-  private async discardDraft(workspace: Workspace, paneId: string) {
-    const read = async () => parseAgyScreen(await this.capture(workspace, paneId));
-    let screen = await read();
-    if (screen.composer && !screen.composer.empty && !screen.composer.text.includes('\n')) {
-      await this.keys(workspace, paneId, 'C-u');
-      for (let attempt = 0; attempt < 15 && !screen.composer?.empty; attempt++) { await new Promise(resolve => setTimeout(resolve, 100)); screen = await read(); }
+  /** Undo only a recognisable, unchanged paste. An edited draft, a changed
+   * attachment count or a different pane belongs to the terminal user. */
+  private async discardDraft(workspace: Workspace, pane: AgyPane, frame: string, text: string, images: number) {
+    let screen = parseAgyScreen(frame);
+    const box = screen.composer;
+    if (!box || screen.dialog || screen.survey || (screen.attachments ?? 0) !== images) return;
+    if (!box.empty) {
+      // Ctrl+U clears only one line. A folded or wrapped draft cannot be verified.
+      if (box.folded || box.text.includes('\n') || box.text !== text) return;
+      await this.composerKey(workspace, pane, frame, 'C-u');
+      if (!images) return;
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await this.waitStep(100);
+        frame = await this.capture(workspace, pane.id);
+        screen = parseAgyScreen(frame);
+        if (screen.composer?.empty || screen.dialog || screen.survey) break;
+      }
     }
-    if (!screen.composer?.empty || !screen.attachments || screen.busy) return;
-    await this.escapeTwice(workspace, paneId);
+    if (!images || !screen.composer?.empty || screen.attachments !== images || screen.busy ||
+        screen.dialog || screen.survey || screen.completion || screen.queued.length) return;
+    // Two Escapes on an idle empty box remove attachments. Esc during a turn
+    // interrupts it, so guard the entire screen including the status rows.
+    const escape = this.tmux('send-keys', '-t', pane.id, 'Escape');
+    const footer = frame.replace(/\n$/, '').split('\n').length - 1;
+    await this.dialogKey(workspace, pane, frame, { top: 0, footer }, { commands: [escape, 'sleep 0.12', escape] });
   }
   /** Two Escapes 0.12 s apart, timed on the target in one command: agy 1.5.29 takes them as one double Esc only when
    * they come about 60–250 ms apart (none at 30 ms or 300 ms), and two commands would also wait out a network round
@@ -1192,12 +1264,12 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (action.kind === 'flushQueue') { await this.flushQueue(workspace, sessionId, { paneId, pid: panePid }); return {}; }
     if (action.kind === 'withdrawQueue') return this.withdrawQueue(workspace, sessionId, { paneId, pid: panePid });
     if (action.kind !== 'stop') throw new Error(t('agy.unsupported'));
-    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    const screen = parseAgyScreen(await this.capture(workspace, pane.id));
+    const { pane, frame } = await this.observe(workspace, sessionId, { paneId, pid: panePid });
+    const screen = parseAgyScreen(frame);
     // A message just sent whose reply agy has not drawn yet (send-start.ts) is stopped by Esc as well (1.5.29 takes it
     // once the reply starts); an idle box ignores one Esc.
-    const starting = this.starts.pending(pane.id);
-    this.starts.forget(pane.id);
+    const starting = this.starts.pending(paneScope(workspace, pane));
+    this.starts.forget(paneScope(workspace, pane));
     // Esc stops a reply; with a dialog open it dismisses that instead (a refused tool also ends the turn).
     if (screen.busy || screen.dialog || starting) await this.keys(workspace, pane.id, 'Escape');
     return {};
@@ -1235,11 +1307,12 @@ exit 0`, { tag: 'agy.dialog_key' });
    */
   private async withdrawQueue(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<{ withdrawn?: string; alreadySent?: boolean }> {
     const pane = await this.livePane(workspace, sessionId, expected);
+    const scope = paneScope(workspace, pane);
     let rows: string[] = [], after: string | undefined, sentinel = SENTINEL;
     for (let attempt = 0; after === undefined; attempt++) {
       const frame = await this.capture(workspace, pane.id), screen = parseAgyScreen(frame), span = queueSpan(frame);
       // A refused guard, and the rows went with the box still empty: the turn ended and agy sent them (nothing typed).
-      if (attempt && !screen.queued.length && screen.composer?.empty && !screen.dialog) { this.forgetQueued(pane, matchQueued(rows, this.queuedTexts(pane))); return { alreadySent: true }; }
+      if (attempt && !screen.queued.length && screen.composer?.empty && !screen.dialog) { this.forgetQueued(scope, matchQueued(rows, this.queuedSent.get(scope) ?? [])); return { alreadySent: true }; }
       if (!screen.queued.length || !span || screen.dialog || screen.survey || screen.completion || screen.attachments || !screen.composer?.empty)
         throw new Error(t('native.screenChanged'));
       rows = screen.queued;
@@ -1264,7 +1337,7 @@ exit 0`, { tag: 'agy.dialog_key' });
       if (screen.queued.length) throw new Error(t('native.commandUnconfirmed'));
       // Up found nothing queued: the turn ended as it came and agy had sent the queue. The letter goes again.
       await this.eraseBox(workspace, pane, after, 1);
-      this.forgetQueued(pane, matchQueued(rows, this.queuedTexts(pane)));
+      this.forgetQueued(scope, matchQueued(rows, this.queuedSent.get(scope) ?? []));
       diagnostic.event('agy.queue_withdraw_late', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: rows.length });
       return { alreadySent: true };
     }
@@ -1275,7 +1348,8 @@ exit 0`, { tag: 'agy.dialog_key' });
    * queued when every row matches one and the box shows that; else the box itself when it shows all of it, as typed.
    * Neither: the text stays in agy's box for the user (agy.withdrawUnread). */
   private async takeWithdrawn(workspace: Workspace, sessionId: string, pane: AgyPane, rows: string[], frame: string, box: AgyComposer): Promise<{ withdrawn: string }> {
-    const matched = matchQueued(rows, this.queuedTexts(pane));
+    const scope = paneScope(workspace, pane);
+    const matched = matchQueued(rows, this.queuedSent.get(scope) ?? []);
     const recorded = matched.every(text => text !== undefined) ? matched.join('\n') : undefined;
     const source = recorded !== undefined && withdrawnInBox(recorded, box) ? 'record' : composerWhole(frame) ? 'screen' : undefined;
     diagnostic.event('agy.queue_withdrawn', { workspaceId: workspace.id, sessionId, paneId: pane.id, queued: rows.length,
@@ -1283,7 +1357,7 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (!source) throw new Error(t('agy.withdrawUnread'));
     const withdrawn = source === 'record' ? recorded! : box.text;
     await this.eraseBox(workspace, pane, frame, Math.max(withdrawn.split('\n').length, box.text.split('\n').length) + 1);
-    this.forgetQueued(pane, matched);
+    this.forgetQueued(scope, matched);
     return { withdrawn };
   }
   /**
@@ -1310,23 +1384,19 @@ exit 0`, { tag: 'agy.dialog_key' });
     }
     throw new Error(t('native.commandUnconfirmed'));
   }
-  private noteQueued(pane: AgyPane, text: string) {
-    const kept = this.queuedSent.get(pane.id);
-    const texts = kept?.pid === pane.pid ? kept.texts : [];
-    texts.push(text);
-    this.queuedSent.set(pane.id, { pid: pane.pid, texts: texts.slice(-QUEUED_KEPT) });
+  private noteQueued(scope: string, text: string) {
+    const texts = this.queuedSent.get(scope) ?? [];
+    this.queuedSent.set(scope, [...texts, text].slice(-QUEUED_KEPT));
   }
-  private queuedTexts(pane: AgyPane): string[] {
-    const kept = this.queuedSent.get(pane.id);
-    return kept?.pid === pane.pid ? kept.texts : [];
-  }
-  /** Drop the record of messages no longer queued (taken back, or sent): the newest of each text. */
-  private forgetQueued(pane: AgyPane, texts: (string | undefined)[]) {
-    const kept = this.queuedTexts(pane);
+  /** Drop the newest copy of each message taken back or already sent. */
+  private forgetQueued(scope: string, texts: (string | undefined)[]) {
+    const kept = this.queuedSent.get(scope);
+    if (!kept) return;
     for (const text of texts) {
       const at = text === undefined ? -1 : kept.lastIndexOf(text);
       if (at >= 0) kept.splice(at, 1);
     }
+    if (!kept.length) this.queuedSent.delete(scope);
   }
   /** Quit agy in this pane (its tmux pane goes). The conversation stays as history once agy named it: returned as the
    * folder lists it now (`rediscover`; quitting closes many and reads nothing afterwards), with its title. */
@@ -1336,6 +1406,11 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (pane && (pane.sessionId !== sessionId.toLowerCase() || (!pane.dead && panePid >= 0 && pane.pid !== panePid))) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (pane && idleOnly && agyAlive(pane) && !await this.idle(workspace, pane.id)) throw new Error(t('backend.closeBindingChanged'));
     if (pane) await this.transport.run(workspace, this.tmux('kill-pane', '-t', paneId), { tag: 'agy.close' });
+    const scope = paneScope(workspace, { id: paneId, pid: pane?.pid ?? panePid });
+    this.starts.forget(scope);
+    this.surveys.delete(scope);
+    this.rewinding.delete(scope);
+    this.queuedSent.delete(scope);
     const conversation = pane?.conversationId ?? this.conversationOf(sessionId);
     if (conversation && conversation !== sessionId) this.alias(sessionId, conversation);
     if (!conversation) return null;
@@ -1361,53 +1436,57 @@ exit 0`, { tag: 'agy.dialog_key' });
     return answer.closed;
   }
   /** The session's pane (checked as livePane does) and its screen, in one command. */
-  private async observe(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<{ pane: AgyPane; frame: string }> {
-    const separator = `__LECTERN_AGY_${randomUUID()}__`;
-    const { stdout } = await this.transport.run(workspace, `${agyPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-t', expected.paneId)} 2>/dev/null`,
-      { tag: 'agy.dialog_observe' });
-    const text = stdout.toString('utf8'), at = text.indexOf(separator);
-    if (at < 0) throw new Error(t('agy.dialogChanged'));
-    return { pane: checkedPane(parseAgyPanes(text.slice(0, at)), sessionId, expected), frame: text.slice(at + separator.length) };
+  private observe(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }) {
+    return inputFrame(this.transport, workspace, sessionId, expected ? 'agy.dialog_observe' : 'agy.input_observe',
+      agyPaneProbe(this.tmux), this.tmux('capture-pane', '-p', '-t'),
+      rows => checkedPane(parseAgyPanes(rows), sessionId, expected), expected);
   }
   /** agy's feedback survey in place of the box (screen.ts readSurvey) goes with 0, as the user asked (it is no question
    * of the conversation's): the pane and the screen read, then 0 in one target command bound to that pane and to the
    * survey's rows as read (dialogKey). True when the box is back. A survey still there is pressed again at most once,
    * SURVEY_RETRY_MS later; after a key whose effect is unknown, not again while it shows. */
   async dismissSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
+    const scope = paneScope(workspace, { id: expected.paneId, pid: expected.pid });
     // One at a time a pane (a poll and a send can meet here): a second caller gets the first one's outcome.
-    const running = this.surveyKeys.get(expected.paneId);
+    const running = this.surveyKeys.get(scope);
     if (running) return running;
-    const attempt = this.pressSurvey(workspace, sessionId, expected).finally(() => this.surveyKeys.delete(expected.paneId));
-    this.surveyKeys.set(expected.paneId, attempt);
+    const attempt = this.pressSurvey(workspace, sessionId, expected).finally(() => this.surveyKeys.delete(scope));
+    this.surveyKeys.set(scope, attempt);
     return attempt;
   }
   private async pressSurvey(workspace: Workspace, sessionId: string, expected: { paneId: string; pid: number }): Promise<boolean> {
-    const last = this.surveys.get(expected.paneId);
+    const scope = paneScope(workspace, { id: expected.paneId, pid: expected.pid });
+    const last = this.surveys.get(scope);
     if (last && (last.tries >= SURVEY_TRIES || Date.now() - last.at < SURVEY_RETRY_MS)) return false;
     const seen = await this.observe(workspace, sessionId, expected);
     const survey = parseAgyScreen(seen.frame).survey;
-    if (!survey) { this.surveys.delete(expected.paneId); return false; }
+    if (!survey) { this.surveys.delete(scope); return false; }
     const tries = last?.tries ?? 0;
-    this.surveys.set(expected.paneId, { at: Date.now(), tries });
+    this.surveys.set(scope, { at: Date.now(), tries });
     let after: string;
     try { after = await this.dialogKey(workspace, seen.pane, seen.frame, survey.span, { keys: ['0'] }); }
     catch (error) {
       // Refused, nothing sent: the next read looks again. Sent with no answer: not again while it shows.
-      if (!(error instanceof DialogKeyNotSent)) this.surveys.set(expected.paneId, { at: Date.now(), tries: SURVEY_TRIES });
+      if (!(error instanceof DialogKeyNotSent)) this.surveys.set(scope, { at: Date.now(), tries: SURVEY_TRIES });
       diagnostic.event('agy.survey.unsent', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, sent: !(error instanceof DialogKeyNotSent) });
       return false;
     }
-    this.surveys.set(expected.paneId, { at: Date.now(), tries: tries + 1 });
+    this.surveys.set(scope, { at: Date.now(), tries: tries + 1 });
     const screen = parseAgyScreen(after), closed = !screen.survey && !!screen.composer;
-    if (closed) this.surveys.delete(expected.paneId);
+    if (closed) this.surveys.delete(scope);
     diagnostic.event('agy.survey.dismissed', { workspaceId: workspace.id, sessionId, paneId: expected.paneId, closed, tries: tries + 1 });
     return closed;
   }
   /** The pane's screen for a key that needs agy's box: a feedback survey over it dismissed first (dismissSurvey). */
+  private async boxFrame(workspace: Workspace, sessionId: string, pane: AgyPane, given?: string) {
+    const frame = given ?? await this.capture(workspace, pane.id);
+    const screen = parseAgyScreen(frame);
+    if (!screen.survey || !await this.dismissSurvey(workspace, sessionId, { paneId: pane.id, pid: pane.pid })) return { frame, screen };
+    const next = await this.capture(workspace, pane.id);
+    return { frame: next, screen: parseAgyScreen(next) };
+  }
   private async boxScreen(workspace: Workspace, sessionId: string, pane: AgyPane): Promise<AgyScreen> {
-    const screen = parseAgyScreen(await this.capture(workspace, pane.id));
-    if (!screen.survey || !await this.dismissSurvey(workspace, sessionId, { paneId: pane.id, pid: pane.pid })) return screen;
-    return parseAgyScreen(await this.capture(workspace, pane.id));
+    return (await this.boxFrame(workspace, sessionId, pane)).screen;
   }
   /** Running conversations of a folder with their pane PIDs (quitting). */
   /** The conversations running now (the quit dialog's list), as discovery lists them: agy's title for each, and its
@@ -1443,20 +1522,19 @@ exit 0`, { tag: 'agy.dialog_key' });
   async modelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
     const settings = normalizeSettingsPath(file);
     const agy = `${q(this.command)}${settings ? ` --settings ${settingsPathExpression(settings)}` : ''}`;
-    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 30 ${command}; else ${command}; fi`;
     const { stdout } = await this.transport.run(workspace, `cd "$HOME" || exit 1
 ${q(this.command)} --version 2>/dev/null | head -n 1
 printf '\\0'
-${bounded(`${agy} models </dev/null 2>/dev/null`)}
+${boundedProbe(`${agy} models </dev/null 2>/dev/null`)}
 printf '\\0'
-${bounded(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}
+${boundedProbe(`${agy} -p /model --output-format json </dev/null 2>/dev/null`)}
 printf '\\0'
 case "\${AGY_LLM_GATEWAY_URL:-}" in ('') printf none ;; (*) printf gateway ;; esac
 printf '\\0'
 head -c ${SAVED_LIMIT} ${expandPath(AGY_SETTINGS)} 2>/dev/null
 printf '\\0'
 ${settings ? `head -c ${SAVED_LIMIT} ${settingsPathExpression(settings)} 2>/dev/null` : ':'}`,
-      { tag: 'agy.models', timeoutMs: 70_000, maxBytes: 1024 * 1024 });
+      { tag: 'agy.models', cancelOnDispose: true, timeoutMs: 70_000, maxBytes: 1024 * 1024 });
     const [version, list = '', current = '', route = '', own = '', custom = ''] = stdout.toString('utf8').split('\0');
     // The Orchestrator's Planner and Executor, saved where agy keeps them: read with the list, so a list read again
     // after a switch has them too.
@@ -1470,10 +1548,9 @@ ${settings ? `head -c ${SAVED_LIMIT} ${settingsPathExpression(settings)} 2>/dev/
   /** The machine's own skills agy offers in this folder (its `/` menu besides the built-ins): `agy -p /skills`, which
    * answers without an agent turn or quota, run in the folder as agy finds skills from there up to the repository. */
   async skillCatalog(workspace: Workspace): Promise<CompletionItem[]> {
-    const bounded = (command: string) => `if command -v timeout >/dev/null 2>&1; then timeout 40 ${command}; else ${command}; fi`;
     const { stdout } = await this.transport.run(workspace, `cd ${expandPath(workspace.cwd)} || exit 1
 printf '%s\\0' "$HOME"
-${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/null`)}`, { tag: 'agy.skills', timeoutMs: 50_000, maxBytes: 4 * 1024 * 1024 });
+${boundedProbe(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/null`, 40)}`, { tag: 'agy.skills', cancelOnDispose: true, timeoutMs: 50_000, maxBytes: 4 * 1024 * 1024 });
     const text = stdout.toString('utf8'), at = text.indexOf('\0');
     if (at < 0) throw new Error(t('agy.skillsUnreadable'));
     return agySkillItems(text.slice(at + 1), text.slice(0, at));
@@ -1571,7 +1648,7 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
     // Rewinding to the first prompt empties the conversation: agy names the new one only once the next message goes
     // (it can be minutes away), so the pane follows whenever that comes; other rewinds keep the conversation.
     const first = menuNow.from === 1 && !!menuNow.rows[0]?.focused;
-    this.rewinding.set(pane.id, first ? Number.POSITIVE_INFINITY : Date.now() + 15_000);
+    this.rewinding.set(paneScope(workspace, pane), first ? Number.POSITIVE_INFINITY : Date.now() + 15_000);
     await this.keys(workspace, pane.id, 'Enter');
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -1672,34 +1749,29 @@ ${bounded(`${q(this.command)} -p /skills --output-format json </dev/null 2>/dev/
    * taller than the viewport), then dismissed with Esc. The main turn goes on meanwhile. */
   async askBtw(workspace: Workspace, sessionId: string, paneId: string, panePid: number, question: string, signal?: AbortSignal): Promise<string[]> {
     if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
-    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
-    const rawBefore = await this.capture(workspace, pane.id);
+    const { pane, frame: rawBefore } = await this.observe(workspace, sessionId, { paneId, pid: panePid });
     const existing = parseAgyBtw(rawBefore);
     if (existing?.answering) throw new Error(t('controller.btwAnswering', agentWords('agy')));
     if (existing) await this.dismissBtw(workspace, pane.id);
-    const before = await this.boxScreen(workspace, sessionId, pane);
-    if (!before.composer?.empty || before.dialog) throw new Error(t('controller.confirmIdleEmpty'));
+    const { screen, frame } = await this.boxFrame(workspace, sessionId, pane, existing ? undefined : rawBefore);
+    if (!screen.composer?.empty || screen.dialog || screen.attachments) throw new Error(t('controller.confirmIdleEmpty'));
     const line = question.replace(/\s+/gu, ' ').trim();
-    const cmd = `/btw ${line}`;
-    await this.paste(workspace, pane.id, cmd);
-    const want = squash(cmd);
-    for (let i = 0; i < 15; i++) {
-      const box = parseAgyScreen(await this.capture(workspace, pane.id)).composer;
-      if (box && (box.folded || squash(box.text) === want || (want.endsWith(squash(box.text)) && squash(box.text).length > 0))) break;
-      await this.waitStep(100, signal);
-    }
-    if (signal?.aborted) { await this.discardDraft(workspace, pane.id).catch(() => {}); throw new Error(t('composer.btwCancelled')); }
-    await this.keys(workspace, pane.id, 'Enter');
+    const landed = await this.pasteMessage(workspace, pane, frame, `/btw ${line}`, 0, signal);
+    await this.composerKey(workspace, pane, landed, 'Enter');
     let last: AgyBtw | undefined, stable = 0, expanded = false, opened = false, missing = 0;
     const started = Date.now();
     try {
       while (stable < 2) {
         await this.waitStep(250, signal);
         if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
-        const block = parseAgyBtw(await this.capture(workspace, pane.id));
+        const current = await this.capture(workspace, pane.id);
+        const block = parseAgyBtw(current);
         if (block) { opened = true; missing = 0; }
         else if (opened) { if (++missing >= 3) throw new Error(t('composer.btwCancelled')); continue; }
-        else if (Date.now() - started > 15_000) { await this.discardDraft(workspace, pane.id).catch(() => {}); throw new Error(t('agy.btwNotOpened')); }
+        else if (Date.now() - started > 15_000) {
+          await this.discardDraft(workspace, pane, current, `/btw ${line}`, 0).catch(() => {});
+          throw new Error(t('agy.btwNotOpened'));
+        }
         else continue;
         if (Date.now() - started > 600_000) throw new Error(t('composer.btwFailed'));
         if (!block.complete) { stable = 0; last = block; continue; }
@@ -1737,7 +1809,12 @@ function checkedPane(panes: AgyPane[], sessionId: string, expected?: { paneId: s
 }
 /** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
 const REDRAW_POLLS = 40;
-/** The digest a dialog key's guard compares (dialogKey): rows `span` of a plain capture, trailing spaces dropped. */
+/** Validate only the relevant rows so streaming output elsewhere cannot reject a key. */
+function boxGuard(capture: string, frame: string, span: { top: number; footer: number }, refuse: string): string {
+  return `lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+[ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || ${refuse}`;
+}
+/** The digest a key's guard compares: rows `span` of a plain capture, trailing spaces dropped. */
 export function spanDigest(frame: string, span: { top: number; footer: number }): string {
   const rows = frame.replace(/\n$/, '').split('\n').slice(span.top, span.footer + 1).map(row => row.replace(/ +$/, ''));
   return createHash('sha256').update(rows.length ? rows.join('\n') + '\n' : '').digest('hex');

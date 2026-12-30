@@ -1,10 +1,9 @@
 import { posix } from 'node:path';
 import type { CompletionItem, Workspace } from '../shared/types';
-import { quoteShell as q, type Transport } from './transport';
+import { quoteShell as q, quoteTargetPath, type Transport } from './transport';
 import { metadataReader } from './completion-metadata';
 import { t } from '../shared/i18n';
 
-const pathExpr = (s: string) => s === '~' ? '"$HOME"' : s.startsWith('~/') ? '"$HOME"/' + q(s.slice(2)) : q(s);
 const validName = (v: string) => v.length <= 200 && /^[\p{L}\p{N}_.:-][\p{L}\p{M}\p{N}_.:-]*$/u.test(v);
 const absolute = (v: unknown): v is string => typeof v === 'string' && v.startsWith('/') && v.length < 4096 && !/[\x00-\x1f\x7f�]/.test(v);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -27,7 +26,7 @@ const paths = (v: unknown) => (Array.isArray(v) ? v : [v]).filter((p): p is stri
 export async function readCommandCatalog(transport: Transport, workspace: Workspace, signal: AbortSignal, isolated = false): Promise<CompletionItem[]> {
   const config = '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"';
   const metadata = await reader(transport, workspace, `${metadataReader}
-cd -P ${pathExpr(workspace.cwd)} || exit 1
+cd -P ${quoteTargetPath(workspace.cwd)} || exit 1
 cwd=$(pwd -P); config=${config}; plugins=${isolated ? '"$config/plugins"' : '"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$config/plugins}"'}
 printf 'cwd\\0_\\0%s\\0profile\\0_\\0%s\\0' "$cwd" "$config"
 record_json settings _ "$config/settings.json"

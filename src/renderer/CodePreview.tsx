@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LineRange } from './artifact-paths';
 import type { Segment } from './syntax-highlight';
@@ -40,6 +41,7 @@ const highlighter = () => loader ??= import('./syntax-highlight');
 export const CodePreview = memo(function CodePreview({ text, name, highlight, lineNumbers, wrap, focus, className = '' }: {
   text: string; name: string; highlight: boolean; lineNumbers: boolean; wrap: boolean; focus?: LineRange; className?: string;
 }) {
+  useLocale();
   const pre = useRef<HTMLPreElement>(null);
   const language = highlight ? codeLanguage(name) : undefined;
   const [highlighted, setHighlighted] = useState<{ text: string; language: string; lines: Segment[][] }>();

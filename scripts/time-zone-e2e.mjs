@@ -1,10 +1,10 @@
 // node scripts/time-zone-e2e.mjs [packaged-executable]
 // The time zone of the 7d reset and of replies' end times (Settings › Appearance): this computer's, each machine's own,
 // or a UTC offset. With each machine's own, a conversation on this computer shows this computer's zone and one on an
-// SSH machine that machine's system zone, as its host check read it: each split pane by its own conversation. Every
+// SSH machine that machine's system zone, as its host check read it, for the selected conversation. Every
 // target IPC is replaced inside the app (no SSH process, no tmux, no model request); the SSH machines report Asia/Kolkata
 // (+5:30), only an offset (+0545: Intl in the window takes "+05:45" as a zone), and nothing (this computer's zone, said so).
-// Screenshots: test-results/time-zone-menu.png, time-zone-hover-machine.png, time-zone-split.png.
+// Screenshots: test-results/time-zone-menu.png, time-zone-hover-machine.png, time-zone-machine.png.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -153,7 +153,7 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(results, 'time-zone-hover-machine.png') });
   await page.mouse.move(1, 1);
-  await page.screenshot({ path: path.join(results, 'time-zone-split.png') });
+  await page.screenshot({ path: path.join(results, 'time-zone-machine.png') });
 
   // Other SSH conversations and back to local: offset-only (+0545), unread zone, and local.
   await show('nepal');
@@ -188,7 +188,7 @@ try {
   await saved('Asia/Kolkata');
   await expect(undefined, `本机时区，${local.offset}`);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, screenshots: ['time-zone-menu.png', 'time-zone-hover-machine.png', 'time-zone-split.png'] }));
+  console.log(JSON.stringify({ ok: true, screenshots: ['time-zone-menu.png', 'time-zone-hover-machine.png', 'time-zone-machine.png'] }));
 } finally {
   await app?.close();
   await rm(root, { recursive: true, force: true });

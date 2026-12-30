@@ -63,11 +63,6 @@
 .machine-section[data-drag-over="before"]::after { top: -1px; }
 .workspace-tree-group[data-drag-over="after"]::after,
 .machine-section[data-drag-over="after"]::after { bottom: -2px; }
-/* The other split pane's new-chat draft has no row: its folder is marked like one. Its
-   conversation in a collapsed (or filtered) folder marks the folder faintly. */
-.sidebar-tree .workspace-row[data-split-open="draft"] { background: var(--rail-split); box-shadow: 0 0 0 1px var(--rail-split-line); }
-.sidebar-tree .workspace-row[data-split-open="inside"] { background: var(--rail-split-faint); }
-.sidebar-tree .workspace-row[data-split-open]:hover { background: var(--rail-split-hover); }
 
 /* The line. Each row draws its own segment so the line ends at the last knot. */
 .workspace-children { position: relative; margin: calc(1 * var(--ui-px)) 0 calc(4 * var(--ui-px)) 24px; padding-left: 14px; }
@@ -159,15 +154,6 @@
 }
 :root[data-sidebar-style="flat"] .sidebar-tree .session-row.active,
 :root[data-sidebar-style="flat"] .sidebar-tree .session-row.active:hover { background: var(--rail-selected); box-shadow: none; }
-/* Open in the split pane without the focus: pale cobalt, no raised card. The two swap
-   when the focus moves. */
-.sidebar-tree .session-row.split-open {
-  background: var(--rail-split);
-  box-shadow: 0 0 0 1px var(--rail-split-line);
-  color: var(--rail-text);
-}
-.sidebar-tree .session-row.split-open:hover { background: var(--rail-split-hover); }
-.sidebar-tree .session-row.split-open::before { border-color: var(--rail-ice); }
 .sidebar-tree .session-row[data-status="idle"] { --row-accent: var(--live); }
 .sidebar-tree .session-row[data-status="working"] { --row-accent: var(--rail-ice); }
 .sidebar-tree .session-row[data-unread] { --row-accent: var(--rail-ice); color: var(--rail-text); font-weight: var(--fw-semibold); }

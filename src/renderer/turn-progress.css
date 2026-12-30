@@ -39,11 +39,13 @@
 .turn-progress-label {
   font-weight: var(--fw-semibold);
   color: var(--secondary-text);
-  background: linear-gradient(90deg, var(--secondary-text) 35%, var(--action) 50%, var(--secondary-text) 65%) 0 0 / 250% 100%;
+  background: linear-gradient(90deg, var(--secondary-text) 35%, var(--action) 50%, var(--secondary-text) 65%) 100% 0 / 250% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: turn-progress-shimmer 2.6s linear infinite;
+  /* Changing a text-clipped background repaints every frame. Sweep once on entry;
+     the orbiting dots continue to indicate that a long turn is active. */
+  animation: turn-progress-shimmer 2.6s linear;
 }
 .turn-progress-count { display: inline-flex; align-items: center; gap: .55rem; white-space: nowrap; color: var(--muted); }
 .turn-progress-count::before, .turn-progress-detail::before {

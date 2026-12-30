@@ -33,7 +33,7 @@ const plans = {
     { text: 'The helper is on it.', phase: 'final_answer' }],
   child: [{ text: 'Child looking around.', phase: 'commentary', calls: [js('const r = await tools.exec_command({cmd: "echo child-saw-it", yield_time_ms: 5000});\ntext(r.output);')] },
     { gate: 'child', text: 'Child result text.', phase: 'final_answer' }],
-  nap: [{ calls: [{ namespace: 'clock', name: 'sleep', args: { duration_ms: 6000 } }] }, { text: 'Rested.', phase: 'final_answer' }],
+  nap: [{ calls: [{ namespace: 'clock', name: 'sleep', args: { duration_ms: 6000 } }] }, { gate: 'nap-final', text: 'Rested.', phase: 'final_answer' }],
   slow: [{ chunks: [{ text: 'Slow start. ' }, { text: 'Slow end.', delay: 5000 }], phase: 'final_answer' }],
 };
 const root = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-codex-activity-')));
@@ -141,24 +141,45 @@ try {
     // by new input", sandbox-probed).
     step('clock.sleep: a wait row; the sidebar shows the reply running while it waits, unread only once it ends');
     const id = await page.locator('.session-row.active').getAttribute('data-session-id');
+    const workspaceId = await page.locator('.session-row.active').getAttribute('data-workspace-id');
     await send('rest cx:nap');
     const wait = page.locator('details.tool-block summary', { has: page.locator('.activity-verb', { hasText: /^等待$/ }) }).first();
     // In the reply's work (folded once the answer comes): attached, not necessarily shown.
     await wait.waitFor({ state: 'attached', timeout: 20000 });
     assert.equal((await wait.locator('.activity-subject').textContent())?.trim(), '6 秒');
     assert.equal(await wait.evaluate(node => node.closest('details.tool-block')?.getAttribute('data-tool-state')), 'sleeping', 'sleeping while it waits');
+    await rowStatus('working');
+    // Observe transitions even if two of them fit between Playwright polls. The final answer
+    // stays behind a gate while a folder refresh and the real CLI's sleep both run.
+    const transitions = await page.evaluateHandle(id => {
+      const states = [];
+      const sample = () => {
+        const row = document.querySelector(`.session-row[data-session-id="${id}"]`);
+        const dot = row?.querySelector('.session-status-dot');
+        const state = row ? [row.dataset.status, row.hasAttribute('data-unread'), dot?.classList.contains('state-unread')] : ['gone'];
+        if (String(states.at(-1)) !== String(state)) states.push(state);
+      };
+      const observer = new MutationObserver(sample);
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-status', 'data-unread', 'class'] });
+      sample();
+      return { states, observer };
+    }, id);
     await page.locator('.new-chat-button').click();
     await page.waitForFunction(id => !document.querySelector(`.session-row[data-session-id="${id}"]`)?.classList.contains('active'), id);
-    const states = [];
-    for (const end = Date.now() + 40000; Date.now() < end; await page.waitForTimeout(250)) {
-      const state = await page.evaluate(id => { const row = document.querySelector(`.session-row[data-session-id="${id}"]`);
-        return row ? `${row.getAttribute('data-status')}${row.hasAttribute('data-unread') ? ' unread' : ''}` : 'gone'; }, id);
-      if (states.at(-1) !== state) states.push(state);
-      if (state === 'idle unread') break;
-    }
-    assert.ok(states.includes('working'), `replying while it waits: ${states.join(' → ')}`);
-    assert.ok(!states.slice(0, states.indexOf('working') + 1).some(state => state.includes('unread')) && !states.some(state => state === 'working unread'), `not unread before it ends: ${states.join(' → ')}`);
-    assert.equal(states.at(-1), 'idle unread', states.join(' → '));
+    await refreshFolder(page, workspaceId);
+    await fake.waitFor(r => r.plan === 'nap' && r.step === 1, { timeout: 30000 });
+    const pending = await transitions.evaluate(({ states }) => states);
+    assert.equal(pending.at(-1)?.[0], 'working', JSON.stringify(pending));
+    assert.ok(!pending.some(([, unread, dot]) => unread || dot), `unread before a reply: ${JSON.stringify(pending)}`);
+    fake.release('nap-final');
+    // The record can arrive before Codex redraws its screen. While the screen is
+    // busy the working indicator wins. A completed answer must eventually be unread.
+    await page.locator(`.session-row[data-session-id="${id}"][data-status="idle"][data-unread] .session-status-dot.state-unread`)
+      .waitFor({ state: 'attached', timeout: 40000 });
+    const states = await transitions.evaluate(({ observer, states }) => { observer.disconnect(); return states; });
+    await transitions.dispose();
+    assert.ok(!states.some(([status, , dot]) => status === 'working' && dot), JSON.stringify(states));
+    assert.deepEqual(states.at(-1), ['idle', true, true]);
     await page.locator(`.session-row[data-session-id="${id}"]`).click();
     await waitReply('Rested.', 15000);
     await ownWords('a wait');
@@ -190,7 +211,6 @@ try {
     const rowState = chat => page.evaluate(chat => { const row = document.querySelector(`.session-row[data-session-id="${chat}"]`);
       return row ? `${row.getAttribute('data-status')}${row.hasAttribute('data-unread') ? ' unread' : ''} dot=${[...row.querySelector('.session-status-dot')?.classList ?? []]
         .filter(name => name.startsWith('state-')).join('+') || '-'}` : 'gone'; }, chat);
-    const workspaceId = await page.locator(`.session-row[data-session-id="${id}"]`).getAttribute('data-workspace-id');
     const folderState = () => page.locator(`.workspace-row[data-workspace-id="${workspaceId}"]`).getAttribute('data-status');
     await send('slow one cx:slow');
     await rowStatus('working');

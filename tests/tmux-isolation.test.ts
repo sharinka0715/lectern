@@ -54,6 +54,15 @@ test('explicit private socket can start and stop a tmux server', { skip: process
   assert.equal(fixture.tmux('list-sessions', '-F', '#{session_name}').trim(), 'fixture');
   fixture.kill();
   assert.throws(() => fixture.tmux('list-sessions'), /no server running|error connecting/);
+  // tmux 3.2a can leave its socket behind. Repeating cleanup of that
+  // confirmed dead server must never wait for an unlink that won't happen.
+  const wait = t.mock.method(Atomics, 'wait', () => 'timed-out' as const);
+  try {
+    fixture.killAll();
+    assert.equal(wait.mock.callCount(), 0);
+  } finally { wait.mock.restore(); }
+  fixture.tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'next', 'sleep 30');
+  assert.equal(fixture.tmux('list-sessions', '-F', '#{session_name}').trim(), 'next');
   fixture.cleanup();
   assert.equal(existsSync(dir), false);
 });

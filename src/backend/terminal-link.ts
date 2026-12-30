@@ -75,6 +75,16 @@ export function startTerminalLink(child: ChildProcessWithoutNullStreams, paneId:
     inFlight = true; wanted = false;
     child.stdin.write('F\n');
   };
+  // Keep low latency after input or a repaint. Once the target returns eight identical
+  // frames, sample at 1 Hz until anything changes. Never add a second request in flight.
+  let repeats = 0;
+  const pace = (same: boolean) => {
+    const slow = repeats >= 8;
+    repeats = same ? Math.min(8, repeats + 1) : 0;
+    if (closed || (idle && slow === (repeats >= 8))) return;
+    clearInterval(idle);
+    idle = setInterval(capture, repeats >= 8 ? 1000 : 250);
+  };
   const finish = (reason: string) => {
     if (closed) return;
     closed = true;
@@ -89,6 +99,7 @@ export function startTerminalLink(child: ChildProcessWithoutNullStreams, paneId:
   const link: TerminalLink = {
     send(input) {
       write(linkLine(input));
+      pace(false);
       // The TUI repaints a few milliseconds after the key; look then, and once more.
       clearTimeout(timer);
       timer = setTimeout(() => { capture(); timer = setTimeout(capture, 90); }, 18);
@@ -108,14 +119,17 @@ export function startTerminalLink(child: ChildProcessWithoutNullStreams, paneId:
       if (line === 'R' && !ready) {
         ready = true;
         // While nothing is typed, keep the picture current at a modest rate.
-        idle = setInterval(capture, 250);
+        pace(false);
         capture();
         settle?.resolve(link); settle = undefined;
       } else if (line.startsWith('F ')) {
         inFlight = false;
-        const frame = parseLinkFrame(paneId, line.slice(2));
-        const key = frame && JSON.stringify([frame.ansi, frame.cols, frame.rows, frame.cursorX, frame.cursorY, frame.cursorVisible]);
-        if (frame && key !== last) { last = key!; events.onFrame({ ...frame, seq: ++seq }); }
+        const same = line === last;
+        pace(same);
+        if (!same) {
+          const frame = parseLinkFrame(paneId, line.slice(2));
+          if (frame) { last = line; events.onFrame({ ...frame, seq: ++seq }); }
+        }
         if (wanted) capture();
       } else if (line.startsWith('E ')) {
         const reason = line.slice(2);

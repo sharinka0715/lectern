@@ -1,6 +1,6 @@
 import type { ChatView, SessionInfo, Workspace } from "../shared/types";
 import { t } from "../shared/i18n";
-import type { AgentKind, ChatTarget, SplitEdge } from "./desktop-state";
+import type { ChatTarget } from "./desktop-state";
 import { applyOpen, planOpen } from "./tabs/preview-rule";
 
 /**
@@ -37,24 +37,35 @@ export function tabIn(layout: Pick<PaneLayout, "split" | "tabs">, chat: ChatTarg
 }
 /** The tabs a stored or patched layout implies: each shown conversation among its pane's tabs, none twice. */
 export function normalizedTabs(layout: PaneLayout): Record<ChatView, ChatTarget[]> {
-  const pane = (view: ChatView, before: readonly ChatTarget[]) => {
+  // A long restored tab strip must not scan the entire prefix for each entry.
+  const claimed = new Map<string, Set<string>>();
+  const claim = (tab: ChatTarget) => {
+    let sessions = claimed.get(tab.workspaceId);
+    if (!sessions) claimed.set(tab.workspaceId, sessions = new Set());
+    if (sessions.has(tab.sessionId)) return false;
+    sessions.add(tab.sessionId);
+    return true;
+  };
+  const pane = (view: ChatView) => {
     if (view === "secondary" && !layout.split) return [];
     const shown = layout.panes[view], elsewhere = layout.split ? layout.panes[otherView(view)] : null;
     const list: ChatTarget[] = [];
     for (const tab of layout.tabs[view]) {
       // Not twice in a pane, not the other pane's shown one, and an earlier pane's tab wins.
-      if (tabIndex(list, tab) >= 0 || same(tab, elsewhere) || !same(tab, shown) && tabIndex(before, tab) >= 0) continue;
+      if (same(tab, elsewhere) || !claim(tab)) continue;
       list.push(tab);
     }
     const at = tabIndex(list, shown);
-    if (shown && at < 0) list.push(shown);
+    if (shown && at < 0) {
+      if (claim(shown)) list.push(shown);
+    }
     else if (shown && list[at] !== shown) list[at] = merged(list[at], shown);
     // One preview tab per pane, as VS Code has one per editor group: any other one stays.
     let preview = false;
     for (const [i, tab] of list.entries()) if (tab.preview) { if (preview) list[i] = asPreview(tab, false); preview = true; }
     return list;
   };
-  const primary = pane("primary", []), secondary = pane("secondary", primary);
+  const primary = pane("primary"), secondary = pane("secondary");
   const unchanged = (view: ChatView, list: ChatTarget[]) =>
     list.length === layout.tabs[view].length && list.every((tab, i) => tab === layout.tabs[view][i]);
   return unchanged("primary", primary) && unchanged("secondary", secondary) ? layout.tabs : { primary, secondary };
@@ -67,12 +78,20 @@ export function normalizedTabs(layout: PaneLayout): Record<ChatView, ChatTarget[
 export function openedTab(layout: PaneLayout, view: ChatView, chat: ChatTarget, { keep = true }: { keep?: boolean } = {}): LayoutPatch {
   const list = layout.tabs[view], at = tabIndex(list, chat);
   let tabs: ChatTarget[];
-  if (at >= 0) tabs = list.map((tab, i) => i === at ? asPreview(merged(tab, chat), !keep && tab.preview) : tab);
-  else {
+  if (at >= 0) {
+    const tab = list[at];
+    if ((!chat.title || chat.title === tab.title) && chat.draft === tab.draft && chat.special === tab.special && !(keep && tab.preview)) {
+      // Most switches change only the selected tab. Preserve the strip, its
+      // subscribers and reading positions, even for a fresh sidebar target.
+      return layout.panes[view] === tab ? {} : { panes: { ...layout.panes, [view]: tab } };
+    }
+    tabs = list.slice();
+    tabs[at] = asPreview(merged(tab, chat), !keep && tab.preview);
+  } else {
     const plan = planOpen({ count: list.length, shown: tabIndex(list, layout.panes[view]), preview: list.findIndex(tab => tab.preview) }, keep);
     tabs = applyOpen(list, plan, asPreview(chat, plan.preview));
   }
-  const shown = tabs[tabIndex(tabs, chat)];
+  const shown = tabs[at >= 0 ? at : tabIndex(tabs, chat)];
   return { panes: { ...layout.panes, [view]: shown }, tabs: { ...layout.tabs, [view]: tabs } };
 }
 /** The preview tab of `chat` in `view` kept (a double click on its title, Keep Open, worked in); undefined: no change. */
@@ -153,44 +172,6 @@ export function placedTab(layout: PaneLayout, chat: ChatTarget, view: ChatView, 
   if (from && from !== view && !tabs[from].length && layout.split) return closedPane(placed, from);
   return { tabs, panes, active: view };
 }
-/**
- * Opens `chat` beside: while split, as a tab of the pane at `edge`; otherwise in a new pane there,
- * its tab moving out of the shown pane (not its only tab). A conversation a pane shows gets the focus.
- */
-export function splitLayout(layout: PaneLayout, chat: ChatTarget | null, edge: SplitEdge): LayoutPatch {
-  const first = edge === "left" || edge === "top";
-  const shown = chat && views(layout).find(view => same(layout.panes[view], chat));
-  if (layout.split) return shown ? { active: shown } : chat ? placedTab(layout, chat, first ? "primary" : "secondary") : {};
-  const list = layout.tabs.primary, at = tabIndex(list, chat);
-  if (shown && list.length <= 1) return { active: "primary" };
-  const rest = at >= 0 ? list.filter((_, i) => i !== at) : list;
-  const kept = shown ? rest[at] ?? rest[at - 1] ?? null : layout.panes.primary;
-  const fresh = chat ? [asPreview(at >= 0 ? merged(list[at], chat) : chat, false)] : [];
-  return {
-    split: true, active: first ? "primary" : "secondary",
-    panes: first ? { primary: fresh[0] ?? null, secondary: kept } : { primary: kept, secondary: fresh[0] ?? null },
-    tabs: first ? { primary: fresh, secondary: rest } : { primary: rest, secondary: fresh },
-  };
-}
-/** What dropping a dragged conversation on an edge of the workspace does. */
-export type ChatDropPlan =
-  | { kind: "split" }
-  | { kind: "open"; view: ChatView }
-  | { kind: "merge"; view: ChatView }
-  | { kind: "none" };
-/**
- * One pane: any conversation but its only tab splits the screen. Two: a conversation goes to the
- * pane on that side as its shown tab, moving from the other pane if it was there; that pane closes
- * when it was its only tab ("merge"). Dropping a pane's shown conversation on its side does nothing.
- */
-export function planChatDrop(layout: PaneLayout, chat: ChatTarget | null, edge: SplitEdge): ChatDropPlan {
-  if (!layout.split) return chat && same(layout.panes.primary, chat) && layout.tabs.primary.length <= 1 ? { kind: "none" } : { kind: "split" };
-  const side: ChatView = edge === "left" || edge === "top" ? "primary" : "secondary", other = otherView(side);
-  if (chat && same(chat, layout.panes[side])) return { kind: "none" };
-  if (chat && tabIndex(layout.tabs[other], chat) >= 0 && layout.tabs[other].length <= 1) return { kind: "merge", view: side };
-  return { kind: "open", view: side };
-}
-
 /**
  * The tabs (and shown conversations) named as their folders list them now, `titleOf` (undefined: not listed, the name
  * stays); undefined when none changes. Kept with the layout, the names show after a restart until the folders are

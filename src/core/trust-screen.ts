@@ -38,6 +38,8 @@ const rule = /^[─━═▔╌┄-]{5,}$/u;
 /** 2.1.347: before "Security guide", on the same line when both fit. */
 const FILES_RUN = 'Files here can run code and change settings without asking.';
 const SECURITY_GUIDE = 'Security guide';
+// A terminal without hyperlink support prints the entire link (2.1.348).
+const SECURITY_GUIDE_LINK = 'Security guide: https://code.claude.com/docs/en/security';
 /** 2.1.353+: compact trust prompt ("Trust this folder?" / "Trust this repository?"). */
 const COMPACT_FILES_RUN = 'Files here can run code without asking. Learn more';
 const HOME_SESSION_NOTE = 'This is your home folder, so Yes lasts for this session only.';
@@ -78,7 +80,8 @@ function takeReach(body: string[]): TrustReach | undefined | false {
 /** Removes "Security guide", which ends the prose: a line of its own, or after 2.1.347's "Files here can
  * run code…" on one line. That sentence goes too, however it wraps. */
 function takeSecurityGuide(body: string[]): boolean {
-  const last = body.pop();
+  const raw = body.pop();
+  const last = raw?.endsWith(SECURITY_GUIDE_LINK) ? raw.slice(0, -SECURITY_GUIDE_LINK.length) + SECURITY_GUIDE : raw;
   if (last !== SECURITY_GUIDE) {
     if (!last?.endsWith(' ' + SECURITY_GUIDE)) return false;
     body.push(last.slice(0, -SECURITY_GUIDE.length).trimEnd());

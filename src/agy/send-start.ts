@@ -1,3 +1,5 @@
+import { PaneCache } from '../backend/pane-state';
+
 /**
  * A message Lectern sent to agy, until its reply shows. agy draws its busy row some 30–60 ms after Enter takes a
  * message (longer on a loaded machine); a read in between sees the idle box with the prompt gone into the history.
@@ -8,7 +10,7 @@
 export const SEND_START_MS = 3000;
 
 export class SendStarts {
-  private readonly sent = new Map<string, number>();
+  private readonly sent = new PaneCache<number>();
   /** Enter took a message in this pane. */
   note(paneId: string, at = Date.now()): void { this.sent.set(paneId, at); }
   /** Whether a message sent in this pane may still be about to start (without settling it). */

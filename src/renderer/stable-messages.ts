@@ -1,8 +1,5 @@
-// Every snapshot comes over IPC as new objects, also for the messages that did not change (a running
-// conversation is polled every 180–250 ms). The conversation renders each message only when its object
-// changes (MessageDisplay is memoized), so the messages that are the same as before keep their old object.
-// The array is new with every snapshot, as before: the conversation keeps the line being read in place on
-// each one (ConversationTranscript's anchor), also when only the input area below changed (content-fade-e2e).
+// Streaming updates can reuse an entire prefix across both IPC hops. Fresh reads, old history
+// pages and tab transfers can still bring new objects, matched by id to keep memoized rows stable.
 import type { ChatMessage } from "../shared/types";
 
 /** Structural equality of JSON-like values (what IPC carries). */
@@ -21,12 +18,23 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** `next` with each message equal to the previous one of its id replaced by that one. */
-export function reuseMessages(previous: ChatMessage[] | undefined, next: ChatMessage[] | undefined): ChatMessage[] | undefined {
+/** Restore the previous objects. When a direct page response and the event stream supply
+ * distinct clones, the previous source identifies rows already compared on the last update. */
+export function reuseMessages(previous: ChatMessage[] | undefined, next: ChatMessage[] | undefined,
+  previousSource?: ChatMessage[]): ChatMessage[] | undefined {
   if (!previous || !next || previous === next) return next;
-  const byId = new Map(previous.map(message => [message.id, message]));
-  return next.map(message => {
-    const old = byId.get(message.id);
-    return old && sameValue(old, message) ? old : message;
-  });
+  // Most updates change only the last row. A prepend or reorder still needs the id lookup.
+  let byId: Map<string, ChatMessage> | undefined;
+  let result: ChatMessage[] | undefined;
+  for (let i = 0; i < next.length; i++) {
+    const message = next[i];
+    let old: ChatMessage | undefined = previous[i];
+    if (old === message || (!old && !byId)) continue;
+    if (old?.id !== message.id) {
+      byId ??= new Map(previous.map(item => [item.id, item]));
+      old = byId.get(message.id);
+    }
+    if (old && (previousSource?.[i] === message || sameValue(old, message))) (result ??= next.slice())[i] = old;
+  }
+  return result ?? next;
 }

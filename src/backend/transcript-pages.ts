@@ -6,7 +6,7 @@ import { goalStatusOf } from '../core/goal-records';
 import { isRequestRecord, type JsonRecord } from '../core/jsonl';
 import { diagnostic } from '../diagnostics';
 import type { Workspace } from '../shared/types';
-import { DEFAULT_HISTORY_PAGE_MIB, historyPageSizeMiB } from '../shared/history-paging';
+import { DEFAULT_HISTORY_PAGE_MIB, MAX_RECORD_BYTES, historyPageSizeMiB } from '../shared/history-paging';
 import { quoteShell as q, type Transport } from './transport';
 import { isRecordUuid, parseTurnIndex, TURN_HEAD_BYTES, TURN_INDEX_AWK, TURN_SNIPPET_BYTES } from './turn-index';
 
@@ -23,9 +23,6 @@ const WINDOW = 128 * 1024;
 const PAGE_TURNS = 24;
 const PAGE_ROWS = 256;
 const DEFAULT_PAGE_BYTES = DEFAULT_HISTORY_PAGE_MIB * 1024 * 1024;
-// UTF-8 needs at most three bytes per UTF-16 code unit. Anything larger than
-// this cannot fit the decoder's 16M-code-unit record limit, even as CJK text.
-const MAX_RECORD_BYTES = 3 * 16 * 1024 * 1024;
 const stale = () => t('backend.transcriptChanged');
 
 function checkCursor(cursor: HistoryCursor) {

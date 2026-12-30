@@ -67,10 +67,14 @@ async function expectStrips(expected, message) {
   assert.deepEqual(seen, expected, message);
 }
 const pressed = async control => (await control.getAttribute('aria-pressed')) === 'true';
-const saved = () => page.evaluate(id => {
+// A write promotes that panel to the end of the recency list. Position
+// cannot identify a conversation, especially after opening a second one.
+const saved = (conversation = first) => page.evaluate(id => {
   const panels = JSON.parse(localStorage.getItem('lectern.conversation-panels.v1') ?? '{}');
-  return panels[`notes:${id}`] ?? Object.values(panels)[0];
-}, first.sessionId);
+  const panel = panels[JSON.stringify(['notes', id])];
+  if (!panel) throw new Error('No saved panel for the requested conversation');
+  return panel;
+}, conversation.sessionId);
 /** A side tab dragged onto `target` at its relative point (an HTML drag Chromium sends from the page). */
 const dragTab = (title, target, fx, fy) => page.evaluate(([title, selector, fx, fy]) => {
   const source = [...document.querySelectorAll('aside.side-panel .side-tabs .chat-tab')].find(node => node.querySelector('.chat-tab-title')?.textContent === title);
@@ -197,10 +201,20 @@ try {
   await expectStrips([['[文件]', '活动'], ['[util.ts]', 'package.json', '~README.md']]);
   // The sash: arrow keys move it, a double click shares evenly.
   const sash = side().getByRole('separator', { name: '调整两组的大小' });
-  await sash.focus();
-  await page.keyboard.press('ArrowDown');
+  const otherPanel = await saved(second);
+  const topHeight = async () => (await groups().first().boundingBox()).height;
+  const initialHeight = await topHeight();
+  await sash.press('ArrowDown');
   const ratio = (await saved()).ratio;
   assert.ok(ratio > .5 && ratio <= .8, `the first group grows: ${ratio}`);
+  assert.equal(await sash.getAttribute('aria-valuenow'), String(Math.round(ratio * 100)));
+  assert.ok(Math.abs(await topHeight() - initialHeight - 24) <= 1, 'arrow moves the sash 24 px');
+  await sash.dblclick();
+  assert.equal((await saved()).ratio, .5, 'double click resets both groups');
+  assert.ok(Math.abs(await topHeight() - initialHeight) <= 1);
+  await sash.press('ArrowDown');
+  assert.equal((await saved()).ratio, ratio);
+  assert.deepEqual(await saved(second), otherPanel, 'resizing leaves the other conversation unchanged');
   await page.screenshot({ path: path.join(output, 'two-groups.png') });
   // Side by side where two columns of 320 fit (the sidebar hidden), stacked again on the menu.
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click();

@@ -30,17 +30,31 @@ export function privateTmux(directory, { name = 'default', env = process.env, ex
     env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000,
   }).toString();
   const hasSocketDir = () => exists() && lstatSync(socketDir, { throwIfNoEntry: false })?.isDirectory() === true;
+  const absent = error => error.status === 1 && /no server running|Connection refused|No such file/.test(String(error.stderr));
   const killSocket = target => {
-    if (!hasSocketDir() || !lstatSync(target, { throwIfNoEntry: false })?.isSocket()) return;
+    if (!hasSocketDir()) return;
+    const original = lstatSync(target, { throwIfNoEntry: false });
+    if (!original?.isSocket()) return;
     try { run(['-S', target, 'kill-server']); }
     catch (error) {
       // The last pane can exit between checking the socket and reaching tmux.
-      if (error.status !== 1 || !/no server running|Connection refused|No such file/.test(String(error.stderr))) throw error;
+      if (absent(error)) return;
+      throw error;
     }
-    // kill-server returns before the server has gone; it removes its socket on the way out. A command in between
-    // reaches a server that is exiting ("server exited unexpectedly", seen on CI), so wait for the socket to go.
+    // A new client can still reach the exiting server. Some tmux versions
+    // leave a stale socket behind, so the file alone cannot tell us to wait.
     const pause = new Int32Array(new SharedArrayBuffer(4));
-    for (let waited = 0; waited < 2000 && lstatSync(target, { throwIfNoEntry: false })?.isSocket(); waited += 20) Atomics.wait(pause, 0, 0, 20);
+    const deadline = performance.now() + 2000;
+    for (let delay = 20; performance.now() < deadline; delay = Math.min(delay * 2, 250)) {
+      Atomics.wait(pause, 0, 0, delay);
+      const now = lstatSync(target, { throwIfNoEntry: false });
+      if (!now?.isSocket() || now.ino !== original.ino || now.dev !== original.dev) return;
+      try { run(['-S', target, 'list-sessions']); }
+      catch (error) {
+        if (absent(error)) return;
+        if (!/server exited|server is shutting down|lost server/i.test(String(error.stderr))) throw error;
+      }
+    }
   };
   const kill = () => killSocket(socket);
   return {

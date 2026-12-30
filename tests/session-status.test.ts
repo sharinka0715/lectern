@@ -128,3 +128,54 @@ setInterval(()=>{const end=path.join(root,id+'.exit');if(fs.existsSync(end))proc
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('typing invalidates only the same session across routes, never a whole host of unrelated panes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const backend = new Backend();
+  const sessions = Array.from({ length: 1500 }, () => ({ id: randomUUID() }));
+  const panes = sessions.slice(0, 24).map(({ id }, i) => ({
+    id: '%' + i, active: true, native: { status: 'idle' }, nativeTarget: 'tmux' + i, sessionId: id, claudePid: 100 + i,
+  }));
+  const alias: Workspace = { ...local, id: 'alias', kind: 'ssh', host: 'fixture' };
+  const reads: string[] = [];
+  let sendDuringCapture = false;
+  const internal = backend as any;
+  internal.navigationViewports = async (_ws: Workspace, selected: typeof panes) => {
+    reads.push(...selected.map(pane => pane.id));
+    if (sendDuringCapture) await internal.withInput(local, sessions[0].id, async () => {});
+    return new Map(selected.map(pane => [pane.id, { screen: '❯\n? for shortcuts\n' }]));
+  };
+  const refresh = async (workspace = local) => {
+    reads.length = 0;
+    await internal.applyNavigationStatuses(workspace, sessions, panes);
+    return [...reads];
+  };
+  const uuid = sessions[2].id;
+  try {
+    assert.equal((await refresh()).length, 24);
+    assert.equal((await refresh(alias)).length, 24);
+    assert.deepEqual(await refresh(), []);
+    await internal.withInput(local, uuid, async () => {
+      assert.deepEqual(await refresh(alias), ['%2']);
+      assert.deepEqual(await refresh(), ['%2']);
+    });
+    assert.deepEqual(await refresh(alias), ['%2']);
+    assert.deepEqual(await refresh(), ['%2']);
+    assert.deepEqual(await refresh(), []);
+    panes[2].sessionId = sessions[100].id;
+    assert.deepEqual(await refresh(), ['%2'], 'same pane and PID, different conversation');
+    panes[0].claudePid++;
+    assert.deepEqual(await refresh(), ['%0']);
+    t.mock.timers.tick(2500);
+    assert.equal((await refresh()).length, 24);
+    panes[0].claudePid++;
+    sendDuringCapture = true;
+    assert.deepEqual(await refresh(), ['%0']);
+    sendDuringCapture = false;
+    assert.deepEqual(await refresh(), ['%0'], 'a response begun before input cannot repopulate the cache');
+    assert.deepEqual(await refresh(), []);
+    panes.push({ ...panes[0], id: '%98' }, { ...panes[0], id: '%99', active: false });
+    assert.deepEqual(await refresh(), []);
+    assert.equal((sessions[0] as { status?: string }).status, 'error', 'two live mappings are always ambiguous');
+  } finally { await backend.dispose(); }
+});

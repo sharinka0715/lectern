@@ -1,7 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { JsonRecord } from '../core/jsonl';
 import type { Transport } from '../backend/transport';
-import { quoteShell as q } from '../backend/transport';
+import { quoteShell as q, quoteTargetPath as expandPath } from '../backend/transport';
+import { inputFrame, inputPaneMatches } from '../backend/input-frame';
+import { PaneCache, paneScope } from '../backend/pane-state';
+import { checkedBufferLoad } from '../backend/paste-buffer';
 import type { ReadResult, SubagentRead } from '../backend';
 import type { CliBackend } from '../backend/cli-backend';
 import type { HistoryCursor, HistoryPage, LiveCursor } from '../backend/transcript-pages';
@@ -20,11 +23,11 @@ import { agentWords, t } from '../shared/i18n';
 import { diagnostic } from '../diagnostics';
 import { countsSummary } from '../core/background-work';
 import { stripTerminalEscapes } from '../core/screen';
-import { completeLines } from '../agy/read';
+import { completeLines, liveLines, emptyLine, type PartialLine } from '../agy/read';
 import { foldersExistScript } from '../agy/discovery';
 import { SendStarts } from '../agy/send-start';
 import { codexOpenRolloutsScript, parseOpenRollouts, pickOpenThread } from './discovery';
-import { CODEX_HOME, CODEX_FIND_SEGMENT, CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_COMPACT, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
+import { CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_COMPACT, PANE_CWD, PANE_SESSION, PANE_THREAD, UUID, codexAlive, codexHistoryProjects,
   codexPaneProbe, codexThreadsScript, parseCodexPanes, parseCodexThreads, type CodexPane, type CodexThread } from './discovery';
 import { parseCodexAutoCompact } from '../shared/compact-threshold';
 import { ZST_COPY_MINUTES, codexGoalBeforeScript, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, parseCodexGoalBefore, turnStarts, zstSweep } from './read';
@@ -32,6 +35,7 @@ import { FIRST_EXTRA_BYTES, FIRST_SCREEN, MAX_EXTRA_BYTES, firstScreenPart, hist
 import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
 import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
+import { joinTurnScans } from '../backend/turn-index';
 import { codexTurnIndexScript, parseCodexTurnIndex } from './turn-index';
 import { codexReapScript, codexSandboxGroupsScript, parseCodexSandboxGroups, type CodexSandboxGroup } from './sandbox-reap';
 import { codexBoxHolds, codexGuardGap, codexLoading, codexScreenStatus, parseCodexScreen, type CodexScreen } from './screen';
@@ -89,7 +93,6 @@ const SCREEN_SETTLE_MS = 5000;
 const SUBAGENT_APPROVAL_GRACE_MS = 1500;
 /** How long a confirmed effort/model switch keeps its cached status line across Codex's Max/Ultra wipe-splash animation (~2.5 s). */
 const SWITCH_SPLASH_MS = 4000;
-const expandPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? `"$HOME"/${q(value.slice(2))}` : q(value);
 
 interface CodexLocation { cwd: string; aliases: string[]; tmuxVersion: string; os: string }
 /** Where the threads Codex named for Lectern's new chats are kept across restarts (ConversationSettingsStore). */
@@ -104,7 +107,7 @@ export interface CodexConversationMemory {
 interface SegmentFile { file: string; inode: string; meta: CodexSessionMeta }
 /** A session's live read: its thread's current rollout, how far it was read, the history before it, the turn so far. */
 interface ReadState {
-  thread: string; file: string; inode: string; size: number; offset: number; pending: Buffer;
+  thread: string; file: string; inode: string; size: number; offset: number; pending: PartialLine;
   rollout: string; lineage: CodexLineage; context: CodexTranslateContext; topology: CodexTopology; legacy: boolean;
   /** The rollout's last token_count: the context and its window. */
   tokens?: CodexTokenSample;
@@ -162,7 +165,7 @@ export class CodexBackend implements CliBackend {
     await Promise.all(used.map(({ workspace }) => this.transport.run(workspace, zstSweep(true), { tag: 'codex.zst_clear', maxBytes: 4096, timeoutMs: 3000 }).catch(() => {})));
   }
   /** Each pane's question set as Lectern knows it (questions.ts), and the update offers it skips (notices.ts). */
-  private readonly questionMemos = new Map<string, CodexQuestionMemo>();
+  private readonly questionMemos = new PaneCache<CodexQuestionMemo>();
   private readonly notices = new CodexNotices();
   /** When an unbound pane's open rollouts may be read again (identifyThread), by workspace, pane and pid. */
   private readonly identifyTries = new Map<string, number>();
@@ -171,11 +174,11 @@ export class CodexBackend implements CliBackend {
   private asyncQuestions = true;
   /** What became of non-blocking questions beyond the records, by pane (its process): Lectern's answers and skips, and
    * those Codex dropped while their turn ran (shared/codex-async.ts AsyncSettled), by asyncQuestionKey. */
-  private readonly asyncMemos = new Map<string, { pid: number; settled: Map<string, AsyncSettled>; emptyReads: number }>();
+  private readonly asyncMemos = new PaneCache<{ pid: number; settled: Map<string, AsyncSettled>; emptyReads: number }>();
   /** Last non-animating status line per pane, preserved across Codex's Max/Ultra effort-switch splash animation. */
-  private readonly lastStatusLines = new Map<string, { pid: number; line: CodexStatusLine; switched?: { at: number; effort?: string; label?: string } }>();
+  private readonly lastStatusLines = new PaneCache<{ line: CodexStatusLine; switched?: { at: number; effort?: string; label?: string } }>();
   /** First time `! Approval needed in …` was seen without an open dialog on each pane. */
-  private readonly elsewhereSince = new Map<string, { pid: number; since: number }>();
+  private readonly elsewhereSince = new PaneCache<number>();
   setAsyncQuestions(allowed: boolean): void { this.asyncQuestions = allowed; }
   /** Custom model_auto_compact_token_limit from Settings → Session (undefined = leave to Codex config/catalog). */
   private compactLimit?: number;
@@ -222,7 +225,7 @@ export class CodexBackend implements CliBackend {
     return location;
   }
   invalidateWorkspace(workspaceId: string) {
-    for (const key of [...this.reads.keys()]) if (key.startsWith(`${workspaceId}:`)) this.reads.delete(key);
+    for (const key of [...this.reads.keys()]) if (key.startsWith(`${workspaceId}:`)) this.resetRead(workspaceId, key.slice(workspaceId.length + 1));
     this.locations.clear();
   }
   resetRead(workspaceId: string, sessionId: string) { this.reads.delete(`${workspaceId}:${sessionId}`); this.activity.forget(`${workspaceId}:${sessionId}`); }
@@ -303,9 +306,8 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       { tag: 'codex.rebind' }).catch(error => diagnostic.event('codex.rebind.failed', { paneId, error: String(error) }, 'warn'));
     diagnostic.event('codex.rebind', { workspaceId: workspace.id, paneId, sessionId, thread });
   }
-  private effectiveStatusLine(pane: CodexPane, line: CodexStatusLine | undefined, otherView: boolean): CodexStatusLine | undefined {
-    let kept = this.lastStatusLines.get(pane.id);
-    if (kept && kept.pid !== pane.pid) { this.lastStatusLines.delete(pane.id); kept = undefined; }
+  private effectiveStatusLine(scope: string, line: CodexStatusLine | undefined, otherView: boolean): CodexStatusLine | undefined {
+    const kept = this.lastStatusLines.get(scope);
     if (otherView) return line;
     if (line?.animating) return kept?.line;
     if (kept?.switched) {
@@ -316,44 +318,39 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       kept.switched = undefined;
     }
     if (line && !line.animating && line.model) {
-      this.lastStatusLines.set(pane.id, { pid: pane.pid, line });
-      while (this.lastStatusLines.size > 64) this.lastStatusLines.delete(this.lastStatusLines.keys().next().value!);
+      this.lastStatusLines.set(scope, { line });
     }
     return line;
   }
-  private noteSwitchedStatusLine(pane: CodexPane, before: CodexStatusLine | undefined, expected: { effort?: string; label?: string }) {
-    const base = before && !before.animating ? before : this.lastStatusLines.get(pane.id)?.line;
+  private noteSwitchedStatusLine(scope: string, before: CodexStatusLine | undefined, expected: { effort?: string; label?: string }) {
+    const base = before && !before.animating ? before : this.lastStatusLines.get(scope)?.line;
     if (!base) return;
     const reasoning = expected.effort === 'none' ? 'default' : expected.effort ?? base.reasoning;
     const model = expected.label ?? base.model;
-    this.lastStatusLines.set(pane.id, { pid: pane.pid, line: { ...base, ...(model && { model }), ...(reasoning && { reasoning }) },
+    this.lastStatusLines.set(scope, { line: { ...base, ...(model && { model }), ...(reasoning && { reasoning }) },
       switched: { at: Date.now(), ...(expected.effort && { effort: expected.effort }), ...(expected.label && { label: expected.label }) } });
   }
-  private subagentApprovalReview(pane: CodexPane, screen: CodexScreen): string[] | undefined {
+  private subagentApprovalReview(scope: string, screen: CodexScreen): string[] | undefined {
     if (screen.dialog?.title === 'Subagents') {
       const needing = screen.dialog.options.filter(option => /\(needs approval\)/u.test(option.label))
         .map(option => option.label.replace(/^[•\s]+|\s*\(needs approval\)\s*$/gu, '').trim()).filter(Boolean);
       return needing.length ? needing : undefined;
     }
     if (screen.approvalsElsewhere?.length && !screen.dialog) {
-      const now = Date.now(), prev = this.elsewhereSince.get(pane.id);
-      const since = prev?.pid === pane.pid ? prev.since : now;
-      if (prev?.pid !== pane.pid) {
-        this.elsewhereSince.set(pane.id, { pid: pane.pid, since });
-        while (this.elsewhereSince.size > 64) this.elsewhereSince.delete(this.elsewhereSince.keys().next().value!);
-      }
+      const now = Date.now(), since = this.elsewhereSince.get(scope) ?? now;
+      this.elsewhereSince.set(scope, since);
       return now - since >= SUBAGENT_APPROVAL_GRACE_MS ? screen.approvalsElsewhere : undefined;
     }
-    this.elsewhereSince.delete(pane.id);
+    this.elsewhereSince.delete(scope);
     return undefined;
   }
   /** A running pane's state by its screen (a dialog waits, the busy row works), with the background terminals Codex lists
    * over its box (`background`, as Claude Code's discovery gives it: the sidebar shows it for a conversation not open). */
-  private paneState(pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background' | 'goalActive'> {
+  private paneState(workspace: Workspace, pane: CodexPane, capture: string | undefined): Pick<SessionInfo, 'status' | 'sleeping' | 'background' | 'goalActive'> {
     if (!codexAlive(pane)) return { status: 'history' };
     if (!capture?.trim()) return { status: 'unknown' };
     const screen = parseCodexScreen(capture);
-    const review = this.subagentApprovalReview(pane, screen);
+    const review = this.subagentApprovalReview(paneScope(workspace, pane), screen);
     const viewingSubagent = otherThreadView(capture, screen) && !!screen.composer?.disabled && !screen.dialog && !screen.busy;
     const status = review?.length ? 'waiting' : viewingSubagent ? 'unknown' : codexScreenStatus(screen, pane.title);
     const sleeping = status === 'working' && screen.hints?.persistent === 'sleeping';
@@ -397,7 +394,7 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
       if (thread) listed.add(thread);
       sessions.push({ id: sessionId, title: row?.title || t('backend.newConversation'), ...(row?.titleSource && { titleSource: row.titleSource }),
         ...(thread && { path: `codex:${thread}` }), ...(row?.updatedAt && { updatedAt: row.updatedAt }),
-        paneId: pane.id, mapping: 'exact', ...this.paneState(pane, capture), ...(codexAlive(pane) && capture?.trim() && { statusAt: surveyed }) });
+        paneId: pane.id, mapping: 'exact', ...this.paneState(workspace, pane, capture), ...(codexAlive(pane) && capture?.trim() && { statusAt: surveyed }) });
     }
     // Saved threads of the folder; one a new chat became stays under the chat's id. A folder whose saved conversations are
     // not scanned (historyScan: false) lists only what runs or Lectern started; their titles still come from the list.
@@ -459,7 +456,7 @@ ${codexThreadsScript(folders)}`, { tag: 'codex.discover', maxBytes: 32 * 1024 * 
         const [progress = '', ...shown] = stdout.toString('utf8').split(part);
         for (const block of shown) {
           const [paneId = '', title = '', ...screen] = block.split('\n'), entry = again.find(({ pane }) => pane.id === paneId);
-          if (entry) Object.assign(entry.session, this.paneState({ ...entry.pane, title }, screen.join('\n')), { statusAt: progressed });
+          if (entry) Object.assign(entry.session, this.paneState(workspace, { ...entry.pane, title }, screen.join('\n')), { statusAt: progressed });
         }
         for (const line of progress.split('\n')) {
           const [id, inode, size, done] = line.trim().split(' ');
@@ -679,7 +676,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   /** A first read that reached its file's start (`records`, written as `jsonl`), with the history before it (`cursor`):
    * older pages before it, each cut at a turn's start (first-screen.ts), until the screen holds Claude Code's first screen
    * or the history starts. The pages read 1 MiB, then 4x, at most 16 MiB in all; a failed one leaves the screen as read. */
-  private async fillFirstScreen(workspace: Workspace, sessionId: string, key: string, records: JsonRecord[], jsonl: Buffer, cursor: HistoryCursor): Promise<{ jsonl: Buffer; olderCursor?: HistoryCursor }> {
+  private async fillFirstScreen(workspace: Workspace, sessionId: string, key: string, records: JsonRecord[], jsonl: Buffer, cursor: HistoryCursor, signal?: AbortSignal): Promise<{ jsonl: Buffer; olderCursor?: HistoryCursor }> {
     let count = screenCount(records, sessionId), at: HistoryCursor | undefined = cursor, read = 0;
     const before: PageLine[][] = [];
     try {
@@ -695,6 +692,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     } catch (error) {
       diagnostic.event('codex.first_screen.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn');
     }
+    signal?.throwIfAborted();
     if (!before.length) return { jsonl, olderCursor: cursor };
     // Their commands and subagents, as the first read's own (activity-backend.ts: the task column reads them).
     for (const lines of before) for (const line of lines) this.activity.noteRecords(key, line.records);
@@ -707,15 +705,20 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     return { session: { id: sessionId, title: t('backend.newConversation'), mapping: 'unbound', status: 'history' }, screen: '', viewport: '', jsonl: Buffer.alloc(0), reset: false, active: false, hasMore: false };
   }
   /** The conversation's new records (from a turn's start on a first read), its pane and the screen (adapter.ts). */
-  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false): Promise<ReadResult> {
+  async readSession(workspace: Workspace, sessionId: string, again = true, listSubagents = false, _activityTargets?: ActivityReadTarget[], signal?: AbortSignal): Promise<ReadResult> {
     return diagnostic.operation('codex.read', { workspaceId: workspace.id, sessionId }, async () => {
       const location = await this.locate(workspace);
+      signal?.throwIfAborted();
       const key = this.key(workspace, sessionId);
       const thread = this.threadOf(sessionId);
       let state = this.reads.get(key);
       if (state && state.thread !== thread) state = undefined;
       const separator = `__LECTERN_CODEX_${randomUUID()}__`;
+      // Like discovery's statusAt, date the screen by the poll that samples it, before any extra
+      // lineage, subagent or history reads. They may finish well after the turn did.
+      const screenCapturedAt = new Date().toISOString();
       const { stdout } = await this.transport.run(workspace, this.pollScript(sessionId, thread, state, separator, listSubagents, this.sweepsZst(workspace), key), { tag: 'codex.poll', maxBytes: 40 * 1024 * 1024 });
+      signal?.throwIfAborted();
       const at = stdout.indexOf(separator);
       if (at < 0) throw new Error('Incomplete Codex CLI poll response');
       const [stampText = '', paneText = '', capture = '', ...part] = stdout.subarray(0, at).toString('utf8').split('\0');
@@ -726,18 +729,20 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       if (pane && live) {
         const named = await this.follow(workspace, pane, screen, capture);
         // /clear in the pane: it is another session's now; this one reads as history.
-        if (pane.sessionId !== sessionId.toLowerCase()) return again ? this.readSession(workspace, sessionId, false, listSubagents) : this.unread(sessionId);
+        if (pane.sessionId !== sessionId.toLowerCase()) return again ? this.readSession(workspace, sessionId, false, listSubagents, _activityTargets, signal) : this.unread(sessionId);
         // A new chat's thread, named in this read (or known to its pane only): its rollout is read right away.
-        if (named && named !== thread) { this.alias(sessionId, named); if (again) return this.readSession(workspace, sessionId, false, listSubagents); }
+        if (named && named !== thread) { this.alias(sessionId, named); if (again) return this.readSession(workspace, sessionId, false, listSubagents, _activityTargets, signal); }
         // The question set on screen as Lectern knows it; the update offer skipped (no question of the conversation).
-        const memo = rememberQuestions(this.questionMemos.get(pane.id), screen!.dialog);
-        if (memo) this.questionMemos.set(pane.id, memo); else this.questionMemos.delete(pane.id);
-        if (screen!.dialog?.kind === 'update') await this.notices.skip(pane.id, this.dialogDriver(workspace, sessionId, pane.id, pane.pid))
+        const scope = paneScope(workspace, pane);
+        const memo = rememberQuestions(this.questionMemos.get(scope), screen!.dialog);
+        if (memo) this.questionMemos.set(scope, memo); else this.questionMemos.delete(scope);
+        if (screen!.dialog?.kind === 'update') await this.notices.skip(pane.id, this.dialogDriver(workspace, sessionId, pane.id, pane.pid), scope)
           .catch(error => diagnostic.event('codex.notice.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn'));
-        else this.notices.forget(pane.id);
+        else this.notices.forget(scope);
       }
       // The process's start (its background terminals end with it) and, asked for, the subagents (activity-backend.ts):
       // before the records, which name a subagent's thread by the listing's paths.
+      signal?.throwIfAborted();
       const { nativeStartedAt, subagents } = this.activity.observe(key, part.join('\0'), live, thread, state?.file);
       let window = decodeCodexWindow(stdout.subarray(at + separator.length));
       // A file read from the start whose first line Codex is still writing (a rewind's or a fork's new rollout: its
@@ -750,24 +755,25 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       // No file where none was read (a thread not identified yet, a new chat's rollout not written): nothing to rebuild
       // from, so not a reset, which would clear the turns shown on every poll. A file read before and gone is one.
       const reset = !window.same && (window.missing ? !!state : !state || window.file !== state.file || window.inode !== state.inode || window.start !== state.offset);
-      let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0;
+      let records: JsonRecord[] = [], tokens = state?.tokens, skipped = 0, oversized = 0;
       if (!window.missing && !window.same) {
         if (reset || !state) {
           const meta = window.meta ? rolloutOf(window.file, window.meta) : undefined;
           const current = meta ?? { rollout: rolloutIdOf(window.file) ?? thread!, meta: { id: thread! } };
           const lineage = await this.lineageOf(workspace, current);
-          state = { thread: thread!, file: window.file, inode: window.inode, size: window.size, offset: window.start, pending: Buffer.alloc(0), rollout: current.rollout, lineage,
+          signal?.throwIfAborted();
+          state = { thread: thread!, file: window.file, inode: window.inode, size: window.size, offset: window.start, pending: emptyLine, rollout: current.rollout, lineage,
             context: segmentContext(lineage.segments.at(-1)!, { sessionId, ...(!current.meta.cwd && { cwd: location.cwd }) }), topology: new CodexTopology(!window.aligned),
             legacy: !!window.meta && isLegacyRollout(window.meta) };
         }
-        const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
-        const read = completeLines(data, !reset || window.aligned, reset ? window.start : window.start - state.pending.length);
+        const read = liveLines(window.data, window.start, !reset || window.aligned, state.pending);
         skipped = read.skipped;
+        oversized = read.oversized;
         const context = { ...state.context, agentThread: this.agentThread(key), tokens: (sample: CodexTokenSample) => { tokens = keptSample(tokens, sample); } };
         records = state.legacy ? translateLegacyLines(read.lines, context, state.topology) : translateLines(read.lines, context, state.topology);
         this.activity.noteRecords(key, records);
         const end = window.start + window.data.length;
-        this.reads.set(key, { ...state, size: window.size, offset: end, pending: data.subarray(read.consumed), tokens });
+        this.reads.set(key, { ...state, size: window.size, offset: end, pending: read.pending, tokens });
         state = this.reads.get(key);
       } else if (window.missing) { this.reads.delete(key); state = undefined; }
       const end = state ? state.offset : 0, size = state?.size ?? 0;
@@ -776,14 +782,14 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       let jsonl: Buffer = Buffer.from(records.map(record => JSON.stringify(record) + '\n').join(''));
       // The current file read from its start (a rewind's or a fork's, often short): the screen goes on into the files
       // before it to Claude Code's first screen (first-screen.ts).
-      if (olderCursor && window.start + skipped === 0) ({ jsonl, olderCursor } = await this.fillFirstScreen(workspace, sessionId, key, records, jsonl, olderCursor));
+      if (olderCursor && window.start + skipped === 0) ({ jsonl, olderCursor } = await this.fillFirstScreen(workspace, sessionId, key, records, jsonl, olderCursor, signal));
       // The screen decides: a dialog that asks waits, the busy row works. A message just sent whose turn Codex has not
       // drawn yet is at work (agy/send-start.ts; Codex 0.177.3 drew it 27 ms after Enter here).
-      const starting = live && this.starts.starting(pane!.id, !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
+      const starting = live && this.starts.starting(paneScope(workspace, pane!), !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
       const otherView = live && otherThreadView(capture, screen!);
-      const effectiveLine = live ? this.effectiveStatusLine(pane!, screen!.statusLine, otherView) : undefined;
+      const effectiveLine = live ? this.effectiveStatusLine(paneScope(workspace, pane!), screen!.statusLine, otherView) : undefined;
       const effectiveScreen = screen && effectiveLine && effectiveLine !== screen.statusLine ? { ...screen, statusLine: effectiveLine } : screen;
-      const subagentReview = live ? this.subagentApprovalReview(pane!, screen!) : undefined;
+      const subagentReview = live ? this.subagentApprovalReview(paneScope(workspace, pane!), screen!) : undefined;
       const shown = subagentReview?.length ? 'waiting' : effectiveScreen ? codexScreenStatus(effectiveScreen, pane!.title) : undefined;
       const nativeStatus = !live ? undefined : shown === 'waiting' ? 'waiting' : shown === 'working' || starting ? 'busy' : screen!.backgroundTerminals ? 'shell' : 'idle';
       const nativeWaitingFor = nativeStatus === 'waiting' ? (subagentReview?.length ? 'permission prompt' : waitingFor(screen!) ?? 'dialog open') : undefined;
@@ -792,7 +798,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const observation = live ? codexObservation({ sessionId, line: effectiveLine, sample: tokens, catalog,
         ...(pane?.compactLimit && { compactLimit: pane.compactLimit }) }) : undefined;
       const lastTurn = live ? codexLastTurn(capture, effectiveScreen) : undefined;
-      const asyncState = live ? this.asyncState(pane!, effectiveScreen!, state?.topology.turn) : undefined;
+      const asyncState = live ? this.asyncState(key, pane!, effectiveScreen!, state?.topology.turn) : undefined;
       // Codex still loading (its box drawn before it is ready: codexLoading): nothing goes in yet, a new chat's first message
       // waits (the renderer sends it at an idle status only).
       const loading = live && nativeStatus === 'idle' && codexLoading(effectiveScreen!, !!thread);
@@ -806,30 +812,33 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       const status: SessionInfo['status'] = !live ? 'history' : nativeStatus === 'waiting' ? 'waiting' : nativeStatus === 'busy' ? 'working'
         : loading || boxless || viewingSubagent ? 'unknown' : 'idle';
       const sleeping = status === 'working' && screen?.hints?.persistent === 'sleeping';
+      const questions = pane && this.questionMemos.get(paneScope(workspace, pane));
       const read: CodexRead = { screen: effectiveScreen ?? parseCodexScreen(''), ...(pane?.title && { title: pane.title }), ...(lastTurn && { lastTurn }), ...(asyncState && { async: asyncState }),
         ...(subagentReview?.length && { subagentApprovalReview: subagentReview }),
-        ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(pane && this.questionMemos.has(pane.id) && { questions: this.questionMemos.get(pane.id) }),
+        ...(thread && { threadId: thread }), ...(pane?.bypass && { bypass: true }), ...(questions && { questions }),
         ...(live && { display: stripTerminalEscapes(capture).replace(/\n$/, '').split('\n').slice(-pane!.height).join('\n') }) };
       return { session: { id: sessionId, title: t('backend.newConversation'), ...(thread && { path: `codex:${thread}` }), ...(pane && { paneId: pane.id }),
           mapping: pane ? 'exact' : 'unbound', status, ...(sleeping && { sleeping: true }),
           ...(loading ? { statusDetail: t('codex.loading') } : viewingSubagent ? { statusDetail: t('codex.viewingSubagent') } : unlocated && { statusDetail: t('codex.historyUnlocated') }) },
         screen: '', viewport: '', jsonl, reset, active: live,
+        ...(oversized && { skippedHistoryRecords: oversized }),
         hasMore: !window.missing && !window.same && end < size, ...(live && { panePid: pane!.pid }), ...(olderCursor && { olderCursor }),
         ...(state && { transcriptPosition: { inode: state.inode, offset: end } }), ...(nativeStatus && { nativeStatus }), ...(nativeWaitingFor && { nativeWaitingFor }),
         ...(observation && { statusLine: observation, statusLineManaged: true }), ...(catalog?.codex && { endpointBilling: codexEndpointBilling(catalog.codex.route) }),
         ...(accountStamp && { accountStamp }),
         ...(live && { terminalFrame: frame(pane!, capture) }), ...(nativeStartedAt !== undefined && { nativeStartedAt }), ...(subagents && { subagents }),
-        screenCapturedAt: new Date().toISOString(), cli: { kind: 'codex', read } };
+        ...(live && { screenCapturedAt }), cli: { kind: 'codex', read } };
     });
   }
   /** The conversation's non-blocking questions as the screen and Lectern know them (CodexRead.async): how many Codex holds,
    * what became of them beyond the records, the answers waiting on screen. Questions of the running turn Codex holds no
    * more while it runs (two reads with the box and none held: skipped in the terminal, dropped by another message) are
    * gone; a count short of them says nothing of which (the answer's keys look for each). */
-  private asyncState(pane: CodexPane, screen: CodexScreen, turn: CodexTopology['turn']): CodexAsyncSnapshot {
-    let memo = this.asyncMemos.get(pane.id);
-    if (!memo || memo.pid !== pane.pid) this.asyncMemos.set(pane.id, memo = { pid: pane.pid, settled: new Map(), emptyReads: 0 });
-    while (this.asyncMemos.size > 64) this.asyncMemos.delete(this.asyncMemos.keys().next().value!);
+  private asyncState(session: string, pane: CodexPane, screen: CodexScreen, turn: CodexTopology['turn']): CodexAsyncSnapshot {
+    const scope = session + ':' + pane.id;
+    let memo = this.asyncMemos.get(scope);
+    if (!memo || memo.pid !== pane.pid) memo = { pid: pane.pid, settled: new Map(), emptyReads: 0 };
+    this.asyncMemos.set(scope, memo);
     const held = screen.asyncView ? screen.asyncView.progress?.total ?? 1 : screen.asyncSummary ? screen.asyncSummary.count : screen.composer ? 0 : undefined;
     const open = turn && !turn.ended ? turn.asked.filter(key => !turn.answered.has(key) && !memo!.settled.has(key)) : [];
     memo.emptyReads = held === 0 && screen.busy && open.length ? memo.emptyReads + 1 : 0;
@@ -908,7 +917,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const position = fileOffset(lineage, cursor.before), location = await this.locate(workspace);
     let index = lineage.segments.findIndex(segment => segment.rollout === named.rollout);
     if (index < 0 || !position) return { entries: [] };
-    const entries: TurnScan['entries'] = [];
+    const scans: TurnScan[] = [];
     for (let first = true; index >= 0; index--, first = false) {
       const segment = lineage.segments[index], file = files.get(segment.rollout);
       if (!file) break;
@@ -923,10 +932,10 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       if (zst && output.startsWith('nozstd\n')) break;
       if (!output.startsWith('ok\n')) throw new Error(t('backend.transcriptChanged'));
       const scan = parseCodexTurnIndex(output.slice(3), segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), segment.logicalStart);
-      entries.unshift(...scan.entries);
-      if (scan.compaction) return { entries, compaction: scan.compaction };
+      scans.push(scan);
+      if (scan.compaction) break;
     }
-    return { entries };
+    return joinTurnScans(scans);
   }
   /** A background terminal's output (activity-backend.ts: an ended one's, or a running one's last lines from /ps). */
   async readTaskOutput(workspace: Workspace, sessionId: string, taskId: string, window: TaskOutputWindow): Promise<TaskOutputRead> {
@@ -937,8 +946,8 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     const key = this.key(workspace, sessionId);
     return this.activity.listSubagents(workspace, key, this.threadOf(sessionId), this.reads.get(key)?.file, (await this.panes(workspace)).some(pane => pane.sessionId === sessionId.toLowerCase() && codexAlive(pane)));
   }
-  async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
-    return this.activity.readSubagent(workspace, this.key(workspace, sessionId), this.threadOf(sessionId), sessionId, agentId, cursor);
+  async readSubagent(workspace: Workspace, sessionId: string, agentId: string, cursor?: LiveCursor, signal?: AbortSignal): Promise<SubagentRead> {
+    return this.activity.readSubagent(workspace, this.key(workspace, sessionId), this.threadOf(sessionId), sessionId, agentId, cursor, signal);
   }
   async readSubagentOlder(workspace: Workspace, sessionId: string, agentId: string, cursor: HistoryCursor, sizeMiB?: number): Promise<HistoryPage> {
     return this.activity.readSubagentOlder(workspace, this.key(workspace, sessionId), this.threadOf(sessionId), sessionId, agentId, cursor, sizeMiB);
@@ -1161,7 +1170,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   async modelCatalog(workspace: Workspace, file: string | null = null): Promise<ModelCatalog> {
     const machine = machineKey(workspace), profileFile = normalizeSettingsPath(file) ?? undefined;
     const { stdout } = await this.transport.run(workspace, codexModelsScript({ command: this.command, cwd: workspace.cwd, profileFile, known: this.catalogs.known(machine) }),
-      { tag: 'codex.models', timeoutMs: 70_000, maxBytes: 4 * 1024 * 1024 });
+      { tag: 'codex.models', cancelOnDispose: true, timeoutMs: 70_000, maxBytes: 4 * 1024 * 1024 });
     const catalog = codexModelCatalog(this.catalogs.resolve(machine, parseCodexModelsOutput(stdout.toString('utf8'))));
     this.machineCatalogs.set(catalogKey(workspace, profileFile), catalog);
     while (this.machineCatalogs.size > 64) this.machineCatalogs.delete(this.machineCatalogs.keys().next().value!);
@@ -1201,25 +1210,35 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
    * Refused (nothing sent): CodexKeyNotSent. The transport failing after the guards: the keys may have gone. `frame`
    * may have styles (the guard compares the rows' text); the screen comes back with them.
    */
-  private async keyCommand(workspace: Workspace, pane: CodexPane, frame: string, span: { top: number; footer: number }, keys: string[], input?: string): Promise<string> {
+  private async keyCommand(workspace: Workspace, pane: CodexPane, frame: string, span: { top: number; footer: number },
+    action: string[] | { submit: 'Enter' | 'Tab' }, input?: string): Promise<string> {
+    const keys = Array.isArray(action) ? action : [action.submit];
+    // Preserve livePane's check of which managed pane owns this session.
+    // A stale binding aborts the send, even when a local box still matches.
+    const changed = 'LECTERN_CODEX_BINDING_CHANGED';
+    const binding = Array.isArray(action) ? '' :
+      `${inputPaneMatches(codexPaneProbe(this.tmux), pane, 'codex')} || { printf '%s' ${q(changed)}; exit 0; }\n`;
     const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
     const format = `#{pane_id}|#{pane_pid}|#{${PANE_SESSION}}|#{pane_dead}|#{pane_current_command}`;
     const expected = [pane.id, pane.pid, pane.sessionId ?? '', '0', pane.command].join('|').toLowerCase();
-    const refused = `LECTERN_CODEX_NOT_SENT_${randomUUID()}`, sent = `LECTERN_CODEX_SENT_${randomUUID()}`, buffer = `lectern-codex-${randomUUID().slice(0, 8)}`;
+    const refused = `LECTERN_CODEX_NOT_SENT_${randomUUID()}`, sent = `LECTERN_CODEX_SENT_${randomUUID()}`, buffer = `lectern-codex-${randomUUID()}`;
     // A paste's text is read into tmux's buffer first (the command's input is then always read), dropped when refused.
     const send = input === undefined ? this.tmux('send-keys', '-t', pane.id, ...keys)
       : `${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)}${keys.length ? ` && ${this.tmux('send-keys', '-t', pane.id, ...keys)}` : ''}`;
-    const refuse = `{ ${input === undefined ? '' : `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null; `}printf '%s' ${q(refused)}; exit 0; }`;
-    const { stdout } = await this.transport.run(workspace, `${input === undefined ? '' : `${this.tmux('load-buffer', '-b', buffer, '-')} || { printf '%s' ${q(refused)}; exit 0; }\n`}[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || ${refuse}
+    const cleanup = input === undefined ? '' : `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null; `;
+    const refuse = `{ ${cleanup}printf '%s' ${q(refused)}; exit 0; }`;
+    const load = input === undefined ? '' : `${checkedBufferLoad(this.tmux, buffer, Buffer.byteLength(input))} || exit 1\n`;
+    const { stdout } = await this.transport.run(workspace, `${binding}${load}[ "$(${this.tmux('display-message', '-p', '-t', pane.id, format)} 2>/dev/null | tr 'A-Z' 'a-z')" = ${q(expected)} ] || ${refuse}
 ${codexSpanGuard(capture, frame, span, refuse)}
 lectern_before=$(${capture})
-${send}
+${send} || { ${cleanup}exit 1; }
 lectern_wait=0
 while [ "$lectern_wait" -lt 40 ]; do sleep 0.02; [ "$(${capture})" != "$lectern_before" ] && break; lectern_wait=$((lectern_wait + 1)); done
 printf '%s' ${q(sent)}
 ${this.tmux('capture-pane', '-p', '-e', '-t', pane.id)} 2>/dev/null
 exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !== undefined && { input }) });
     const text = stdout.toString('utf8');
+    if (text === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
     if (text === refused) throw new CodexKeyNotSent();
     const at = text.indexOf(sent);
     if (at < 0) throw new PermissionInputUnconfirmed();
@@ -1235,7 +1254,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     if (!text.trim()) throw new Error(t('controller.invalidMessage'));
     // eslint-disable-next-line no-control-regex
     if (/[\x00-\x08\x0b-\x1f\x7f]/u.test(text.replace(/\r\n?/g, '\n'))) throw new Error(t('controller.invalidMessage'));
-    const pane = await this.livePane(workspace, sessionId);
+    const { pane, frame: initial } = await this.observe(workspace, sessionId);
     // A built-in Lectern sends goes as typed (commands.ts); other text that starts with `/` after a space; `!` is a shell
     // command, pasted as it is (send.ts: Codex's shell mode, as Claude Code's bash mode).
     const command = asCommand || codexSendsCommand(text), pasted = codexPasteText(text, command);
@@ -1247,7 +1266,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // Images the text @-mentions go in first, each its path pasted alone (attachments.ts); the mentions stay in the text.
     // (Not for a command, nor a `!` shell command: its `!` must be the box's first character to switch to shell mode.)
     const images = command || text.replace(/\r\n?/g, '\n').startsWith('!') ? [] : codexImageMentions(text, (await this.locate(workspace)).cwd);
-    let given = images.length ? await this.attachImages(workspace, pane, images) : undefined;
+    let given: string | undefined = images.length ? await this.attachImages(workspace, pane, images, initial) : initial;
     let before: CodexScreen | undefined, frame = '', landed: CodexScreen | undefined;
     for (const [index, part] of parts.entries()) {
       const last = index === parts.length - 1;
@@ -1287,11 +1306,11 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       }
     }
     if (!landed) throw new Error(t('codex.notLanded'));
-    let busy = !!before!.busy || !!landed.busy || this.starts.pending(pane.id);
+    let busy = !!before!.busy || !!landed.busy || this.starts.pending(paneScope(workspace, pane));
     // Sent as idle (Lectern read the turn's end in the rollout) while Codex's screen still showed that turn (a loaded
     // machine: macOS CI): Tab then reached Codex after the turn had ended and queued nothing (a command's Tab completes
     // it in the list), the text left in the box. The screen is read again (5 s) before the key is chosen.
-    if (busy && mode === 'send' && !this.starts.pending(pane.id)) {
+    if (busy && mode === 'send' && !this.starts.pending(paneScope(workspace, pane))) {
       for (const end = Date.now() + SCREEN_SETTLE_MS; Date.now() < end;) {
         await delay(100); frame = await this.capture(workspace, pane.id, true);
         if (!parseCodexScreen(frame).busy) { busy = false; break; }
@@ -1301,13 +1320,12 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     // Codex 0.178+ Persistent turns steer every message (no end-of-turn queue): send Enter so nothing stale enters queued memory.
     const steerOnly = !!(before?.hints?.persistent || landed.hints?.persistent);
     const key = busy && !steerOnly && mode !== 'steer' && mode !== 'command' ? 'Tab' : 'Enter';
-    await this.livePane(workspace, sessionId, { paneId: pane.id, pid: pane.pid });
     // The key bound to the box holding the paste; refused, again while the box still holds it (three times at most).
     let after: string | undefined;
     for (let attempt = 0; after === undefined; attempt++) {
       const screen = parseCodexScreen(frame), box = screen.composer;
       if (!box || !holds(frame, screen)) throw new Error(t('codex.notSent'));
-      try { after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, [key]); }
+      try { after = await this.keyCommand(workspace, pane, frame, { top: box.span.top, footer: box.span.bottom }, { submit: key }); }
       catch (error) {
         if (!(error instanceof CodexKeyNotSent) || attempt >= 2) throw error instanceof CodexKeyNotSent ? new Error(t('codex.notSent')) : error;
         await delay(100); frame = await this.capture(workspace, pane.id, true);
@@ -1319,7 +1337,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       if (attempt === 29) throw new Error(t('codex.sendUnconfirmed'));
       await delay(100); after = await this.capture(workspace, pane.id, true);
     }
-    if (key === 'Enter' && !busy && codexStartsTurn(text)) this.starts.note(pane.id);
+    if (key === 'Enter' && !busy && codexStartsTurn(text)) this.starts.note(paneScope(workspace, pane));
     if (key === 'Tab') this.queued.note(pane.id, pane.pid, text);
     // /fork and /new in a repository ask where the conversation runs: in this folder (the one Lectern follows).
     if (command && key === 'Enter' && /^\/(?:fork|new)(?:\s|$)/u.test(text.trim())) await this.chooseCurrentWorktree(workspace, pane);
@@ -1331,8 +1349,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
    * before it and the message is not sent; kept as text while Codex is still starting (no conversation id on its
    * status line yet), it is tried once more a second later.
    */
-  private async attachImages(workspace: Workspace, pane: CodexPane, paths: string[]): Promise<string> {
-    let last: string | undefined;
+  private async attachImages(workspace: Workspace, pane: CodexPane, paths: string[], last?: string): Promise<string> {
     for (const [index, path] of paths.entries()) {
       for (let attempt = 0; ; attempt++) {
         // The screen the previous paste brought back, else read now.
@@ -1382,7 +1399,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       const expected = kind === 'model' ? { model: value, label, ...(command.includes('--reasoning=') && { effort: screen.statusLine?.reasoning }) } : { effort: value };
       for (const end = Date.now() + 4500; ; await delay(120), after = await this.capture(workspace, pane.id, true)) {
         const outcome = codexSwitchOutcome(before, after, expected);
-        if (outcome.state === 'confirmed') { this.noteSwitchedStatusLine(pane, screen.statusLine, expected); return; }
+        if (outcome.state === 'confirmed') { this.noteSwitchedStatusLine(paneScope(workspace, pane), screen.statusLine, expected); return; }
         if (outcome.state === 'refused' && outcome.retry && attempt === 0) { await delay(1000); break; }
         // A model Codex's list does not have yet: its TUI can start with that list empty (a ChatGPT sign-in, GitHub's Linux
         // runner: the status line showed the slug, /model's picker listed the model). The picker fetches it: once.
@@ -1453,11 +1470,11 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
       return {};
     }
     if (action.kind !== 'stop') throw new Error(t('backend.notSupported', agentWords('codex')));
-    const pane = await this.livePane(workspace, sessionId, { paneId, pid: panePid });
+    const { pane, frame } = await this.observe(workspace, sessionId, { paneId, pid: panePid });
     // A message just sent whose turn Codex has not drawn yet: its busy row is waited for (a second at most) before Esc.
-    const starting = this.starts.pending(pane.id);
-    this.starts.forget(pane.id);
-    const before = parseCodexScreen(await this.capture(workspace, pane.id, true));
+    const starting = this.starts.pending(paneScope(workspace, pane));
+    this.starts.forget(paneScope(workspace, pane));
+    const before = parseCodexScreen(frame);
     const { stdout } = await this.transport.run(workspace, stopScript(this.tmux, pane.id, starting ? 50 : 1), { tag: 'codex.stop' });
     const sent = stdout.toString('ascii').trim() === 'sent';
     diagnostic.event('codex.stop', { workspaceId: workspace.id, sessionId, paneId: pane.id, starting, sent, queued: before.pending?.queued.length ?? 0 });
@@ -1546,10 +1563,11 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
   /** A click on the question card (question-keys.ts), the set's memo kept for the pane. */
   async answerQuestion(workspace: Workspace, sessionId: string, paneId: string, panePid: number, card: NativeQuestionScreen, action: QuestionAction): Promise<boolean> {
     const started = Date.now();
+    const scope = paneScope(workspace, { id: paneId, pid: panePid });
     const answer = await answerCodexQuestion({ ...this.dialogDriver(workspace, sessionId, paneId, panePid),
-      memo: () => this.questionMemos.get(paneId), remember: (index, value) => rememberAnswer(this.questionMemos, paneId, index, value) }, card, action);
+      memo: () => this.questionMemos.get(scope), remember: (index, value) => rememberAnswer(this.questionMemos, scope, index, value) }, card, action);
     diagnostic.event('codex.question.answered', { workspaceId: workspace.id, sessionId, action: action.kind, closed: answer.closed, ms: Date.now() - started });
-    if (answer.closed) this.questionMemos.delete(paneId);
+    if (answer.closed) this.questionMemos.delete(scope);
     return answer.closed;
   }
   /**
@@ -1563,17 +1581,24 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     if (action?.kind === 'option' ? !target.options.includes(action.label) : action?.kind === 'other' ? !isAsyncAnswerText(action.text) : action?.kind !== 'skip')
       throw new Error(t('codexAsync.invalid'));
     const started = Date.now(), key = asyncQuestionKey(target), turn = this.reads.get(this.key(workspace, sessionId))?.topology.turn;
-    const memo = this.asyncMemos.get(paneId), known = memo?.pid === panePid ? memo.settled : undefined;
+    const scope = this.key(workspace, sessionId) + ':' + paneId;
+    const memo = this.asyncMemos.get(scope), known = memo?.pid === panePid ? memo.settled : undefined;
+    if (known?.has(key) || turn?.answered.has(key)) throw new Error(t('codexAsync.changed'));
     // Where Codex should have it: the running turn's questions still open, in the order asked (Codex keeps that order).
-    const open = turn && !turn.ended ? turn.asked.filter(asked => asked === key || !turn.answered.has(asked) && !known?.has(asked)) : [];
+    const open = turn && !turn.ended ? turn.asked.filter(asked => !turn.answered.has(asked) && !known?.has(asked)) : [];
     const driver = { ...this.dialogDriver(workspace, sessionId, paneId, panePid),
       send: (text: string) => this.sendMessage(workspace, sessionId, text, 'steer') };
     const answer = await answerCodexAsync(driver, target, action, { inTurn: open.includes(key), ...(open.includes(key) && { expected: open.indexOf(key) + 1 }) });
-    const kept = this.asyncMemos.get(paneId);
+    const kept = this.asyncMemos.get(scope);
     if (kept?.pid === panePid) kept.settled.set(key, answer.settled);
-    else this.asyncMemos.set(paneId, { pid: panePid, settled: new Map([[key, answer.settled]]), emptyReads: 0 });
+    else this.asyncMemos.set(scope, { pid: panePid, settled: new Map([[key, answer.settled]]), emptyReads: 0 });
     diagnostic.event('codex.async.answered', { workspaceId: workspace.id, sessionId, action: action.kind, via: answer.via, state: answer.settled.state, ms: Date.now() - started });
     return answer.settled;
+  }
+  private observe(workspace: Workspace, sessionId: string, expected?: { paneId: string; pid: number }) {
+    return inputFrame(this.transport, workspace, sessionId, expected ? 'codex.dialog_observe' : 'codex.input_observe',
+      codexPaneProbe(this.tmux), this.tmux('capture-pane', '-p', '-e', '-t'),
+      rows => checkedPane(parseCodexPanes(rows), sessionId, expected), expected);
   }
   /** Keys to a dialog of the session's pane (dialog-keys.ts): one round trip reads the pane (checked) and its screen,
    * then one a key or a paste, guarded on the dialog's rows. */
@@ -1581,12 +1606,9 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     let pane: CodexPane | undefined;
     return {
       observe: async () => {
-        const separator = `__LECTERN_CODEX_${randomUUID()}__`;
-        const { stdout } = await this.transport.run(workspace, `${codexPaneProbe(this.tmux)}\nprintf '%s' ${q(separator)}\n${this.tmux('capture-pane', '-p', '-e', '-t', paneId)} 2>/dev/null`, { tag: 'codex.dialog_observe' });
-        const text = stdout.toString('utf8'), at = text.indexOf(separator);
-        if (at < 0) throw new Error(t('codex.dialogChanged'));
-        pane = checkedPane(parseCodexPanes(text.slice(0, at)), sessionId, { paneId, pid: panePid });
-        return text.slice(at + separator.length);
+        const seen = await this.observe(workspace, sessionId, { paneId, pid: panePid });
+        pane = seen.pane;
+        return seen.frame;
       },
       capture: () => this.capture(workspace, paneId, true),
       key: (frame: string, span: { top: number; footer: number }, keys: string[]) => this.keyCommand(workspace, pane!, frame, span, keys),
@@ -1609,7 +1631,13 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     if (sandboxes.length) await this.reapSandboxes(workspace, sessionId, sandboxes);
     const thread = pane?.threadId ?? this.threadOf(sessionId);
     if (thread && thread !== sessionId) this.alias(sessionId, thread);
-    this.starts.forget(paneId);
+    const scope = paneScope(workspace, { id: paneId, pid: pane?.pid ?? panePid });
+    this.starts.forget(scope);
+    this.questionMemos.delete(scope);
+    this.lastStatusLines.delete(scope);
+    this.elsewhereSince.delete(scope);
+    this.notices.forget(scope);
+    this.asyncMemos.delete(this.key(workspace, sessionId) + ':' + paneId);
     if (!thread) return null;
     // The chat replaces its sidebar row with this (App's closeConversation), which the tab and the title bar name too.
     const listed = rediscover ? await this.discover(workspace).then(found => found.sessions.find(item => item.id === sessionId), error => {
@@ -1666,7 +1694,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
     const location = await this.locate(workspace);
     const found = await this.survey(workspace, []);
     return found.panes.filter(pane => codexAlive(pane) && this.belongs(pane, location) && pane.sessionId).map(pane => ({ id: pane.sessionId!,
-      title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const, status: this.paneState(pane, found.screens.get(pane.id)).status }));
+      title: t('backend.newConversation'), paneId: pane.id, panePid: pane.pid, mapping: 'exact' as const, status: this.paneState(workspace, pane, found.screens.get(pane.id)).status }));
   }
   /** The pane keys may go to (terminal takeover): Codex running there, the PID the caller verified. */
   async paneOf(workspace: Workspace, sessionId: string, pid?: number): Promise<{ id: string; pid: number }> {

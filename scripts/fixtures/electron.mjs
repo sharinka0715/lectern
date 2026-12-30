@@ -166,3 +166,20 @@ export const _electron = {
     return app;
   },
 };
+
+/** Enable completion sounds before the renderer reads preferences. Never
+ * reach the host audio device and don't miss playback during startup. */
+export async function recordCompletionSounds(page) {
+  await page.addInitScript(() => {
+    const key = 'lectern.desktop.preferences.v1';
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) || '{}'), completionSound: true }));
+    window.__sounds = [];
+    HTMLAudioElement.prototype.play = function () {
+      window.__sounds.push(this.src);
+      return Promise.resolve();
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => Array.isArray(window.__sounds)
+    && JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') || '{}').completionSound === true);
+}

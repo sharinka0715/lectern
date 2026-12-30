@@ -3,6 +3,7 @@
 // Codex's async question view) and after it (a message), and what the model got.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { codexRead } from '../../src/codex/adapter';
 import { asyncAsked, asyncQuestionState, asyncRecords } from '../../src/renderer/codex-async-scope';
 import { asyncQuestionKey, asyncReplyEnvelope, type AsyncQuestionAction, type AsyncQuestionTarget } from '../../src/shared/codex-async';
@@ -104,6 +105,10 @@ export async function answerAfterTurn(w: World, id: string) {
   assert.deepEqual(await answer(w, id, color, { kind: 'option', label: 'red' }), { state: 'answered', answer: 'red' });
   await reply(w, id, '[0,"red"]]');
   await w.idle(id);
+  // A delayed click from another window must not start a second turn.
+  const seen = rolloutReplies(w).length;
+  await assert.rejects(answer(w, id, color, { kind: 'option', label: 'blue' }));
+  assert.equal(rolloutReplies(w).length, seen);
   assert.deepEqual(await answer(w, id, notes, { kind: 'other', text: 'Written after the turn\non two lines' }), { state: 'answered', answer: 'Written after the turn\non two lines' });
   await reply(w, id, '[0,"red"],[1,"Written after the turn\\non two lines"]]');
   assert.deepEqual(rolloutReplies(w).slice(-2), [envelope(color, 'red'), envelope(notes, 'Written after the turn\non two lines')]);
@@ -118,19 +123,31 @@ export async function answerAfterTurn(w: World, id: string) {
 
 /** Two questions left collapsed while the turn waits at the gate: answered in their countdown (Codex redraws "· Ns" every
  * second from 10 s after asking) or after it ran out (30 s: no countdown, the questions still there); keys in Codex's view. */
-export async function answerAfterWaiting(w: World, id: string, plan: string, wait: 'countdown' | 'expired') {
+export async function answerAfterWaiting(w: World, id: string, plan: string, wait: 'countdown' | 'expired' | 'split') {
   await w.backend.sendMessage(w.workspace, id, `ask and wait cx:${plan}`);
   const { card } = await newestCard(w, id, 2, 2, asyncTargets(w).map(asked => asked[0].call));
   const asked = Date.now(), [color, notes] = card;
   const summary = async () => codexRead(await w.read(id))!.screen.asyncSummary;
-  if (wait === 'countdown') {
+  if (wait !== 'expired') {
     const counting = await until(async () => { const shown = await summary(); return shown?.countdown !== undefined ? shown : undefined; }, 'the countdown', 30_000 + w.timeout);
     assert.ok(counting.countdown! <= 20 && counting.count === 2, JSON.stringify(counting));
-  } else {
-    await until(async () => { const shown = await summary(); return Date.now() - asked > 31_000 && shown && shown.countdown === undefined ? shown : undefined; }, 'the countdown run out', 40_000 + w.timeout);
+  }
+  const expire = async (remaining: number) => {
+    // Checking tmux before the real countdown ends cannot satisfy this assertion.
+    await pause(Math.max(0, asked + 31_000 - Date.now()));
+    await until(async () => {
+      const shown = await summary();
+      return shown?.count === remaining && shown.countdown === undefined ? shown : undefined;
+    }, 'the countdown run out with ' + remaining + ' still held', 10_000 + w.timeout);
+  };
+  if (wait === 'expired') await expire(2);
+  assert.deepEqual(await answer(w, id, color, { kind: 'option', label: 'red' }), { state: 'answered', answer: 'red' });
+  if (wait === 'split') {
+    await assertBoxBack(w, id);
+    assert.equal(codexRead(await w.read(id))!.async!.held, 1);
+    await expire(1);
   }
   const text = `Written ${Math.round((Date.now() - asked) / 1000)} s after`;
-  assert.deepEqual(await answer(w, id, color, { kind: 'option', label: 'red' }), { state: 'answered', answer: 'red' });
   assert.deepEqual(await answer(w, id, notes, { kind: 'other', text }), { state: 'answered', answer: text });
   await assertBoxBack(w, id);
   w.world.fake.release(plan);

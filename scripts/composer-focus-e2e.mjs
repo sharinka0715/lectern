@@ -6,7 +6,7 @@
 // elsewhere (the sidebar filter, a click on the transcript) is not taken; a permission card leaves the
 // box the user is typing in (Enter approves nothing), takes the keyboard only from nowhere, and once
 // answered gives it to the box, as does a model picked from the box's menu; text typed while a new
-// chat starts stays in it; in a split, the other pane's reply and permission card leave this pane's
+// chat starts stays in it; a reply and permission card in another window leave this window's
 // box alone; a question card that replaced the box gives it back with its caret.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from "node:assert/strict";
@@ -96,7 +96,31 @@ try {
 
   step("sent with Enter: the box keeps the keyboard and every key typed through the reply's start and end; nothing more is sent");
   await input.click();
-  await input.pressSequentially("你好");
+  // Run the burst in one browser task. A normal poll, clock or animation must not get
+  // charged to typing. Inspect DOM writes and retained rows, independent of React internals.
+  await input.pressSequentially("你");
+  const burst = await input.evaluate(el => {
+    const selectors = [".message-assistant", ".session-row.active", ".window-tabs .chat-tab", ".window-titlebar"];
+    const elements = selectors.map(selector => {
+      const node = document.querySelector(selector);
+      if (!node) throw Error("missing typing sentinel " + selector);
+      return node;
+    });
+    const changes = new MutationObserver(() => {});
+    for (const node of elements) changes.observe(node, { subtree: true, attributes: true, childList: true, characterData: true });
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    for (let i = 0; i < 32; i++) {
+      set.call(el, "你" + "好".repeat(1 + i % 2));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "好" }));
+    }
+    const writes = changes.takeRecords().map(m => [m.type, m.target.nodeName, m.attributeName]);
+    changes.disconnect();
+    return { writes: writes.slice(0, 8), replaced: selectors.filter((s, i) => document.querySelector(s) !== elements[i]) };
+  });
+  assert.deepEqual(burst, { writes: [], replaced: [] }, "typing leaves the transcript, tabs and sidebar alone");
+  assert.equal(await input.inputValue(), "你好好");
+  await input.press("Backspace");
+  assert.equal(await input.inputValue(), "你好");
   let before = await replies("primary");
   const asked = await pane("primary").locator(".message-user").count();
   await watchBox("primary");
@@ -319,7 +343,7 @@ try {
 
   assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(output, "final.png") });
-  console.log("PASS: the input box keeps the keyboard and every key typed (IME too) while nothing can be sent, sends nothing meanwhile, is not robbed by a permission card, gets the keyboard back from cards and the model menu, and never takes it from elsewhere or from the other split pane.");
+  console.log("PASS: the input box keeps the keyboard and every key typed (IME too) while nothing can be sent, sends nothing meanwhile, is not robbed by a permission card, gets the keyboard back from cards and the model menu, and never takes it from elsewhere or from the other window.");
 } catch (error) {
   await page?.screenshot({ path: path.join(output, "failure.png") }).catch(() => {});
   throw error;

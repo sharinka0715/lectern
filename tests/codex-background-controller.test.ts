@@ -32,7 +32,8 @@ async function snapshotAt(count: number, poll: { screen: string; native: 'idle' 
       return { session: { id: root.meta.id, title: 'Chat', mapping: 'exact', paneId: '%5', status: 'idle' }, panePid: 42, viewport: '', screen: '',
         nativeStatus: poll.native, nativeStartedAt: Date.parse(poll.since), active: true, jsonl, reset, hasMore: false,
         ...(poll.subagents && { subagents: { revision: 1, files: poll.subagents } }),
-        cli: { kind: 'codex', read: { screen: screen(poll.screen) } } } as unknown as ReadResult;
+        screenCapturedAt: '2026-12-12T12:03:04.000Z',
+        cli: { kind: 'codex', read: { screen: screen(poll.screen), display: 'adapter pane' } } } as unknown as ReadResult;
     },
   };
   const controller = new Controller({ get: () => workspace } as unknown as WorkspaceStore, backend as never);
@@ -47,6 +48,8 @@ test('codex: a reply done with a background terminal running is idle with backgr
   const snapshot = await snapshotAt(after('Left running.'), { screen: 'activity-ps.txt', native: 'shell', since: '2026-12-12T11:00:00Z' });
   assert.equal(snapshot.status, 'idle');
   assert.deepEqual((snapshot.activity ?? []).filter(item => item.kind === 'shell' && item.background).map(item => [item.status, item.taskId]), [['running', '44278']]);
+  assert.equal(snapshot.screen, 'adapter pane');
+  assert.equal(snapshot.screenCapturedAt, '2026-12-12T12:03:04.000Z', 'date the adapter frame by its poll, not by publication');
   assert.equal(snapshot.backgroundWork?.shells, 1);
   assert.equal(snapshot.background, '1 个终端仍在运行');
   assert.equal(snapshot.notice, undefined, 'no banner for terminals');

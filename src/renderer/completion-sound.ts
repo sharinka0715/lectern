@@ -1,5 +1,45 @@
 import type { CliKind } from "../shared/cli-kinds";
 import type { SidebarSessionState } from "./sidebar-status";
+import type { SidebarStatusObservation, Workspace } from "../shared/types";
+import type { WorkspaceDiscoveryState } from "./workspace-discovery-cache";
+
+interface CompletionScope {
+  byId: ReadonlyMap<string, Workspace>;
+  discoveries: Record<string, WorkspaceDiscoveryState>;
+  observations: ReadonlyMap<string, SidebarStatusObservation>;
+  resumes: ReadonlyMap<string, unknown>;
+  workspaceId?: string;
+  sessionId?: string;
+}
+
+// Keys are archiveKey(workspaceId, sessionId), shared by tabs and observations.
+const folderOf = (key: string) => key.slice(0, key.indexOf("\n"));
+const foregroundOnly: ReadonlySet<string> = new Set();
+
+/** Undefined means a fresh inventory. Otherwise reconcile only folders
+ * whose evidence changed, plus the foreground snapshot on every update. */
+export function completionFolders(before: CompletionScope | undefined, after: CompletionScope): ReadonlySet<string> | undefined {
+  if (!before || before.byId !== after.byId || before.resumes !== after.resumes) return;
+  if (before === after) return foregroundOnly;
+  const folders = new Set<string>();
+  if (before.workspaceId !== after.workspaceId || before.sessionId !== after.sessionId) {
+    if (before.workspaceId) folders.add(before.workspaceId);
+    if (after.workspaceId) folders.add(after.workspaceId);
+  }
+  if (before.discoveries !== after.discoveries) {
+    for (const id of after.byId.keys()) {
+      const a = before.discoveries[id], b = after.discoveries[id];
+      if (a?.data !== b?.data || a?.error !== b?.error) folders.add(id);
+    }
+  }
+  if (before.observations !== after.observations) {
+    for (const [key, value] of after.observations)
+      if (before.observations.get(key) !== value) folders.add(folderOf(key));
+    for (const key of before.observations.keys())
+      if (!after.observations.has(key)) folders.add(folderOf(key));
+  }
+  return folders;
+}
 
 export type SoundPhase = "working" | "goal" | "sleeping" | "waiting" | "background" | "idle" | "history" | "error" | "unknown";
 
@@ -92,15 +132,18 @@ export class CompletionSoundTracker {
 
   observe(
     inputs: readonly CompletionTrackInput[],
-    options: { enabled: boolean; ready: boolean; now?: number },
+    options: { enabled: boolean; ready: boolean; now?: number; scanned?: ReadonlySet<string> },
   ): CompletionSoundEvent[] {
     const now = options.now ?? Date.now();
     const canEmit = options.enabled && options.ready;
     const events: CompletionSoundEvent[] = [];
-    const present = new Set<string>();
+    // A missing chat can be forgotten only within a reconciled folder.
+    // An empty set covers a foreground update, with no evidence of removals.
+    const { scanned } = options;
+    const present = options.ready && scanned?.size !== 0 ? new Set<string>() : undefined;
 
     for (const input of inputs) {
-      present.add(input.key);
+      present?.add(input.key);
       const phase = soundPhaseOf(input.state, input.goalActive);
       const prev = this.sessions.get(input.key);
       const inode = input.progress?.inode ?? input.transcriptPosition?.inode;
@@ -212,9 +255,9 @@ export class CompletionSoundTracker {
       });
     }
 
-    if (options.ready) {
-      for (const key of [...this.sessions.keys()]) {
-        if (!present.has(key)) this.sessions.delete(key);
+    if (present) {
+      for (const key of this.sessions.keys()) {
+        if (!present.has(key) && (!scanned || scanned.has(folderOf(key)))) this.sessions.delete(key);
       }
     }
 

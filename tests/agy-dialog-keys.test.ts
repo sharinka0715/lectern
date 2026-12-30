@@ -19,10 +19,9 @@ function fakeAgy(options = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Write-in...'], q
       : ['  ↑/↓ Navigate · enter Select · esc Skip'];
     return [...top, 'Question', wide, `Question ${state.question}/${questions}: Which one?`, ...rows, ...tail, 'esc to cancel                    Fake Model', '', ''].join('\n');
   };
-  let shown = render();
   const driver: AgyDialogDriver = {
-    observe: async () => (shown = render()),
-    capture: async () => (shown = render()),
+    observe: async () => render(),
+    capture: async () => render(),
     key: async (frame, span, send) => {
       if (state.refuse > 0) { state.refuse--; throw new DialogKeyNotSent(); }
       // The target's guard: the rows the key is bound to are still those of the frame read.

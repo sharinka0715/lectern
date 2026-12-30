@@ -136,7 +136,7 @@
   color: var(--rail-muted);
   background: transparent;
 }
-.window-tabs .chat-tab:not([data-shown]):not([data-split-secondary]):hover {
+.window-tabs .chat-tab:not([data-shown]):hover {
   background: color-mix(in srgb, var(--rail-text) 6%, transparent);
   color: var(--rail-text);
 }
@@ -152,16 +152,6 @@
   box-shadow: inset 1px 0 0 color-mix(in srgb, var(--rail-edge) 80%, transparent),
     inset -1px 0 0 color-mix(in srgb, var(--rail-edge) 80%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--rail-edge) 80%, transparent);
-}
-/* Split-pair secondary active tab: quiet warm blend + 12px split glyph (no loud blue fill). */
-.window-tabs .chat-tab[data-split-secondary] {
-  background: color-mix(in srgb, var(--page-surface) 62%, var(--rail));
-  color: var(--page-secondary-text);
-}
-.chat-tab-split-glyph {
-  flex: none;
-  color: var(--rail-muted);
-  opacity: .85;
 }
 .window-tabs .chat-tab[data-shown] .chat-tab-close { color: var(--page-muted); }
 .window-tabs .chat-tab[data-shown] .chat-tab-close:hover {

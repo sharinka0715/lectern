@@ -34,6 +34,8 @@
 .turn-rail-track.ticks .turn-dot.current { background: var(--text); }
 /* Hundreds of turns, under 2.5 px apart: hairlines, so they do not run into one block. */
 .turn-rail-track.dense .turn-dot { height: 1px; border-radius: 0; }
+.turn-band { position: absolute; left: 6px; width: 10px; background: var(--muted); pointer-events: none; }
+.turn-band.unloaded { background: var(--line-strong); }
 .turn-rail-track.ticks .turn-hover { width: 10px; height: 2px; border-radius: var(--r-xs); transform: translate(-50%, -50%) scale(1.6, 1.5); }
 @keyframes turn-dot-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {

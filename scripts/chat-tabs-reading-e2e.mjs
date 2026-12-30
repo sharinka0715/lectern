@@ -1,7 +1,7 @@
 // Run after npm run build. An optional first argument selects a packaged Electron executable.
 // Conversation tabs keep the reader's place: a tab left while reading older messages comes back at the same message
 // and offset (by a tab, Ctrl+Tab or the sidebar), also inside older pages loaded by scrolling up and after those pages
-// were dropped (its folder saved meanwhile: a fresh read), and in the other pane when the tab moves there; a tab left
+// were dropped (its folder saved meanwhile: a fresh read), and in another window when the tab moves there; a tab left
 // at its latest message comes back at its latest message, the reply that came meanwhile included; a closed tab forgets.
 // Switching back to a tab is seamless: its kept transcript shows again (the same elements, no frame without it).
 // And while Claude Code and Antigravity conversations are both open, every tab shows its CLI's mark.
@@ -15,6 +15,7 @@ import path from 'node:path';
 import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { openKept } from './fixtures/tabs.mjs';
 import { showAgentView } from './fixtures/agent-view.mjs';
+import { installCliStubs } from './fixtures/three-cli-samples.mjs';
 
 const output = path.resolve('test-results', 'chat-tabs-reading');
 await rm(output, { recursive: true, force: true });
@@ -46,6 +47,7 @@ async function conversation(cwd, name, turns, minute) {
 }
 
 for (const cwd of Object.values(folders)) await mkdir(cwd, { recursive: true });
+await writeFile(path.join(folders.notes, 'notes.md'), '# Reading position fixture\n');
 await mkdir(profile, { recursive: true }); await mkdir(home, { recursive: true });
 // LONG has more turns than the first read takes (24): older ones come by scrolling up.
 const long = await conversation(folders.notes, 'LONG', 60, 1), live = await conversation(folders.notes, 'LIVE', 16, 2);
@@ -55,9 +57,10 @@ await writeFile(path.join(profile, 'workspaces.json'), JSON.stringify([
   { id: 'other', name: '别处', kind: 'local', cwd: folders.other },
   { id: 'ag', name: '另一个 CLI', kind: 'local', cwd: folders.ag, agent: 'agy' },
 ]));
-// HOME of its own: Antigravity CLI's folder must not read the real one's conversations
-// (and no Antigravity CLI installed in a ~/.local/bin on PATH runs for it).
-const path_ = (process.env.PATH ?? '').split(':').filter(dir => !dir.endsWith('/.local/bin')).join(':');
+// Never launch an installed CLI to list models or prompt a login in a reading-position test.
+const bin = path.join(home, '.local', 'bin');
+await installCliStubs(bin);
+const path_ = [bin, process.env.PATH].join(path.delimiter);
 const env = { ...privateServer.env, HOME: home, PATH: path_, LECTERN_LOCALE: 'zh-CN', CLAUDE_CONFIG_DIR: claudeDir, LECTERN_USER_DATA: profile,
   LECTERN_LOG_DIR: path.join(output, 'diagnostics'), LECTERN_DIAGNOSTIC_CONTENT: '0' };
 delete env.ELECTRON_RUN_AS_NODE; delete env.LECTERN_DEV_URL;
@@ -183,6 +186,15 @@ try {
     await settled('primary', middle);
     for (let i = 0; i < 40 && !await pane('primary').locator('.conversation-scroll').getByText('LONG 问题 0', { exact: true }).count(); i++) await wheelUp('primary', 2000);
     await shows(long, 0);
+    // A stale paging ticket or a jump to an already loaded turn does no
+    // work. Stream subscribers should not pay for a second full IPC reply.
+    const settledHistory = await page.evaluate(async id => {
+      const current = await window.desktop.readWatchedSnapshot('notes', id, 'primary');
+      const pageReply = await window.desktop.loadEarlierMessages('notes', id, 'expired', 3, 'events');
+      const turnReply = await window.desktop.loadThroughTurn('notes', id, current.messages[0].id, 3, 'events');
+      return { count: current.messages.length, compact: pageReply === undefined && turnReply === undefined };
+    }, long.sessionId);
+    assert.deepEqual(settledHistory, { count: 120, compact: true });
     for (let i = 0; i < 40 && !(turnOf(await reading('primary')) < firstRead - 6); i++) await wheelUp('primary', 600);
     await page.mouse.wheel(0, 137);
     const older = await settled('primary');
@@ -212,10 +224,52 @@ try {
     assert.ok(reads.length && Math.min(...reads) < 120, `a fresh read (messages per snapshot: ${reads})`);
     results.olderReadAgain = reads;
 
+    // A jump can cover the entire archive in one frame. An offscreen group
+    // must be drawn on arrival, not two frames after the first scroll event.
+    await show(other);
+    await show(long);
+    await settled('primary', older, 'parked after reading the older page again');
+    const jump = await page.evaluate(async () => {
+      const view = document.querySelector('.conversation-scroll');
+      const blocks = [...view.querySelectorAll('.transcript-group')].filter(g => g.style.contentVisibility === 'auto');
+      const target = blocks.at(-1);
+      if (!target) return { groups: 0 };
+      const offset = () => target.getBoundingClientRect().top - view.getBoundingClientRect().top;
+      const deltaY = offset() - 24;
+      view.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY }));
+      view.scrollTop += deltaY;
+      await new Promise(requestAnimationFrame);
+      return { groups: blocks.length, offset: offset(), ready: !target.style.contentVisibility,
+        text: target.querySelector('.message').innerText.includes('LONG') };
+    });
+    assert.ok(jump.groups >= 2 && jump.ready && jump.text && Math.abs(jump.offset - 24) <= 1, JSON.stringify(jump));
+
+    // Wrapping can change even at a fixed window width.
+    const previousSpacing = await page.evaluate(() => {
+      const style = document.documentElement.style, old = style.getPropertyValue('--chat-line-height');
+      style.setProperty('--chat-line-height', '1.97');
+      return old;
+    });
+    try {
+      await page.waitForFunction(() => [...document.querySelectorAll('.transcript-group')].every(g => !g.style.contentVisibility));
+      await shows(long, 0);
+    } finally {
+      await page.evaluate(old => document.documentElement.style.setProperty('--chat-line-height', old), previousSpacing);
+    }
+    results.jump = jump;
+
     // A closed tab forgets: opened again, it shows its latest message.
     await show(other);
+    await page.evaluate(() => {
+      window.__retained = [];
+      window.__offRetention = window.desktop.onSnapshotWire(packet => {
+        if ('_keepSnapshots' in packet) window.__retained.push(packet._keepSnapshots);
+      });
+    });
     await tab(long).click({ button: 'middle' });
     await tab(long).waitFor({ state: 'detached' });
+    await page.waitForFunction(id => window.__retained.some(keys => !keys.some(key => key.endsWith('\0' + id))), long.sessionId);
+    await page.evaluate(() => window.__offRetention());
     await row(long).click();
     await shows(long, 59);
     await atLatest('primary', 'a closed tab opened again');
@@ -231,16 +285,31 @@ try {
     const detachedWin = await detachedPromise;
     await detachedWin.waitForLoadState('domcontentloaded');
     await detachedWin.locator('.desk-pane[data-view="primary"] .message').first().waitFor({ timeout: 15000 });
-    await detachedWin.waitForTimeout(300);
-    const inView = await detachedWin.locator('.desk-pane[data-view="primary"] .conversation-scroll').evaluate((viewport, text) => {
-      const box = viewport.getBoundingClientRect(), message = [...viewport.querySelectorAll('.message')].find(element => element.textContent.includes(text));
+    await detachedWin.waitForFunction(text => {
+      const viewport = document.querySelector('.desk-pane[data-view="primary"] .conversation-scroll');
+      if (!viewport) return false;
+      const box = viewport.getBoundingClientRect();
+      const message = [...viewport.querySelectorAll('.message')].find(element => element.textContent?.includes(text));
       const rect = message?.getBoundingClientRect();
       return !!rect && rect.bottom > box.top - 150 && rect.top < box.top + box.height / 2;
-    }, moved.message);
-    assert.ok(inView, `moved to a new window: the same place (${JSON.stringify({ moved })})`);
-    await detachedWin.close();
-    await row(long).dblclick();
+    }, moved.message, { timeout: 15000 });
+
+    // Merge back into an existing window with an open file panel. Seed a
+    // different anchor so a stale position in either window cannot pass.
+    const anchor = 'LONG 问题 54';
+    const id = await detachedWin.locator('article.message-user', { hasText: anchor }).first().getAttribute('data-message-id');
+    assert.ok(id);
+    const file = { key: 'file:notes:notes.md', kind: 'file', title: 'notes.md', path: 'notes.md' };
+    assert.equal(await detachedWin.evaluate(payload => window.desktop.moveTabToWindow('main', payload), {
+      tab: { workspaceId: 'notes', sessionId: long.sessionId, title: 'LONG 问题 0' },
+      sidePanel: { open: true, groups: [{ tabs: [file], shown: file.key }] },
+      readingPosition: { message: id, offset: -8, after: 0 },
+    }), true);
     await tab(long).waitFor();
+    await page.locator('aside.side-panel .side-tabs .chat-tab-title', { hasText: 'notes.md' }).waitFor();
+    await page.locator('aside.side-panel').getByText('Reading position fixture', { exact: true }).first().waitFor();
+    await settled('primary', { message: anchor, offset: -8 }, 'merged tab still reads the transferred message');
+    await detachedWin.close();
     results.moved = moved;
   } catch (error) {
     readingError = error;
@@ -249,14 +318,14 @@ try {
   }
 
   // Agent marks: one on every tab, first, whichever CLIs are open; the status dot after the title.
-  const tabCount = await page.locator('.chat-tab').count();
-  assert.equal(await page.locator('.chat-tab-main > .chat-tab-agent:first-child[data-agent="claude"]').count(), tabCount, 'one CLI: its mark first on every tab');
-  assert.equal(await page.locator('.chat-tab-main > .chat-tab-title ~ .session-status-dot').count(), await page.locator('.chat-tab .session-status-dot').count(),
+  const tabCount = await page.locator('.window-tabs .chat-tab').count();
+  assert.equal(await page.locator('.window-tabs .chat-tab-main > .chat-tab-agent:first-child[data-agent="claude"]').count(), tabCount, 'one CLI: its mark first on every tab');
+  assert.equal(await page.locator('.window-tabs .chat-tab-main > .chat-tab-title ~ .session-status-dot').count(), await page.locator('.window-tabs .chat-tab .session-status-dot').count(),
     'the status dot after the title');
   await showAgentView(page, 'Antigravity');
   await page.locator('.new-chat-button').click();
-  await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor();
-  const marks = await page.evaluate(() => [...document.querySelectorAll('.chat-tab')].map(tab => {
+  await page.locator('.window-tabs .chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor();
+  const marks = await page.evaluate(() => [...document.querySelectorAll('.window-tabs .chat-tab')].map(tab => {
     const mark = tab.querySelector('.chat-tab-agent');
     return { title: tab.querySelector('.chat-tab-title')?.textContent, name: mark?.getAttribute('data-tip'), alt: mark?.getAttribute('alt'), tip: mark?.getAttribute('data-tip'),
       width: mark?.getBoundingClientRect().width, drawn: mark?.complete && mark.naturalWidth > 0, first: !!mark && mark === mark.parentElement?.firstElementChild
@@ -266,11 +335,11 @@ try {
   assert.deepEqual(marks, expected.map(mark => ({ ...mark, alt: '', tip: mark.name, width: 14, drawn: true, first: true, before: true })), JSON.stringify(marks));
   assert.ok(marks.length >= 4, JSON.stringify(marks));
   // What shows or is read out (text, names, hover cards): never "agy" (data-agent is not shown).
-  const words = await page.locator('.chat-tabs').evaluateAll(strips => strips.map(strip => [strip.innerText,
+  const words = await page.locator('.window-tabs').evaluateAll(strips => strips.map(strip => [strip.innerText,
     ...[...strip.querySelectorAll('[alt], [title], [aria-label], [data-tip]')].flatMap(element =>
       ['alt', 'title', 'aria-label', 'data-tip'].map(name => element.getAttribute(name) ?? ''))].join(' ')).join(' '));
   assert.doesNotMatch(words, /\bagy\b/i, 'no "agy" in the tabs');
-  await page.locator('.chat-tab-agent[data-agent="agy"]').hover();
+  await page.locator('.window-tabs .chat-tab-agent[data-agent="agy"]').hover();
   await page.locator('.hover-tip', { hasText: 'Antigravity CLI' }).first().waitFor();
   await page.screenshot({ path: path.join(output, 'agent-marks.png') });
   await page.locator('.window-tabs').screenshot({ path: path.join(output, 'agent-marks-strip.png') });
@@ -279,9 +348,9 @@ try {
   await page.waitForTimeout(400);
   await page.locator('.window-tabs').screenshot({ path: path.join(output, 'agent-marks-strip-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.locator('.chat-tab', { hasText: '新对话 · 另一个 CLI' }).locator('.chat-tab-close').click({ force: true });
-  await page.locator('.chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor({ state: 'detached' });
-  await page.waitForFunction(() => !document.querySelector('.chat-tab-agent[data-agent="agy"]') && document.querySelectorAll('.chat-tab-agent').length === document.querySelectorAll('.chat-tab').length);
+  await page.locator('.window-tabs .chat-tab', { hasText: '新对话 · 另一个 CLI' }).locator('.chat-tab-close').click({ force: true });
+  await page.locator('.window-tabs .chat-tab-title', { hasText: '新对话 · 另一个 CLI' }).waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !document.querySelector('.window-tabs .chat-tab-agent[data-agent="agy"]') && document.querySelectorAll('.window-tabs .chat-tab-agent').length === document.querySelectorAll('.window-tabs .chat-tab').length);
   results.agentMarks = marks.length;
   if (readingError) throw readingError;
   console.log(JSON.stringify({ success: true, output, results }));

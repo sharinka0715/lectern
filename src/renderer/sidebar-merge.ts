@@ -80,6 +80,13 @@ export function movedGroupOrder(ordered: readonly string[], groups: readonly Fol
   return next.flatMap(key => [...byKey.get(key)!.members].sort((a, b) => position(a) - position(b)).map(workspace => workspace.id));
 }
 
+/** First in sidebar time order. Preserve the first item on ties without sorting the whole folder. */
+export function newestSession(sessions: readonly SessionInfo[] | undefined): SessionInfo | undefined {
+  let first: SessionInfo | undefined;
+  for (const item of sessions ?? []) if (!first || compareSidebarSessions(item, first) < 0) first = item;
+  return first;
+}
+
 /** The member a new chat in the group starts with: the current CLI's (the one last used: desktop-state's sidebarAgent),
  * else the one whose conversation was updated last, else the first. `newest`: a member's latest conversation. */
 export function draftMember(group: Pick<FolderGroup, "members" | "lead">, current: CliKind, newest: (workspace: Workspace) => SessionInfo | undefined): Workspace {

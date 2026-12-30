@@ -1,3 +1,5 @@
+import type { ChatMessage, ToolBlock } from './types';
+
 /**
  * Codex CLI's non-blocking questions (request_user_input_async) as Lectern answers them: their identity, the reply
  * envelope Codex writes for an answer, and what a card and the main process tell each other. Codex 0.177.4 (sandbox):
@@ -26,6 +28,44 @@ export interface CodexAsyncSnapshot {
   settled: Record<string, AsyncSettled>;
   /** Replies waiting on screen to go in ("Messages to be submitted after next tool call"): question and answer. */
   waiting: { question: string; answer: string }[];
+}
+
+/** A card's call: its questions (title, suggested answers, place in the call); undefined for any other tool. */
+export function asyncAsked(tool: Pick<ToolBlock, 'input'>): { question: string; options: string[]; index: number }[] | undefined {
+  try {
+    const input = JSON.parse(tool.input) as { async?: unknown; questions?: unknown };
+    if (input.async !== true || !Array.isArray(input.questions)) return undefined;
+    return input.questions.flatMap((item, at) => {
+      const { question, options, index } = (item ?? {}) as { question?: unknown; options?: unknown; index?: unknown };
+      return typeof question === 'string' ? [{ question, index: Number.isSafeInteger(index) ? index as number : at,
+        options: Array.isArray(options) ? options.flatMap(option => typeof option?.label === 'string' ? [option.label as string] : []) : [] }] : [];
+    });
+  } catch { return undefined; }
+}
+
+/** Recheck the active card in the main process. A click can arrive after another
+ * window already answered, the pane was reattached or a new prompt replaced it.
+ * Only the suffix since the last ordinary prompt can contain an open card. */
+export function canAnswerAsync(messages: readonly ChatMessage[], live: CodexAsyncSnapshot | undefined, target: AsyncQuestionTarget): boolean {
+  if (!target || typeof target.title !== 'string' || typeof target.call !== 'string'
+    || !Array.isArray(target.options) || !Number.isSafeInteger(target.index)) return false;
+  const key = asyncQuestionKey(target);
+  if (live?.settled[key]) return false;
+  const title = asyncWords(target.title);
+  if (live?.waiting.some(({ question }) => {
+    const shown = asyncWords(question);
+    return shown && title.startsWith(shown);
+  })) return false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const row = messages[i];
+    if (row.role === 'user' && (!row.asyncReplies?.length || row.asyncReplies.some(reply => asyncQuestionKey(reply) === key))) return false;
+    const tool = row.tools.find(tool => tool.id === target.call && tool.name === 'AskUserQuestion');
+    if (!tool) continue;
+    const question = asyncAsked(tool)?.find(item => item.index === target.index);
+    return question?.question === target.title && question.options.length === target.options.length
+      && question.options.every((label, index) => label === target.options[index]);
+  }
+  return false;
 }
 
 export const asyncQuestionKey = (ref: AsyncQuestionRef) => `${ref.call}#${ref.index}`;

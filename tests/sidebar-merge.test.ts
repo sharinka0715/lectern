@@ -2,7 +2,7 @@
 // machine and path, the conversations of its CLIs together; and the layout preference that turns it on.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftMember, editMember, folderGroupKey, folderGroups, groupListed, groupOf, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from '../src/renderer/sidebar-merge';
+import { newestSession, draftMember, editMember, folderGroupKey, folderGroups, groupListed, groupOf, groupOpen, groupSessions, mergedConnections, movedGroupOrder } from '../src/renderer/sidebar-merge';
 import { desktopState, loadDesktopState, moveMachine, moveProject, orderMachines, orderProjects, reorderedWithin, setDesktop, type ConnectionProfile } from '../src/renderer/desktop-state';
 import { workspaceMachines } from '../src/renderer/workspace-machines';
 import type { SessionInfo, Workspace } from '../src/shared/types';
@@ -79,7 +79,12 @@ test('explicit before/after drop edges place folders and machines exactly where 
 test('a new chat starts in the current CLI\'s folder, else the one with the newest conversation, else the first', () => {
   const group = groupOf([cc, ag, cx], cc);
   const sessions: Record<string, SessionInfo[]> = { cc: [chat('a', '2026-12-01T00:00:00.000Z')], ag: [chat('b', '2026-12-03T00:00:00.000Z')], cx: [] };
-  const newest = (member: Workspace) => sessions[member.id]?.[0];
+  const newest = (member: Workspace) => newestSession(sessions[member.id]);
+  const pending = chat('pending');
+  const source = Object.freeze([sessions.cc[0], sessions.ag[0], chat('another', sessions.ag[0].updatedAt)]);
+  assert.equal(newestSession(source), sessions.ag[0], 'the first among equally recent conversations');
+  assert.equal(newestSession([...source, pending]), pending, 'pending comes first');
+  assert.equal(newestSession(undefined), undefined);
   assert.equal(draftMember(group, 'codex', newest).id, 'cx');
   assert.equal(draftMember(groupOf([cc, ag], cc), 'codex', newest).id, 'ag', 'no Codex folder: the newest conversation\'s');
   assert.equal(draftMember(groupOf([cc, ag], cc), 'codex', () => undefined).id, 'cc', 'no conversations: the first');

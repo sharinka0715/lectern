@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyPetSummary, type PetMood, type PetSummary } from '../src/shared/pet';
-import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationPointerLeave, animationReduced, animationWave, createAnimation, type PetAnimation } from '../src/renderer/pet/animation';
+import { advanceAnimation, animationDrag, animationMood, animationPointerEnter, animationPointerLeave, animationReduced, animationWave, createAnimation, nextFrameMs, type PetAnimation } from '../src/renderer/pet/animation';
 
 const withMood = (state: PetAnimation, mood: PetMood) => animationMood(state, { mood });
 
@@ -22,7 +22,9 @@ test('all nine rows use the Codex frame sequence and durations', () => {
     assert.equal(initial.row, row);
     let state = initial;
     for (const [frame, duration] of durations.entries()) {
+      assert.equal(nextFrameMs(state), duration);
       state = advanceAnimation(state, duration - 1);
+      assert.equal(nextFrameMs(state), 1);
       assert.deepEqual([state.row, state.frame], [row, frame]);
       state = advanceAnimation(state, 1);
     }

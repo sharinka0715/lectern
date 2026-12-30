@@ -58,11 +58,29 @@ export function priceId(cli: UsageCli, model: string, prices: PriceTable = PRICE
  * write lasting an hour without a price of its own is twice the input (Anthropic's rule), a 5-minute one 1.25×. */
 export function requestCost(cli: UsageCli, request: UsageRequest, prices: PriceTable = PRICES): number | undefined {
   const id = priceId(cli, request.model, prices);
-  if (!id) return undefined;
-  const base = prices.models[id];
+  return costAtPrice(request, id ? prices.models[id] : undefined);
+}
+
+/** One lookup per distinct model during a scan. Token tiers still depend on each request. */
+export function requestPricer(cli: UsageCli, prices: PriceTable = PRICES) {
+  const models = new Map<string, ModelPrice | undefined>();
+  return (request: UsageRequest) => {
+    if (!models.has(request.model)) {
+      const id = priceId(cli, request.model, prices);
+      models.set(request.model, id ? prices.models[id] : undefined);
+    }
+    return costAtPrice(request, models.get(request.model));
+  };
+}
+
+function costAtPrice(request: UsageRequest, base?: ModelPrice) {
+  if (!base) return undefined;
   const prompt = request.input + request.cacheRead + request.cacheWrite5m + request.cacheWrite1h;
-  const tier = (base.tiers ?? []).filter(item => prompt > item.minPromptTokens).sort((a, b) => b.minPromptTokens - a.minPromptTokens)[0];
-  const price = { ...base, ...tier };
+  let tier: NonNullable<ModelPrice['tiers']>[number] | undefined;
+  for (const item of base.tiers ?? []) {
+    if (prompt > item.minPromptTokens && (!tier || item.minPromptTokens > tier.minPromptTokens)) tier = item;
+  }
+  const price = tier ? { ...base, ...tier } : base;
   const input = price.input, perToken = (perMillion: number, tokens: number) => perMillion * tokens / 1e6;
   return perToken(input, request.input) + perToken(price.output, request.output)
     + perToken(price.cacheRead ?? input, request.cacheRead)
@@ -102,9 +120,15 @@ export interface UsageMachineState {
   unreadable?: number;
 }
 
-export interface UsageReport {
-  buckets: UsageBucket[];
+/** Scan progress is broadcast to all windows. Only an open Usage pane needs the buckets. */
+export interface UsageProgress {
+  /** Advances only when the aggregated data changes, not on status-only refreshes. */
+  revision: number;
   machines: UsageMachineState[];
+}
+
+export interface UsageReport extends UsageProgress {
+  buckets: UsageBucket[];
   pricesFetchedAt: string;
   priceSource: string;
 }

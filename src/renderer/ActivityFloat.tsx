@@ -1,4 +1,6 @@
+import { useLocale } from "./i18n";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { afterDisplayDelay, onDisplayTick, useDisplayTime } from "./display-clock";
 import { Activity, Bot, CalendarClock, ChevronDown, FileDiff, FileImage, GitBranch, Laptop, Loader2, Minus, PanelRight, Paperclip, Radio, RefreshCw, Server, Terminal } from "lucide-react";
 import { runOrder, type ActivityKind, type SessionActivity } from "../shared/activity";
 import type { GitChange, GitChangesResult, MessageAttachment } from "../shared/types";
@@ -15,11 +17,13 @@ type GitState = { loading: boolean; result?: GitChangesResult; error?: string };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
 
 /** The folder's repository changes: read when shown, after each finished turn, and every minute while open. */
-function useGitChanges(workspaceId: string, refreshKey: string, open: boolean) {
+function useGitChanges(workspaceId: string, refreshKey: string | undefined, open: boolean) {
   const [state, setState] = useState<GitState>({ loading: true });
   const request = useRef(0);
+  const requested = useRef<string>(undefined);
   const load = useCallback(async (explicit = false) => {
     const id = ++request.current;
+    requested.current = workspaceId;
     setState(previous => ({ ...previous, loading: true, error: undefined }));
     try {
       const result = await window.desktop.gitChanges(workspaceId, explicit);
@@ -29,13 +33,14 @@ function useGitChanges(workspaceId: string, refreshKey: string, open: boolean) {
     }
   }, [workspaceId]);
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 600);
-    return () => window.clearTimeout(timer);
-  }, [load, refreshKey]);
+    // Opening a chat mid-turn still needs a first read. Once initialized,
+    // wait for the reply to settle before refreshing its changes.
+    if (refreshKey === undefined && requested.current === workspaceId) return;
+    return afterDisplayDelay(600, () => void load());
+  }, [load, refreshKey, workspaceId]);
   useEffect(() => {
     if (!open) return;
-    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 60_000);
-    return () => window.clearInterval(timer);
+    return onDisplayTick(60_000, () => { if (!document.hidden) void load(); });
   }, [load, open]);
   return { state, load };
 }
@@ -88,14 +93,13 @@ interface Props {
   attachments: MessageAttachment[];
   /** The chat the attachments belong to: their thumbnails are read through it. */
   sessionId?: string;
-  /** Changes whenever a turn ends: the repository is read again. */
-  refreshKey: string;
+  /** Unset while working. On completion refresh for the last message. */
+  refreshKey?: string;
   /** The user's choice for this chat; without one the card opens when it fits beside the conversation. */
   choice?: boolean;
   terminalOpen: boolean;
   manuallyExpanded: boolean;
   onChoice(open: boolean): void;
-  onShownChange(open: boolean): void;
   onOpenPath(path: string): void;
   onOpenAttachment(attachment: MessageAttachment): void;
   /** Shows a subagent's conversation, or a shell's or monitor's command and output, in the pane's
@@ -109,6 +113,7 @@ interface Props {
  * and attachments. Each part opens in place; the card folds into a small pill.
  */
 export const ActivityFloat = memo(function ActivityFloat(props: Props) {
+  useLocale();
   const agent = useAgent(), words = agentWords(agent);
   const { items, attachments, terminalOpen, manuallyExpanded } = props;
   const root = useRef<HTMLDivElement>(null);
@@ -178,15 +183,9 @@ export const ActivityFloat = memo(function ActivityFloat(props: Props) {
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [terminalOpen, temporarilyFolded, manuallyExpanded, open]);
   const [section, setSection] = useState<string>();
-  const [now, setNow] = useState(Date.now);
   const running = items.filter(item => item.status === "running").length;
-  useEffect(() => {
-    if (!running || !open) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, open]);
+  const now = useDisplayTime(!!running && open);
   const repo = git.result?.kind === "repo" ? git.result.changes : undefined;
-  useLayoutEffect(() => { props.onShownChange(open); }, [open, props.onShownChange]);
   // Open, the card floats over the conversation at the top right; the conversation keeps its column. It stays
   // until folded with its button or the pane's activity button (not on a press elsewhere).
   // Opening, the card plays its entrance once; open when its conversation first shows, or shown again with its

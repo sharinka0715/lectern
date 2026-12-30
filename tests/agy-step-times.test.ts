@@ -68,6 +68,29 @@ test('agy step times: the replies that end a turn in the bytes read, from the da
     assert.equal(run(transcriptWindowScript(path, undefined), env).times, undefined, 'not asked for');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+test('agy step times: an incomplete live line waits for LF but previous steps still resolve on idle polls', { skip }, () => {
+  const { root, transcript } = home();
+  try {
+    const path = agyTranscriptPath(conversation);
+    const head = '{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"growing';
+    writeFileSync(transcript, head);
+    const inode = String(statSync(transcript).ino);
+    for (const perl of [false, true]) {
+      const read = (offset: number, steps?: number[]) => run(transcriptWindowScript(path, { inode, offset },
+        undefined, undefined, false, { conversation, from: 0, steps }, perl), { HOME: root });
+      writeFileSync(transcript, head);
+      assert.deepEqual(ended(read(head.length).times), []);
+      assert.deepEqual(ended(read(head.length, [3]).times), [[3, '2026-12-09T11:02:27.049Z']]);
+      writeFileSync(transcript, head + '...');
+      assert.deepEqual(ended(read(head.length).times), []);
+      writeFileSync(transcript, head + '..."}\n');
+      const complete = read(head.length + 3);
+      assert.equal(complete.data.toString(), '"}\n');
+      assert.deepEqual(ended(complete.times), [[1, '2026-12-09T11:02:11.122Z']]);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 
 test('agy step times: an older page brings its replies\' end times (AgyBackend.readOlderHistory)', { skip }, async () => {
   const { root, transcript } = home(), saved = process.env.HOME;

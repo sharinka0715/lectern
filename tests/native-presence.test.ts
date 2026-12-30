@@ -235,6 +235,47 @@ process.stdout.write('❯\\r\\n? for shortcuts\\r\\n');`);
     assert.equal(probes, 2, 'the torn record was read again');
     for (let i = 0; i < 50 && keys !== '  '; i++) { keys = await readFile(join(dir, 'keys'), 'utf8'); if (keys !== '  ') await new Promise(resolve => setTimeout(resolve, 20)); }
     assert.equal(keys, '  ');
+    // A torn record can also be read after the buffer was staged or after
+    // the paste. Only the read may be retried. The private mock records
+    // every byte arriving at the CLI, including Enter.
+    const tags: string[] = [];
+    const broken = valid + '47,"waitingFor":"dialog open"}';
+    transport.run = async (...args: any[]) => {
+      const tag = args[2]?.tag ?? 'key';
+      tags.push(tag);
+      if (tag === 'tmux.stage_probe' || tag === 'tmux.paste_probe') {
+        // Inject the torn native record after the action but before its probe.
+        const command = args[1] as string;
+        args[1] = command.replace('lectern_panes=$(', () =>
+          `printf '%s' ${quoteShell(broken)} > ${quoteShell(file)}\nlectern_panes=$(`);
+        assert.notEqual(args[1], command);
+        try { return await run(...args); }
+        finally { await writeFile(file, valid); }
+      }
+      return run(...args);
+    };
+    await backend.sendMessage(workspace, nextId, 'input-once');
+    assert.deepEqual(tags, ['tmux.probe', 'tmux.stage_probe', 'tmux.probe', 'tmux.paste_probe', 'tmux.probe', 'key']);
+    for (let i = 0; i < 50; i++) {
+      keys = await readFile(join(dir, 'keys'), 'utf8');
+      if (keys.endsWith('\r')) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(keys, '  input-once\r');
+    // The same UUID in the same tmux pane is insufficient after the native
+    // process re-registers. Refuse before pasting and remove only our buffer.
+    tags.length = 0;
+    transport.run = async (...args: any[]) => {
+      const tag = args[2]?.tag;
+      if (tag === 'tmux.stage_probe') await update({ sessionId: nextId, startedAt: base.startedAt + 1 });
+      if (tag || args[1].includes("'delete-buffer'")) tags.push(tag ?? 'cleanup');
+      return run(...args);
+    };
+    await assert.rejects(backend.sendMessage(workspace, nextId, 'must not paste'), {
+      message: translate('controller.sessionOrTerminalChanged'),
+    });
+    assert.deepEqual(tags, ['tmux.probe', 'tmux.stage_probe', 'cleanup']);
+    assert.equal(await readFile(join(dir, 'keys'), 'utf8'), keys);
     transport.run = run;
   } finally {
     await backend.dispose();

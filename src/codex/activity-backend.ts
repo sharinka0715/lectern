@@ -7,7 +7,7 @@ import type { TaskOutputRead, TaskOutputWindow } from '../backend/task-output-fi
 import type { SubagentFile, SubagentListing, Workspace } from '../shared/types';
 import { t } from '../shared/i18n';
 import { diagnostic } from '../diagnostics';
-import { completeLines } from '../agy/read';
+import { completeLines, liveLines, emptyLine, type PartialLine } from '../agy/read';
 import { AGY_PROCESS_AGE, agyProcessStart } from '../agy/discovery';
 import { UUID, type CodexPane } from './discovery';
 import { codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow } from './read';
@@ -28,7 +28,7 @@ export interface CodexPaneAccess {
 }
 /** A subagent's own conversation as read so far (readSubagent). `own`: where its own history starts in its file (the
  * parent's history copied in before it gives no records: transcript.ts historyStart). */
-interface AgentRead { file: string; inode: string; offset: number; pending: Buffer; context: CodexTranslateContext; topology: CodexTopology; own: number }
+interface AgentRead { file: string; inode: string; offset: number; pending: PartialLine; context: CodexTranslateContext; topology: CodexTopology; own: number }
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const unxml = (value: string) => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -198,12 +198,13 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
     return Number(stdout.toString('ascii').trim()) || 0;
   }
   /** A subagent's own conversation, read like the session's: from a turn's start near its end, then what Codex appends. */
-  async readSubagent(workspace: Workspace, key: string, thread: string | undefined, sessionId: string, agentId: string, cursor?: LiveCursor): Promise<SubagentRead> {
+  async readSubagent(workspace: Workspace, key: string, thread: string | undefined, sessionId: string, agentId: string, cursor?: LiveCursor, signal?: AbortSignal): Promise<SubagentRead> {
     const id = await this.agentOf(workspace, key, thread, agentId), read = `${key}:agent:${id}`;
     let state = this.agentReads.get(read);
     if (state && (!cursor || cursor.inode !== state.inode || cursor.offset !== state.offset)) state = undefined;
     const { stdout } = await this.transport.run(workspace, codexWindowScript(id, state && { file: state.file, inode: state.inode, offset: state.offset }),
       { tag: 'codex.subagent', maxBytes: 40 * 1024 * 1024 });
+    signal?.throwIfAborted();
     const window = decodeCodexWindow(stdout);
     if (window.missing) { this.agentReads.delete(read); return { jsonl: Buffer.alloc(0), reset: true, missing: true, hasMore: false, cursor: { offset: 0, inode: '' } }; }
     if (window.same && state) return { jsonl: Buffer.alloc(0), reset: false, missing: false, hasMore: false, cursor: { offset: state.offset, inode: state.inode } };
@@ -211,19 +212,20 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
     if (reset || !state) {
       const found = window.meta ? rolloutOf(window.file, window.meta) : undefined;
       const current = found ?? { rollout: rolloutIdOf(window.file) ?? id, meta: { id } };
-      state = { file: window.file, inode: window.inode, offset: window.start, pending: Buffer.alloc(0), topology: new CodexTopology(!window.aligned),
+      state = { file: window.file, inode: window.inode, offset: window.start, pending: emptyLine, topology: new CodexTopology(!window.aligned),
         context: segmentContext(current, { sessionId, subagent: true }), own: await this.ownStart(workspace, window.file, current.meta.subagentStart) };
     }
-    const data = reset ? window.data : Buffer.concat([state.pending, window.data]);
-    const lines = completeLines(data, !reset || window.aligned, reset ? window.start : window.start - state.pending.length);
+    signal?.throwIfAborted();
+    const lines = liveLines(window.data, window.start, !reset || window.aligned, state.pending);
     const records = translateLines(lines.lines, state.context, state.topology);
     this.noteRecords(key, records);
     const end = window.start + window.data.length;
-    this.agentReads.set(read, { ...state, offset: end, pending: data.subarray(lines.consumed) });
+    this.agentReads.set(read, { ...state, offset: end, pending: lines.pending });
     while (this.agentReads.size > 64) this.agentReads.delete(this.agentReads.keys().next().value!);
     const before = window.start + lines.skipped;
     diagnostic.event('codex.subagent.read', { sessionId, agentId: id, reset, lines: lines.lines.length, records: records.length }, 'debug');
     return { jsonl: Buffer.from(records.map(record => JSON.stringify(record) + '\n').join('')), reset, missing: false, hasMore: end < window.size,
+      ...(lines.oversized && { skippedHistoryRecords: lines.oversized }),
       ...(reset && before > state.own && { olderCursor: { before, inode: window.inode, size: window.size } }), cursor: { offset: end, inode: window.inode } };
   }
   /** The page of a subagent's conversation before `cursor`, from a turn's start; none before its own history. */
@@ -234,7 +236,7 @@ ${listing && thread ? codexSubagentsScript([thread], file?.replace(/^.*\//, '').
       const head = decodeCodexHead((await this.transport.run(workspace, codexHeadScript('thread', id), { tag: 'codex.subagent.head', maxBytes: 40 * 1024 * 1024 })).stdout);
       const found = head && rolloutOf(head.file, head.line);
       if (!head || !found || head.inode !== cursor.inode) throw new Error(t('backend.transcriptChanged'));
-      state = { file: head.file, inode: head.inode, offset: 0, pending: Buffer.alloc(0), topology: new CodexTopology(),
+      state = { file: head.file, inode: head.inode, offset: 0, pending: emptyLine, topology: new CodexTopology(),
         context: segmentContext(found, { sessionId, subagent: true }), own: await this.ownStart(workspace, head.file, found.meta.subagentStart) };
     }
     if (cursor.before <= state.own) return { jsonl: Buffer.alloc(0) };

@@ -1,9 +1,9 @@
 // Where the reader left each conversation that has a tab, while another one shows in its pane: switching back (a
-// tab, Ctrl+Tab, the sidebar, closing the tab shown, moving the tab to the other pane) brings it back there. Kept in
+// tab, Ctrl+Tab, the sidebar, closing the tab shown, transferring to another window) brings it back there. Kept in
 // memory for this run; a closed tab forgets it. ConversationTranscript keeps it when it goes and asks for it when
 // the conversation's messages come in again.
 import type { ChatMessage } from "../shared/types";
-import { archiveKey, chatTabIn, subscribeDesktop, type ChatTarget } from "./desktop-state";
+import { archiveKey, chatTabIn, desktopState, subscribeDesktop, type ChatTarget } from "./desktop-state";
 
 /**
  * Reading older messages: `message` was the first one in view, its top `offset` px from the top of the view (negative
@@ -55,7 +55,7 @@ export function anchorIndex(messages: readonly ChatMessage[], position: ReadingP
   return Math.min(start + position.after, end - 1);
 }
 
-const positions = new Map<string, { chat: Chat; position: ReadingPosition }>();
+const positions = new Map<string, ReadingPosition>();
 const liveProviders = new Set<(chat: Chat) => ReadingPosition | undefined>();
 const hasTab = (chat: Chat) => !!chatTabIn({ ...chat, title: "" });
 
@@ -72,29 +72,38 @@ export function peekReading(chat: Chat): ReadingPosition | undefined {
     const live = provider(chat);
     if (live) return live;
   }
-  return positions.get(archiveKey(chat.workspaceId, chat.sessionId))?.position;
+  return positions.get(archiveKey(chat.workspaceId, chat.sessionId));
 }
 
 /** Seed a reading position for a tab arriving from another window (even before its tab is committed into state). */
 export function seedTransferredReading(chat: Chat, position: ReadingPosition | undefined) {
   if (!position || !chat.workspaceId || !chat.sessionId) return;
-  positions.set(archiveKey(chat.workspaceId, chat.sessionId), { chat: { workspaceId: chat.workspaceId, sessionId: chat.sessionId }, position });
+  positions.set(archiveKey(chat.workspaceId, chat.sessionId), position);
 }
 
 /** The reader leaves `chat` reading older messages there; none: at its latest message (nothing to bring back). */
 export function keepReading(chat: Chat, position: ReadingPosition | undefined) {
   const key = archiveKey(chat.workspaceId, chat.sessionId);
   // A closed tab (or one replaced in place: a new session id, a started draft) forgets where it was.
-  if (position && chat.sessionId && hasTab(chat)) positions.set(key, { chat, position });
+  if (position && chat.sessionId && hasTab(chat)) positions.set(key, position);
   else positions.delete(key);
 }
 /** Where the reader left `chat`, now that it shows again (taken: the transcript showing it keeps it from now on). */
 export function takeReading(chat: Chat): ReadingPosition | undefined {
   const key = archiveKey(chat.workspaceId, chat.sessionId), kept = positions.get(key);
   positions.delete(key);
-  return kept?.position;
+  return kept;
 }
 /** Closing a tab (or its pane) forgets where it was read. */
+let { tabs: knownTabs, split: knownSplit } = desktopState();
 subscribeDesktop(() => {
-  for (const [key, { chat }] of positions) if (!hasTab(chat)) positions.delete(key);
+  const { tabs, split } = desktopState();
+  if (knownTabs === tabs && knownSplit === split) return;
+  knownTabs = tabs;
+  knownSplit = split;
+  if (!positions.size) return;
+  const live = new Set<string>();
+  for (const tab of tabs.primary) live.add(archiveKey(tab.workspaceId, tab.sessionId));
+  if (split) for (const tab of tabs.secondary) live.add(archiveKey(tab.workspaceId, tab.sessionId));
+  for (const key of positions.keys()) if (!live.has(key)) positions.delete(key);
 });

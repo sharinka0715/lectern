@@ -20,6 +20,7 @@ import { TLSSocket } from 'node:tls';
 import { appendFileSync, rmSync } from 'node:fs';
 import zlib from 'node:zlib';
 import { codexCertificates, fakeJwt } from './sandbox.mjs';
+import { responseGates, responseWait } from '../fixtures/response-waits.mjs';
 
 export const MARKER = /\bcx:([a-z0-9][a-z0-9-]*)/g;
 /** Classic tools (exec_command, apply_patch, multi_agent_v1.*): the default model. */
@@ -195,9 +196,10 @@ export function toolNames(body) {
 // ---- Answering one request ----
 /** Stream one step (see fake-codex.d.mts `CodexStep`). */
 async function answer(res, step, { id, callPrefix, chunkMs, headers, gates }) {
-  if (step.delayMs) await sleep(step.delayMs);
+  if (step.delayMs) await responseWait(res, step.delayMs);
   if (step.gate) await gates(step.gate);
-  if (step.hangMs) { await sleep(step.hangMs); if (!res.destroyed) res.destroy(); return; }
+  if (res.destroyed) return;
+  if (step.hangMs) { await responseWait(res, step.hangMs); if (!res.destroyed) res.destroy(); return; }
   if (step.status) {
     res.writeHead(step.status, { 'content-type': 'application/json', ...headers, ...step.headers });
     // `body` replaces the envelope, e.g. HTTP 429 { error: { type: 'usage_limit_reached', plan_type, resets_at } }
@@ -208,7 +210,7 @@ async function answer(res, step, { id, callPrefix, chunkMs, headers, gates }) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...headers, ...step.headers });
   const send = event => { if (!res.destroyed) res.write(frame(event)); };
   const pieces = (text, size = 12) => text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) ?? [''];
-  const pause = async ms => { if (ms) await sleep(ms); };
+  const pause = async ms => { if (ms) await responseWait(res, ms); };
   let index = 0;
   send(ev.created(id));
   const summaries = step.reasoning === undefined ? [] : [step.reasoning].flat();
@@ -309,11 +311,7 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
   // Account switching (tests/accounts-*.test.ts): refresh tokens refused from now on, accounts whose workspace check is
   // refused (a revoked sign-in), and how many refreshes were answered (never the tokens themselves).
   const revoked = new Set(), revokedAccounts = new Set(), refreshes = [];
-  const gates = new Map(), sockets = new Set();
-  const gate = name => {
-    if (!gates.has(name)) { let release; const promise = new Promise(resolve => { release = resolve; }); gates.set(name, { promise, release }); }
-    return gates.get(name);
-  };
+  const gates = responseGates(), sockets = new Set();
   let sequence = 0;
   const record = entry => {
     const full = { at: new Date().toISOString(), ...entry };
@@ -358,12 +356,13 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
           encoding: req.headers['content-encoding'], tools: toolNames(body), items: (body.input ?? []).length };
         requests.push({ ...record(entry), body, headers: { ...req.headers, authorization: auth } });
         const headers = quotaHeaders(Object.hasOwn(step, 'quota') ? step.quota : quota);
-        await answer(res, step, { id, callPrefix: `cx_${plan ?? 'echo'}_${index}`, chunkMs, headers, gates: name => gate(name).promise });
+        await answer(res, step, { id, callPrefix: `cx_${plan ?? 'echo'}_${index}`, chunkMs, headers, gates: name => gates.wait(res, name) });
         return;
       }
       if (req.method === 'GET' && MODEL_PATH.test(path)) {
         others.push(record({ path, host, auth }));
-        if (modelsDelayMs) await new Promise(resolve => setTimeout(resolve, modelsDelayMs));
+        if (modelsDelayMs) await responseWait(res, modelsDelayMs);
+        if (res.destroyed) return;
         json(res, 200, { models }, { etag: '"fake-models-1"' }); return;
       }
       if (req.method === 'GET' && USAGE_PATH.test(path)) {
@@ -437,7 +436,7 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
       port: bound, url: `http://127.0.0.1:${bound}`, models, plans, ca: certs?.ca, tls: certs,
       requests, unknown, external, others,
       /** Let a step waiting at `gate: name` go on. */
-      release: name => gate(name).release(),
+      release: gates.release, waiting: gates.reached,
       /** Change what the backend reports from now on (null: nothing). */
       setQuota: value => { quota = value; },
       revoked, revokedAccounts, refreshes, workspaces,
@@ -451,6 +450,7 @@ export function startFakeCodex({ port = 0, plans = {}, models = MODELS, quota = 
         }
       },
       close: () => new Promise(done => {
+        gates.close();
         for (const socket of sockets) socket.destroy();
         server.close(() => { if (tls === true && certs) rmSync(certs.dir, { recursive: true, force: true }); done(); });
       }),

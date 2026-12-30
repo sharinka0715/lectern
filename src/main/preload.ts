@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { SnapshotWireReceiver, type SnapshotWirePacket } from '../shared/snapshot-wire';
-import type { DesktopAPI, LocaleState, MenuAction, SessionSnapshot, SidebarStatusUpdate, SshLoginPrompt, TerminalFrameEvent } from '../shared/types';
+import { retainSnapshotKeys, SnapshotWireReceiver, type SnapshotWireEvent } from '../shared/snapshot-wire';
+import type { ChatView, DesktopAPI, LocaleState, MenuAction, SessionSnapshot, SidebarStatusUpdate, SshLoginPrompt, TerminalFrameEvent } from '../shared/types';
 import type { UpdateState } from '../shared/update-check';
 import type { QuitPrompt } from '../shared/quit';
 import type { PetTarget } from '../shared/pet';
@@ -13,9 +13,16 @@ ipcRenderer.on('lectern:menu-action', (_event, action: MenuAction) => {
 });
 const snapshotWire = new SnapshotWireReceiver();
 const snapshotListeners = new Set<(snapshot: SessionSnapshot) => void>();
-const snapshotWireListeners = new Map<(packet: SnapshotWirePacket) => void, Map<string, number>>();
-ipcRenderer.on('lectern:snapshot', (_event, raw: SnapshotWirePacket | SessionSnapshot) => {
+const snapshotWireListeners = new Map<(packet: SnapshotWireEvent) => void, Map<string, number>>();
+ipcRenderer.on('lectern:snapshot', (_event, raw: SnapshotWireEvent | SessionSnapshot) => {
   const hydrated = snapshotWire.decode(raw);
+  if (raw && '_keepSnapshots' in raw) {
+    for (const [listener, seen] of snapshotWireListeners) {
+      retainSnapshotKeys(seen, raw._keepSnapshots);
+      listener(raw);
+    }
+    return;
+  }
   if (!hydrated) return;
   for (const listener of snapshotListeners) listener(hydrated);
   for (const [listener, seen] of snapshotWireListeners) listener(snapshotWire.forwardFor(seen, raw, hydrated));
@@ -24,9 +31,14 @@ const api: DesktopAPI = {
   onWindowReadable: callback => {
     // Subscribe first: a late initial response must not undo a newer blur/hide.
     let initial = true;
-    const listener = (_: Electron.IpcRendererEvent, readable: boolean) => { initial = false; callback(readable); };
+    const listener = (_: Electron.IpcRendererEvent, readable: boolean, shown: boolean) => {
+      initial = false;
+      callback(readable, shown);
+    };
     ipcRenderer.on('lectern:window-readable', listener);
-    void ipcRenderer.invoke('lectern:windowReadable').then(value => { if (initial) callback(value === true); }).catch(() => {});
+    void ipcRenderer.invoke('lectern:windowReadable').then(value => {
+      if (initial) callback(value.readable === true, value.shown === true);
+    }).catch(() => {});
     return () => { initial = false; ipcRenderer.removeListener('lectern:window-readable', listener); };
   },
   onMenuAction: callback => {
@@ -180,6 +192,12 @@ const api: DesktopAPI = {
   clearDownloads: () => ipcRenderer.invoke('lectern:clearDownloads'),
   revealArtifact: (id, path) => ipcRenderer.invoke('lectern:revealArtifact', id, path),
   openArtifactInVsCode: (id, path, options) => ipcRenderer.invoke('lectern:openArtifactInVsCode', id, path, options),
+  onFolderReadStarted: callback => {
+    const listener = (_: Electron.IpcRendererEvent, id: string, at: number) => callback(id, at);
+    ipcRenderer.on('lectern:folder-read-started', listener);
+    return () => { ipcRenderer.removeListener('lectern:folder-read-started', listener); };
+  },
+  joinFolderRead: (workspace, baselines) => ipcRenderer.invoke('lectern:joinFolderRead', workspace, baselines),
   discover: (id, baselines) => ipcRenderer.invoke('lectern:discover', id, baselines),
   createSession: (id, options) => ipcRenderer.invoke('lectern:createSession', id, options),
   modelCatalog: (id, retry, file) => ipcRenderer.invoke('lectern:modelCatalog', id, retry, file),
@@ -198,13 +216,17 @@ const api: DesktopAPI = {
   resumeSession: (id, session, nonce, options) => ipcRenderer.invoke('lectern:resumeSession', id, session, nonce, options),
   forkSession: (id, session, pane, pid) => ipcRenderer.invoke('lectern:forkSession', id, session, pane, pid),
   bindSession: (id, session, pane) => ipcRenderer.invoke('lectern:bindSession', id, session, pane),
-  watchSession: (id, session, view) => ipcRenderer.invoke('lectern:watchSession', id, session, view),
-  reloadSession: (id, session, view) => ipcRenderer.invoke('lectern:reloadSession', id, session, view),
+  watchSession: (id: string, session: string, view?: ChatView, delivery?: 'events') =>
+    ipcRenderer.invoke('lectern:watchSession', id, session, view, delivery),
+  reloadSession: (id: string, session: string, view?: ChatView, delivery?: 'events') =>
+    ipcRenderer.invoke('lectern:reloadSession', id, session, view, delivery),
   prefetchSession: (id, session) => ipcRenderer.invoke('lectern:prefetchSession', id, session),
   setOpenChats: chats => ipcRenderer.invoke('lectern:setOpenChats', chats),
-  loadEarlierMessages: (id, session, cursor, sizeMiB) => ipcRenderer.invoke('lectern:loadEarlierMessages', id, session, cursor, sizeMiB),
+  loadEarlierMessages: (id: string, session: string, cursor: string, sizeMiB?: number, delivery?: 'events') =>
+    ipcRenderer.invoke('lectern:loadEarlierMessages', id, session, cursor, sizeMiB, delivery),
   turnIndex: (id, session) => ipcRenderer.invoke('lectern:turnIndex', id, session),
-  loadThroughTurn: (id, session, uuid, sizeMiB) => ipcRenderer.invoke('lectern:loadThroughTurn', id, session, uuid, sizeMiB),
+  loadThroughTurn: (id: string, session: string, uuid: string, sizeMiB?: number, delivery?: 'events') =>
+    ipcRenderer.invoke('lectern:loadThroughTurn', id, session, uuid, sizeMiB, delivery),
   readHandoffHistory: (ws, tip, source, cursor, size, view) => ipcRenderer.invoke('lectern:readHandoffHistory', ws, tip, source, cursor, size, view),
   releaseHandoffHistory: (ws, tip, view) => ipcRenderer.invoke('lectern:releaseHandoffHistory', ws, tip, view),
   listSubagents: (id, session) => ipcRenderer.invoke('lectern:listSubagents', id, session),
@@ -212,6 +234,7 @@ const api: DesktopAPI = {
   releaseSubagents: (id, session, view) => ipcRenderer.invoke('lectern:releaseSubagents', id, session, view),
   readTaskOutput: (id, session, tool, request, view) => ipcRenderer.invoke('lectern:readTaskOutput', id, session, tool, request, view),
   releaseTaskOutputs: (id, session, view) => ipcRenderer.invoke('lectern:releaseTaskOutputs', id, session, view),
+  readWatchedSnapshot: (id, session, view) => ipcRenderer.invoke('lectern:readWatchedSnapshot', id, session, view),
   unwatchSession: view => ipcRenderer.invoke('lectern:unwatchSession', view),
   answerQuestion: (id, session, pane, pid, token, action) => ipcRenderer.invoke('lectern:answerQuestion', id, session, pane, pid, token, action),
   answerAsyncQuestion: (id, session, pane, pid, target, action) => ipcRenderer.invoke('lectern:answerAsyncQuestion', id, session, pane, pid, target, action),

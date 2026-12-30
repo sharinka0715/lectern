@@ -308,12 +308,12 @@ try {
   await page.keyboard.press(`${primary}+F`);
   await page.locator('.conversation-search').getByRole("textbox").fill(WORD);
   await page.waitForFunction(() => document.querySelector('.conversation-search-count')?.textContent === "1/2");
-  report.split = await page.evaluate(() => CSS.highlights.get("lectern-search").size + CSS.highlights.get("lectern-search-current").size);
-  assert.equal(report.split, 2, "primary window highlights its own 2 matches");
+  report.primaryMatches = await page.evaluate(() => CSS.highlights.get("lectern-search").size + CSS.highlights.get("lectern-search-current").size);
+  assert.equal(report.primaryMatches, 2, "primary window highlights its own 2 matches");
   await page.keyboard.press("F3");
   await page.waitForFunction(() => document.querySelector('.conversation-search-count')?.textContent === "2/2");
   assert.equal(await win2.locator('.conversation-search-count').textContent(), win2Count, "the other window's search did not move");
-  await page.screenshot({ path: path.join(output, "split.png") });
+  await page.screenshot({ path: path.join(output, "window-search.png") });
   await win2.close();
 
   assert.deepEqual(errors, []);

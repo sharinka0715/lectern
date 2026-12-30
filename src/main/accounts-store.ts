@@ -4,6 +4,7 @@
 // stream of quota readings is one write; a file that cannot be read is an empty store.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { announceUsage } from './quota-observations';
 import {
   ACCOUNT_CLIS, accountKey, isAccountCli, type AccountCli, type AccountIdentity, type AccountRecord, type AccountUsage, type AccountsMachine,
   type AccountsState, type MachineCliAccounts,
@@ -69,7 +70,9 @@ export class AccountsStore {
   observe(key: string, usage: Omit<AccountUsage, 'live'>): boolean {
     const record = this.accounts.get(key);
     if (!record || (record.usage && record.usage.at > usage.at)) return false;
-    this.accounts.set(key, { ...record, usage: { ...usage } });
+    const sample = { ...usage };
+    this.accounts.set(key, { ...record, usage: sample });
+    if (!announceUsage(record.usage, sample)) { this.pendingTimestamp = true; return false; }
     this.changed();
     return true;
   }
@@ -92,12 +95,14 @@ export class AccountsStore {
     this.changed();
   }
 
+  private pendingTimestamp = false;
   private changed(): void {
     if (this.timer) return;
     this.timer = setTimeout(() => { this.timer = undefined; void this.write(); }, WRITE_DELAY_MS);
     this.timer.unref?.();
   }
   private write(): Promise<void> {
+    this.pendingTimestamp = false;
     const contents = JSON.stringify({ version: 1, accounts: [...this.accounts.values()], machines: [...this.machines.values()], keychainGranted: [...this.granted] } satisfies StoreFile, null, 2);
     this.writes = this.writes.catch(() => {}).then(async () => {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
@@ -108,7 +113,7 @@ export class AccountsStore {
   }
   /** Pending changes are on disk (shutdown, tests). */
   async flush(): Promise<void> {
-    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; await this.write(); }
+    if (this.timer || this.pendingTimestamp) { clearTimeout(this.timer); this.timer = undefined; await this.write(); }
     await this.writes.catch(() => {});
   }
 }

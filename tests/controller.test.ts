@@ -10,7 +10,7 @@ import type { SettingChoices } from '../src/backend/native-settings';
 import { setupDemo } from '../src/main/demo';
 import { WorkspaceStore } from '../src/main/store';
 import type { Backend, ReadResult } from '../src/backend';
-import type { SessionSettingKind, SessionSettingSnapshot, SessionSnapshot } from '../src/shared/types';
+import type { SessionSnapshot } from '../src/shared/types';
 import { REPLY } from './helpers/claude-screen';
 import { isolateTmux } from './helpers/private-tmux';
 
@@ -808,17 +808,42 @@ test('the main process refuses interactive built-ins and unknown skills before a
   } finally { await cleanup(); }
 });
 
-test('the diagnostic full-state digest input is byte-identical to serializing the whole state', async () => {
-  const { fullStateJson } = await import('../src/main/controller');
-  const messages = [{ id: 'm', role: 'user', text: '中文 "quoted" \\ \n', tools: [], source: 'jsonl', status: 'complete' }];
-  for (const state of [
-    { status: 'working' as const, paneId: '%1' },
-    { status: 'idle' as const, paneId: undefined, notice: '注意', error: 'boom' },
-    { status: 'error' as const, error: '' },
-    {} as { status: 'idle' },
-  ]) {
-    const expected = JSON.stringify({ messages, status: state.status, paneId: (state as any).paneId, notice: (state as any).notice, error: (state as any).error });
-    assert.equal(fullStateJson(JSON.stringify(messages), state), expected, JSON.stringify(state));
+test('snapshot digests include the complete transcript even when the latest reply exceeds the copy budget', async () => {
+  const { configureDiagnostics, flushDiagnostics, closeDiagnostics, summarize } = await import('../src/diagnostics');
+  const directory = await mkdtemp(path.join(tmpdir(), 'lectern-snapshot-'));
+  const turn = (n: number, text: string) => [
+    { type: 'user', uuid: 'u' + n, parentUuid: n ? 'a0' : null, sessionId: 'chat', message: { role: 'user', content: '中文 ' + n } },
+    { type: 'assistant', uuid: 'a' + n, parentUuid: 'u' + n, sessionId: 'chat', message: { role: 'assistant', id: 'r' + n,
+      content: [{ type: 'text', text }], stop_reason: 'end_turn' } },
+  ];
+  let input = turn(0, '任务🧭'.repeat(22_000));
+  const { controller, cleanup } = await fakeController(async id => readResult(id, input.splice(0)));
+  try {
+    configureDiagnostics({ directory, captureContent: true });
+    const first = await controller.watchSession('test', 'chat');
+    assert.equal(first.messages.length, 2);
+    input = turn(1, '引号 "quoted"\n');
+    await pollNow(controller);
+    await pollNow(controller);
+    const { messages, status, paneId, notice, error } = controller.currentSnapshot!;
+    assert.equal(messages.length, 4);
+    await flushDiagnostics();
+    const events = (await readFile(path.join(directory, 'events.000.jsonl'), 'utf8')).trim().split('\n').map(s => JSON.parse(s));
+    const snapshots = events.filter(e => e.event === 'controller.snapshot').map(e => e.data);
+    assert.ok(snapshots.some(s => s.messageCount === 2 && s.messagesCopyOmitted && !s.messagesCaptureId));
+    const last = snapshots.at(-1);
+    assert.deepEqual(last.messagesDigest, summarize(JSON.stringify(messages)));
+    assert.deepEqual(last.fullStateDigest, summarize(JSON.stringify({ messages, status, paneId, notice, error })));
+    const copies = events.filter(e => e.event === 'capture.messages.tail');
+    assert.equal(copies.length, 1);
+    assert.equal(last.messagesCaptureId, copies[0].data.captureId);
+    assert.equal(copies[0].data.messageOffset, 2);
+    assert.equal(copies[0].data.content, JSON.stringify(messages.slice(2)));
+  } finally {
+    await cleanup();
+    await closeDiagnostics();
+    configureDiagnostics();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -1030,4 +1055,46 @@ test('without Claude Code waiting for a permission prompt, a dialog-like screen 
       assert.equal(snapshots.at(-1)!.permission, undefined, JSON.stringify(native));
     } finally { await cleanup(); }
   }
+});
+
+test('one terminal reader at a time, immediate fallback on link failure and no stale frames after a pane change', async t => {
+  const { controller, cleanup } = await fakeController(async id => readResult(id));
+  t.after(cleanup);
+  const captures: boolean[] = [], links: Parameters<Backend['openTerminalLink']>[3][] = [];
+  const frame = { paneId: '%1', ansi: 'poll', cols: 80, rows: 24, cursorX: 0, cursorY: 0, cursorVisible: true };
+  controller.backend.readSession = async (_ws, id, _fresh, _targets, _tail, capture) => {
+    captures.push(!!capture);
+    return { ...readResult(id), panePid: 42, terminalFrame: capture ? frame : undefined };
+  };
+  controller.backend.openTerminalLink = async (_ws, _id, _pid, events) => {
+    links.push(events);
+    return { closed: false, close() {}, refresh() {}, send() {} };
+  };
+  const refresh = () => controller.refresh('test', 'chat');
+  await controller.watchSession('test', 'chat');
+  assert.equal(captures.at(-1), false);
+  controller.setTerminalVisible('test', 'chat', true);
+  assert.equal((await refresh())?.terminalFrame, frame);
+  const lease = await controller.setTerminalControl('test', 'chat', true);
+  const live = { ...frame, ansi: 'from link', seq: 1 };
+  links[0].onFrame(live);
+  assert.equal((await refresh())?.terminalFrame, live);
+  assert.equal(captures.at(-1), false);
+  const fallback = new Promise<void>(resolve => controller.once('snapshot', () => resolve()));
+  links[0].onClosed('eof');
+  await fallback;
+  assert.equal(captures.at(-1), true);
+  assert.equal(controller.currentSnapshot?.terminalFrame, frame);
+  assert.equal(controller.currentSnapshot?.terminalControl?.token, lease?.token);
+  await controller.setTerminalControl('test', 'chat', false, lease?.token);
+  const next = await controller.setTerminalControl('test', 'chat', true);
+  links[0].onFrame(live);
+  links[0].onClosed('pane');
+  assert.equal(controller.currentSnapshot?.terminalControl?.token, next?.token);
+  assert.equal(controller.currentSnapshot?.terminalFrame, frame);
+  links[1].onClosed('pane');
+  assert.equal(controller.currentSnapshot?.terminalControl, undefined);
+  controller.setTerminalVisible('test', 'chat', false);
+  assert.equal((await refresh())?.terminalFrame, undefined);
+  assert.equal(captures.at(-1), false);
 });

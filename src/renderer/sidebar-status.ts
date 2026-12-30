@@ -1,7 +1,9 @@
 import type {
   NavigationSessionStatus,
   SessionInfo,
+  SessionSnapshot,
   SidebarStatusObservation,
+  Workspace,
 } from "../shared/types";
 import { agentWords, t, type MessageKey } from '../shared/i18n';
 
@@ -23,7 +25,7 @@ const labelKeys: Record<NavigationSessionStatus, MessageKey> = {
 };
 const label = (kind: NavigationSessionStatus) => t(labelKeys[kind]);
 interface StatusOptions {
-  snapshot?: SidebarStatusObservation;
+  snapshot?: SidebarStatusObservation & Pick<SessionSnapshot, 'screenCapturedAt'>;
   observation?: SidebarStatusObservation;
   selected?: boolean;
   scanError?: string;
@@ -139,10 +141,25 @@ function backgroundWork(session: SessionInfo, state: ObservedState, options: Sta
   return options.snapshot ? options.snapshot.background : session.background;
 }
 
+export type SidebarSnapshot = SidebarStatusObservation & Pick<SessionSnapshot, 'workspaceId' | 'sessionId' | 'screenCapturedAt'>;
+
+// Reopening a background reader replays its last full snapshot before a fresh poll. Discovery
+// may already have seen this turn finish. Require a later idle screen AND a completed reply
+// beyond that snapshot in the same file. A previous unread reply or a new send does not qualify.
+export function finishedSinceReplay(session: SessionInfo, replay: NonNullable<StatusOptions['snapshot']>): boolean {
+  const progress = session.replyProgress, position = replay.transcriptPosition;
+  return replay.status === 'working' && replay.navigationStatus === 'working'
+    && !!replay.paneId && replay.paneId === session.paneId && session.status === 'idle'
+    && session.statusAt !== undefined && !!replay.screenCapturedAt && session.statusAt > Date.parse(replay.screenCapturedAt)
+    && !!position && !!progress && !progress.reset && position.inode === progress.inode
+    && progress.completedThrough !== undefined && progress.completedThrough > position.offset;
+}
+
 export function sessionSidebarState(session: SessionInfo, { observation, ...options }: StatusOptions = {}): SidebarSessionState {
   const loading = options.snapshot?.status === 'connecting' || (!options.snapshot && options.selected);
   // While the transcript loads, show the latest matched pane state and keep the loading indicator.
   if (options.snapshot?.status === 'connecting') options.snapshot = undefined;
+  if (!options.scanError && options.snapshot && finishedSinceReplay(session, options.snapshot)) options.snapshot = undefined;
   // A compact observation applies only to the pane still bound in discovery, and not when discovery read the screen after
   // it and saw otherwise (an open reader polls a running conversation every 1.5 s: its "working" outlived the reply that
   // discovery already found done, which read as unread while still at work; Codex CLI's discovery says when, statusAt).
@@ -182,6 +199,40 @@ export function sessionSidebarState(session: SessionInfo, { observation, ...opti
 export function aggregateSidebarState(states: SidebarSessionState[]) {
   for (const dot of ['error', 'waiting'] as const) if (states.some(state => state.dot === dot)) return dot;
   return states.some(state => state.dot === 'unread' || (state.dot === 'background' && state.unread)) ? 'unread' : undefined;
+}
+
+// A saved row without a pane cannot have a matching live observation.
+// A foreground snapshot may still supersede discovery after a resume.
+export function plainHistory(workspace: Workspace, session: SessionInfo, snapshot?: SidebarSnapshot) {
+  return !session.paneId && (!session.status || session.status === 'history')
+    && (workspace.id !== snapshot?.workspaceId || session.id !== snapshot.sessionId);
+}
+
+/** Compute a project dot even when the folder is collapsed or the relevant
+ * chat is on a later page. No sorting or localized labels for saved history. */
+export function folderSidebarState(
+  members: readonly Workspace[],
+  entries: Record<string, { error?: string; unreadSessionIds?: ReadonlySet<string> }>,
+  listed: (workspace: Workspace) => readonly SessionInfo[],
+  display: (workspace: Workspace, session: SessionInfo) => SidebarSessionState,
+  resumedOnly: boolean,
+  snapshot?: SidebarSnapshot,
+) {
+  if (members.some(member => entries[member.id]?.error)) return 'error';
+  const live: SidebarSessionState[] = [];
+  let unread = false;
+  for (const workspace of members) {
+    const marks = entries[workspace.id]?.unreadSessionIds;
+    for (const session of listed(workspace)) {
+      if (plainHistory(workspace, session, snapshot)) {
+        if (!resumedOnly && !unread && marks?.has(session.id)) unread = true;
+        continue;
+      }
+      const state = display(workspace, session);
+      if (!resumedOnly || isResumedSidebarSession(session, state)) live.push(state);
+    }
+  }
+  return aggregateSidebarState(live) ?? (unread ? 'unread' : undefined);
 }
 
 type SortSession = Pick<SessionInfo, 'updatedAt'>;

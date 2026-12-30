@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseAgyBtw } from '../src/agy/screen';
-import { btwLines, btwScrollShift, readBtw } from '../src/core/btw-screen';
+import { btwScrollShift, readBtw } from '../src/core/btw-screen';
 import { btwText } from '../src/shared/btw';
 import { performBtwStep } from '../src/backend/native-btw';
 import type { TurnDriver } from '../src/backend/native-turn-controls';

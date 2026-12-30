@@ -6,8 +6,8 @@
 // Demo mode: no real model.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { seedLongHistory } from './fixtures/long-history.mjs';
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, resizeWindow } from "./fixtures/electron.mjs";
@@ -23,26 +23,6 @@ const env = { ...privateServer.env, LECTERN_LOCALE: 'zh-CN', TMPDIR: root,
 delete env.ELECTRON_RUN_AS_NODE; delete env.LECTERN_DEV_URL;
 let app, page;
 const report = {};
-
-async function seedArchive() {
-  const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());
-  const project = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "projects", workspace.cwd.replace(/[^a-z0-9-]/gi, "-"));
-  const sessionId = randomUUID(), lines = [];
-  let parentUuid = null;
-  for (let i = 0; i < 40; i++) {
-    for (const role of ["user", "assistant"]) {
-      const uuid = randomUUID();
-      // Long replies reflow when the window gets narrower.
-      const text = role === "user" ? "问题 " + i : `回复 ${i}：` + "这一段文字足够长，窗口变窄时会折成更多行。".repeat(6 + (i % 4));
-      const message = role === "user" ? { role, content: text } : { role, id: uuid, content: [{ type: "text", text }], stop_reason: "end_turn" };
-      lines.push(JSON.stringify({ type: role, uuid, parentUuid, sessionId, cwd: workspace.cwd,
-        timestamp: new Date(1700000000000 + lines.length * 1000).toISOString(), message }));
-      parentUuid = uuid;
-    }
-  }
-  await writeFile(path.join(project, sessionId + ".jsonl"), lines.join("\n") + "\n", { flag: "wx" });
-  return sessionId;
-}
 
 const resize = async (width, height) => {
   const [w, h] = await app.evaluate(({ BrowserWindow }, [w, h]) => {
@@ -105,10 +85,11 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await resizeWindow(app, page, 1320, 840);
   await page.locator('.session-row.active[data-session-live="true"]').waitFor();
-  const archiveId = await seedArchive();
+  const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());
+  const { sessionId: archiveId } = await seedLongHistory(app, workspace, 120);
   await refreshFolderUntil(page, "demo-local", page.locator('.session-row[data-session-id="' + archiveId + '"]'));
   await page.locator('.session-row[data-session-id="' + archiveId + '"]').click();
-  await page.getByText("问题 39", { exact: true }).waitFor();
+  await page.getByText("问题 119", { exact: true }).waitFor();
   await docked("opened", "bottom-wide.png");
 
   await resize(1320, 560);
@@ -221,10 +202,13 @@ try {
   // The preview can arrive before the send IPC completes.
   const base = await page.evaluate(async sessionId => {
     const [workspace] = await window.desktop.listWorkspaces();
-    const snapshot = await window.desktop.watchSession(workspace.id, sessionId);
+    let snapshot = await window.desktop.watchSession(workspace.id, sessionId);
+    if (snapshot.historyPage?.hasOlder)
+      snapshot = await window.desktop.loadEarlierMessages(workspace.id, sessionId, snapshot.historyPage.cursor);
     await window.desktop.unwatchSession();
     return snapshot;
   }, archiveId);
+  assert.equal(base.messages.length, 240);
   const prompt = "继续讲讲", streamed = "这段回复仍在生成。";
   await app.evaluate(({ BrowserWindow, ipcMain }, { base, prompt, streamed }) => {
     const channel = "lectern:sendMessage";
@@ -245,6 +229,12 @@ try {
   await input.fill(prompt);
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await page.locator('.message-assistant[data-source="preview"]').getByText(streamed, { exact: true }).waitFor();
+  const parked = await page.evaluate(() => {
+    const blocks = [...document.querySelectorAll('.transcript-group')];
+    return { deferred: blocks.filter(el => el.style.contentVisibility === 'auto').length,
+      tail: blocks.at(-2)?.style.contentVisibility, height: document.querySelector('.conversation-scroll').scrollHeight };
+  });
+  assert.ok(parked.deferred > 2 && !parked.tail && parked.height > 10000, JSON.stringify(parked));
   const stop = page.locator(".interrupt-button");
   // The prompt is still being typed in (stop can be clicked meanwhile: it goes once the turn shows).
   assert.equal(await stop.getAttribute("data-pending-send"), "", "send is still awaiting a receipt");

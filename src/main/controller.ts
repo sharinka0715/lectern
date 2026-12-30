@@ -7,18 +7,18 @@ import { isDeepStrictEqual } from 'node:util';
 import type { TurnAction } from '../shared/turn-controls';
 import { checkpointPosition, RewindRecordChanged, type NativeTurnAction, type RewindTarget } from '../backend/native-turn-controls';
 import { boxHolds, canInterruptTurn, readRewind, turnComposer } from '../core/turn-controls';
-import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage, type ReadResult } from '../backend';
+import { Backend, validateWorkspace, type HistoryCursor, type HistoryPage } from '../backend';
 import { parseGoalIndicator, runningStopHook } from '../core/goal-screen';
 import { observeGoal, type GoalInputs } from './goal-observation';
 import { repairSlices } from '../backend/transcript-pages';
 import { observedSessionStatus } from '../core/observed-status';
 import { backgroundCounts, backgroundNotice, countsSummary, endedWithEarlierProcess } from '../core/background-work';
 import { runStart, type BackgroundCounts } from '../shared/activity';
-import { MessageDisplay, type StoppedPrompt } from '../core/message-display';
+import { MessageDisplay, reuseProjected, type StoppedPrompt } from '../core/message-display';
 import { HandoffReader } from './handoff-reader';
 import { SubagentReader, type SubagentRequest } from './subagent-reader';
 import { TaskOutputReader } from './task-output-reader';
-import type { ResumeOptions, TaskOutputRequest, TurnIndexEntry, TurnScan, WorkspaceEndpoint } from '../shared/types';
+import type { ResumeOptions, TaskOutputRequest, TurnScan, WorkspaceEndpoint } from '../shared/types';
 import { historyPageSizeMiB, MAX_HISTORY_PAGE_MIB } from '../shared/history-paging';
 import { activityTaskId } from '../core/session-activity';
 import { awaitingOwnWork, listsSubagents, mergeSubagents, metaTracked, runningSubagents, versionAtLeast, type SessionLiveness } from '../core/subagent-status';
@@ -46,7 +46,7 @@ import { earlyPermission, observePermission, pendingToolId, permissionDialog, ty
 import { PermissionInputUnconfirmed } from '../backend/native-permission-actions';
 import type { PermissionAction } from '../shared/native-permission';
 import type { QuestionAction } from '../shared/question-action';
-import { asyncQuestionKey, type AsyncQuestionAction, type AsyncQuestionTarget } from '../shared/codex-async';
+import { asyncQuestionKey, canAnswerAsync, type AsyncQuestionAction, type AsyncQuestionTarget } from '../shared/codex-async';
 import { QuestionFocusTranscriptChanged, QuestionInputUnconfirmed } from '../backend/native-question-actions';
 import { TranscriptChangedNoKeys } from '../backend/native-settings';
 import { answeredQuestionId, earlyQuestion, observeQuestion, ownQuestion, pendingQuestionId, type OwnedQuestion, type WatchedQuestion } from './session-question';
@@ -60,12 +60,15 @@ import { WorkspaceStore } from './store';
 import { samePrompt } from '../shared/native-prompt';
 import type { TerminalLink } from '../backend/terminal-link';
 import { diagnostic, errorDetails, getDiagnosticsInfo, summarize } from '../diagnostics';
+import { JsonArrayDigest } from '../diagnostics/json-array-digest';
+import { quietPolls, sessionPollMs } from './session-poll';
 import { agentWords, t, type MessageKey } from '../shared/i18n';
 
-type Watch = { id: string; polls: number; workspace: Workspace; sessionId: string; display: MessageDisplay; snapshot: SessionSnapshot; failures: number;
+type Watch = { id: string; polls: number; quiet?: number; workspace: Workspace; sessionId: string; display: MessageDisplay; snapshot: SessionSnapshot; failures: number;
   /** A read of this watch is in flight (poll()). */
   reading?: boolean;
   settingsHandle?: SessionSettingsHandle;
+  catalogSubscription?: { file: string | null; stop(): void };
   compactSamples: CompactSamples;
   question?: WatchedQuestion;
   /** The question dialog last seen with its pending call or answered from a card, while it stays up (ownQuestion). */
@@ -112,7 +115,8 @@ type Watch = { id: string; polls: number; workspace: Workspace; sessionId: strin
   goalPresent?: number; goalAbsent?: number;
   /** The recording hooks' state as last logged (controller.hooks.status). */
   hookState?: string;
-  screenHash?: string; screenCaptureId?: string; viewportHash?: string; viewportCaptureId?: string; messagesHash?: string; messagesCaptureId?: string };
+  screenHash?: string; screenCaptureId?: string; viewportHash?: string; viewportCaptureId?: string;
+  checkpoint?: { runId: string; messages: JsonArrayDigest; state: JsonArrayDigest; sha256?: string; captureId?: string } };
 
 interface TurnMemory {
   pane: string; pid: number;
@@ -209,20 +213,39 @@ function goalRecords(watch: Watch): Pick<GoalInputs, 'records' | 'source' | 'pre
     previous: !goal && watch.older && !watch.goalProbe?.settled ? watch.goalProbe?.previous : undefined };
 }
 
-/** JSON.stringify({ messages, status, paneId, notice, error }) given the serialized messages. */
-export function fullStateJson(messages: string, state: Pick<SessionSnapshot, 'status' | 'paneId' | 'notice' | 'error'>): string {
+const statePrefix = '{"messages":';
+function stateSuffix(state: Pick<SessionSnapshot, 'status' | 'paneId' | 'notice' | 'error'>): string {
   const rest = JSON.stringify({ status: state.status, paneId: state.paneId, notice: state.notice, error: state.error });
-  return rest === '{}' ? `{"messages":${messages}}` : `{"messages":${messages},${rest.slice(1)}`;
+  return rest === '{}' ? '}' : ',' + rest.slice(1);
 }
+// Replay reads the original records and screens. A second copy of a large
+// tool result can crowd those out of the write queue, even in a short chat.
+const messageCopyLimit = 128 * 1024;
+const oversized = new WeakSet<ChatMessage>();
+function messageCopy(messages: ChatMessage[], bytes: number) {
+  if (bytes <= messageCopyLimit) return { offset: 0, text: JSON.stringify(messages) };
+  const items: string[] = [];
+  let remaining = messageCopyLimit - 2;
+  for (let i = messages.length - 1; i >= 0 && items.length < 8; i--) {
+    const row = messages[i];
+    if (oversized.has(row) || row.text.length > remaining) break;
+    const text = JSON.stringify(row);
+    const size = Buffer.byteLength(text);
+    if (size > messageCopyLimit - 2) oversized.add(row);
+    if (size > remaining) break;
+    items.push(text);
+    remaining -= size + 1;
+  }
+  if (items.length) return { offset: messages.length - items.length, text: '[' + items.reverse().join(',') + ']' };
+}
+
 function presentedMessages(watch: Watch) {
   const raw = watch.display.getMessages();
   // An archived unanswered turn has no live generation.
-  const next = !watch.inactiveHistory ? raw
-    : raw.filter(message => message.role !== 'assistant' || message.text || message.tools.length || message.peerMessages?.length || message.taskNotifications?.length || message.attachments?.length)
-      .map(message => message.status === 'streaming' ? { ...message, status: 'complete' as const } : message);
-  const previous = watch.snapshot?.messages;
-  if (previous && previous.length === next.length && isDeepStrictEqual(previous, next)) return previous;
-  return next;
+  if (!watch.inactiveHistory) return raw;
+  const next = raw.filter(message => message.role !== 'assistant' || message.text || message.tools.length || message.peerMessages?.length || message.taskNotifications?.length || message.attachments?.length)
+    .map(message => message.status === 'streaming' ? { ...message, status: 'complete' as const } : message);
+  return reuseProjected(watch.snapshot?.messages, next);
 }
 
 export class Controller extends EventEmitter {
@@ -235,6 +258,7 @@ export class Controller extends EventEmitter {
   // A cached conversation outside both panes. It keeps its parsed history and
   // read cursor; a running pane keeps being read so reopening is immediate.
   private background = false;
+  private windowsHidden = false;
   /** The conversation has a tab (SessionViews.setOpenChats): off screen its saved history is still read now and then. */
   private kept = false;
   private polling = false;
@@ -259,12 +283,17 @@ export class Controller extends EventEmitter {
     // Side questions (/btw) by conversation, shared with siblings like the turn memory.
     private readonly btwMemory = new Map<string, BtwMemory>()) {
     super();
-    this.catalogs.on('change', this.onCatalogChange);
   }
-  private readonly onCatalogChange = (changed: object) => {
-    const watch = this.watch;
-    if (watch && this.catalogs.isChangeFor(watch.workspace, changed, this.settingsFile(watch))) this.hydrateSettings(watch);
-  };
+  private followCatalog(watch: Watch) {
+    const file = this.settingsFile(watch);
+    if (this.watch === watch && (!watch.settingsHandle || watch.catalogSubscription?.file !== file)) {
+      watch.catalogSubscription?.stop();
+      watch.catalogSubscription = watch.settingsHandle
+        ? { file, stop: this.catalogs.subscribe(watch.workspace, file, () => this.hydrateSettings(watch)) }
+        : undefined;
+    }
+    return file;
+  }
   /** Local folders need no connection: read their model lists at startup.
    * An SSH machine's list is read after its first successful discovery. */
   warmModelCatalogs() { for (const workspace of this.store.list()) if (workspace.kind !== 'ssh') this.catalogs.warm(workspace); }
@@ -344,6 +373,16 @@ export class Controller extends EventEmitter {
       turnControls: undefined, turnProgress: undefined, statusLine: undefined, endpointBilling: undefined };
     this.publish(watch, 'ssh-disconnected');
   }
+  // Hiding a window is independent of switching away from a tab. Keep publishing
+  // to the tray and notification listeners, and leave any terminal lease intact.
+  setWindowsHidden(hidden: boolean) {
+    if (hidden === this.windowsHidden) return;
+    this.windowsHidden = hidden;
+    const watch = this.watch;
+    if (hidden || this.background || !watch || watch.sshPaused) return;
+    if (watch.reading) this.pollSoon = this.pollSoonFresh = true;
+    else if (this.timer) this.schedulePoll(watch, 0, true);
+  }
   get isBackground() { return this.background; }
   /** Background reads never publish. Foreground publishes the cached state at
    * once and reads again immediately, without discarding loaded history. */
@@ -361,6 +400,7 @@ export class Controller extends EventEmitter {
       }
       return;
     }
+    watch.quiet = 0;
     this.publish(watch, 'foreground', watch.inactiveHistory);
     if (this.polling) this.pollSoon = true;
     else this.schedulePoll(watch, 0);
@@ -400,9 +440,10 @@ export class Controller extends EventEmitter {
   sibling() { return new Controller(this.store, this.backend, this.settingsCache, this.turnMemory, this.catalogs, this.quotaSightings, this.btwMemory); }
   async saveWorkspace(workspace: Workspace) {
     validateWorkspace(workspace);
-    const previous = this.store.list().find(item => item.id === workspace.id);
+    const previous = this.store.find(workspace.id);
     if (previous && sessionSettingsTarget(previous) !== sessionSettingsTarget(workspace)) this.settingsCache.invalidateTarget(sessionSettingsTarget(previous));
     if (this.watch?.workspace.id === workspace.id) this.unwatchSession();
+    this.folderReads.delete(workspace.id);
     this.backend.invalidateWorkspace(workspace.id);
     // Whitelist persisted fields; do not retain caller supplied extra properties.
     const { id, name, kind, cwd, host, port, historyScan, agent } = workspace;
@@ -416,15 +457,37 @@ export class Controller extends EventEmitter {
   async removeWorkspace(id: string) {
     this.settingsCache.invalidateTarget(sessionSettingsTarget(this.store.get(id)));
     if (this.watch?.workspace.id === id) this.unwatchSession();
+    this.folderReads.delete(id);
     this.backend.invalidateWorkspace(id);
     await this.store.remove(id);
   }
-  async discover(id: string, baselines?: ReplyBaselines) {
+  // Multiple windows may ask for the same sidebar at once. Share only an in-flight
+  // observation with the same endpoint, project options and unread baselines.
+  private readonly folderReads = new Map<string, {
+    workspace: Workspace; baselines?: ReplyBaselines; read: ReturnType<Backend['discover']>;
+  }>();
+  /** A second window can follow an announced survey. A missed announcement or a
+   * different baseline never starts a second scan or serves a stored result. */
+  joinFolderRead(id: string, baselines?: ReplyBaselines, expected?: Workspace) {
+    const current = this.folderReads.get(id);
+    if (current && (!expected || isDeepStrictEqual(current.workspace, expected))
+      && isDeepStrictEqual(current.workspace, this.store.get(id)) && isDeepStrictEqual(current.baselines, baselines))
+      return current.read;
+  }
+  async discover(id: string, baselines?: ReplyBaselines, started?: () => void) {
+    const existing = this.joinFolderRead(id, baselines);
+    if (existing) return existing;
     const workspace = this.store.get(id);
-    const discovery = await this.backend.discover(workspace, baselines);
-    // Connected: read this machine's model list once, in the background.
-    this.catalogs.warm(workspace);
-    return discovery;
+    const read = this.backend.discover(workspace, baselines);
+    this.folderReads.set(id, { workspace, baselines, read });
+    try {
+      started?.();
+      const discovery = await read;
+      this.catalogs.warm(workspace);
+      return discovery;
+    } finally {
+      if (this.folderReads.get(id)?.read === read) this.folderReads.delete(id);
+    }
   }
   /** A new conversation. Model and effort apply to this launch only and must be
    * rows of the machine's model list; the first message, when given, is checked
@@ -826,7 +889,13 @@ export class Controller extends EventEmitter {
     if (typeof visible !== 'boolean') return;
     const watch = this.watch;
     if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId) return;
+    const opening = visible && !watch.terminalVisible;
     watch.terminalVisible = visible;
+    if (opening) {
+      watch.quiet = 0;
+      if (this.polling) this.pollSoon = this.pollSoonFresh = true;
+      else this.schedulePoll(watch, 0, true);
+    }
     if (!visible) {
       watch.terminalEpoch = (watch.terminalEpoch ?? 0) + 1;
       if (watch.snapshot.terminalControl) {
@@ -843,6 +912,8 @@ export class Controller extends EventEmitter {
     this.timer = undefined;
     if (this.watch) {
       this.revokeTerminalControl(this.watch, 'watch-stopped');
+      this.watch.catalogSubscription?.stop();
+      this.backend.resetRead(this.watch.workspace.id, this.watch.sessionId);
       diagnostic.event('controller.watch.stop', { watchId: this.watch.id, workspaceId: this.watch.workspace.id, sessionId: this.watch.sessionId });
       this.emit('sidebar-status', { ...this.watch.snapshot, paneId: undefined });
     }
@@ -851,9 +922,8 @@ export class Controller extends EventEmitter {
   private publish(watch: Watch, reason: string, inactiveFilter = false): void {
     this.emit('sidebar-status', watch.snapshot);
     if (this.background) return;
-    // The digests below exist only for the diagnostics log. Hashing a long
-    // conversation costs ~15 ms of main-process time on every poll.
-    if (getDiagnosticsInfo().enabled) this.recordSnapshot(watch, reason, inactiveFilter);
+    const info = getDiagnosticsInfo();
+    if (info.enabled) this.recordSnapshot(watch, reason, inactiveFilter, info);
     this.emit('snapshot', watch.snapshot);
   }
   /** A stop's outcome at once, not at the next read: the reply stops, and its prompt is either out
@@ -866,12 +936,21 @@ export class Controller extends EventEmitter {
     this.publish(watch, 'turn-stop');
   }
   private readonly messageSummaries = new WeakMap<ChatMessage, { text: ReturnType<typeof summarize>; tools: ReturnType<typeof summarize> }>();
-  private recordSnapshot(watch: Watch, reason: string, inactiveFilter: boolean): void {
-    const serialized = JSON.stringify(watch.snapshot.messages);
-    const messagesDigest = summarize(serialized);
-    if (watch.messagesHash !== messagesDigest.sha256 || !watch.messagesCaptureId) {
-      watch.messagesCaptureId = diagnostic.capture('messages', serialized, { watchId: watch.id, sessionId: watch.sessionId, reason });
-      watch.messagesHash = messagesDigest.sha256;
+  private recordSnapshot(watch: Watch, reason: string, inactiveFilter: boolean, info: ReturnType<typeof getDiagnosticsInfo>): void {
+    const { messages } = watch.snapshot;
+    if (watch.checkpoint?.runId !== info.runId) {
+      watch.checkpoint = { runId: info.runId, messages: new JsonArrayDigest(), state: new JsonArrayDigest(statePrefix) };
+    }
+    const checkpoint = watch.checkpoint;
+    const messagesDigest = checkpoint.messages.measure(messages);
+    const changed = checkpoint.sha256 !== messagesDigest.sha256;
+    checkpoint.sha256 = messagesDigest.sha256;
+    if (!info.captureContent) checkpoint.captureId = undefined;
+    else if (changed || !checkpoint.captureId) {
+      const copy = messageCopy(messages, messagesDigest.bytes);
+      checkpoint.captureId = copy && diagnostic.capture(copy.offset ? 'messages.tail' : 'messages', copy.text, {
+        watchId: watch.id, sessionId: watch.sessionId, reason, messageOffset: copy.offset, messageCount: messages.length,
+      });
     }
     diagnostic.event('controller.snapshot', { watchId: watch.id, sessionId: watch.sessionId, workspaceId: watch.workspace.id,
       reason, inactiveFilter, status: watch.snapshot.status, paneId: watch.snapshot.paneId, notice: watch.snapshot.notice,
@@ -886,15 +965,16 @@ export class Controller extends EventEmitter {
         history: watch.snapshot.goal.history, screen: watch.snapshot.goal.screen?.state },
       directoryTrust: watch.snapshot.directoryTrust ? { cwd: watch.snapshot.directoryTrust.cwd, scope: watch.snapshot.directoryTrust.scope,
         paneId: watch.snapshot.directoryTrust.paneId, token: watch.snapshot.directoryTrust.token } : undefined,
-      error: watch.snapshot.error, messagesCaptureId: watch.messagesCaptureId, messagesDigest,
+      error: watch.snapshot.error, messagesCaptureId: checkpoint.captureId, messagesDigest,
+      messagesCopyOmitted: info.captureContent && !checkpoint.captureId || undefined,
       // Same bytes as JSON.stringify({ messages, status, paneId, notice, error }), without serializing the messages twice.
-      fullStateDigest: summarize(fullStateJson(serialized, watch.snapshot)),
-      messageCount: watch.snapshot.messages.length, messageSummaryOffset: Math.max(0, watch.snapshot.messages.length - 100),
-      messages: watch.snapshot.messages.slice(-100).map(message => {
+      fullStateDigest: checkpoint.state.measure(messages, stateSuffix(watch.snapshot)),
+      messageCount: messages.length, messageSummaryOffset: changed ? Math.max(0, messages.length - 8) : undefined,
+      messages: changed ? messages.slice(-8).map(message => {
         let summary = this.messageSummaries.get(message);
         if (!summary) this.messageSummaries.set(message, summary = { text: summarize(message.text), tools: summarize(JSON.stringify(message.tools)) });
         return { id: message.id, role: message.role, source: message.source, status: message.status, ...summary };
-      }) });
+      }) : undefined });
   }
   private schedulePoll(watch: Watch, delay: number, freshViewport = false): void {
     if (watch.sshPaused) return;
@@ -934,6 +1014,7 @@ export class Controller extends EventEmitter {
   }
   private async pollOnce(watch: Watch, freshViewport = false): Promise<void> {
     const pollId = `${watch.id}:${++watch.polls}`;
+    const before = watch.snapshot;
     return diagnostic.operation('controller.poll', { watchId: watch.id, pollId, workspaceId: watch.workspace.id, sessionId: watch.sessionId }, async () => {
     let inactiveFilter = false;
     const settingRevisionAtRead = this.settingRevision;
@@ -948,7 +1029,10 @@ export class Controller extends EventEmitter {
       const readAt = Date.now();
       const ownTargets = watch.display.activity.targets(), samples = watch.shellSamples ??= new SubagentShellSamples();
       const targets = [...ownTargets, ...samples.targets(shownSubagentShells(watch), 8 - ownTargets.length)];
-      const result = await this.backend.readSession(watch.workspace, watch.sessionId, forceViewport, targets, true, !!watch.terminalVisible, true, listing, elsewhere, shellScan);
+      // During takeover the persistent link already delivers physical frames and cursor
+      // updates. The ordinary read still checks pane identity, viewport and transcript.
+      const readFrame = !!watch.terminalVisible && (!watch.terminalLink || watch.terminalLink.closed);
+      const result = await this.backend.readSession(watch.workspace, watch.sessionId, forceViewport, targets, true, readFrame, true, listing, elsewhere, shellScan);
       if (watch.sshPaused) return;
       const applied = this.watch === watch;
       // Incremental chunks must not be deduplicated by hash: two equal byte
@@ -1020,13 +1104,13 @@ export class Controller extends EventEmitter {
       const applyScreen = !questionScreen && !rewind && !btwPanel && !result.hasMore && !settingsOverlap && result.nativeStatus !== 'waiting';
       // The preview reads the coloured capture (reply-rows.ts); diagnostics keep it for replay.
       const previewScreen = result.styledScreen ?? result.screen;
-      const screenDigest = summarize(previewScreen);
-      if (watch.screenHash !== screenDigest.sha256 || !watch.screenCaptureId) {
+      const screenDigest = diagnostic.enabled ? summarize(previewScreen) : undefined;
+      const viewportDigest = diagnostic.enabled && result.viewport !== undefined ? summarize(result.viewport) : undefined;
+      if (screenDigest && (watch.screenHash !== screenDigest.sha256 || !watch.screenCaptureId)) {
         watch.screenCaptureId = diagnostic.capture('screen', previewScreen, { applied: applied && applyScreen, hasMore: result.hasMore });
         watch.screenHash = screenDigest.sha256;
       }
-      if (result.viewport !== undefined) {
-        const viewportDigest = summarize(result.viewport);
+      if (viewportDigest && result.viewport !== undefined) {
         if (watch.viewportHash !== viewportDigest.sha256 || !watch.viewportCaptureId) {
           watch.viewportCaptureId = diagnostic.capture('viewport', result.viewport, { applied: applied && applyScreen });
           watch.viewportHash = viewportDigest.sha256;
@@ -1105,12 +1189,12 @@ export class Controller extends EventEmitter {
       // After a takeover the screen still says what the CLI is doing (another CLI's own layout: its viewport here is empty).
       const observedStatus = questionScreen ? 'waiting' : watch.manualRecovery || watch.snapshot.terminalControl
         ? cli ? cli.status() : classifySessionScreen(result.viewport ?? result.screen).status : undefined;
-      diagnostic.event('controller.poll.apply', { jsonlCaptureId, jsonl: summarize(result.jsonl), initialAlreadyApplied: !!repair, screenCaptureId: watch.screenCaptureId,
+      if (diagnostic.enabled) diagnostic.event('controller.poll.apply', { jsonlCaptureId, jsonl: summarize(result.jsonl), initialAlreadyApplied: !!repair, screenCaptureId: watch.screenCaptureId,
         manualRecovery: !!watch.manualRecovery, terminalControlActive: !!watch.snapshot.terminalControl, questionScreen: !!questionScreen,
         nativeStatus: result.nativeStatus, navigationError: result.session.status === 'error',
         observedStatus, observedStatusSource: observedStatus ? result.viewport !== undefined ? 'viewport' : 'screen' : undefined,
         viewportCaptureId: result.viewport !== undefined ? watch.viewportCaptureId : undefined,
-        viewport: result.viewport !== undefined ? summarize(result.viewport) : undefined,
+        viewport: viewportDigest,
         viewportApplied: applyScreen && result.viewport !== undefined,
         screen: screenDigest, screenApplied: applyScreen, reset: result.reset, hasOlder: result.reset ? !!result.olderCursor : undefined,
         hasMore: result.hasMore, skippedHistoryRecords: result.skippedHistoryRecords,
@@ -1267,7 +1351,7 @@ export class Controller extends EventEmitter {
         : settingsPaneReady && isIdleEmptyComposer(result.viewport ?? result.screen, result.styledViewport);
       const nativeInputReady = paneCanAcceptInput && settingsInputReady;
       // The machine answered: read its model list once (cached until the app quits).
-      this.catalogs.warm(watch.workspace, this.settingsFile(watch));
+      this.catalogs.warm(watch.workspace, this.followCatalog(watch));
       const cliVersion = statusLine?.version ?? watch.display.cliVersion ?? watch.snapshot.cliVersion;
       const { activity, listed } = activityOf(watch, cliVersion, result.active && !result.hasMore ? result.viewport : undefined);
       const pendingBackground = watch.display.pendingBackground;
@@ -1294,6 +1378,7 @@ export class Controller extends EventEmitter {
         try { const ms = (JSON.parse(pendingSleep.input) as { duration_ms?: unknown })?.duration_ms; if (typeof ms === 'number' && ms > 0) sleepDurationMs = ms; } catch { /* ignore */ }
       }
       const sleeping = status === 'working' && (!!result.session.sleeping || !!pendingSleep);
+      const display = cli?.display();
       watch.snapshot = {
         workspaceId: watch.workspace.id, sessionId: watch.sessionId, paneId: result.session.paneId, panePid: result.panePid,
         transcriptPosition: result.transcriptPosition,
@@ -1305,9 +1390,11 @@ export class Controller extends EventEmitter {
         ...(sleeping && { sleeping: true, ...(sleepDurationMs !== undefined && { sleepDurationMs }) }),
         lastCompact: result.hasMore ? undefined : watch.compactSamples.receipt(watch.display.activity.currentCompact), turnProgress, goal,
         tasks: watch.nativeTasks ?? watch.display.tasks.list,
-        messages, historyPage: historyPage(watch), screen: cli?.display() ?? result.screen, viewport: cli?.display() ?? result.viewport,
+        messages, historyPage: historyPage(watch), screen: display ?? result.screen, viewport: display ?? result.viewport,
         // While the fast link runs, its captures are newer than this poll's.
-        terminalFrame: watch.terminalLink && !watch.terminalLink.closed ? watch.snapshot.terminalFrame : result.terminalFrame, screenCapturedAt: result.screen ? result.screenCapturedAt ?? new Date().toISOString() : undefined,
+        terminalFrame: !watch.terminalVisible ? undefined
+          : watch.terminalLink && !watch.terminalLink.closed ? watch.snapshot.terminalFrame : result.terminalFrame,
+        screenCapturedAt: (display ?? result.screen) ? result.screenCapturedAt ?? new Date().toISOString() : undefined,
         navigationStatus: result.session.status, navigationStatusDetail: result.session.statusDetail,
         nativeInputReady: !question && nativeInputReady, settingsInputReady: !question && settingsInputReady,
         promptSuggestion: status === 'idle' && settingsInputReady && !this.sending && !composerOverlap && !question && !permission && !result.directoryTrust
@@ -1344,7 +1431,10 @@ export class Controller extends EventEmitter {
         directoryTrust: watch.manualRecovery || watch.snapshot.terminalControl ? result.directoryTrust : settingsOverlap ? watch.snapshot.directoryTrust : result.directoryTrust,
         status, notice: noticeOf(watch), btw,
       };
+      watch.quiet = quietPolls(watch.quiet ?? 0, before, watch.snapshot, freshViewport || settingBusyAtRead
+        || !!watch.terminalVisible || !!this.sending || result.reset || !!result.jsonl.length || result.hasMore);
     } catch (error) {
+      watch.quiet = 0;
       if (watch.sshPaused) return;
       if (this.watch !== watch) { diagnostic.event('controller.poll.discarded', { reason: 'stale-watch-error', error: errorDetails(error) }); return; }
       if (this.trustOperation?.workspaceId === watch.workspace.id && this.trustOperation.sessionId === watch.sessionId) {
@@ -1382,16 +1472,18 @@ export class Controller extends EventEmitter {
     this.publish(watch, 'poll', inactiveFilter);
     const soon = this.pollSoon, soonFresh = soon && this.pollSoonFresh;
     this.pollSoon = this.pollSoonFresh = false;
+    const offscreen = this.background || (this.windowsHidden && !watch.snapshot.terminalControl);
+    const cadence = sessionPollMs(watch.snapshot, watch.quiet ?? 0, offscreen, !!watch.terminalVisible, watch.display.activity.active, !!watch.terminalLink && !watch.terminalLink.closed);
     if (this.background && !soon) {
       // Off screen: a running pane is read often enough to stay current; saved history of a tab now and then
       // (resumed elsewhere it becomes running), other saved history not until it is shown again.
-      if (this.readsInBackground(watch)) this.schedulePoll(watch, watch.snapshot.status === 'working' ? 1500 : 5000);
+      if (this.readsInBackground(watch)) this.schedulePoll(watch, cadence);
       else if (this.keptReading(watch)) this.schedulePoll(watch, KEPT_HISTORY_POLL_MS);
       return;
     }
     const delay = soon ? 0 : watch.failures ? Math.min(15000, 1000 * 2 ** Math.min(watch.failures, 4))
       : watch.snapshot.status === 'connecting' ? 30 : btwPending(this.btwMemory.get(this.recoveryKey(watch.workspace, watch.sessionId))) ? 250
-      : watch.snapshot.paneId && watch.display.activity.active ? 180 : watch.snapshot.status === 'working' || watch.snapshot.terminalControl ? 250 : watch.snapshot.paneId ? 1000 : 5000;
+      : cadence;
     // A poll that started inside a picker can finish after the native menu closed.
     // Verify that waiting frame now so an actionable chooser needn't wait an idle interval.
     const stalePicker = settingRevisionAtRead !== this.settingRevision && !this.settingOperation && this.pickerMayStillBeVisible(watch);
@@ -1497,7 +1589,8 @@ export class Controller extends EventEmitter {
    * before the next poll, as `question-closed` does for a question card), the poll right after reads the rest. */
   async answerAsyncQuestion(workspaceId: string, sessionId: string, paneId: string, panePid: number, target: AsyncQuestionTarget, action: AsyncQuestionAction) {
     const watch = this.watch;
-    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.snapshot.paneId !== paneId || watch.snapshot.panePid !== panePid || watch.failures)
+    if (!watch || watch.workspace.id !== workspaceId || watch.sessionId !== sessionId || watch.snapshot.paneId !== paneId || watch.snapshot.panePid !== panePid || watch.failures
+      || watch.sshPaused || !canAnswerAsync(watch.snapshot.messages, watch.snapshot.codexAsync, target))
       throw new Error(t('codexAsync.changed'));
     if (this.sending || watch.snapshot.terminalControl || this.trustOperation || this.settingOperation || watch.snapshot.codexAsyncBusy) throw new Error(t('codexAsync.busy'));
     this.sending = this.turnBusy = true;
@@ -1973,7 +2066,7 @@ export class Controller extends EventEmitter {
   }
   private hydrateSettings(watch: Watch): void {
     if (this.watch !== watch || !watch.settingsHandle) return;
-    watch.snapshot = { ...watch.snapshot, settings: this.settingsCache.state(watch.settingsHandle, this.catalogs.get(watch.workspace, this.settingsFile(watch)), watch.snapshot.statusLine) };
+    watch.snapshot = { ...watch.snapshot, settings: this.settingsCache.state(watch.settingsHandle, this.catalogs.get(watch.workspace, this.followCatalog(watch)), watch.snapshot.statusLine) };
     this.publish(watch, 'settings-cache');
   }
   async getSessionSetting(workspaceId: string, sessionId: string, kind: SessionSettingKind): Promise<SessionSettingSnapshot> {
@@ -2125,6 +2218,10 @@ export class Controller extends EventEmitter {
             this.revokeTerminalControl(watch, 'link-pane-changed');
             this.publish(watch, 'terminal-input-failed');
           }
+          if (this.watch === watch && watch.terminalVisible) {
+            if (this.polling) this.pollSoon = this.pollSoonFresh = true;
+            else this.schedulePoll(watch, 0, true);
+          }
         },
       });
       if (this.watch !== watch || watch.snapshot.terminalControl?.token !== control.token) { link.close(); return; }
@@ -2223,7 +2320,6 @@ export class Controller extends EventEmitter {
   }
   async detach() {
     this.unwatchSession();
-    this.catalogs.off('change', this.onCatalogChange);
     if (this.settingOperation) await this.settingOperation.finished;
     this.executionModes = new WeakMap();
     this.removeAllListeners();

@@ -163,3 +163,12 @@ test('agy scans: through the shell, Perl (byte ranges and step ends past PERL_FR
     assert.equal(sh(`HOME=${q(dir)}\n${stepEndsScript('5e1f0c2a-7d3b-4c8e-9a10-000000000001', `cat ${q(file)}`, [3], String(data.length))}`, undefined, onlyPerl).toString(), '[]');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the awk step index preserves exact byte offsets above 4 GiB', { skip: process.platform === 'win32' }, () => {
+  // Start the same scan at a large byte position without making CI read a 4 GiB fixture.
+  const start = 2 ** 32 + 83;
+  const line = '{"step_index":42,"type":"USER_INPUT","content":"中文"}\n';
+  const script = AGY_INDEX_AWK + '\nBEGIN { o = ' + start + ' }';
+  const rows = sh('LC_ALL=C awk ' + q(script), Buffer.from(line + line)).toString();
+  assert.equal(rows, start + ' 42 USER_INPUT 0\n' + (start + Buffer.byteLength(line)) + ' 42 USER_INPUT 0\n');
+});

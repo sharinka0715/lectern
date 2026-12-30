@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Bot, ListCollapse, MessageSquare, RefreshCw } from "lucide-react";
+import { useCallback, useState } from "react";
+import { useDisplayTime } from "./display-clock";
+import { ListCollapse, MessageSquare, RefreshCw } from "lucide-react";
 import type { SessionActivity } from "../shared/activity";
 import type { Workspace } from "../shared/types";
 import { ActivityList, findTask, useTaskGroups, type TaskOpen } from "./ActivityList";
@@ -41,16 +42,6 @@ function StaleNote({ chat }: { chat: ChatFeed | undefined }) {
   const time = new Date(chat.at).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit", hour12: false });
   return <p className="side-note" role="status">{t("files.stale", { time })}</p>;
 }
-const useNow = (running: boolean) => {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  return now;
-};
-
 const lineRange = (lines?: [number, number]): LineRange | undefined => lines && { start: lines[0], end: lines[1] };
 const openFile = (workspace: Workspace, from: string, scope: string) => (path: string, lines: LineRange | undefined, how: SideOpenOptions = {}) =>
   openSide(fileTab(workspace.id, path, lines), { ...how, from }, scope);
@@ -77,7 +68,7 @@ function ActivityTab({ tab, owner, chat, title, scope }: { tab: SideTab; owner: 
 function TaskTab({ tab, owner, chat, title, scope }: { tab: SideTab; owner: SideOwner; chat?: ChatFeed; title: string; scope: string }) {
   const prefs = useDesktopState(), live = !!chat?.view;
   const groups = useTaskGroups(chat, live), entry = findTask(groups, tab.path ?? "");
-  const now = useNow(entry?.status === "running");
+  const now = useDisplayTime(entry?.status === "running");
   const path = <ChatCrumb owner={owner} title={title} />;
   if (!chat || !entry) return <div className="side-slot">
     <div className="side-crumbs" title={tab.title}><div className="side-path">{path}<span><span>{tab.title}</span></span></div></div>

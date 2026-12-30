@@ -9,7 +9,6 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agyRead } from '../src/agy/adapter';
 import { Backend, type ReadResult } from '../src/backend';
-import { quoteShell as q } from '../src/backend/transport';
 import { MessageDisplay } from '../src/core/message-display';
 import { ConversationSettingsStore } from '../src/main/conversation-settings-store';
 import type { Workspace } from '../src/shared/types';

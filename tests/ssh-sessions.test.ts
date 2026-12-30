@@ -393,7 +393,7 @@ test('real OpenSSH with MaxSessions 8: Lectern stays within it alone, and within
   const { spawn, execFile: exec } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const { createServer } = await import('node:net');
-  const { access, appendFile, realpath } = await import('node:fs/promises');
+  const { access, realpath } = await import('node:fs/promises');
   const { userInfo } = await import('node:os');
   const run = promisify(exec);
   try { await access('/usr/sbin/sshd'); } catch { t.skip('sshd is unavailable'); return; }

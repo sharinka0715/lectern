@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { _electron } from './fixtures/electron.mjs';
+import { _electron, recordCompletionSounds } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 
 // Keep the demo's Unix-domain tmux socket within macOS's path limit.
@@ -49,11 +49,33 @@ try {
   assert.equal(path.dirname(path.dirname(config)), root);
   const main = await app.browserWindow(page);
   const contentsId = await main.evaluate(win => win.webContents.id);
-  assert.equal(await main.evaluate(win => win.webContents.getBackgroundThrottling()), false);
+  // A hidden window can suspend painting. Keep completion notifications working
+  // through the same IPC path, without playing audio on a developer's machine.
+  assert.equal(await main.evaluate(win => win.webContents.getBackgroundThrottling()), true);
+  // Count calls at the IPC boundary. A background reply must still
+  // notify us, but there is no reason to read Git until the window returns.
+  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    globalThis.__trayGitReads = [];
+    ipcMain.removeHandler('lectern:gitChanges');
+    ipcMain.handle('lectern:gitChanges', (event, workspaceId) => {
+      globalThis.__trayGitReads.push({ workspaceId, visible: BrowserWindow.fromWebContents(event.sender)?.isVisible() });
+      return { kind: 'none' };
+    });
+  });
+  const reads = () => app.evaluate(() => globalThis.__trayGitReads);
+  await recordCompletionSounds(page);
+  await row.waitFor();
   const visible = () => main.evaluate(win => win.isVisible());
+  await page.evaluate(() => {
+    window.desktop.onWindowReadable((readable, shown) => { window.__native = { readable, shown }; });
+  });
+  const shownByBridge = () => page.evaluate(() => window.__native?.shown === true);
+  await until('initial native visibility', shownByBridge);
   const closeWindow = async () => {
     await main.evaluate(win => { win.close(); });
     await until('the same main window to be hidden', () => main.evaluate(win => !win.isDestroyed() && !win.isVisible()));
+    await until('hidden and unreadable in the renderer', () => page.evaluate(() =>
+      window.__native?.shown === false && window.__native?.readable === false));
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
   };
@@ -73,6 +95,7 @@ try {
   assert.deepEqual(await labels(), chineseLabels);
   await click(0);
   await until('the main window to reopen from the tray menu', visible);
+  await until('the renderer sees the restored window', shownByBridge);
   assert.equal(await main.evaluate(win => win.webContents.id), contentsId);
   assert.equal(await page.evaluate(() => window.trayTestMarker), 'same page');
   await page.evaluate(() => window.desktop.setLocalePreference('en'));
@@ -98,6 +121,9 @@ try {
   const composer = page.locator('.desk-pane[data-view="primary"] .composer');
   const input = composer.getByRole('textbox', { name: '发送给 Claude 的消息', exact: true })
     .and(page.locator('textarea:not(:disabled):not([aria-disabled="true"])'));
+  assert.equal(await page.evaluate(() => window.__sounds.length), 0, 'restoring history is silent');
+  await until('the initial visible Git read', async () => (await reads()).length > 0);
+  const beforeTurn = await reads();
   await input.fill('mock-hold');
   await composer.getByRole('button', { name: '发送消息', exact: true }).click();
   await closeWindow();
@@ -106,11 +132,19 @@ try {
   await writeFile(path.join(config, 'mock-release'), '');
   await pet.waitForFunction(id => window.trayPetStates.some(({ mainFocused, summary }) => !mainFocused &&
     summary.events.some(event => event.sessionId === id && event.kind === 'done')), sessionId, { polling: 50 });
-  assert.equal(await visible(), false);
+  await page.waitForFunction(() => window.__sounds.length, null, { polling: 250 });
+  assert.equal(await visible(), false, 'completion never shows the main window');
+  // Deliberately stay hidden past the card's 600 ms refresh delay.
+  await delay(900);
+  assert.deepEqual(await reads(), beforeTurn, 'no Git refresh for a hidden completion');
 
   console.log('Tray: icon activation and quit confirmation from a hidden window');
   await app.evaluate(() => globalThis.__lecternTrayTest.clickIcon());
   await until('the main window to reopen from the tray icon', visible);
+  await page.getByText(/已收到你的消息：mock-hold/).last().waitFor();
+  assert.equal(await page.evaluate(() => window.__sounds.length), 1, 'one chime across hide and restore');
+  await until('one deferred Git read on return', async () => (await reads()).length > beforeTurn.length);
+  assert.deepEqual((await reads()).slice(beforeTurn.length), [{ workspaceId: 'demo-local', visible: true }]);
   await closeWindow();
   await click(3);
   const dialog = page.locator('dialog.quit-dialog[open][data-phase="confirm"]');

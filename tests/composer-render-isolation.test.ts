@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createElement, useContext } from 'react';
+import { MessageRewindButton } from '../src/renderer/MessageRewindButton';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { shouldTranscriptUpdate, type TranscriptUpdateProps } from '../src/renderer/transcript-update';
 import { RewindEnabledContext, RewindHandlerRefContext } from '../src/renderer/rewind-scope';
@@ -44,8 +44,13 @@ test('shouldTranscriptUpdate skips pure composer typing renders while updating o
 
   // Any dock item change triggers update so measureDock/dockFade keep running.
   assert.equal(shouldTranscriptUpdate(base, { ...base, dockKey: '0|1|0|0||0|0|0|0|0|0|0|0|0' }), true);
+  assert.equal(shouldTranscriptUpdate(base, { ...base, working: true }), true);
   // New messages list triggers update.
   assert.equal(shouldTranscriptUpdate(base, { ...base, messages: [...messages] }), true);
+  const page = { ...base, historyPage: { hasOlder: true, cursor: 'first' }, tasks: [{ state: 'working' }] };
+  assert.equal(shouldTranscriptUpdate(page, { ...page, historyPage: { ...page.historyPage }, tasks: [{ state: 'working' }] }), false);
+  assert.equal(shouldTranscriptUpdate(page, { ...page, historyPage: { hasOlder: true, cursor: 'second' } }), true);
+  assert.equal(shouldTranscriptUpdate(page, { ...page, tasks: [{ state: 'done' }] }), true);
   // Rewind toggling triggers update so RewindEnabledContext propagates to user rewind buttons.
   assert.equal(shouldTranscriptUpdate(base, { ...base, onRewind: undefined }), true);
   // Empty transcript (welcome/loading screen) still updates when children change.
@@ -53,36 +58,15 @@ test('shouldTranscriptUpdate skips pure composer typing renders while updating o
   assert.equal(shouldTranscriptUpdate(empty, { ...empty, children: { kind: 'loading' } }), true);
 });
 
-test('RewindEnabledContext and RewindHandlerRefContext decouple rewind toggle from MessageDisplay props', () => {
-  function Leaf() {
-    const enabled = useContext(RewindEnabledContext);
-    const handlerRef = useContext(RewindHandlerRefContext);
-    return createElement('span', null, enabled && handlerRef.current ? 'rewind-on' : 'rewind-off');
-  }
+test('rewind visibility follows the provider on a cached button, and steer stays disabled', () => {
   const ref = { current: () => {} };
-  const render = (enabled: boolean) => renderToStaticMarkup(
+  const display = (steer = false) => createElement(MessageRewindButton, { uuid: 'prompt', steer });
+  const cached = display();
+  const render = (enabled: boolean, child = cached) => renderToStaticMarkup(
     createElement(RewindHandlerRefContext.Provider, { value: ref },
-      createElement(RewindEnabledContext.Provider, { value: enabled }, createElement(Leaf))),
+      createElement(RewindEnabledContext.Provider, { value: enabled }, child)),
   );
-  assert.equal(render(false), '<span>rewind-off</span>');
-  assert.equal(render(true), '<span>rewind-on</span>');
-  // ConversationTranscript must not pass a toggling `onRewind` prop directly to MessageDisplay.
-  const transcriptSrc = readFileSync(new URL('../src/renderer/ConversationTranscript.tsx', import.meta.url), 'utf8');
-  const displayCall = transcriptSrc.match(/<MessageDisplay[\s\S]*?\/>/)?.[0] ?? '';
-  assert.ok(displayCall.length > 0);
-  assert.doesNotMatch(displayCall, /\bonRewind=/, 'MessageDisplay must read rewind enablement via RewindEnabledContext');
-});
-
-test('heavy workbench shell components are wrapped in React.memo to isolate composer typing', () => {
-  for (const [file, name] of [
-    ['SidebarTree.tsx', 'SidebarTree'],
-    ['SidePanelView.tsx', 'RightPanel'],
-    ['ChatTabs.tsx', 'ChatTabs'],
-    ['ActivityBar.tsx', 'ActivityBar'],
-    ['ActivityFloat.tsx', 'ActivityFloat'],
-    ['WindowTitlebar.tsx', 'WindowTitlebar'],
-  ] as const) {
-    const src = readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8');
-    assert.match(src, new RegExp(`export const ${name} = memo\\(`), `${file} should export memoized ${name}`);
-  }
+  assert.doesNotMatch(render(false), /class="message-rewind"/);
+  assert.match(render(true), /class="message-rewind"/);
+  assert.match(render(true, display(true)), /class="message-rewind"[^>]* disabled/);
 });

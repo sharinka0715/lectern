@@ -1,27 +1,12 @@
 import type { Namespace } from './types';
 
-/** Window chrome: title bar, split panes, sidebar resizing, machine names. */
+/** Window chrome: title bar, tabs, sidebar resizing, machine names. */
 export const workbench = {
   local: ['本地', 'Local'],
-  toggleDirection: ['切换分屏方向', 'Switch split direction'],
-  closePane: ['关闭此分屏', 'Close this pane'],
-  openSideBySide: ['并排打开对话', 'Open conversations side by side'],
-  resizeSplit: ['调整分屏比例', 'Resize panes'],
-  alreadyShown: ['这个对话已经在显示，拖其他对话到这里才能分屏', 'This conversation is already shown; drag another one here to split'],
-  edgeLeft: ['左侧', 'left'],
-  edgeRight: ['右侧', 'right'],
-  edgeTop: ['上方', 'top'],
-  edgeBottom: ['下方', 'bottom'],
-  mergeSingle: ['合并为单屏', 'Merge into one pane'],
-  alreadyHere: ['已在{edge}', 'Already on the {edge}'],
-  openAt: ['{edge}打开', 'Open on the {edge}'],
-  splitAt: ['{edge}分屏', 'Split to the {edge}'],
   tabs: ['已打开的对话', 'Open conversations'],
   closeTab: ['关闭页签', 'Close tab'],
   closeOtherTabs: ['关闭其他页签', 'Close other tabs'],
   closeTabsRight: ['关闭右侧页签', 'Close tabs to the right'],
-  moveTabToOtherPane: ['移到另一侧分屏', 'Move to the other pane'],
-  openTabBeside: ['在右侧分屏打开', 'Open in a pane on the right'],
   keepTabOpen: ['保持打开', 'Keep Open'],
   previewTab: ['预览：双击标题保持打开', 'Preview: double-click the title to keep it open'],
   previewTabsHint: ['单击是临时打开，标题为斜体；双击保持打开。可在设置里关闭。',
@@ -76,8 +61,5 @@ export const workbench = {
   openInWindow: ['窗口 {n}', 'Win {n}'],
   openInWindowTip: ['已在窗口 {n} 打开，点击跳转', 'Open in window {n}, click to switch'],
   newTab: ['新建对话标签', 'New conversation tab'],
-  splitToggle: ['分屏对比', 'Split view'],
-  splitExit: ['退出分屏', 'Exit split view'],
-  splitSecondaryBadge: ['分屏', 'Split'],
   sidebarFooterMore: ['用量统计、说明与版本', 'Usage, guide & version'],
 } as const satisfies Namespace;

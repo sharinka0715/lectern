@@ -23,10 +23,15 @@ export class WorkspaceStore {
     }
   }
   list(): Workspace[] { return structuredClone(this.items); }
-  get(id: string): Workspace {
+  /** Frequent readers such as quota observers only need one defensive copy. */
+  find(id: string): Workspace | undefined {
     const item = this.items.find(item => item.id === id);
+    return item && structuredClone(item);
+  }
+  get(id: string): Workspace {
+    const item = this.find(id);
     if (!item) throw new Error(t('main.workspaceMissing'));
-    return structuredClone(item);
+    return item;
   }
   async save(workspace: Workspace): Promise<Workspace> {
     const at = this.items.findIndex(item => item.id === workspace.id);

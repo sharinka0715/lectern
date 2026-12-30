@@ -7,8 +7,8 @@
 // command and the output, appended while it runs; a shell that redirected into a file
 // shows that file; a monitor shows its events; Chinese and English labels; light and dark.
 // The activity card opens by itself only where it fits beside the conversation column, and
-// every tally in its section headers and in the column shows whole, in one pane and in
-// splits (screenshots: test-results/activity-card-*.png). The records carry Claude Code 2.1.330:
+// all section tallies fit at regular and minimum window widths
+// with different sidebar widths (screenshots: test-results/activity-card-*.png). The records carry Claude Code 2.1.330:
 // the session's subagent folder lists three subagents launched before this transcript, which the
 // card and the column show with the states of their meta files (running, done, stopped).
 import assert from 'node:assert/strict';
@@ -443,7 +443,7 @@ try {
   await side.getByRole('button', { name: '收起右侧栏', exact: true }).click();
   await side.waitFor({ state: 'detached' });
 
-  // The card by itself, in one pane, in a split and in the narrowest split (a narrower card),
+  // The card by itself, at regular and narrow widths,
   // in both languages: every section header shows its whole tally. Screenshots in both themes.
   const shots = [];
   const layouts = async (layout, schemes = ['light', 'dark']) => {
@@ -483,7 +483,7 @@ try {
   await windowWidth(850);
   await expand();
   assert.equal(await card.evaluate(node => Math.round(node.getBoundingClientRect().width)), 312, 'a pane under 520 px has the narrower card');
-  await layouts('narrow-split', ['light']);
+  await layouts('narrow', ['light']);
   assert.deepEqual(errors, []);
   console.log('PASS: "查看详情" opens the task in a side panel tab, the 活动 tab lists the tasks; a running shell shows its full command and appended output, a shell that redirected into a file shows that file, a monitor its output; the exit code comes from the native trailer; Chinese 终端/监控 and English Shell/Monitor labels.');
   console.log(`Screenshots: ${['light', 'dark', 'en'].map(name => path.join(results, `task-column-${name}.png`)).concat(shots).join(', ')}`);

@@ -1,5 +1,5 @@
 // node scripts/usage-e2e.mjs [packaged-executable]
-// Settings → Usage (UsageSettings.tsx) on this computer, with a sandboxed HOME, CLAUDE_CONFIG_DIR and CODEX_HOME holding
+// The Usage tab (UsageSettings.tsx) on this computer, with a sandboxed HOME, CLAUDE_CONFIG_DIR and CODEX_HOME holding
 // transcripts written the way each CLI writes them: Claude Code requests over several days and models, a reply split
 // into two records with the same message id, a subagent, a request to a model the price table does not list; a Codex
 // rollout whose quota refresh repeats a token count; an Antigravity transcript. Checks the figures,
@@ -98,10 +98,31 @@ try {
   assert.equal(await tile('估算费用').textContent(), '$11.55');
   await page.screenshot({ path: path.join(results, 'usage-zh-CN.png') });
 
+  // Exercise the actual preload boundary. Rescanning the same files must not broadcast
+  // the complete report to every window or invalidate this pane's data and filters.
+  const changes = await page.evaluateHandle(() => {
+    const signals = [];
+    const stop = window.desktop.onUsageChanged(progress => signals.push({
+      revision: progress.revision, heavy: 'buckets' in progress,
+      done: progress.machines.every(item => item.state === 'ok'),
+    }));
+    return { signals, stop };
+  });
+  const initialRevision = await page.evaluate(async () => (await window.desktop.usageReport()).revision);
+  await usage.getByRole('button', { name: '重新统计' }).click();
+  await page.waitForFunction(({ signals }) => signals.at(-1)?.done, changes);
+  const same = await changes.evaluate(({ signals }) => signals);
+  assert.ok(same.length && same.every(item => item.revision === initialRevision && !item.heavy), JSON.stringify(same));
+  assert.equal(await usage.getByLabel('时间范围').inputValue(), 'all');
+  assert.equal(await tile('估算费用').textContent(), '$11.55');
+
   // Appended since: Rescan reads the new bytes.
   await appendFile(path.join(project, `${SESSION}.jsonl`), reply('msg_6', day(0), 'claude-sonnet-5-5', [0, 0, 0, 100_000]));
   await usage.getByRole('button', { name: '重新统计' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.usage-tile strong')][0]?.textContent === '$12.55');
+  await page.waitForFunction(({ signals }) => signals.at(-1)?.done && signals.at(-1).revision > signals[0].revision, changes);
+  assert.equal(await changes.evaluate(({ signals, stop }) => { stop(); return signals.some(item => item.heavy); }), false);
+  await changes.dispose();
   assert.deepEqual(launched.errors, []);
   await app.close();
 

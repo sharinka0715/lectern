@@ -6,7 +6,7 @@ import { agyCommandPolicy, agyMatchingCommands, agySkillItems } from '../src/sha
 import { matchingCommands } from '../src/shared/completion-commands';
 import { agyImageMentions, agyPastedPath } from '../src/agy/attachments';
 import { assertAgySendable } from '../src/agy/commands';
-import { parseAgyScreen, agyLastTurn } from '../src/agy/screen';
+import { parseAgyScreen, agyLastTurn, composerSpan } from '../src/agy/screen';
 import { translateLines, type TranscriptLine } from '../src/agy/transcript';
 import { MessageDisplay } from '../src/core/message-display';
 import { ComposerCompletions } from '../src/backend/composer-completions';
@@ -82,6 +82,7 @@ test('agy screen: attachments above the box and the tip under the busy row do no
   const parsed = parseAgyScreen(busy);
   assert.equal(parsed.busy?.label, 'Generating...');
   assert.equal(parsed.attachments, 2);
+  assert.deepEqual(composerSpan(busy), { top: 5, footer: 8 }, 'bind the attachment row without the live spinner');
   assert.equal(parsed.composer?.text, 'queued with image');
   assert.equal(agyLastTurn(busy.replace('> HOLD please', '\x1b[1;34m> HOLD please\x1b[0m'))?.text, 'Starting a slow reply');
   const idle = [half, '> hi', '  REPLY to: hi', '  ▸ 📎 1 media attached (file, 70 B, image/png)  (ctrl+o to expand)', wide, '>', wide, '? for shortcuts'].join('\n');
@@ -203,7 +204,9 @@ for (const latency of [0, ROUND_TRIP_MS]) test(`agy composer with a real agy: it
     // An image agy does not take: nothing is sent and agy's box is left empty, without attachments.
     const before = gateway.requests.length;
     await until(async () => agyRead(await read())?.screen.composer?.empty && !agyRead(await read())?.screen.busy || undefined, 'the reply to end');
-    await assert.rejects(backend.sendMessage(workspace, id, 'see @/nonexistent/x.png'), /x\.png/);
+    // Also fail after a previous, valid attachment. The next message must not inherit that image.
+    const missing = latency ? 'see @pic.png and @/nonexistent/x.png' : 'see @/nonexistent/x.png';
+    await assert.rejects(backend.sendMessage(workspace, id, missing), /x\.png/);
     const after = await until(async () => { const screen = agyRead(await read())?.screen; return screen?.composer?.empty && !screen.attachments ? screen : undefined; }, 'an empty box');
     assert.equal(after.attachments, undefined);
     assert.equal(gateway.requests.length, before);

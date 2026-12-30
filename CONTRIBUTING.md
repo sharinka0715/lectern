@@ -4,58 +4,84 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome. This p
 
 ## Principles
 
-Lectern is a desktop client for the original Claude Code terminal app. The machine that runs a session keeps everything it already owns: sign-in, model requests, permissions and the conversation files. Lectern only reaches it through a local shell or the system's OpenSSH. Changes must keep that boundary:
+Lectern drives Claude Code, Antigravity CLI and Codex CLI in tmux through a local shell or system OpenSSH. Read the [architecture](docs/architecture.md), [Antigravity](docs/agy.md) and [Codex](docs/codex.md) notes (Chinese) before changing session behavior.
 
-- no API proxies, Agent SDK sessions or hidden model requests;
-- no reading of Claude credentials or OAuth files;
-- nothing installed or started on the remote machine besides tmux and Claude Code, and no listening ports;
-- no telemetry and no uploads.
-
-[docs/architecture.md](docs/architecture.md) (in Chinese) describes the design in more detail.
+- Leave model requests, permission policy and original history with the target CLI. Do not introduce hidden prompts, API proxies, telemetry, or remote services and listeners.
+- Guard input against the current pane, process, conversation and screen. Only retry a proven non-send after rechecking the same preconditions. The user decides trust, approvals and answers.
+- Keep login secrets on the target. Only the dedicated, user-initiated account flows may move Codex or Antigravity sign-ins there. Never copy credentials into tests, diagnostics, IPC results or app preferences.
+- Treat terminal output, files and HTML as untrusted. Preserve preload allowlists, sender validation and preview isolation. HTML previews can run scripts and load remote resources. Markdown must not fetch external images automatically.
 
 ## Development setup
 
-- Node.js 22.12 or later and npm (CI uses Node.js 24).
-- macOS or Linux with tmux for the demo, the integration tests and the desktop end-to-end tests.
-- Linux without a display: `xvfb-run` (package `xvfb`). The scripts use it automatically.
-- Optional: python3 with Pillow on Linux for image thumbnails in the workspace; without it, a few end-to-end tests check placeholders instead. An installed `claude` for the three end-to-end tests that drive the real CLI against a local fake model (`foreground-shell-e2e`, `permission-ui-e2e`, `background-work-e2e`).
+- Node.js 22.12 or later and npm. CI uses Node.js 24.
+- macOS or Linux with tmux for the demo and integration tests. On headless Linux the suite uses `xvfb-run`. Linux image thumbnails can use Python 3 with Pillow. Some SSH tests need a local OpenSSH server.
+- The demo uses a simulated Claude. CLI integration cases use installed `claude`, `agy` or `codex` binaries with isolated profiles and loopback test services. Read the unit test skip counts and the per-step logs to see what ran.
 
 ```bash
 npm ci
-npm run dev     # development window; renderer, main and preload reload on changes
-npm run demo    # offline demo: real tmux, a simulated Claude (scripts/mock-claude.mjs), no model requests
+npm run dev     # development window with source watching
+npm run demo    # private tmux with scripts/mock-claude.mjs
 ```
 
 ## Common commands
 
 | Task | Command |
 | --- | --- |
-| Type check | `npm run typecheck` |
+| Type check source, tests, TypeScript scripts and fixtures, including unused local declarations and imports | `npm run typecheck` |
 | Unit and integration tests | `npm test` |
 | One test file | `npx tsx --test tests/transcript-store.test.ts` |
 | One test case | `npx tsx --test --test-name-pattern='rewind' tests/transcript-store.test.ts` |
 | Production build | `npm run build`, then `npm start` |
-| One desktop end-to-end test | `npm run build`, then `node scripts/<name>.mjs`, or `npm run test:all -- --only build,<name>` |
-| Everything CI runs on Linux | `npm run test:all` (`--list` shows the steps) |
-| Claude Code compatibility matrix | `npm run build`, then `npm run test:cc-matrix -- --versions latest` |
+| One desktop end-to-end test | `npm run test:all -- --only build,multi-window-chrome-e2e` (substitute another listed step as needed) |
+| Offline test suite for the current platform | `npm run test:all` (use `-- --list` to see steps) |
+| Installed Claude Code without a registry query | `npm run test:cc-matrix -- --build --installed` (use a display or Xvfb) |
+| SSH conversations with fake model services | `npm run test:ssh:harness` (loopback OpenSSH, tmux and the three installed CLIs, or select one with `-- --agent codex`) |
+| Disconnect during pending replies and resume | `npm run test:ssh:harness -- --reconnect-every 2 --jitter --profile` (private SSH master, disconnect on turns 1 and 3 as in `test:all`). Use `--reconnect` for the first turn alone. |
+| Sustained shared SSH test | `npm run test:ssh:harness -- --turns 600 --interval-ms 2100 --lag-ms 100 --idle-seconds 90 --persistent --jitter` (loopback only) |
+| Five Claude Code permission modes | `npm run test:all -- --only build,native-mode-matrix` (installed CLI with a local fake service) |
+| Branch UI with a generated transcript | `npm run test:all -- --only build,native-branch-ui` |
+| Long-conversation benchmark | `npm run bench:conversation` (no external CLI, Electron or SSH), add `-- --retention` for snapshot cache memory, `-- --turn-index` for all three local index parsers or `-- --btw` for side question transfers |
+| Direct AGY terminal control | `npm run bench:agy-pane` (Linux in a loopback-only network namespace with tmux and agy). Pass `-- --status` to enable the status line. |
+| Tab, panel and read position persistence | `npm run bench:preferences` (10 and 200 tabs, up to 40 folders of 2,500 sessions each, in-memory storage) |
+| Folder updates with 20,000 chats | `npm run bundle` then `npm run bench:sidebar` (display or Xvfb, simulated discovery) |
+| Renderer, scrolling and background CPU | `npm run bundle` then `npm run bench:renderer` (display or Xvfb, see [performance measurements](docs/performance.md)) |
+| Idle and streaming SSH traffic while hidden | `npm run bundle` then `node scripts/probe-tabs-load.mjs --hidden --window 25` (display or Xvfb, loopback SSH) |
+| Repeated hide, show and tab switches | Add `--cycles 24` to the hidden SSH probe. This keeps a 2,800-turn transcript open and checks the saved reply and memory after each round. |
+| Shared SSH folder in four windows | `npm run bundle` then `node scripts/probe-tabs-load.mjs --windows 4 --window 24` (display or Xvfb, loopback SSH) |
+| One Claude Code matrix version | `npm run test:cc-matrix -- --build --versions latest` (resolves releases via npm and can use Xvfb) |
 | Installer for this platform | `npm run dist` (written to `test-results/package/`) |
-| README screenshots | `npm run build`, then `node scripts/readme-screenshots.mjs` |
+| Large sidebar, idle updates and streamed receipts | `npm run bundle` then `npm run bench:renderer -- --turns 200 --seconds 2 --sidebar 2500` |
+| User guide and release notes | `npm run test:all -- --only build,release-notes-ui-e2e,i18n-ui-e2e` |
 
 ## Testing
 
-- **Run the tests related to your change locally.** That is usually the unit tests for the module you touched and the end-to-end test of the feature. The full suite (`npm run test:all` on Linux and macOS, with the type check on Linux only; and the compatibility matrix against the Claude Code releases the npm `stable`, `latest` and `next` tags point at) runs on GitHub Actions before every release; maintainers can also start it by hand.
-- **Unit tests** live in `tests/*.test.ts` and run with `node:test` through `tsx`. Some use a real tmux server or a loopback OpenSSH server. Recorded Claude Code screens and JSONL samples for parser tests are in `tests/fixtures/`.
-- **Desktop end-to-end tests** are the scripts in `scripts/` that `npm run test:all -- --list` shows after `build`. They start the built app with Playwright, mostly in demo mode, and use a private tmux socket and temporary profiles, so your own tmux sessions and Claude Code history are never touched. Windows started by Playwright are transparent and do not take focus; set `LECTERN_SHOW_TEST_WINDOWS=1` to see them while debugging. Screenshots and logs go to `test-results/`.
-- **No real model requests.** Tests use the simulated Claude of the demo or a loopback fake Anthropic API (the compatibility matrix in `scripts/cc-matrix/` runs real Claude Code releases against one). The only exceptions are the `npm run test:native*` scripts, which use your own Claude Code sign-in and send small real requests; run them only when you mean to.
-- **The interface must stay correct in both languages.** End-to-end tests run in Chinese by default (`LECTERN_LOCALE=zh-CN`); `npm run test:i18n` checks the English interface.
+Start with a failing regression case. Run the affected unit and desktop tests and `npm run typecheck`. For a UI change, exercise the Chinese and English interfaces. For shared session code, check the equivalent paths for all three CLIs.
+
+| What changed | What to check |
+| --- | --- |
+| Parser, history or status | Sanitized fixtures in `tests/fixtures/`. Compare an initial tail followed by older pages, live chunks, and a full read. Include a rewind or fork when relevant. Test a split UTF-8 character past 4 GiB, missing line breaks and recovery after an oversized record. |
+| Sending, controls or dialogs | A backend test against the actual CLI with a fake service, plus a desktop case. Repeat with per-command latency (e.g. 250 ms). Test stale screens, disconnection and uncertain submission. |
+| Tabs, previews or focus | `chat-tabs-e2e`, `multi-window-chrome-e2e`, `side-panel-e2e` and relevant file tests. Cover a tab transfer with its reading position and side panel. |
+| Renderer performance | `stable-messages`, `snapshot-wire`, `text-fade` and `reply-activities` unit tests, then `content-fade-e2e` and `scroll-anchor-e2e`. For background work, include `display-clock`, `session-poll`, `session-views` and `tray-ui-e2e`. |
+| User guide, locale or release copy | `i18n`, `agy-wording`, `codex-wording` and `release-notes` unit tests, then both UI steps in the table above. |
+
+`npm test` runs `tests/*.test.ts` with `tsx` and `node:test`. The [suite runner](scripts/test-all.mjs) also enables installed-CLI branch cases, type-checks, bundles and runs the [offline catalog](scripts/test-catalog.mjs). Its `build` step is **bundle only**. Explicitly include `typecheck` with `--only` if needed. `--e2e-only` reuses the existing `dist/`. A new run replaces the logs and summary under `test-results/test-all/`.
+
+Use `--list` to inspect the plan without a display, `--shard i/n` to partition steps and unit files, and `--jobs n` for parallel steps. [Scheduling rules](scripts/test-all-plan.mjs) reserve the clipboard and run timing-sensitive steps alone. Each attempt gets a private home and tmux directory. E2E retries are opt-in locally. Review every attempt in `summary.json`, including flaky passes. A failed build marks dependent checks as blocked. If an entire selected E2E prints `SKIP <step>: <reason>`, the suite reports the step as blocked, skips retries and exits with failure. Individual unit skips remain visible in the counts.
+
+For a unit step, compare the planned `files` in `summary.json` with the per-file results in `unit-files.json`. The runner rejects missing, duplicate, unexpected or empty files and inconsistent counts, even if the child exits successfully. An individual file can have platform skips. If every unit test in the selection is skipped or marked TODO, the step fails. Both reports include `omitted` entries with test names and any reasons supplied. The Actions job summary shows the first 25. On Node versions with file summaries, `ms` records execution time in each test process.
+
+For performance changes, check the [measurement protocol and limitations](docs/performance.md). Prefer deterministic assertions on transcript continuity, IPC payloads, retained buffers and command counts over absolute time limits on shared runners. Exercise hot and cold reads, relaunch, multi-window selection, an inactive tab and cancellation during a read.
+
+Use the Playwright wrapper in [scripts/fixtures/electron.mjs](scripts/fixtures/electron.mjs). Keep test profiles, HOME, SSH controls and tmux sockets isolated. Release the application and test servers in `finally` before removing their directories. Use the private socket explicitly for cleanup. The fixtures in `scripts/cc-matrix/`, `scripts/agy-matrix/` and `scripts/codex-matrix/` use loopback fakes. The Claude version resolver and installer can contact npm. The offline branch UI test uses a generated history. Treat other `test:native*` commands as potentially using real sign-ins, hosts and quota. Keep live probes out of the offline suite.
 
 ## Making a change
 
-- **One branch per change**, with tests for it: a unit test for logic, an end-to-end test for user-visible behavior. A bug fix should come with a test that fails without it.
-- **Every interface string is written in Chinese and English.** Add it to the right file in `src/shared/locales/` as `['中文', 'English']` and show it with `t('namespace.key')` from `src/shared/i18n.ts`. `tsc` fails when the English text is missing, and `tests/i18n.test.ts` checks placeholders and that no Chinese text is left in UI code. Text that Lectern parses from Claude Code's own screens stays in English.
-- **User-visible changes go in the release notes.** Add one sentence per change to the pending entry at the top of `src/shared/release-notes.ts` (create the entry above the current version if there is none), under `features` or `fixes`, as a `['中文', 'English']` pair. The in-app "What's new" dialog and the GitHub Release text are generated from it.
+- **Use one branch per change.** Cover logic with a unit test and user-visible behavior with an end-to-end test. A bug fix should come with a test that fails without it.
+- **Localize interface strings.** Use `['中文', 'English']` pairs in `src/shared/locales/` and `t('namespace.key')`. Keep placeholders consistent and use the CLI’s original text in screen parsers. The in-app guide is [help.ts](src/shared/locales/help.ts). Keep its row counts in sync with [HelpDialog.tsx](src/renderer/HelpDialog.tsx).
+- **Document user-visible changes** in the single pending entry above the current version in [release-notes.ts](src/shared/release-notes.ts). Use a higher version number for this entry and confirm it at release time. Classify each item under `features`, `changes` or `fixes` and write one short sentence per language. Keep the [English](README.md) and [Chinese](README.zh-CN.md) instructions in sync.
 - **Keep the version as it is.** Maintainers bump the version and publish releases.
-- Follow the style of the surrounding code; there is no separate lint step, `npm run typecheck` must pass.
+- Follow the style of the surrounding code and run `npm run typecheck`. The repository has no separate lint step.
 
 ## Privacy
 
@@ -67,19 +93,13 @@ Before you commit, run:
 node scripts/check-private-info.mjs
 ```
 
-It checks tracked and new files (including readable text in images) for common patterns. Terms specific to you, such as your name or machine names, can go in a git-ignored `.private-info-denylist` file (one regular expression per line); they are then checked too but never committed.
+It checks tracked and new files (including embedded readable strings and PNG metadata, without OCR) for common patterns. Terms specific to you, such as your name or machine names, can go in a git-ignored `.private-info-denylist` file (one regular expression per line). The checker reads this file locally. Keep it out of commits.
 
 ## Screenshots
 
-The pictures in the README come from `scripts/readme-screenshots.mjs`. It drives the offline demo with generic sample content and writes `docs/images/<name>-<locale>.png` in English and Chinese at 1440×900:
+The two READMEs use six images under `docs/images/`. Keep `chat`, `preview` and `quota` in both `-en.png` and `-zh-CN.png` versions. Use an isolated demo profile with fictional conversations, paths, account identities and quota readings. Capture the current window and inspect each image visually for legibility and private details.
 
-```bash
-npm run build
-node scripts/readme-screenshots.mjs                 # both languages
-node scripts/readme-screenshots.mjs --locale en     # one language
-```
-
-Regenerate them when the interface changes noticeably, look at every picture before committing it, and keep each file at a few hundred KB.
+The [staging script](scripts/readme-screenshots.mjs) follows the current single-pane and sidebar UI. After bundling, run `node scripts/readme-screenshots.mjs --locale en` or use `zh-CN`. Inspect chat, preview, tasks and sidebar sorting under `test-results/readme-screenshots/` or a temporary `--out` folder. Capture quota separately. Only replace the intended published images after review.
 
 ## Commits and pull requests
 
@@ -91,28 +111,37 @@ Regenerate them when the interface changes noticeably, look at every picture bef
 
 ## Reporting bugs
 
-Open an issue with the Lectern version (shown at the bottom of the sidebar), your operating system, the Claude Code version on the target machine, whether the machine is local or reached over SSH, and the steps to reproduce.
+Include the version shown at the bottom of the sidebar, the desktop and target operating systems, the CLI and its version, local or SSH access, and a minimal reproduction. For multi-window issues, mention which window was focused and whether a tab was moved.
 
-The diagnostics log (bottom left of the window) records what Lectern read and did, and can be replayed offline; [docs/diagnostics.md](docs/diagnostics.md) (in Chinese) explains how. By default it also stores the terminal screens and conversation text it read, so check it for private content before you share any of it.
+[Diagnostic logs](docs/diagnostics.md) can contain typed text, terminal screens, file paths and conversation content by default. Mark the incident, preserve a local copy and replay it offline. Share only the minimal redacted evidence. Never attach a raw log directory to a public issue.
 
 ## Project layout
 
 | Path | Contents |
 | --- | --- |
-| `src/backend` | Local and SSH command execution, tmux, session discovery, history reading |
+| `src/backend` | Local and SSH transport, tmux, Claude Code backend, common CLI contracts, files, account operations and usage scans |
+| `src/agy`, `src/codex` | CLI-specific discovery, history conversion, screen adapters and controls |
 | `src/core` | JSONL decoding, terminal screen parsing, turning records into chat messages |
-| `src/main` | Electron main process: preload bridge, settings storage, polling, updates |
+| `src/main` | Electron windows and tab transfers, preload, IPC, session readers, settings, accounts, usage, previews, downloads and updates |
 | `src/renderer` | React interface: sidebar, chat, input box, file preview, terminal |
 | `src/shared` | Types and helpers used on both sides, translations (`locales/`), release notes |
 | `src/diagnostics` | Structured diagnostics log, raw capture and redaction |
-| `scripts/` | Build and packaging scripts, end-to-end tests, the demo's simulated Claude, the compatibility matrix |
+| `scripts/` | Build, packaging, offline demo, desktop tests, diagnostics replay and isolated CLI test services |
 | `tests/` | Unit and integration tests and their recorded fixtures |
 | `build/` | App icons and their source artwork |
-| `docs/` | Architecture and diagnostics notes, README screenshots |
+| `docs/` | Architecture, CLI-specific notes, diagnostic workflows and README images |
 
 ## Releases
 
-Maintainers publish a release by updating the version in `package.json` and `package-lock.json`, turning the pending release notes entry into that version, and pushing a `vX.Y.Z` tag. The Release workflow then runs all tests and the compatibility matrix, builds the installers for macOS and Linux, writes `SHA256SUMS` and publishes the GitHub Release.
+[CI](.github/workflows/ci.yml) runs manually or via the [release workflow](.github/workflows/release.yml). Ordinary pushes and pull requests do not start it. Linux runs three shards and macOS four. Type checking and the privacy guard run on Linux. An audit reports warnings. CI uses a pinned Claude Code and reports differences between the installed Antigravity and Codex versions and [host-tools.ts](src/shared/host-tools.ts). The separate [Claude compatibility matrix](.github/workflows/claude-code-compat.yml) resolves the npm `stable`, `latest` and `next` tags once and passes the deduplicated catalog to each worker via `CC_MATRIX_CATALOG`. The installed-only mode accepts neither a catalog nor a release list.
+
+The [matrix planner](scripts/cc-matrix/plan.mjs) runs before dependencies are installed. Keep static imports of the scenario catalog free of Playwright and other installed packages. A full release uses two shards. A subset that fits entirely in either shard uses one job. The merger checks version, shard, scenario and feature IDs against the plan. Give every new feature a title in `FEATURES`, assign it to one scenario, and call `check` explicitly. A check can return `{ skip: reason }` when the release lacks the feature. A scenario error fails the release even if every earlier assertion passed.
+
+Preview the GitHub release body with `npx tsx scripts/release-notes-md.ts`. The [generator](scripts/release-notes-md.ts) defaults to `package.json`. Pass a version or tag as the last argument to inspect another entry, including the pending one. Check both languages, the installer filenames and the checksum instructions.
+
+Maintainers align the package and lockfile versions, finalize the matching bilingual note and push a matching `v*` tag. By default verification, CI and the matrix precede packaging. A manual run for an existing tag offers a test-skip option.
+
+[Packaging](scripts/ci-package.sh) produces macOS DMG and ZIP files (arm64, x64) and Linux AppImage and DEB files (x64). The workflow launches the [unpacked app](scripts/smoke-package.mjs) and tests the [SSH askpass relay](scripts/smoke-askpass-helper.mjs) on the build hosts. It [writes and verifies SHA256SUMS](scripts/release-checksums.mjs) for the assets before publishing. Versions with a hyphen are marked as prereleases.
 
 ## License
 

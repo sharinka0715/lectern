@@ -301,7 +301,7 @@ export function selectPhysicalHistory(files: File[], aliases: string[], live: Se
   // shallower match is then only their shared history, not this copy's source.
   // Later copies of this very file also run deeper, but they kept going.
   const reach = new Map<string,number>();
-  for (const {from,to,proof} of proofs) if (proof.before >= 0 || proof.before === -2) reach.set(to.id, Math.max(reach.get(to.id) ?? 0, proof.depth));
+  for (const {to,proof} of proofs) if (proof.before >= 0 || proof.before === -2) reach.set(to.id, Math.max(reach.get(to.id) ?? 0, proof.depth));
   const edges: Edge[] = proofs.flatMap(({from,to,proof}) => {
     const marked = from.file.metadata.continuedInSessionId === to.id;
     // A running predecessor is still its own conversation.

@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
-import { selectVersions } from '../scripts/cc-matrix/versions.mjs';
+import { selectVersions, resolveVersions } from '../scripts/cc-matrix/versions.mjs';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
-import { SCENARIOS } from '../scripts/cc-matrix/scenarios.mjs';
+import { FEATURES, SCENARIOS } from '../scripts/cc-matrix/scenarios.mjs';
+// @ts-expect-error The compatibility matrix scripts are plain ES modules.
+import { matrixJobs, matrixOptions, selectScenarios } from '../scripts/cc-matrix/plan.mjs';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
 import { defaultSeconds, parseShard, scenarioPlan, shardScenarios, splitScenarios } from '../scripts/cc-matrix/shards.mjs';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
-import { mergeRuns, renderMarkdown, runFailed } from '../scripts/cc-matrix/report.mjs';
+import { mergeRuns, recordScenario, renderMarkdown, runFailed } from '../scripts/cc-matrix/report.mjs';
 // @ts-expect-error The compatibility matrix scripts are plain ES modules.
 import { cacheTtls, startFakeApi } from '../scripts/cc-matrix/fake-api.mjs';
 
@@ -20,8 +22,68 @@ test('compatibility matrix: the stable, latest and next dist-tags, each release 
   assert.deepEqual(selectVersions(published, { stable: '2.1.330', latest: '2.1.399', next: '2.2.0-beta.1', canary: '2.1.341' }), ['2.1.330']);
 });
 
+test('matrix workers reuse the selected registry snapshot and reject releases outside it', async () => {
+  const distTags = { stable: '2.1.329', latest: '2.1.352', next: '2.1.352' };
+  const versions = [distTags.stable, distTags.latest];
+  const catalog = JSON.stringify({ distTags, versions });
+  assert.deepEqual(await resolveVersions({ list: '', catalog }), { versions, distTags, explicit: false });
+  assert.deepEqual(await resolveVersions({ list: 'latest,next,2.1.352', catalog }), {
+    versions: [distTags.latest], distTags, explicit: true,
+  });
+  await assert.rejects(resolveVersions({ list: '2.1.360', catalog }), /not published/);
+  await assert.rejects(resolveVersions({ list: 'constructor', catalog }), /Not a release/);
+});
+
 type Scenario = { id: string; sandboxPhase?: string };
 const ids = (list: Scenario[]) => list.map(scenario => scenario.id);
+
+test('matrix selections never pay for empty shards and reject misspellings before looking up releases', () => {
+  assert.equal(matrixJobs().length, 2);
+  assert.deepEqual(matrixJobs('btw').map(Object.keys), [['btw']]);
+  assert.deepEqual(matrixJobs('new-chat,trust').map(Object.keys), [['new-chat', 'trust']]);
+  assert.deepEqual(matrixJobs('btw,new-chat').map(Object.keys), [['new-chat'], ['btw']]);
+  assert.deepEqual(ids(selectScenarios('trust, new-chat')), ['new-chat', 'trust']);
+  for (const text of ['trust,unknown', 'btw,btw']) assert.throws(() => selectScenarios(text));
+  for (const args of [['--instaled'], ['--versions'], ['--scenarios', ''], ['--installed', '--versions', 'latest'],
+    ['--shard', '1/2', '--shard', '2/2'], ['--version-timeout', '0'], ['--version-timeout', 'bad']]) {
+    assert.throws(() => matrixOptions(args, {}));
+  }
+  assert.throws(() => matrixOptions(['--installed'], { CC_MATRIX_CATALOG: '{}' }));
+  assert.equal(matrixOptions(['--installed', '--version-timeout', '10'], {}).installed, true);
+});
+
+test('every matrix check has a single owner and a visible row, including versions with extra result keys', () => {
+  const owned = [...SCENARIOS.flatMap((s: { features: string[] }) => s.features), 'isolation', 'cleanup'];
+  assert.equal(new Set(owned).size, owned.length);
+  assert.deepEqual(ids(FEATURES).sort(), owned.sort());
+  const features = Object.fromEntries([...owned, 'from-another-version'].map(id => [id, { status: 'pass' }]));
+  const md = renderMarkdown({ runs: [{ version: '2.1.341', features }] }, FEATURES);
+  assert.equal(md.split('\n').filter((line: string) => line.includes('✅ pass')).length, owned.length + 1);
+  assert.ok(md.includes('from-another-version'));
+});
+
+test('a matrix check must run or explicitly record why the release lacks that feature', () => {
+  const scenario = { id: 'partial', features: ['a', 'b'] };
+  const a = { status: 'pass' }, b = { status: 'skip', reason: 'unavailable on this release' };
+  const run = { features: {}, scenarios: {} };
+  recordScenario(run, scenario, { a }, 1);
+  assert.ok(runFailed(run));
+  assert.deepEqual(run.features, { a, b: { status: 'fail', error: 'declared check did not run' } });
+  recordScenario(run, scenario, { a, b }, 2);
+  assert.equal(runFailed(run), false);
+  recordScenario(run, scenario, { a, b }, 3, Error('late error'));
+  assert.ok(runFailed(run));
+  assert.deepEqual(run.scenarios, { partial: { ms: 3, ok: false, error: 'late error' } });
+});
+
+test('a scenario failure after the last check still fails the release and the report', () => {
+  const run = { version: '2.1.341', features: { a: { status: 'pass' } },
+    scenarios: { late: { ms: 5, ok: false, error: 'failed after check' } } };
+  assert.ok(runFailed(run));
+  const md = renderMarkdown({ runs: [run] });
+  assert.doesNotMatch(md, /ok \(1 pass\)/);
+  assert.match(md, /failed after check/);
+});
 
 test('compatibility matrix shards: every scenario once, in its order, both halves about as long', () => {
   const [first, second] = splitScenarios(SCENARIOS) as { scenarios: Scenario[]; seconds: number }[];
@@ -82,6 +144,39 @@ test('compatibility matrix report: the shards of a release merge into one run, a
   // A run without shards (a local run, an older report) stays as it was.
   const local = { version: '2.1.337', features: { a: pass }, scenarios: {}, durationMs: 5 };
   assert.equal(mergeRuns([local])[0], local);
+});
+
+test('CI compares the actual scenario and feature keys against the selected plan per job', () => {
+  const plan = matrixJobs('new-chat,btw') as Record<string, string[]>[];
+  const parts = plan.map((checks, i) => ({
+    version: '2.1.341', shard: { index: i + 1, count: plan.length },
+    scenarios: Object.fromEntries(Object.keys(checks).map(id => [id, { ok: true }])),
+    features: Object.fromEntries([...Object.values(checks).flat(), 'isolation', 'cleanup'].map(id => [id, { status: 'pass' }])),
+  }));
+  const merge = (change: object) => mergeRuns([{ ...parts[0], ...change }, parts[1]], { plan })[0];
+  assert.equal(runFailed(merge({})), false);
+  assert.match(merge({ scenarios: {} }).error, /missing scenario: new-chat/);
+  assert.match(merge({ features: {} }).error, /missing feature: model-catalog/);
+  assert.match(merge({ features: { ...parts[0].features, cleanup: { status: 'skip' } } }).error, /did not pass cleanup/);
+  assert.match(merge({ features: { ...parts[0].features, extra: { status: 'pass' } } }).error, /unexpected feature: extra/);
+  assert.throws(() => mergeRuns(parts, { plan: [{}] }));
+  const [single] = mergeRuns([{ ...parts[1], shard: undefined }], { plan: matrixJobs('btw') });
+  assert.equal(runFailed(single), false);
+});
+
+test('matrix merges reject duplicate, mistagged or inconsistent jobs without adding duplicate metrics', () => {
+  const version = '2.1.341', expected = { versions: [version], shards: 2 };
+  const part = (index: number, count = 2, id = 's' + index) => ({ version, shard: { index, count },
+    features: { [id]: { status: 'pass' } }, scenarios: { [id]: { ok: true, ms: 2 } }, api: { requests: 10 } });
+  const [twice] = mergeRuns([part(1), part(2), part(1)], expected);
+  assert.ok(runFailed(twice));
+  assert.equal(twice.api.requests, 20);
+  for (const input of [[part(1, 1)], [part(0), part(1), part(2)], [part(1), part(2, 3)],
+    [part(1), part(2, 2, 's1')], [part(1), { ...part(2), version: '2.1.337' }]]) {
+    assert.ok(mergeRuns(input, expected).every(runFailed), JSON.stringify(input));
+  }
+  assert.ok(runFailed({ features: { a: { status: 'not-covered' } } }));
+  assert.ok(runFailed({ features: { a: { status: 'unexpected' } } }));
 });
 
 test('compatibility matrix fake API: the marker picks the script, the step follows the tool loop', async () => {

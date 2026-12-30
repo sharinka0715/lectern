@@ -5,4 +5,4 @@ export function startLoopback(options: {
   alias: string;
   aliases?: string[];
   ssh?: string;
-}): Promise<{ configPath: string; stop(): void }>;
+}): Promise<{ configPath: string; port: number; clientKey: string; stop(): void }>;

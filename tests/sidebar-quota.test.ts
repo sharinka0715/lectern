@@ -233,3 +233,37 @@ test("quotaAgeBucket classifies relative update times accurately across ranges a
   assert.deepEqual(quotaAgeBucket(now - 24 * 3600_000, now), { kind: "days", count: 1 });
   assert.deepEqual(quotaAgeBucket(now - 75 * 3600_000, now), { kind: "days", count: 3 });
 });
+
+test("unchanged live usage keeps its time without polling a missing account profile or rewriting the store each frame", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "lectern-quota-idle-"));
+  let now = 1_700_000_000_000, checks = 0;
+  const store = new ClaudeQuotaStore(dir);
+  try {
+    const service = new ClaudeQuotaService({ store, now: () => now, emit: () => {},
+      readProfile: async () => { checks++; return undefined; } });
+    const local = { kind: "local" as const };
+    const sample = (percent: number) => service.observe({ workspaceId: "w", sessionId: "s", paneId: "%0",
+      statusLineManaged: true, statusLine: { fiveHour: { usedPercentage: percent } } }, local);
+    sample(20);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await store.flush();
+    for (let i = 0; i < 100; i++) { now += 250; sample(20); }
+    assert.equal(checks, 1);
+    assert.equal(service.state().accounts[0].usage?.at, now);
+    assert.equal(service.state().accounts[0].usage?.live, true);
+    assert.equal((store as any).timer, undefined, "no duplicate write scheduled");
+    sample(21);
+    assert.equal(service.state().accounts[0].usage?.fiveHour?.usedPercentage, 21);
+    assert.ok((store as any).timer, "a changed value is saved promptly");
+    await service.refresh([local]);
+    assert.equal(checks, 2, "manual refresh bypasses the retry interval");
+    now += 125_000;
+    assert.equal(service.state().accounts[0].usage?.live, false);
+    sample(21);
+    assert.equal(checks, 3);
+    assert.equal(service.state().accounts[0].usage?.live, true);
+  } finally {
+    await store.flush();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

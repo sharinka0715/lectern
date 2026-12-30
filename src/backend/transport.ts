@@ -28,6 +28,12 @@ export function quoteShell(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
+/** A working directory on the target host. Expand only a leading home
+ * component. The suffix may contain spaces, quotes or literal shell syntax. */
+export function quoteTargetPath(path: string): string {
+  return path === '~' ? '"$HOME"' : path.startsWith('~/') ? '"$HOME"/' + quoteShell(path.slice(2)) : quoteShell(path);
+}
+
 export function validateWorkspace(value: Workspace): Workspace {
   if (!value || typeof value !== 'object') throw new Error('Invalid workspace');
   if (!/^[\w-]{1,100}$/.test(value.id)) throw new Error('Invalid workspace ID');
@@ -49,8 +55,16 @@ export function validateWorkspace(value: Workspace): Workspace {
   return { ...value, name: value.name.trim() };
 }
 
+/** Keep the probe in the process group owned by Transport. GNU timeout otherwise
+ * creates its own and the CLI survives cancellation. The outer command always has a deadline. */
+export function boundedProbe(script: string, seconds = 30): string {
+  return `if command -v timeout >/dev/null 2>&1 && timeout --foreground 1 true >/dev/null 2>&1; then timeout --foreground ${seconds} ${script}; else ${script}; fi`;
+}
+
 export interface CommandOptions {
   signal?: AbortSignal; input?: string | Buffer; timeoutMs?: number; maxBytes?: number; controlPath?: string; controlPersist?: number; sshConfigPath?: string; reuseExistingMaster?: boolean; tag?: string; output?: Writable; onProgress?: (receivedBytes: number) => void;
+  /** A read-only local probe. Stop its private process group when the transport closes. */
+  cancelOnDispose?: boolean;
   /** Skip the channel's request/output files for sensitive command data. */
   privateContent?: boolean;
   /** Called once the command's process is gone, which for SSH means its session has ended on the target
@@ -199,7 +213,7 @@ export async function runCommand(workspace: Workspace, script: string, options: 
     whenGone(child, end);
     diagnostic.event('transport.command.spawned', { pid: child.pid }, 'debug');
     const output: Buffer[] = [], errors: Buffer[] = [];
-    let size = 0, finished = false;
+    let size = 0, errorBytes = 0, finished = false;
     // The command's own limit, plus the status line a one-off SSH session appends
     // ("\n<marker><status>\n"). Reads sized to the exact byte (maxBytes = n + 1)
     // otherwise failed whenever they went over a one-off session.
@@ -230,7 +244,11 @@ export async function runCommand(workspace: Workspace, script: string, options: 
     } else {
       child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if (size > limit) fail(new Error('Command output exceeded safety limit')); else output.push(chunk); });
     }
-    child.stderr.on('data', (chunk: Buffer) => { if (errors.reduce((n, b) => n + b.length, 0) < 65536) errors.push(chunk); });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (errorBytes >= 65536) return;
+      errors.push(chunk.subarray(0, 65536 - errorBytes));
+      errorBytes += chunk.length;
+    });
     child.on('error', fail);
     child.stdin.on('error', error => {
       // SSH may close stdin before we finish sending the script. Let its exit
@@ -851,7 +869,8 @@ export class Transport {
     // Cancellable scans and streamed downloads keep their own session: aborting
     // one must not cost a warm channel.
     const channelOk = this.channelKinds.has(workspace.kind) && !options.signal && !options.output && !options.privateContent;
-    const signal = workspace.kind !== 'ssh' ? options.signal : options.signal ? AbortSignal.any([options.signal, state.abort.signal]) : state.abort.signal;
+    const cancel = workspace.kind === 'ssh' || options.cancelOnDispose;
+    const signal = !cancel ? options.signal : options.signal ? AbortSignal.any([options.signal, state.abort.signal]) : state.abort.signal;
     for (;;) {
       this.assertActive(workspace, state);
       let channel = channelOk ? this.idleChannel(workspace) : undefined, place: SessionPlace | undefined;

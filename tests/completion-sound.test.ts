@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   COMPLETION_SOUND_URLS,
+  completionFolders,
   CompletionSoundTracker,
   soundPhaseOf,
   type CompletionTrackInput,
@@ -468,4 +469,61 @@ test("new empty chat boot, relaunch, fork, pre-launch rewind, bare taskNotificat
   tBg.observe([snapInput("w1\nsb", "claude", { ...base, sessionId: "sb", background: "1 个后台任务" })], { enabled: true, ready: true, now: 1000 });
   const withNotice = base.messages.map((m, i) => i === base.messages.length - 1 ? { ...m, taskNotifications: [{ id: "n1", text: "shell exited" }] } : m);
   assert.deepEqual(tBg.observe([snapInput("w1\nsb", "claude", { ...base, sessionId: "sb", background: undefined, messages: withNotice })], { enabled: true, ready: true, now: 5000 }), [], "bare taskNotifications without new model reply must not chime");
+});
+
+test('foreground deltas preserve background readers, full scans forget removed sessions', () => {
+  const tracker = new CompletionSoundTracker();
+  const options = { enabled: true, ready: true };
+  const first = item('one', 'claude', working(), { paneId: '%1', hasSnapshot: true });
+  const second = item('two', 'codex', working(), { paneId: '%2', hasSnapshot: true });
+  const answer = { ...second, state: idle(), replyKey: 'answer-1', transcriptPosition: { inode: 'i', offset: 240 } };
+  assert.deepEqual(tracker.observe([first, second], options), []);
+  for (let i = 0; i < 250; i++) {
+    const update = { ...first, transcriptPosition: { inode: 'j', offset: i } };
+    assert.deepEqual(tracker.observe([update], { ...options, scanned: new Set() }), []);
+  }
+  assert.deepEqual(tracker.observe([first, answer], options), [
+    { key: 'two', cli: 'codex', position: { inode: 'i', offset: 240 } },
+  ]);
+  assert.deepEqual(tracker.observe([answer], { ...options, scanned: new Set() }), []);
+  assert.deepEqual(tracker.observe([second], options), []);
+  assert.deepEqual(tracker.observe([], options), []);
+  assert.deepEqual(tracker.observe([{ ...answer, replyKey: 'answer-2' }], options), [], 'reopening seeds existing replies');
+});
+
+test('completion scans ignore loading-only and receipt changes but include both sides of moves and observer loss', () => {
+  const byId = new Map(['one', 'two', 'three'].map(id => [id, { id, name: id, cwd: '/tmp', kind: 'local' as const }]));
+  const data = { workspace: byId.get('two')!, sessions: [], panes: [] };
+  const initial = { byId, discoveries: { two: { data, loading: false } }, observations: new Map(), resumes: new Map(),
+    workspaceId: 'one', sessionId: 'chat' };
+  assert.equal(completionFolders(undefined, initial), undefined);
+  assert.equal(completionFolders(initial, { ...initial, byId: new Map() }), undefined);
+  assert.equal(completionFolders(initial, { ...initial, resumes: new Map() }), undefined);
+  const pending = { ...initial, discoveries: { two: { data, loading: true, unreadSessionIds: new Set(['chat']) } } };
+  assert.equal(completionFolders(pending, pending)?.size, 0);
+  assert.equal(completionFolders(initial, pending)?.size, 0);
+  const failed = { ...initial, discoveries: { two: { data, loading: false, error: 'offline' } } };
+  assert.deepEqual([...completionFolders(pending, failed)!], ['two']);
+  assert.deepEqual([...completionFolders(failed, initial)!], ['two']);
+  const observation = { status: 'working' as const, paneId: '%9' };
+  const changed = { ...initial, discoveries: { two: { data: { ...data }, loading: false } },
+    observations: new Map([['three\nchat', observation]]) };
+  assert.deepEqual([...completionFolders(initial, changed)!].sort(), ['three', 'two']);
+  assert.deepEqual([...completionFolders(changed, initial)!].sort(), ['three', 'two']);
+  assert.deepEqual([...completionFolders(changed, { ...changed, workspaceId: 'two' })!].sort(), ['one', 'two']);
+  assert.deepEqual([...completionFolders(changed, { ...changed, sessionId: 'other' })!], ['one']);
+  assert.deepEqual([...completionFolders(changed, { ...changed, observations: new Map([['three\nchat', { ...observation }]]) })!], ['three']);
+});
+
+test('a scan may retire a missing chat only in its own project and must preserve other in-flight replies', () => {
+  const tracker = new CompletionSoundTracker(), options = { enabled: true, ready: true };
+  const first = item('one\nsame', 'claude', working(), { paneId: '%1', hasSnapshot: true });
+  const second = item('two\nsame', 'codex', working(), { paneId: '%2', hasSnapshot: true });
+  tracker.observe([first, second], options);
+  const scan = (folder: string) => ({ ...options, scanned: new Set([folder]) });
+  assert.deepEqual(tracker.observe([], scan('one')), []);
+  const done = (input: CompletionTrackInput) => ({ ...input, state: idle(), replyKey: 'answer' });
+  assert.deepEqual(tracker.observe([done(first)], scan('one')), [], 'reopened chat seeds silently');
+  assert.deepEqual(tracker.observe([done(second)], scan('two')).map(e => e.key), ['two\nsame']);
+  assert.deepEqual(tracker.observe([done(first), done(second)], options), [], 'later full scan never replays the chime');
 });

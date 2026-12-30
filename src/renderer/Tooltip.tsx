@@ -1,3 +1,4 @@
+import { onDisplayTick } from "./display-clock";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readTipCard, TipCard, type TipCardData } from "./TipCard";
@@ -100,12 +101,11 @@ export function TooltipHost() {
   // Figures in a card (countdowns, usage) follow the element while it is shown.
   useEffect(() => {
     if (!shown) return;
-    const timer = window.setInterval(() => {
+    return onDisplayTick(1000, () => {
       if (!shown.element.isConnected || !shown.element.dataset.tip) { setShown(undefined); return; }
       const next = read(shown.element);
       if (next.title !== shown.title || next.detail !== shown.detail || next.card !== shown.card) setShown(next);
-    }, 1000);
-    return () => window.clearInterval(timer);
+    });
   }, [shown]);
 
   // Above the element, centred and kept on screen; below it when there is no room above.

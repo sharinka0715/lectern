@@ -26,8 +26,8 @@ list('New features', note.features, 'en');
 list('Changes', note.changes ?? [], 'en');
 list('Fixes', note.fixes, 'en');
 lines.push('---', '',
-  '安装包未经过平台签名时，macOS 需在「系统设置 → 隐私与安全性」中允许打开。', '',
-  'Without platform signing, allow the app under System Settings › Privacy & Security on macOS.', '',
-  '用 `SHA256SUMS` 校验下载：`shasum -a 256 -c SHA256SUMS --ignore-missing`（Linux 用 `sha256sum`）。', '',
-  'Verify downloads with `SHA256SUMS`: `shasum -a 256 -c SHA256SUMS --ignore-missing` (on Linux, `sha256sum`).', '');
+  '请从本次发布下载 `SHA256SUMS`，将 `FILE` 换成安装包文件名。在 macOS 上运行 `shasum -a 256 FILE`，在 Linux 上运行 `sha256sum FILE`，将结果与清单中同名文件的摘要逐字核对。', '',
+  'Download `SHA256SUMS` from this release. Replace `FILE` with the installer filename and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the result with the digest for that filename in the list.', '',
+  '如果安装包未经 Developer ID 签名和公证，macOS 可能会提示无法打开。请先确认来源可信。', '',
+  'If the build lacks Developer ID signing and notarization, macOS may warn when you open it. Check the source before proceeding.', '');
 process.stdout.write(lines.join('\n'));

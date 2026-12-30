@@ -13,7 +13,6 @@ import { WorkspaceStore } from '../src/main/store';
 import { sessionPresenceScript, sessionProcess } from '../src/backend/native-presence';
 import { applySubagentPoll, subagentMeta, subagentPollState } from '../src/backend/subagent-files';
 import { backgroundCounts, backgroundSummary } from '../src/core/background-work';
-import { SessionActivityStore } from '../src/core/session-activity';
 import { awaitingOwnWork, listsSubagents, mergeSubagents, metaState, runningSubagents, versionAtLeast, type SubagentContext } from '../src/core/subagent-status';
 import { activityTally, runOrder, type SessionActivity } from '../src/shared/activity';
 import { subagentEntries } from '../src/renderer/subagent-entries';

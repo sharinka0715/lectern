@@ -155,11 +155,11 @@ export function parseAgyTurnIndex(output: string, context: TranslateContext, log
     answered ||= candidate.answered;
     reply = candidate.reply || reply;
     if (!found || found.command && !answered) continue;
-    entries.unshift({ uuid: lineId(conversation, candidate.offset), offset: logicalStart + candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }),
+    entries.push({ uuid: lineId(conversation, candidate.offset), offset: logicalStart + candidate.offset, ...(candidate.timestamp && { timestamp: candidate.timestamp }),
       prompt: found.prompt, ...(reply && { reply }) });
     answered = false; reply = '';
   }
-  return { entries, ...(compaction && { compaction }) };
+  return { entries: entries.reverse(), ...(compaction && { compaction }) };
 }
 
 /** The step_index of the earliest line walked by `AGY_TURN_INDEX_AWK` when it stopped before a compaction (used to step into an earlier fork segment). */

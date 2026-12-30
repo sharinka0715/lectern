@@ -349,13 +349,19 @@ export function summarizeActivities(rows: Activity[]) {
  * (whole seconds as agy records them; absent when either is unknown). */
 export function processSummary(part: Extract<ReplyPart, { kind: 'process' }>) {
   const rows: Activity[] = [];
+  let tools = 0, questions = 0;
+  const include = (row: Activity) => {
+    if (row.kind === 'tool' && row.tool.name === 'TodoWrite') return;
+    rows.push(row);
+    if (row.kind !== 'tool' || row.category === 'thought') return;
+    if (row.tool.name === 'AskUserQuestion') questions++;
+    else tools++;
+  };
   for (const inner of part.parts) {
-    if (inner.kind === 'activities') rows.push(...inner.rows.filter(row => row.kind !== 'tool' || row.tool.name !== 'TodoWrite'));
-    else if (inner.kind === 'question') rows.push(toolActivity(inner.tool));
+    if (inner.kind === 'activities') for (const row of inner.rows) include(row);
+    else if (inner.kind === 'question') include(toolActivity(inner.tool));
   }
-  const calls = rows.flatMap(row => row.kind === 'tool' && row.category !== 'thought' ? [row.tool] : []);
-  const questions = calls.filter(tool => tool.name === 'AskUserQuestion').length;
   const start = Date.parse(part.process.startedAt ?? ''), end = Date.parse(part.process.answeredAt ?? '');
-  return { ...summarizeActivities(rows), tools: calls.length - questions, questions,
+  return { ...summarizeActivities(rows), tools, questions,
     ...(Number.isFinite(start) && Number.isFinite(end) && end >= start && { durationMs: end - start }) };
 }

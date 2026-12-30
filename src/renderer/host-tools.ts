@@ -11,7 +11,7 @@ export type HostToolsStatus =
   | { state: "ok" | "missing"; tools: HostTools }
   | { state: "failed"; message: string };
 
-// One status per machine for the whole window (both split views read it).
+// Tabs in a window share one status per machine.
 const statuses = new Map<string, HostToolsStatus>();
 const running = new Map<string, { request: Promise<HostToolsStatus> }>();
 const listeners = new Set<() => void>();

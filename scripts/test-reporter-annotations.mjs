@@ -5,21 +5,26 @@
 // reporter. A test file that fails before or outside any test (an import error, a
 // crash) is reported with the last lines its process wrote to stderr.
 import path from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { unitFilesReporter } from './test-output.mjs';
 import { ANNOTATIONS_PER_STEP, errorSummary, failureAnnotations, inGitHubActions, tailSummary } from './gh-annotations.mjs';
 
 // Failure types that only repeat a failure reported on its own.
 const echoes = new Set(['subtestsFailed', 'cancelledByParent']);
 
 export default async function* annotations(source) {
+  const units = process.env.LECTERN_UNIT_REPORT === '1' ? unitFilesReporter() : undefined;
   const failures = [];
   const stderr = new Map();
   for await (const event of source) {
+    units?.observe(event);
+    if (!inGitHubActions) continue;
     // stderr events name the file as given on the command line, failures with its absolute path.
     if (event.type === 'test:stderr' && event.data.file) {
       const key = path.resolve(event.data.file);
       stderr.set(key, ((stderr.get(key) ?? '') + event.data.message).slice(-4000));
     }
-    if (event.type !== 'test:fail' || !inGitHubActions) continue;
+    if (event.type !== 'test:fail') continue;
     const { name, file, line, details } = event.data;
     const error = details?.error;
     if (echoes.has(error?.failureType)) continue;
@@ -34,6 +39,7 @@ export default async function* annotations(source) {
     const timeout = error?.failureType === 'testTimeoutFailure';
     failures.push({ title: `${timeout ? 'Timed out' : 'Failed'}: ${name}`, file, line, message });
   }
+  if (units) writeFileSync('test-results/test-all/unit-files.json', JSON.stringify(units.files(), null, 2) + '\n');
   if (!failures.length) return;
   for (const text of failureAnnotations(failures, { limit: ANNOTATIONS_PER_STEP, what: 'failed tests' })) yield `${text}\n`;
 }

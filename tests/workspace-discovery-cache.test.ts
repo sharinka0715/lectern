@@ -235,3 +235,59 @@ test('a failure counts up until a read succeeds, and notes whether the machine\'
   assert.deepEqual([cache.get('a')?.error, cache.get('a')?.failures, cache.get('a')?.outage], [undefined, undefined, undefined]);
   cache.dispose();
 });
+
+test('a peer scan refreshes only unchanged folders, without occupying a lane or displacing local work', async () => {
+  const accepted: string[] = [];
+  const local = deferred<WorkspaceDiscovery>();
+  const cache = new WorkspaceDiscoveryCache(() => local.promise, () => {}, {
+    onResult(data) { accepted.push(data.sessions[0].title); },
+  });
+  const joined = deferred<WorkspaceDiscovery>();
+  const start = () => Date.now() + 1000;
+  const unexpected = () => { throw new Error('should not request a peer result'); };
+  await cache.follow('a', start(), unexpected);
+  cache.patch('a', () => result('a', 'first'));
+  await cache.follow('a', 0, unexpected);
+  await cache.follow('a', start(), async () => undefined);
+  await cache.follow('a', start(), async () => { throw new Error('disconnected'); });
+  await cache.follow('a', start(), async () => result('b', 'wrong folder'));
+  assert.equal(cache.get('a')?.data?.sessions[0].title, 'first');
+  await cache.follow('a', start(), async () => result('a', 'shared'));
+  assert.deepEqual(accepted, ['shared']);
+  const delayed = cache.follow('a', start(), () => joined.promise);
+  assert.equal(cache.get('a')?.loading, false);
+  cache.applyRenamedSession('a', result('a', 'edited').sessions[0]);
+  joined.resolve(result('a', 'stale'));
+  await delayed;
+  assert.equal(cache.get('a')?.data?.sessions[0].title, 'edited');
+  const late = cache.follow('a', start(), async () => result('a', 'too late'));
+  const own = cache.refresh('a');
+  await cache.follow('a', start(), unexpected);
+  local.resolve(result('a', 'local'));
+  await Promise.all([late, own]);
+  const pending = cache.follow('a', start(), async () => result('a', 'removed'));
+  cache.forget('a');
+  await pending;
+  assert.deepEqual(accepted, ['shared', 'local']);
+  assert.equal(cache.get('a'), undefined);
+  cache.dispose();
+});
+
+test('tray hides slow idle and historical folders only, keeping activity, unknown panes and failures responsive', () => {
+  const data = result('hidden'), id = data.workspace.id;
+  const pane = { ...data.sessions[0], paneId: '%4', status: 'idle' as const };
+  const due = (sessions: WorkspaceDiscovery['sessions'], elapsed: number, hidden = true, error?: string) =>
+    plannedReads([data.workspace], () => ({ loading: false, updatedAt: 1, data: { ...data, sessions }, error }), {
+      now: elapsed + 1, slots: 1, visible: true, expanded: new Set([id]), focus: [id], hidden,
+    }).includes(id);
+  assert.ok(!due([pane], 14999));
+  assert.ok(due([pane], 15000));
+  assert.ok(due([pane], 5000, false));
+  assert.ok(!due(data.sessions, 29999));
+  assert.ok(due(data.sessions, 30000));
+  assert.ok(due([pane], 5000, true, 'disconnected'));
+  for (const status of ['working', 'waiting', 'unknown', 'error', undefined] as const)
+    assert.ok(due([pane, { ...pane, id: 'live', status }], 5000), String(status));
+  for (const change of [{ sleeping: true }, { goalActive: true }, { background: 'shell' }])
+    assert.ok(due([{ ...pane, ...change }], 5000), JSON.stringify(change));
+});

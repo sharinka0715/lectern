@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n";
 import { Activity, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ChatView, Workspace } from "../shared/types";
@@ -82,6 +83,7 @@ export const RightPanel = memo(function RightPanel({
   vscode?: boolean;
   primary?: boolean;
 }) {
+  useLocale();
   const state = useDesktopState();
   const panel = scope ? sidePanelFor(state, scope) : state.side;
   const slots = useRef(new Map<string, PanelSlot>());

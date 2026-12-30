@@ -42,10 +42,12 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
   const [result, setResult] = useState<{ token: string; error?: string }>();
   /** agy's "Write-in..." choice: the answer being typed, or undefined while closed. */
   const [writing, setWriting] = useState<{ number: number; text: string }>();
-  const composing = useRef(false);
+  // Switching questions can remove an input without a compositionend.
+  // An unfinished composition belongs only to the field that started it.
+  const composing = useRef<HTMLInputElement | null>(null);
   const inFlight = useRef(false);
   const root = useRef<HTMLElement>(null);
-  useEffect(() => { setWriting(undefined); }, [p.cardId, p.question]);
+  useEffect(() => { composing.current = null; setWriting(undefined); }, [p.cardId, p.question]);
   const pending = result?.token === p.token && !result.error;
   const blocked = busy || pending || !!unconfirmed;
   // Not a tool's own dialog: "Auto mode can't check actions", the classifier billing notice,
@@ -129,10 +131,11 @@ export function PermissionCard({ permission: p, busy, unconfirmed, onAction, onV
             onSubmit={event => { event.preventDefault(); const trimmed = writing.text.trim(); if (trimmed) void act({ kind: 'write', number: row.number, text: trimmed }); }}>
             <input autoFocus value={writing.text} maxLength={WRITE_IN_LIMIT} disabled={blocked} aria-label={t(rejects(row.label) ? 'codexDialogs.guidanceLabel' : 'cards.writeInLabel', words)}
               placeholder={t(rejects(row.label) ? 'codexDialogs.guidanceLabel' : 'cards.writeInLabel', words)} onChange={event => setWriting({ number: row.number, text: event.currentTarget.value.replace(/[\r\n\t]+/g, ' ') })}
-              onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+              onCompositionStart={event => { composing.current = event.currentTarget; }}
+              onCompositionEnd={() => { composing.current = null; }}
               onKeyDown={event => {
                 if (event.key === 'Escape') { event.stopPropagation(); setWriting(undefined); }
-                else if (isEnterKey(event) && imeOwnsKey(event.nativeEvent, composing.current)) event.preventDefault();
+                else if (isEnterKey(event) && imeOwnsKey(event.nativeEvent, composing.current === event.currentTarget)) event.preventDefault();
               }} />
             <button type="submit" className="secondary-button" disabled={blocked || !writing.text.trim()}>{t(rejects(row.label) ? 'codexDialogs.guidanceSubmit' : 'cards.writeInSubmit')}</button>
           </form>}

@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import type { GitChange, GitChanges, Workspace } from '../shared/types';
-import { quoteShell as q, type Transport } from './transport';
+import { quoteShell as q, quoteTargetPath, type Transport } from './transport';
 import { compareFilePaths } from '../shared/file-order';
 
 const fileLimit = 300;
@@ -11,14 +12,17 @@ const privacyFolders = ['Desktop', 'Documents', 'Downloads', 'Library', 'Picture
 /** A local macOS folder inside Desktop, Documents, … : reading it may raise a system prompt. */
 export function privacyGuarded(workspace: Workspace, home = homedir(), platform = process.platform): boolean {
   if (workspace.kind !== 'local' || platform !== 'darwin') return false;
-  const cwd = workspace.cwd.replace(/\/+$/u, '');
-  return privacyFolders.some(folder => cwd === `${home}/${folder}` || cwd.startsWith(`${home}/${folder}/`));
+  const raw = workspace.cwd;
+  const cwd = raw.startsWith('~/') ? home + raw.slice(1) : raw;
+  // Preserve the guard on the original spelling as well as a normalized one.
+  return [cwd, posix.normalize(cwd)].some(path =>
+    privacyFolders.some(folder => path === `${home}/${folder}` || path.startsWith(`${home}/${folder}/`)));
 }
 
 /** The repository containing the folder: its root, branch, then NUL-separated
  * `git status -z` and `git diff --numstat -z HEAD` (staged and unstaged). */
 export function gitChangesScript(cwd: string): string {
-  return `cd ${q(cwd)} 2>/dev/null || exit 0
+  return `cd ${quoteTargetPath(cwd)} 2>/dev/null || exit 0
 command -v git >/dev/null 2>&1 || exit 0
 lectern_top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 lectern_branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || true)

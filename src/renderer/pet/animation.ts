@@ -64,6 +64,11 @@ export function animationReduced(state: PetAnimation, reduced: boolean) {
   return start({ ...state, reduced, action: undefined, queuedWaves: 0 }, state.drag ?? moodRows[state.mood]);
 }
 
+/** Wake only when a new sprite frame is due. Late callbacks use elapsed time below. */
+export function nextFrameMs(state: PetAnimation) {
+  return Math.max(1, Math.ceil(petAnimationRows[state.row].durations[state.frame] - state.elapsed));
+}
+
 export function advanceAnimation(state: PetAnimation, delta: number): PetAnimation {
   if (state.reduced || delta <= 0) return state;
   let elapsed = state.elapsed + delta;

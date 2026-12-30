@@ -8,7 +8,7 @@
 // details never do. One target command (codexModelsScript) answers it all; codexModelCatalog builds the list.
 import { EFFORT_LEVELS, isEffortLevel, isModelValue, type CodexCatalogInfo, type CodexModelContext, type CodexRoute, type EffortLevel,
   type ModelCatalog, type ModelChoice } from '../shared/model-catalog';
-import { quoteShell as q } from '../backend/transport';
+import { boundedProbe, quoteShell as q, quoteTargetPath } from '../backend/transport';
 import { settingsPathExpression } from '../backend/conversation-settings';
 import { agentWords, t } from '../shared/i18n';
 
@@ -145,8 +145,7 @@ export function codexModelsScript(options: { command: string; cwd?: string; prof
   const { command, cwd = '~', profile, profileFile, known } = options;
   if (profile !== undefined && !CODEX_PROFILE.test(profile)) throw new Error(`Not a Codex CLI profile name: ${JSON.stringify(profile)}`);
   const codex = q(command);
-  const where = cwd === '~' ? '"$HOME"' : cwd.startsWith('~/') ? `"$HOME"/${q(cwd.slice(2))}` : q(cwd);
-  const bounded = (run: string) => `if command -v timeout >/dev/null 2>&1; then timeout 30 ${run}; else ${run}; fi`;
+  const where = quoteTargetPath(cwd);
   const config = (file: string) => `LC_ALL=C LECTERN_CODEX_DIRS="$dirs" awk -v keys=${q(CODEX_CONFIG_KEYS.join(','))} ${q(CODEX_CONFIG_AWK)} ${file} 2>/dev/null`;
   const rows = `LC_ALL=C awk -v keep=${q(CODEX_MODEL_FIELDS.join(','))} ${q(CODEX_MODELS_AWK)}`;
   // The signatures Lectern already has rows for, as `home<TAB>source path<TAB>signature`.
@@ -172,7 +171,7 @@ catalog() {
 }
 printf '%s\\0' "$home"
 ${codex} --version </dev/null 2>/dev/null | head -n 1; printf '\\0'
-s=$(${bounded(`${codex} login status </dev/null 2>&1`)} | head -n 1)
+s=$(${boundedProbe(`${codex} login status </dev/null 2>&1`)} | head -n 1)
 ${CODEX_LOGIN_CASE}
 printf '\\0'
 user=$([ -f "$home/config.toml" ] && ${config('"$home/config.toml"')})
@@ -211,7 +210,7 @@ case $found in (*'
 ="
   else found="$found
 @bundled \${version:-unknown} -
-$(${bounded(`${codex} debug models --bundled </dev/null 2>/dev/null`)} | ${rows})"
+$(${boundedProbe(`${codex} debug models --bundled </dev/null 2>/dev/null`)} | ${rows})"
   fi ;;
 esac
 printf '%s' "$found"`;

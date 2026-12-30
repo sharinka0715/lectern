@@ -1,3 +1,4 @@
+import { MAX_RECORD_BYTES } from '../shared/history-paging';
 import { parseStepTimes, perlOr, stepEndsScript, type StepTime } from './step-times';
 /**
  * Reading an agy transcript by byte position, like Claude Code's JSONL: the live read goes on from
@@ -8,6 +9,7 @@ export const TAIL_BYTES = 2 * 1024 * 1024;
 export const LIVE_BYTES = 1024 * 1024;
 
 export interface AgyCursor { inode: string; offset: number }
+interface WindowEnds { conversation: string; from?: number; steps?: readonly number[] }
 
 /** Prints "inode size start count\n", `count` bytes from start (at most `max`; a first read, with no cursor or a
  * stale one, the whole of the last `tail` bytes: up to the file's end, so that it shows the newest turns at once) and, with `index`, one
@@ -18,9 +20,8 @@ export interface AgyCursor { inode: string; offset: number }
  * `ends.from` when the read goes on from the cursor (the line it had read part of), and of the steps `ends.steps` (read
  * before when their end was not known yet). `perl`: the scans with Perl where the target has it (linesBefore; macOS targets). */
 export function transcriptWindowScript(path: string, cursor: AgyCursor | undefined, max = LIVE_BYTES, tail = TAIL_BYTES, index = !cursor,
-  ends?: { conversation: string; from?: number; steps?: readonly number[] }, perl = false): string {
+  ends?: WindowEnds, perl = false): string {
   const inode = cursor ? cursor.inode.replace(/[^0-9]/g, '') : '';
-  const from = cursor && ends?.from !== undefined && ends.from <= cursor.offset ? Math.max(0, Math.floor(ends.from)) : undefined;
   return `f=${path}
 if [ -f "$f" ]; then
   ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
@@ -33,11 +34,27 @@ if [ -f "$f" ]; then
   printf '%s %s %s %s\n' "$ino" "$size" "$start" "$count"
   if [ "$count" -gt 0 ]; then ${byteRange('start', 'count', perl)}; fi
   if [ "$first" = 1 ]; then ${linesBefore('$start', perl)}; fi
-  ${ends ? `printf '\\n@ends\\n'; efrom=$start
-  ${from !== undefined ? `[ "$start" = '${cursor!.offset}' ] && efrom=${from}` : ':'}
-  ${stepEndsScript(ends.conversation, byteRange('efrom', 'start + count - efrom', perl), ends.steps, perl ? 'start + count - efrom' : undefined)}` : ':'}
+  ${ends ? windowStepEnds(ends, cursor, perl) : ':'}
 else printf 'missing\n'; fi`;
 }
+// A partial record can grow for many polls. Scan back to its start only once
+// the new bytes contain a newline. Previously unended steps still need a DB lookup.
+function windowStepEnds({ conversation, from, steps }: WindowEnds, cursor: AgyCursor | undefined, perl: boolean) {
+  const partial = cursor && from !== undefined && from >= 0 && from < cursor.offset && Number.isSafeInteger(from);
+  const range = byteRange('efrom', 'ecount', perl);
+  const input = steps?.length ? `if [ "$ecount" -gt 0 ]; then ${range}; fi` : range;
+  const query = stepEndsScript(conversation, input, steps, perl ? 'ecount' : undefined);
+  return `printf '\\n@ends\\n'; efrom=$start; ecount=$count
+  ${partial ? `if [ "$first" = 0 ] && [ "$count" -gt 0 ]; then
+    if [ $(${byteRange('start', 'count', perl)} | wc -l) -gt 0 ]; then
+      efrom=${from}; ecount=$((start + count - efrom))
+    else ecount=0; fi
+  fi` : ':'}
+  ${steps?.length ? query : `if [ "$ecount" -gt 0 ]; then
+${query}
+else printf '[]'; fi`}`;
+}
+
 const shellQuote = (text: string) => `'${text.replace(/'/g, `'"'"'`)}'`;
 /**
  * What the lines of "$f" before byte `start` (a shell expression) leave to the lines after it, printed after a window:
@@ -73,7 +90,7 @@ export const AGY_INDEX_AWK = `BEGIN { o = 0 }
   if (match($0, /"type":"[A-Z_]+"/)) t = substr($0, RSTART + 8, RLENGTH - 9)
   i = index($0, "\\"tool_calls\\":[")
   if (i > 0) { rest = substr($0, i); n = gsub(/[{]"name":"/, "", rest) }
-  if (s != "" && (limit == "" || o < limit + 0)) print o, s, t, n
+  if (s != "" && (limit == "" || o < limit + 0)) printf "%.0f %s %s %d\\n", o, s, t, n
   o += length($0) + 1 }`;
 
 /** The lines before a window whose effect outlives them (before `limit` when given), each as a step of their own
@@ -168,14 +185,77 @@ export function decodeWindow(output: Buffer): TranscriptWindow {
 /** The complete lines of a chunk that starts at file offset `at`, each with its own offset. A first read from
  * the middle of the file drops the partial line it starts in. */
 export function completeLines(data: Buffer, fromLineStart: boolean, at = 0): { lines: { text: string; offset: number }[]; skipped: number; consumed: number } {
-  let begin = 0;
+  const { lines, skipped, consumed } = scanLines(data, fromLineStart, at, emptyLine, Infinity);
+  return { lines, skipped, consumed };
+}
+
+function scanLines(data: Buffer, fromLineStart: boolean, at: number, partial: PartialLine, maxBytes: number) {
+  let begin = 0, oversized = 0;
   if (!fromLineStart) {
     const first = data.indexOf(10);
-    if (first < 0) return { lines: [], skipped: data.length, consumed: data.length };
+    if (first < 0) return { lines: [], skipped: data.length, consumed: data.length, oversized };
     begin = first + 1;
   }
   const lines: { text: string; offset: number }[] = [];
   let from = begin;
-  for (let end = data.indexOf(10, from); end >= 0; from = end + 1, end = data.indexOf(10, from)) lines.push({ text: data.subarray(from, end).toString('utf8'), offset: at + from });
-  return { lines, skipped: begin, consumed: from };
+  for (let end = data.indexOf(10, from); end >= 0; from = end + 1, end = data.indexOf(10, from)) {
+    const size = partial.length + end - from;
+    if (size > maxBytes) oversized++;
+    else if (!partial.length) lines.push({ text: data.toString('utf8', from, end), offset: at + from });
+    else {
+      const record = Buffer.allocUnsafe(size);
+      for (let node: PartialLine | undefined = partial; node; node = node.before) {
+        node.bytes.copy(record, node.length - node.bytes.length);
+      }
+      data.copy(record, partial.length, from, end);
+      lines.push({ text: record.toString('utf8'), offset: at + from - partial.length });
+    }
+    partial = emptyLine;
+  }
+  return { lines, skipped: begin, consumed: from, oversized };
+}
+
+// A live cursor must not keep an entire SSH response alive through a tiny (even empty)
+// subarray. Keep owned fragments and assemble a long record only once, at its newline.
+export interface PartialLine {
+  readonly length: number;
+  readonly bytes: Buffer;
+  readonly before?: PartialLine;
+  readonly skipping?: boolean;
+}
+
+export const emptyLine: PartialLine = { length: 0, bytes: Buffer.alloc(0) };
+const skippedPrefix: PartialLine = { ...emptyLine, skipping: true };
+
+function fragment(data: Buffer, before?: PartialLine): PartialLine {
+  if (!data.length) return before ?? emptyLine;
+  // Tiny writes can otherwise cost hundreds of bytes of metadata per byte of
+  // payload. Only merge when at least doubling the older fragment and cap copies
+  // at 1 KiB. Never mutate an older cursor used for a retry.
+  let size = data.length, keep = before;
+  while (keep && keep.bytes.length <= size && size + keep.bytes.length <= 1024) {
+    size += keep.bytes.length;
+    keep = keep.before;
+  }
+  const bytes = Buffer.allocUnsafeSlow(size);
+  let offset = size - data.length;
+  data.copy(bytes, offset);
+  for (let p = before; p && p !== keep; p = p.before) {
+    offset -= p.bytes.length;
+    p.bytes.copy(bytes, offset);
+  }
+  return { length: (keep?.length ?? 0) + size, bytes, before: keep };
+}
+
+export function liveLines(data: Buffer, at: number, aligned: boolean, partial = emptyLine, maxBytes = MAX_RECORD_BYTES) {
+  const fromStart = !!partial.length || (aligned && !partial.skipping);
+  const { lines, skipped, consumed, oversized } = scanLines(data, fromStart, at, partial, maxBytes);
+  if (!fromStart && data[skipped - 1] !== 10) return { lines, skipped, pending: skippedPrefix, oversized };
+
+  // Count a bad record once and release all its fragments, even if its newline never arrives.
+  const before = !consumed && partial.length ? partial : undefined;
+  if ((before?.length ?? 0) + data.length - consumed > maxBytes) {
+    return { lines, skipped, pending: skippedPrefix, oversized: oversized + 1 };
+  }
+  return { lines, skipped, pending: fragment(data.subarray(consumed), before), oversized };
 }

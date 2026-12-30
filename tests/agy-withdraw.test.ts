@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { composerSpan, composerWhole, parseAgyScreen, queueSpan } from '../src/agy/screen';
 import { matchQueued, queueRowShows, withdrawnInBox } from '../src/agy/withdraw';
 import { AgyBackend, spanDigest } from '../src/agy/backend';
@@ -123,11 +124,20 @@ const emptyBox = (text: string) => text.replace(/^> .*\n(?:(?: {2}.*| *↑ \d+ m
 /** The target: the pane and its screen; the guarded key commands, what each does to the screen. */
 function target(before: string, afterUp: string, { refuse = false, afterRefusal = before } = {}) {
   const state = { screen: before, keyScripts: [] as string[], refused: 0 };
-  const run = async (_workspace: Workspace, script: string, options: { tag?: string } = {}) => {
+  const run = async (_workspace: Workspace, script: string, options: { tag?: string; input?: string | Buffer } = {}) => {
     let out = '';
     if (options.tag === 'agy.locate') out = '/home/user/project\0/home/user/project\0tmux 3.4\0Linux\0';
     else if (options.tag === 'agy.panes') out = paneRow + '\n';
     else if (options.tag === 'agy.capture') out = state.screen;
+    else if (options.tag === 'agy.input_observe') out = `${paneRow}\0%7\0${state.screen}`;
+    else if (options.tag === 'agy.paste') {
+      const text = String(options.input).replace(/\n/g, '\n  ');
+      state.screen = state.screen.replace(/^> *$/mu, () => `> ${text}`);
+    } else if (options.tag === 'agy.keys') {
+      assert.ok(script.includes(q('Enter')));
+      out = /LECTERN_AGY_SENT_[0-9a-f-]+/.exec(script)![0];
+      state.screen = before;
+    }
     else if (options.tag === 'agy.dialog_key') {
       if (refuse && !state.refused++) { state.screen = afterRefusal; out = /LECTERN_AGY_NOT_SENT_[0-9a-f-]+/.exec(script)![0]; }
       else {
@@ -152,10 +162,14 @@ test('agy withdraw: a letter and Up in one guarded command, then the box emptied
   const [up, erase] = state.keyScripts;
   assert.equal(state.keyScripts.length, 2);
   assert.ok(up.includes(q(spanDigest(before, queueSpan(before)!))), 'bound to the queue rows through the box');
-  assert.ok(up.includes(`${q('send-keys')} ${q('-l')} ${q('-t')} ${q('%7')} ${q('x')}\n`) && up.includes(`${q('-t')} ${q('%7')} ${q('Up')}`));
+  if (process.platform !== 'win32') {
+    assert.deepEqual(dispatched(up, before, afterUp), ['-l -t %7 x', '-t %7 Up']);
+    assert.deepEqual(dispatched(up, before, afterUp, true), ['-l -t %7 x'], 'a failed first key cannot be followed by Up');
+  }
   assert.ok(up.includes(`grep -qx ${q('> x')}`), 'waits while the letter alone is in the box');
   assert.ok(erase.includes(q(spanDigest(afterUp, composerSpan(afterUp)!))), 'the erase is bound to the box as read');
-  assert.match(erase, /'C-End'[\s\S]*'C-u' 'BSpace' 'C-u' 'BSpace' 'C-u' 'BSpace'[\s\S]*'C-u'/u);
+  if (process.platform !== 'win32') assert.deepEqual(dispatched(erase, afterUp, state.screen),
+    ['-t %7 C-End', '-t %7 C-u BSpace C-u BSpace C-u BSpace', '-t %7 C-u']);
   noStop(state.keyScripts);
   assert.equal(parseAgyScreen(state.screen).composer?.empty, true);
 });
@@ -164,7 +178,8 @@ test('agy withdraw: the turn ended as the keys came, agy sent the queue: the let
   const { state, backend } = target(screen('withdraw-two-queued'), screen('withdraw-already-sent'));
   assert.deepEqual(await withdraw(backend), { alreadySent: true });
   assert.equal(state.keyScripts.length, 2);
-  assert.match(state.keyScripts[1], /'C-End' *\n[^\n]*'C-u' 'BSpace'\n[^\n]*'C-u'$/mu, 'one line erased');
+  if (process.platform !== 'win32') assert.deepEqual(dispatched(state.keyScripts[1], screen('withdraw-already-sent'), state.screen),
+    ['-t %7 C-End', '-t %7 C-u BSpace', '-t %7 C-u'], 'one line erased');
   noStop(state.keyScripts);
   assert.equal(parseAgyScreen(state.screen).composer?.empty, true);
 });
@@ -193,19 +208,24 @@ test('agy withdraw: nothing queued, a draft or a dialog: refused with no key', a
 test('agy withdraw: the text as Lectern queued it, where agy\'s box wraps or scrolls it; else left in agy\'s box', async () => {
   const long = `oscar long ${Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ')} end`;
   const recorded = target(screen('withdraw-long-queued'), screen('withdraw-long-after-up'));
-  const note = (backend: AgyBackend, text: string) => (backend as unknown as { noteQueued(pane: { id: string; pid: number }, text: string): void }).noteQueued({ id: '%7', pid: 4242 }, text);
-  for (const text of ['older message', long, 'papa short']) note(recorded.backend, text);
+  for (const text of ['older message', long, 'papa short']) await recorded.backend.sendMessage(workspace, session, text);
   assert.deepEqual(await withdraw(recorded.backend), { withdrawn: `${long}\npapa short` }, 'not the wrapped rows');
   assert.equal(recorded.state.keyScripts.length, 2);
-  // Taken back: no longer a candidate.
-  assert.deepEqual((recorded.backend as unknown as { queuedTexts(pane: { id: string; pid: number }): string[] }).queuedTexts({ id: '%7', pid: 4242 }), ['older message']);
+  // Taken back: the same truncated rows from another producer cannot reuse those records.
+  recorded.state.screen = screen('withdraw-long-queued');
+  await assert.rejects(withdraw(recorded.backend), /couldn't read them whole|读不全/u);
+  assert.equal(recorded.state.keyScripts.length, 3, 'no erase without a current record');
   // Not queued by Lectern, and the box wraps it: left where it is, no erase.
   const unread = target(screen('withdraw-long-queued'), screen('withdraw-long-after-up'));
+  // Another workspace can have the same pane id and PID. Its records cannot supply these rows.
+  const remote = { ...workspace, id: 'other', kind: 'ssh' as const, host: 'other' };
+  for (const text of [long, 'papa short']) await unread.backend.sendMessage(remote, session, text);
   await assert.rejects(withdraw(unread.backend), /couldn't read them whole|读不全/u);
   assert.equal(unread.state.keyScripts.length, 1);
   // Lectern's record that the box contradicts (another text with the same first line): the box, when whole.
   const other = target(screen('withdraw-two-queued').replace('▸ bravo first\n', '▸ bravo first...\n'), screen('withdraw-two-after-up'));
-  note(other.backend, 'bravo first\nsomething else'); note(other.backend, 'bravo second');
+  await other.backend.sendMessage(workspace, session, 'bravo first\nsomething else');
+  await other.backend.sendMessage(workspace, session, 'bravo second');
   assert.deepEqual(await withdraw(other.backend), { withdrawn: 'bravo first\nbravo second' });
 });
 
@@ -224,3 +244,25 @@ test('agy withdraw: agy\'s own footer, a step checklist, and the Sending rows', 
   assert.equal(sending.composer?.text, 'delta first\ndelta second');
   assert.ok(sending.busy);
 });
+
+// Run the actual guard and shell control flow, substituting only tmux. No server or real keystrokes.
+function dispatched(script: string, before: string, after: string, fail = false) {
+  const run = spawnSync('sh', ['-c', `
+    tmux() {
+      case "$1" in
+        display-message) printf '%s' '%7|4242|${session}|0|agy';;
+        capture-pane) printf '%s' "$frame";;
+        send-keys)
+          shift
+          echo "$*" >&2
+          frame=${q(after)}
+          return ${fail ? 1 : 0};;
+        *) exit 98;;
+      esac
+    }
+    frame=${q(before)}
+    ${script}`], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(run.status, fail ? 1 : 0, run.stderr);
+  assert.equal(run.stdout.includes('LECTERN_AGY_SENT_'), !fail);
+  return run.stderr.trim().split('\n');
+}

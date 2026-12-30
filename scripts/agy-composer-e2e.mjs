@@ -2,7 +2,7 @@
 // The input box of an Antigravity CLI conversation: "/" lists Antigravity CLI's own commands and the machine's skills
 // (not Claude Code's), a name it doesn't know is refused rather than sent (agy would run a similar command), "@" lists
 // the folder's files and the mention reaches agy, images from disk and from the clipboard reach the model as images, an
-// image agy can't take is said so, the terminal is taken over and handed back, and in a split with a Claude Code draft
+// image agy can't take is said so, the terminal is taken over and handed back, and after switching to a Claude Code draft
 // each box lists its own CLI's commands. The installed agy runs in an isolated HOME against the loopback fake gateway
 // (it records the images a request carries) in a private tmux; no real model request, nothing reads the real ~/.gemini.
 import assert from 'node:assert/strict';
@@ -212,7 +212,7 @@ try {
     throw error;
   }
   console.log(JSON.stringify({ ok: true, steps: ['first reply', 'slash list and skills', 'unknown and panel commands', '@ mention', 'images', 'missing image',
-    'terminal takeover', 'split'] }));
+    'terminal takeover', 'per-tab completions'] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

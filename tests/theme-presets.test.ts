@@ -22,8 +22,9 @@ test('paper reproduces every root CSS color, including legacy alpha percentages'
       assert.equal(paper.dark[token], undefined);
       continue;
     }
-    const name = cssProperty(token as CssToken);
-    const value = properties.get(token === 'shadow' ? '--shadow-rgb' : name)!;
+    const name = token === 'shadow' ? '--shadow-rgb' : cssProperty(token as CssToken);
+    const value = properties.get(name);
+    assert.ok(value, `Missing CSS custom property ${name} for Paper`);
     let light: string | undefined, dark: string | undefined;
     if (token === 'shadow') {
       const [r, g, b] = value.split(' ').map(Number);

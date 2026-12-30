@@ -1,5 +1,5 @@
 import type { NativeQuestionOption, NativeQuestionScreen } from '../shared/native-question';
-import { hasAnyHint, hasHints, keyHints } from './key-hints';
+import { hasAnyHint, hasHints } from './key-hints';
 import { askReview, firstQuestionOption, footerPattern, insideQuestionFence, parseQuestionScreen, previewRows, questionLines, questionReview, ruler, standardRows, tabStrip, trimBlank } from './question-screen';
 import { terminalCells } from './screen';
 

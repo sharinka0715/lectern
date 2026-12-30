@@ -1,4 +1,5 @@
-import { gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import type { UsageCli, UsageRequest } from '../shared/usage';
 import { quoteShell as q, type Transport, validateWorkspace } from './transport';
 import type { HistoryTarget, Workspace } from '../shared/types';
@@ -186,6 +187,7 @@ export function usageSession(cli: UsageCli, file: string, state = '', parent?: s
 function workspaceFor(target: HistoryTarget): Workspace {
   return validateWorkspace({ id: 'usage-scan', name: 'Usage scan', cwd: '~', kind: target.kind, host: target.host, port: target.port });
 }
+const unpack = promisify(gunzip);
 /** Over SSH the output is gzipped where the target has gzip (as the history scan does). */
 async function runPacked(transport: Transport, target: HistoryTarget, script: string, tag: string, maxBytes: number, timeoutMs: number): Promise<string> {
   const workspace = workspaceFor(target);
@@ -194,7 +196,7 @@ async function runPacked(transport: Transport, target: HistoryTarget, script: st
   const output = (await transport.run(workspace, command, { tag, maxBytes, timeoutMs })).stdout;
   const flag = String.fromCharCode(output[0] ?? 0);
   if (flag !== 'G' && flag !== 'P') throw new Error('Invalid usage scan response');
-  return (flag === 'G' ? gunzipSync(output.subarray(1), { maxOutputLength: maxBytes }) : output.subarray(1)).toString('utf8');
+  return (flag === 'G' ? await unpack(output.subarray(1), { maxOutputLength: maxBytes }) : output.subarray(1)).toString('utf8');
 }
 
 export function usageListScript(cli: UsageCli = 'claude'): string {

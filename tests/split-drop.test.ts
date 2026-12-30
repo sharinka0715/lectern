@@ -1,34 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadDesktopState, planChatDrop, shownIn, unfocusedChat, type ChatTarget } from '../src/renderer/desktop-state';
+import { beginChatDrag, chatDragType, currentChatDrag, draggedChatPayload, endChatDrag, loadDesktopState, shownIn, type ChatTarget } from '../src/renderer/desktop-state';
 
 const chat = (id: string): ChatTarget => ({ workspaceId: 'w', sessionId: id, title: id });
 const [a, b, c] = [chat('a'), chat('b'), chat('c')];
 const single = { split: false, active: 'primary' as const, panes: { primary: a, secondary: b }, tabs: { primary: [a], secondary: [] } };
 const pair = { split: true, active: 'secondary' as const, panes: { primary: a, secondary: b }, tabs: { primary: [a], secondary: [b] } };
-
-test('one pane: any conversation but its only tab splits the screen', () => {
-  for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
-    assert.deepEqual(planChatDrop(single, { ...a, title: 'renamed' }, edge), { kind: 'none' }, edge);
-    assert.deepEqual(planChatDrop(single, b, edge), { kind: 'split' }, 'a stale secondary pane does not count');
-    assert.deepEqual(planChatDrop({ ...single, tabs: { primary: [a, c], secondary: [] } }, a, edge), { kind: 'split' },
-      'the shown tab of several moves into a pane of its own');
-  }
-  assert.deepEqual(planChatDrop(single, null, 'right'), { kind: 'split' }, 'a drag from elsewhere is decided at the drop');
-});
-
-test('two panes: a conversation goes to the side it is dropped on; moving the other pane\'s only tab merges them', () => {
-  for (const [first, second] of [['left', 'right'], ['top', 'bottom']] as const) {
-    assert.deepEqual(planChatDrop(pair, a, first), { kind: 'none' }, 'its own side');
-    assert.deepEqual(planChatDrop(pair, b, second), { kind: 'none' }, 'its own side');
-    assert.deepEqual(planChatDrop(pair, a, second), { kind: 'merge', view: 'secondary' });
-    assert.deepEqual(planChatDrop(pair, b, first), { kind: 'merge', view: 'primary' });
-    assert.deepEqual(planChatDrop(pair, c, first), { kind: 'open', view: 'primary' });
-    assert.deepEqual(planChatDrop(pair, c, second), { kind: 'open', view: 'secondary' });
-    const more = { ...pair, tabs: { primary: [a, c], secondary: [b] } };
-    assert.deepEqual(planChatDrop(more, a, second), { kind: 'open', view: 'secondary' }, 'the left pane keeps a tab: it stays');
-  }
-});
 
 test('the pane already showing a conversation', () => {
   assert.equal(shownIn(pair, b), 'secondary');
@@ -47,12 +24,32 @@ test('a saved legacy split layout migrates both conversations into primary tabs 
   assert.deepEqual(tabbed.tabs, { primary: [a, b], secondary: [] }, 'malformed tabs dropped, a closed pane has none');
 });
 
-test('the conversation the pane without the focus shows, which the sidebar marks apart', () => {
-  assert.equal(unfocusedChat(pair), a, 'the focus is on the secondary pane');
-  assert.equal(unfocusedChat({ ...pair, active: 'primary' }), b, 'the focus moved: the two swap');
-  assert.equal(unfocusedChat(single), null, 'one pane on screen: nothing to mark, even with a stale secondary');
-  assert.equal(unfocusedChat({ ...pair, panes: { primary: null, secondary: b } }), null, 'the other pane is empty');
-  assert.equal(unfocusedChat({ ...pair, panes: { primary: { ...b, title: 'old' }, secondary: b } }), null, 'the focused conversation is never marked as the other one');
-  const draft: ChatTarget = { workspaceId: 'w2', sessionId: '', title: '', draft: true };
-  assert.equal(unfocusedChat({ ...pair, panes: { primary: draft, secondary: b } }), draft, 'a new-chat draft counts');
+test('a cross-window drag pins the preview and transfers its position without keeping a cancelled drag alive', () => {
+  const data = new Map<string, string>();
+  const drag = { setData(key: string, value: string) { data.set(key, value); } } as DataTransfer;
+  const preview = { ...a, preview: true as const };
+  const position = { message: 'm1', turn: 'turn', after: 3, offset: -22 };
+  try {
+    beginChatDrag(drag, preview, position);
+    assert.equal(currentChatDrag(), preview);
+    assert.equal(drag.effectAllowed, 'copyMove');
+    const drop = draggedChatPayload(data.get(chatDragType)!)!;
+    assert.deepEqual(drop.chat, a);
+    assert.deepEqual(drop.readingPosition, position);
+    assert.equal(typeof drop.sourceWindowId, 'string');
+  } finally { endChatDrag(); }
+  assert.equal(currentChatDrag(), null);
+});
+
+test('a malformed drop is ignored, a bad reading position alone still opens the tab', () => {
+  for (const text of ['{', 'null', '{}', JSON.stringify({ ...a, sessionId: 10 })]) {
+    assert.equal(draggedChatPayload(text), null);
+  }
+  const decode = (position: object) => draggedChatPayload(JSON.stringify({ ...b, readingPosition: position }));
+  const raw = JSON.stringify({ ...b, readingPosition: { message: 'id', after: 7, offset: 123 } });
+  assert.deepEqual(draggedChatPayload(raw.replace('123', '1e999')), { chat: b });
+  assert.deepEqual(decode({ message: 'm', after: [], offset: 0 }), { chat: b });
+  const long = 'x'.repeat(1024);
+  assert.deepEqual(decode({ message: long, turn: long, after: -1, offset: -20.1 })?.readingPosition,
+    { message: long.slice(0, 512), turn: long.slice(0, 256), after: 0, offset: -20 });
 });

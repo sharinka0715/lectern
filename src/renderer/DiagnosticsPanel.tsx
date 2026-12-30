@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onDisplayTick } from "./display-clock";
 import { Check, Copy, FolderOpen, Loader2, RefreshCw, X } from "lucide-react";
 import type { DiagnosticsInfo } from "../shared/types";
 import { reportActionError } from "./diagnostics";
@@ -39,10 +40,10 @@ export function DiagnosticsPanel({ onClose }: { onClose(): void }) {
     // The dialog itself takes the focus, not its close button (no ring); Tab reaches the first control.
     dialog.current?.focus();
     void refresh();
-    const timer = setInterval(() => void refresh(), 5000);
+    const stop = onDisplayTick(5000, () => void refresh());
     return () => {
       mounted.current = false;
-      clearInterval(timer);
+      stop();
     };
   }, [refresh]);
 

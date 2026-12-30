@@ -9,7 +9,7 @@ import { codexPasteLanded, codexPasteText, codexBoxRefusal, LARGE_PASTE } from '
 import { codexThreadsQuery, parseCodexPanes, parseCodexThreads, codexAlive } from '../src/codex/discovery';
 import { decodeCodexOlder, decodeCodexHead } from '../src/codex/read';
 import { parseCodexScreen, type CodexComposer } from '../src/codex/screen';
-import { codexScreenAdapter, type CodexRead } from '../src/codex/adapter';
+import { type CodexRead } from '../src/codex/adapter';
 import { codexCommandPolicy } from '../src/shared/codex-commands';
 import { cliScreen } from '../src/backend/cli-screen';
 import { CODEX_STATUS_LINE, codexLaunchArgs } from '../src/codex/backend';

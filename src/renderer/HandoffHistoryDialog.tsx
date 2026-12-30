@@ -14,7 +14,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message.rep
 const ignoreFollow = () => {};
 
 // Each source owns its reads, attachments and scroll anchor. Never feed this
-// snapshot into the live watch, even when both panes are showing the same tip.
+// snapshot into the live watch, even when two windows are showing the same tip.
 function SourceHistory({ workspace, tipId, sourceId, view, sizeMiB, replyDetail, showThinkingAsText }: SourceProps & { sourceId: string }) {
   const [page, setPage] = useState<HandoffHistorySnapshot>();
   const [attempt, setAttempt] = useState(0);

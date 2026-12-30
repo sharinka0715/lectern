@@ -1,5 +1,5 @@
 // Offline desktop e2e for Chrome-style multi-window, per-conversation side panel,
-// 3-tier adaptive split layout, 4-state HarnessSwitch, centered sidebar handle, and Settings auto-collapse.
+// 4-state HarnessSwitch, centered sidebar handle, and Settings auto-collapse.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -144,7 +144,6 @@ try {
   const keptMark = await page.evaluate(() => document.querySelector('aside.side-panel .artifact-drawer[data-artifact-path="alpha-report.html"]')?.__cachedSidePanelMark);
   assert.equal(keptMark, 'kept-alive', 'per-conversation side panel stays cached in background across tab switches');
 
-  // 6. 3-tier adaptive layout in dual split: 1440px -> stacked; 1920px (sidebar collapsed) -> side-by-side
   const shots = path.resolve('test-results/chrome-e2e');
   await mkdir(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, '1-main-wide.png') });

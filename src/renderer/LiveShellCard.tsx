@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useDisplayTime } from './display-clock';
 import { Folder, List } from 'lucide-react';
 import { liveShellDuration, type LiveShell } from '../shared/activity';
 import { t } from '../shared/i18n';
@@ -40,12 +41,7 @@ function ShellCommand({ command }: { command: string }) {
 }
 
 function LiveShellCard({ toolId, shell }: { toolId: string; shell: LiveShell }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
+  const now = useDisplayTime(!!shell.startedAt);
   const elapsedMs = shell.startedAt ? Math.max(0, now - Date.parse(shell.startedAt)) : NaN;
   const elapsed = liveShellDuration(elapsedMs);
   const timeout = shell.timeoutMs === undefined ? '' : liveShellDuration(shell.timeoutMs, true);

@@ -245,43 +245,6 @@ async function checkChatLayout(view, expected) {
   if (measured.available >= expected.width + 72) assert.equal(measured.width, expected.width);
   return measured.width;
 }
-// Drag a sidebar conversation over the workspace; `inspect` reads the drop zones
-// before releasing on `edge` (or anywhere, when no zone is offered).
-async function dragChat(i, edge, inspect) {
-  const src = await row(i).boundingBox(),
-    dest = await page.locator(".split-workspace").first().boundingBox();
-  const x = src.x + Math.min(src.width * 0.4, 60),
-    y = src.y + src.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  try {
-    await page.mouse.move(x + 12, y + 1, { steps: 4 });
-    await page.mouse.move(
-      dest.x + dest.width * 0.55,
-      dest.y + dest.height * 0.45,
-      { steps: 12 },
-    );
-    await page.mouse.move(
-      dest.x + dest.width * 0.56,
-      dest.y + dest.height * 0.45,
-    );
-    if (!edge) {
-      await page.locator(".split-drop-hint").waitFor();
-      if (inspect) await inspect();
-      return;
-    }
-    const zone = page.locator(".split-drop." + edge);
-    await zone.waitFor();
-    if (inspect) await inspect();
-    const box = await zone.boundingBox();
-    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, {
-      steps: 8,
-    });
-    await page.mouse.move(box.x + box.width * 0.51, box.y + box.height * 0.5);
-  } finally {
-    await page.mouse.up();
-  }
-}
 try {
   await launch();
   await row(0).click();
@@ -418,7 +381,7 @@ try {
   await dialog.waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: null });
   results.profileReused = true;
-  await page.screenshot({ path: path.join(output, "split-dark.png") });
+  await page.screenshot({ path: path.join(output, "workbench-dark.png") });
   await app.close();
   app = undefined;
   await launch();

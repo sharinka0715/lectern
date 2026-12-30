@@ -8,6 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { Backend, projectSlug, type HistoryCursor, type LiveCursor, type SubagentRead } from '../src/backend';
 import type { HistoryPage } from '../src/backend/transcript-pages';
 import { decodeSubagentList, subagentListScript, subagentPaths } from '../src/backend/subagent-files';
+import { t } from '../src/shared/i18n';
 import { MessageDisplay } from '../src/core/message-display';
 import { adoptSidechain, coordinatorMessage } from '../src/core/subagent-records';
 import { SubagentReader, type SubagentBackend } from '../src/main/subagent-reader';
@@ -359,4 +360,24 @@ test('the subagent list decoder keeps only checked IDs and stamps, and tolerates
   assert.throws(() => subagentListScript(['/p'], 'not-a-uuid'));
   assert.throws(() => subagentPaths(['/p'], sid, 'a b'));
   assert.deepEqual(subagentPaths(['/p', '/p'], sid, agent), [`/p/${sid}/subagents/agent-${agent}.jsonl`]);
+});
+
+test('a skipped live subagent record propagates once even with zero translated bytes and clears on reset', async () => {
+  const memory = memoryBackend(jsonl([chain().prompt('Observe')]));
+  const reader = new SubagentReader(sid, agent);
+  const read = (revision?: number) => reader.read(memory.backend, workspace, { revision }, 'running', () => true);
+  const initial = await read();
+  const original = memory.backend.readSubagent;
+  memory.backend.readSubagent = async (...args) => ({ ...await original(...args), skippedHistoryRecords: 1 });
+  const skipped = await read(initial.revision);
+  assert.equal(skipped.notice, t('core.skippedRecords', { count: 1 }));
+  assert.ok(skipped.revision > initial.revision);
+  memory.backend.readSubagent = original;
+  const idle = await read(skipped.revision);
+  assert.equal(idle.notice, skipped.notice);
+  assert.equal(idle.messages, undefined);
+  memory.replace(jsonl([chain().prompt('Fresh start')]));
+  const fresh = await read(idle.revision);
+  assert.equal(fresh.notice, undefined);
+  assert.equal(fresh.messages![0].text, 'Fresh start');
 });

@@ -383,3 +383,16 @@ test('2.1.353 compact trust prompts: folder and repository, wrapped line, negati
     sample('2.1.347', 'plain.txt').replace('Yes, I trust this folder', 'Yes, I trust this repository'),
   ]) assert.equal(parseDirectoryTrust(altered), undefined, altered);
 });
+
+test('2.1.348 prints the literal security guide link on a plain terminal, including for repository-wide trust', () => {
+  const link = 'Security guide: https://code.claude.com/docs/en/security';
+  for (const file of ['plain.txt', 'repo-sub.txt']) {
+    const original = sample('2.1.347', file), terminal = original.replace('Security guide', link);
+    const expected = parseDirectoryTrust(original);
+    assert.ok(expected);
+    assert.deepEqual(parseDirectoryTrust(terminal), expected);
+    for (const changed of [terminal.replace(link, link + '/unknown'), terminal.replace('code.claude.com', 'other.invalid'),
+      terminal.replace('No, exit', 'No, grant trust'), terminal.replace(expected.cwd, 'relative/path')])
+      assert.equal(parseDirectoryTrust(changed), undefined);
+  }
+});

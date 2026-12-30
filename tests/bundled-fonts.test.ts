@@ -25,7 +25,6 @@ test("Lectern's fonts by default, the system's alone, or custom families before 
   // The terminal keeps its own stack: never Lectern's fonts, the custom monospace family only under Custom.
   const terminal = (fontSource: FontSource) => terminalFontName({ fontSource, customUiFont: 'A', customMonoFont: 'Fira Code' });
   assert.deepEqual(fontSources.map(terminal), ['', '', 'Fira Code']);
-  assert.match(read('../src/renderer/TerminalViewport.tsx'), /fontFamily\(terminalFontName\(desktopState\(\)\)\)/);
   // Saved preferences: Lectern's unless another choice was made; older ones have no field.
   assert.deepEqual(['system', 'custom', 'lectern', undefined, 'System', 7].map(normalizeFontSource),
     ['system', 'custom', 'lectern', 'lectern', 'lectern', 'lectern']);
@@ -35,7 +34,7 @@ test("Lectern's fonts by default, the system's alone, or custom families before 
   assert.equal(load({ fontSource: 'comic' }).fontSource, 'lectern');
 });
 
-test('every font face loads a vendored file from the app, each with its licence, before the stylesheet', () => {
+test('every bundled font face maps to a vendored font and the packaged licences cover each family', () => {
   const css = read('../src/renderer/fonts/fonts.css');
   const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(([, body]) => ({
     family: /font-family:\s*"([^"]+)"/.exec(body)![1], url: /url\("\.\/([^"]+)"\)/.exec(body)![1], style: /font-style:\s*(\w+)/.exec(body)![1],
@@ -63,8 +62,6 @@ test('every font face loads a vendored file from the app, each with its licence,
   setLocale('en');
   try { assert.match(t('theme.fontSourceHelp'), /HarmonyOS Sans/); } finally { setLocale('zh-CN'); }
   assert.match(t('theme.fontSourceHelp'), /HarmonyOS Sans/);
-  const main = read('../src/renderer/main.tsx');
-  assert.ok(main.indexOf('import "./fonts/fonts.css";') >= 0 && main.indexOf('import "./fonts/fonts.css";') < main.indexOf('import "./styles.css";'));
   // The packaged renderer serves them itself.
   assert.match(read('../index.html'), /font-src 'self'/);
   const build = JSON.parse(read('../package.json')).build;

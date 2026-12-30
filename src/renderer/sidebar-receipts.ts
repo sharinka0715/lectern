@@ -4,6 +4,7 @@ import type { ReplyBaselines, SessionInfo, TranscriptPosition, Workspace } from 
  * 0.5.1, which counted replies however the conversation ran: shown again only if a Lectern pane runs the conversation
  * at its next scan, else dropped. */
 type Receipt = TranscriptPosition & { seen: number; unread?: number; lectern?: number; legacy?: true };
+const visibleMark = (r?: Receipt) => r?.unread !== undefined && !r.legacy;
 type SavedEntry = [id: string, receipt: Receipt | null, manuallyUnread?: true];
 const validOffset = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
 const missing: NonNullable<SessionInfo['replyProgress']> = { inode: 'missing', offset: 0 };
@@ -26,6 +27,32 @@ export const lecternRuns = (session: Pick<SessionInfo, 'paneId'>) => !!session.p
 export class ReplyReceipts {
   private entries = new Map<string, Receipt>();
   private manuallyUnread = new Set<string>();
+  // Discovery replaces, never mutates, session lists. Do not rescan every
+  // other folder for each loading transition, or keep retired lists alive.
+  private projected?: WeakMap<readonly SessionInfo[], ReadonlySet<string>>;
+  unreadFor(sessions: readonly SessionInfo[]): ReadonlySet<string> {
+    const cached = this.projected?.get(sessions);
+    if (cached) return cached;
+    const ids = new Set<string>();
+    for (const session of sessions) if (this.unread(session.id)) ids.add(session.id);
+    (this.projected ??= new WeakMap()).set(sessions, ids);
+    return ids;
+  }
+
+  private record(id: string, receipt: Receipt) {
+    if (this.projected && visibleMark(this.entries.get(id)) !== visibleMark(receipt)) this.projected = undefined;
+    this.entries.set(id, receipt);
+  }
+
+  private includesMarksOf(other: ReplyReceipts) {
+    for (const id of other.manuallyUnread) if (!this.unread(id)) return false;
+    for (const [id, receipt] of other.entries) if (visibleMark(receipt) && !this.unread(id)) return false;
+    return true;
+  }
+
+  sameMarks(other: ReplyReceipts) {
+    return this.includesMarksOf(other) && other.includesMarksOf(this);
+  }
   /** `legacy`: saved by a version before 0.5.1 (sidebar-receipts.v1). */
   constructor(saved?: string, legacy = false) {
     if (saved) try {
@@ -53,26 +80,30 @@ export class ReplyReceipts {
   }
   /** A mark saved before 0.5.1 shows only once a scan finds a Lectern pane running the conversation. */
   unread(id: string) {
-    const r = this.entries.get(id);
-    return this.manuallyUnread.has(id) || (r?.unread !== undefined && !r.legacy);
+    return this.manuallyUnread.has(id) || visibleMark(this.entries.get(id));
   }
 
   setUnread(id: string, unread: boolean): boolean {
     if (unread) {
       if (this.manuallyUnread.has(id)) return false;
       this.manuallyUnread.add(id);
+      this.projected = undefined;
       return true;
     }
     const manual = this.revisit(id);
     const r = this.entries.get(id);
     if (r?.unread === undefined) return manual;
     const { legacy: _legacy, unread: _unread, ...rest } = r;
-    this.entries.set(id, { ...rest, seen: Math.max(r.seen, r.offset, r.unread) });
+    this.record(id, { ...rest, seen: Math.max(r.seen, r.offset, r.unread) });
     return true;
   }
 
   /** An explicit open clears the marker. Automatic reads only advance receipts. */
-  revisit(id: string) { return this.manuallyUnread.delete(id); }
+  revisit(id: string) {
+    if (!this.manuallyUnread.delete(id)) return false;
+    this.projected = undefined;
+    return true;
+  }
 
   /** A folder scan's sighting of the conversation (`now`: this machine's clock, ms). Its replies finished since the
    * last sighting mark it unread only when a Lectern pane runs it (lecternRuns), or ran it at a sighting within
@@ -105,9 +136,10 @@ export class ReplyReceipts {
     if (runs && (r.lectern === undefined || now - r.lectern >= STAMP_MS || now < r.lectern)) r.lectern = now;
     if (old && old.inode === r.inode && old.offset === r.offset && old.unread === r.unread && old.seen === r.seen
       && old.lectern === r.lectern && old.legacy === r.legacy) return false;
-    this.entries.set(session.id, r);
+    this.record(session.id, r);
     return true;
   }
+  hasFile(id: string, inode: string) { return this.entries.get(id)?.inode === inode; }
   read(id: string, p: TranscriptPosition): boolean {
     if (!validOffset(p.offset)) return false;
     const old = this.entries.get(id);
@@ -116,18 +148,33 @@ export class ReplyReceipts {
     if (old?.inode === p.inode && p.offset <= r.seen) return false;
     r.seen = Math.max(r.seen, p.offset);
     if (r.unread !== undefined && r.unread <= r.seen) { delete r.unread; delete r.legacy; }
-    this.entries.set(id, r);
+    this.record(id, r);
     return true;
   }
 }
 
-// Both split views share receipts, but only the primary view polls the tree.
+// One window can be reading at most one chat. Keep the latest offset in memory
+// and cap full-workspace writes during continuous generation, even if it never pauses.
+let queued: {
+  scope: string; receipts: ReplyReceipts; id: string; position: TranscriptPosition;
+  timer: ReturnType<typeof setTimeout>;
+} | undefined;
+function cancelRead(scope: string) {
+  if (queued?.scope !== scope) return;
+  clearTimeout(queued.timer);
+  queued = undefined;
+}
+export function flushTreeReads() {
+  if (queued) store(queued.scope, queued.receipts);
+}
+
 const ledgers = new Map<string, { scope: string; receipts: ReplyReceipts }>();
 const listeners = new Set<() => void>();
 export function onReceiptChange(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 /** v2 (0.5.1): marks only for replies a Lectern pane ran; v1 marked any conversation's (ReplyReceipts' `legacy`). */
 function storageKey(scope: string, version = 2) { return `lectern.sidebar-receipts.v${version}:${scope}`; }
 function store(scope: string, receipts: ReplyReceipts) {
+  cancelRead(scope);
   try { localStorage.setItem(storageKey(scope), receipts.serialize()); } catch { /* Read-only profile. */ }
 }
 export function workspaceReceipts(ws: Workspace) {
@@ -135,6 +182,7 @@ export function workspaceReceipts(ws: Workspace) {
   const scope = JSON.stringify([ws.id, ws.kind, ws.host, ws.port, ws.cwd, null]);
   let entry = ledgers.get(ws.id);
   if (entry?.scope !== scope) {
+    if (entry && queued?.scope === entry.scope) flushTreeReads();
     let saved: string | undefined, legacy: string | undefined;
     try {
       saved = localStorage.getItem(storageKey(scope)) ?? undefined;
@@ -161,12 +209,20 @@ export function observeTreeSessions(ws: Workspace, sessions: SessionInfo[]) {
   if (changed) store(scope, receipts);
   if (repaint) listeners.forEach(fn => fn());
 }
-export function readTreeSession(ws: Workspace, id: string, position: TranscriptPosition) {
+export function readTreeSession(ws: Workspace, id: string, position: TranscriptPosition, streaming = false) {
   const { scope, receipts } = workspaceReceipts(ws), unread = receipts.unread(id);
-  if (!receipts.read(id, position)) return;
-  store(scope, receipts);
+  if (queued && (queued.scope !== scope || queued.id !== id)) flushTreeReads();
+  const coalesce = streaming && receipts.hasFile(id, position.inode);
+  if (!receipts.read(id, position)) {
+    if (!coalesce) flushTreeReads(); // The final message can keep its last streamed offset.
+    return;
+  }
+  if (!coalesce || unread !== receipts.unread(id)) store(scope, receipts);
+  else if (queued) queued.position = position;
+  else queued = { scope, receipts, id, position, timer: setTimeout(flushTreeReads, 1000) };
   if (unread !== receipts.unread(id)) listeners.forEach(fn => fn());
 }
+
 export function setTreeSessionUnread(ws: Workspace, id: string, unread: boolean) {
   const { scope, receipts } = workspaceReceipts(ws);
   if (!receipts.setUnread(id, unread)) return;
@@ -181,6 +237,7 @@ export function revisitTreeSession(ws: Workspace, id: string) {
 }
 export function forgetTreeReceipts(id: string) {
   const entry = ledgers.get(id);
+  if (entry) cancelRead(entry.scope);
   if (entry) try { for (const version of [1, 2]) localStorage.removeItem(storageKey(entry.scope, version)); } catch { /* Read-only profile. */ }
   ledgers.delete(id);
 }
@@ -210,8 +267,17 @@ export function syncTreeReceiptsFromStorage(key: string) {
     if (entry.scope !== scope) continue;
     let saved: string | undefined;
     try { saved = localStorage.getItem(key) ?? undefined; } catch { /* ignore */ }
-    ledgers.set(id, { scope, receipts: new ReplyReceipts(saved) });
-    touched = true;
+    const receipts = new ReplyReceipts(saved);
+    if (queued?.scope === scope) {
+      // Merge only the active offset. Respect newer marks, deleted workspaces and file rotation.
+      if (receipts.hasFile(queued.id, queued.position.inode) && receipts.read(queued.id, queued.position))
+        queued.receipts = receipts;
+      else cancelRead(scope);
+    }
+    ledgers.set(id, { scope, receipts });
+    // Newer offsets must reach the next scan even when the sidebar
+    // still has exactly the same dots (common during a streamed reply).
+    if (!receipts.sameMarks(entry.receipts)) touched = true;
   }
   if (touched) listeners.forEach(fn => fn());
 }

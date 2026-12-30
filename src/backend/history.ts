@@ -1,10 +1,13 @@
 import { joinList, t, type MessageKey } from '../shared/i18n';
 import path from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { setImmediate as yieldToMain } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import type { HistoryScan, HistoryTarget, Workspace } from '../shared/types';
 import { diagnostic } from '../diagnostics';
 import { quoteShell as q, Transport, validateWorkspace } from './transport';
 
+const unpack = promisify(gunzip);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface MetadataFrame { path: string; head: string; tail: string }
 export interface HistoryScanLimits { maxFiles?: number; maxProjects?: number; expansionBytes?: number }
@@ -100,6 +103,7 @@ export function metadataFromPrefix(text: string): { cwd?: string; latestAt?: str
   const lines = text.split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
+    if (!line) continue;
     let record: any;
     try { record = JSON.parse(line); } catch {
       if (index === lines.length - 1 && !text.endsWith('\n')) {
@@ -136,8 +140,19 @@ export function launchDirectory(file: string, cwd: string): string | undefined {
   }
 }
 
+// Expansion, directory grouping and the history index need the same prefix. Expanded
+// bytes replace the head, so a cache hit must also match the exact text.
+const parsedHeads = new WeakMap<MetadataFrame, { text: string; value: ReturnType<typeof metadataFromPrefix> }>();
+function headMetadata(frame: MetadataFrame) {
+  const old = parsedHeads.get(frame);
+  if (old && old.text === frame.head) return old.value;
+  const value = metadataFromPrefix(frame.head);
+  parsedHeads.set(frame, { text: frame.head, value });
+  return value;
+}
+
 export function historyMetadata(frame: MetadataFrame): { cwd?: string; latestAt?: string; cwdSource?: 'head' | 'tail' } {
-  const head = metadataFromPrefix(frame.head), tail = metadataFromPrefix(frame.tail);
+  const head = headMetadata(frame), tail = metadataFromPrefix(frame.tail);
   // The end of a file is where Claude Code is now, maybe below where the conversation started.
   const tailCwd = tail.cwd && (launchDirectory(frame.path, tail.cwd) ?? tail.cwd);
   return { cwd: head.cwd ?? tailCwd, cwdSource: head.cwd ? 'head' : tailCwd ? 'tail' : undefined, latestAt: [head.latestAt, tail.latestAt].filter(Boolean).sort().at(-1) };
@@ -149,7 +164,11 @@ export async function expandHistoryHeads(transport: Transport, workspace: Worksp
   let remaining = Math.max(0, budget), expandedFiles = 0, limited = false;
   const complete = new Set(frames.filter(frame => Buffer.byteLength(frame.head) < 8192));
   for (const bytes of [256 * 1024, 1024 * 1024]) {
-    const missing = frames.filter(frame => !complete.has(frame) && !metadataFromPrefix(frame.head).cwd);
+    const missing: MetadataFrame[] = [];
+    for (const [index, frame] of frames.entries()) {
+      if (index && index % 32 === 0) await yieldToMain();
+      if (!complete.has(frame) && !headMetadata(frame).cwd) missing.push(frame);
+    }
     const allowed = Math.min(missing.length, Math.floor(remaining / bytes));
     if (allowed < missing.length) limited = true;
     for (let index = 0; index < allowed; index++) {
@@ -204,24 +223,36 @@ printf 'END\\0%s %s %s %s\\0' "$files" "$skipped" "$truncated" "$skipped_dirs"`;
   if (remote) {
     const flag = String.fromCharCode(output[0] ?? 0);
     if (flag !== 'G' && flag !== 'P') throw new Error('Invalid history discovery response');
-    output = flag === 'G' ? gunzipSync(output.subarray(1), { maxOutputLength: maxBytes }) : output.subarray(1);
+    output = flag === 'G' ? await unpack(output.subarray(1), { maxOutputLength: maxBytes, chunkSize: 256 * 1024 }) : output.subarray(1);
   }
-  const sections = output.toString('utf8').split('\0'), resolvedConfig = sections.shift()!;
+  // Up to 2,000 head/tail pairs. Decode one field at a time so a non-ASCII
+  // filename doesn't turn the entire base64 response into one huge UTF-16 string.
+  let offset = 0;
+  const field = () => {
+    const end = output.indexOf(0, offset);
+    if (end < 0) throw new Error('Incomplete history discovery response');
+    const start = offset;
+    offset = end + 1;
+    return output.toString('utf8', start, end);
+  };
+  const resolvedConfig = field();
   if (!validCwd(resolvedConfig)) throw new Error('History configuration directory must resolve to an absolute POSIX path');
   const frames: MetadataFrame[] = [];
   let footer: string[] | undefined;
-  for (let index = 0; index < sections.length; index += 3) {
-    if (sections[index] === 'END') { footer = sections[index + 1]?.split(' '); break; }
-    const file = sections[index];
-    if (!file || sections[index + 1] === undefined || sections[index + 2] === undefined) throw new Error('Incomplete history discovery response');
-    frames.push({ path: file, head: Buffer.from(sections[index + 1], 'base64').toString('utf8'), tail: Buffer.from(sections[index + 2], 'base64').toString('utf8') });
+  while (offset < output.length) {
+    const file = field();
+    if (file === 'END') { footer = field().split(' '); break; }
+    if (!file) throw new Error('Incomplete history discovery response');
+    frames.push({ path: file, head: Buffer.from(field(), 'base64').toString('utf8'), tail: Buffer.from(field(), 'base64').toString('utf8') });
+    if (frames.length % 32 === 0) await yieldToMain();
   }
   if (!footer || footer.length !== 4 || footer.some(value => !/^\d+$/.test(value))) throw new Error('Invalid history discovery response');
   const [scannedFiles, initiallySkipped, limited, skippedDirs] = footer.map(Number);
   const expansion = await expandHistoryHeads(transport, workspace, frames, limits.expansionBytes);
   let skippedFiles = initiallySkipped, tailOnly = 0;
   const grouped = new Map<string, { cwd: string; sessionCount: number; latestAt?: string; exists: boolean }>();
-  for (const frame of frames) {
+  for (const [index, frame] of frames.entries()) {
+    if (index && index % 32 === 0) await yieldToMain();
     if (!UUID.test(path.posix.basename(frame.path, '.jsonl'))) { skippedFiles++; continue; }
     const metadata = historyMetadata(frame);
     if (!metadata.cwd) { skippedFiles++; continue; }
@@ -235,10 +266,11 @@ printf 'END\\0%s %s %s %s\\0' "$files" "$skipped" "$truncated" "$skipped_dirs"`;
   const projects = [...grouped.values()];
   for (let index = 0; index < projects.length;) {
     const batch: typeof projects = [];
-    let check = '';
+    let check = '', checkBytes = 0;
     do {
       const project = projects[index], command = `if [ -d ${q(project.cwd)} ]; then printf '1\\0'; else printf '0\\0'; fi\n`;
-      if (batch.length && Buffer.byteLength(check + command) > 32768) break;
+      checkBytes += Buffer.byteLength(command);
+      if (batch.length && checkBytes > 32768) break;
       check += command; batch.push(project); index++;
     } while (index < projects.length);
     const existence = (await transport.run(workspace, check, { tag: 'history.project_exists', maxBytes: batch.length * 2 + 1 })).stdout.toString().split('\0');

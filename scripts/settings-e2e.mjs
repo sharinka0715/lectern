@@ -1,7 +1,7 @@
 // The real demo initializes through main; isolated synthetic snapshots then
 // exercise renderer menus and races. No installed Claude or model request.
 import assert from 'node:assert/strict';
-import { _electron } from './fixtures/electron.mjs';
+import { _electron, resizeWindow } from './fixtures/electron.mjs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -37,7 +37,7 @@ try {
   const messageCount = await page.locator('.message').count();
   await app.evaluate(({ ipcMain, BrowserWindow }, base) => {
     const sender = BrowserWindow.getAllWindows()[0].webContents;
-    const f = globalThis.__settingsFixture = { calls: [], tokens: {}, sessions: {}, version: 0, delay: 180, complete: true, failRead: false, failApply: false, selected: base.sessionId };
+    const f = globalThis.__settingsFixture = { calls: [], tokens: {}, sessions: {}, version: 0, sent: [], complete: true, failRead: false, failApply: false, selected: base.sessionId };
     f.menu = (state, kind) => {
       const choices = kind === 'model'
         ? [{ key: 'tenant-a', label: 'Workspace model α' }, { key: 'tenant-b', label: 'Tenant custom β' }]
@@ -50,7 +50,7 @@ try {
     };
     f.ensure = (sessionId, paneId = base.paneId) => {
       if (f.sessions[sessionId]) return f.sessions[sessionId];
-      const state = f.sessions[sessionId] = { values: { model: 'tenant-a', effort: 'native-focus' }, snapshot: {
+      const state = f.sessions[sessionId] = { values: { model: sessionId === base.sessionId ? 'tenant-a' : 'tenant-b', effort: 'native-focus' }, snapshot: {
         ...base, sessionId, paneId, messages: sessionId === base.sessionId ? base.messages : [],
         status: 'idle', navigationStatus: 'idle', settingBusy: false, terminalControl: undefined,
         settings: { initialization: 'ready', menus: {} },
@@ -63,21 +63,43 @@ try {
     f.publish = (sessionId = f.selected, patch = {}) => {
       if (sessionId === f.selected) sender.send('lectern:snapshot', { ...f.ensure(sessionId).snapshot, ...patch });
     };
+    // Block only the operation under test. The application can finish
+    // rendering the next pane before the old menu request returns.
+    f.hold = key => {
+      if (f.blocked) throw new Error('A fixture operation is already held');
+      f.blocked = { key, ...Promise.withResolvers() };
+    };
+    f.release = key => {
+      if (f.blocked?.key !== key || !f.blocked.entered) throw new Error(`${key} never reached the fixture`);
+      f.blocked.resolve();
+      delete f.blocked;
+    };
+    f.wait = key => {
+      if (f.blocked?.key !== key) return;
+      if (f.blocked.entered) throw new Error(`Unexpected duplicate ${key}`);
+      f.blocked.entered = true;
+      return f.blocked.promise;
+    };
     // Open tabs keep readers in the main process: none for these synthetic conversations.
-    for (const method of ['watchSession', 'unwatchSession', 'getSessionSetting', 'setSessionSetting', 'setOpenChats']) ipcMain.removeHandler(`lectern:${method}`);
+    for (const method of ['watchSession', 'unwatchSession', 'getSessionSetting', 'setSessionSetting', 'setOpenChats', 'sendMessage']) ipcMain.removeHandler(`lectern:${method}`);
     ipcMain.handle('lectern:setOpenChats', async () => {});
+    ipcMain.handle('lectern:sendMessage', (_event, workspaceId, sessionId, text) => {
+      f.sent.push({ workspaceId, sessionId, text });
+      if (sessionId !== f.selected) throw new Error('Message for the wrong synthetic reader');
+    });
     ipcMain.handle('lectern:watchSession', async (event, workspaceId, sessionId) => {
       f.selected = sessionId;
-      if (f.watchDelay) await new Promise(resolve => setTimeout(resolve, f.watchDelay));
+      await f.wait('watch');
+      if (f.sessions[sessionId]) { f.publish(sessionId); return f.sessions[sessionId].snapshot; }
       const rows = await event.sender.executeJavaScript(`window.desktop.discover(${JSON.stringify(workspaceId)})`);
       const state = f.ensure(sessionId, rows.sessions.find(row => row.id === sessionId)?.paneId);
-      f.publish(); return state.snapshot;
+      f.publish(sessionId); return state.snapshot;
     });
     ipcMain.handle('lectern:unwatchSession', () => { f.selected = undefined; });
     ipcMain.handle('lectern:getSessionSetting', async (_event, workspaceId, sessionId, kind) => {
       const s = f.ensure(sessionId);
       f.calls.push({ action: 'get', workspaceId, sessionId, kind });
-      await new Promise(resolve => setTimeout(resolve, f.delay));
+      await f.wait('menu');
       if (f.failRead) {
         if (s.snapshot.settings.menus[kind]) s.snapshot.settings.menus[kind].refreshRequired = true;
         s.snapshot.settings.initialization = 'failed'; s.snapshot.settings.error = 'Synthetic native menu unavailable'; f.publish(sessionId);
@@ -93,7 +115,7 @@ try {
       const kind = nativeMenu.kind;
       f.calls.push({ action: 'set', workspaceId, sessionId, kind, optionId });
       s.snapshot.settingBusy = true; f.publish(sessionId);
-      await new Promise(resolve => setTimeout(resolve, f.delay));
+      await f.wait('apply');
       s.snapshot.settingBusy = false; s.values[kind] = choice.key;
       if (f.failApply) {
         s.snapshot.settings = { initialization: 'failed', menus: kind === 'model' ? {} : { model: s.snapshot.settings.menus.model }, error: 'Synthetic verification failure' }; f.publish(sessionId);
@@ -114,6 +136,8 @@ try {
   const close = () => page.getByRole('button', { name: '关闭设置菜单', exact: true }).click();
   const refresh = kind => page.getByRole('button', { name: `重新读取${kind === 'effort' ? '推理强度' : '模型'}`, exact: true }).click();
   const calls = () => app.evaluate(() => globalThis.__settingsFixture.calls.length);
+  const hold = key => app.evaluate((_app, key) => globalThis.__settingsFixture.hold(key), key);
+  const release = key => app.evaluate((_app, key) => globalThis.__settingsFixture.release(key), key);
   await page.waitForFunction(() => document.querySelector('[data-setting-kind="model"]')?.textContent.includes('Workspace model α'));
   // A native question takes over the composer while the local rewind picker is open.
   const rewind = page.locator('.rewind-launch');
@@ -146,7 +170,10 @@ try {
   assert.equal(await calls(), 0, 'Initial labels and cached options do not request native menus');
   const tenant = page.locator('[data-setting-menu="model"]').getByRole('option', { name: /Tenant custom β/ });
   const clickedId = await tenant.getAttribute('data-option-id');
+  await hold('apply');
   await tenant.click();
+  await page.waitForFunction(() => document.querySelector('.composer textarea')?.matches(':disabled, [aria-disabled="true"]'));
+  await release('apply');
   await page.waitForFunction(() => document.querySelector('[data-setting-kind="model"]')?.textContent.includes('Tenant custom β') && !document.querySelector('[data-setting-menu]'));
   assert.notEqual(await model.getAttribute('data-current-option-id'), clickedId);
   await page.waitForFunction(() => document.querySelector('[data-setting-kind="effort"]')?.textContent.includes('Focused mode'));
@@ -190,10 +217,11 @@ try {
   }
   const chooser = kind => page.locator(`[data-setting-menu="${kind}"]`);
   await dropMenu('model');
-  await app.evaluate(() => { globalThis.__settingsFixture.delay = 650; });
+  await hold('menu');
   await model.click();
   await chooser('model').getByText('正在读取这台机器的模型列表…').waitFor();
   assert.equal(await composer.isEnabled(), true, 'Reading the model list does not lock the composer');
+  await release('menu');
   await chooser('model').getByRole('option').first().waitFor();
   await close();
   // The breadcrumbs' status tag: replying is shown all the time, quietly (no background, the title's secondary ink,
@@ -293,20 +321,26 @@ try {
   await close();
 
   const beforeSwitch = await calls();
-  // A new chat starts with its first message (the offline fixture answers it).
+  // Start a demo session and verify that the fixture receives its first message once.
   await page.getByRole('button', { name: /^新建对话/ }).first().click();
   await composer.fill('你好');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await page.waitForFunction(original => {
     const id = document.querySelector('.session-row.active')?.getAttribute('data-session-id');
-    return id && id !== original && !document.querySelector('textarea')?.matches(':disabled, [aria-disabled="true"]') && !document.querySelector('.first-message-bar');
+    return id && id !== original && !document.querySelector('.first-message-bar')
+      && document.querySelector('.composer textarea:not(:disabled):not([aria-disabled="true"])')
+      && document.querySelector('[data-setting-kind="model"]')?.textContent.includes('Tenant custom β');
   }, context.sessionId);
   const secondId = await page.locator('.session-row.active').getAttribute('data-session-id');
-  await app.evaluate(() => { globalThis.__settingsFixture.watchDelay = 350; });
+  const sent = () => app.evaluate(() => globalThis.__settingsFixture.sent);
+  const expectedSend = [{ workspaceId: context.workspace.id, sessionId: secondId, text: '你好' }];
+  assert.deepEqual(await sent(), expectedSend);
+  await hold('watch');
   await page.locator(`.session-row[data-session-id="${context.sessionId}"]`).click();
   await page.waitForFunction(() => document.querySelector('.composer textarea')?.matches(':disabled, [aria-disabled="true"]'));
   assert.equal(await composer.isDisabled(), true, 'Sending is disabled until the selected session loads');
   assert.equal(await effort.isDisabled(), true, 'An effort read waits for the selected pane binding');
+  await release('watch');
   await page.waitForFunction(original => document.querySelector('.session-row.active')?.getAttribute('data-session-id') === original && !document.querySelector('textarea')?.matches(':disabled, [aria-disabled="true"]'), context.sessionId);
   assert.match(await model.innerText(), /Workspace model α/); assert.equal(await calls(), beforeSwitch);
   await app.evaluate((_electron, sessionId) => {
@@ -318,14 +352,22 @@ try {
   assert.equal(await chooser('model').locator('[role="option"]:enabled').count(), 2);
   assert.equal(await calls(), beforeSwitch, 'The catalog remains valid after the native ticket lifetime');
   await close();
-  await dropMenu('model'); await model.click();
+  await dropMenu('model');
+  await hold('menu');
+  await model.click();
   await chooser('model').getByText('正在读取这台机器的模型列表…').waitFor();
   await page.locator(`.session-row[data-session-id="${secondId}"]`).click();
-  await page.waitForTimeout(850);
-  assert.match(await model.innerText(), /Workspace model α/);
+  await page.locator(`.session-row.active[data-session-id="${secondId}"]`).waitFor();
+  await model.filter({ hasText: 'Tenant custom β' }).waitFor();
+  assert.equal(await calls(), beforeSwitch + 1);
+  await release('menu');
+  // The catalog that just finished belongs to the previous conversation.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.match(await model.innerText(), /Tenant custom β/);
+  assert.deepEqual(await sent(), expectedSend);
   assert.equal(await page.locator('[data-setting-menu]').count(), 0);
   assert.equal(await composer.isDisabled(), false);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600)); await page.waitForTimeout(150);
+  await resizeWindow(app, page, 900, 600);
   const bounds = await page.locator('form.composer .session-settings').boundingBox(), sendBounds = await page.getByRole('button', { name: '发送消息', exact: true }).boundingBox();
   assert.ok(bounds.x + bounds.width <= sendBounds.x && Math.abs(bounds.y + bounds.height / 2 - sendBounds.y - sendBounds.height / 2) <= 2 && bounds.x >= 0,
     '模型和推理强度在输入框右下角、发送按钮左边，窄窗口内完整可见');

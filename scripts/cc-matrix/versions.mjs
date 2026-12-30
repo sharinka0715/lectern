@@ -39,16 +39,19 @@ export async function registryInfo() {
 }
 
 /** An explicit list (CLI or CC_MATRIX_VERSIONS) or the dist-tag releases. */
-export async function resolveVersions({ list = process.env.CC_MATRIX_VERSIONS } = {}) {
+export async function resolveVersions({ list = process.env.CC_MATRIX_VERSIONS, catalog = process.env.CC_MATRIX_CATALOG } = {}) {
   const requested = (list ?? '').split(/[\s,]+/).filter(Boolean);
-  const info = await registryInfo();
+  // Every shard of a CI run sees the very same selected releases even if npm's
+  // tags move between jobs. It never needs to list all published releases again.
+  const info = catalog ? JSON.parse(catalog) : await registryInfo();
   if (!requested.length) {
     const versions = selectVersions(info.versions, info.distTags);
     if (!versions.length) throw new Error(`none of the dist-tags ${DIST_TAGS.join(', ')} names a published release: ${JSON.stringify(info.distTags)}`);
     return { versions, distTags: info.distTags, explicit: false };
   }
   const versions = requested.map(entry => {
-    const version = info.distTags[entry] ?? entry;
+    const version = Object.hasOwn(info.distTags, entry) ? info.distTags[entry] : entry;
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`Not a release version: ${entry}`);
     if (!info.versions.includes(version)) throw new Error(`Claude Code ${entry} is not published on the configured registry`);
     return version;
   });

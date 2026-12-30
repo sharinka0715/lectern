@@ -10,15 +10,15 @@ test('resolveSessionLayout chooses 3-tier adaptive mode per pane dimensions', ()
   assert.ok(wide.panelWidth >= 400 && wide.panelWidth <= 520);
   assert.equal(wide.panelWidth % 8, 0);
 
-  // 1440px split window (589px pane width, 840px height) => stacked top/bottom
-  const split1440 = resolveSessionLayout({ width: 589, height: 840, panelOpen: true });
-  assert.equal(split1440.mode, 'stack');
-  assert.ok(split1440.panelHeight >= 272 && split1440.panelHeight <= 400);
-  assert.equal(split1440.panelHeight % 8, 0);
+  // Narrow window with a side panel stacked under the conversation.
+  const narrowPane = resolveSessionLayout({ width: 589, height: 840, panelOpen: true });
+  assert.equal(narrowPane.mode, 'stack');
+  assert.ok(narrowPane.panelHeight >= 272 && narrowPane.panelHeight <= 400);
+  assert.equal(narrowPane.panelHeight % 8, 0);
 
-  // 1920px split window with collapsed sidebar (957px pane width) => side-by-side
-  const split1920 = resolveSessionLayout({ width: 957, height: 840, panelOpen: true });
-  assert.equal(split1920.mode, 'side');
+  // Enough horizontal space for the conversation and a side panel.
+  const mediumPane = resolveSessionLayout({ width: 957, height: 840, panelOpen: true });
+  assert.equal(mediumPane.mode, 'side');
 
   // 24px hysteresis around 920px avoids jitter when resizing
   assert.equal(resolveSessionLayout({ width: 904, height: 840, panelOpen: true, previousMode: 'side' }).mode, 'side');

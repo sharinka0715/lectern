@@ -1,5 +1,5 @@
 import { runStart, type ActivityKind, type ActivityState, type SessionActivity } from '../shared/activity';
-import { joinList, t } from '../shared/i18n';
+import { t } from '../shared/i18n';
 import type { JsonRecord } from './jsonl';
 import { compactReceipt, summarizeDirection } from './turn-progress';
 import { isTranscriptTurnStart } from './transcript-store';

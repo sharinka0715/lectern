@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Regenerates the screenshots in docs/images/ that README.md and README.zh-CN.md
-// show. It drives the offline demo (`--demo`: real tmux, the mock Claude from
+// Stages chat, preview, task and sidebar screenshots for review. The READMEs
+// also need a separate quota example. This drives the offline demo (`--demo`: real tmux, the mock Claude from
 // scripts/mock-claude.mjs, no model requests) through Playwright, writes generic
 // sample conversations and project files into the demo's temporary folder, and
 // captures the window at 1440×900 in English and Simplified Chinese.
 //
 //   npm run build
-//   node scripts/readme-screenshots.mjs [--locale en|zh-CN] [--out docs/images]
+//   node scripts/readme-screenshots.mjs [--locale en|zh-CN] [--out test-results/readme-screenshots]
 //
 // Needs tmux, and git for the activity card's changes. On Linux without a display
 // it re-runs itself under xvfb-run. Two touches make the pictures look like a real
@@ -22,13 +22,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron } from './fixtures/electron.mjs';
 import { besideTaskList, closeSide } from './fixtures/side-panel.mjs';
-import { closePane } from './fixtures/split.mjs';
+import { offlineEnv } from './fixtures/offline-env.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
 const locales = option('--locale') ? [option('--locale')] : ['en', 'zh-CN'];
 if (locales.some(locale => !['en', 'zh-CN'].includes(locale))) throw new Error('--locale is en or zh-CN');
-const out = path.resolve(option('--out', 'docs/images'));
+const out = path.resolve(option('--out', 'test-results/readme-screenshots'));
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
@@ -52,7 +52,7 @@ async function launch(locale) {
   const profile = await mkdtemp(path.join(tmpdir(), 'lectern-shots-'));
   // Claude Code keeps background task output in <CLAUDE_CODE_TMPDIR>/claude-<uid>/…; a private one here.
   const taskTmp = await realpath(await mkdtemp(path.join(tmpdir(), 'lectern-shots-tasks-')));
-  const env = { ...process.env, LECTERN_LOCALE: locale, LECTERN_USER_DATA: profile, LECTERN_NODE_BINARY: process.execPath,
+  const env = { ...offlineEnv(process.env, profile), LECTERN_LOCALE: locale, LECTERN_USER_DATA: profile, LECTERN_NODE_BINARY: process.execPath,
     LECTERN_LOG_DIR: path.join(profile, 'logs'), LECTERN_DIAGNOSTIC_CONTENT: '0', LECTERN_SHOW_TEST_WINDOWS: '1', CLAUDE_CODE_TMPDIR: taskTmp,
     TZ: 'UTC' }; // quota reset times show a time zone; keep the machine's own out of the pictures
   for (const name of ['ELECTRON_RUN_AS_NODE', 'LECTERN_DEV_URL', 'TMUX', 'TMUX_PANE']) delete env[name];
@@ -257,7 +257,7 @@ async function prepareProject({ workspace }) {
   await writeTree(workspace.cwd, changes);
 }
 
-// Older conversations in the same folder: history the sidebar lists and a split can open.
+// Older conversations in the same folder, listed in the sidebar.
 async function writeHistory({ workspace, project }, s) {
   const ids = [];
   for (const item of s.history) {
@@ -462,36 +462,6 @@ async function sortingShot({ app, page, workspace }, s, locale) {
   await shoot(page, 'sidebar-sort', locale, 'css');
 }
 
-// Two conversations side by side: drag one from the sidebar onto the right edge.
-async function splitShot(demo, s, locale) {
-  const { page } = demo;
-  const row = await page.locator(`.session-row[data-session-id="${demo.history[0]}"]`).boundingBox();
-  const area = await page.locator('.split-workspace').first().boundingBox();
-  await page.mouse.move(row.x + 40, row.y + row.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(row.x + 52, row.y + row.height / 2 + 1, { steps: 4 });
-  await page.mouse.move(area.x + area.width * 0.55, area.y + area.height * 0.45, { steps: 12 });
-  const zone = page.locator('.split-drop.right');
-  await zone.waitFor();
-  const box = await zone.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 });
-  await page.mouse.up();
-  const secondary = page.locator('.desk-pane[data-view="secondary"]');
-  await secondary.locator('.message-assistant').filter({ hasText: 'request' }).waitFor();
-  await secondary.locator('table').waitFor();
-  // Resume it, so both sides are live, and give the two panes the whole width.
-  await secondary.getByRole('button', { name: tr(locale, '续接会话', 'Resume'), exact: true }).first().click();
-  const settings = page.getByRole('dialog', { name: tr(locale, '续接前设置配置文件', 'Set the configuration file before resuming') });
-  await settings.getByRole('button', { name: tr(locale, '续接', 'Resume'), exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.desk-pane[data-view="secondary"] form.composer textarea')?.matches(':disabled, [aria-disabled="true"]'), null, { timeout: 30_000 });
-  await toggleSidebar(page, locale, false);
-  await settle(page);
-  await shoot(page, 'split', locale);
-  await toggleSidebar(page, locale, true);
-  await closePane(page, 'secondary');
-  await secondary.waitFor({ state: 'detached' });
-}
-
 // A file named in the reply opens in the preview beside the chat.
 async function previewShot(demo, s, locale) {
   const { page } = demo;
@@ -551,14 +521,13 @@ for (const locale of locales) {
     await hideDemoMarks(demo.page);
     await decorateLiveSnapshots(demo, locale);
     await prepareProject(demo);
-    demo.history = await writeHistory(demo, s);
+    await writeHistory(demo, s);
     const main = await writeMainTurn(demo, s);
     log(`${locale}: sample project and conversations written`);
     await chatShot(demo, s, locale);
     await previewShot(demo, s, locale);
     await writeTaskTurn(demo, s, main);
     await tasksShot(demo, s, locale);
-    await splitShot(demo, s, locale);
     await sortingShot(demo, s, locale);
     if (demo.errors.length) throw new Error(`Renderer errors: ${demo.errors.join('; ')}`);
   } catch (error) {

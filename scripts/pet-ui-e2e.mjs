@@ -250,6 +250,10 @@ try {
   assert.equal(windowsFor(app, 'pet.html').length, 0);
   await enabledToggle(preferences).check();
   const pet = await petPage(app);
+  const petWindow = await app.browserWindow(pet);
+  // Electron exposes isFocusable only on macOS and Windows.
+  if (process.platform !== 'linux') assert.equal(await petWindow.evaluate(win => win.isFocusable()), false);
+  assert.equal(await petWindow.evaluate(win => win.isFocused()), false);
   await observePet(pet);
   await expectSprite(pet, 'builtin/folio');
   await closeSettings(preferences);

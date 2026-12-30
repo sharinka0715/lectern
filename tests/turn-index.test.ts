@@ -8,10 +8,28 @@ import type { IndexedFile } from '../src/backend/history-index';
 import { PhysicalHistoryPages } from '../src/backend/physical-history-pages';
 import { TranscriptPages } from '../src/backend/transcript-pages';
 import { Transport } from '../src/backend/transport';
-import { decodeJsonPrefix, opening } from '../src/backend/turn-index';
+import { decodeJsonPrefix, joinTurnScans, opening } from '../src/backend/turn-index';
 import { TranscriptStore } from '../src/core/transcript-store';
 import { MessageDisplay } from '../src/core/message-display';
 import type { Workspace } from '../src/shared/types';
+
+test('large turn scans keep record order across resumed files and stop at the oldest scanned boundary', () => {
+  const record = (offset: number) => ({ uuid: String(offset), offset, prompt: `prompt ${offset}` });
+  const compaction = { uuid: 'boundary', offset: 0 };
+  const old = [record(1), ...Array(180_000).fill(record(2)), record(3)];
+  const recent = [record(4), record(5)];
+  const scans = [{ entries: recent }, { entries: [] }, { entries: old, compaction }];
+  const joined = joinTurnScans(scans);
+  assert.equal(joined.entries.length, 180_004);
+  assert.deepEqual(joined.entries.slice(0, 2), [record(1), record(2)]);
+  assert.deepEqual(joined.entries.slice(-3), [record(3), record(4), record(5)]);
+  assert.deepEqual(joined.compaction, compaction);
+  assert.equal(old.length, 180_002);
+  assert.deepEqual(scans[0].entries, [record(4), record(5)]);
+  const partial = { entries: recent, missing: 'parent-record' };
+  assert.deepEqual(joinTurnScans([partial]), { entries: recent });
+  assert.deepEqual(joinTurnScans([]), { entries: [] });
+});
 
 const SESSION = '11111111-2222-4333-8444-555555555555';
 let next = 0;

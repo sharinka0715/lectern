@@ -221,8 +221,8 @@ try {
   const endTrace = async name => traces.push({ name, ...await page.evaluate(() => window.goalTrace()) });
   const row = id => page.locator(`.session-row[data-session-id="${id}"]`);
   const pane = view => page.locator(`.desk-pane[data-view="${view}"]`);
-  // Only the target has a goal. Put it in each pane using the same sidebar actions as the user.
-  part = 'switch and split fixture';
+  // Only the target has a goal. Open it in another window using the same sidebar actions as the user.
+  part = 'switch windows fixture';
   await page.locator('.new-chat-button').click();
   await send('另一段对话');
   await page.locator('.session-row[aria-current="page"]').waitFor();
@@ -233,7 +233,7 @@ try {
   await row(session.id).click();
   await pausedFrom('transcript').waitFor();
   async function switchAndSplit(source) {
-    part = `switch and split (${source})`;
+    part = `switch windows (${source})`;
     await row(other).click();
     await row(other).and(page.locator('[aria-current="page"]')).waitFor();
     await pill.waitFor({ state: 'detached' });

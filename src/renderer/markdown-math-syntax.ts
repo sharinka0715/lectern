@@ -32,7 +32,6 @@ type TokenizeContext = {
 
 const isLineEnding = (code: Code) => code !== null && code < -2;
 const isSpace = (code: Code) => code === -2 || code === -1 || code === 32;
-const isLineEndingOrSpace = (code: Code) => code !== null && (code < 0 || code === 32);
 const isAsciiLetter = (code: Code) => code !== null && ((code >= 65 && code <= 90) || (code >= 97 && code <= 122));
 
 /** Display math environments natively supported by KaTeX 0.19 in displayMode. */

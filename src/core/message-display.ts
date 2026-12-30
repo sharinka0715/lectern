@@ -9,8 +9,10 @@ import type { TranscriptAttachment } from './transcript-attachments';
 import { JsonlDecoder, type JsonRecord } from './jsonl';
 import { isTranscriptTurnStart, recordRow, TranscriptStore, type TranscriptChange, type TranscriptRow } from './transcript-store';
 import { TranscriptUsage } from './session-telemetry';
-import { alignPreview, extractPreview, matchText, type ScreenPreview } from './screen';
+import { alignPreview, extractPreview, matchText, viewportStatus, type ScreenPreview } from './screen';
 import { diagnostic, getDiagnosticsInfo, summarize } from '../diagnostics';
+import { isDeepStrictEqual } from 'node:util';
+import { JsonArrayDigest } from '../diagnostics/json-array-digest';
 import { t } from '../shared/i18n';
 import { samePrompt } from '../shared/native-prompt';
 import { sameShellCommand, sentShellCommand } from '../shared/shell-command';
@@ -78,6 +80,30 @@ function timingOf(turn: Turn): { timing?: TurnTiming } {
   if (!at || !Number.isFinite(end)) return {};
   const work = !stopped && turn.durations?.size ? [...turn.durations.values()].reduce((sum, ms) => sum + ms, 0) : undefined;
   return { timing: { at, ...(work !== undefined && { workMs: work }), ...(Number.isFinite(start) && end >= start && { wallMs: end - start }), ...(stopped && { stopped }) } };
+}
+
+/** next is a fresh projection. Reuse immutable edges on append or history pagination. */
+export function reuseProjected(previous: ChatMessage[] | undefined, next: ChatMessage[]) {
+  if (!previous) return next;
+  let i = 0;
+  for (; i < previous.length && i < next.length; i++) {
+    if (previous[i] === next[i]) continue;
+    if (!isDeepStrictEqual(previous[i], next[i])) break;
+    next[i] = previous[i];
+  }
+  if (i === previous.length && i === next.length) return previous;
+  // A history rebuild creates new objects for the loaded tail. A repaired
+  // partial row or changed metadata must still cross the wire. In the hot
+  // append path the end IDs differ, so no second deep comparison is needed.
+  if (previous.length < next.length && previous.at(-1)?.id === next.at(-1)?.id) {
+    const offset = next.length - previous.length;
+    for (let j = previous.length - 1; j >= i; j--) {
+      if (previous[j] === next[offset + j]) continue;
+      if (!isDeepStrictEqual(previous[j], next[offset + j])) break;
+      next[offset + j] = previous[j];
+    }
+  }
+  return next;
 }
 
 function digestMessage(message: ChatMessage) {
@@ -157,6 +183,9 @@ export class MessageDisplay {
   private nextTurnIndex = 0;
   private usedTurnIndices = new Set<number>();
   private lastMessageSummaryHash?: string;
+  private summaryDigest = new JsonArrayDigest();
+  private projected?: ChatMessage[];
+  private summarized?: { runId: string; messages: ChatMessage[] };
 
   /** Message IDs: the session's, or one subagent's within it. */
   private readonly idBase: string;
@@ -286,6 +315,8 @@ export class MessageDisplay {
     this.nextTurnIndex = 0;
     this.usedTurnIndices.clear();
     this.lastMessageSummaryHash = undefined;
+    this.summaryDigest = new JsonArrayDigest();
+    this.projected = this.summarized = undefined;
   }
 
   ingestJsonl(chunk: Buffer | string, reset = false, hasOlder?: boolean): void {
@@ -707,6 +738,18 @@ export class MessageDisplay {
   }
 
   ingestScreen(screen: string, viewport?: string): void {
+    const turn = this.foreground;
+    if (viewport !== undefined && (!turn || turn.finished || turn.interrupted)) {
+      const status = viewportStatus(viewport);
+      // A working viewport can reopen a finished answer (stop hooks). Only that
+      // case still needs a prompt anchor in the full, potentially very long capture.
+      if (!turn?.finished || turn.durationComplete || turn.shell || status !== 'working') {
+        this.terminalStatus = status;
+        diagnostic.event('display.preview.skipped', { reason: !turn ? 'no-turn' : turn.finished ? 'canonical-finished' : 'interrupted',
+          turn: turn?.index, status, extraction: 'viewport-only' });
+        return;
+      }
+    }
     this.ingestPreview((userText, known) => extractPreview(screen, userText, known, viewport));
   }
   /** A screen read some other way (Antigravity CLI's, agy/screen.ts): `extract` gets the current
@@ -754,18 +797,28 @@ export class MessageDisplay {
   /** A persisted prompt record of this uuid starts a loaded turn. */
   hasTurn(uuid: string): boolean { return this.turns.some(turn => turn.userUuid === uuid && !turn.optimistic && !!turn.user); }
 
+  /** Immutable rows, shared by snapshots, diagnostics, subagent and handoff readers. */
   getMessages(): ChatMessage[] {
     const messages = this.projectMessages();
     // Not on a cached message: the next page read may load a turn before the compaction.
     if (this.leadingCompaction && messages.length) messages[0] = { ...messages[0], afterCompact: this.leadingCompaction };
-    return messages;
+    // Rebuilding the most recent turn or its compaction marker need not change
+    // the data. Settle reference identity before computing any diagnostic text.
+    this.projected = reuseProjected(this.projected, messages);
+    this.recordMessages(this.projected);
+    return this.projected;
   }
   private projectMessages(): ChatMessage[] {
     const messages: ChatMessage[] = [];
+    const foreground = this.foreground;
+    let following = 1;
     for (let i = 0; i < this.turns.length; i++) {
       const turn = this.turns[i];
-      const isLast = turn === this.foreground;
-      const nextTurn = this.turns.slice(i + 1).find(item => !item.optimistic);
+      const isLast = turn === foreground;
+      // Never copy the remaining history to find the next persisted timestamp.
+      following = Math.max(following, i + 1);
+      while (this.turns[following]?.optimistic) following++;
+      const nextTurn = this.turns[following];
       const nextTurnAt = nextTurn ? (nextTurn.user?.timestamp ?? nextTurn.timestamp) : undefined;
       const cached = !isLast && nextTurn && this.settledMessages.get(turn);
       if (cached) { messages.push(...cached); continue; }
@@ -798,9 +851,11 @@ export class MessageDisplay {
       messages.push({
         id: `${this.idBase}:turn:${turn.index}:assistant`,
         role: 'assistant',
-        ...(turn.taskNotifications?.length ? { taskNotifications: turn.taskNotifications } : {}),
-        ...(turn.peerMessages?.length ? { peerMessages: turn.peerMessages } : {}),
-        ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+        // These three lists grow in place (a repeated goal check also replaces the last entry).
+        // A published message is an immutable IPC and diagnostic base, never a live view of Turn.
+        ...(turn.taskNotifications?.length ? { taskNotifications: turn.taskNotifications.slice() } : {}),
+        ...(turn.peerMessages?.length ? { peerMessages: turn.peerMessages.slice() } : {}),
+        ...(turn.attachments?.length ? { attachments: turn.attachments.slice() } : {}),
         ...(stopped ? { interrupted: true } : {}),
         text,
         tools,
@@ -815,18 +870,26 @@ export class MessageDisplay {
       });
       if (!isLast && nextTurn) this.settledMessages.set(turn, messages.slice(start));
     }
-    if (!getDiagnosticsInfo().enabled) return messages;
+    return messages;
+  }
+
+  private recordMessages(messages: ChatMessage[]) {
+    const { enabled, runId } = getDiagnosticsInfo();
+    if (!enabled) { this.summarized = undefined; return; }
+    if (this.summarized?.messages === messages && this.summarized.runId === runId) return;
+    if (this.summarized?.runId !== runId) this.lastMessageSummaryHash = undefined;
+    this.summarized = { runId, messages };
     const state = messages.map(message => {
       const digest = this.messageDigests.get(message) ?? digestMessage(message);
       this.messageDigests.set(message, digest);
       return digest;
     });
-    const stateHash = summarize(JSON.stringify(state)).sha256;
+    const stateHash = this.summaryDigest.measure(state).sha256;
     if (this.lastMessageSummaryHash !== stateHash) {
-      diagnostic.event('display.messages.changed', { messages: state, stateHash });
+      diagnostic.event('display.messages.changed', { messages: state.slice(-8), stateHash,
+        messageCount: state.length, messageSummaryOffset: Math.max(0, state.length - 8) });
       this.lastMessageSummaryHash = stateHash;
     }
-    return messages;
   }
 
   private toolsInOrder(turn: Turn): ToolBlock[] {
@@ -871,13 +934,11 @@ export class MessageDisplay {
       const part = parts[i];
       const at: ReplyPosition = { textOffset: textLength, toolsBefore: toolCount, notificationsBefore: part.noticesBefore ?? 0 };
       const newTools = part.tools.filter(tool => !seen.has(tool.id));
-      const newToolIds = newTools.filter(tool => !tool.thought).map(tool => tool.id);
-      const partWork = part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
       if (part.agyStep === 'process') {
         const first = !opened && !at.textOffset && !at.notificationsBefore;
         open ??= { from: first ? { textOffset: 0, toolsBefore: 0, notificationsBefore: 0 } : at, ...(part.at && { startedAt: part.at }), work: false, toolIds: [] };
-        open.work ||= partWork;
-        open.toolIds.push(...newToolIds);
+        open.work ||= part.tools.some(tool => !tool.thought && tool.name !== 'TodoWrite');
+        for (const tool of newTools) if (!tool.thought) open.toolIds.push(tool.id);
         opened = true;
       } else if (part.agyStep === 'answer') {
         const isLast = i === parts.length - 1, nb = part.noticesBefore ?? 0;

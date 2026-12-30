@@ -96,6 +96,7 @@ export interface FakeCodex {
   /** The other faked endpoints (catalog, usage, accounts, plugins, MCP, WebSocket attempts, TLS ends). */
   others: FakeRecord[];
   release(gate: string): void;
+  waiting(gate: string): number;
   setQuota(quota: Quota | null): void;
   /** Refresh tokens refused (each used one, with `rotate`); accounts whose workspace check answers 401; the refreshes answered. */
   revoked: Set<string>;

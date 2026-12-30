@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n";
 import { memo } from "react";
 import { Bug, ChartColumn, CircleHelp, MessagesSquare, Settings, Sparkles } from "lucide-react";
 import type { AgentKind } from "./desktop-state";
@@ -34,6 +35,7 @@ interface Props {
  * diagnostics, release notes and the app version at the bottom. The views are a vertical tab list (arrow keys move
  * between them). */
 export const ActivityBar = memo(function ActivityBar({ agent, merged = false, sidebarOpen, settingsOpen = false, usageOpen = false, version, onSelect, onAll, onUsage, onSettings, onGuide, onDiagnostics, onReleaseNotes }: Props) {
+  useLocale();
   return (
     <nav className="activity-bar" aria-label={t('workbench.activityBar')}>
       {merged ? <div className="activity-bar-views" role="tablist" aria-orientation="vertical" aria-label={t('app.agentTabs')}>

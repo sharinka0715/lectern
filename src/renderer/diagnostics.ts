@@ -3,6 +3,7 @@ import type { RendererDiagnostic, SessionSnapshot } from "../shared/types";
 let context: { workspaceId?: string; sessionId?: string } = {};
 let installed = false;
 let previousSignature = "";
+let previousMessages: WeakRef<SessionSnapshot["messages"]> | undefined;
 let lastRenderReport = 0;
 let pendingRender: RendererDiagnostic | undefined;
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
@@ -68,31 +69,21 @@ function flushRenderReport() {
 
 /** Called after React commits a snapshot. Raw text is captured by the main process only. */
 export function reportSnapshotApplied(snapshot: SessionSnapshot) {
-  const signature = [
-    snapshot.workspaceId,
-    snapshot.sessionId,
-    snapshot.paneId,
-    snapshot.status,
-    ...snapshot.messages.map((message) =>
-      [
-        message.id,
-        message.role,
-        message.source,
-        message.status,
-        message.text.length,
-        ...message.tools.map((tool) =>
-          [
-            tool.id,
-            tool.input.length,
-            tool.result?.length ?? -1,
-            tool.isError,
-          ].join(":"),
-        ),
-      ].join(":"),
-    ),
-  ].join("|");
-  if (signature === previousSignature) return;
+  // The wire restores the same immutable array on status-only updates, even for a very
+  // long conversation. Don't build a multi-megabyte string or retain a closed transcript.
+  const signature = JSON.stringify([snapshot.workspaceId, snapshot.sessionId, snapshot.paneId,
+    snapshot.status, !!snapshot.error, !!snapshot.notice]);
+  if (signature === previousSignature && previousMessages?.deref() === snapshot.messages) return;
   previousSignature = signature;
+  previousMessages = new WeakRef(snapshot.messages);
+  let userCount = 0, assistantCount = 0, toolCount = 0, totalCharacters = 0, previewCharacters = 0;
+  for (const message of snapshot.messages) {
+    if (message.role === "user") userCount++;
+    if (message.role === "assistant") assistantCount++;
+    toolCount += message.tools.length;
+    totalCharacters += message.text.length;
+    if (message.source === "preview") previewCharacters += message.text.length;
+  }
   const lastMessage = snapshot.messages.at(-1);
   pendingRender = {
     kind: "render",
@@ -104,22 +95,7 @@ export function reportSnapshotApplied(snapshot: SessionSnapshot) {
       status: snapshot.status,
       paneId: snapshot.paneId,
       messageCount: snapshot.messages.length,
-      userCount: snapshot.messages.filter((message) => message.role === "user")
-        .length,
-      assistantCount: snapshot.messages.filter(
-        (message) => message.role === "assistant",
-      ).length,
-      toolCount: snapshot.messages.reduce(
-        (count, message) => count + message.tools.length,
-        0,
-      ),
-      totalCharacters: snapshot.messages.reduce(
-        (count, message) => count + message.text.length,
-        0,
-      ),
-      previewCharacters: snapshot.messages
-        .filter((message) => message.source === "preview")
-        .reduce((count, message) => count + message.text.length, 0),
+      userCount, assistantCount, toolCount, totalCharacters, previewCharacters,
       recentMessageIds: snapshot.messages
         .slice(-12)
         .map((message) => message.id)

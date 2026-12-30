@@ -6,15 +6,14 @@ import { focusSettingsSearch, openSettingsTab, openUsageTab } from "./settings-n
 import { defaultPetPreferences } from "../shared/pet";
 import { WindowTitlebar } from "./WindowTitlebar";
 import { SplitWorkspace } from "./SplitWorkspace";
-import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeSplit, closeTabsOutside, currentWindowId, desktopState, focusChat, forgetProject, initWindowBootstrap, isSpecialTab, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, receiveTabState, reloadDesktopThemePreferences, removeTabByTarget, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, sidePanelFor, SPECIAL_TAB_WORKSPACE, specialTabKind, splitChat, unfocusedChat, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
+import { archiveKey, archiveSession, chatTabIn, closeChatTab, closeChatTabs, closeTabsOutside, conversationPanelsKey, currentWindowId, desktopState, focusChat, forgetProject, initWindowBootstrap, isSpecialTab, keepChatTab, keepChatTabs, openChat, orderProjects, pruneSidebarFolds, receiveTabState, reloadDesktopThemePreferences, removeTabByTarget, retitleTabs, sameChat, setDesktop, setSidebarFolds, showChat, shownIn, sidebarFoldsKept, sidebarGroups, sidebarMerged, sidePanel, sidePanelFor, SPECIAL_TAB_WORKSPACE, specialTabKind, updateSidePanel, useDesktopState, type AgentKind, type ChatTarget } from "./desktop-state";
 import { closedSide } from "./tabs/side-layout";
 import { sessionScopeKey } from "./tabs/session-layout";
-import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections } from "./sidebar-merge";
+import { draftMember, editMember, folderGroups, groupOf, groupOpen, mergedConnections, newestSession } from "./sidebar-merge";
 import { SidebarLayoutPrompt } from "./SidebarLayoutPrompt";
-import { compareSidebarSessions } from "./sidebar-status";
-import { tabLabel, tabTitle } from "./chat-tabs";
+import { tabLabel } from "./chat-tabs";
 import { computeHoverSlotIndex } from "./tabs/tab-drag-math";
-import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, Rows2, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
+import { ChartColumn, Columns2, Download, Laptop, Moon, PanelLeft, ScrollText, Search, Settings2, Sparkles, Sun, SunMoon } from "lucide-react";
 import { CollapseAllIcon } from "./CollapseAllIcon";
 import { HarnessSwitch, type HarnessView } from "./HarnessSwitch";
 import { ServerPlusIcon } from "./ServerPlusIcon";
@@ -114,7 +113,7 @@ import { sshOnly } from "../shared/supported-targets";
 import { TooltipHost, tip } from "./Tooltip";
 import "./tooltip.css";
 import { machineKey, machineName, workspaceMachines, type WorkspaceMachine } from "./workspace-machines";
-import { AgentContext, CLI_DISPLAY, agentConnections, agentField, agentLabel, agentWorkspaces, useAgentWords, workspaceAgent } from "./agents";
+import { AgentContext, CLI_DISPLAY, agentConnections, agentField, agentLabel, agentWorkspaces, workspaceAgent } from "./agents";
 import { CliSwitch } from "./CliSwitch";
 import { taskPlacement } from "./turn-tasks";
 import { checkHostTools, ensureHostTools, hostMissing, hostToolsStatus, useHostTools } from "./host-tools";
@@ -122,7 +121,7 @@ import { AgyVersion, CodexVersion, HostCheckFailed, HostToolsNotice, OutdatedCla
 import { isMissingToolsError, machineParams, toolList } from "../shared/host-tools";
 import { LecternMark } from "./LecternMark";
 import { ResizableSidebar } from "./ResizableSidebar";
-import { renameTreeSession, useWorkspaceTree } from "./useWorkspaceTree";
+import { renameTreeSession, useSidebarSnapshot, useWorkspaceTree } from "./useWorkspaceTree";
 import { SessionSettings } from "./SessionSettings";
 import { SessionTelemetryDisplay } from "./SessionTelemetryDisplay";
 import { AccountDialogHost } from "./AccountSwitchDialog";
@@ -149,7 +148,7 @@ import { defaultSettingsFileFor } from "../shared/launch-defaults";
 import { defaultSettingsFilesState, loadDefaultSettingsFiles, useDefaultSettingsFiles } from "./default-settings-files";
 import { outgoingDelivered, showsOutgoing, startOutgoing, withOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { sessionSidebarState } from "./sidebar-status";
-import { CompletionSoundTracker, playCompletionSound, type CompletionTrackInput } from "./completion-sound";
+import { completionFolders, CompletionSoundTracker, playCompletionSound, type CompletionTrackInput } from "./completion-sound";
 import { snapshotCompletionMeta } from "../shared/completion-meta";
 import { markLiveCompletionUnread, syncTreeReceiptsFromStorage } from "./sidebar-receipts";
 import { HistoryImportDialog } from "./HistoryImportDialog";
@@ -253,7 +252,7 @@ function closeFocusedTab() {
 }
 
 export default function App() {
-  // A split can promote a conversation to the other pane during its resume.
+  // A resume can outlive the selection that started it.
   const [resumes, setResumes] = useState<ReadonlyMap<string, ResumeState>>(() => new Map());
   const setResume = useCallback((scope: string, status?: ResumeState) => {
     setResumes(current => {
@@ -339,18 +338,25 @@ function ChatPane({ view, resumes, setResume }: {
     if (primary && info.sidebarLayout && !desktopState().sidebarLayout) setDesktop({ sidebarLayout: info.sidebarLayout });
   }, [primary, info.sidebarLayout]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const workspacesById = useMemo(() => new Map(workspaces.map(ws => [ws.id, ws])), [workspaces]);
   useLayoutEffect(() => {
     if (primary && loaded) artifactReferences.syncWorkspaces(workspaces);
   }, [primary, loaded, workspaces]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [snapshot, setSnapshot] = useState<SessionSnapshot>();
-  const [otherSnapshot, setOtherSnapshot] = useState<SessionSnapshot>();
   const activityScope = JSON.stringify([workspaceId, sessionId]);
   const [activityChoice, setActivityChoice] = useState<{ scope: string; open: boolean }>();
   const sessionActivity = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.activity ?? [] : [];
   // Foreground shells appear in the transcript, as in Claude Code; background ones here.
-  const items = useMemo(() => panelActivities(sessionActivity), [sessionActivity]);
+  // IPC creates a new array even when the task list hasn't changed. A fresh overlay would
+  // otherwise make ConversationTranscript reconcile every row on every heartbeat.
+  const previousItems = useRef<ReturnType<typeof panelActivities>>([]);
+  const items = useMemo(() => {
+    const next = panelActivities(sessionActivity);
+    if (!sameValue(previousItems.current, next)) previousItems.current = next;
+    return previousItems.current;
+  }, [sessionActivity]);
   const shellScreen = snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.viewport ?? snapshot.screen : '';
   // The previous map while the shells are the same: a new one changes the context under every message of the
   // conversation (React then looks through all of them), and the activity is new with every snapshot.
@@ -365,14 +371,14 @@ function ChatPane({ view, resumes, setResume }: {
   const activeCount = items.filter(item => item.status === "running").length;
   // The floating activity card opens by itself where it fits; the user's choice wins for this chat.
   const activityAsked = activityChoice?.scope === activityScope ? activityChoice.open : undefined;
-  const [activityShown, setActivityShown] = useState(false);
   const activityAttachments = useMemo(() => {
     const seen = new Set<string>();
     return (snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId ? snapshot.messages : [])
       .flatMap(message => message.attachments ?? []).filter(file => !seen.has(file.id) && !!seen.add(file.id));
   }, [snapshot?.messages, snapshot?.workspaceId, snapshot?.sessionId, workspaceId, sessionId]);
   // A finished turn may have changed the repository.
-  const activityRefresh = `${snapshot?.status === 'working' ? 'working' : 'idle'}:${snapshot?.messages.at(-1)?.id ?? ''}`;
+  // Multiple tool messages can arrive seconds apart during a single reply.
+  const activityRefresh = snapshot?.status === 'working' ? undefined : snapshot?.messages.at(-1)?.id ?? '';
   const [actionBusy, setBusy] = useState(false);
   /** The folder whose new chat failed to start with full access (refused as root, consent declined): its error
    * banner offers a usual start, as a resume's offers a usual resume. */
@@ -411,7 +417,8 @@ function ChatPane({ view, resumes, setResume }: {
     }
   };
   // Per-conversation side panel & 3-tier adaptive layout measured on this pane's `.conversation-surface`.
-  const panel = useRightPanelState({ workspace: workspaces.find(item => item.id === workspaceId), workspaceId, sessionId, view, items,
+  const workspace = workspacesById.get(workspaceId);
+  const panel = useRightPanelState({ workspace, workspaceId, sessionId, view, items,
     listed: snapshot?.workspaceId === workspaceId && snapshot.sessionId === sessionId && !!snapshot.subagentsListed });
   const surfaceRef = useRef<HTMLDivElement>(null);
   const panelLayout = useSessionLayout(surfaceRef, panel.panel);
@@ -469,6 +476,7 @@ function ChatPane({ view, resumes, setResume }: {
   workspacesRef.current = workspaces;
   const {
     states: workspaceStates,
+    discoveryStates,
     expanded: expandedWorkspaces,
     readable: windowReadable,
     refresh,
@@ -482,9 +490,9 @@ function ChatPane({ view, resumes, setResume }: {
     // Keep folders open in this window or any background Lectern window on the fast scan cadence.
     [...new Set([
       workspaceId || prefs.panes.primary?.workspaceId,
-      prefs.split ? prefs.panes.secondary?.workspaceId : undefined,
       ...windowRoster.flatMap(entry => entry.tabs.map(tab => tab.workspaceId)),
     ].filter((id): id is string => !!id && id !== SPECIAL_TAB_WORKSPACE))]);
+  const sidebarSnapshot = useSidebarSnapshot(snapshot, workspaceStates);
   const discovery = workspaceStates[workspaceId]?.data;
   const workspaceError = workspaceStates[workspaceId]?.error;
   const loading = workspaceStates[workspaceId]?.loading ?? false;
@@ -497,6 +505,13 @@ function ChatPane({ view, resumes, setResume }: {
    * a new one when it is opened afresh or reloaded. */
   const slots = useRef<TranscriptSlots>(new Map());
   const transcriptKeys = useRef(new Map<string, string>());
+  const tabKeys = useMemo(() => new Set(prefs.tabs[view].map(tab => archiveKey(tab.workspaceId, tab.sessionId))), [prefs.tabs, view]);
+  useEffect(() => {
+    for (const chat of transcriptKeys.current.keys()) {
+      if (!tabKeys.has(chat) && chat !== archiveKey(selected.current.workspaceId, selected.current.sessionId))
+        transcriptKeys.current.delete(chat);
+    }
+  }, [tabKeys]);
   const chatKey = workspaceId && sessionId ? archiveKey(workspaceId, sessionId) : undefined;
   const transcriptKey = chatKey ? transcriptKeys.current.get(chatKey) ?? `${chatKey}\n${selectionGeneration}` : `pane\n${selectionGeneration}`;
   const snapshotShown = !!snapshot && snapshot.workspaceId === workspaceId && snapshot.sessionId === sessionId;
@@ -505,18 +520,16 @@ function ChatPane({ view, resumes, setResume }: {
     dockKey?: string; dockQuiet?: string;
     loadEarlier?: (cursor: string) => Promise<void>; loadThroughTurn?: (uuid: string) => Promise<void> }> | undefined : undefined;
   const snapshotRevision = useRef(0);
-  const workspace = workspaces.find((item) => item.id === workspaceId);
   // Codex, Antigravity: the account the machine's CLI uses (the status line's chip and its latest usage).
   const machineAccount = useMachineAccount(workspace);
   const disconnected = workspace?.kind === "ssh" && machineDisconnected(workspace);
-  const primaryWorkspace = workspaces.find(item => item.id === prefs.panes.primary?.workspaceId);
+  const primaryWorkspace = workspacesById.get(prefs.panes.primary?.workspaceId ?? "");
   const session = discovery?.sessions.find((item) => item.id === sessionId);
   // Each tab keeps its conversation's title for the next start (the window's one list of folders does it).
   useEffect(() => {
-    if (primary) retitleTabs(chat => workspaceStates[chat.workspaceId]?.data?.sessions.find(item => item.id === chat.sessionId)?.title);
-  }, [primary, workspaceStates]);
+    if (primary) retitleTabs(chat => discoveryStates[chat.workspaceId]?.data?.sessions.find(item => item.id === chat.sessionId)?.title);
+  }, [primary, discoveryStates]);
   // Until the folder is read (after a restart): the title the tab was last given, not 「新对话」.
-  const chatTitle = session?.title || (sessionId ? tabTitle(prefs, { workspaceId, sessionId, title: "" }) : "");
   const hasHandoff = !!session?.historySourceIds?.length;
   useEffect(() => { setHandoffScope(undefined); }, [workspaceId, sessionId, hasHandoff]);
   const paneId = snapshot ? snapshot.paneId : session?.paneId;
@@ -645,12 +658,15 @@ function ChatPane({ view, resumes, setResume }: {
     [snapshot?.messages, outgoingScope, outgoing]);
   // The messages that did not change keep their objects across snapshots (stable-messages.ts): only those that
   // did render again.
-  const keptMessages = useRef<ChatMessage[] | undefined>(undefined);
+  const keptMessages = useRef<{ source?: ChatMessage[]; shown?: ChatMessage[] }>({});
   // Back on a kept transcript: its messages until the snapshot is in, then the snapshot's that did not change keep their objects.
   const keptMessageList = keptTranscript?.props.messages;
   const shownMessages = useMemo(() => {
     const next = stopShown(displayedMessages, stopIntent, outgoingScope);
-    return keptMessages.current = !next && keptMessageList ? keptMessageList : reuseMessages(keptMessages.current, next);
+    const { source, shown } = keptMessages.current;
+    const result = !next && keptMessageList ? keptMessageList : reuseMessages(shown, next, source);
+    keptMessages.current = { source: next, shown: result };
+    return result;
   }, [displayedMessages, stopIntent, outgoingScope, keptMessageList]);
   useEffect(() => {
     if (outgoing && outgoing.scope === outgoingScope && outgoingDelivered(snapshot?.messages, outgoing)) setOutgoing(undefined);
@@ -856,6 +872,8 @@ function ChatPane({ view, resumes, setResume }: {
       const revision = snapshotRevision.current;
       const switching = selected.current.workspaceId !== wsId || selected.current.sessionId !== id;
       if (switching || reload) resumedSelection.current = request;
+      const waiting = () => sessionRequest.current === request && snapshotRevision.current === revision &&
+        selected.current.workspaceId === wsId && selected.current.sessionId === id;
       // Back to a tab: its kept transcript. Opened afresh or reloaded: a new one.
       if (reload || !switching || !transcriptKeys.current.has(archiveKey(wsId, id))) transcriptKeys.current.set(archiveKey(wsId, id), `${archiveKey(wsId, id)}\n${request}`);
       selected.current = { workspaceId: wsId, sessionId: id };
@@ -887,21 +905,14 @@ function ChatPane({ view, resumes, setResume }: {
             machineName(targetWorkspace, "", desktopState().connections));
           if (sessionRequest.current !== request) return;
         }
-        const next = await (reload ? window.desktop.reloadSession(wsId, id, view) : window.desktop.watchSession(wsId, id, view));
-        if (
-          sessionRequest.current === request &&
-          snapshotRevision.current === revision &&
-          selected.current.workspaceId === wsId &&
-          selected.current.sessionId === id
-        )
-          setSnapshot(next);
+        const reply = await (reload ? window.desktop.reloadSession(wsId, id, view, "events")
+          : window.desktop.watchSession(wsId, id, view, "events"));
+        if (waiting()) {
+          const next = reply ?? await window.desktop.readWatchedSnapshot(wsId, id, view);
+          if (waiting()) setSnapshot(next);
+        }
       } catch (e) {
-        if (
-          sessionRequest.current === request &&
-          snapshotRevision.current === revision &&
-          selected.current.workspaceId === wsId &&
-          selected.current.sessionId === id
-        ) {
+        if (waiting()) {
           setError(errorText(e));
           setOpenFailure({ chat: archiveKey(wsId, id), message: errorText(e) });
         }
@@ -1024,9 +1035,6 @@ function ChatPane({ view, resumes, setResume }: {
         if (alive) setError(errorText(e));
       });
     const handleSnapshot = (next: SessionSnapshot) => {
-      const secondary = desktopState().panes.secondary;
-      if (primary && desktopState().split && secondary?.workspaceId === next.workspaceId && secondary.sessionId === next.sessionId)
-        setOtherSnapshot(next);
       if (
         next.workspaceId === selected.current.workspaceId &&
         next.sessionId === selected.current.sessionId
@@ -1055,8 +1063,11 @@ function ChatPane({ view, resumes, setResume }: {
   }, [primary, loaded, info.demo]);
   // The conversations open in tabs keep their readers in the main process (SessionViews.setOpenChats): read in the
   // background, shown again at once; a closed tab lets its reader go. The demo leaves other folders' tabs out.
-  const openChats = JSON.stringify((prefs.split ? [...prefs.tabs.primary, ...prefs.tabs.secondary] : prefs.tabs.primary)
-    .filter(tab => tab.sessionId && workspaces.some(item => item.id === tab.workspaceId)).map(tab => [tab.workspaceId, tab.sessionId]));
+  const allTabs = useMemo(() => prefs.split ? [...prefs.tabs.primary, ...prefs.tabs.secondary] : prefs.tabs.primary,
+    [prefs.split, prefs.tabs.primary, prefs.tabs.secondary]);
+  const openChats = useMemo(() => JSON.stringify(allTabs
+    .filter(tab => tab.sessionId && workspacesById.has(tab.workspaceId)).map(tab => [tab.workspaceId, tab.sessionId])),
+    [allTabs, workspacesById]);
   useEffect(() => {
     if (!primary || !loaded) return;
     const chats = (JSON.parse(openChats) as [string, string][]).map(([workspaceId, sessionId]) => ({ workspaceId, sessionId }));
@@ -1064,11 +1075,9 @@ function ChatPane({ view, resumes, setResume }: {
   }, [primary, loaded, openChats, workspaces]);
   // Multi-window coordination: report this window's open tabs, listen for cross-window transfers & shared state edits.
   const windowTabSummaries = useMemo<WindowTabSummary[]>(() => {
-    const allTabs = prefs.split ? [...prefs.tabs.primary, ...prefs.tabs.secondary] : prefs.tabs.primary;
-    const byId = new Map(workspaces.map(item => [item.id, item]));
     return allTabs.map(tab => {
-      const ws = byId.get(tab.workspaceId);
-      const sess = tab.sessionId ? workspaceStates[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
+      const ws = workspacesById.get(tab.workspaceId);
+      const sess = tab.sessionId ? discoveryStates[tab.workspaceId]?.data?.sessions.find(item => item.id === tab.sessionId) : undefined;
       return {
         workspaceId: tab.workspaceId,
         sessionId: tab.sessionId,
@@ -1077,8 +1086,8 @@ function ChatPane({ view, resumes, setResume }: {
         ...(tab.special ? { special: tab.special } : {}),
       };
     });
-  }, [prefs.split, prefs.tabs.primary, prefs.tabs.secondary, workspaces, workspaceStates]);
-  const windowTabSig = JSON.stringify(windowTabSummaries);
+  }, [allTabs, workspacesById, discoveryStates]);
+  const windowTabSig = useMemo(() => JSON.stringify(windowTabSummaries), [windowTabSummaries]);
   useEffect(() => {
     if (!primary || !loaded) return;
     void window.desktop.reportWindowTabs?.(JSON.parse(windowTabSig) as WindowTabSummary[]).catch(() => {});
@@ -1127,7 +1136,8 @@ function ChatPane({ view, resumes, setResume }: {
     });
     const onStorage = (event: StorageEvent) => {
       if (!event.key) return;
-      if (event.key.startsWith("lectern.desktop.") || event.key.startsWith("lectern.conversation-panels.")) {
+      // Shared desktop preferences already arrive through installThemeRuntime.
+      if (event.key === conversationPanelsKey) {
         reloadDesktopThemePreferences();
       } else if (event.key.startsWith("lectern.sidebar-receipts.v2:")) {
         syncTreeReceiptsFromStorage(event.key);
@@ -1176,23 +1186,35 @@ function ChatPane({ view, resumes, setResume }: {
       });
     });
   }, [primary]);
+  // Index the visible sessions once per discovery or tab change. A streamed delta in an
+  // unchanged view cannot change the state of thousands of unrelated history rows.
+  const completionScope = useMemo(() => {
+    const ws = snapshot && workspacesById.get(snapshot.workspaceId);
+    const entry = snapshot && discoveryStates[snapshot.workspaceId];
+    const session = entry?.data?.sessions.find(item => item.id === snapshot?.sessionId);
+    const visible = ws && session ? [{ ws, session, entry }] : [];
+    return { byId: workspacesById, visible, discoveries: discoveryStates, observations: soundObservations,
+      resumes, workspaceId: snapshot?.workspaceId, sessionId: snapshot?.sessionId };
+  }, [workspacesById, discoveryStates, snapshot?.workspaceId, snapshot?.sessionId, soundObservations, resumes]);
+  const previousScope = useRef<typeof completionScope | undefined>(undefined);
   const isAudioHost = primary && (!windowRoster.length || windowRoster[0].windowId === currentWindowId());
   useEffect(() => {
     if (!primary || !loaded) return;
     const inputs: CompletionTrackInput[] = [];
     const seen = new Set<string>();
-    const wsById = new Map(workspaces.map(w => [w.id, w]));
-    const visibleSnaps = [snapshot, otherSnapshot];
+    const scanned = completionFolders(previousScope.current, completionScope);
+    previousScope.current = completionScope;
+    const wsById = completionScope.byId;
     const nowMs = Date.now();
     const clearedSwitch: string[] = [];
     const clearedAction: string[] = [];
-    const pushSession = (ws: Workspace, session: SessionInfo, scanError?: string, unread?: boolean) => {
+    const pushSession = (ws: Workspace, session: SessionInfo, scanError?: string) => {
       const key = archiveKey(ws.id, session.id);
       if (seen.has(key)) return;
       seen.add(key);
-      const liveSnap = visibleSnaps.find(item => item?.workspaceId === ws.id && item.sessionId === session.id);
+      const liveSnap = snapshot?.workspaceId === ws.id && snapshot.sessionId === session.id ? snapshot : undefined;
       const observation = soundObservations.get(key);
-      const state = sessionSidebarState(session, { snapshot: liveSnap, observation, scanError, unread, agent: ws.agent });
+      const state = sessionSidebarState(session, { snapshot: liveSnap, observation, scanError, agent: ws.agent });
       const liveMeta = liveSnap ? snapshotCompletionMeta(liveSnap) : undefined;
       const interrupted = liveMeta?.interrupted ?? observation?.interrupted === true;
       const goalActive = liveMeta?.goalActive ?? observation?.goalActive ?? session.goalActive === true;
@@ -1230,25 +1252,29 @@ function ChatPane({ view, resumes, setResume }: {
         suppressTransition,
       });
     };
-    for (const ws of workspaces) {
-      const entry = workspaceStates[ws.id];
+    if (scanned && !scanned.has(snapshot?.workspaceId ?? "")) {
+      for (const { ws, session, entry } of completionScope.visible)
+        pushSession(ws, session, entry?.error);
+    }
+    if (scanned?.size !== 0) for (const ws of workspaces) {
+      if (scanned && !scanned.has(ws.id)) continue;
+      const entry = discoveryStates[ws.id];
       for (const session of entry?.data?.sessions ?? []) {
-        pushSession(ws, session, entry?.error, entry?.unreadSessionIds?.has(session.id));
+        pushSession(ws, session, entry?.error);
       }
     }
-    for (const liveSnap of visibleSnaps) {
-      const ws = liveSnap ? wsById.get(liveSnap.workspaceId) : undefined;
-      if (ws && liveSnap?.sessionId) {
-        pushSession(ws, { id: liveSnap.sessionId, title: "", mapping: "exact", paneId: liveSnap.paneId });
-      }
+    if (snapshot?.sessionId) {
+      const ws = wsById.get(snapshot.workspaceId);
+      if (ws) pushSession(ws, { id: snapshot.sessionId, title: "", mapping: "exact", paneId: snapshot.paneId });
     }
-    for (const [key, obs] of soundObservations) {
+    if (scanned?.size !== 0) for (const [key, obs] of soundObservations) {
       if (seen.has(key)) continue;
       const [wsId, sid] = key.split("\n");
+      if (scanned && !scanned.has(wsId)) continue;
       const ws = wsById.get(wsId);
       if (ws && sid) pushSession(ws, { id: sid, title: "", mapping: "exact", paneId: obs.paneId });
     }
-    const events = soundTrackerRef.current!.observe(inputs, { enabled: true, ready: loaded });
+    const events = soundTrackerRef.current!.observe(inputs, { enabled: true, ready: loaded, scanned });
     for (const k of clearedSwitch) switchingChatsRef.current.delete(k);
     for (const k of clearedAction) actionSettlingRef.current.delete(k);
     for (const event of events) {
@@ -1262,7 +1288,7 @@ function ChatPane({ view, resumes, setResume }: {
         reportDiagnostic({ kind: "action", message: "completion sound played", workspaceId: wsId, sessionId: sid, data: { cli: event.cli } });
       }
     }
-  }, [primary, loaded, workspaces, workspaceStates, soundObservations, snapshot, otherSnapshot, resumes, prefs.completionSound, prefs.active, isAudioHost, windowReadable, readingChat, view]);
+  }, [primary, loaded, completionScope, snapshot, prefs.completionSound, prefs.active, isAudioHost, windowReadable, readingChat, view]);
   // Settings / Usage focus mode: temporarily collapse the project sidebar while viewing a full-page Settings or Usage tab.
   const activeSpecialTab = primary ? specialTabKind(prefs.panes[prefs.split ? prefs.active : "primary"]) : undefined;
   const sidebarBeforeSpecial = useRef<boolean | null>(null);
@@ -1363,13 +1389,15 @@ function ChatPane({ view, resumes, setResume }: {
     if (snapshot) reportSnapshotApplied(snapshot);
   }, [snapshot]);
 
-  async function loadEarlierMessages(cursor: string) {
+  async function loadHistory(read: () => Promise<SessionSnapshot | undefined>) {
     const revision = snapshotRevision.current;
     const stillSelected = () => sessionRequest.current === selectionGeneration &&
       selected.current.workspaceId === workspaceId && selected.current.sessionId === sessionId;
-    if (!stillSelected()) return;
+    if (!stillSelected() || !workspaceId || !sessionId) return;
     try {
-      const next = await window.desktop.loadEarlierMessages(workspaceId, sessionId, cursor, prefs.historyPageMiB);
+      const reply = await read();
+      if (!stillSelected() || snapshotRevision.current !== revision) return;
+      const next = reply ?? await window.desktop.readWatchedSnapshot(workspaceId, sessionId, view);
       if (stillSelected() && snapshotRevision.current === revision &&
         next.workspaceId === workspaceId && next.sessionId === sessionId) setSnapshot(next);
     } catch (e) {
@@ -1377,20 +1405,10 @@ function ChatPane({ view, resumes, setResume }: {
     }
   }
 
-  /** A dot of the turn rail for an older turn: read older pages until it is in (TurnRail.tsx). */
-  async function loadThroughTurn(uuid: string) {
-    const revision = snapshotRevision.current;
-    const stillSelected = () => sessionRequest.current === selectionGeneration &&
-      selected.current.workspaceId === workspaceId && selected.current.sessionId === sessionId;
-    if (!stillSelected() || !workspaceId || !sessionId) return;
-    try {
-      const next = await window.desktop.loadThroughTurn(workspaceId, sessionId, uuid, prefs.historyPageMiB);
-      if (stillSelected() && snapshotRevision.current === revision &&
-        next.workspaceId === workspaceId && next.sessionId === sessionId) setSnapshot(next);
-    } catch (e) {
-      if (stillSelected()) throw new Error(errorText(e));
-    }
-  }
+  const loadEarlierMessages = (cursor: string) => loadHistory(() =>
+    window.desktop.loadEarlierMessages(workspaceId, sessionId, cursor, prefs.historyPageMiB, "events"));
+  const loadThroughTurn = (uuid: string) => loadHistory(() =>
+    window.desktop.loadThroughTurn(workspaceId, sessionId, uuid, prefs.historyPageMiB, "events"));
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1449,12 +1467,12 @@ function ChatPane({ view, resumes, setResume }: {
   function draftFolder(target: Workspace) {
     if (!merged) return target;
     return draftMember(folderGroup(target), desktopState().sidebarAgent,
-      member => [...workspaceStates[member.id]?.data?.sessions ?? []].sort(compareSidebarSessions)[0]);
+      member => newestSession(workspaceStates[member.id]?.data?.sessions));
   }
   /** The sidebar's "new chat" (and Ctrl/⌘ N): the open folder when it belongs to the sidebar's tab, else that tab's
    * first folder; none yet: add one there. Merged: the open folder's row, else the first row (draftFolder). */
   function newChat() {
-    const tab = desktopState().sidebarAgent, open = workspaces.find(w => w.id === visibleSelection?.workspaceId) ?? workspace;
+    const tab = desktopState().sidebarAgent, open = workspacesById.get(visibleSelection?.workspaceId ?? "") ?? workspace;
     const first = merged ? open ?? orderProjects(workspaces, desktopState().projectOrder)[0] : undefined;
     const target = merged ? first && draftFolder(first) : open && workspaceAgent(open) === tab ? open : agentWorkspaces(workspaces, tab)[0];
     if (target) openDraft(target, prefs.active);
@@ -2098,11 +2116,6 @@ function ChatPane({ view, resumes, setResume }: {
     saveWorkspace: renameWorkspace,
     removeWorkspace,
     open: (target, id) => void selectFromTree(target, id, { keep: true }),
-    openBeside: async (target, chat) => {
-      if (target.kind === "ssh" && target.host && machineDisconnected(target) &&
-          !await connectSshMachine({ host: target.host, port: target.port }, machineLabel(target))) return;
-      splitChat({ workspaceId: target.id, sessionId: chat.id, title: chat.title || t('app.chat') }, "right");
-    },
     reload: (target, id) => {
       navigateTo(target);
       expandWorkspace(target);
@@ -2243,19 +2256,6 @@ function ChatPane({ view, resumes, setResume }: {
     showContextMenu(event, [...retry, ...machineMenu(machine, actions, state)], machine.name, updated?.then(items => [...retry, ...items]));
     return true;
   }
-  /** Splitting to a conversation on a disconnected machine connects it first. */
-  const connectBeforeSplit = (target: ChatTarget) => {
-    const toOpen = workspacesRef.current.find(item => item.id === target.workspaceId);
-    return toOpen?.kind === "ssh" && toOpen.host && machineDisconnected(toOpen)
-      ? connectSshMachine({ host: toOpen.host, port: toOpen.port }, machineLabel(toOpen)) : true;
-  };
-  /** The command center's split action: another conversation beside this one, or the focused pane closes. */
-  function toggleSplit() {
-    if (prefs.split) { closeSplit(prefs.active); return; }
-    const ready = alternativeSession ? connectBeforeSplit(alternativeSession) : true;
-    if (ready === true) splitChat(alternativeSession, "right");
-    else if (ready) void ready.then(connected => { if (connected) splitChat(alternativeSession, "right"); });
-  }
   /** An activity bar view: that CLI's machines and folders; the one shown again hides the side bar, as in VS Code. */
   function chooseView(agent: AgentKind) {
     if (agent === prefs.sidebarAgent && prefs.sidebarOpen) setDesktop({ sidebarOpen: false });
@@ -2271,7 +2271,7 @@ function ChatPane({ view, resumes, setResume }: {
   /** The command center's actions (CommandCenter.tsx): what the sidebar header, its footer and the menus offer. */
   function paletteActions(): PickAction[] {
     const key = info.platform === "darwin" ? "⌘" : "Ctrl+", current = t('workbench.current');
-    const focused = prefs.panes[prefs.active], focusedFolder = focused?.sessionId ? workspaces.find(item => item.id === focused.workspaceId) : undefined;
+    const focused = prefs.panes[prefs.active], focusedFolder = focused?.sessionId ? workspacesById.get(focused.workspaceId) : undefined;
     const bindable = !!focusedFolder && workspaceAgent(focusedFolder) === "claude";
     const action = (id: string, label: string, icon: PickAction["icon"], run: () => void, hint?: string): PickAction =>
       ({ kind: "action", key: id, label, icon, run, hint });
@@ -2305,17 +2305,22 @@ function ChatPane({ view, resumes, setResume }: {
   }
   // The sidebar follows the conversation in front: a split may show a Claude Code conversation beside an Antigravity
   // one, and the active pane's decides the tab (the user can still switch it by hand).
-  const frontWorkspace = workspaces.find(w => w.id === visibleSelection?.workspaceId);
+  const frontWorkspace = workspacesById.get(visibleSelection?.workspaceId ?? "");
   const frontAgent = frontWorkspace && workspaceAgent(frontWorkspace);
   useEffect(() => {
     if (primary && frontAgent && frontAgent !== desktopState().sidebarAgent) setDesktop({ sidebarAgent: frontAgent });
   }, [primary, frontAgent, visibleSelection?.workspaceId, prefs.active]);
   // A new chat can move to another folder on the same machine (of the same CLI). Merged: to another row there, in its
   // folder of this CLI when it has one (else the one a new chat there starts in), this one's own folder for its row.
-  const sameMachineFolders = !workspace ? [] : !merged
-    ? workspaces.filter(item => machineKey(item) === machineKey(workspace) && workspaceAgent(item) === workspaceAgent(workspace))
-    : folderGroups(orderProjects(workspaces.filter(item => machineKey(item) === machineKey(workspace)), prefs.projectOrder)).map(group =>
-      group.members.find(member => member.id === workspace.id) ?? group.members.find(member => cliOf(member) === cliOf(workspace)) ?? draftFolder(group.lead));
+  const sameMachineFolders = useMemo(() => {
+    if (!workspace || !isDraft || launch) return [];
+    const key = machineKey(workspace), agent = workspaceAgent(workspace);
+    const folders = workspaces.filter(item => machineKey(item) === key);
+    if (!merged) return folders.filter(item => workspaceAgent(item) === agent);
+    return folderGroups(orderProjects(folders, prefs.projectOrder)).map(group =>
+      group.members.find(member => member.id === workspace.id) ?? group.members.find(member => cliOf(member) === cliOf(workspace))
+        ?? draftMember(group, prefs.sidebarAgent, member => newestSession(workspaceStates[member.id]?.data?.sessions)));
+  }, [workspace, isDraft, launch, workspaces, merged, prefs.projectOrder, prefs.sidebarAgent, workspaceStates]);
   /** The new chat moves to another folder (on the same machine): the typed text with it (not copied, and not over text
    * already waiting there), its model, effort, launch mode and settings file too unless `reset` (another CLI's folder:
    * models, efforts and settings files are each CLI's own), when only full access goes with it. */
@@ -2358,11 +2363,6 @@ function ChatPane({ view, resumes, setResume }: {
     } catch (error) { setError(errorText(error), from); }
     finally { setDraftCliBusy(false); }
   }
-  const archivedKeys = new Set(prefs.archivedSessions.map(a => archiveKey(a.workspaceId, a.sessionId)));
-  const alternativeSession = Object.values(workspaceStates).flatMap(entry => (entry.data?.sessions || [])
-    .filter(chat => chat.paneId || !archivedKeys.has(archiveKey(entry.data!.workspace.id, chat.id))).map(chat => ({
-    workspaceId:entry.data!.workspace.id,sessionId:chat.id,title:chat.title || t('app.chat'),
-  }))).find(chat=>!sameChat(chat,prefs.panes[view])) || null;
   /**
    * Opens a conversation: a single click in the sidebar, the pet's panel and notifications open it in the pane's preview
    * tab; `keep` (a double click, Enter, the middle button, the command center, 「打开」) to stay. `focus`: the keyboard
@@ -2540,7 +2540,6 @@ function ChatPane({ view, resumes, setResume }: {
     saveWorkspace: next => paneRef.current.menuActions.saveWorkspace(next),
     removeWorkspace: id => paneRef.current.menuActions.removeWorkspace(id),
     open: (target, id) => paneRef.current.menuActions.open(target, id),
-    openBeside: (target, chat) => paneRef.current.menuActions.openBeside(target, chat),
     openInNewWindow: (target, chat) => {
       const scope = sessionScopeKey({ workspaceId: target.id, sessionId: chat.id });
       const savedPanel = scope ? sidePanelFor(desktopState(), scope) : undefined;
@@ -2568,7 +2567,7 @@ function ChatPane({ view, resumes, setResume }: {
     <ActivityFloat key={activityScope} workspaceId={workspace.id} folderName={workspace.name} items={items}
       attachments={activityAttachments} sessionId={sessionId} refreshKey={activityRefresh} choice={activityAsked} cliVersion={snapshot?.cliVersion}
       machine={activityMachine} terminalOpen={terminalOpen} manuallyExpanded={manuallyExpandedActivity}
-      onChoice={stableHandlers.onActivityChoice} onShownChange={setActivityShown}
+      onChoice={stableHandlers.onActivityChoice}
       onOpenPath={stableHandlers.onActivityPath} onOpenAttachment={stableHandlers.onActivityAttachment}
       onOpenTask={stableHandlers.onActivityTask} />
   ) : undefined, [activityScope, workspace, items, activityAttachments, sessionId, activityRefresh, activityAsked, snapshot?.cliVersion,
@@ -2585,7 +2584,7 @@ function ChatPane({ view, resumes, setResume }: {
     <ConversationTranscript ref={transcript} dock={composerDock} dockQuiet={dockQuiet} dockKey={dockKey} workspace={workspace} sessionId={snapshot?.sessionId}
       chat={workspaceId && sessionId ? { workspaceId, sessionId } : undefined} resume={resumedSelection.current === selectionGeneration}
       replyDetail={prefs.replyDetail} showThinkingAsText={prefs.showThinkingAsText} sleeping={!!snapshot?.sleeping} sleepDurationMs={snapshot?.sleepDurationMs} onFollowLatest={setFollowingLatest}
-      tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage}
+      working={snapshot?.status === "working"} tasks={taskPlaces.bottom} turnTasks={taskPlaces.after} messages={shownMessages} historyPage={snapshot?.historyPage}
       loadEarlier={stableHandlers.loadEarlier} openArtifact={openArtifact}
       turnIndex={workspaceId && sessionId ? stableHandlers.turnIndex : undefined} loadThroughTurn={stableHandlers.loadThroughTurn}
       onRewind={canRewind ? stableHandlers.onRewind : undefined}
@@ -2734,8 +2733,7 @@ function ChatPane({ view, resumes, setResume }: {
           expanded={expandedWorkspaces}
           workspaceId={visibleSelection && !isSpecialTab(visibleSelection) ? visibleSelection.workspaceId : ""}
           sessionId={visibleSelection && !isSpecialTab(visibleSelection) ? visibleSelection.sessionId : ""}
-          snapshot={snapshot}
-          otherSnapshot={prefs.split && prefs.panes.secondary?.sessionId === otherSnapshot?.sessionId && prefs.panes.secondary?.workspaceId === otherSnapshot?.workspaceId ? otherSnapshot : undefined}
+          snapshot={sidebarSnapshot}
           busy={busy}
           demo={info.demo}
           onToggle={stableHandlers.onToggle}
@@ -2746,7 +2744,6 @@ function ChatPane({ view, resumes, setResume }: {
           onNavigateMachine={stableHandlers.onNavigateMachine}
           onOpenMachine={stableHandlers.onOpenMachine}
           draftWorkspaceId={visibleSelection?.draft ? visibleSelection.workspaceId : undefined}
-          splitOpen={unfocusedChat(prefs)}
           onRename={stableHandlers.onRename}
           onRefresh={stableHandlers.onRefresh}
           onNew={stableHandlers.onNew}
@@ -2866,11 +2863,6 @@ function ChatPane({ view, resumes, setResume }: {
                 {...tip(t('workbench.findInFolder', { name: workspace.name }), workspace.cwd)} onClick={() => openCommandCenter(workspace.name)}>
                 <Folder size={13} /><span>{workspace.name}</span>
               </button>
-            </li>}
-            {prefs.split && <li aria-current="page">
-              <span className="topbar-title" title={chatTitle || workspace?.name}>
-                {chatTitle || (sessionId ? t('app.newChat') : workspace?.name || t('app.chat'))}
-              </span>
             </li>}
           </ol>
           {statusTag}
@@ -3017,7 +3009,7 @@ function ChatPane({ view, resumes, setResume }: {
           live={{ key: transcriptKey, chat: chatKey, agent: paneAgent,
             element: keptTranscript ? cloneElement(keptTranscript, { dockKey, dockQuiet, resume: resumedSelection.current === selectionGeneration,
               loadEarlier: stableHandlers.loadEarlier, loadThroughTurn: stableHandlers.loadThroughTurn }) : transcriptElement }}
-          kept={(chat, key) => transcriptKeys.current.get(chat) === key && prefs.tabs[view].some(tab => archiveKey(tab.workspaceId, tab.sessionId) === chat)} />
+          kept={(chat, key) => transcriptKeys.current.get(chat) === key && tabKeys.has(chat)} />
         </CodexAsyncContext.Provider>
         </LiveShells.Provider>
 
@@ -3366,7 +3358,7 @@ function ChatPane({ view, resumes, setResume }: {
   return (
     <div className="desktop-window">
       <WindowTitlebar workspaces={workspaces} platform={info.platform} states={workspaceStates}
-        snapshot={prefs.active === "primary" ? snapshot : otherSnapshot}
+        snapshot={snapshot}
         origin={stableHandlers.tabOrigin}
         actions={stableHandlers.titleActions}
         machine={stableHandlers.titleMachine} onOpenChat={stableHandlers.titleOpenChat} onNewChat={newChat} />

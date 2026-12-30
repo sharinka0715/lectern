@@ -27,7 +27,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('button', { name: '更多操作', exact: true }).waitFor();
   await app.evaluate(({ ipcMain }, sessions) => {
-    const fixture = globalThis.__sshStatus = { checks: [], logins: [], created: [], watches: [], loggedIn: new Set(['alpha-host']) };
+    const fixture = globalThis.__sshStatus = { checks: [], logins: [], created: [], watches: [], reads: [], loggedIn: new Set(['alpha-host']) };
     const denied = host => new Error(`${host}: Permission denied (publickey,password).`);
     const replace = (method, handler) => { ipcMain.removeHandler(`lectern:${method}`); ipcMain.handle(`lectern:${method}`, handler); };
     const workspaces = event => event.sender.executeJavaScript('window.desktop.listWorkspaces()');
@@ -46,14 +46,23 @@ try {
       if (!fixture.loggedIn.has(workspace.host)) throw denied(workspace.host);
       return { workspace, panes: [], sessions: [{ id: sessions[id], title: `${workspace.name} 的对话`, path: `/r/${id}.jsonl`, updatedAt: '2026-11-01T00:00:00Z', mapping: 'unbound', status: 'history' }] };
     });
-    replace('watchSession', async (event, id, sessionId) => {
+    // An already visible reader joined from another window has no new
+    // foreground event. The new subscriber can still read its current state.
+    let current;
+    replace('watchSession', async (event, id, sessionId, view, delivery) => {
       const workspace = await folder(event, id);
       fixture.watches.push(id);
       if (!fixture.loggedIn.has(workspace.host)) throw denied(workspace.host);
-      return { workspaceId: id, sessionId, status: 'idle', navigationStatus: 'history', screen: '', viewport: '',
+      current = { workspaceId: id, sessionId, status: 'idle', navigationStatus: 'history', screen: '', viewport: '',
         messages: [{ id: `${sessionId}-a`, role: 'assistant', text: `来自 ${workspace.host} 的历史`, tools: [], source: 'jsonl', status: 'complete' }] };
+      return delivery === 'events' ? undefined : current;
     });
-    replace('unwatchSession', async () => {});
+    replace('readWatchedSnapshot', (_event, id, sessionId) => {
+      if (current?.workspaceId !== id || current.sessionId !== sessionId) throw Error('View was released');
+      fixture.reads.push(id);
+      return current;
+    });
+    replace('unwatchSession', async () => { current = undefined; });
     replace('resolveArtifactReferences', async () => []);
     replace('prefetchSession', async () => {});
     // Open tabs keep readers in the main process: none against the synthetic machines.
@@ -127,6 +136,7 @@ try {
   // Going to the other machine is what raises a prompt, and its login targets that machine.
   await page.locator(`.session-row[data-session-id="${sessions.alpha}"]`).click();
   await page.getByText('来自 alpha-host 的历史').waitFor();
+  assert.ok((await fixture()).reads.includes('alpha'), 'the new view obtained the current snapshot without a push');
   assert.equal(await page.locator('.machine-prompt').count(), 0);
   await machine('beta-host').locator('.machine-toggle').click();
   const prompt = page.locator('.machine-prompt');

@@ -20,6 +20,25 @@ const turn = (...tools: ToolBlock[]): ChatMessage[] => [
   { id: 'a', role: 'assistant', text: '', tools } as unknown as ChatMessage,
 ];
 
+test('permission lookup skips old inputs and checks the newest open match within the current turn', () => {
+  const request = () => record('PermissionRequest', { toolName: 'Bash', input: BASH });
+  let reads = 0;
+  const costly = { ...call('old', 'Bash', BASH), get input() { reads++; return JSON.stringify(BASH); } };
+  const newest = call('open', 'Bash', BASH), done = call('finished', 'Bash', BASH, '');
+  const pre = record('PreToolUse', { toolName: 'Bash', toolUseId: newest.id, input: BASH });
+  const known = turn(costly, newest, done);
+  assert.equal(hookPermissionCall(hooks(pre, request()), known)?.toolUseId, 'open');
+  assert.equal(reads, 0);
+  const messages = turn();
+  messages[1].tools = Array(180_000).fill(costly);
+  messages[1].tools.push(newest, done);
+  messages.push({ ...messages[0], id: 'sent', source: 'pending' });
+  assert.equal(hookPermissionCall(hooks(request()), messages)?.toolUseId, 'open');
+  assert.equal(reads, 0);
+  assert.equal(hookPermissionCall(hooks(request()), [...messages, ...turn(done)]), undefined);
+  assert.deepEqual(hookPermissionCall(hooks(request()), [...messages, ...turn()]), { toolName: 'Bash', input: BASH });
+});
+
 test('hook data counts only after SessionStart, while the launch folder is there', () => {
   assert.equal(hooksLive(undefined), false);
   assert.equal(hooksLive({ folder: true, records: [], rejected: 0 }), false);

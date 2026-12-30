@@ -495,3 +495,36 @@ process.stdin.on('data', chunk=>{const s=chunk.toString(); for(let i=0;i<s.lengt
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const agent of ['agy', 'codex'] as const) {
+  test(`${agent}: closing and reopening during an SSH poll cannot replace the new reader's cursor`, async t => {
+    const backend = new Backend(), target = { ...workspace, agent }, id = randomUUID();
+    t.after(() => backend.dispose());
+    let release!: () => void, notify!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { notify = resolve; });
+    let reads = 0;
+    t.mock.method(Transport.prototype, 'run', async (_: Workspace, script: string, { tag }: { tag: string }) => {
+      const output = (out: string) => ({ stdout: Buffer.from(out), stderr: '' });
+      if (tag === agent + '.locate') return output('/tmp\0/tmp\0tmux 3.4\0Linux\0');
+      if (tag === 'agy.lineage.refs') return output('');
+      assert.equal(tag, agent + '.poll');
+      const separator = /__LECTERN_(?:AGY|CODEX)_[0-9a-f-]+__/.exec(script)![0];
+      const n = ++reads;
+      if (n === 1) { notify(); await slow; }
+      const row = n === 1 ? '1 3 0 3' : n === 2 ? '2 3 0 3' : '2 6 3 3';
+      return output(separator + (agent === 'agy' ? row + '\n' : `ok ${row} 1 0\n/tmp/${id}.jsonl\n`) + '{}\n');
+    });
+    const read = () => backend.readSession(target, id);
+    const stale = read();
+    await Promise.race([started, stale]);
+    backend.resetRead(target.id, id);
+    const replacement = await read();
+    assert.deepEqual(replacement.transcriptPosition, { inode: '2', offset: 3 });
+    release();
+    await assert.rejects(stale, { name: 'AbortError' });
+    const appended = await read();
+    assert.equal(appended.reset, false, 'append after the old poll completed');
+    assert.deepEqual(appended.transcriptPosition, { inode: '2', offset: 6 });
+  });
+}

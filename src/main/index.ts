@@ -1,3 +1,4 @@
+import { sanitizeReadingPosition } from '../shared/reading-position';
 import { ConversationSettingsStore } from './conversation-settings-store';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, screen, session, shell, Tray, type MessageBoxOptions } from 'electron';
 import { editMenuItems } from './edit-menu';
@@ -46,7 +47,7 @@ import { CliPathsStore } from './cli-paths-store';
 import { UsageService } from './usage-service';
 import { quitActivityText, quitAnswers, quitGroups, quitIdle, quitTitle, quitWords, type QuitAnswer, type QuitPrompt } from '../shared/quit';
 import { SnapshotWireSender } from '../shared/snapshot-wire';
-import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, TabDragMovePayload, TabDragStartPayload, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
+import type { DetachedTabPayload, MenuAction, RendererDiagnostic, SessionSnapshot, SshLoginTarget, TabDragMovePayload, TabDragStartPayload, ViewSlot, WindowBootstrap, WindowTabSummary, Workspace, WorkspaceEndpoint } from '../shared/types';
 import { computeDetachedBounds, findTabBarDropTarget, scopedViewSlot, WindowCoordinator, type ManagedWindowRecord, type WindowRect } from './window-manager';
 import { TabDragCoordinator } from './tab-drag';
 import { sessionSettingsTarget } from '../shared/session-setting-ticket';
@@ -212,14 +213,20 @@ function broadcast(channel: string, ...args: unknown[]) {
   }
 }
 
-function broadcastSnapshot(snapshot: SessionSnapshot) {
-  for (const win of allManagedWindows()) {
-    const wc = win.webContents;
-    if (wc.isDestroyed()) continue;
+// Keep global sidebar observations small. Only subscribed windows need transcript/terminal data.
+function forViewWindows(views: ReadonlySet<ViewSlot>, send: (wc: Electron.WebContents) => void) {
+  for (const [id, win] of managedWindows) {
+    if (!views.has(scopedViewSlot(id, 'primary')) && !views.has(scopedViewSlot(id, 'secondary'))) continue;
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) send(win.webContents);
+  }
+}
+
+function broadcastSnapshot(snapshot: SessionSnapshot, views: ReadonlySet<ViewSlot>) {
+  forViewWindows(views, wc => {
     // Before preload finishes loading the main frame, send full snapshot without caching a reuse sequence.
     if (wc.isLoadingMainFrame()) wc.send('lectern:snapshot', snapshot);
     else wc.send('lectern:snapshot', snapshotWire.encode(wc, snapshot));
-  }
+  });
 }
 
 function broadcastExcept(excludeWindowId: string, channel: string, ...args: unknown[]) {
@@ -266,8 +273,11 @@ async function readThemeFile(filename: string): Promise<string> {
 const silentWindows = silentWindowsRequested();
 if (silentWindows) installSilentWindows();
 
+function windowShown(win?: BrowserWindow): win is BrowserWindow {
+  return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+}
 function windowReadable(win?: BrowserWindow) {
-  return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+  return windowShown(win) && win.isFocused();
 }
 
 function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap; bounds?: WindowRect; startHidden?: boolean }) {
@@ -292,23 +302,27 @@ function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
-      webSecurity: true, spellcheck: false, backgroundThrottling: false,
+      // Keep Chromium's background throttling. The main process owns SSH reads,
+      // and completion audio is triggered by IPC even while the page is hidden.
+      webSecurity: true, spellcheck: false,
     },
   });
   managedWindows.set(windowId, win);
   windowCoordinator.register(windowId, win.webContents.id, bootstrap);
   if (primary || !window || window.isDestroyed()) window = win;
-  const publishReadable = () => {
-    const readable = windowReadable(win);
-    if (!win.webContents.isDestroyed()) win.webContents.send('lectern:window-readable', readable);
-    if (win === activeOrPrimaryWindow()) petWindow?.setMainFocused(readable);
+  // A window on another display may be visible without being focused.
+  const publishWindow = (shown: boolean, readable: boolean) => {
+    controllers?.setWindowHidden(windowId, !shown);
+    if (!win.webContents.isDestroyed()) win.webContents.send('lectern:window-readable', readable, shown);
+    if (readable) {
+      if (win === activeOrPrimaryWindow()) petWindow?.setMainFocused(true);
+    } else if (!allManagedWindows().some(item => windowReadable(item))) petWindow?.setMainFocused(false);
   };
-  const publishInactive = () => {
-    if (!win.webContents.isDestroyed()) win.webContents.send('lectern:window-readable', false);
-    if (!allManagedWindows().some(item => windowReadable(item))) petWindow?.setMainFocused(false);
-  };
-  const lost = silentWindows ? publishReadable : publishInactive;
-  win.on('blur', lost).on('hide', lost).on('minimize', lost);
+  const publishReadable = () => publishWindow(windowShown(win), windowReadable(win));
+  const hide = () => publishWindow(false, false);
+  if (startHidden) controllers?.setWindowHidden(windowId, true);
+  win.on('blur', () => publishWindow(windowShown(win), silentWindows && windowReadable(win)));
+  win.on('hide', hide).on('minimize', hide);
   win.on('focus', () => { windowCoordinator.setFocused(windowId); publishReadable(); broadcastRoster(); });
   win.on('show', publishReadable).on('restore', publishReadable);
   routeExternalLinks(win.webContents, url => {
@@ -618,8 +632,7 @@ async function boot() {
   // Settings → Usage: each machine's recorded model requests, read anew only where transcripts grew (none in the demo).
   usage = new UsageService(path.join(app.getPath('userData'), 'usage'), {
     list: (target, cli) => controller.backend.listUsage(target, cli), read: (target, plans, cli) => controller.backend.readUsage(target, plans, cli),
-  }, report => broadcast('lectern:usage', report));
-  if (!demo) await usage.load();
+  }, progress => broadcast('lectern:usage', progress));
   controller.warmModelCatalogs();
   // An open `@` list asks again when a background scan of its folder lands.
   controller.backend.completions.onFilesUpdated(workspaceId => broadcast('lectern:file-index', workspaceId));
@@ -780,6 +793,12 @@ async function boot() {
     setPetSummary: (summary: Parameters<PetWindow['setSummary']>[0]) => pet.setSummary(summary),
     resetPetPosition: () => pet.resetPosition(),
   };
+  // Subscribed views already receive the snapshot on the ordered event channel.
+  // Always await the operation so failures reach the caller in either mode.
+  const snapshotReply = async (read: Promise<SessionSnapshot>, delivery: unknown) => {
+    const snapshot = await read;
+    return delivery === 'events' ? undefined : snapshot;
+  };
   const methods: Record<string, (...args: any[]) => unknown> = {
     ...petMethods,
     info: async () => ({ platform: process.platform, version: app.getVersion(), demo, vscode: !!(await detectVsCode()), gpuCompositing: gpuCompositing(),
@@ -860,7 +879,10 @@ async function boot() {
       if (bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 64 * 1024 * 1024) throw new Error(t('main.imageTooLargeToCopy'));
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
     },
-    gitChanges: (id, explicit) => controller.backend.gitChanges(controller.store.get(id), explicit === true),
+    // A delayed panel refresh can arrive while the transport is being disposed.
+    gitChanges: (id, explicit) => shutdownState === 'running'
+      ? controller.backend.gitChanges(controller.store.get(id), explicit === true)
+      : Promise.resolve({ kind: 'none' } as const),
     uploadAttachment: async (id, name, data) => {
       if (typeof name !== 'string' || name.length > 1024) throw new Error(t('main.invalidFileName'));
       if (!(data instanceof Uint8Array) || !data.byteLength) throw new Error(t('main.fileEmpty'));
@@ -1012,11 +1034,14 @@ async function boot() {
       controller.refreshModelCatalogs();
       return saved;
     },
-    usageReport: () => usage!.report(),
-    refreshUsage: (endpoints, force) => {
-      if (demo) return usage!.report();
+    usageReport: async () => {
+      if (!demo) await usage!.load();
+      return usage!.report();
+    },
+    refreshUsage: async (endpoints, force) => {
+      if (demo) return;
       if (!Array.isArray(endpoints) || endpoints.length > 200) throw new Error(t('main.invalidSshMachine'));
-      return usage!.refresh(endpoints.map(usageTarget), force === true);
+      await usage!.refresh(endpoints.map(usageTarget), force === true);
     },
     accountsState: () => accounts!.state(),
     refreshAccounts: (endpoints, clis) => {
@@ -1082,19 +1107,28 @@ async function boot() {
       if (demo) throw new Error(t('main.demoIsolatedOnly'));
       return controller.backend.createWorkspaceDirectory(target, parentPath, name);
     },
+    joinFolderRead: async (expected, baselines) => {
+      const workspace = controller.store.get(expected.id);
+      if (controller.backend.isSshDisconnected(workspace)) return undefined;
+      // An expired or failed scan leaves this window on its own retry schedule.
+      const result = await controller.joinFolderRead(workspace.id, baselines, expected)?.catch(() => undefined);
+      return controller.backend.isSshDisconnected(workspace) ? undefined : result;
+    },
     discover: async (id, baselines) => {
       const workspace = controller.store.get(id);
       if (controller.backend.isSshDisconnected(workspace)) return undefined;
-      const discovery = await controller.discover(id, baselines).catch(error => {
+      const discovery = await controller.discover(id, baselines, () => {
+        if (managedWindows.size < 2) return;
+        try { broadcast('lectern:folder-read-started', id, Date.now()); }
+        catch { /* A closing window must not cancel the owner's read. */ }
+      }).catch(error => {
         if (error instanceof WorkspaceChangedError) return undefined;
         throw error;
       });
       if (!discovery || controller.backend.isSshDisconnected(workspace)) return undefined;
       // The machine answers: conversations on it whose reads failed (a dropped connection) read again.
       controllers.revive(workspace.kind === 'ssh' ? sshFolders({ host: workspace.host!, port: workspace.port }) : new Set([workspace.id]));
-      // Running conversations start reading in the background, so opening one
-      // shows its current turn instead of a loading state.
-      for (const session of discovery.sessions.filter(s => s.paneId).slice(0, 6)) controllers.prefetch(id, session.id);
+      controllers.prefetchRunning(id, discovery.sessions);
       return discovery;
     },
     replaySidebarStatus: () => controllers.replaySidebarStatus(),
@@ -1106,14 +1140,15 @@ async function boot() {
     bindSession: (id, sid, pane) => controller.bindSession(id, sid, pane),
     prefetchSession: async (id, sid) => {
       if (typeof id !== 'string' || typeof sid !== 'string') return;
-      const workspace = controller.store.list().find(item => item.id === id);
+      const workspace = controller.store.find(id);
       if (workspace && !controller.backend.isSshDisconnected(workspace)) controllers.prefetch(id, sid, true);
     },
-    loadEarlierMessages: (id, sid, cursor, sizeMiB) => controllers.forSession(id, sid).loadEarlierMessages(id, sid, cursor, sizeMiB),
+    loadEarlierMessages: (id, sid, cursor, sizeMiB, delivery) =>
+      snapshotReply(controllers.forSession(id, sid).loadEarlierMessages(id, sid, cursor, sizeMiB), delivery),
     turnIndex: (id, sid) => controllers.forSession(id, sid).turnIndex(id, sid),
-    loadThroughTurn: (id, sid, uuid, sizeMiB) => {
+    loadThroughTurn: (id, sid, uuid, sizeMiB, delivery) => {
       if (typeof uuid !== 'string') throw new Error('Invalid turn');
-      return controllers.forSession(id, sid).loadThroughTurn(id, sid, uuid, sizeMiB);
+      return snapshotReply(controllers.forSession(id, sid).loadThroughTurn(id, sid, uuid, sizeMiB), delivery);
     },
     listSubagents: (id, sid) => controllers.forSession(id, sid).listSubagents(id, sid),
     answerQuestion: (id, sid, pane, pid, token, action) => controllers.forSession(id, sid).answerQuestion(id, sid, pane, pid, token, action),
@@ -1161,18 +1196,6 @@ async function boot() {
       ...(item.special === 'settings' || item.special === 'usage' ? { special: item.special } : {}),
     };
   };
-  const sanitizeReadingPosition = (raw: unknown) => {
-    if (!raw || typeof raw !== 'object') return undefined;
-    const item = raw as Record<string, unknown>;
-    if (typeof item.message !== 'string' || typeof item.after !== 'number' || typeof item.offset !== 'number') return undefined;
-    if (!Number.isFinite(item.after) || !Number.isFinite(item.offset)) return undefined;
-    return {
-      message: item.message.slice(0, 512),
-      ...(typeof item.turn === 'string' ? { turn: item.turn.slice(0, 256) } : {}),
-      after: Math.max(0, Math.round(item.after)),
-      offset: Math.round(item.offset),
-    };
-  };
   tabDrag = new TabDragCoordinator({
     platform: process.platform,
     silentWindows,
@@ -1187,7 +1210,10 @@ async function boot() {
     sanitizeReading: sanitizeReadingPosition,
   });
   const senderMethods: Record<string, (sender: ManagedWindowRecord, ...args: any[]) => unknown> = {
-    windowReadable: sender => windowReadable(managedWindows.get(sender.windowId)),
+    windowReadable: sender => {
+      const win = managedWindows.get(sender.windowId);
+      return { readable: windowReadable(win), shown: windowShown(win) };
+    },
     windowBootstrap: sender => sender.bootstrap,
     reportWindowTabs: (sender, tabs) => {
       if (Array.isArray(tabs) && windowCoordinator.updateTabs(sender.windowId, tabs)) broadcastRoster();
@@ -1299,7 +1325,7 @@ async function boot() {
       if (sshOnly(process.platform) && w.kind !== 'ssh') throw new Error(sshOnlyMessage());
       artifactAccess.reset();
       attachmentThumbnails.clear();
-      const previous = controller.store.list().find(workspace => workspace.id === w.id);
+      const previous = controller.store.find(w.id);
       controllers.releaseWorkspace(w.id, !!previous && sessionSettingsTarget(previous) === sessionSettingsTarget(w));
       const saved = await controller.saveWorkspace(w);
       broadcastExcept(sender.windowId, 'lectern:workspaces-changed');
@@ -1316,15 +1342,25 @@ async function boot() {
     completeComposer: (sender, id, view, request, query) => controller.backend.completions.query(controller.store.get(id), viewSlotOf(sender, view), request, query, demo),
     cancelComposerCompletion: (sender, view, request) => controller.backend.completions.cancel(viewSlotOf(sender, view), request),
     setTerminalVisible: (sender, id, sid, visible, view) => controllers.setTerminalVisible(id, sid, visible, viewSlotOf(sender, view)),
-    watchSession: (sender, id, sid, view) => controllers.watch(id, sid, viewSlotOf(sender, view)),
-    reloadSession: (sender, id, sid, view) => controllers.reload(id, sid, viewSlotOf(sender, view)),
+    watchSession: (sender, id, sid, view, delivery) =>
+      snapshotReply(controllers.watch(id, sid, viewSlotOf(sender, view)), delivery),
+    reloadSession: (sender, id, sid, view, delivery) =>
+      snapshotReply(controllers.reload(id, sid, viewSlotOf(sender, view)), delivery),
+    readWatchedSnapshot: (sender, id, sid, view) => controllers.readWatchedSnapshot(id, sid, viewSlotOf(sender, view)),
     unwatchSession: (sender, view) => controllers.release(viewSlotOf(sender, view)),
     setOpenChats: (sender, chats) => {
       if (!Array.isArray(chats)) return;
       const valid = chats.filter((chat): chat is { workspaceId: string; sessionId: string } =>
         !!chat && typeof chat === 'object' && typeof chat.workspaceId === 'string' && typeof chat.sessionId === 'string').slice(0, 400);
+      // Keep this on the snapshot channel, ordered between the last packet
+      // for a closed tab and any full packet sent when it is opened again.
+      const contents = managedWindows.get(sender.windowId)?.webContents;
+      if (contents && !contents.isDestroyed()) {
+        const retention = snapshotWire.retain(contents, valid);
+        if (retention) contents.send('lectern:snapshot', retention);
+      }
       controllers.setOpenChatsForWindow(sender.windowId, valid, id => {
-        const workspace = controller.store.list().find(item => item.id === id);
+        const workspace = controller.store.find(id);
         return !!workspace && !controller.backend.isSshDisconnected(workspace);
       });
     },
@@ -1338,7 +1374,7 @@ async function boot() {
   const sshInputMethods = new Set(['createSession', 'closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession',
     'sendMessage', 'sendKey', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'setTerminalControl', 'sendTerminalInput',
     'setSessionSetting', 'respondDirectoryTrust', 'setUltracode']);
-  const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
+  const sessionMethods = new Set(['closeSession', 'resumeSession', 'forkSession', 'renameSession', 'bindSession', 'watchSession', 'reloadSession', 'readWatchedSnapshot', 'loadEarlierMessages', 'turnIndex', 'loadThroughTurn', 'readHandoffHistory', 'releaseHandoffHistory', 'listSubagents', 'readSubagent', 'readTaskOutput', 'releaseTaskOutputs', 'releaseSubagents', 'answerQuestion', 'answerAsyncQuestion', 'answerPermission', 'turnAction', 'sendMessage', 'sendKey', 'setTerminalControl', 'sendTerminalInput', 'getSessionSetting', 'setSessionSetting', 'getDirectoryTrust', 'respondDirectoryTrust', 'setUltracode']);
   const registerIpc = (name: string, run: (sender: ManagedWindowRecord, args: any[]) => unknown) => {
     ipcMain.handle(`lectern:${name}`, (event, ...args) => {
       const sender = windowCoordinator.byWebContentsId(event.sender.id);
@@ -1349,8 +1385,8 @@ async function boot() {
         workspaceId: typeof args[0] === 'string' && ['discover', 'createSession', 'removeWorkspace', ...sessionMethods].includes(name) ? args[0] : undefined,
         sessionId: sessionMethods.has(name) && typeof args[1] === 'string' ? args[1] : undefined,
       }, async () => {
-        const workspace = sshInputMethods.has(name) ? controller.store.list().find(item => item.id === args[0] && item.kind === 'ssh') : undefined;
-        if (!workspace) return run(sender, args);
+        const workspace = sshInputMethods.has(name) && typeof args[0] === 'string' ? controller.store.find(args[0]) : undefined;
+        if (workspace?.kind !== 'ssh') return run(sender, args);
         const operation = { workspace };
         activeSshInputs.add(operation);
         try { return await controller.backend.withSshInput(workspace, async () => run(sender, args)); }
@@ -1360,12 +1396,13 @@ async function boot() {
   };
   for (const [name, handler] of Object.entries(methods)) registerIpc(name, (_sender, args) => handler(...args));
   for (const [name, handler] of Object.entries(senderMethods)) registerIpc(name, (sender, args) => handler(sender, ...args));
-  controllers = new SessionViews(controller, (snapshot: SessionSnapshot) => broadcastSnapshot(snapshot),
-    frame => broadcast('lectern:terminal-frame', frame),
+  controllers = new SessionViews(controller, broadcastSnapshot,
+    (frame, views) => forViewWindows(views, wc => wc.send('lectern:terminal-frame', frame)),
     update => broadcast('lectern:sidebar-status', update));
   controllers.observer = snapshot => {
-    const workspace = controller.store.list().find(item => item.id === snapshot.workspaceId);
-    if (workspace && !demo) {
+    if (demo) return;
+    const workspace = controller.store.find(snapshot.workspaceId);
+    if (workspace) {
       accounts?.observe(snapshot, workspace);
       claudeQuota?.observe(snapshot, workspace);
     }

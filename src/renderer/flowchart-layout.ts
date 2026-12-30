@@ -265,7 +265,6 @@ export function layoutFlowchart(parsed: ParsedFlowchart): FlowchartLayout {
   const horizontal = dir === 'LR' || dir === 'RL';
   const flipped = dir === 'BT' || dir === 'RL';
 
-  const nodeById = new Map(parsed.nodes.map(n => [n.id, n]));
   const measured = new Map(parsed.nodes.map(n => [n.id, measureNode(n)]));
 
   // 1. Cycle breaking via DFS (back-edges reversed for layering, rendered as curved return arcs).

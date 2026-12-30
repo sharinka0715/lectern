@@ -98,7 +98,8 @@ const placeholder = (node: Node) => node instanceof Element && node.hasAttribute
 export const transcriptFades: FadeRules<Node> = {
   enters(node, parent) {
     if (!(node instanceof Element) || !(parent instanceof Element)) return false;
-    if (has(parent, 'conversation')) return has(node, 'message') || has(node, 'conversation-tasks');
+    if (has(parent, 'conversation') || has(parent, 'transcript-group'))
+      return has(node, 'message') || has(node, 'conversation-tasks');
     if (has(parent, 'conversation-tasks')) return node.tagName === 'LI';
     if (has(parent, 'message')) return has(node, 'message-footer');
     if (has(parent, 'message-content') || has(parent, 'activity-rows')) return true;
@@ -111,13 +112,14 @@ export const transcriptFades: FadeRules<Node> = {
   },
   leaves(node, parent) {
     if (!(node instanceof Element) || !(parent instanceof Element)) return;
-    if (has(parent, 'conversation') && has(node, 'message')) return 'collapse';
+    if (has(parent, 'transcript-group') && has(node, 'message')) return 'collapse';
     if (has(parent, 'transcript-area') && has(node, 'scroll-latest')) return 'fade';
   },
   pairKey(node, parent) {
     if (!(node instanceof Element) || !(parent instanceof Element) || has(parent, 'transcript-area')) return;
     // The "sending" bubble and the saved one, a preview and the saved reply: one message.
-    if (has(parent, 'conversation')) return has(node, 'message') ? `message:${node.getAttribute('data-role')}` : undefined;
+    if (has(parent, 'conversation') || has(parent, 'transcript-group'))
+      return has(node, 'message') ? `message:${node.getAttribute('data-role')}` : undefined;
     return 'block';
   },
   placeholder,
@@ -237,6 +239,10 @@ export class FadeController {
       if (!(node instanceof HTMLElement) || node.isConnected) continue;
       if (previous && previous.parentNode === parent) parent.insertBefore(node, previous.nextSibling);
       else if (next && next.parentNode === parent) parent.insertBefore(node, next);
+      // A rewind can empty the last group. There is then no surviving
+      // sibling to anchor to. The parent stays mounted and we visit the
+      // departing rows in reverse, so restore each at the front.
+      else if (parent instanceof HTMLElement && parent.isConnected && has(parent, 'transcript-group')) parent.prepend(node);
       else continue;
       this.leave(node, mode);
       leaving.push(node);

@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, appendFile, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { access, appendFile, mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
+import { startLoopback } from '../scripts/fixtures/loopback-ssh.mjs';
 import { randomUUID } from 'node:crypto';
 import { Backend, commandInvocation, projectSlug, quoteShell, runCommand } from '../src/backend';
 import { createPrivateTmux } from '../scripts/fixtures/private-tmux.mjs';
 import { Transport, type CommandOptions } from '../src/backend/transport';
 import type { Workspace } from '../src/shared/types';
+import { liveTranscriptScript, decodeFileWindow, TranscriptPages, type LiveCursor } from '../src/backend/transcript-pages';
 import { uploadAttachment } from '../src/backend/attachment-upload';
 
 const exec = promisify(execFile);
@@ -73,56 +74,33 @@ test('SSH failure while writing stdin preserves the original error and runs only
 });
 
 test('loopback SSH: actual OpenSSH transports tmux input, capture, and authoritative JSONL', { timeout: 30_000, skip: process.platform === 'win32' ? 'Requires POSIX sshd/tmux host' : false }, async t => {
-  const sshd = '/usr/sbin/sshd';
-  try { await access(sshd); await exec('ssh-keygen', ['-V']); } catch (error) {
-    // ssh-keygen -V requires a value and intentionally exits nonzero; presence is checked below.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { t.skip('sshd, ssh-keygen, or tmux is unavailable'); return; }
+  try { await access('/usr/sbin/sshd'); } catch (error) {
+    if (process.env.CI || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    t.skip('sshd is unavailable'); return;
   }
   const directory = await realpath(await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'lectern-loopback-')));
   const socket = `lectern-ssh-${randomUUID().slice(0, 8)}`;
   const privateServer = createPrivateTmux(directory, { name: socket });
-  let daemon: ReturnType<typeof spawn> | undefined;
+  let loopback: Awaited<ReturnType<typeof startLoopback>> | undefined;
   let backend: Backend | undefined;
-  let daemonLog = '';
   let userMasterConfig: string | undefined;
   try {
     try { privateServer.tmux('-V'); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       t.skip('tmux is unavailable'); return;
     }
-    await exec('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(directory, 'host-key')]);
-    await exec('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(directory, 'client-key')]);
-    const port = await new Promise<number>((resolve, reject) => {
-      const probe = createServer(); probe.on('error', reject);
-      probe.listen(0, '127.0.0.1', () => { const address = probe.address(); const port = typeof address === 'object' && address ? address.port : 0; probe.close(() => resolve(port)); });
-    });
-    await writeFile(join(directory, 'authorized_keys'), await readFile(join(directory, 'client-key.pub')), { mode: 0o600 });
-    await writeFile(join(directory, 'known_hosts'), `lectern-loopback ${await readFile(join(directory, 'host-key.pub'), 'utf8')}`, { mode: 0o600 });
     const config = join(directory, 'claude');
-    const serverConfig = join(directory, 'sshd_config');
-    await writeFile(serverConfig, [
-      `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${join(directory, 'host-key')}`, `PidFile ${join(directory, 'sshd.pid')}`,
-      `AuthorizedKeysFile ${join(directory, 'authorized_keys')}`, `SetEnv HOME=${join(directory, 'workspace')} CLAUDE_CONFIG_DIR=${config} TMUX_TMPDIR=${privateServer.dir}`, 'StrictModes no', 'UsePAM no', 'PasswordAuthentication no',
-      'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes', 'PermitRootLogin no', `AllowUsers ${userInfo().username}`, 'LogLevel ERROR',
-    ].join('\n') + '\n', { mode: 0o600 });
-    const clientConfig = join(directory, 'ssh_config');
-    await writeFile(clientConfig, [
-      'Host lectern-loopback', '  HostName 127.0.0.1', `  Port ${port}`, `  User ${userInfo().username}`, '  HostKeyAlias lectern-loopback',
-      `  IdentityFile ${join(directory, 'client-key')}`, `  UserKnownHostsFile ${join(directory, 'known_hosts')}`, '  IdentitiesOnly yes',
-    ].join('\n') + '\n', { mode: 0o600 });
-    daemon = spawn(sshd, ['-D', '-e', '-f', serverConfig], { stdio: ['ignore', 'pipe', 'pipe'] });
-    daemon.stdout?.on('data', b => { daemonLog += b.toString(); });
-    daemon.stderr?.on('data', b => { daemonLog += b.toString(); });
-    await wait(250);
-    if (daemon.exitCode !== null) { t.skip(`Unprivileged sshd unavailable: ${daemonLog.trim()}`); return; }
     const workspace: Workspace = { id: 'loopback', name: 'Loopback SSH', kind: 'ssh', host: 'lectern-loopback', cwd: join(directory, 'workspace') };
     await mkdir(workspace.cwd);
     try {
-      assert.equal((await runCommand(workspace, 'printf ssh-ready', { sshConfigPath: clientConfig, timeoutMs: 3000 })).stdout.toString(), 'ssh-ready');
+      loopback = await startLoopback({ root: directory, alias: workspace.host!,
+        env: { HOME: workspace.cwd, CLAUDE_CONFIG_DIR: config, TMUX_TMPDIR: privateServer.dir, LECTERN_MOCK_PRESENCE: '1' } });
     } catch (error) {
-      t.skip(`Host disallows isolated sshd authentication: ${(error as Error).message}; ${daemonLog.trim()}`);
-      return;
+      if (process.env.CI || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      t.skip('ssh-keygen is unavailable'); return;
     }
+    const { configPath: clientConfig, clientKey, port } = loopback;
+    assert.equal((await runCommand(workspace, 'printf ssh-ready', { sshConfigPath: clientConfig, timeoutMs: 3000 })).stdout.toString(), 'ssh-ready');
     // Warm commands run on one persistent channel of the real OpenSSH session
     // (the loop shell is their parent) and match one-off sessions byte for byte.
     const channelled = new Transport(clientConfig), oneOff = new Transport(clientConfig, { channelKinds: [] });
@@ -139,6 +117,32 @@ test('loopback SSH: actual OpenSSH transports tmux input, capture, and authorita
         .then(r => [r.stdout.toString('base64'), r.stderr], (e: Error) => e.message);
       for (const [script, payload] of [["printf '\\000a\\377'"], ['echo out; echo err >&2; exit 4'], ['cat', input], ['head -c 1000000 /dev/zero']] as [string, Buffer?][])
         assert.deepEqual(await outcome(channelled, script, payload), await outcome(oneOff, script, payload), script);
+      // The offset crosses signed 32-bit range. Only the valid tail is allocated or transferred.
+      const file = join(directory, 'long-session.jsonl'), sessionId = randomUUID();
+      const rows = Array.from({ length: 1500 }, (_, i) => JSON.stringify({ type: 'user', uuid: String(i), sessionId,
+        cwd: workspace.cwd, message: { content: `第${i}轮 🧭` } }) + '\n');
+      await writeFile(file, '');
+      const gap = 3 * 1024 ** 3;
+      await truncate(file, gap);
+      await appendFile(file, '\n' + rows.join(''));
+      const read = async (cursor?: LiveCursor) => {
+        const result = await channelled.run(workspace, liveTranscriptScript([file], cursor, true), { maxBytes: 132 * 1024 });
+        return decodeFileWindow(result.stdout);
+      };
+      const first = await read();
+      assert.ok(first.offset > gap);
+      assert.equal(first.data.length, 128 * 1024);
+      const page = await new TranscriptPages(channelled, workspace, sessionId, [file]).page(first);
+      assert.equal(page.jsonl.toString(), rows.slice(-24).join(''));
+      assert.ok(page.olderCursor && page.olderCursor.before > gap);
+      const next = { ...first, offset: first.end };
+      assert.equal((await read(next)).data.length, 0);
+      await appendFile(file, rows[0]);
+      assert.equal((await read(next)).data.toString(), rows[0]);
+      await writeFile(file, rows[1]);
+      const reset = await read(next);
+      assert.equal(reset.reset, true);
+      assert.equal(reset.data.toString(), rows[1]);
     } finally { await channelled.dispose(); await oneOff.dispose(); }
     // A file pasted or dropped into an SSH chat is copied into that machine's
     // temporary directory (macOS sshd sessions bring their own TMPDIR).
@@ -203,10 +207,84 @@ test('loopback SSH: actual OpenSSH transports tmux input, capture, and authorita
     await writeFile(join(childDir, 'agent-a123.jsonl'), JSON.stringify(childRow) + '\n');
     const run = Transport.prototype.run;
     const commands: { tag?: string; command: string }[] = [];
+    // The cursor can move between the first probe and the first TUI draw. Establish a
+    // current baseline after the terminal link hands back the settled screen.
+    await backend.readSession(workspace, session.id, true);
+    let miss = false, noGzip = false;
+    let duringPoll: (() => void | Promise<void>) | undefined;
     const counted = t.mock.method(Transport.prototype,'run',function(this: Transport, target: Workspace, command: string, options: CommandOptions = {}) {
       commands.push({tag:options.tag,command});
+      if (noGzip) command = command.replaceAll('command -v gzip', 'false');
+      if (duringPoll && options.tag === 'session.poll') {
+        const action = duringPoll;
+        duringPoll = undefined;
+        return run.call(this, target, command, options).then(async response => {
+          await action();
+          return response;
+        });
+      }
+      // Force a miss only in the read-only binding guard, leaving the probe and pane intact.
+      if (miss && options.tag === 'session.poll') command = command.replace(session.id + ':exact:0', session.id + ':missing:0');
       return run.call(this,target,command,options);
     });
+    const fresh = await backend.readSession(workspace, session.id, true, [], false, true);
+    assert.deepEqual(commands.map(item => item.tag), ['session.poll'], 'one SSH command includes fresh screen and terminal');
+    assert.match(fresh.terminalFrame!.ansi, /offline fixture/);
+    assert.ok(commands[0].command.includes(session.id + ':exact:0'));
+    commands.length = 0;
+    miss = true;
+    const fallback = await backend.readSession(workspace, session.id, true);
+    assert.deepEqual(commands.map(item => item.tag), ['session.poll', 'tmux.session_capture']);
+    assert.match(fallback.screen, /offline fixture/);
+    miss = false;
+    // Deliver a pre-key response late. It must not restore the old pixels or
+    // checksum, and a guarded fresh read still needs just one round trip.
+    duringPoll = () => backend!.sendKey(workspace, session.id, 'Escape');
+    await backend.readSession(workspace, session.id, true);
+    assert.equal(duringPoll, undefined);
+    commands.length = 0;
+    const afterKey = await backend.readSession(workspace, session.id);
+    assert.deepEqual(commands.map(item => item.tag), ['session.poll']);
+    assert.ok(commands[0].command.includes(session.id + ':exact:0'));
+    assert.ok(commands[0].command.includes("lectern_checksum\" != ''"), 'unconditional scrollback after input');
+    assert.match(afterKey.screen, /offline fixture/);
+    // A matching checksum ages out while the response is in flight. The next
+    // poll must renew history, without an extra round trip in either poll.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    try {
+      commands.length = 0;
+      duringPoll = () => t.mock.timers.tick(5000);
+      const delayed = await backend.readSession(workspace, session.id, true);
+      assert.equal(delayed.screen, afterKey.screen);
+      await backend.readSession(workspace, session.id, true);
+      assert.deepEqual(commands.map(item => item.tag), ['session.poll', 'session.poll']);
+      assert.ok(!commands[0].command.includes("lectern_checksum\" != ''"));
+      assert.ok(commands[1].command.includes("lectern_checksum\" != ''"));
+      // An ordinary idle poll can cross the 2.5 s viewport deadline after
+      // dispatch. Refresh in the command already travelling over SSH.
+      commands.length = 0;
+      t.mock.timers.tick(2260);
+      duringPoll = () => t.mock.timers.tick(300);
+      const renewed = await backend.readSession(workspace, session.id);
+      assert.equal(renewed.nativeStatus, 'idle');
+      assert.deepEqual(commands.map(item => item.tag), ['session.poll'], 'no extra capture near expiry');
+      assert.match(commands[0].command, /__LECTERN_FRAME_/);
+      assert.equal(renewed.screenCapturedAt, new Date().toISOString());
+      commands.length = 0;
+      t.mock.timers.tick(1000);
+      const recent = await backend.readSession(workspace, session.id);
+      assert.equal(recent.screenCapturedAt, renewed.screenCapturedAt);
+      assert.deepEqual(commands.map(item => item.tag), ['session.poll']);
+      assert.doesNotMatch(commands[0].command, /__LECTERN_FRAME_/);
+    } finally { t.mock.timers.reset(); }
+    noGzip = true;
+    backend.resetRead(workspace.id, session.id);
+    const plain = await backend.readSession(workspace, session.id, true, [], false, true);
+    assert.match(plain.screen, /offline fixture/);
+    assert.match(plain.viewport!, /offline fixture/);
+    assert.match(plain.terminalFrame!.ansi, /offline fixture/);
+    noGzip = false;
+    commands.length = 0;
     const observed = await backend.readSession(workspace, session.id, false, [{kind:'agent', taskId:'a123'}]);
     counted.mock.restore();
     assert.match(observed.activitySamples?.[0]?.tail ?? '', /Loopback child progress/);
@@ -238,7 +316,17 @@ test('loopback SSH: actual OpenSSH transports tmux input, capture, and authorita
     const later = await backend.readSubagent(workspace, session.id, 'a123', child.cursor);
     assert.equal(later.reset, false);
     assert.match(later.jsonl.toString(), /^\{.*Loopback child later.*\}\n$/);
-    await backend.sendMessage(workspace, session.id, '你好 SSH');
+    commands.length = 0;
+    const sent = t.mock.method(Transport.prototype, 'run', function(this: Transport, target: Workspace, command: string, options: CommandOptions = {}) {
+      commands.push({ tag: options.tag, command });
+      return run.call(this, target, command, options);
+    });
+    try { await backend.sendMessage(workspace, session.id, '你好 SSH'); }
+    finally { sent.mock.restore(); }
+    assert.deepEqual(commands.map(item => item.tag), ['tmux.probe', 'tmux.stage_probe', 'tmux.paste_probe', undefined]);
+    assert.match(commands[1].command, /'load-buffer'[\s\S]*'list-panes'/);
+    assert.match(commands[2].command, /'paste-buffer'[\s\S]*sleep 0\.1[\s\S]*'list-panes'/);
+    assert.match(commands[3].command, /'send-keys'.*'Enter'$/);
     backend.resetRead(workspace.id, session.id);
     const records: Buffer[] = [];
     let sawPreview = false, sawReply = false;
@@ -275,7 +363,7 @@ test('loopback SSH: actual OpenSSH transports tmux input, capture, and authorita
     await appendFile(clientConfig, `  ControlMaster auto\n  ControlPath ${join(directory, 'user-master')}\n  ControlPersist 60\n`);
     await exec('ssh', ['-F', clientConfig, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-M', '-N', '-f', 'lectern-loopback']);
     userMasterConfig = clientConfig;
-    await rename(join(directory, 'client-key'), join(directory, 'client-key-disabled'));
+    await rename(clientKey, join(directory, 'client-key-disabled'));
     await assert.rejects(runCommand(workspace, 'printf must-not-connect', { sshConfigPath: clientConfig, controlPath: join(directory, 'fresh-master'), timeoutMs: 3000 }), /Permission denied/);
     const reusing = new Backend({ sshConfigPath: clientConfig });
     try {
@@ -292,14 +380,7 @@ test('loopback SSH: actual OpenSSH transports tmux input, capture, and authorita
     await backend?.dispose();
     if (userMasterConfig) await exec('ssh', ['-F', userMasterConfig, '-O', 'exit', 'lectern-loopback']).catch(() => {});
     privateServer.kill();
-    daemon?.kill('SIGTERM');
-    daemon?.stdout?.destroy(); daemon?.stderr?.destroy();
-    if (daemon && daemon.exitCode === null && daemon.signalCode === null) {
-      // The fallback timer is cleared: left pending it keeps this file's process alive for another second.
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([new Promise(resolve => daemon!.once('exit', resolve)), new Promise(resolve => { timer = setTimeout(resolve, 1000); })]);
-      clearTimeout(timer);
-    }
+    loopback?.stop();
     await rm(directory, { recursive: true, force: true });
   }
 });

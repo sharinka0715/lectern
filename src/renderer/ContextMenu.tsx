@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLocale } from "./i18n";
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from '../shared/i18n';
 import { createPortal } from "react-dom";
 import { reportActionError } from "./diagnostics";
@@ -179,7 +180,8 @@ function ConfirmDialog({ request }: { request: Confirmation }) {
 }
 
 /** Mount once in the app root. */
-export function ContextMenuHost() {
+export const ContextMenuHost = memo(function ContextMenuHost() {
+  useLocale();
   const state = useSyncExternalStore(subscribe, () => menu, () => undefined);
   const pendingConfirmation = useSyncExternalStore(subscribe, () => confirmation, () => undefined);
   const message = useSyncExternalStore(subscribe, () => toast, () => undefined);
@@ -189,4 +191,4 @@ export function ContextMenuHost() {
     {pendingConfirmation && createPortal(<ConfirmDialog key={pendingConfirmation.title + pendingConfirmation.message + (pendingConfirmation.detail ?? '')} request={pendingConfirmation} />, document.body)}
     {message && createPortal(<div className="context-toast" role="status" key={message.id}>{message.text}</div>, topLayer())}
   </>;
-}
+});

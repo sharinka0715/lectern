@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Transport, shellEnvironment } from '../src/backend/transport';
+import { Transport, boundedProbe, quoteShell, shellEnvironment } from '../src/backend/transport';
 import type { Workspace } from '../src/shared/types';
 const exec = promisify(execFile);
 
@@ -43,7 +43,11 @@ test('codex in nvm joins the PATH though claude is elsewhere; several versions g
   };
   // claude on the PATH (a native install in ~/.local/bin), nothing else: as a Mac with Claude Code and an nvm Codex.
   const inspect = async (claudeOnPath = true) => {
-    const command = `command() { case "$2" in (claude) return ${claudeOnPath ? 0 : 1} ;; esac; [ -x "$(printf '%s' "$PATH" | tr ':' '\\n' | while read -r d; do [ -x "$d/$2" ] && printf '%s/%s' "$d" "$2" && break; done)" ]; }`;
+    // Ignore any system-wide codex added by shellEnvironment. Only bins created by this test count.
+    const command = `command() {
+      case "$2" in (claude) return ${claudeOnPath ? 0 : 1} ;; esac
+      case "$PATH" in ("$NVM_DIR"/*) [ -x "\${PATH%%:*}/$2" ] ;; (*) return 1 ;; esac
+    }`;
     const { stdout } = await exec('/bin/sh', ['-c', `${command}\n${shellEnvironment()}printf '%s\\0%s' "$PATH" "$lectern_claude_path_error"`],
       { env: { HOME: root, NVM_DIR: nvm, PATH: '/usr/bin:/bin' } });
     const [path, error] = stdout.split('\0');
@@ -80,6 +84,29 @@ test('a rehearsal (demo mode) slows every command and fails the named one before
     assert.ok(Date.now() - started >= 55, 'the command waited first');
     await assert.rejects(transport.run(local, `touch ${join(dir, 'ran')}`, { tag: 'refused' }), /Rehearsed failure: refused/);
     await assert.rejects(stat(join(dir, 'ran')), 'a refused command never runs');
+  } finally {
+    await transport.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('closing the transport cancels a pending local read-only probe including its child', {
+  skip: process.platform === 'win32' && 'local probes are POSIX only', timeout: 8000,
+}, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lectern-idle-probe-'));
+  const transport = new Transport(), ready = join(dir, 'ready'), leaked = join(dir, 'leaked');
+  const workspace: Workspace = { id: 'test', name: 'test', kind: 'local', cwd: dir };
+  try {
+    const inner = `touch ${quoteShell(ready)}; sleep 1; touch ${quoteShell(leaked)}`;
+    const probe = transport.run(workspace, boundedProbe(`sh -c ${quoteShell(inner)}`), { cancelOnDispose: true });
+    const outcome = assert.rejects(probe);
+    for (let n = 0; n < 100 && !await stat(ready).catch(() => undefined); n++)
+      await new Promise(resolve => setTimeout(resolve, 25));
+    await stat(ready);
+    await transport.dispose();
+    await outcome;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await assert.rejects(stat(leaked), { code: 'ENOENT' });
   } finally {
     await transport.dispose();
     await rm(dir, { recursive: true, force: true });

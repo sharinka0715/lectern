@@ -3,7 +3,7 @@
 // records, waiting, skipped, handled in the terminal, superseded by another prompt, open).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asyncQuestionKey, asyncReplyEnvelope, asyncReplyText, isAsyncAnswerText, parseAsyncReplies } from '../src/shared/codex-async';
+import { asyncQuestionKey, canAnswerAsync, asyncReplyEnvelope, asyncReplyText, isAsyncAnswerText, parseAsyncReplies } from '../src/shared/codex-async';
 import { asyncQuestionState, asyncRecords, type CodexAsyncScope } from '../src/renderer/codex-async-scope';
 import type { ChatMessage } from '../src/shared/types';
 import { spawnSync } from 'node:child_process';
@@ -32,6 +32,26 @@ test('codex async records: the envelope as Codex writes it, read back; a long qu
 const card = (id: string): ChatMessage => ({ id: `m-${id}`, role: 'assistant', text: '', source: 'jsonl', status: 'complete',
   tools: [{ id, name: 'AskUserQuestion', input: JSON.stringify({ async: true, questions: [{ question: 'Pick?', index: 0, options: [{ label: 'a' }] }, { question: 'Notes?', index: 1, options: [] }] }) }] });
 const prompt = (text: string, replies?: ChatMessage['asyncReplies']): ChatMessage => ({ id: `u-${text}`, role: 'user', text, source: 'jsonl', status: 'complete', tools: [], ...(replies && { asyncReplies: replies }) });
+
+test('stale Codex clicks cannot resubmit, change a question or outlive the next ordinary prompt', () => {
+  const first = { call: 'pick', title: 'Pick?', index: 0, options: ['a'] };
+  const other = { call: 'pick', title: 'Notes?', index: 1, options: [] };
+  const rows = [prompt('start'), card('pick')];
+  assert.equal(canAnswerAsync(rows, undefined, first), true);
+  assert.equal(canAnswerAsync(rows, undefined, { ...first, options: ['b'] }), false);
+  assert.equal(canAnswerAsync(rows, undefined, { ...first, title: 'Different?' }), false);
+  assert.equal(canAnswerAsync(rows, undefined, { ...first, call: 'another' }), false);
+  const live = { waiting: [{ question: 'Pick?', answer: 'a' }], settled: {} };
+  assert.equal(canAnswerAsync(rows, live, first), false);
+  assert.equal(canAnswerAsync(rows, live, other), true);
+  for (const state of ['answered', 'skipped', 'gone'] as const)
+    assert.equal(canAnswerAsync(rows, { waiting: [], settled: { 'pick#0': { state } } }, first), false);
+  rows.push(prompt('reply', [{ call: 'pick', index: 0, answer: 'a' }]));
+  assert.equal(canAnswerAsync(rows, undefined, first), false);
+  assert.equal(canAnswerAsync(rows, undefined, other), true);
+  rows.push(prompt('next'));
+  assert.equal(canAnswerAsync(rows, undefined, other), false);
+});
 
 test('codex async records: each question of a card, from the records, Lectern and the screen', () => {
   const messages = [card('one'), prompt('> Pick?\n\na', [{ call: 'one', index: 0, answer: 'a' }]), card('two'), prompt('another request'), card('three')];

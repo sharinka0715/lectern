@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { RewindEnabledContext, RewindHandlerRefContext } from "./rewind-scope";
+import { RewindHandlerRefContext } from "./rewind-scope";
+import { MessageRewindButton } from "./MessageRewindButton";
 import { ScrollHold } from './scroll-hold';
 import { useLocale } from './i18n';
 import { ReplyCwd, useArtifactResolutions, useArtifactScope } from "./ArtifactReferenceScope";
@@ -20,7 +21,7 @@ import { sameValue } from './stable-messages';
 import './reply-activities.css';
 import { EditDiff } from "./EditDiff";
 import { ToolInput } from "./ToolInput";
-import { Check, ChevronRight, Clock, Copy, CornerDownLeft, Mail, Paperclip, SquareTerminal, Terminal } from "lucide-react";
+import { Check, ChevronRight, Clock, Copy, Mail, Paperclip, SquareTerminal, Terminal } from "lucide-react";
 import { liveShellDuration } from '../shared/activity';
 import type { ChatMessage, GoalEvent, MessageAttachment, PeerMessage } from "../shared/types";
 import { reportActionError } from "./diagnostics";
@@ -43,7 +44,7 @@ function ChangeCount({ changes, partial }: { changes?: LineChanges; partial?: bo
   </span>;
 }
 
-const ToolCall = memo(function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActivity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
+function ToolCall({ row, compact, onOpenPath, grouped = false }: { row: ToolActivity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
   const [open, setOpen] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
   const scope = useArtifactScope();
@@ -76,7 +77,7 @@ const ToolCall = memo(function ToolCall({ row, compact, onOpenPath, grouped = fa
       </div>}
     </div>}
   </details>{state === 'pending' && !grouped && <LiveShellOutput toolId={tool.id} />}</ReplyCwd>;
-});
+}
 
 function TaskNotification({ text, onOpenPath }: { text: string; onOpenPath: OpenPath }) {
   const [open, setOpen] = useState(false);
@@ -118,7 +119,7 @@ function GoalNotice({ goal }: { goal: GoalEvent }) {
   </details>;
 }
 
-const PeerDelivery = memo(function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }) {
+function PeerDelivery({ peer, compact }: { peer: PeerMessage; compact: boolean }) {
   const label = t(({ agent: 'chat.peerAgent', handback: 'chat.peerHandback', session: 'chat.peerSession', coordinator: 'chat.peerCoordinator' } as const)[peer.source]);
   const notice = peer.unverified && <span className="peer-unverified">{t('chat.unverifiedSource')}</span>;
   if (!compact) return <aside className="peer-delivery" data-peer-source={peer.source} data-peer-id={peer.id}>
@@ -129,10 +130,10 @@ const PeerDelivery = memo(function PeerDelivery({ peer, compact }: { peer: PeerM
     <summary><span className="activity-verb">{label}</span><span className="activity-subject">{peer.sender || activityExcerpt(peer.text)}</span>{notice}<ChevronRight size={13} aria-hidden="true" /></summary>
     <div className="tool-detail activity-peer-body">{peer.text}</div>
   </details>;
-});
+}
 
 /** Reasoning folded as in Claude Code ("Thought for Ns"); the text opens on demand. */
-const ThoughtRow = memo(function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
+function ThoughtRow({ row, onOpenPath }: { row: ToolActivity; onOpenPath: OpenPath }) {
   const words = useAgentWords(), html = CLI_DISPLAY[useAgent()].replyHtml;
   const [open, setOpen] = useState(false);
   return <details className="tool-block activity-row thought-row" data-tool-id={row.tool.id} data-thought
@@ -141,9 +142,9 @@ const ThoughtRow = memo(function ThoughtRow({ row, onOpenPath }: { row: ToolActi
       {row.subject && <span className="activity-subject">{row.subject}</span>}<ChevronRight size={13} aria-hidden="true" /></summary>
     {open && <div className="tool-detail thought-text"><div className="markdown"><ReplyCwd cwd={row.tool.cwd}><ArtifactMarkdown onOpen={onOpenPath} text={row.tool.result ?? ''} html={html} /></ReplyCwd></div></div>}
   </details>;
-});
+}
 
-const ActivityRow = memo(function ActivityRow({ row, compact, onOpenPath, grouped }: { row: Activity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean }) {
+const ActivityRow = memo(function ActivityRow({ row, compact, onOpenPath, grouped }: { row: Activity; compact: boolean; onOpenPath: OpenPath; grouped?: boolean; locale: string }) {
   if (row.kind === 'tool' && row.category === 'thought') return <ThoughtRow row={row} onOpenPath={onOpenPath} />;
   return row.kind === 'tool' ? <ToolCall row={row} compact={compact} onOpenPath={onOpenPath} grouped={grouped} /> : <PeerDelivery peer={row.peer} compact={compact} />;
 });
@@ -160,7 +161,7 @@ function sameActivityRows(a: readonly Activity[], b: readonly Activity[]): boole
   return true;
 }
 
-const ActivityGroup = memo(function ActivityGroup({ rows, onOpenPath }: { rows: Activity[]; onOpenPath: OpenPath; locale: string }) {
+const ActivityGroup = memo(function ActivityGroup({ rows, onOpenPath, locale }: { rows: Activity[]; onOpenPath: OpenPath; locale: string }) {
   const { labels, pending, failed, interrupted, incomplete, changes, partialChanges } = summarizeActivities(rows);
   const label = labels.join(t('sidebar.ariaJoin'));
   const status = [failed && t('chat.failedCount', { count: failed }), pending && t('chat.pendingCount', { count: pending }),
@@ -170,7 +171,7 @@ const ActivityGroup = memo(function ActivityGroup({ rows, onOpenPath }: { rows: 
     data-tool-state={failed ? 'error' : pending ? 'pending' : interrupted ? 'interrupted' : incomplete ? 'incomplete' : 'completed'}>
     <summary><span className="activity-label" title={label}>{label}</span>{status && <span className="tool-state">{status}</span>}
       <ChangeCount changes={changes} partial={partialChanges} /><ChevronRight size={13} aria-hidden="true" /></summary>
-    <div className="activity-rows">{rows.map(row => <ActivityRow key={row.key} row={row} compact onOpenPath={onOpenPath} grouped />)}</div>
+    <div className="activity-rows">{rows.map(row => <ActivityRow locale={locale} key={row.key} row={row} compact onOpenPath={onOpenPath} grouped />)}</div>
   </details>{rows.map(row => row.kind === 'tool' && toolDisplayState(row.tool) === 'pending' && <LiveShellOutput key={row.key} toolId={row.tool.id} />)}</>;
 }, (prev, next) => prev.onOpenPath === next.onOpenPath && prev.locale === next.locale && sameActivityRows(prev.rows, next.rows));
 
@@ -265,22 +266,12 @@ function ReplyContent({ message, parts, compact, locale, onOpenPath, onOpenAttac
     if (part.kind === 'text') return <div key={part.key} className={part.thought ? 'markdown reply-thought' : 'markdown'}>
       <ReplyCwd cwd={part.cwd}><ArtifactMarkdown onOpen={onOpenPath} text={part.text} inlineImages html={html} /></ReplyCwd>
     </div>;
-    return part.rows.length === 1 ? <ActivityRow key={part.key} row={part.rows[0]} compact={compact} onOpenPath={onOpenPath} />
+    return part.rows.length === 1 ? <ActivityRow locale={locale} key={part.key} row={part.rows[0]} compact={compact} onOpenPath={onOpenPath} />
       : <ActivityGroup key={part.key} rows={part.rows} locale={locale} onOpenPath={onOpenPath} />;
   };
   const content = parts.map(render);
   if (!layout?.row.length) return shell ? <>{shell}{content}</> : content;
   return <><MessageAttachmentCards cards={layout.row} onOpenPath={onOpenPath} onOpenAttachment={onOpenAttachment} />{content}</>;
-}
-
-function MessageRewindButton({ uuid, steer, onRewind }: { uuid: string; steer?: boolean; onRewind?: (uuid: string) => void }) {
-  const enabled = useContext(RewindEnabledContext);
-  const handlerRef = useContext(RewindHandlerRefContext);
-  const trigger = onRewind ?? (enabled ? handlerRef.current : undefined);
-  if (!trigger) return null;
-  return <button type="button" className="message-rewind" disabled={steer}
-    title={t(steer ? 'codexCommands.rewindSteerReason' : 'chat.rewindHereTitle')}
-    onClick={() => trigger(uuid)}><CornerDownLeft size={13}/>{t('chat.rewindHere')}</button>;
 }
 
 /** Memoized: a long conversation renders again on every key typed and every snapshot; a message renders only

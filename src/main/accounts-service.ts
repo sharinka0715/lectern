@@ -3,6 +3,7 @@
 // back when a switch fails, and keeps userData/accounts.json (accounts-store.ts) up to date: who each machine's CLI is
 // signed in as, the accounts kept there, and each account's latest quota from any running conversation on any machine.
 import { t } from '../shared/i18n';
+import { touchSession } from './quota-observations';
 import { endpointKey } from '../shared/quit';
 import type { WorkspaceEndpoint } from '../shared/types';
 import {
@@ -381,7 +382,7 @@ export class AccountsService {
     if (!isAccountCli(workspace.agent)) return;
     const cli = workspace.agent, session = `${snapshot.workspaceId}\n${snapshot.sessionId}`, now = this.now();
     if (!snapshot.paneId) { if (this.running.delete(session)) this.emitSoon(); return; }
-    this.running.set(session, now);
+    const appeared = touchSession(this.running, session, now);
     const endpoint: WorkspaceEndpoint = { kind: workspace.kind, ...(workspace.host && { host: workspace.host }), ...(workspace.port && { port: workspace.port }) };
     const machine = endpointKey(endpoint), key = `${machine}\n${cli}`;
     if (this.busy.has(key)) return;
@@ -393,6 +394,6 @@ export class AccountsService {
     const usage = usageFromStatusLine(cli, snapshot.statusLineManaged ? snapshot.statusLine : undefined, now);
     if (!usage || !entry?.current || entry.route !== 'account') return;
     const title = this.deps.title?.(snapshot.workspaceId, snapshot.sessionId);
-    if (this.store.observe(entry.current, { ...usage, machine, workspaceId: snapshot.workspaceId, sessionId: snapshot.sessionId, ...(title && { title }) })) this.emitSoon();
+    if (this.store.observe(entry.current, { ...usage, machine, workspaceId: snapshot.workspaceId, sessionId: snapshot.sessionId, ...(title && { title }) }) || appeared) this.emitSoon();
   }
 }

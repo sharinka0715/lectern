@@ -8,7 +8,7 @@ import { MessageDisplay } from '../../src/core/message-display';
 import type { ReadResult } from '../../src/backend';
 import type { Workspace } from '../../src/shared/types';
 import { call } from '../../scripts/codex-matrix/fake-codex.mjs';
-import { codexWorld, skipWithoutCodex, until } from './codex-sandbox';
+import { codexWorld, until } from './codex-sandbox';
 
 /** The fake's plans: a held reply (released by the test), a goal the model completes, a side answer, a review. */
 export const commandPlans = {

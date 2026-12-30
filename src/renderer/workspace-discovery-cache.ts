@@ -83,6 +83,19 @@ export class WorkspaceDiscoveryCache {
       this.pending.delete(request.id);
   }
 
+  /** Follow an in-flight scan from another window if we already display this
+   * folder. Never displace a local request, patch, rename or invalidation. */
+  async follow(id: string, startedAt: number, join: () => Promise<WorkspaceDiscovery | undefined>) {
+    const previous = this.states.get(id);
+    if (this.disposed || !previous?.data || previous.loading || previous.error ||
+        (previous.updatedAt ?? 0) >= startedAt) return;
+    const result = await join().catch(() => undefined);
+    if (!result || result.workspace.id !== id || this.disposed || this.states.get(id) !== previous) return;
+    this.options.onResult?.(result, id);
+    this.states.set(id, { data: result, loading: false, updatedAt: Date.now() });
+    this.publish();
+  }
+
   refresh(id: string): Promise<WorkspaceDiscovery | undefined> {
     if (this.disposed) return Promise.resolve(undefined);
     const existing = this.pending.get(id);
@@ -220,13 +233,17 @@ export class WorkspaceDiscoveryCache {
  * Folders never read come first, those on screen (an open chat's folder or an
  * expanded one) ahead of the rest; then refreshes, longest overdue first (on
  * screen first when equally due). Equal ones keep the sidebar order. On-screen and live folders refresh every 5 s,
- * others every 30 s. A failed folder tries again after 5 s, then every 10 s (on screen or live: half its
+ * others every 30 s. A hidden window can check known-idle panes every 15 s,
+ * leaving active sessions, unknown states and failure recovery on their usual schedules.
+ * A failed folder tries again after 5 s, then every 10 s (on screen or live: half its
  * usual pace) or after 10, 20, 40 s and every minute; and, when the machine seemed out of reach (`outage`),
  * at once after another folder of the machine has been read fine. After a dropped connection the folders
  * used to wait out a whole minute, their chats shown as unconfirmed meanwhile.
  */
 export function plannedReads(workspaces: readonly Workspace[], state: (id: string) => WorkspaceDiscoveryState | undefined,
-  { now, slots, expanded, visible, focus }: { now: number; slots: number; expanded: ReadonlySet<string>; visible: boolean; focus: readonly string[] }): string[] {
+  { now, slots, expanded, visible, focus, hidden = false }: {
+    now: number; slots: number; expanded: ReadonlySet<string>; visible: boolean; focus: readonly string[]; hidden?: boolean;
+  }): string[] {
   const free = new Map<string, number>(), due: { id: string; lane: string; at: number; shown: boolean }[] = [];
   // The latest successful read on each machine.
   const answered = new Map<string, number>();
@@ -239,9 +256,13 @@ export function plannedReads(workspaces: readonly Workspace[], state: (id: strin
     if (!free.has(lane)) free.set(lane, slots);
     if (entry?.loading) { free.set(lane, free.get(lane)! - 1); continue; }
     const shown = focus.includes(workspace.id) || visible && expanded.has(workspace.id);
-    const live = entry?.data?.sessions.some(session => session.paneId);
+    const sessions = entry?.data?.sessions;
+    const live = sessions && sessions.some(session => session.paneId);
     const failures = entry?.error ? Math.max(1, entry.failures ?? 1) : 0;
-    const interval = failures ? Math.min(live || shown ? 10000 : 60000, 5000 * 2 ** (failures - 1)) : live || shown ? 5000 : 30000;
+    const idle = hidden && live && sessions.every(session =>
+      !session.paneId || (session.status === 'idle' && !session.sleeping && !session.background && !session.goalActive));
+    const interval = failures ? Math.min(live || shown ? 10000 : 60000, 5000 * 2 ** (failures - 1))
+      : idle ? 15000 : live || (shown && !hidden) ? 5000 : 30000;
     let at = entry?.updatedAt ? entry.updatedAt + interval : 0;
     if (entry?.outage && entry.updatedAt && (answered.get(lane) ?? 0) > entry.updatedAt) at = Math.min(at, now);
     if (at <= now) due.push({ id: workspace.id, lane, at, shown });

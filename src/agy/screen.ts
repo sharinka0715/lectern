@@ -226,13 +226,14 @@ export function queueSpan(screen: string): { top: number; footer: number } | und
   return rows.queueTop === undefined ? undefined : { top: rows.queueTop, footer: bottom };
 }
 
-/** The box from its top rule to its bottom rule: keys that edit the draft are bound to these rows (dialogKey). */
+/** Bind draft edits to the box and its attachment row, excluding the spinner and streamed reply. */
 export function composerSpan(screen: string): { top: number; footer: number } | undefined {
   const lines = screenLines(screen);
   const wide = wideRules(lines);
   if (wide.length < 2) return undefined;
   const { top, bottom } = boxRules(lines, wide);
-  return bottom > top && readComposer(lines.slice(top + 1, bottom)) ? { top, footer: bottom } : undefined;
+  if (bottom <= top || !readComposer(lines.slice(top + 1, bottom))) return undefined;
+  return { top: top > 0 && ATTACHED.test(lines[top - 1]) ? top - 1 : top, footer: bottom };
 }
 
 /** Terminal cells a row takes: East Asian wide and emoji characters count two. */

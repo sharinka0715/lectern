@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, ChevronRight, ChevronsUp, Columns2, Copy, ExternalLink, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, RotateCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, ChevronsUp, Copy, ExternalLink, FolderOpen, FolderPlus, Hash, History, LogIn, Mail, MailOpen, MessageSquare, Pencil, Pin, PinOff, Plug, Plus, RefreshCw, RotateCw, Settings2, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import type { SessionInfo, Workspace } from "../shared/types";
 import type { SshMasterState } from "../shared/ssh-connections";
 import { confirmAction, copyWithToast, promptText, showToast, type MenuEntry } from "./ContextMenu";
@@ -32,7 +32,6 @@ export interface SidebarMenuActions {
   saveWorkspace(workspace: Workspace): Promise<unknown>;
   removeWorkspace(id: string): Promise<void>;
   open(workspace: Workspace, sessionId: string): void;
-  openBeside(workspace: Workspace, session: SessionInfo): void;
   openInNewWindow?(workspace: Workspace, session: SessionInfo): void;
   moveFromWindow?(windowId: string, workspace: Workspace, session: SessionInfo): void;
   /** Show it read afresh (opened if it is not): what Lectern read of it goes, its pane and session stay. */

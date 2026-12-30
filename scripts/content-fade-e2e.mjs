@@ -9,6 +9,7 @@
 // with reduced motion nothing fades. Frames in test-results/content-fade-*/.
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import assert from "node:assert/strict";
+import { seedLongHistory } from './fixtures/long-history.mjs';
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,24 +32,6 @@ delete env.ELECTRON_RUN_AS_NODE; delete env.LECTERN_DEV_URL;
 const primary = process.platform === "darwin" ? "Meta" : "Control";
 let app, page;
 const report = {};
-
-/** A finished conversation of 40 turns (long replies), as Claude Code saves it. */
-async function seedArchive(workspace) {
-  const project = path.join(await app.evaluate(() => process.env.CLAUDE_CONFIG_DIR), "projects", workspace.cwd.replace(/[^a-z0-9-]/gi, "-"));
-  const sessionId = randomUUID(), lines = [];
-  let parentUuid = null;
-  for (let i = 0; i < 40; i++) for (const role of ["user", "assistant"]) {
-    const uuid = randomUUID();
-    const text = role === "user" ? "问题 " + i : `回复 ${i}：` + "这一段文字足够长，窗口变窄时会折成更多行。".repeat(6 + (i % 4));
-    const message = role === "user" ? { role, content: text } : { role, id: uuid, content: [{ type: "text", text }], stop_reason: "end_turn" };
-    lines.push(JSON.stringify({ type: role, uuid, parentUuid, sessionId, cwd: workspace.cwd,
-      timestamp: new Date(1700000000000 + lines.length * 1000).toISOString(), message }));
-    parentUuid = uuid;
-  }
-  const file = path.join(project, sessionId + ".jsonl");
-  await writeFile(file, lines.join("\n") + "\n", { flag: "wx" });
-  return { sessionId, file };
-}
 
 /** In the page: every element that starts fading in (`data-fade`) or out (`data-leaving`), the
  * animations it got then, how they ended, and when a leaving one goes. Elements get a number;
@@ -224,7 +207,8 @@ function startFrames() {
         return { id: window.__fade.id(el), mode: el.dataset.leaving, top: box.top, bottom: box.bottom, height: box.height, opacity: +getComputedStyle(el).opacity };
       });
       const fading = [...document.querySelectorAll('[data-fade="in"]')].map(el => ({ id: window.__fade.id(el), opacity: +getComputedStyle(el).opacity }));
-      frames.push({ t: performance.now(), gap: v.scrollHeight - v.scrollTop - v.clientHeight, dock: dock.getBoundingClientRect().height,
+      frames.push({ t: performance.now(), scroll: v.scrollTop, height: v.scrollHeight, client: v.clientHeight,
+        gap: v.scrollHeight - v.scrollTop - v.clientHeight, dock: dock.getBoundingClientRect().height,
         read: anchor?.isConnected ? dockTop - anchor.getBoundingClientRect().top : null, top: anchor?.isConnected ? anchor.getBoundingClientRect().top : null, ghosts, fading });
     };
     // After the frame is painted: what the reader saw (ResizeObserver corrections included).
@@ -268,7 +252,16 @@ const findLine = id => page.evaluate(id => {
   const top = el?.getBoundingClientRect().top;
   return el ? { same: el === window.__anchor, top, offset: bottom - top } : null;
 }, id);
-const maxGap = frames => Math.max(0, ...frames.map(frame => frame.gap));
+function maxGap(frames) {
+  assert.ok(frames.length, "expected at least one measured frame");
+  const maximum = Math.max(0, ...frames.map(frame => frame.gap));
+  if (maximum > 2) {
+    const at = frames.findIndex(frame => frame.gap === maximum);
+    report.gapFrames = frames.slice(Math.max(at - 2, 0), at + 3)
+      .map(({ t, scroll, height, client, gap, dock }) => ({ t, scroll, height, client, gap, dock }));
+  }
+  return maximum;
+}
 const shot = name => page.screenshot({ path: path.join(output, name) });
 
 try {
@@ -283,7 +276,7 @@ try {
   await live.waitFor();
   const liveId = await live.getAttribute("data-session-id");
   const [workspace] = await page.evaluate(() => window.desktop.listWorkspaces());
-  const archive = await seedArchive(workspace);
+  const archive = await seedLongHistory(app, workspace);
   const row = id => page.locator(`.session-row[data-session-id="${id}"]`);
   await refreshFolderUntil(page, workspace.id, row(archive.sessionId));
   await installRecorder();
@@ -577,9 +570,23 @@ try {
     parent = uuid;
     return record;
   });
+  // Put the turn to withdraw across or just beyond a layout group boundary.
+  // The messages should still animate individually, even as a group empties.
+  const fill = await page.evaluate(() => {
+    const sizes = [...document.querySelectorAll('.conversation-scroll .transcript-group')]
+      .map(group => group.querySelectorAll(':scope > .message').length).filter(Boolean);
+    const size = Math.max(...sizes);
+    return Math.floor(((2 * size - sizes.at(-1) - 2) % size) / 2);
+  });
+  assert.ok(Number.isSafeInteger(fill) && fill >= 0);
+  const padding = Array.from({ length: fill }, (_, i) => turn(`边界样例 ${i}`, `边界回复 ${i}`)).flat();
   const kept = turn("保留的提问", "保留的回复"), rewound = turn("将被回退的提问", "将被回退的回复：" + "这一段会淡出并收起。".repeat(30));
-  await appendFile(archive.file, [...kept, ...rewound].map(record => JSON.stringify(record) + "\n").join(""));
+  await appendFile(archive.file, [...padding, ...kept, ...rewound].map(record => JSON.stringify(record) + "\n").join(""));
   await page.getByText("将被回退的提问", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => {
+    const rows = document.querySelectorAll('.conversation-scroll article.message');
+    return rows[rows.length - 3].parentElement === rows[rows.length - 1].parentElement;
+  }), false, 'a rewind must cross a group boundary in this fixture');
   await settle();
   await reset();
   await startFrames();

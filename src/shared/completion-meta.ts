@@ -23,13 +23,23 @@ function hashText(text: string): string {
   return (h >>> 0).toString(36);
 }
 
+// Each poll observes the latest 32 replies, often unchanged across thousands of polls.
+const hashes = new WeakMap<object, { text: string; hash: string }>();
+function replyHash(message: Pick<ChatMessage, 'text'>) {
+  const old = hashes.get(message);
+  if (old && old.text === message.text) return old.hash;
+  const hash = hashText(message.text);
+  hashes.set(message, { text: message.text, hash });
+  return hash;
+}
+
 /** Stable identity of a persisted, completed, non-interrupted assistant reply.
  * Excludes taskNotifications so bare background-task exit notices never masquerade as a new reply. */
 export function assistantReplyKey(message: Pick<ChatMessage, 'id' | 'role' | 'source' | 'status' | 'interrupted' | 'text' | 'tools' | 'timing'> | undefined): string | undefined {
   if (!message || message.role !== 'assistant' || message.source !== 'jsonl' || message.status === 'streaming' || message.interrupted === true) {
     return undefined;
   }
-  return `${message.id}:${message.text.length}:${hashText(message.text)}:${message.tools.length}:${message.timing?.at ?? ''}`;
+  return `${message.id}:${message.text.length}:${replyHash(message)}:${message.tools.length}:${message.timing?.at ?? ''}`;
 }
 
 const MAX_KNOWN_REPLY_KEYS = 32;

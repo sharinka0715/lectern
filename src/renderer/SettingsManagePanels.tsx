@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { onDisplayTick } from "./display-clock";
 import { ArchiveRestore, ArrowDown, ArrowUp, Check, FileInput, LogIn, Pencil, Plus, Trash2 } from "lucide-react";
 import { SHOWN_CLIS } from "../shared/cli-kinds";
 import { dateTimeText, t } from "../shared/i18n";
@@ -289,11 +290,17 @@ function SshMachineButton({ machine, disconnected, available }: { machine: SshMa
   useEffect(() => {
     setMaster("none");
     if (disconnected || !available) return;
-    let live = true;
-    const check = () => { void window.desktop.sshMasterState({ host, port }).then(state => { if (live) setMaster(state); }).catch(() => {}); };
+    let live = true, pending = false;
+    const check = () => {
+      if (pending) return;
+      pending = true;
+      void window.desktop.sshMasterState({ host, port })
+        .then(state => { if (live) setMaster(state); })
+        .catch(() => {}).finally(() => { pending = false; });
+    };
     check();
-    const timer = setInterval(check, 3000);
-    return () => { live = false; clearInterval(timer); };
+    const stop = onDisplayTick(3000, check);
+    return () => { live = false; stop(); };
   }, [host, port, disconnected, available]);
   const connect = disconnected || master === "disconnected";
   return (

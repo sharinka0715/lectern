@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SessionMappingError, type Backend, type ReadResult } from '../src/backend';
 import { Controller } from '../src/main/controller';
+import type { ModelCatalogs } from '../src/main/model-catalogs';
 import { WorkspaceStore } from '../src/main/store';
 import { settingMenuNeedsRefresh } from '../src/shared/session-setting-ticket';
 import type { SessionSettingKind, SessionSettingSnapshot, Workspace } from '../src/shared/types';
@@ -541,4 +542,41 @@ test('with only background subagents keeping Claude Code busy, model and effort 
     }
   }
   assert.equal(h.writes.length, 2);
+});
+
+test('many readers share probes, update only their configuration and release their own cursors', async t => {
+  const h = await harness(t);
+  const active = new Set<string>(), lookups = new Set<string>(), received = new Set<string>();
+  const readers = Array.from({ length: 48 }, () => h.controller.sibling());
+  const ids = readers.map((_, i) => String(i));
+  const files = ids.map((_, i) => '/settings-' + (i % 3));
+  const catalogs: ModelCatalogs = (h.controller as any).catalogs;
+  h.controller.backend.conversationSettings = (_ws, id) => {
+    lookups.add(id);
+    return { settingsFile: files[Number(id)] };
+  };
+  h.hooks.read = async (_ws, id) => { active.add(id); return idle(id, '%' + id); };
+  h.controller.backend.resetRead = (_ws, id) => { active.delete(id); };
+  try {
+    await Promise.all(readers.map((reader, i) => reader.watchSession(workspace.id, ids[i])));
+    await tick();
+    assert.equal(active.size, readers.length);
+    assert.equal(h.probes.length, 3);
+    for (const [i, reader] of readers.entries()) reader.on('snapshot', () => received.add(ids[i]));
+    const check = (from: number) => {
+      lookups.clear();
+      received.clear();
+      catalogs.remember(workspace, files[0], catalog());
+      const matches = new Set(ids.filter((_, i) => i >= from && files[i] === files[0]));
+      assert.deepEqual(received, matches);
+      assert.deepEqual(lookups, matches, 'unrelated tabs never query their configuration');
+    };
+    check(0);
+    for (const reader of readers.slice(0, 24)) reader.unwatchSession();
+    assert.deepEqual(active, new Set(ids.slice(24)));
+    check(24);
+  } finally {
+    await Promise.all(readers.map(reader => reader.detach()));
+  }
+  assert.equal(active.size, 0);
 });

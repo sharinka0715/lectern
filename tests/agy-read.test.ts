@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { quoteShell as q } from '../src/backend/transport';
-import { completeLines, decodeWindow, transcriptWindowScript } from '../src/agy/read';
+import { completeLines, liveLines, emptyLine, decodeWindow, transcriptWindowScript } from '../src/agy/read';
 import { AgyTopology, translateLines } from '../src/agy/transcript';
 
 const run = (script: string) => execFileSync('sh', ['-c', script]);
@@ -54,4 +54,87 @@ test('agy read: a first read takes the whole tail, up to the file\'s end; later 
   const next = decodeWindow(run(transcriptWindowScript(q(path), { inode: ino, offset: 100 }, 500, 2000)));
   assert.equal(next.start, 100);
   assert.equal(next.data.length, 500, 'a live read goes on in steps of `max`');
+});
+
+test('live transcript cursor: arbitrary UTF-8 boundaries and empty polls preserve absolute byte offsets', () => {
+  const bytes = Buffer.from('{"a":"中文🐟"}\n\n{"b":"🏠"}\r\n{"c":3}\n');
+  const at = 3 * 1024 ** 3 + 123;
+  const expected = completeLines(bytes, true, at).lines;
+  for (let width = 1; width <= bytes.length; width++) {
+    let pending = emptyLine;
+    const found = [];
+    for (let i = 0; i < bytes.length; i += width) {
+      const chunk = bytes.subarray(i, i + width);
+      const result = liveLines(chunk, at + i, true, pending);
+      found.push(...result.lines);
+      pending = result.pending;
+      assert.equal(liveLines(Buffer.alloc(0), at + i + chunk.length, true, pending).pending, pending);
+    }
+    assert.deepEqual(found, expected);
+    assert.equal(pending, emptyLine);
+  }
+});
+
+test('live transcript cursor: initial mid-line window skips through the first LF even across polls', () => {
+  const first = liveLines(Buffer.from('bad'), 12, false);
+  const next = liveLines(Buffer.from('abc'), 15, true, first.pending);
+  const last = liveLines(Buffer.from('xyz\nok\n'), 18, true, next.pending);
+  assert.equal(first.skipped + next.skipped + last.skipped, 10);
+  assert.deepEqual(last.lines, [{ text: 'ok', offset: 22 }]);
+  assert.equal(last.pending, emptyLine);
+});
+
+test('live transcript cursor: retaining a partial record releases the original large page', () => {
+  const page = Buffer.alloc(2 ** 21, 120);
+  page[page.length - 4] = 10;
+  const { pending } = liveLines(page, 0, true);
+  assert.equal(pending.bytes.buffer.byteLength, 3);
+  page.fill(0);
+  const last = liveLines(Buffer.from('!\n'), page.length, true, pending);
+  assert.deepEqual(last.lines, [{ text: 'xxx!', offset: page.length - 3 }]);
+  assert.equal(last.pending.bytes.buffer.byteLength, 0);
+});
+
+test('live record limit is in bytes, frees fragments before LF and resumes at the exact file offset', () => {
+  const at = 2 ** 32, exact = Buffer.from('a中🙂\n');
+  const head = liveLines(exact.subarray(0, 5), at, true, emptyLine, 8);
+  const full = liveLines(exact.subarray(5), at + 5, true, head.pending, 8);
+  assert.deepEqual(full.lines, [{ text: 'a中🙂', offset: at }]);
+  assert.equal(full.oversized, 0);
+  const next = liveLines(Buffer.from('12345678'), at + 9, true, full.pending, 8);
+  assert.equal(next.pending.length, 8);
+  const oversized = liveLines(Buffer.from('9'), at + 17, true, next.pending, 8);
+  assert.equal(oversized.oversized, 1);
+  assert.equal(oversized.pending.bytes.buffer.byteLength, 0);
+  assert.equal(oversized.pending.before, undefined);
+  const idle = liveLines(Buffer.alloc(0), at + 18, true, oversized.pending, 8);
+  const more = liveLines(Buffer.from('more data'), at + 18, true, idle.pending, 8);
+  const recovered = liveLines(Buffer.from('end\nok\n'), at + 27, true, more.pending, 8);
+  assert.equal(idle.oversized + more.oversized + recovered.oversized, 0);
+  assert.deepEqual(recovered.lines, [{ text: 'ok', offset: at + 31 }]);
+  assert.equal(recovered.pending, emptyLine);
+});
+
+test('live records over the limit are counted individually even when the newline arrives in the same poll', () => {
+  const initial = liveLines(Buffer.from('x'), 0, true, emptyLine, 3);
+  const batch = liveLines(Buffer.from('中\nab\n🙂\nz\n1234'), 1, true, initial.pending, 3);
+  assert.equal(batch.oversized, 3);
+  assert.deepEqual(batch.lines, [{ text: 'ab', offset: 5 }, { text: 'z', offset: 13 }]);
+  assert.equal(batch.pending.bytes.length, 0);
+});
+
+test('tiny SSH writes use bounded fragments without mutating a cursor kept for retry', () => {
+  const text = '到🙂\r'.repeat(1280);
+  const data = Buffer.from(text);
+  let pending = emptyLine, saved = emptyLine;
+  for (let i = 0; i < data.length; i++) {
+    pending = liveLines(data.subarray(i, i + 1), 123 + i, true, pending).pending;
+    if (i === 4) saved = pending;
+  }
+  let count = 0;
+  for (let p: typeof pending | undefined = pending; p; p = p.before) count++;
+  assert.ok(count <= 12, '10 KiB split into ' + count + ' fragments');
+  assert.deepEqual(liveLines(Buffer.from('\n'), 123 + data.length, true, pending).lines, [{ text, offset: 123 }]);
+  assert.deepEqual(liveLines(Buffer.concat([data.subarray(5, 7), Buffer.from('retry\n')]), 128, true, saved).lines,
+    [{ text: '到🙂retry', offset: 123 }]);
 });

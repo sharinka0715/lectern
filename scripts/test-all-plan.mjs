@@ -5,31 +5,35 @@
 // Importing this module runs nothing.
 import { readFileSync } from 'node:fs';
 
-/** Seconds per step on the GitHub Linux runner (ubuntu-latest, CI run 49518544399, 2026-12-15), used only to
- * balance the shards. Update after a large change in a step's time: test-results/test-all/summary.json of a CI run
- * lists `seconds` per step. `unit` is the whole suite; a shard runs its part of it (unitPart). */
+/** Linux scheduling weights, in seconds. GitHub run 49518544399 (2026-12-15), with local Linux
+ * medians for seven desktop steps that differed by >=10 s in all three 2026-12-30 runs.
+ * Recalibrate using clean attempts in test-results/test-all/summary.json. The unit weight covers
+ * the whole suite, each shard runs its share (unitPart). */
 export const stepSeconds = {
-  'activity-float-e2e': 5, 'agent-tabs-e2e': 135, 'agy-commands-e2e': 36, 'agy-composer-e2e': 13,
+  'activity-float-e2e': 5, 'agent-tabs-e2e': 27, 'agy-commands-e2e': 36, 'agy-composer-e2e': 13,
   'agy-gateway-effort-e2e': 20, 'agy-models-e2e': 19, 'agy-rewind-e2e': 45, 'agy-schedule-e2e': 10,
-  'agy-transcript-e2e': 89, 'agy-ui-e2e': 102, 'agy-unread-e2e': 23, 'artifacts-ui-e2e': 41, 'attachment-thumbnail-e2e':
+  'agy-transcript-e2e': 32, 'agy-ui-e2e': 102, 'agy-unread-e2e': 47, 'artifacts-ui-e2e': 41, 'attachment-thumbnail-e2e':
   6, 'attachment-ui-e2e': 15, 'background-work-e2e': 13, 'bang-command-e2e': 11, build: 1, 'cache-ttl-e2e': 22,
-  'chat-image-thumbnail-e2e': 6, 'chat-tabs-e2e': 21, 'chat-tabs-reading-e2e': 11, 'codex-activity-e2e': 36,
+  'chat-image-thumbnail-e2e': 6, 'chat-tabs-e2e': 21, 'chat-tabs-reading-e2e': 11, 'codex-activity-e2e': 63,
   'codex-commands-e2e': 26, 'codex-composer-e2e': 10, 'codex-dialogs-e2e': 26, 'codex-display-e2e': 13,
-  'codex-persistent-e2e': 20, 'codex-reads-e2e': 28, 'codex-settings-e2e': 22, 'codex-ui-e2e': 75, 'composer-chips-e2e':
+  'codex-persistent-e2e': 20, 'codex-reads-e2e': 28, 'codex-settings-e2e': 22, 'codex-ui-e2e': 45, 'composer-chips-e2e':
   25, 'composer-completion-ui': 1, 'composer-focus-e2e': 33, 'content-fade-e2e': 56, 'context-menu-e2e': 8,
   'conversation-load-e2e': 26, 'conversation-progress-ui': 8, 'conversation-search-e2e': 14,
   'conversation-settings-e2e': 46, 'e2e': 51, 'file-index-e2e': 23, 'foreground-shell-e2e': 17, 'goal-status-ui-e2e':
   47, 'handoff-history-ui-e2e': 4, 'history-e2e': 4, 'history-images-e2e': 2, 'history-pagination-e2e': 17,
-  'history-resume-bar-e2e': 38, 'host-check-e2e': 4, 'i18n-ui-e2e': 7, 'launch-options-e2e': 23, 'manual-ui-e2e': 11,
+  'history-resume-bar-e2e': 38, 'host-check-e2e': 4, 'i18n-ui-e2e': 7, 'launch-options-e2e': 35, 'manual-ui-e2e': 11,
   'merged-sidebar-e2e': 19, 'native-dialog-ui-e2e': 11, 'permission-early-e2e': 11, 'permission-hooks-e2e': 26,
   'permission-ui-e2e': 23, 'pet-ui-e2e': 50, 'question-early-e2e': 12, 'question-early-hooks-e2e': 15,
-  'question-ui-e2e': 8, 'quit-dialog-e2e': 60, 'release-notes-ui-e2e': 3, 'saved-history-ui-e2e': 15,
+  'question-ui-e2e': 8, 'quit-dialog-e2e': 40, 'release-notes-ui-e2e': 3, 'saved-history-ui-e2e': 15,
   'scroll-anchor-e2e': 9, 'session-rename-ui-e2e': 12, 'settings-e2e': 15, 'side-panel-e2e': 6, 'sidebar-folds-e2e': 6,
   'sidebar-layout-e2e': 30, 'sidebar-notifications-e2e': 33, 'sidebar-paging-e2e': 5, 'sidebar-pins-e2e': 14,
   'ssh-config-import-e2e': 3, 'ssh-login-ui-e2e': 26, 'ssh-persistence-ui-e2e': 2,
   'ssh-status-ui-e2e': 7, 'ssh-ui-e2e': 25, 'subagent-column-e2e': 29, 'task-column-e2e': 21, 'theme-ui-e2e': 25,
   'time-zone-e2e': 7, 'titlebar-ui-e2e': 13, 'tray-ui-e2e': 10, 'trust-ui-e2e': 9, 'turn-rail-e2e': 17, typecheck: 10,
   unit: 573, 'update-ui-e2e': 13, 'workbench-ui-e2e': 27,
+  // New or reinstated steps. Linux desktop measurements with two workers, until the next CI calibration.
+  'ssh-harness-e2e': 27, 'sidebar-split-e2e': 3, 'multi-window-chrome-e2e': 13, 'html-preview-e2e': 5,
+  'flowchart-ui-e2e': 5, 'vscode-open-e2e': 10, 'usage-e2e': 3, 'native-branch-ui': 14, 'native-mode-matrix': 10, 'accounts-e2e': 24,
 };
 /** A step missing from the table (new or renamed) is assumed to take about the mean e2e time. */
 export const defaultSeconds = 15;
@@ -85,19 +89,20 @@ export function unitPart(files, index, count, platform = process.platform) {
 export const everyShard = new Set(['build']);
 
 /** With --jobs, steps that use the system clipboard (one per desktop session, also under
- * Xvfb) never run beside each other. Add a new e2e here when it copies or pastes. */
+ * Xvfb) never run beside each other. A synthetic ClipboardEvent, a replaced
+ * IPC handler, or an in-process clipboard stub doesn't touch the OS clipboard. */
 export const oneAtATime = new Set([
-  'e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'host-check-e2e', 'manual-ui-e2e',
-  'artifacts-ui-e2e', 'chat-image-thumbnail-e2e', 'flowchart-ui-e2e', 'session-rename-ui-e2e', 'context-menu-e2e', 'attachment-ui-e2e',
-  'composer-chips-e2e', 'content-fade-e2e', 'saved-history-ui-e2e',
+  'e2e', 'artifacts-ui-e2e', 'flowchart-ui-e2e', 'context-menu-e2e', 'attachment-ui-e2e',
+  'composer-chips-e2e', 'saved-history-ui-e2e', 'bang-command-e2e',
 ]);
 
 /** With --jobs, steps that run with nothing beside them, after the others (one after another,
  * so no job idles waiting for them). Next to another step on the 3-core macOS runner these failed: the unit tests
  * drive tmux and mock TUIs that redraw every 40–250 ms (screen guards refused), the real CLI
  * did not take the answer of a permission or billing-notice card, the resume bar's layout
- * measurements moved, and the 120,000-file index missed its time limits. */
-export const runsAlone = new Set(['unit', 'history-resume-bar-e2e', 'permission-ui-e2e', 'permission-hooks-e2e', 'native-dialog-ui-e2e', 'file-index-e2e']);
+ * measurements moved, and the 120,000-file index missed its time limits. The content fade
+ * test measures individual animation frames and also needs an uncontended display on Linux. */
+export const runsAlone = new Set(['unit', 'content-fade-e2e', 'history-resume-bar-e2e', 'permission-ui-e2e', 'permission-hooks-e2e', 'native-dialog-ui-e2e', 'file-index-e2e']);
 
 /** Steps that do not apply on macOS or Linux, each with its reason. */
 const skipped = { darwin: {}, linux: {} };
@@ -128,4 +133,16 @@ export function shardOf(names, index, count, jobs = 1, alone = runsAlone, platfo
   const steps = names.filter(name => inEach(name) || owner.get(name) === index - 1);
   const shardSeconds = loads[index - 1] + shared.reduce((sum, name) => sum + seconds(name), 0);
   return { steps, seconds: shardSeconds };
+}
+
+/** Pick an eligible step without launching a child. A failed build blocks its
+ * dependants, but typecheck and unit are still valuable. End each parallel run
+ * with the timing-sensitive steps, exclusively. */
+export function nextStep(pending, busy, jobs, build) {
+  if (busy.length >= jobs || busy.some(step => runsAlone.has(step.name))) return;
+  const eligible = pending.filter(step => !step.e2e || build === 'passed');
+  const together = eligible.filter(step => jobs === 1 || !runsAlone.has(step.name));
+  if (!together.length) return busy.length ? undefined : eligible[0];
+  const clipboardBusy = busy.some(step => oneAtATime.has(step.name));
+  return together.find(step => !clipboardBusy || !oneAtATime.has(step.name));
 }

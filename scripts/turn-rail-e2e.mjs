@@ -323,6 +323,36 @@ try {
   report.longLast = await hover(LONG - 1);
   assert.match(report.longLast.foot, new RegExp(`^${LONG} \\/ ${LONG}`));
 
+  // A subpixel rail has many more turns than screen pixels. Hit testing
+  // and keyboard navigation must keep the exact index behind each band.
+  await page.mouse.move(10, 10);
+  await open(workspace, await seedShaped(workspace, { turns: 1500 }));
+  await page.locator('.conversation-scroll').getByText('问题 1499：').waitFor();
+  await page.waitForFunction(() => document.querySelector('.turn-rail')?.dataset.turns === '1500');
+  await settle();
+  const dense = rail().locator('.turn-rail-track');
+  assert.equal(await dense.locator('.turn-band').count(), 2);
+  assert.equal(await dense.locator('.turn-band.unloaded').count(), 1);
+  assert.equal(await dense.getAttribute('aria-valuemax'), '1500');
+  await dense.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await dense.getAttribute('aria-valuenow'), '2');
+  assert.match(await card().locator('.turn-card-prompt').textContent(), /^问题 1：/);
+  await page.keyboard.press('Enter');
+  await page.locator('.conversation-scroll').getByText('问题 1：').waitFor();
+  await settle();
+  const secondTop = await promptTop('问题 1：');
+  assert.ok(secondTop !== null && secondTop >= 0 && secondTop < 64);
+  assert.equal(await dense.locator('.turn-band.unloaded').count(), 0);
+  const box = await dense.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 2);
+  await settle();
+  assert.equal(await dense.getAttribute('aria-valuenow'), '1500');
+  const finalTop = await promptTop('问题 1499：');
+  assert.ok(finalTop !== null && finalTop > 0 && finalTop < 840);
+  await page.screenshot({ path: path.join(output, 'dense-rail.png') });
+
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ success: true, report, output }));
 } catch (error) {

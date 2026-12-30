@@ -42,6 +42,8 @@ export function QuestionCard({ question: q, busy, unconfirmed, onAction, onViewT
   const editingLabel = t(notes ? 'cards.optionNotes' : 'cards.customAnswer');
   const valid = isQuestionText(value);
   const pageKey = JSON.stringify([q.kind, q.activeTab, q.question]);
+  // The native interaction can advance without ending an IME session.
+  useLayoutEffect(() => { composing.current = false; }, [pageKey, input?.kind, input?.number]);
   useLayoutEffect(() => {
     const intent = focusIntent.current;
     if (!intent || blocked || intent.token === q.token) return;

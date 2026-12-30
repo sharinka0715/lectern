@@ -325,7 +325,7 @@ test('audio and video are recognised from their headers and read whole under the
   assert.equal(still.kind, 'image'); assert.equal(still.large, true); assert.match(still.notice!, /12 MiB/);
 });
 
-test('automatic name searches from a home-folder workspace never walk into macOS privacy folders', { skip: process.platform !== 'darwin' }, async t => {
+test('automatic name searches from a home-folder workspace never walk into macOS privacy folders', { skip: process.platform !== 'darwin' && 'macOS only' }, async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'lectern-home-')));
   const previous = process.env.HOME;
   process.env.HOME = home;
@@ -595,7 +595,7 @@ test('thumbnail IPC rejects invalid, oversized or non-raster converter output', 
   assert.equal(calls, 0); assert.equal(result.kind, 'binary'); assert.equal(result.data, undefined);
 });
 
-test('macOS built-in temp-directory alias works for an explicitly approved external file', { skip: process.platform !== 'darwin' }, async t => {
+test('macOS built-in temp-directory alias works for an explicitly approved external file', { skip: process.platform !== 'darwin' && 'macOS only' }, async t => {
   const { workspace, artifacts } = await fixture(t);
   const dir = await mkdtemp('/tmp/lectern-external-');
   t.after(() => rm(dir, { recursive: true, force: true }));

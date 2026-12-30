@@ -25,8 +25,24 @@ const MISSING_POLLS = 2;
 
 export const btwPending = (memory: BtwMemory | undefined) => memory?.exchanges.find(e => e.status === 'asking' || e.status === 'answering');
 
+// The controller mutates exchange fields, but replaces whole answers. Never
+// expose a live exchange to the wire cache or walk an answer on every poll.
+const projected = new WeakMap<BtwMemory, BtwState>();
+function sameExchange(a: BtwExchange, b: BtwExchange) {
+  return a.id === b.id && a.at === b.at && a.question === b.question && a.status === b.status
+    && a.answer === b.answer && a.error === b.error && a.native === b.native && a.forked === b.forked;
+}
+
 export function btwState(memory: BtwMemory | undefined): BtwState | undefined {
-  return memory && { exchanges: memory.exchanges.map(exchange => ({ ...exchange })), open: memory.open, ...(memory.busy && { busy: memory.busy }) };
+  if (!memory) return;
+  const previous = projected.get(memory);
+  if (previous && previous.open === memory.open && previous.busy === memory.busy
+      && previous.exchanges.length === memory.exchanges.length
+      && previous.exchanges.every((e, i) => sameExchange(e, memory.exchanges[i]))) return previous;
+  const state = { exchanges: memory.exchanges.map(exchange => ({ ...exchange })), open: memory.open,
+    ...(memory.busy && { busy: memory.busy }) };
+  projected.set(memory, state);
+  return state;
 }
 
 /** The memory for this pane and process. Another process has its own list (empty): what Lectern read stays, but cannot be forked. */

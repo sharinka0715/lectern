@@ -2,13 +2,13 @@
 // command for one). `codex debug prompt-input` prints the input the model would see, sent nowhere (72 ms, no request,
 // sandbox-tested with 0.177.3): its developer message <skills_instructions> lists the skill roots ("- `r0` = `<dir>`")
 // and the skills ("- name: [description ](file: r0/name/SKILL.md)"), in the folder it runs in.
-import { quoteShell as q } from '../backend/transport';
+import { quoteShell as q, quoteTargetPath } from '../backend/transport';
 import type { CompletionItem } from '../shared/types';
 import { t } from '../shared/i18n';
 
 /** The target command: the home folder, the folder as Codex sees it, then the prompt input (stderr dropped). */
 export function codexSkillsScript(command: string, cwd: string): string {
-  const folder = cwd === '~' ? '"$HOME"' : cwd.startsWith('~/') ? `"$HOME"/${q(cwd.slice(2))}` : q(cwd);
+  const folder = quoteTargetPath(cwd);
   return `cd ${folder} || exit 1\nprintf '%s\\0%s\\0' "$HOME" "$(pwd -P)"\n${q(command)} debug prompt-input 2>/dev/null`;
 }
 

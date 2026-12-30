@@ -16,66 +16,28 @@
 // removes its private directories.
 // On Linux without a display the whole run is re-executed under xvfb-run.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
+import { finished } from 'node:stream/promises';
+import { stepOutput, unitReportProblem } from './test-output.mjs';
+import { suiteOptions } from './test-options.mjs';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ANNOTATIONS_PER_STEP, annotation, inGitHubActions, tailSummary } from './gh-annotations.mjs';
-import { oneAtATime, runsAlone, shardOf, skipReason, unitPart } from './test-all-plan.mjs';
+import { e2eScripts, needsClaude, e2eCommand } from './test-catalog.mjs';
+import { nextStep, shardOf, skipReason, unitPart } from './test-all-plan.mjs';
+import { offlineEnv } from './fixtures/offline-env.mjs';
 import { createPrivateTmux, privateTmux } from './fixtures/private-tmux.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
 
-/** Offline desktop e2e scripts (scripts/<name>.mjs). None reaches a real model or SSH host. */
-export const e2eScripts = [
-  'e2e', 'conversation-settings-e2e', 'launch-options-e2e', 'workbench-ui-e2e', 'history-pagination-e2e', 'history-resume-bar-e2e', 'history-e2e',
-  'history-images-e2e', 'handoff-history-ui-e2e', 'ssh-ui-e2e', 'ssh-status-ui-e2e', 'ssh-login-ui-e2e', 'ssh-persistence-ui-e2e', 'host-check-e2e',
-  'ssh-config-import-e2e', 'sidebar-notifications-e2e', 'sidebar-paging-e2e', 'sidebar-layout-e2e', 'chat-tabs-e2e', 'chat-tabs-reading-e2e', 'sidebar-folds-e2e', 'merged-sidebar-e2e',
-  'titlebar-ui-e2e', 'multi-window-chrome-e2e', 'manual-ui-e2e', 'artifacts-ui-e2e', 'html-preview-e2e', 'chat-image-thumbnail-e2e', 'flowchart-ui-e2e', 'settings-e2e',
-  'question-ui-e2e', 'permission-early-e2e', 'trust-ui-e2e', 'session-rename-ui-e2e', 'saved-history-ui-e2e', 'conversation-load-e2e', 'release-notes-ui-e2e',
-  'update-ui-e2e', 'i18n-ui-e2e', 'composer-completion-ui', 'file-index-e2e', 'conversation-progress-ui', 'goal-status-ui-e2e', 'context-menu-e2e',
-  'scroll-anchor-e2e', 'conversation-search-e2e', 'turn-rail-e2e', 'bang-command-e2e', 'content-fade-e2e', 'attachment-ui-e2e', 'composer-chips-e2e', 'composer-focus-e2e',
-  'attachment-thumbnail-e2e', 'subagent-column-e2e', 'task-column-e2e', 'activity-float-e2e', 'side-panel-e2e', 'vscode-open-e2e', 'quit-dialog-e2e', 'time-zone-e2e', 'usage-e2e',
-  // These start the installed Claude Code against a loopback fake model (no real request).
-  'foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',
-  // The same two with Settings → Session's recording hooks on.
-  'question-early-hooks-e2e', 'permission-hooks-e2e',
-  'theme-ui-e2e',
-  'pet-ui-e2e',
-  'tray-ui-e2e',
-  'sidebar-pins-e2e',
-  // The installed Antigravity CLI against a loopback fake model gateway (no real request).
-  'agy-ui-e2e',
-  'agy-models-e2e',
-  'agy-commands-e2e',
-  'agy-rewind-e2e',
-  'agy-unread-e2e',
-  'agy-schedule-e2e',
-  'agy-gateway-effort-e2e',
-  'agy-composer-e2e',
-  'agy-transcript-e2e',
-  'agent-tabs-e2e',
-  // The installed Codex CLI against a loopback fake service (no real request).
-  'codex-ui-e2e',
-  'codex-dialogs-e2e',
-  'codex-commands-e2e',
-  'codex-activity-e2e',
-  'codex-composer-e2e',
-  'codex-display-e2e',
-  'codex-reads-e2e',
-  'codex-settings-e2e',
-  'codex-persistent-e2e',
-  // Codex account switching against the same fake service (forged sign-ins).
-  'accounts-e2e',
-];
-const needsClaude = new Set(['foreground-shell-e2e', 'permission-ui-e2e', 'native-dialog-ui-e2e', 'question-early-e2e', 'background-work-e2e', 'cache-ttl-e2e',
-  'question-early-hooks-e2e', 'permission-hooks-e2e']);
-
 const args = process.argv.slice(2);
-const flag = name => args.includes(name);
-const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-if (flag('--help') || flag('-h')) {
+let options;
+try { options = suiteOptions(args); }
+catch (error) { console.error(error.message); process.exit(2); }
+const { values, only, include, e2eList, retries, timeoutMinutes, jobs, shard } = options;
+if (values.help) {
   console.log(`Usage: node scripts/test-all.mjs [options]
   --e2e-only           skip typecheck, unit tests and build (uses the current dist/)
   --skip-typecheck     skip the type check (CI runs it on Linux only: the same compiler
@@ -97,8 +59,50 @@ if (flag('--help') || flag('-h')) {
   process.exit(0);
 }
 
+const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const steps = [
+  { name: 'typecheck', command: [npx, 'tsc', '--noEmit'], skip: !include('typecheck') },
+  // 40 minutes on macOS: its runner takes about 25 for them (the real Antigravity and Codex CLI tests), 9 on Linux.
+  { name: 'unit', command: [npm, 'test'], env: { LECTERN_NATIVE_BRANCH_TEST: '1', LECTERN_UNIT_REPORT: '1' }, timeout: process.platform === 'darwin' ? 40 : 20, skip: !include('unit') },
+  // Only the bundle (`npm run build` without its tsc): the typecheck step checks the types once,
+  // also when shards build on several runners.
+  { name: 'build', command: [npm, 'run', 'bundle'], skip: !include('build') },
+  ...e2eList.map(name => ({ name, command: e2eCommand(name), e2e: true, retries })),
+].filter(step => !step.skip && (!only || only.includes(step.name)));
+
+// Steps that do not apply on this platform stay out unless named with --only (scripts/test-all-plan.mjs).
+const notHere = only || values['all-platforms'] ? [] : steps.filter(step => skipReason(process.platform, step.name));
+const applicable = steps.filter(step => !notHere.includes(step));
+const unitFiles = readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.ts')).sort();
+if (shard && shard.count > (applicable.some(step => step.name === 'unit') ? unitFiles.length : applicable.length)) {
+  console.error('More shards than available work'); process.exit(2);
+}
+const planned = shard ? shardOf(applicable.map(step => step.name), shard.index, shard.count, jobs) : undefined;
+const selected = planned ? applicable.filter(step => planned.steps.includes(step.name)) : applicable;
+const shardLabel = shard ? `shard ${shard.index}/${shard.count}` : '';
+// In shards, each runs its part of the unit tests, of about the same time (unitPart): `npm run test:files` with them.
+const unitStep = selected.find(step => step.name === 'unit');
+if (unitStep) {
+  const part = shard ? unitPart(unitFiles, shard.index, shard.count) : unitFiles;
+  if (!part.length) { console.error('No unit files in this shard'); process.exit(2); }
+  const workers = Math.max(1, Math.min(4, availableParallelism() - 1));
+  unitStep.files = part.map(name => `tests/${name}`);
+  unitStep.command = [npm, 'run', '-s', 'test:files', '--', `--test-concurrency=${workers}`, ...unitStep.files];
+  if (shard) unitStep.part = `${part.length} of ${unitFiles.length} files`;
+}
+selected.forEach((step, index) => { step.number = index + 1; });
+
+if (!selected.length) { console.error('No steps selected'); process.exit(2); }
+if (values.list) {
+  for (const step of selected) console.log(step.part ? `${step.name} (${step.part})` : step.name);
+  for (const step of notHere) console.error(`(not on ${process.platform}: ${step.name}, ${skipReason(process.platform, step.name)})`);
+  if (planned) console.error(`(${shardLabel}: about ${Math.round(planned.seconds)} s on the ${process.platform} CI runner)`);
+  process.exit(0);
+}
+
 // Re-execute under a virtual display on headless Linux.
-if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !process.env.LECTERN_TEST_ALL_XVFB) {
+if (selected.some(step => step.e2e || step.name === 'unit') && process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !process.env.LECTERN_TEST_ALL_XVFB) {
   if (spawnSync('sh', ['-c', 'command -v xvfb-run'], { stdio: 'ignore' }).status !== 0) {
     console.error('No DISPLAY and xvfb-run is missing. Install xvfb (apt-get install xvfb) or set DISPLAY.');
     process.exit(2);
@@ -108,62 +112,6 @@ if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND
   process.exit(child.status ?? 1);
 }
 
-const only = option('--only')?.split(',').map(s => s.trim()).filter(Boolean);
-const e2eOnly = flag('--e2e-only');
-const retries = Math.max(0, Number(option('--retries') ?? 0) || 0);
-const timeoutMinutes = Number(option('--timeout-min') ?? 10) || 10;
-const jobs = Math.max(1, Math.floor(Number(option('--jobs') ?? 1)) || 1);
-let e2eList = e2eScripts;
-const from = option('--from');
-if (from) {
-  const index = e2eList.indexOf(from);
-  if (index < 0) { console.error(`Unknown e2e script: ${from}`); process.exit(2); }
-  e2eList = e2eList.slice(index);
-}
-for (const name of only ?? []) {
-  if (!['typecheck', 'unit', 'build', ...e2eScripts].includes(name)) { console.error(`Unknown step: ${name}`); process.exit(2); }
-}
-const shardMatch = option('--shard')?.match(/^(\d+)\/(\d+)$/);
-const shard = shardMatch && { index: Number(shardMatch[1]), count: Number(shardMatch[2]) };
-if (option('--shard') !== undefined && !(shard && shard.index >= 1 && shard.index <= shard.count)) {
-  console.error(`--shard takes i/n with 1 <= i <= n, not ${option('--shard')}`); process.exit(2);
-}
-
-const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const steps = [
-  { name: 'typecheck', command: [npx, 'tsc', '--noEmit'], skip: e2eOnly || flag('--skip-typecheck') },
-  // 40 minutes on macOS: its runner takes about 25 for them (the real Antigravity and Codex CLI tests), 9 on Linux.
-  { name: 'unit', command: [npm, 'test'], env: { LECTERN_NATIVE_BRANCH_TEST: '1' }, timeout: process.platform === 'darwin' ? 40 : 20, skip: e2eOnly || flag('--skip-unit') },
-  // Only the bundle (`npm run build` without its tsc): the typecheck step checks the types once,
-  // also when shards build on several runners.
-  { name: 'build', command: [npm, 'run', 'bundle'], skip: e2eOnly || flag('--skip-build') },
-  ...(flag('--no-e2e') ? [] : e2eList.map(name => ({ name, command: [process.execPath, `scripts/${name}.mjs`], e2e: true, retries }))),
-].filter(step => !step.skip && (!only || only.includes(step.name)));
-
-// Steps that do not apply on this platform stay out unless named with --only (scripts/test-all-plan.mjs).
-const notHere = only || flag('--all-platforms') ? [] : steps.filter(step => skipReason(process.platform, step.name));
-const applicable = steps.filter(step => !notHere.includes(step));
-const planned = shard ? shardOf(applicable.map(step => step.name), shard.index, shard.count, jobs) : undefined;
-const selected = planned ? applicable.filter(step => planned.steps.includes(step.name)) : applicable;
-const shardLabel = shard ? `shard ${shard.index}/${shard.count}` : '';
-// In shards, each runs its part of the unit tests, of about the same time (unitPart): `npm run test:files` with them.
-const unitStep = selected.find(step => step.name === 'unit');
-if (unitStep && shard && shard.count > 1) {
-  const files = readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.ts')).sort();
-  const part = unitPart(files, shard.index, shard.count);
-  unitStep.command = [npm, 'run', '-s', 'test:files', '--', ...part.map(name => `tests/${name}`)];
-  unitStep.part = `${part.length} of ${files.length} files`;
-}
-selected.forEach((step, index) => { step.number = index + 1; });
-
-if (flag('--list')) {
-  for (const step of selected) console.log(step.part ? `${step.name} (${step.part})` : step.name);
-  for (const step of notHere) console.error(`(not on ${process.platform}: ${step.name}, ${skipReason(process.platform, step.name)})`);
-  if (planned) console.error(`(${shardLabel}: about ${Math.round(planned.seconds)} s on the ${process.platform} CI runner)`);
-  process.exit(0);
-}
-
 const results = path.join(root, 'test-results');
 const logs = path.join(results, 'test-all');
 rmSync(logs, { recursive: true, force: true });
@@ -171,15 +119,9 @@ mkdirSync(logs, { recursive: true });
 
 // Parent for the tmux directories inherited by the steps.
 const tmuxRoot = mkdtempSync(path.join(process.platform === 'win32' ? tmpdir() : '/tmp', 'lectern-test-all-'));
-const baseEnv = { ...process.env, LECTERN_LOCALE: 'zh-CN', FORCE_COLOR: '0' };
-delete baseEnv.ELECTRON_RUN_AS_NODE; delete baseEnv.LECTERN_DEV_URL;
-delete baseEnv.LECTERN_SHOW_TEST_WINDOWS;
-// A CLAUDE_CODE_AUTO_MODE_SERVER of the developer's own (inherited, e.g., from a Claude Code
-// session) would decide where auto mode checks actions for every real CLI the suite starts;
-// the scripts that need the local check set it themselves.
-delete baseEnv.CLAUDE_CODE_AUTO_MODE_SERVER;
+const baseEnv = offlineEnv(process.env, tmuxRoot);
 
-// Each step gets its own directory below it (<tmuxRoot>/<step number>), so steps that
+// Each attempt gets its own directory, so steps that
 // run at the same time (--jobs) never share a tmux server.
 function killPrivateTmux() {
   if (process.platform !== 'win32' && existsSync(tmuxRoot)) {
@@ -208,60 +150,86 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 function runStep(step, attempt) {
   const log = path.join(logs, attempt ? `${step.name}.retry${attempt}.log` : `${step.name}.log`);
-  const out = createWriteStream(log);
   const started = Date.now();
-  const limit = (step.timeout ?? timeoutMinutes) * 60_000;
-  const tmux = createPrivateTmux(path.join(tmuxRoot, String(step.number)), { env: { ...baseEnv, ...step.env } });
+  const limit = (values['timeout-min'] === undefined ? step.timeout ?? timeoutMinutes : timeoutMinutes) * 60_000;
+  const directory = path.join(tmuxRoot, `${step.number}-${attempt}`);
+  const home = path.join(directory, 'home');
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const tmux = createPrivateTmux(directory, { env: { ...offlineEnv(process.env, home), ...step.env } });
   return new Promise((resolve, reject) => {
+    const out = createWriteStream(log);
     out.write(`$ ${step.command.join(' ')}\n`);
     const child = spawn(step.command[0], step.command.slice(1), {
       cwd: root, env: tmux.env, stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32', shell: process.platform === 'win32',
     });
     running.add(child);
-    let tail = '';
-    let partial = '';
-    const notes = new Set();
-    const annotations = [];
-    const keep = chunk => {
-      out.write(chunk);
-      // Long enough to reach the header of an uncaught error whose properties Node prints after it.
-      tail = (tail + chunk).slice(-20000);
-      // Scripts print "NOTE: …" when the machine lacks an optional tool and a fallback was checked.
-      for (const match of String(chunk).matchAll(/^NOTE: (.+)$/gm)) notes.add(match[1].trim());
-      // GitHub error annotations a step prints (the unit test reporter) are repeated on our own output.
-      const lines = (partial + chunk).split('\n');
-      partial = lines.pop();
-      for (const line of lines) if (line.startsWith('::error')) annotations.push(line.trimEnd());
+    let tail = '', logError;
+    // Never race step cleanup against a child still using this private HOME.
+    // On a broken log, drain its pipes and wait for close before reporting failure.
+    const flushed = finished(out, { cleanup: true }).catch(error => {
+      logError = error;
+      if (running.has(child)) {
+        stopChild(child, 'SIGKILL');
+        child.stdout.resume();
+        child.stderr.resume();
+      }
+    });
+    const output = stepOutput(step.e2e ? step.name : undefined);
+    const keep = (chunk, stream = 'runner') => {
+      if (!out.destroyed && !out.write(chunk) && stream !== 'runner') {
+        const source = stream === 'out' ? child.stdout : child.stderr;
+        source.pause();
+        out.once('drain', () => source.resume());
+      }
+      tail = (tail + output.write(stream, chunk)).slice(-20000);
     };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
+    child.stdout.on('data', chunk => keep(chunk, 'out'));
+    child.stderr.on('data', chunk => keep(chunk, 'err'));
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; keep(`\n[test-all] timed out after ${limit / 60_000} min\n`); stopChild(child);
-      // Only this step's own process group, and only while it still runs.
-      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) stopChild(child, 'SIGKILL'); }, 5000); }, limit);
+    let force;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      keep(`\n[test-all] timed out after ${limit / 60_000} min\n`);
+      stopChild(child);
+      // The leader may exit while a helper keeps its pipes open. Its process
+      // group remains ours until close, including during the grace period.
+      force = setTimeout(() => { if (running.has(child)) stopChild(child, 'SIGKILL'); }, 5000);
+    }, limit);
     child.on('error', error => keep(`\n[test-all] ${error.message}\n`));
-    child.on('close', code => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
+      clearTimeout(force);
       running.delete(child);
       // A test may leave helpers (tmux clients, Electron helpers) in its group.
-      if (process.platform !== 'win32') { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
+      if (process.platform !== 'win32') { try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
       const seconds = (Date.now() - started) / 1000;
-      out.end(`\n[test-all] exit ${code} after ${seconds.toFixed(1)} s\n`);
-      try { tmux.killAll(); } catch (error) { reject(error); return; }
-      if (partial.startsWith('::error')) annotations.push(partial.trimEnd());
-      resolve({ ok: code === 0 && !timedOut, code, seconds, timedOut, tail, log, notes: [...notes], annotations });
+      if (!out.destroyed) out.end(`\n[test-all] exit ${code ?? signal} after ${seconds.toFixed(1)} s\n`);
+      flushed.then(() => {
+        tmux.killAll();
+        // A retry must never see its predecessor's profile. The outer pass
+        // still handles attempts interrupted before they reached this point.
+        rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+        const problem = logError ? `\n[test-all] Cannot write log: ${logError.message}` : '';
+        const report = output.finish();
+        if (step.files && !timedOut && !logError) {
+          try {
+            const actual = JSON.parse(readFileSync(path.join(logs, 'unit-files.json'), 'utf8'));
+            if (code === 0) report.notRun = unitReportProblem(step.files, actual);
+            report.omitted = actual.flatMap(row => (row.omitted ?? []).map(test => ({ file: row.file, ...test })));
+          } catch {
+            if (code === 0) report.notRun = 'Missing or unreadable unit-files.json';
+          }
+        }
+        if (report.notRun) report.annotations.unshift(annotation('error', { title: `${step.name} not run` }, report.notRun));
+        resolve({ ok: code === 0 && !timedOut && !logError && !report.notRun, code, signal, seconds, timedOut,
+          tail: tail + problem, log, logFailed: !!logError, ...report });
+      }).catch(reject);
     });
   });
 }
 
-function unitSummary(tail) {
-  const pick = key => tail.match(new RegExp(`ℹ ${key} (\\d+)`))?.[1];
-  const [tests, pass, fail, skipped] = ['tests', 'pass', 'fail', 'skipped'].map(pick);
-  return tests ? `${tests} tests: ${pass} passed, ${fail} failed, ${skipped} skipped` : '';
-}
-
-const claudeAvailable = spawnSync(process.platform === 'win32' ? 'where' : 'sh', process.platform === 'win32' ? ['claude'] : ['-c', 'command -v claude'], { stdio: 'ignore' }).status === 0;
+const claudeAvailable = spawnSync(process.platform === 'win32' ? 'where' : 'sh', process.platform === 'win32' ? ['claude'] : ['-c', 'command -v claude'], { env: baseEnv, stdio: 'ignore' }).status === 0;
 const summary = [];
 // GitHub annotations per failed step (see emitAnnotations) and for steps that passed only on retry.
 const failureAnnotations = new Map();
@@ -275,25 +243,31 @@ for (const reason of new Set(notHere.map(step => skipReason(process.platform, st
 async function runOne(step) {
   if (needsClaude.has(step.name) && !claudeAvailable) {
     console.log(`✖ ${step.name}  needs Claude Code on PATH (npm install -g @anthropic-ai/claude-code)`);
-    summary.push({ number: step.number, name: step.name, ok: false, seconds: 0, note: 'claude not installed' });
+    summary.push({ number: step.number, name: step.name, ok: false, blocked: true, seconds: 0, note: 'claude not installed' });
     failureAnnotations.set(step.name, [annotation('error', { title: `${step.name} not run` }, 'Claude Code is not on PATH')]);
     return false;
   }
   if (jobs > 1) console.log(`… ${step.name}`); else process.stdout.write(`… ${step.name}\r`);
   let result = await runStep(step, 0);
   const first = result;
-  let attempts = 1;
-  while (!cancelled && !result.ok && step.e2e && attempts <= (step.retries ?? 0)) {
-    console.log(`↻ ${step.name} failed (exit ${result.code}), retry ${attempts}`);
-    result = await runStep(step, attempts++);
+  const attempts = [first];
+  while (!cancelled && !result.ok && !result.logFailed && !result.notRun && step.e2e && attempts.length <= (step.retries ?? 0)) {
+    console.log(`↻ ${step.name} failed (exit ${result.code ?? result.signal}), retry ${attempts.length}`);
+    result = await runStep(step, attempts.length);
+    attempts.push(result);
   }
-  const flaky = result.ok && attempts > 1;
+  const flaky = result.ok && attempts.length > 1;
+  const seconds = attempts.reduce((total, attempt) => total + attempt.seconds, 0);
   if (!result.ok) failureAnnotations.set(step.name, result.annotations.length ? result.annotations
-    : [annotation('error', { title: `${step.name} failed${result.timedOut ? ' (timed out)' : ` (exit ${result.code})`}` }, tailSummary(result.tail))]);
+    : [annotation('error', { title: `${step.name} failed${result.timedOut ? ' (timed out)' : ` (exit ${result.code ?? result.signal})`}` }, tailSummary(result.tail))]);
   if (flaky) retryWarnings.push(annotation('warning', { title: `${step.name} passed only on retry` }, tailSummary(first.tail)));
-  const note = step.name === 'unit' ? unitSummary(result.tail) : result.notes.join(' ');
-  summary.push({ number: step.number, name: step.name, ok: result.ok, flaky, seconds: Math.round(result.seconds), note, log: path.relative(root, result.log), timedOut: result.timedOut });
-  console.log(`${result.ok ? (flaky ? '⚠' : '✔') : '✖'} ${step.name}  ${result.seconds.toFixed(1)} s${flaky ? '  (passed on retry)' : ''}${note ? `  ${note}` : ''}`);
+  const note = result.notRun ?? (step.name === 'unit' ? result.unit : result.notes.join(' '));
+  summary.push({ number: step.number, name: step.name, ok: result.ok, flaky, seconds: Math.round(seconds), note,
+    ...(result.notRun && { blocked: true }), ...(step.files && { files: step.files }),
+    ...(result.omitted?.length && { omitted: result.omitted }),
+    log: path.relative(root, result.log), timedOut: result.timedOut, ...(result.logFailed && { logFailed: true }),
+    attempts: attempts.map(({ code, signal, seconds, timedOut, log }) => ({ code, signal, seconds, timedOut, log: path.relative(root, log) })) });
+  console.log(`${result.ok ? (flaky ? '⚠' : '✔') : '✖'} ${step.name}  ${seconds.toFixed(1)} s${flaky ? '  (passed on retry)' : ''}${note ? `  ${note}` : ''}`);
   if (!result.ok) console.log(result.tail.split('\n').slice(-25).map(line => `    ${line}`).join('\n'));
   return result.ok;
 }
@@ -307,18 +281,19 @@ const active = new Map();
 let build = selected.some(step => step.name === 'build') ? 'pending' : 'passed';
 try {
   while (pending.length || active.size) {
-    if (cancelled || build === 'failed') pending.length = 0;
-    const busy = [...active.values()];
-    const together = pending.filter(step => jobs === 1 || !runsAlone.has(step.name));
-    const ready = step => (!step.e2e || build === 'passed') && !(oneAtATime.has(step.name) && busy.some(other => oneAtATime.has(other.name)));
-    const step = active.size >= jobs || busy.some(other => jobs > 1 && runsAlone.has(other.name)) ? undefined
-      : together.length ? together.find(ready) : active.size ? undefined : pending.find(ready);
+    if (cancelled) break;
+    const step = nextStep(pending, [...active.values()], jobs, build);
     if (step) {
       pending.splice(pending.indexOf(step), 1);
       const run = runOne(step).then(ok => { if (step.name === 'build') build = ok ? 'passed' : 'failed'; active.delete(run); });
       active.set(run, step);
     } else if (active.size) await Promise.race(active.keys());
-    else break;
+    else if (build === 'failed' && pending.every(item => item.e2e)) {
+      for (const blocked of pending) summary.push({
+        number: blocked.number, name: blocked.name, ok: false, blocked: true, seconds: 0, note: 'blocked by failed build',
+      });
+      break;
+    } else throw Error('No eligible step while work remains');
   }
 } finally {
   // Other steps can still be closing if one step's cleanup threw.
@@ -326,13 +301,14 @@ try {
   killPrivateTmux();
 }
 if (cancelled) process.exit(130);
+if (summary.length !== selected.length) throw Error('Incomplete test plan');
 summary.sort((a, b) => a.number - b.number);
 const failed = summary.filter(s => !s.ok);
 const flaky = summary.filter(s => s.flaky);
 const minutes = ((Date.now() - began) / 60_000).toFixed(1);
 const lines = [
   `test-all ${failed.length ? 'FAILED' : 'PASSED'} in ${minutes} min on ${process.platform}-${process.arch}, node ${process.version}${shard ? `, ${shardLabel}` : ''}`,
-  ...summary.map(s => `${s.ok ? (s.flaky ? 'FLAKY' : 'PASS ') : 'FAIL '} ${s.name.padEnd(28)} ${String(s.seconds).padStart(5)} s${s.note ? `  ${s.note}` : ''}`),
+  ...summary.map(s => `${s.ok ? (s.flaky ? 'FLAKY' : 'PASS ') : s.blocked ? 'BLOCK' : 'FAIL '} ${s.name.padEnd(28)} ${String(s.seconds).padStart(5)} s${s.note ? `  ${s.note}` : ''}`),
   `${summary.length - failed.length}/${summary.length} passed${flaky.length ? `, ${flaky.length} only on retry` : ''}${failed.length ? `; failed: ${failed.map(s => s.name).join(', ')}` : ''}`,
 ];
 writeFileSync(path.join(logs, 'summary.txt'), lines.join('\n') + '\n');
@@ -342,6 +318,15 @@ if (inGitHubActions) emitAnnotations();
 if (process.env.GITHUB_STEP_SUMMARY && existsSync(path.dirname(process.env.GITHUB_STEP_SUMMARY))) {
   const table = ['| Step | Result | Seconds | Note |', '| --- | --- | ---: | --- |',
     ...summary.map(s => `| ${s.name} | ${s.ok ? (s.flaky ? '⚠ flaky' : '✅') : '❌'} | ${s.seconds} | ${s.note ?? ''} |`)];
+  const omitted = summary.flatMap(step => step.omitted ?? []);
+  if (omitted.length) {
+    table.push('', '#### Skipped and pending unit tests', '');
+    for (const { file, name, kind, reason } of omitted.slice(0, 25)) {
+      const label = [kind, file, name, reason].filter(Boolean).join(' — ').replace(/[`\r\n]/g, ' ').slice(0, 500);
+      table.push('- `' + label + '`');
+    }
+    if (omitted.length > 25) table.push('- See `unit-files.json` for the complete list.');
+  }
   writeFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${lines[0]}\n\n${table.join('\n')}\n`, { flag: 'a' });
 }
 process.exit(failed.length ? 1 : 0);

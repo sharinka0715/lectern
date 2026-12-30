@@ -65,7 +65,7 @@ try {
   await page.waitForTimeout(500);
   await noChinese(page.locator('body'), 'the main window');
   await page.screenshot({ path: path.join(shots, 'en-main.png') });
-  // The narrowest window and a split pane: longer English labels must still fit.
+  // Longer English labels must fit at the minimum window width.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 760));
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, 'en-main-narrow.png') });

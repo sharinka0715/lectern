@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { isolateTmux } from './helpers/private-tmux';
 import { Transport, quoteShell as q } from '../src/backend/transport';
 import { AgyBackend } from '../src/agy/backend';
+import { paneScope, PaneCache } from '../src/backend/pane-state';
 import { SEND_START_MS, SendStarts } from '../src/agy/send-start';
 import type { Workspace } from '../src/shared/types';
 import { startGateway } from '../scripts/agy-matrix/fake-gateway.mjs';
@@ -30,6 +31,24 @@ test('send start: at work until the reply shows, a turn ends or the time is up',
   starts.note('%1', 4000);
   starts.forget('%1');
   assert.equal(starts.pending('%1', 4001), false);
+});
+
+test('two hosts or successive CLI processes on the same pane cannot consume each other’s pending send', () => {
+  const starts = new SendStarts(), pane = { id: '%0', pid: 4040 };
+  const first = paneScope({ id: 'A' }, pane);
+  starts.note(first, 1000);
+  for (const other of [paneScope({ id: 'B' }, pane), paneScope({ id: 'A' }, { ...pane, pid: 4041 })]) {
+    assert.equal(starts.pending(other, 1010), false);
+    starts.forget(other);
+  }
+  assert.equal(starts.pending(first, 1020), true);
+  const cache = new PaneCache<number>();
+  for (let pid = 1; pid <= 500; pid++) {
+    cache.set(paneScope({ id: 'A' }, { ...pane, pid }), pid);
+    cache.set(first, pid);
+  }
+  assert.equal(cache.size, 64);
+  assert.equal(cache.get(first), 500);
 });
 
 const agy = findAgy();

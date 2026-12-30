@@ -1,3 +1,4 @@
+import { useLocale } from "./i18n";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChartColumn, ExternalLink, Settings } from "lucide-react";
 import type { ChatView, SessionInfo, SessionSnapshot, SidebarStatusObservation, TabDragHoverEvent, Workspace } from "../shared/types";
@@ -59,6 +60,7 @@ function leadIconFor(agent?: string, special?: "settings" | "usage") {
 }
 
 export const ChatTabs = memo(function ChatTabs({ view, workspaces, states, snapshot, origin, mac, chrome = false, titlebarHoverX }: Props) {
+  useLocale();
   const prefs = useDesktopState();
   const observations = useObservations();
   const [externalHover, setExternalHover] = useState<TabDragHoverEvent>();

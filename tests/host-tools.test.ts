@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseHostProbe } from '../src/backend/host-probe';
 import {
   CLAUDE_INSTALL, claudeHints, compareVersions, isMissingToolsError, linuxFamily, missingTools, missingToolsMessage,
-  outdatedClaude, agyVersionNotice, TESTED_AGY, codexVersionNotice, TESTED_CODEX, installHints, machineParams, systemLabel, tmuxHints, toolList, versionNumber, type HostTools,
+  outdatedClaude, agyVersionNotice, TESTED_AGY, codexVersionNotice, TESTED_CODEX, installHints, machineParams, systemLabel, tmuxHints, toolList, versionNumber,
 } from '../src/shared/host-tools';
 import { setLocale, t, translate } from '../src/shared/i18n';
 import { probeReply, type ProbeFields } from './helpers/host-probe';

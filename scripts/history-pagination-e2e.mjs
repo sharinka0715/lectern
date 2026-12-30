@@ -269,8 +269,8 @@ try {
   report.compactTotal = compact.expected.length;
   await row(long.sessionId).click();
   await pane("primary").locator(".host-tools-outdated").waitFor();
-  report.splitReadingDriftPx = await assertAnchor("primary", primaryAnchor);
-  await page.screenshot({ path: path.join(output, "split-history.png") });
+  report.tabReadingDriftPx = await assertAnchor("primary", primaryAnchor);
+  await page.screenshot({ path: path.join(output, "history-after-tab-switch.png") });
 
   // Launch an older read and switch tabs in the very same renderer task.
   const leftAt = await anchor("primary");

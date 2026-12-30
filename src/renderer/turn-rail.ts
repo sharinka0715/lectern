@@ -29,8 +29,9 @@ export function railTurns(messages: readonly ChatMessage[], scan: TurnScan): Rai
   const line = (before: number, compaction: { uuid: string; at?: string }) => {
     seen.add(compaction.uuid);
     const item = { key: "compact:" + compaction.uuid, before, ...(compaction.at && { at: compaction.at }) };
-    const same = compactions.findIndex(other => other.before === before);
-    if (same >= 0) compactions[same] = item; else compactions.push(item);
+    // The pass visits boundaries in increasing order.
+    if (compactions.at(-1)?.before === before) compactions[compactions.length - 1] = item;
+    else compactions.push(item);
   };
   if (messages[0]?.afterCompact) line(0, messages[0].afterCompact);
   for (let i = 0; i < messages.length; i++) {
@@ -54,15 +55,14 @@ export function railTurns(messages: readonly ChatMessage[], scan: TurnScan): Rai
   return { turns: [...earlier, ...loaded], compactions };
 }
 
-/** Every snapshot brings new message objects: the previous rail while nothing on it changed, so its effects
- * (where the reader is) do not run again on each poll. */
-export function sameRail(a: Rail, b: Rail) {
+/** Card text can change every frame. Only rebuild dots and the DOM index if a target moves. */
+export function sameRailLayout(a: Rail, b: Rail) {
   if (a.turns.length !== b.turns.length || a.compactions.length !== b.compactions.length) return false;
   for (let i = 0; i < a.turns.length; i++) {
     const x = a.turns[i], y = b.turns[i];
-    if (x.key !== y.key || x.messageId !== y.messageId || x.uuid !== y.uuid || x.prompt !== y.prompt || x.reply !== y.reply || x.timestamp !== y.timestamp) return false;
+    if (x.key !== y.key || x.messageId !== y.messageId) return false;
   }
-  return a.compactions.every((x, i) => x.key === b.compactions[i].key && x.before === b.compactions[i].before && x.at === b.compactions[i].at);
+  return a.compactions.every((x, i) => x.key === b.compactions[i].key && x.before === b.compactions[i].before);
 }
 
 /** Dots this far apart (px) while they fit in 70% of the height; closer than DOT_GAP they turn into ticks.
@@ -96,4 +96,20 @@ export function nearestTurn(positions: readonly number[], y: number) {
     if (positions[middle] < y) low = middle + 1; else high = middle;
   }
   return low > 0 && y - positions[low - 1] < positions[low] - y ? low - 1 : low;
+}
+
+/** Once there are at least two ticks per CSS pixel they overlap. Paint
+ * each continuous strip once. Leave the precise positions in railLayout
+ * for pointer hit testing, keyboard selection, arrows and the hover card. */
+export function railBands(turns: ReadonlyArray<Pick<RailTurn, "messageId">>, layout: ReturnType<typeof railLayout>) {
+  if (turns.length < 2 || layout.step > 0.5) return;
+  const bands: { from: number; to: number; unloaded: boolean }[] = [];
+  for (let index = 0; index < turns.length; index++) {
+    const previous = bands.at(-1), unloaded = !turns[index].messageId;
+    // A compaction always adds at least two pixels between neighbors.
+    if (previous && previous.unloaded === unloaded && layout.turns[index] - layout.turns[index - 1] <= 1)
+      previous.to = index;
+    else bands.push({ from: index, to: index, unloaded });
+  }
+  return bands;
 }

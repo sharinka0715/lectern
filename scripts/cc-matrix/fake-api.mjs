@@ -41,6 +41,7 @@
 //   which the harness treats as a failure.
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
+import { responseGates, responseWait } from '../fixtures/response-waits.mjs';
 
 const MARKER = /\bccm:([a-z0-9][a-z0-9-]*)/g;
 const MODELS = [
@@ -131,15 +132,11 @@ export function goalAnswer(condition, count) {
 
 export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
   // goalChecks: how many times the /goal evaluator was asked about each condition.
-  const scripts = new Map(), gates = new Map(), goalChecks = new Map();
+  const scripts = new Map(), gates = responseGates(), goalChecks = new Map();
   const requests = [], unknown = [], external = [];
   const sockets = new Set();
   let sequence = 0, refusedBeta;
   const log = entry => { if (logFile) try { appendFileSync(logFile, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n'); } catch {} };
-  const gate = name => {
-    if (!gates.has(name)) { let release; const promise = new Promise(resolve => { release = resolve; }); gates.set(name, { promise, release, waiting: 0 }); }
-    return gates.get(name);
-  };
 
   // Close the listener and every open connection, then listen on the same port again:
   // meanwhile a new connection is refused (ECONNREFUSED), as with a server that is down.
@@ -194,17 +191,16 @@ export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
     if (!plan.blocks) plan = { blocks: plan.text ? [{ type: 'text', text: plan.text }] : [{ type: 'text', text: defaultText }], ...plan };
     entry.blocks = plan.blocks.map(block => block.type === 'tool_use' ? `tool_use:${block.name}` : block.type);
     if (plan.gate) {
-      const held = gate(plan.gate);
-      held.waiting++;
       entry.gated = plan.gate;
-      await Promise.race([held.promise, new Promise(resolve => setTimeout(resolve, plan.gateTimeoutMs ?? 120_000))]);
+      await gates.wait(res, plan.gate, plan.gateTimeoutMs ?? 120_000);
+      if (res.destroyed) { entry.aborted = true; return; }
     }
     // Failure plans: drop the connection, never answer (until the client gives up),
     // or stop listening for a while so that new connections are refused.
     if (plan.reset) { entry.failed = 'reset'; req.socket.destroy(); return; }
     if (plan.hangMs) {
       entry.failed = 'hang';
-      await new Promise(resolve => { const timer = setTimeout(resolve, plan.hangMs); res.on('close', () => { clearTimeout(timer); resolve(); }); });
+      await responseWait(res, plan.hangMs);
       entry.aborted = res.destroyed || res.writableEnded ? true : undefined;
       if (!res.destroyed) req.socket.destroy();
       return;
@@ -231,7 +227,7 @@ export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
     let closed = false;
     res.on('close', () => { closed = true; });
     const send = (type, fields = {}) => { if (!closed) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`); };
-    const pause = ms => ms > 0 && !closed ? new Promise(resolve => setTimeout(resolve, ms)) : undefined;
+    const pause = ms => ms > 0 && !closed ? responseWait(res, ms) : undefined;
     send('message_start', { message: { id, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } });
     for (const [index, block] of blocks.entries()) {
       if (closed) break;
@@ -321,12 +317,12 @@ export async function startFakeApi({ logFile, defaultText = 'OK.' } = {}) {
     script(name, fn) { scripts.set(name, fn); return name; },
     /** Refuse /v1/messages requests carrying a beta that matches (undefined: none). */
     refuseBeta(pattern) { refusedBeta = pattern; },
-    release(name) { gate(name).release(); },
-    waiting(name) { return gates.get(name)?.waiting ?? 0; },
+    release: gates.release,
+    waiting: gates.reached,
     reset() { requests.length = 0; },
     async close() {
       closed = true;
-      for (const held of gates.values()) held.release();
+      gates.close();
       for (const socket of sockets) socket.destroy();
       await new Promise(resolve => server.close(resolve));
     },

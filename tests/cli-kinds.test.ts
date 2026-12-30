@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CLI_KINDS, SHOWN_CLIS, agentField, cliOf, isCliAgent } from '../src/shared/cli-kinds';
-import { agentWords, assistantName, cliName, t } from '../src/shared/i18n';
+import { agentWords, assistantName, cliName } from '../src/shared/i18n';
 import { quitWords } from '../src/shared/quit';
 import { isMissingToolsError, missingTools, missingToolsMessage, toolName, type HostTools } from '../src/shared/host-tools';
 import { CLI_COMMANDS, sendableCommand } from '../src/shared/cli-commands';
@@ -92,6 +92,16 @@ test('stored folders and machines: old files read the same, codex ones are kept,
     assert.equal('agent' in store.list()[0], false);
     await store.save(store.get('w1'));
     assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'workspaces.json'), 'utf8')), saved);
+    assert.equal(store.find('missing'), undefined);
+    assert.throws(() => store.get('missing'));
+    const agy = store.find('w2')!;
+    agy.agent = 'codex';
+    assert.equal(store.find('w2')?.agent, 'agy', 'single lookups return defensive copies');
+    await store.save(agy);
+    assert.equal(store.find('w2')?.agent, 'codex');
+    await store.remove('w2');
+    assert.equal(store.find('w2'), undefined);
+    assert.equal(store.find('w3')?.agent, 'codex');
   } finally { await rm(directory, { recursive: true, force: true }); }
   const prefs = (value: object) => loadDesktopState({ getItem: key => key === desktopPreferencesKey ? JSON.stringify(value) : null });
   const connections = [{ id: '1', name: 'a', host: 'a' }, { id: '2', name: 'b', host: 'b', agent: 'agy' }, { id: '3', name: 'c', host: 'c', agent: 'codex' }, { id: '4', name: 'd', host: 'd', agent: 'gemini' }];

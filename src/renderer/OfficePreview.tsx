@@ -2,7 +2,7 @@ import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties, t
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type {
   DocxBlock, DocxImage, DocxParagraph, OfficeDocxPreview, OfficePptxPreview, OfficePreviewData,
-  OfficeSheet, OfficeTextRun, OfficeXlsxPreview, PptxSlide,
+  OfficeSheet, OfficeTextRun, PptxSlide,
 } from '../shared/office';
 import { t } from '../shared/i18n';
 import { copyWithToast } from './ContextMenu';

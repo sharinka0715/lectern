@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MessageDisplay } from '../src/core/message-display';
-import { nearestTurn, railLayout, railTurns, sameRail, FILL, SPACING } from '../src/renderer/turn-rail';
+import { nearestTurn, railBands, railLayout, railTurns, sameRailLayout, FILL, SPACING } from '../src/renderer/turn-rail';
 import type { TurnScan } from '../src/shared/types';
 import { turnOpening } from '../src/shared/turn-opening';
 
@@ -71,11 +71,14 @@ test('without a loaded compaction the index comes first, a loaded turn replacing
 test('a new snapshot of the same messages keeps the same turns', () => {
   const messages = shown([user('u1', null, 'first'), reply('a1', 'u1', text('one')), user('u2', 'a1', 'second'), reply('a2', 'u2', text('two'))]);
   const before = railTurns(messages, NONE);
-  assert.equal(sameRail(before, railTurns(structuredClone(messages), NONE)), true, 'IPC brings new objects with the same content');
+  assert.equal(sameRailLayout(before, railTurns(structuredClone(messages), NONE)), true, 'IPC brings new objects with the same content');
   const streamed = structuredClone(messages);
   streamed[3] = { ...streamed[3], text: 'two, and more' };
-  assert.equal(sameRail(before, railTurns(streamed, NONE)), false, 'a reply opening that grew');
-  assert.equal(sameRail(before, railTurns(messages, { entries: [], compaction: { uuid: 'b0', offset: 0 } })), false, 'a line more');
+  const after = railTurns(streamed, NONE);
+  assert.notDeepEqual(before.turns, after.turns, 'a reply opening that grew');
+  assert.equal(sameRailLayout(before, after), true, 'updated card content can reuse the prompt index');
+  assert.equal(sameRailLayout(before, { ...after, turns: after.turns.map(item => ({ ...item, messageId: undefined })) }), false);
+  assert.equal(sameRailLayout(before, railTurns(messages, { entries: [], compaction: { uuid: 'b0', offset: 0 } })), false, 'a line more');
 });
 
 test('the scan back to a compaction: its line above the older turns; once that compaction is loaded, the scan is stale', () => {
@@ -137,4 +140,21 @@ test('an opening drops HTML line breaks, comments and formatting tags', () => {
   assert.equal(turnOpening('第一行<br>第二行<BR/>第三行'), '第一行 第二行 第三行');
   assert.equal(turnOpening('H<sub>2</sub>O 与 <b>粗体</b><!-- GOAL_COMPLETE -->'), 'H2O 与 粗体');
   assert.equal(turnOpening('Vec<String> 与 <details>'), 'Vec<String> 与 <details>', 'other tags stay as written');
+});
+
+test('overlapping ticks form separate bands across gaps and loaded boundaries, with exact hit positions', () => {
+  const turns = Array.from({ length: 2000 }, (_, i) => ({ messageId: i < 1600 ? undefined : 'p' + i }));
+  const layout = railLayout(turns.length, [0, 600, 1400, 1601, 2000], 600);
+  const bands = railBands(turns, layout)!;
+  assert.deepEqual(bands.map(({ from, to, unloaded }) => [from, to, unloaded]), [
+    [0, 599, true], [600, 1399, true], [1400, 1599, true], [1600, 1600, false], [1601, 1999, false],
+  ]);
+  for (const band of bands) {
+    const { from, to } = band;
+    assert.equal(nearestTurn(layout.turns, layout.turns[from]), from);
+    assert.equal(nearestTurn(layout.turns, layout.turns[to]), to);
+    assert.ok(layout.lines.every(at => at < layout.turns[from] || at > layout.turns[to]));
+  }
+  assert.equal(railBands(turns, railLayout(turns.length, [], 4000)), undefined);
+  assert.equal(railBands([], railLayout(0, [], 0)), undefined);
 });

@@ -1,7 +1,7 @@
 import { fixtureClaudeConfig } from './helpers/claude-config';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, link, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -86,12 +86,31 @@ test('continued-in uses the unique matching compact boundary: real paging, proje
     assert.deepEqual(snapshot.messages.filter(m=>m.rewindUuid).map(m=>m.text),['提问 2'],'rewind indexes only the actual tip prompt');
     assert.equal(snapshot.sessionId,ids[2]);
   } finally { await controller.detach(); }
+  // Detaching the last view drops the cursor. A fresh reader must reconstruct
+  // the tip and the older branch chain before resuming incremental polling.
+  const reopened=await poll();
+  assert.equal(reopened.reset,true);
+  assert.equal(reopened.jsonl.toString(),final);
+  assert.equal(reopened.transcriptPosition?.offset,Buffer.byteLength(final));
+  assert.equal((await warm.backend.readOlderHistory(f.ws,ids[2],reopened.olderCursor!)).jsonl.toString(),middle);
   const extra=f.record(ids[2],'user',randomUUID(),pre[2].answer,'新消息'); await appendFile(f.file(ids[2]),extra);
   const appended=await poll(); assert.equal(appended.reset,false); assert.equal(appended.jsonl.toString(),extra);
+  // Replace a continued transcript atomically while it is open. Re-proving
+  // the older segments must not cancel the live reader that requested it.
+  const rotated = final + extra + f.record(ids[2], 'assistant', randomUUID(), JSON.parse(extra).uuid, '重写后');
+  await writeFile(f.file(ids[2]) + '.new', rotated);
+  await rename(f.file(ids[2]) + '.new', f.file(ids[2]));
+  const rebuilt = await poll();
+  assert.equal(rebuilt.reset, true);
+  assert.equal(rebuilt.jsonl.toString(), rotated);
+  await assert.rejects(warm.backend.readOlderHistory(f.ws,ids[2],before.olderCursor!),/变化/);
+  const prefix = await warm.backend.readOlderHistory(f.ws, ids[2], rebuilt.olderCursor!);
+  assert.equal(prefix.jsonl.toString(), middle);
+  assert.equal((await poll()).jsonl.length, 0);
   // Old source resumed on its own: stale older cursor refuses its changed
   // bytes, rediscovery keeps the source independent of its former successor.
   await appendFile(f.file(ids[0]),f.record(ids[0],'user',randomUUID(),pre[0].answer,'独立恢复'));
-  await assert.rejects(warm.backend.readOlderHistory(f.ws,ids[2],before.olderCursor!),/变化/);
+  await assert.rejects(warm.backend.readOlderHistory(f.ws,ids[2],prefix.olderCursor!),/变化/);
   assert.deepEqual((await warm.backend.discover(f.ws)).sessions.map(s=>s.id).sort(),[ids[0],ids[2]].sort());
 });
 
@@ -201,4 +220,39 @@ test('a local folder keeps its resumed-copy proofs across a restart too',posix,a
   assert.ok(warm.tags.includes('history.changed_metadata'));
   assert.equal(again.sessions[0].title,d.sessions[0].title);
   assert.doesNotMatch(again.sessions[0].title,/^历史会话/);
+});
+
+test('a delayed Claude poll cannot restore a detached cursor or overwrite a reopened session', posix, async t => {
+  const f = await fixture(t), id = randomUUID(), first = randomUUID();
+  const initial = f.record(id, 'user', first, null, '第一轮');
+  await writeFile(f.file(id), initial);
+  const { backend } = f.openBackend();
+  await backend.discover(f.ws);
+  const transport: Transport = (backend as any).transport, run = transport.run.bind(transport);
+  let release!: () => void, reached!: () => void, delayed = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const sent = new Promise<void>(resolve => { reached = resolve; });
+  transport.run = async (ws, script, options) => {
+    const response = await run(ws, script, options);
+    if (options?.tag === 'session.poll' && !delayed) {
+      delayed = true;
+      reached();
+      await gate;
+    }
+    return response;
+  };
+  const read = () => backend.readSession(f.ws, id, false, [], true);
+  const stale = read();
+  await Promise.race([sent, stale]);
+  backend.resetRead(f.ws.id, id);
+  const answer = f.record(id, 'assistant', randomUUID(), first, '回复');
+  await appendFile(f.file(id), answer);
+  try {
+    const fresh = await read();
+    assert.equal(fresh.jsonl.toString(), initial + answer);
+  } finally { release(); }
+  await assert.rejects(stale, { name: 'AbortError' });
+  const next = await read();
+  assert.equal(next.reset, false);
+  assert.equal(next.jsonl.length, 0);
 });

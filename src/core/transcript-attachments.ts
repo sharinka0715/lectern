@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { joinList, t } from '../shared/i18n';
+import { t } from '../shared/i18n';
 import type { MessageAttachment } from '../shared/types';
 import type { JsonRecord } from './jsonl';
 

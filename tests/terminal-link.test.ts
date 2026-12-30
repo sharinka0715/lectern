@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Backend } from '../src/backend';
-import { linkLine } from '../src/backend/terminal-link';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { linkLine, startTerminalLink } from '../src/backend/terminal-link';
 import type { TerminalFrame, Workspace } from '../src/shared/types';
 
 const exec = promisify(execFile);
@@ -19,6 +22,43 @@ test('each input is one validated stdin line', () => {
   assert.equal(linkLine({ type: 'literal', text: 'a;' }), 'K -H 61 3b\n');
   assert.equal(linkLine({ type: 'literal', text: '中' }), 'K -H e4 b8 ad\n');
   assert.equal(linkLine({ type: 'text', text: "x'\n$y" }), `P ${Buffer.from("x'\n$y").toString('base64')}\n`);
+});
+
+test('a static terminal slows down, lets only one read through, wakes on typing, then stops on close', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const stdin = new PassThrough(), stdout = new PassThrough();
+  const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), exitCode: 0 });
+  const sent: string[] = [], frames: number[] = [];
+  stdin.on('data', chunk => sent.push(String(chunk)));
+  const opened = startTerminalLink(child as unknown as ChildProcessWithoutNullStreams, '%5', {
+    onFrame(frame) { frames.push(frame.seq!); }, onClosed() {},
+  });
+  const echo = (s = 'same') => stdout.write('F ' + Buffer.from(s + '\n80 24 1 0 1\n').toString('base64') + '\n');
+  stdout.write('R\n');
+  const link = await opened;
+  assert.deepEqual(sent, ['F\n']);
+  echo();
+  for (let n = 0; n < 8; n++) { t.mock.timers.tick(250); echo(); }
+  assert.equal(sent.length, 9);
+  assert.deepEqual(frames, [1]);
+  t.mock.timers.tick(999);
+  assert.equal(sent.length, 9);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 10);
+  link.refresh(); link.refresh();
+  assert.equal(sent.length, 10, 'no second read in flight');
+  echo();
+  assert.equal(sent.length, 11, 'one follow-up read');
+  echo();
+  link.send({ type: 'literal', text: 'a' });
+  t.mock.timers.tick(18);
+  assert.deepEqual(sent.slice(-2), ['K -H 61\n', 'F\n']);
+  echo('new');
+  assert.deepEqual(frames, [1, 2]);
+  link.close();
+  const closed = sent.length;
+  t.mock.timers.tick(30_000);
+  assert.equal(sent.length, closed);
 });
 
 test('the takeover link types at once, keeps every repeated key, pastes, and stops when the pane changes', posix, async t => {

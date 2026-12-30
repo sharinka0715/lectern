@@ -1,10 +1,7 @@
 // npm run build && node scripts/agent-tabs-e2e.mjs [packaged-executable]
-// The sidebar's Claude Code, Antigravity and Codex tabs: each lists its own folders (one directory added on all three
-// stays three folders), a folder added on a tab belongs to it, "new chat" and discovery work on the tab's CLI, and a
-// split shows a Claude Code conversation beside an Antigravity one, then an Antigravity one beside a Codex one, the
-// tab following the pane in front, each pane with its own CLI's words, tab marks and commands (binding a tmux session
-// only for Claude Code's); then all three reply at once, in two panes and across one pane's tabs, each with its own
-// text, mark and status as the others go on, end or stop. Antigravity CLI runs for real in an isolated HOME against
+// Each CLI lists its own folders. A shared path stays separate across harnesses.
+// Check commands, context and status as tabs switch and the replies overlap.
+// Antigravity CLI runs for real in an isolated HOME against
 // the loopback fake gateway, Codex CLI (when installed) in its sandbox against its loopback fake service
 // (scripts/codex-matrix/), Claude Code as the offline fixture (scripts/mock-claude.mjs, fixtures/mock-claude-bin.mjs).
 import assert from 'node:assert/strict';
@@ -349,7 +346,7 @@ try {
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
     console.error('DIALOG', await page.evaluate(() => document.querySelector('dialog[open]')?.textContent?.slice(0, 600)).catch(() => ''));
-    for (const view of ['primary', 'secondary']) console.error(view.toUpperCase(), (await pane(view).innerText().catch(() => '')).slice(-600));
+    console.error('PRIMARY', (await pane('primary').innerText().catch(() => '')).slice(-600));
     console.error('SIDEBAR', JSON.stringify(await page.evaluate(() => ({ view: document.querySelector('.hs-view[aria-checked="true"]')?.getAttribute('aria-label'),
       shown: !!document.querySelector('#workspace-sidebar')?.checkVisibility(),
       rows: [...document.querySelectorAll('.session-row')].map(row => [row.dataset.sessionId, row.className, row.dataset.status, row.querySelector('.session-title')?.textContent]) })).catch(() => ({}))));
@@ -363,8 +360,8 @@ try {
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;
   }
-  console.log(JSON.stringify({ ok: true, steps: ['own folders', 'add on a tab', 'new chat', 'split and following', 'Claude Code resumed', 'split words and commands',
-    ...codex ? ['Codex tab', 'Antigravity beside Codex'] : [], 'all at work at once', 'discover', ...codex ? ['Codex discovery'] : []] }));
+  console.log(JSON.stringify({ ok: true, steps: ['own folders', 'add on a tab', 'new chat', 'switching chats', 'Claude Code resumed', 'per-CLI labels and commands',
+    ...codex ? ['Codex tab', 'Antigravity and Codex tabs'] : [], 'all at work at once', 'discover', ...codex ? ['Codex discovery'] : []] }));
 } finally {
   await app?.close().catch(() => {});
   // agy writes its caches as it quits: wait for it before the sandbox goes.

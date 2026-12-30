@@ -394,3 +394,21 @@ test('Goal resumed notice un-pauses active goals and empty-condition cleared/met
   assert.deepEqual([read(SID, partial.rows).goals.current?.status, read(SID, partial.rows).goals.current?.phase, read(SID, partial.rows).goals.current?.condition],
     ['active', 'set', 'Recover mid-session']);
 });
+
+test('published task and goal notices stay immutable while the same turn receives another check or clear', () => {
+  const rows = load('goal-2.1.331/session.jsonl');
+  const display = read(sidOf(rows), []);
+  let compared = 0;
+  for (const row of rows) {
+    const previous = display.getMessages().at(-1);
+    const published = previous?.taskNotifications;
+    const copy = published && structuredClone(published);
+    display.ingestJsonl(encode([row]));
+    if (published) {
+      assert.deepEqual(published, copy, 'an update must not change a snapshot already sent to a window');
+      compared++;
+    }
+  }
+  assert.ok(compared > 10);
+  assert.ok(events(display).some(event => event.includes('not-met×4 paused cleared')));
+});

@@ -64,8 +64,9 @@ export class SubagentReader {
           if (!this.older || this.display.answeredHistoryHead) break;
           await this.prepend(backend, workspace, this.older, size, isCurrent);
         }
-      } else if (read.jsonl.length) {
-        this.display.ingestJsonl(read.jsonl);
+      } else if (read.jsonl.length || read.skippedHistoryRecords) {
+        if (read.jsonl.length) this.display.ingestJsonl(read.jsonl);
+        if (read.skippedHistoryRecords) this.display.noteSkippedHistoryRecords(read.skippedHistoryRecords);
         this.revision++;
       }
       if (!read.hasMore) break;

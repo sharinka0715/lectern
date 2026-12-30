@@ -890,8 +890,8 @@ export interface DesktopAPI {
   setPetPreferences(prefs: PetPreferences): Promise<void>;
   setPetSummary(summary: PetSummary): Promise<void>;
   resetPetPosition(): Promise<void>;
-  /** Includes the current native window state after subscribing. */
-  onWindowReadable(callback: (readable: boolean) => void): () => void;
+  /** Includes initial state. Unfocused windows can be shown without marking messages read. */
+  onWindowReadable(callback: (readable: boolean, shown: boolean) => void): () => void;
   info(): Promise<AppInfo>;
   /** GPU compositing became available or went away (AppInfo.gpuCompositing). */
   onGpuCompositing(callback: (enabled: boolean) => void): () => void;
@@ -939,11 +939,11 @@ export interface DesktopAPI {
   /** Saves a machine's paths (an empty one: back to what is found) and uses them from now on; a check with `force`
    * then verifies them. Invalid paths are refused. */
   setCliPaths(target: WorkspaceEndpoint, paths: import('./cli-paths').CliPaths): Promise<import('./cli-paths').CliPaths>;
-  /** Settings → Usage (shared/usage.ts): the requests read so far, summed; pushed again whenever a scan moves on. */
+  /** Current usage totals. An open pane requests them once per data revision. */
   usageReport(): Promise<import('./usage').UsageReport>;
   /** Read the machines' new transcript bytes (those read within the last minute only with `force`). */
-  refreshUsage(endpoints: WorkspaceEndpoint[], force?: boolean): Promise<import('./usage').UsageReport>;
-  onUsageChanged(callback: (report: import('./usage').UsageReport) => void): () => void;
+  refreshUsage(endpoints: WorkspaceEndpoint[], force?: boolean): Promise<void>;
+  onUsageChanged(callback: (progress: import('./usage').UsageProgress) => void): () => void;
   /** Codex and Antigravity accounts (shared/accounts.ts): what Lectern knows, pushed again on every change. */
   accountsState(): Promise<import('./accounts').AccountsState>;
   onAccountsChanged(callback: (state: import('./accounts').AccountsState) => void): () => void;
@@ -1014,6 +1014,9 @@ export interface DesktopAPI {
   openArtifactInVsCode(workspaceId: string, path: string, options?: { kind?: 'file' | 'directory'; line?: number }): Promise<void>;
   /** Undefined means the scan was superseded by a change to this folder or its bindings. */
   discover(workspaceId: string, baselines?: ReplyBaselines): Promise<WorkspaceDiscovery | undefined>;
+  /** Only a workspace id and start time are broadcast. A join never starts new work. */
+  onFolderReadStarted(callback: (workspaceId: string, startedAt: number) => void): () => void;
+  joinFolderRead(workspace: Workspace, baselines: ReplyBaselines): Promise<WorkspaceDiscovery | undefined>;
   /** A new conversation. Model and effort apply to this session only; validateMessage is checked, never sent. */
   createSession(workspaceId: string, options?: import("./conversation-settings").NewConversationOptions): Promise<ResumedSession>;
   /** The models and effort levels Claude Code offers on this folder's machine (read once per run). */
@@ -1039,18 +1042,25 @@ export interface DesktopAPI {
   resumeSession(workspaceId: string, sessionId: string, nonce?: string, options?: ResumeOptions): Promise<ResumedSession>;
   forkSession(workspaceId: string, sessionId: string, paneId: string, panePid: number): Promise<{ original: SessionInfo; fork: SessionInfo }>;
   bindSession(workspaceId: string, sessionId: string, paneId: string): Promise<void>;
+  /** Subscribed views can request 'events' to omit a duplicate IPC reply.
+   * Use readWatchedSnapshot if no snapshot was delivered to that view. */
   watchSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;
+  watchSession(workspaceId: string, sessionId: string, view: ChatView, delivery: 'events'): Promise<SessionSnapshot | undefined>;
   /** Show the conversation in `view` read afresh: what Lectern read of it is dropped (its pane and session stay). */
   reloadSession(workspaceId: string, sessionId: string, view?: ChatView): Promise<SessionSnapshot>;
+  reloadSession(workspaceId: string, sessionId: string, view: ChatView, delivery: 'events'): Promise<SessionSnapshot | undefined>;
+  readWatchedSnapshot(workspaceId: string, sessionId: string, view: ChatView): Promise<SessionSnapshot>;
   /** Read a conversation's first page in the background before it is opened (e.g. on hover). */
   prefetchSession(workspaceId: string, sessionId: string): Promise<void>;
-  /** The conversations open in tabs (both panes): their readers stay and read in the background; a closed one's goes. */
+  /** Keep background readers for open tabs and release them after the last window lets go. */
   setOpenChats(chats: { workspaceId: string; sessionId: string }[]): Promise<void>;
   loadEarlierMessages(workspaceId: string, sessionId: string, cursor: string, sizeMiB?: number): Promise<SessionSnapshot>;
+  loadEarlierMessages(workspaceId: string, sessionId: string, cursor: string, sizeMiB: number, delivery: 'events'): Promise<SessionSnapshot | undefined>;
   /** The turns of the selected branch older than the loaded messages, oldest first (backend/turn-index.ts). */
   turnIndex(workspaceId: string, sessionId: string): Promise<TurnScan>;
   /** Read older pages until the turn whose prompt record is `uuid` is loaded. */
   loadThroughTurn(workspaceId: string, sessionId: string, uuid: string, sizeMiB?: number): Promise<SessionSnapshot>;
+  loadThroughTurn(workspaceId: string, sessionId: string, uuid: string, sizeMiB: number, delivery: 'events'): Promise<SessionSnapshot | undefined>;
   readHandoffHistory(workspaceId: string, tipId: string, sourceId: string, cursor?: string, sizeMiB?: number, view?: ChatView): Promise<HandoffHistorySnapshot>;
   releaseHandoffHistory(workspaceId: string, tipId: string, view?: ChatView): Promise<void>;
   /** The subagent transcripts Claude Code wrote for this conversation. */
@@ -1080,7 +1090,7 @@ export interface DesktopAPI {
   setSessionSetting(workspaceId: string, sessionId: string, token: string, optionId: string, mode?: SettingSwitchMode): Promise<SessionSettingSnapshot>;
   onSnapshot(callback: (snapshot: SessionSnapshot) => void): () => void;
   /** Compact snapshot stream omitting unchanged `messages` across IPC and contextBridge (snapshot-wire.ts). */
-  onSnapshotWire?(callback: (packet: import('./snapshot-wire').SnapshotWirePacket) => void): () => void;
+  onSnapshotWire?(callback: (packet: import('./snapshot-wire').SnapshotWireEvent) => void): () => void;
   onSidebarStatus(callback: (update: SidebarStatusUpdate) => void): () => void;
   /** Update check (src/main/updates.ts): state, actions and pushed changes. */
   updateState(): Promise<UpdateState>;

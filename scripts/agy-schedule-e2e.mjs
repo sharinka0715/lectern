@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { _electron, resizeWindow } from './fixtures/electron.mjs';
+import { _electron, recordCompletionSounds, resizeWindow } from './fixtures/electron.mjs';
 import { createPrivateTmux } from './fixtures/private-tmux.mjs';
 import { startGateway } from './agy-matrix/fake-gateway.mjs';
 import { agySandbox, findAgy, stopAgyServer } from './agy-matrix/sandbox.mjs';
@@ -41,16 +41,22 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   await resizeWindow(app, page, 1400, 900).catch(() => {});
+  await recordCompletionSounds(page);
   await page.evaluate(() => {
-    const key = 'lectern.desktop.preferences.v1', prefs = JSON.parse(localStorage.getItem(key) || '{}');
-    localStorage.setItem(key, JSON.stringify({ ...prefs, completionSound: true }));
+    window.__schedule = [];
+    window.desktop.onSnapshot(({ status, background, messages }) => {
+      const row = messages.at(-1);
+      window.__schedule.push({
+        status, background: !!background, source: row?.source, reply: row?.text.slice(-48),
+      });
+      if (window.__schedule.length > 48) window.__schedule.shift();
+    });
   });
-  await page.reload();
-  await page.evaluate(() => {
-    window.__playedSounds = [];
-    const orig = HTMLAudioElement.prototype.play;
-    HTMLAudioElement.prototype.play = function () { window.__playedSounds.push(this.src); return orig.call(this).catch(() => {}); };
-  });
+  const waitForCron = text => page.waitForFunction(needle => {
+    const last = window.__schedule.at(-1);
+    return last?.status === 'idle' && last.background && last.source === 'jsonl' && last.reply?.includes(needle)
+      && document.querySelector('.session-row.active[data-background]');
+  }, text);
   await showAgentView(page, 'Antigravity');
   const input = page.locator('form.composer textarea');
   const ready = () => page.waitForFunction(() => { const el = document.querySelector('form.composer textarea'); return el && !el.matches(':disabled, [aria-disabled="true"]'); });
@@ -76,7 +82,7 @@ try {
     assert.match(await card.innerText(), /6 秒后触发一次/);
     // Waiting on the timer, the conversation has background work and must NOT play the completion sound.
     await page.locator('.session-row.active[data-background] .session-background-label', { hasText: /^后台任务 1$/ }).waitFor({ timeout: 15000 });
-    assert.deepEqual(await page.evaluate(() => window.__playedSounds), [], 'no chime after turn 1 while timer runs');
+    assert.deepEqual(await page.evaluate(() => window.__sounds), [], 'no chime after turn 1 while timer runs');
 
     step('it fires: the firing shows before the reply it woke, schedule completes, and completion sound fires once');
     const notice = page.locator('details.task-notice', { hasText: `Scheduled prompt fired: ${prompt}` });
@@ -89,8 +95,8 @@ try {
     }, prompt);
     assert.ok(order[0] >= 0 && order[0] < order[1], `the firing shows before the reply it woke: ${order}`);
     await page.waitForFunction(text => [...document.querySelectorAll('article.activity-card')].some(el => el.innerText.includes(text) && el.getAttribute('data-activity-state') === 'completed'), prompt, { timeout: 15000 });
-    await page.waitForFunction(() => (window.__playedSounds ?? []).length >= 1, null, { timeout: 15000 });
-    const played = await page.evaluate(() => window.__playedSounds);
+    await page.waitForFunction(() => (window.__sounds ?? []).length >= 1, null, { timeout: 15000 });
+    const played = await page.evaluate(() => window.__sounds);
     assert.equal(played.length, 1, `expected exactly one completion chime once timer finished, got ${JSON.stringify(played)}`);
     assert.match(played[0], /agy-complete(?:-[^./]+)?\.wav$/);
 
@@ -100,17 +106,21 @@ try {
     await page.locator('form.composer .send-button').click();
     await waitReply('Cron running.');
     await page.locator('.session-row.active[data-background] .session-background-label', { hasText: /^后台任务 1$/ }).waitFor({ timeout: 15000 });
-    await page.waitForTimeout(800);
-    assert.equal((await page.evaluate(() => window.__playedSounds)).length, 1, 'no chime after starting cron');
+    await waitForCron('Cron running.');
+    assert.equal((await page.evaluate(() => window.__sounds)).length, 1, 'no chime after starting cron');
     await ready();
     await input.fill('CHAT check');
     await page.locator('form.composer .send-button').click();
     await waitReply('Replied during cron.');
-    await page.waitForTimeout(1000);
-    assert.equal((await page.evaluate(() => window.__playedSounds)).length, 1, 'no chime after follow-up turn while cron runs');
+    await waitForCron('Replied during cron.');
+    assert.equal((await page.evaluate(() => window.__sounds)).length, 1, 'no chime after follow-up turn while cron runs');
     await page.screenshot({ path: path.join(process.env.AGY_SCHEDULE_SHOTS ?? root, 'agy-schedule.png') });
   } catch (error) {
     console.error('FAILED', error?.message ?? error);
+    console.error('SCHEDULE', await page.evaluate(() => JSON.stringify({
+      observed: window.__schedule, sounds: window.__sounds,
+      enabled: JSON.parse(localStorage.getItem('lectern.desktop.preferences.v1') || '{}').completionSound,
+    })).catch(() => 'page closed'));
     console.error('PANE\n' + (pane() ? privateServer.tmux('capture-pane', '-p', '-t', pane()) : '(none)').split('\n').filter(l => l.trim()).slice(-14).join('\n'));
     await page.screenshot({ path: path.join(root, 'failure.png') }).catch(() => {});
     throw error;

@@ -7,7 +7,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Backend, quoteShell, runCommand } from '../src/backend';
+import { stoppedPaneLookup } from '../src/backend/stopped-pane';
 import type { Workspace } from '../src/shared/types';
+test('the last pane exits during the post-TERM lookup, persistent or unrelated errors still surface', { skip: process.platform === 'win32' }, async () => {
+  const target: Workspace = { id: 'closing', name: 'Closing', kind: 'local', cwd: tmpdir() };
+  // Each lookup reads one reply, so a retry cannot swallow a changed identity
+  // or mistake an unconfirmed failure for a closed window.
+  const probe = async (...replies: string[]) => {
+    const result = await runCommand(target, `set -eu
+list_panes() {
+ IFS= read -r reply || { echo 'extra lookup' >&2; return 1; }
+ case "$reply" in
+  (%*) printf '%s\\n' "$reply";;
+  (*) echo "$reply" >&2; return 1;;
+ esac
+}
+${stoppedPaneLookup('list_panes', '%2')}
+remaining=$(list_target)
+printf '%s' "$remaining"`, { input: replies.join('\n') + '\n' });
+    return result.stdout.toString();
+  };
+  assert.equal(await probe('no current target', 'no server running on socket'), '');
+  assert.equal(await probe('server exited unexpectedly', '%20|11|other'), '');
+  assert.equal(await probe('lost server', '%2|222|changed'), '%2|222|changed');
+  await assert.rejects(probe('permission denied', 'no sessions'), /permission denied/);
+  await assert.rejects(probe(...Array(3).fill('no current target')), /no current target/);
+});
+
 
 test('close validates current pane and PID, drains final writes, leaves siblings live and the original UUID resumable', { skip: process.platform === 'win32', timeout: 30_000 }, async t => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'lectern-close-')));

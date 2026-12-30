@@ -1,59 +1,63 @@
 # Antigravity CLI（agy）支持
 
-本分支（`agy`）让 Lectern 除 Claude Code 外也能驱动 Antigravity CLI。只兼容 agy 最新版，不做版本矩阵。实测依据见本文末尾的「agy 行为」。
+Lectern 在本机或 SSH 目标机的 tmux 中运行 `agy`。当前仓库标注的测试版本为 **1.6.4**，以 [host-tools.ts](../src/shared/host-tools.ts) 为准。CI 安装当时的最新版，版本不同会报告警告。后面的 1.5.x 记录和性能数据按原实测版本保留。共用的窗口、缓存、输入与存储规则见[架构](architecture.md)。
 
 ## 设计
 
-- **侧栏页签**：侧栏顶部「新建对话」上方的页签切换 Claude Code 和 Antigravity，两边各有自己的机器、文件夹和「发现会话」。文件夹的 `Workspace.agent` 为 `'agy'` 时属于 Antigravity，SSH 机器（`ConnectionProfile.agent`）同理；同一目录、同一台机器可以在两边各加一次，互不影响。添加文件夹、添加机器、从 `~/.ssh/config` 导入、发现会话都归当前页签，不再让用户选 CLI。连接本身（SSH master、登录状态）按主机共用。页签跟随当前分屏里对话所属的 CLI，分屏可以一边 Claude Code、一边 Antigravity。界面文字一律写 Antigravity CLI 或 Antigravity，不写 agy（`renderer/agents.ts`、`AgentTabs.tsx`）。
-- **发现会话**：读目标机 agy 的会话索引（`conversation_summaries.db`，顶层对话最近 2000 个），按工作目录汇总条数和最近时间，并核对目录是否还在（`AgyBackend.scanHistory`）。
+- **工作区和窗口**。顶部 [HarnessSwitch](../src/renderer/HarnessSwitch.tsx) 可选全部、Claude、Antigravity、Codex。全部模式合并展示，同一机器可有不同 CLI 的工作区。`Workspace.agent`、`ConnectionProfile.agent` 用 `'agy'` 标明归属，SSH 连接可共用。新对话可在草稿里更换 CLI。对照阅读使用独立窗口和跨窗页签。
+- **发现会话**。手动添加的目录初始只查活动会话。「扫描所有对话」开启历史扫描。「发现会话」通过 [discovery.ts](../src/agy/discovery.ts) 读 `conversation_summaries.db` 最近 2,000 个顶层会话，按工作目录汇总并检查目录是否存在。活动对话还没有标题时可回退到首句预览。
 - **后端分流**：`Backend` 的公开方法按文件夹的 CLI 查表（`Backend.cli`），agy 文件夹交给 `src/agy/backend.ts` 的 `AgyBackend`（实现 `src/backend/cli-backend.ts` 的 `CliBackend`）；它复用 Transport、tmux 辅助函数和 pane 绑定，只替换和 CLI 有关的部分。读屏结果放在 `ReadResult.cli`（`{ kind: 'agy', read }`），控制器经 `src/agy/adapter.ts` 的读屏适配器（`backend/cli-screen.ts` 的 `CliScreenAdapter`）使用它。
-- **会话记录转换**：agy 的 `transcript.jsonl` 每一步在读取时转换成 Claude Code 形状的记录（`src/agy/transcript.ts`），控制器、`TranscriptStore`、`MessageDisplay` 及其上的分页、搜索、轮次导航照常工作。游标仍是 agy 文件的字节位置。
-- **状态**：以屏幕为准（转圈行 = 忙、对话框 = 等待、其余空闲），状态栏 JSON 的 `agent_state` 会滞后，只作补充；模型、上下文、额度取自状态栏。状态栏命令沿用 Lectern 的 pane 选项回调，经 `--settings` 只对 Lectern 启动的进程生效。
+- **会话记录转换**：agy 的 `transcript.jsonl` 每一步在读取时转换成 Claude Code 形状的记录（`src/agy/transcript.ts`），控制器、`TranscriptStore`、`MessageDisplay` 及其上的分页、搜索、轮次导航照常工作。单个文件按字节定位。分叉会话还要把祖先的前缀和当前文件映射到同一条逻辑字节流，不能使用转换后 JSONL 的长度。
+- **状态**。忙碌行、弹框和输入框是当前交互的主要依据。`agent_state` 可能滞后，模型、上下文、分组额度等取自[状态栏](../src/agy/status-line.ts)。Lectern 用进程级 `--settings` 注册回调，按启动标记读取 pane 选项。1.6.1 起子代理角色可能含整段提示词，较大回调会尝试裁掉无关字段。1.6.2 起转圈符后可只有一个空格，解析仍需兼容两个空格。
 - **读屏**：agy 的输入框、忙碌行、流式回复、排队区、权限框各有专用解析（`src/agy/screen.ts`），控制器按会话的 CLI 选用。
-- **新建对话**：agy 不接受预先指定的会话 id，启动后从状态栏回调读出 `conversation_id` 再绑定 pane。续接用 `--conversation=<id>`。
+- **新建和续接**。先用 Lectern 的会话 ID 标记 pane，等状态栏报告 `conversation_id` 后保存映射。续接用 `--conversation=<id>`。普通启动和完全放行由用户明确选择，后者传 `--dangerously-skip-permissions`，不能依赖 agy 再询问一次。
 - **模型与推理强度**：`agy models` 每个推理强度一行（`gemini-4-neon-high<TAB>Gemini 4 Neon (High)`），Lectern 像 agy 自己的 /model 面板一样按模型合并成一行、强度另选（`src/agy/models.ts`）；名称后缀不是强度的（`Orchestrator (Neon)`）或只有一个变体的保持原样。新对话默认值取 `agy -p /model --output-format json`（不开回合、不耗额度）。登录账号（Google 账号、ADC）的新对话把所选模型和强度对应的那一行的名称（`Gemini 4 Neon (High)`）写进这次启动私有设置文件的 `model` 键（见下面 1.5.30 补充），只选强度时用默认模型、只选模型时用草稿显示的默认强度；网关模式仍用 `--model <id> --effort <强度>`。运行中切换用 `/model <id>`、`/effort <强度>` 一步命令，以状态栏为准确认；agy 拒绝时把它在命令下方的回答报出来。两种切换 agy 都存为新对话的默认值，Lectern 随后重读这台机器的列表。状态栏的模型名带强度后缀，`modelFamily` 是去掉后缀的名字，用来对上菜单行。模型列表按机器和 CLI 分开缓存。
 - **执行过程折叠**：agy 的一轮在模型不再调用工具时结束，所以最后那个不带工具调用的回复步骤就是回答，此前（自上一个回答起）带工具调用的步骤连同结果、思考是执行过程（`transcript.ts` 给回复记录标 `agyStep`，`MessageDisplay.processesOf` 得出 `ChatMessage.processes`）。回答写入后，执行过程（含回答步骤的思考）收进一行概览「执行过程 · 用时 … · 调用 N 次工具」（`ProcessFold`；维护步骤清单的 update_steps 不算工具调用，只做了这件事的一段不折叠，同没有工具调用的回合），点开再看；运行中和回答流式输出时照常展开：流式输出时分不出是回答还是下一步的说明（见下面 1.5.28 补充）。/goal 的续接、唤醒 agy 的后台任务通知留在折叠之外，各自那段工作单独折叠；被中断、出错的回合没有回答，照常显示。复制、引用回复和轮次导航的回复开头都取回答（`shared/reply-process.ts`），「只搜索正文」把执行过程里的说明当正文，搜到时展开。步骤清单仍放在那一轮之后。
-- **发送**：一律经 tmux 粘贴缓冲区括号粘贴（多行、空行、制表符原样保留，不会被折叠吞掉），再按 Enter。清空输入框用两下 Esc（只在空闲且框里有字时；1.5.29 只认间隔约 60–250 毫秒的两下，所以两下在目标机上用同一条命令发、中间 `sleep 0.12`，分两条命令发会被 SSH 往返拆开），绝不发 Ctrl+C（两次即退出 agy）。
+- **跨主机状态**。发送后的短暂忙碌标记、队列原文、回退和问卷按[工作区和窗格进程](../src/backend/pane-state.ts)隔离，每类最多保留 64 项。每个窗格记录最近 32 条由 Lectern 排队的文本。撤回时还须匹配队列和输入框，无法核对完整内容时保留在 CLI 输入框中，关闭会话时清除对应缓存。
+- **发送**。通过[合并探测](../src/backend/input-frame.ts)在一次往返中查 pane、进程和输入框，按需逐张粘贴图片路径并核对附件数量恰好加一，每次粘贴前在目标端核对临时缓冲区、窗格绑定和输入框。SSH 正文粘贴等 30 毫秒并带回画面，慢重绘只补读。复核文本、附件和补全状态后，提交命令再次核对会话、进程和输入框。添加图片失败时仅清除可逐字核对的单行路径。撤销已附图片前要确认附件数相同、输入框空闲且整屏未变，以免 Esc 中断回复。不确定按键是否成功时提示核对终端。普通发送和排队用原生 Enter，插话用 `M-m`。屏上仍在等当前步骤结束时要保留队列状态。撤回时核对能否取回整组文本，不能把清空输入框、撤回队列和停止回合混为一谈。参见 [backend.ts](../src/agy/backend.ts)、[withdraw.ts](../src/agy/withdraw.ts) 和 [send-start.ts](../src/agy/send-start.ts)。
+- **斜杠命令**。[/ 命令表](../src/shared/agy-commands.ts)把 `/model`、`/effort`、`/rewind`（`/undo`）、`/fork`（`/branch`）和 `/btw` 交给界面。旁问 `/btw` 等待粘贴回显，超时不发回车。取消恰好撞上回显时，仅在仍是本次单行原文且输入框复核一致时清除，保留折叠或已编辑的草稿。`/goal` 无参数时显示目标，带条件时发送，禁止把 `/goal clear` 作为清除操作。原生独占面板留给终端。未知名字必须先确认是目标机技能，以免 agy 执行相近命令。
+- **分叉与回退**。`/fork` 后现有 pane 进入新会话，原会话按原权限模式、放行标志、模型、强度与设置重新续接。[lineage.ts](../src/agy/lineage.ts) 从分叉库的 `parent_references` 和复制的步骤时间确定每个祖先的截止位置。新会话尚未写 JSONL、祖先继续聊天、编号因回退复用时，都要保持共同前缀。回退到首条可能换会话。
+- **目标与活动**。[transcript.ts](../src/agy/transcript.ts) 跟踪目标的设置、重试、暂停、完成和取消。回退要按分支重算，1.6.4 分叉会取消继承的活动目标。注意工具中断、截断长回复和仅加载尾页的情况。后台命令、子代理、一次性和周期定时任务可见于活动面板，任务唤醒后的各段正式回答要保留。
+- **上下文与额度**。[阈值换算](../src/shared/compact-threshold.ts) 区分模型窗口和自动压缩阈值。1.5.30 起可从有效的 `used_percentage` 与输入量反推阈值，边界采样可用同一机器和模型的缓存值。用户可在会话设置指定 `AGY_CLI_AUTO_COMPACT_OVERRIDE`。侧栏可固定账号和额度分组，这不会改动登录。
+- **账号切换**。[账号服务](../src/main/accounts-service.ts)与[目标端脚本](../src/backend/account-scripts.ts)识别旧凭据及 unified OAuth 文件与会话标记。切号前要处理受影响的进程。远程 Mac 不支持此操作，本机 Mac 会联动桌面版。凭据仅在目标机处理，测试须使用隔离的假账号。
 
 ## 测试
 
+- [增量读取](../src/agy/read.ts)由主会话、子代理与 Codex 共用。首批数据从行中开始时，丢弃到下一个换行符。跨块的未完行只保留独立的字节片段，空轮询不复制，末尾到齐后按原始字节偏移解码。时间补全、回退和祖先段仍由各自适配器负责。
+- `npm run test:ssh:harness -- --agent agy` 在回环 SSH、私有 tmux 和假模型服务上跑真实 agy。用 `--turns` 扩大轮数，`--lag-ms` 给每条传输命令增加等待。参见[性能与长稳验证](performance.md)。
 - 单测用从真实 agy 采来的屏幕与记录样本（`tests/fixtures/agy/`），新版本按 `scripts/agy-matrix/capture-samples.mjs` 重采（沙箱、假网关，见 1.5.30 补充）。
 - `scripts/agy-matrix/`：隔离 HOME + 本机假 Gemini 网关（`AGY_LLM_GATEWAY_URL`）+ 私有 tmux，跑真实 agy 的场景；网关模型的推理强度 agy 不让调，所以另有 ADC 登录（`agySandbox({ adc })`）：假服务账号的 `token_uri` 指向假网关，agy 发往 Vertex AI 的请求经 `HTTPS_PROXY` 到假网关，由它用沙箱自签 CA（`vertexCertificates`，`AGY_CA_CERT`）结束 TLS 并照常按计划回复，其余主机一律拒绝；这时 agy 给出和 Google 账号一样的带强度的模型列表、/effort 和 /model 面板（`tests/agy-backend-models.test.ts`、`scripts/agy-models-e2e.mjs`）。CI 用官方安装脚本装最新版并关自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`）。
-- 桌面端到端测试 `scripts/agy-ui-e2e.mjs` 用真实 agy；没装 agy 的机器上跳过。
+- 用 `npm run test:all -- --list` 查看实际步骤。需要 agy 的用例在缺少 CLI 时可能跳过。桌面覆盖 `agy-ui-e2e`、`agy-models-e2e`、`agy-commands-e2e`、`agy-rewind-e2e`、`agy-unread-e2e`、`agy-schedule-e2e`、`agy-gateway-effort-e2e`、`agy-composer-e2e` 和 `agy-transcript-e2e`。
+- 不启动 CLI 的回归入口包括 [分叉历史](../tests/agy-lineage.test.ts)、[目标](../tests/agy-goal.test.ts)、[状态栏](../tests/agy-status-line.test.ts)、[屏幕](../tests/agy-screen.test.ts)和[定时任务](../tests/agy-schedule.test.ts)。
 
-## 进度
+## 早期接入记录（1.5.x）
 
-按阶段推进，每阶段带测试提交到本分支。
+下列细节来自当时的样本，保留用于理解索引延迟、回执核对和不同登录方式。现行行为先看上文和对应测试。
 
-1. [x] 会话记录转换（`src/agy/transcript.ts`）与样本单测。
-2. [x] 读屏解析（`src/agy/screen.ts`）：输入框、忙碌行、流式回复、排队区、权限框、信任框，样本单测。
-3. [x] 状态栏回调（`src/agy/status-line.ts`）：启动参数、pane 选项读取、换算原生状态。
-4. [x] `AgyBackend`：发现（会话索引 + 运行中的 pane）、新建、续接、读取、翻页、发送、停止、清框、关闭、权限按键。
-5. [x] 文件夹选择 CLI（界面、存储、主机检查找 `agy`），控制器按 CLI 分流状态、预览、权限卡。
-6. [x] 桌面端到端测试 `scripts/agy-ui-e2e.mjs`（真实 agy + 假网关）与后端集成测试 `tests/agy-backend.test.ts`；CI 用官方安装脚本装 agy 后照常跑（不需要模拟 agy）。
-7. [x] 其余功能：完全放行续接、运行中切换模型（agy 的 Switch Model 面板）、压缩（命令 + 边界 + 摘要）、回退（/rewind；回退到第一条时 agy 新开会话，对话跟过去）、旁问（/btw）、问答框（选项卡片）、任务清单（update_steps）、权限模式徽标。
-8. [x] 订阅模式（Google 账号登录）实测：`agy models` 列出全部模型（推理强度体现在模型名里）；状态栏 JSON 多出 `model.effort`、`quota`（各模型组的 5 小时 / 每周剩余比例）、`cycle_mode`、`plan_tier`；当前模型所属组的额度接到 Lectern 的额度显示；空输入框里的权限模式提示认作空框。
-9. [x] 与 Claude Code 对齐的其余功能（`tests/agy-backend-features.test.ts`、`agy-subagents`、`agy-goal` 单测，e2e 的 write-in 到 settings file 各步）：
-   - **子代理**：`invoke_subagent` 转成后台 Agent 调用（结果里的 `conversationId` 即子代理 id），「has gone idle」系统消息转成任务通知；列表来自会话索引里 `parent_conversation_id` 为本会话的行（`killed` 算停止）；子代理对话按旁支记录读（发给它的 `[Message]` 是提问）。索引稍晚才写入，所以会话记录里启动过的子代理也可直接读。
-   - **改名**：运行中在空框键入 `/rename 标题`；已保存的在私有 tmux（独立 socket）里临时续接再改，等索引里出现新标题才结束（看到回执就关会丢）；运行中的也等索引（实测 agy 1.5.28：回执后 0.1–0.7 秒写入索引，之后关 pane、`/exit`、续接都不会改掉），读不到索引才只看回执。
-   - **关闭与重启后的标题**：关闭后按发现结果返回该会话（标题取索引），不再返回占位的「新对话」；新对话的 Lectern id → agy 会话 id 存在 `conversation-settings.json` 的 `agyConversations`，重启后页签、侧栏和记录仍对得上（以前只在内存里，重启后页签指向不存在的会话）；页签名随发现结果保存，重启后目录读到之前先显示它。
-   - **分叉**：`/fork`（裸命令会弹出补全列表，不是对话框）；pane 跟到新会话（状态栏报告的新 id），原会话在新 pane 续接。
-   - **/goal**：设置记录 → 每条「Stop hook blocked termination … Original request: 条件」系统消息算一次未达成 → 回复里的 `<!-- GOAL_COMPLETE -->` 达成、`<!-- GOAL_CANCELLED -->` 取消（标记不显示）；Esc 只是暂停，下一条消息继续；agy 没有 `/goal clear`（会被当成新目标），目标胶囊里改为说明。
-   - **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。新建时按会话存下草稿的选择（没选也存为默认），agy 给出会话 id 后同一记录也存到该 id 下，续接时带上；`/clear`、`/fork` 后 pane 里的新会话继承进程启动时的文件，`/fork` 的原会话按自己的记录续接（`agy-settings-record`、`agy-backend-settings` 测试）。
-   - **未读**：发现时对索引里有变化的会话在目标机取 inode、大小，并用 awk 找上次看到之后最后一条已完成回复（无工具调用的 DONE PLANNER_RESPONSE）的结束位置。
-   - **问答 Write-in**：卡片里填写，按回车打开 agy 的「Your answer:」栏、键入、核对后提交。
-   - **斜杠命令**：agy 文件夹用 `src/shared/agy-commands.ts` 的规则（不是 Claude Code 的）；打开 agy 面板的命令留给终端。
+### 会话、设置与交互
 
-10. [x] 第二批（1.5.27，四个分支并行开发后合并）：
-   - **网关推理强度**：网关模式以目标机 `AGY_LLM_GATEWAY_URL` 非空判定（模型列表探测时查一次，启动时 pane 的 shell 也查并写 pane 选项 `@lectern_agy_gateway`）。`--effort` 只在启动时生效（中途 `/effort` 不生效、agy 也不报告启动档位，`-p /model` 仍写默认的「(Medium)」），续接加 `--effort` 可用；新对话与续接给 low / medium / high，运行中显示 Lectern 记下的启动档位（pane 选项 `@lectern_agy_model/effort/bypass`，按对话存在 `conversation-settings.json` 的 `agyLaunch` 段），换强度在空闲时确认后关 pane 再用 `--conversation` 续接（`AgyBackend.relaunch`）。
-   - **界面文字**：词条用 `{cli}`、`{assistant}` 占位（不传即 Claude Code / Claude），渲染端经 `AgentContext` / `useAgentWords()` 取名，e2e 用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude 字样。
-   - **斜杠命令与附件**：「/」列 agy 内置命令（Lectern 能发或自己处理的）加 `agy -p /skills --output-format json` 读到的技能（`AgyBackend.skillCatalog`，打开对话时预读、缓存一分钟）；agy 回车时把不认识的名字换成菜单里最接近的命令，所以其他名字须是这台机器的技能才发。agy 不读 @ 引用：单独粘贴的图片路径才会附加（「▸ 📎 N media attached」），Lectern 先逐个粘贴 @ 到的图片路径、核对数量再贴正文（`agy/attachments.ts`）；以 @ 引用结尾的正文补一个空格，否则回车会选中 agy 的 @ 列表。
-   - **轮次导航**：未加载部分来自 `agy/turn-index.ts` 的 awk，按步骤拓扑沿当前分支走到最近的 CHECKPOINT，只算真人提问，未被回答的 `/compact` 不算。
-   - **用时**：会话记录只有步骤开始时间（秒），结束时间取 `conversations/<id>.db` 的 steps.metadata（protobuf：1 创建、6 首个输出、7 完成、8 最后修改），与读会话记录同一条命令经 `agySqliteScript`（sqlite3 → Python → 无）查（`agy/step-times.ts`）；读不到就不显示。
-   - **已答问答卡**：结果 `A<n>: …`（多选以「, 」连接、自填在末尾、`User Skipped` 为跳过），未答就退出为 CANCELED「Step was canceled」；agy 没有备注。
-   - **后台命令**：`run_command` 超过 WaitMsBeforeAsync 仍在跑就转成后台任务，日志在 `brain/<id>/.system_generated/tasks/task-N.log`，结束时写 SYSTEM_MESSAGE；转成 `backgroundTaskId` 和任务通知，任务栏读日志。前台命令的输出不上屏，存在 db 的 `steps.step_payload`（字段 4），轮询时读出行数。
-   - **按键**：问答、权限、信任卡片每键一条目标命令（`agy/dialog-keys.ts`：核对 pane 与对话框行的 sha256 → 发键 → 等画面变化 → 回读），对话框关闭即收卡。
-   - 测试：`agy-gateway-effort-e2e`、`agy-composer-e2e`、`agy-transcript-e2e`、`agy-commands-e2e`，以及对应的 `tests/agy-*.test.ts`。
+
+- **子代理**：`invoke_subagent` 转成后台 Agent 调用（结果里的 `conversationId` 即子代理 id），「has gone idle」系统消息转成任务通知；列表来自会话索引里 `parent_conversation_id` 为本会话的行（`killed` 算停止）；子代理对话按旁支记录读（发给它的 `[Message]` 是提问）。索引稍晚才写入，所以会话记录里启动过的子代理也可直接读。
+- **改名**：运行中在空框键入 `/rename 标题`；已保存的在私有 tmux（独立 socket）里临时续接再改，等索引里出现新标题才结束（看到回执就关会丢）；运行中的也等索引（实测 agy 1.5.28：回执后 0.1–0.7 秒写入索引，之后关 pane、`/exit`、续接都不会改掉），读不到索引才只看回执。
+- **关闭与重启后的标题**：关闭后按发现结果返回该会话（标题取索引），不再返回占位的「新对话」；新对话的 Lectern id → agy 会话 id 存在 `conversation-settings.json` 的 `agyConversations`，重启后页签、侧栏和记录仍对得上（以前只在内存里，重启后页签指向不存在的会话）；页签名随发现结果保存，重启后目录读到之前先显示它。
+- **分叉**：`/fork`（裸命令会弹出补全列表，不是对话框）；pane 跟到新会话（状态栏报告的新 id），原会话在新 pane 续接。
+- **/goal**：设置记录 → 每条「Stop hook blocked termination … Original request: 条件」系统消息算一次未达成 → 回复里的 `<!-- GOAL_COMPLETE -->` 达成、`<!-- GOAL_CANCELLED -->` 取消（标记不显示）；Esc 只是暂停，下一条消息继续；agy 没有 `/goal clear`（会被当成新目标），目标胶囊里改为说明。
+- **自定义配置文件**：`agy --settings <文件> changelog` 校验（未知键直接报错退出）；启动时与 Lectern 的状态栏设置合并成私有文件，agy 出框后删除；`model` 键用显示名。新建时按会话存下草稿的选择（没选也存为默认），agy 给出会话 id 后同一记录也存到该 id 下，续接时带上；`/clear`、`/fork` 后 pane 里的新会话继承进程启动时的文件，`/fork` 的原会话按自己的记录续接（`agy-settings-record`、`agy-backend-settings` 测试）。
+- **未读**：发现时对索引里有变化的会话在目标机取 inode、大小，并用 awk 找上次看到之后最后一条已完成回复（无工具调用的 DONE PLANNER_RESPONSE）的结束位置。
+- **问答 Write-in**：卡片里填写，按回车打开 agy 的「Your answer:」栏、键入、核对后提交。
+- **斜杠命令**：agy 文件夹用 `src/shared/agy-commands.ts` 的规则（不是 Claude Code 的）；打开 agy 面板的命令留给终端。
+
+### 网关和记录细节（1.5.27）
+
+- **网关推理强度**：网关模式以目标机 `AGY_LLM_GATEWAY_URL` 非空判定（模型列表探测时查一次，启动时 pane 的 shell 也查并写 pane 选项 `@lectern_agy_gateway`）。`--effort` 只在启动时生效（中途 `/effort` 不生效、agy 也不报告启动档位，`-p /model` 仍写默认的「(Medium)」），续接加 `--effort` 可用；新对话与续接给 low / medium / high，运行中显示 Lectern 记下的启动档位（pane 选项 `@lectern_agy_model/effort/bypass`，按对话存在 `conversation-settings.json` 的 `agyLaunch` 段），换强度在空闲时确认后关 pane 再用 `--conversation` 续接（`AgyBackend.relaunch`）。
+- **界面文字**：词条用 `{cli}`、`{assistant}` 占位（不传即 Claude Code / Claude），渲染端经 `AgentContext` / `useAgentWords()` 取名，e2e 用 `scripts/fixtures/agent-wording.mjs` 查对话区没有 Claude 字样。
+- **斜杠命令与附件**：「/」列 agy 内置命令（Lectern 能发或自己处理的）加 `agy -p /skills --output-format json` 读到的技能（`AgyBackend.skillCatalog`，打开对话时预读、缓存一分钟）；agy 回车时把不认识的名字换成菜单里最接近的命令，所以其他名字须是这台机器的技能才发。agy 不读 @ 引用：单独粘贴的图片路径才会附加（「▸ 📎 N media attached」），Lectern 先逐个粘贴 @ 到的图片路径、核对数量再贴正文（`agy/attachments.ts`）；以 @ 引用结尾的正文补一个空格，否则回车会选中 agy 的 @ 列表。
+- **轮次导航**：未加载部分来自 `agy/turn-index.ts` 的 awk，按步骤拓扑沿当前分支走到最近的 CHECKPOINT，只算真人提问，未被回答的 `/compact` 不算。
+- **用时**：会话记录只有步骤开始时间（秒），结束时间取 `conversations/<id>.db` 的 steps.metadata（protobuf：1 创建、6 首个输出、7 完成、8 最后修改），与读会话记录同一条命令经 `agySqliteScript`（sqlite3 → Python → 无）查（`agy/step-times.ts`）；读不到就不显示。
+- **已答问答卡**：结果 `A<n>: …`（多选以「, 」连接、自填在末尾、`User Skipped` 为跳过），未答就退出为 CANCELED「Step was canceled」；agy 没有备注。
+- **后台命令**：`run_command` 超过 WaitMsBeforeAsync 仍在跑就转成后台任务，日志在 `brain/<id>/.system_generated/tasks/task-N.log`，结束时写 SYSTEM_MESSAGE；转成 `backgroundTaskId` 和任务通知，任务栏读日志。前台命令的输出不上屏，存在 db 的 `steps.step_payload`（字段 4），轮询时读出行数。
+- **按键**：问答、权限、信任卡片每键一条目标命令（`agy/dialog-keys.ts`：核对 pane 与对话框行的 sha256 → 发键 → 等画面变化 → 回读），对话框关闭即收卡。
+- 当时的测试包括`agy-gateway-effort-e2e`、`agy-composer-e2e`、`agy-transcript-e2e`、`agy-commands-e2e`，以及对应的 `tests/agy-*.test.ts`。
 
 ## agy 行为（1.5.26 实测）
 
@@ -70,7 +74,7 @@
 - **/btw**：答案出现在输入框上方带竖线的块里，Tab 展开，Enter/Esc 收起，主回合不受影响。
 - **完全放行**：`--dangerously-skip-permissions` 没有确认框；新建对话也可以带它启动（草稿的「启动方式」，pane 选项 `@lectern_agy_bypass`，`agy-backend-bypass-new`、`agy-ui-e2e`）。
 - **子代理**：类型有 `self`、`research`、`image-generator`；状态栏 `subagents` 只有名称和状态，`role` 字段运行中常是别的文字，不可靠；被 `manage_subagents kill` 的子代理收不到消息，`send_message` 会报错。
-- **/goal 与 /rename**：见上面第 9 项；`/rename` 不写会话记录，`/goal 条件` 记成一条普通输入。
+- **/goal 与 /rename**：见上面「会话、设置与交互」；`/rename` 不写会话记录，`/goal 条件` 记成一条普通输入。
 - **--settings**：只接受 settings.json 里的键（`model`、`trustedWorkspaces`、`statusLine` 等），未知键报错退出，从不写回 settings.json。
 - **模型**：`agy models` 每行「id<TAB>名称」；推理强度体现在模型名里（如 Gemini 4 Neon (High)）。网关模型 `/effort` 不可调。
 - **额度**：`agy usage --json` 与状态栏 `quota` 一致：Gemini 一组、Claude/GPT 一组，各有 5 小时与每周的剩余比例和重置时间。
@@ -111,7 +115,7 @@
 - **默认模式下改文件不询问**：工作区里的 `write_file`、`edit_file` 直接执行，命令仍弹权限框；忙碌行下的提示说要 request-review 模式才逐个确认文件改动。`permission-create`、`permission-edit` 两个样本仍是 1.5.26 的（画面解析不变）。
 - **登录账号的启动参数**：`--model`、`--effort` 在启动时就要解析，这时 agy 还没读到账号的模型目录，日志一律记 `common.go:403] failed to apply model override: …`（只给强度：`failed to resolve effort: --effort is not supported for the current model`；带模型：`--effort is not supported for model "gemini-4-neon"`；只给模型：`model … is not recognized as a known model`），模型目录晚到、立刻发第一条消息时也一样（假网关 `catalogDelay`）。ADC 在发第一条消息时按别名再解析一次（`model alias "gemini-4-neon" resolved to "gemini-4-neon-low"`），所以照样生效。Google 账号（2026-12-14 本机真实账号实测，不发消息）：约 1.7 秒后读到账号的模型目录，再套用所选的（`Propagating selected model override to backend: label="Gemini 4 Neon (Low)"`），状态栏先报保存的默认、之后报所选；但新建对话时 Lectern 一启动完就发首条消息，早于这次套用（用户 12-10、12-14 的日志：首条输入比套用早 0.6–1.5 秒），首条消息按保存的默认跑。网关模式的模型在本地，`--effort` 照常生效。
 - **启动时的 `model` 设置**：这次启动私有设置文件（`--settings`）里的 `model` 写成列表里那一行的完整名称（`Gemini 4 Neon (Low)`、`Orchestrator`）时，agy 不报错、从第一帧起状态栏就报这个模型，第一条请求即是该强度，运行中 `/effort`、`/model` 照常可用，也不存为新对话的默认（`-p /model` 不变）。别的写法都被当成默认模型：基础 id、不带强度的名称、带强度的 id（`gemini-4-carbon-low`）都解析成 `Gemini 4 Carbon (Medium)`，而状态栏在第一条消息前报的是设置里的原字符串。所以 Lectern 对登录账号总是给出一整行：只选强度用默认模型的那一行，只选模型用草稿上显示的默认强度（没有时 medium，再没有取最低）；启动后读一次状态栏，报的是别的模型才用 `/model <行 id>` 切换并核对，切换不成只记诊断、界面照状态栏显示（`AgyBackend.confirmVariant`，`agy-backend-models` 测试、`agy-models-e2e` 核对请求的 thinkingLevel 和日志里没有 `failed to apply model override`）。
-- **自动更新**：本机 `~/.local/bin/agy` 2026-12-12 18:11 自行更新到 1.5.30（旧文件留作 `agy.<数字>.old`）。测试沙箱都带 `AGY_CLI_DISABLE_AUTO_UPDATE=true`，触发更新的是别的 agy 进程；对比旧版时把旧文件复制成名为 `agy` 的文件再用 `AGY_BIN` 指过去（Lectern 认 pane 里的命令名）。
+- **自动更新**。当时安装的 agy 曾自动更新到 1.5.30。复现时记录实际二进制和版本，CI 使用 `AGY_CLI_DISABLE_AUTO_UPDATE=true`。
 
 ## macOS 目标机上的读取速度（2026-12-15 实测）
 
@@ -123,4 +127,4 @@
 - **真实使用也受影响**：首次读取要扫窗口之前的全部内容（行索引），窗口本身再过 tail 和回复结束时间的 awk，每次往上翻页又从头扫一遍。24 MiB 的对话在 macOS runner 上首读 1.6 s、翻一页 1.3–1.5 s（Linux runner 0.3–0.4 s）。
 - **处理**：目标机是 macOS（`uname -s` 为 Darwin，`AgyLocation.os`）且装有 Perl 时改用 Perl：窗口前的行索引与状态一律用 Perl（`AGY_LINES_BEFORE_PERL`，自己读文件到起点所在的那一行为止；只有首次读取和翻页才有这一步，而 awk 那边还要读完起点所在的整行，不能只按起点估大小）；窗口和翻页的字节（`AGY_BYTES_PERL`，代替 `tail -c +N | head -c`）和回复结束时间的查询（`STEP_ENDS_PERL`）超过 256 KiB（`PERL_FROM`）才用 Perl，实时轮询的小增量仍用 tail 和 awk（Perl 启动约 10 ms，比它们读几十 KB 还慢）。没有 Perl 时照旧；Linux 目标机不变。Perl 的输出与 awk 逐字节相同（`tests/agy-scan-perl.test.ts`：全部样本、加长的行、专门构造的边界行、每个起点；`PERL5OPT=-CSDA`、`PERL_UNICODE` 下仍按字节计）。
 - **效果**（同一台 macOS runner 上 awk 与 Perl 对比）：带 2 MiB 长行的文件首读 684 → 58 ms，翻一页 0.25 MiB 876 → 126 ms；24 MiB 的对话首读 1.85 → 0.44 s，翻页 1.5–1.7 → 0.3–0.4 s，与 Linux runner 相当；实时轮询不变（25–50 ms，主要是起进程）。这个用例的读取回放 325 → 73 s，测试本身在 macOS runner 上 53–68 秒（Linux runner 40–56 秒），剩下的主要是每条命令起十来个进程。
-- **还没改的**：轮次导航的 awk（`AGY_TURN_INDEX_AWK`，同样扫窗口前的全部内容）和发现会话时的未读扫描（`REPLY_AWK`）在 macOS 上仍是 awk；每次轮询仍要起十来个进程。
+- **当时的剩余耗时**：轮次导航的 awk（`AGY_TURN_INDEX_AWK`，同样扫窗口前的全部内容）和发现会话时的未读扫描（`REPLY_AWK`）在 macOS 上仍是 awk；每次轮询仍要起十来个进程。
