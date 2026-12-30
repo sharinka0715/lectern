@@ -409,7 +409,8 @@ async function verify(selected) {
     if (failures.length) {
       const primary = failures.filter(f => f.reason?.message !== 'another harness failed before reconnect');
       const shown = primary.length ? primary : failures;
-      throw new Error('SSH conversation checks failed:\n' + shown.map(({ agent, reason }) => `[${agent}] ${reason?.stack ?? reason}`).join('\n---\n'));
+      for (const { agent, reason } of shown) console.error(`[${agent}]`, reason);
+      throw new Error(shown.map(({ agent, reason }) => `[${agent}] ${reason?.message ?? reason}`).join(' | '));
     }
     if (reconnecting) reconnect.check();
     for (const [agent, world] of worlds) assert.equal(deliveries.get(agent), world.session.id);

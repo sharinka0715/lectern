@@ -145,13 +145,9 @@ ${body(i)}
 fi`).join('\n');
   return `(
 lectern_known=${q(known)}; lectern_started=${q(started)}; lectern_open=${q(open)}; lectern_all=
-# "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder).
-lectern_end() {
-  lectern_e="agent-$1.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] || return 0
-  tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$1" ${q(INTERRUPTED_AWK)}
-}
+# "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder; inline, no function for macOS bash 3.2).
 ${visit(i => `lectern_m${i}=$(${stat('agent-*.meta.json', 'meta')}); lectern_j${i}=$(${stat('agent-*.jsonl', 'name')})
-lectern_x${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0; for lectern_id in $lectern_open; do lectern_end "$lectern_id"; done)
+lectern_x${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0; for lectern_id in $lectern_open; do lectern_e="agent-$lectern_id.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] && tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$lectern_id" ${q(INTERRUPTED_AWK)}; done)
 lectern_all="$lectern_all|${i}|$lectern_m${i}|$lectern_j${i}|$lectern_x${i}"`)}
 lectern_sum=$(printf '%s' "$lectern_all" | cksum)
 if [ "$lectern_sum" = ${q(state.fingerprint ?? '')} ]; then printf '=%s\\0' "$lectern_sum"; exit 0; fi

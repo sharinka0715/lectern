@@ -451,6 +451,7 @@ try {
     assert.match(await declineCard.innerText(), /Do you trust the contents of this project\?/);
     await declineCard.locator('[data-permission-option="2"]').click();
     await page.waitForFunction(() => document.querySelector('form.composer textarea')?.value === 'declined first', null, { timeout: 30000 });
+    for (const end = Date.now() + 5000; panesIn(untrusted).length && Date.now() < end;) await page.waitForTimeout(100);
     assert.deepEqual(panesIn(untrusted), [], 'agy ended');
     assert.equal(await page.getByText('新对话没有启动成功', { exact: false }).count(), 0, 'the user ended it: no error');
     await input.fill('');

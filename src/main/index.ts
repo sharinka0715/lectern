@@ -360,6 +360,8 @@ function createWindow(options?: { windowId?: string; bootstrap?: WindowBootstrap
   if (silentWindows && !startHidden) { win.show(); win.focus(); }
   const hideToTray = () => {
     win.hide();
+    // On macOS a silent opacity-0 accessory window can hide without emitting Electron's 'hide' event.
+    if (!windowShown(win)) hide();
     diagnostic.event('window.hidden_to_tray', { windowId }, 'info');
   };
   win.on('leave-full-screen', () => {

@@ -37,7 +37,9 @@ export function installSilentWindows(): void {
     win.setIgnoreMouseEvents(true);
   };
   const proto = BrowserWindow.prototype;
+  const hideOriginal = proto.hide;
   proto.show = function (this: BrowserWindow) { quiet(this); this.showInactive(); };
+  proto.hide = function (this: BrowserWindow) { release(this); return hideOriginal.call(this); };
   proto.focus = function (this: BrowserWindow) {
     if (this.isDestroyed()) return;
     if (!this.isVisible()) this.show();

@@ -1866,9 +1866,18 @@ ${inline.command}` : script}`;
       const [visibleFrame, checksum, historyFrame, styledFrame, taskFrame, hookFrame, ...postCapture] = captured.stdout.toString('utf8').split('\0');
       if (hookDir && hookFrame !== undefined) this.dialogHooks.ingest(key, hookDir, hookFrame, sessionId);
       if (pane.claudePid) {
-        const observed = decodePresence(postCapture);
-        const frame = observed.frames.get(pane.claudePid);
-        const native = frame ? matchPresence(frame, pane.nativeTarget, presenceDirectories(location, pane)) : undefined;
+        let observed = decodePresence(postCapture);
+        let frame = observed.frames.get(pane.claudePid);
+        let native = frame ? matchPresence(frame, pane.nativeTarget, presenceDirectories(location, pane)) : undefined;
+        // Claude Code rewrites its record in place (see tornPresence): re-read a torn post-capture record before failing.
+        for (let attempt = 0; attempt < 2 && !observed.unsafe && frame && !native && tornPresence(frame); attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 30));
+          signal.throwIfAborted();
+          const reread = await this.transport.run(workspace, presenceReadScript(location.claudeDir, pane.claudePid), { tag: 'presence.reread' });
+          observed = decodePresence(reread.stdout.toString('utf8').split('\0'));
+          frame = observed.frames.get(pane.claudePid);
+          native = frame ? matchPresence(frame, pane.nativeTarget, presenceDirectories(location, pane)) : undefined;
+        }
         if (observed.unsafe || (frame || pane.native) && (!native || native.sessionId !== sessionId || pane.native && (native.procStart !== pane.native.procStart || native.registrationId !== pane.native.registrationId))) {
           if (!signal.aborted) this.screens.delete(key);
           throw new SessionMappingError(t('backend.identityChangedDuringCapture'));
