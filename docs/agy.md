@@ -1,6 +1,6 @@
 # Antigravity CLI（agy）支持
 
-Lectern 在本机或 SSH 目标机的 tmux 中运行 `agy`。当前仓库标注的测试版本为 **1.6.4**，以 [host-tools.ts](../src/shared/host-tools.ts) 为准。CI 安装当时的最新版，版本不同会报告警告。后面的 1.5.x 记录和性能数据按原实测版本保留。共用的窗口、缓存、输入与存储规则见[架构](architecture.md)。
+Lectern 在本机或 SSH 目标机的 tmux 中运行 `agy`。当前仓库标注的测试版本为 **1.6.6**，以 [host-tools.ts](../src/shared/host-tools.ts) 为准。CI 安装当时的最新版，版本不同会报告警告。后面的 1.5.x 记录和性能数据按原实测版本保留。共用的窗口、缓存、输入与存储规则见[架构](architecture.md)。
 
 ## 设计
 

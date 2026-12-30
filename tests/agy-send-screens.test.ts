@@ -300,3 +300,16 @@ test('extra attachments appearing during an image paste stay in the terminal', a
   assert.deepEqual(state.keys, []);
   assert.ok(!state.commands.includes('agy.escape_twice'));
 });
+
+test('agy retries paste and Enter when streaming output or startup hints shift the box without changing its draft', async () => {
+  const shiftedIdle = `Withdraw turn starts.\n\n${idle.replace(/^> *$/mu, '> Auto mode: press shift+tab (shift+tab to cycle)')}`;
+  const shiftedLanded = `More streamed output.\n\n${idle.replace(/^> *$/mu, '> 队列消息')}`;
+  const { state, backend } = target(() => idle, 'sent', idle);
+  state.paste.frame = shiftedIdle;
+  state.submit.frame = shiftedLanded;
+  await backend.sendMessage(workspace, session, '队列消息');
+  assert.equal(state.pastes, 1);
+  assert.deepEqual(state.keys, ['Enter']);
+  assert.equal(state.commands.filter(tag => tag === 'agy.paste').length, 2);
+  assert.equal(state.commands.filter(tag => tag === 'agy.keys').length, 2);
+});

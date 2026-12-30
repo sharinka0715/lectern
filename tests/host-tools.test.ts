@@ -170,6 +170,9 @@ test('the probe script runs with the launch PATH and finds only what is on it', 
     // A stand-in Claude (tests, the demo) is looked up but never run.
     const double = await probe({ claude: `${box.tools}/tmux`, version: false });
     assert.deepEqual(double.claude, { path: `${box.tools}/tmux` });
+    // macOS bash 3.2 aborts on function pipelines inside eval; hostProbeScript must define no shell functions.
+    const fullScript = hostProbeScript({ timeZone: true, verify: ['claude'], configured: { claude: `${box.tools}/claude` } });
+    assert.doesNotMatch(fullScript, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{/m);
   } finally {
     if (saved.path === undefined) delete process.env.LECTERN_LOCAL_PATH; else process.env.LECTERN_LOCAL_PATH = saved.path;
     process.env.HOME = saved.home;
@@ -285,14 +288,14 @@ test('the window keeps one status per machine; a failed check is never shown as 
 
 test('Antigravity CLI other than the tested release: older to update, newer to update Lectern; never when missing', () => {
   const agy = (version: string) => tools({ extra: ['agy.path=/home/dev/.local/bin/agy', `agy.version=${version}`] });
-  assert.equal(TESTED_AGY, '1.6.4');
+  assert.equal(TESTED_AGY, '1.6.6');
   assert.deepEqual(agyVersionNotice(agy('1.5.20')), { version: '1.5.20', newer: false });
   assert.deepEqual(agyVersionNotice(agy('1.7.0')), { version: '1.7.0', newer: true });
   assert.equal(agyVersionNotice(agy(TESTED_AGY)), undefined, 'the tested release');
   assert.equal(agyVersionNotice(agy('unknown')), undefined, 'no version number: nothing to compare');
   assert.equal(agyVersionNotice(tools()), undefined, 'not installed: the missing-tools notice says so instead');
-  assert.match(t('hostTools.agyOlder', { ...machineParams('lab'), version: '1.5.20', tested: TESTED_AGY }), /lab 上的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.6\.4/);
-  assert.match(t('hostTools.agyNewer', { ...machineParams(), version: '1.7.0', tested: TESTED_AGY }), /^本机的 Antigravity CLI 1\.7\.0 比 Lectern 测试过的 1\.6\.4 新/);
+  assert.match(t('hostTools.agyOlder', { ...machineParams('lab'), version: '1.5.20', tested: TESTED_AGY }), /lab 上的 Antigravity CLI 1\.5\.20 早于 Lectern 测试过的 1\.6\.6/);
+  assert.match(t('hostTools.agyNewer', { ...machineParams(), version: '1.7.0', tested: TESTED_AGY }), /^本机的 Antigravity CLI 1\.7\.0 比 Lectern 测试过的 1\.6\.6 新/);
 });
 
 test('Codex CLI other than the tested release: older to update, newer to update Lectern; never when missing', () => {

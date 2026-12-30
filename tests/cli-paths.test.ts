@@ -38,10 +38,10 @@ test('paths set in Settings win over the login shell\'s finds: their directories
     assert.ok(check.ok);
     assert.deepEqual(transport.searchPath(mac), ['/opt/codex/bin', '/Users/u/.local/bin']);
     const probe = scripts.get('host.tools')!;
-    assert.match(probe, /^lectern_configured codex '\/opt\/codex\/bin\/codex'$/m);
-    assert.match(probe, /^lectern_tool claude 'claude' --version 1$/m, 'found by the login shell: must run');
-    assert.match(probe, /^lectern_tool codex 'codex' --version 1$/m, 'set in Settings: must run');
-    assert.match(probe, /^lectern_tool agy 'agy' --version ''$/m, 'Lectern\'s own PATH: as before');
+    assert.match(probe, /'codex\.configured' '\/opt\/codex\/bin\/codex'/);
+    assert.match(probe, /'claude\.status'/, 'found by the login shell: must run');
+    assert.match(probe, /'codex\.status'/, 'set in Settings: must run');
+    assert.doesNotMatch(probe, /'agy\.status'/, 'Lectern\'s own PATH: as before');
     assert.deepEqual(check.tools.shell, { path: '/bin/zsh', state: 'ran' });
     assert.equal(check.tools.codex?.shellPath, '/Users/u/.nvm/versions/node/v22.17.0/bin/codex', 'what the field shows once emptied');
     // Emptied in Settings: the login shell's Codex from now on, already before the window checks again.

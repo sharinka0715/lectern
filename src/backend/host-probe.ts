@@ -18,80 +18,100 @@ const elsewhere = ['$HOME/bin', '$HOME/.npm-global/bin', '$HOME/.bun/bin', '$HOM
 /** The machine's time zone (`timeZone`; SSH machines only). $TZ, when set, is what `date` and sessions go by, so the files
  * are read only without it; timedatectl may wait on D-Bus, so it is asked (with a time limit) only when neither
  * /etc/timezone nor a linked /etc/localtime is there (Linux without them, e.g. a container with a copied file). */
-const zoneScript = `if [ -n "\${TZ:-}" ]; then lectern_field tz_env "$TZ"
+const zoneScript = `if [ -n "\${TZ:-}" ]; then printf '%s=%s\\n' tz_env "$TZ"
 else
- [ -r /etc/timezone ] && lectern_field tz_file "$(head -n 1 /etc/timezone 2>/dev/null)"
- [ -L /etc/localtime ] && lectern_field tz_link "$(readlink /etc/localtime 2>/dev/null)"
+ [ -r /etc/timezone ] && printf '%s=%s\\n' tz_file "$(head -n 1 /etc/timezone 2>/dev/null)"
+ [ -L /etc/localtime ] && printf '%s=%s\\n' tz_link "$(readlink /etc/localtime 2>/dev/null)"
  if [ ! -r /etc/timezone ] && [ ! -L /etc/localtime ] && command -v timedatectl >/dev/null 2>&1; then
   if command -v timeout >/dev/null 2>&1; then lectern_tz=$(timeout 5 timedatectl show -p Timezone --value </dev/null 2>/dev/null | head -n 1)
   else lectern_tz=$(timedatectl show -p Timezone --value </dev/null 2>/dev/null | head -n 1); fi
-  lectern_field tz_timedatectl "$lectern_tz"
+  printf '%s=%s\\n' tz_timedatectl "$lectern_tz"
  fi
 fi
-lectern_field tz_offset "$(date +%z 2>/dev/null)"
+printf '%s=%s\\n' tz_offset "$(date +%z 2>/dev/null)"
 `;
+
+/** Plain inline probe per tool (no shell functions or pipelines through functions: macOS bash 3.2
+ * aborts with SIGABRT / double free after fork when running a function pipeline inside eval). */
+function probeToolScript(name: string, executable: string, flag: string, verify: boolean): string {
+  const exe = quoteShell(executable);
+  const lines = [
+    `lectern_path=$(command -v ${exe} 2>/dev/null) || lectern_path=`,
+    `case "$lectern_path" in (/*) ;; (*) lectern_path= ;; esac`,
+    `printf '%s=%s\\n' ${quoteShell(`${name}.path`)} "$lectern_path"`,
+  ];
+  if (flag && verify) {
+    lines.push(
+      `if [ -n "$lectern_path" ]; then`,
+      ` lectern_err=$(mktemp "\${TMPDIR:-/tmp}/lectern-probe.XXXXXX" 2>/dev/null) || lectern_err=/dev/null`,
+      ` lectern_status=0`,
+      ` if [ -n "$lectern_timeout" ]; then lectern_v=$(timeout 10 "$lectern_path" ${quoteShell(flag)} </dev/null 2>"$lectern_err") || lectern_status=$?`,
+      ` else lectern_v=$("$lectern_path" ${quoteShell(flag)} </dev/null 2>"$lectern_err") || lectern_status=$?; fi`,
+      ` printf '%s=%s\\n' ${quoteShell(`${name}.version`)} "$(printf '%s\\n' "$lectern_v" | head -n 1)"`,
+      ` if [ "$lectern_status" -ne 0 ]; then`,
+      `  printf '%s=%s\\n' ${quoteShell(`${name}.status`)} "$lectern_status"`,
+      `  [ "$lectern_err" = /dev/null ] || printf '%s=%s\\n' ${quoteShell(`${name}.error`)} "$(grep -v '^[[:space:]]*$' "$lectern_err" | tail -n 1 | cut -c 1-300)"`,
+      ` fi`,
+      ` [ "$lectern_err" = /dev/null ] || rm -f "$lectern_err"`,
+      `fi`,
+    );
+  } else if (flag) {
+    lines.push(
+      `if [ -n "$lectern_path" ]; then`,
+      ` if [ -n "$lectern_timeout" ]; then lectern_v=$(timeout 10 "$lectern_path" ${quoteShell(flag)} </dev/null 2>/dev/null | head -n 1)`,
+      ` else lectern_v=$("$lectern_path" ${quoteShell(flag)} </dev/null 2>/dev/null | head -n 1); fi`,
+      ` printf '%s=%s\\n' ${quoteShell(`${name}.version`)} "$lectern_v"`,
+      `fi`,
+    );
+  }
+  lines.push(
+    `if [ -z "$lectern_path" ]; then`,
+    ` for lectern_dir in ${elsewhere.map(dir => `"${dir}"`).join(' ')}; do`,
+    `  [ -f "$lectern_dir/"${exe} ] && [ -x "$lectern_dir/"${exe} ] && printf '%s=%s\\n' ${quoteShell(`${name}.elsewhere`)} "$lectern_dir/"${exe}`,
+    ` done`,
+    `fi`,
+  );
+  return lines.join('\n');
+}
 
 /** The probe script. `claude`, `agy`: the executables sessions launch (a test double may stand in), each CLI's own
  * name by default; `version: false` skips running them (a double may not understand --version); `timeZone` also reads
  * the machine's time zone (an SSH machine's: this computer's own is the window's). `configured`: the paths set in
  * Settings → CLI locations, each checked to be an executable file (and the one its name leads to); `verify`: CLIs
  * whose directory Lectern put on the PATH itself (those and the login shell's finds), whose `--version` must succeed. */
+function configuredToolScript(name: string, path: string): string {
+  const target = quoteShell(path);
+  return `printf '%s=%s\\n' ${quoteShell(`${name}.configured`)} ${target}
+if [ ! -e ${target} ]; then printf '%s=%s\\n' ${quoteShell(`${name}.state`)} missing
+elif [ ! -f ${target} ]; then printf '%s=%s\\n' ${quoteShell(`${name}.state`)} notFile
+elif [ ! -x ${target} ]; then printf '%s=%s\\n' ${quoteShell(`${name}.state`)} notExecutable
+fi`;
+}
+
 export function hostProbeScript({ version = true, timeZone = false, configured = {}, verify = [], ...commands }: Partial<Record<CliKind, string>> & {
   version?: boolean; timeZone?: boolean; configured?: CliPaths; verify?: readonly CliKind[];
 } = {}): string {
   // Every value is one line already (command -v, uname, head -n 1), so no extra process per field.
-  return `lectern_field() { printf '%s=%s\\n' "$1" "$2"; }
-lectern_bounded() { if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi; }
-lectern_tool() {
- lectern_path=$(command -v "$2" 2>/dev/null) || lectern_path=
- case "$lectern_path" in (/*) ;; (*) lectern_path= ;; esac
- lectern_field "$1.path" "$lectern_path"
- if [ -n "$lectern_path" ] && [ -n "$3" ] && [ -n "$4" ]; then
-  # A CLI on a PATH Lectern built must run there: its status and last error line too.
-  lectern_err=$(mktemp "\${TMPDIR:-/tmp}/lectern-probe.XXXXXX" 2>/dev/null) || lectern_err=/dev/null
-  lectern_v=$(lectern_bounded "$lectern_path" "$3" </dev/null 2>"$lectern_err")
-  lectern_status=$?
-  lectern_field "$1.version" "$(printf '%s\\n' "$lectern_v" | head -n 1)"
-  if [ "$lectern_status" -ne 0 ]; then
-   lectern_field "$1.status" "$lectern_status"
-   [ "$lectern_err" = /dev/null ] || lectern_field "$1.error" "$(grep -v '^[[:space:]]*$' "$lectern_err" | tail -n 1 | cut -c 1-300)"
-  fi
-  [ "$lectern_err" = /dev/null ] || rm -f "$lectern_err"
- elif [ -n "$lectern_path" ] && [ -n "$3" ]; then
-  lectern_v=$(lectern_bounded "$lectern_path" "$3" </dev/null 2>/dev/null | head -n 1)
-  lectern_field "$1.version" "$lectern_v"
- fi
- [ -z "$lectern_path" ] || return 0
- for lectern_dir in ${elsewhere.map(dir => `"${dir}"`).join(' ')}; do
-  [ -f "$lectern_dir/$2" ] && [ -x "$lectern_dir/$2" ] && lectern_field "$1.elsewhere" "$lectern_dir/$2"
- done
- return 0
-}
+  // Keep the whole script free of shell functions for macOS bash 3.2 (see probeToolScript).
+  return `lectern_timeout=; command -v timeout >/dev/null 2>&1 && lectern_timeout=1
 printf '%s\\n' ${quoteShell(HEADER)}
-lectern_field system "$(uname -s 2>/dev/null)"
-lectern_field arch "$(uname -m 2>/dev/null)"
-lectern_field uid "$(id -u 2>/dev/null)"
-[ "$(uname -s 2>/dev/null)" = Darwin ] && lectern_field os_version "$(sw_vers -productVersion 2>/dev/null)"
+printf '%s=%s\\n' system "$(uname -s 2>/dev/null)"
+printf '%s=%s\\n' arch "$(uname -m 2>/dev/null)"
+printf '%s=%s\\n' uid "$(id -u 2>/dev/null)"
+[ "$(uname -s 2>/dev/null)" = Darwin ] && printf '%s=%s\\n' os_version "$(sw_vers -productVersion 2>/dev/null)"
 if [ -r /etc/os-release ]; then
- for lectern_key in ID ID_LIKE PRETTY_NAME VERSION_ID; do lectern_field "os_$lectern_key" "$(sed -n "s/^$lectern_key=//p" /etc/os-release 2>/dev/null | head -n 1)"; done
+ for lectern_key in ID ID_LIKE PRETTY_NAME VERSION_ID; do printf '%s=%s\\n' "os_$lectern_key" "$(sed -n "s/^$lectern_key=//p" /etc/os-release 2>/dev/null | head -n 1)"; done
 fi
 for lectern_manager in brew port apt-get dnf yum zypper pacman apk npm; do
- command -v "$lectern_manager" >/dev/null 2>&1 && lectern_field manager "$lectern_manager"
+ command -v "$lectern_manager" >/dev/null 2>&1 && printf '%s=%s\\n' manager "$lectern_manager"
 done
-lectern_configured() {
- lectern_field "$1.configured" "$2"
- if [ ! -e "$2" ]; then lectern_field "$1.state" missing
- elif [ ! -f "$2" ]; then lectern_field "$1.state" notFile
- elif [ ! -x "$2" ]; then lectern_field "$1.state" notExecutable
- fi
-}
-lectern_tool tmux tmux -V
-${PROBED_CLIS.flatMap(kind => configured[kind] ? [`lectern_configured ${kind} ${quoteShell(configured[kind]!)}`] : []).join('\n')}
-${PROBED_CLIS.map(kind => `lectern_tool ${kind} ${quoteShell(commands[kind] ?? kind)} ${version ? '--version' : "''"} ${version && verify.includes(kind) ? 1 : "''"}`).join('\n')}
+${probeToolScript('tmux', 'tmux', '-V', false)}
+${PROBED_CLIS.flatMap(kind => configured[kind] ? [configuredToolScript(kind, configured[kind]!)] : []).join('\n')}
+${PROBED_CLIS.map(kind => probeToolScript(kind, commands[kind] ?? kind, version ? '--version' : '', version && verify.includes(kind))).join('\n')}
 ${(['claude', 'codex'] as const).map(kind => `if [ -z "$(command -v ${quoteShell(commands[kind] ?? kind)} 2>/dev/null)" ]; then
  lectern_nvm_seen=0
  for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_nvm_seen=$((lectern_nvm_seen + 1)); done
- [ "$lectern_nvm_seen" -lt 2 ] || for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && lectern_field ${kind}.ambiguous "$lectern_cli"; done
+ [ "$lectern_nvm_seen" -lt 2 ] || for lectern_cli in "\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/${kind}; do [ -x "$lectern_cli" ] && printf '%s=%s\\n' ${kind}.ambiguous "$lectern_cli"; done
 fi
 `).join('')}${timeZone ? zoneScript : ''}printf 'end\\n'
 `;

@@ -32,7 +32,7 @@ Lectern 通过本机 shell 或系统 OpenSSH 管理 `tmux` 里的原版编程代
 | CLI | 命令 | 测试基线 | 有区别的操作 |
 | --- | --- | --- | --- |
 | Claude Code | `claude` | `2.1.352`（最早测试版本） | JSON 配置、`/btw`、可用时恢复代码、手动绑定 tmux 窗格 |
-| Antigravity CLI | `agy` | `1.6.4` | JSON 配置、`/btw`、定时任务、按模型组显示额度 |
+| Antigravity CLI | `agy` | `1.6.6` | JSON 配置、`/btw`、定时任务、按模型组显示额度 |
 | Codex CLI | `codex` | `0.180.0` | TOML 配置、`/side`、`/review`、非阻塞问答、持续运行与休眠等待 |
 
 三者都支持新建、续接、改名、回退、分叉、压缩、模型和推理强度选择。具体选项由目标机上的 CLI 和当前账号决定。默认启动方式和自动压缩阈值按 CLI 设置，默认配置文件按机器和 CLI 设置。
@@ -83,7 +83,7 @@ Lectern 通过本机 shell 或系统 OpenSSH 管理 `tmux` 里的原版编程代
 - **Lectern 本身**运行于 **macOS**（Apple 芯片或 Intel）和 **Linux**（x64）。
 - **每台运行会话的机器**（本机或 SSH 主机）需要是 macOS 或 Linux，具备 POSIX shell、[tmux](https://github.com/tmux/tmux/wiki/Installing)，以及**至少一种**受支持的代理 CLI：
   - **Claude Code**：参见 [安装文档](https://code.claude.com/docs/en/setup)（建议 `2.1.352` 或更高版本）。
-  - **Antigravity CLI**：`curl -fsSL https://antigravity.google/cli/install.sh | bash`（已测试 `1.6.4`）。
+  - **Antigravity CLI**：`curl -fsSL https://antigravity.google/cli/install.sh | bash`（已测试 `1.6.6`）。
   - **Codex CLI**：`npm i -g @openai/codex`（已测试 `0.180.0`）。
   - 请先在该机器的普通终端里运行一次对应 CLI，完成登录和首次初始化（或在配置文件中填好 API Key / 模型提供方）。
 - **SSH** 直接使用系统自带的 OpenSSH 客户端和现有配置，远端无需额外安装任何服务。

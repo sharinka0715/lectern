@@ -32,7 +32,7 @@ Install the CLIs you need on each machine that runs sessions. Lectern warns if C
 | CLI | Command | Tested baseline | Selected capabilities |
 | --- | --- | --- | --- |
 | Claude Code | `claude` | `2.1.352` (oldest tested) | JSON settings, `/btw`, code restoration when offered, manual tmux pane binding |
-| Antigravity CLI | `agy` | `1.6.4` | JSON settings, `/btw`, scheduled tasks, quota by model group |
+| Antigravity CLI | `agy` | `1.6.6` | JSON settings, `/btw`, scheduled tasks, quota by model group |
 | Codex CLI | `codex` | `0.180.0` | TOML profiles, `/side`, `/review`, non-blocking questions, Persistent turns and timed sleep |
 
 All three support starting, resuming, renaming, rewinding, forking, compacting, and selecting a model and reasoning effort. Options depend on the CLI and account. Set launch mode and auto-compaction defaults by CLI, and default configuration files by machine and CLI.
@@ -83,7 +83,7 @@ All three support starting, resuming, renaming, rewinding, forking, compacting, 
 - **Lectern** runs on **macOS** (Apple silicon or Intel) and **Linux** (x64).
 - **Each machine that runs sessions** (this computer or an SSH host) needs macOS or Linux with a POSIX shell, [tmux](https://github.com/tmux/tmux/wiki/Installing), and **at least one** supported agent CLI:
   - **Claude Code:** [setup guide](https://code.claude.com/docs/en/setup) (`2.1.352` or later recommended).
-  - **Antigravity CLI:** `curl -fsSL https://antigravity.google/cli/install.sh | bash` (tested with `1.6.4`).
+  - **Antigravity CLI:** `curl -fsSL https://antigravity.google/cli/install.sh | bash` (tested with `1.6.6`).
   - **Codex CLI:** `npm i -g @openai/codex` (tested with `0.180.0`).
   - Run each CLI once in a regular terminal on that machine to complete sign-in and first-run setup (or configure your provider/API key in its config file).
 - **SSH** uses your system's OpenSSH client and existing configuration. Nothing extra is installed on the remote host.

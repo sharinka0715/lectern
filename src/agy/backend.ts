@@ -1140,7 +1140,7 @@ exit 0`, { tag: 'agy.dialog_key' });
     const landed = await this.pasteMessage(workspace, pane, empty, text, images.length);
     // While a reply runs agy queues it (alt+m too, until the step ends): kept for "Back to the box" (withdrawQueue).
     const queues = steer || !!before.busy || before.queued.length > 0 || this.starts.pending(paneScope(workspace, pane));
-    await this.composerKey(workspace, pane, landed, steer ? 'M-m' : 'Enter');
+    await this.composerKey(workspace, pane, landed, steer ? 'M-m' : 'Enter', screen => composerLanded(screen, text, images.length));
     if (queues) this.noteQueued(paneScope(workspace, pane), text.replace(/\r\n/g, '\n'));
     // A slash command may run at once with no reply at all (/clear, /rename): only a message waits for its reply.
     if (!text.trimStart().startsWith('/')) this.starts.note(paneScope(workspace, pane));
@@ -1150,15 +1150,11 @@ exit 0`, { tag: 'agy.dialog_key' });
     if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
     // Close an @-mention list with a trailing space (agy trims it).
     const input = text.replace(/\r\n/g, '\n') + (/(?:^|\s)@\S*$/u.test(text) ? ' ' : '');
-    let frame = await this.paste(workspace, pane, empty, input, workspace.kind === 'ssh');
-    const want = squash(text);
+    let frame = await this.paste(workspace, pane, empty, input, workspace.kind === 'ssh', images, signal);
     for (let attempt = 0; ; attempt++) {
       if (!frame || attempt) frame = await this.capture(workspace, pane.id);
       const screen = parseAgyScreen(frame), box = screen.composer;
-      const shown = box && squash(box.text);
-      const landed = !screen.dialog && box && (screen.attachments ?? 0) === images
-        && (!screen.completion || text.trimStart().startsWith('/'))
-        && (box.folded || shown === want || (shown && want.endsWith(shown) && box.text.includes('\n')));
+      const landed = composerLanded(screen, text, images);
       if (signal?.aborted) {
         // Leave an edited draft alone even when cancellation raced the echo.
         if (landed) await this.discardDraft(workspace, pane, frame, text, 0).catch(() => {});
@@ -1172,44 +1168,82 @@ exit 0`, { tag: 'agy.dialog_key' });
       await this.waitStep(100, signal);
     }
   }
-  private async composerKey(workspace: Workspace, pane: AgyPane, frame: string, key: 'Enter' | 'M-m' | 'C-u') {
-    const span = composerSpan(frame);
-    if (!span) throw new Error(t('agy.notLanded'));
+  private async composerKey(workspace: Workspace, pane: AgyPane, frame: string, key: 'Enter' | 'M-m' | 'C-u',
+    stillValid?: (screen: AgyScreen) => boolean, signal?: AbortSignal) {
     const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
-    const changed = `LECTERN_AGY_CHANGED_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
-    const refuse = `{ printf '%s' ${q(changed)}; exit 0; }`;
-    const { stdout } = await this.transport.run(workspace, `${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || ${refuse}
-${boxGuard(capture, frame, span, refuse)}
+    for (let attempt = 0; ; attempt++) {
+      const span = composerSpan(frame);
+      if (!span) throw new Error(t('agy.notLanded'));
+      const changed = `LECTERN_AGY_CHANGED_${randomUUID()}`, refused = `LECTERN_AGY_BOX_CHANGED_${randomUUID()}`, sent = `LECTERN_AGY_SENT_${randomUUID()}`;
+      const { stdout } = await this.transport.run(workspace, `${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || { printf '%s' ${q(changed)}; exit 0; }
+${boxGuard(capture, frame, span, `{ printf '%s%s' ${q(refused)} "$lectern_guard_frame"; exit 0; }`)}
 ${this.tmux('send-keys', '-t', pane.id, key)} || exit 1
 printf '%s' ${q(sent)}`, { tag: 'agy.keys' });
-    const receipt = stdout.toString('utf8');
-    if (receipt === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
-    if (receipt !== sent) throw new Error(t('native.commandUnconfirmed'));
+      const receipt = stdout.toString('utf8');
+      if (receipt === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
+      if (receipt.startsWith(refused)) {
+        if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+        if (stillValid && attempt < BOX_SHIFT_TRIES) {
+          let current = receipt.slice(refused.length), screen = parseAgyScreen(current);
+          if (!stillValid(screen) && !screen.dialog && !screen.survey && !screen.composer && current.trim()) {
+            await this.waitStep(80, signal);
+            current = await this.capture(workspace, pane.id);
+            screen = parseAgyScreen(current);
+          }
+          if (stillValid(screen)) {
+            if (attempt > 0) await this.waitStep(60, signal);
+            frame = current;
+            continue;
+          }
+        }
+        throw new Error(t('controller.sessionOrTerminalChanged'));
+      }
+      if (receipt !== sent) throw new Error(t('native.commandUnconfirmed'));
+      return;
+    }
   }
-  private async paste(workspace: Workspace, pane: AgyPane, frame: string, text: string, echo = false) {
-    const span = composerSpan(frame);
-    if (!span) throw new Error(t('controller.nativeInputBusyWait'));
-    const buffer = `lectern-agy-${randomUUID()}`, changed = `LECTERN_AGY_CHANGED_${randomUUID()}`;
-    const load = checkedBufferLoad(this.tmux, buffer, Buffer.byteLength(text));
-    const cleanup = `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null || true`;
-    const refuse = `{ ${cleanup}; printf '%s' ${q(changed)}; exit 0; }`;
+  private async paste(workspace: Workspace, pane: AgyPane, frame: string, text: string, echo = false, images = 0, signal?: AbortSignal) {
     const capture = `${this.tmux('capture-pane', '-p', '-t', pane.id)} 2>/dev/null`;
-    // Over SSH, give the TUI time to draw locally and carry the first
-    // sample home with the paste. Further attempts only read the box.
-    const { stdout } = await this.transport.run(workspace, `${load} || exit 1
-${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || ${refuse}
-${boxGuard(capture, frame, span, refuse)}
+    for (let attempt = 0; ; attempt++) {
+      const span = composerSpan(frame);
+      if (!span) throw new Error(t('controller.nativeInputBusyWait'));
+      const buffer = `lectern-agy-${randomUUID()}`, changed = `LECTERN_AGY_CHANGED_${randomUUID()}`, refused = `LECTERN_AGY_BOX_CHANGED_${randomUUID()}`;
+      const load = checkedBufferLoad(this.tmux, buffer, Buffer.byteLength(text));
+      const cleanup = `${this.tmux('delete-buffer', '-b', buffer)} 2>/dev/null || true`;
+      // Over SSH, give the TUI time to draw locally and carry the first
+      // sample home with the paste. Further attempts only read the box.
+      const { stdout } = await this.transport.run(workspace, `${load} || exit 1
+${inputPaneMatches(agyPaneProbe(this.tmux), pane, 'agy')} || { ${cleanup}; printf '%s' ${q(changed)}; exit 0; }
+${boxGuard(capture, frame, span, `{ ${cleanup}; printf '%s%s' ${q(refused)} "$lectern_guard_frame"; exit 0; }`)}
 ${this.tmux('paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.id)} || { ${cleanup}; exit 1; }
 ${echo ? `sleep 0.03\n${capture} || true` : ''}`, { tag: 'agy.paste', input: text });
-    const result = stdout.toString('utf8');
-    if (result === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
-    return result;
+      const result = stdout.toString('utf8');
+      if (result === changed) throw new Error(t('controller.sessionOrTerminalChanged'));
+      if (result.startsWith(refused)) {
+        if (signal?.aborted) throw new Error(t('composer.btwCancelled'));
+        if (attempt < BOX_SHIFT_TRIES) {
+          let current = result.slice(refused.length), screen = parseAgyScreen(current);
+          if (!composerEmpty(screen, images) && !screen.dialog && !screen.survey && !screen.composer && current.trim()) {
+            await this.waitStep(80, signal);
+            current = await this.capture(workspace, pane.id);
+            screen = parseAgyScreen(current);
+          }
+          if (composerEmpty(screen, images)) {
+            if (attempt > 0) await this.waitStep(60, signal);
+            frame = current;
+            continue;
+          }
+        }
+        throw new Error(t('controller.sessionOrTerminalChanged'));
+      }
+      return result;
+    }
   }
   /** Paste the image's path alone; agy attaches it (`index` were before it). One agy keeps as text instead (missing,
    * unreadable) is taken back with the images attached so far, and the message is not sent. */
   private async attachImage(workspace: Workspace, pane: AgyPane, frame: string, path: string, index: number) {
     const input = agyPastedPath(path);
-    await this.paste(workspace, pane, frame, input);
+    await this.paste(workspace, pane, frame, input, false, index);
     let current = '';
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -1231,7 +1265,8 @@ ${echo ? `sleep 0.03\n${capture} || true` : ''}`, { tag: 'agy.paste', input: tex
     if (!box.empty) {
       // Ctrl+U clears only one line. A folded or wrapped draft cannot be verified.
       if (box.folded || box.text.includes('\n') || box.text !== text) return;
-      await this.composerKey(workspace, pane, frame, 'C-u');
+      await this.composerKey(workspace, pane, frame, 'C-u',
+        next => !next.dialog && !next.survey && !!next.composer && !next.composer.folded && !next.composer.text.includes('\n') && next.composer.text === text && (next.attachments ?? 0) === images);
       if (!images) return;
       for (let attempt = 0; attempt < 15; attempt++) {
         await this.waitStep(100);
@@ -1757,7 +1792,7 @@ ${boundedProbe(`${q(this.command)} -p /skills --output-format json </dev/null 2>
     if (!screen.composer?.empty || screen.dialog || screen.attachments) throw new Error(t('controller.confirmIdleEmpty'));
     const line = question.replace(/\s+/gu, ' ').trim();
     const landed = await this.pasteMessage(workspace, pane, frame, `/btw ${line}`, 0, signal);
-    await this.composerKey(workspace, pane, landed, 'Enter');
+    await this.composerKey(workspace, pane, landed, 'Enter', next => composerLanded(next, `/btw ${line}`, 0), signal);
     let last: AgyBtw | undefined, stable = 0, expanded = false, opened = false, missing = 0;
     const started = Date.now();
     try {
@@ -1809,10 +1844,23 @@ function checkedPane(panes: AgyPane[], sessionId: string, expected?: { paneId: s
 }
 /** After a dialog key, the same command reads the screen again once it changed: every 20 ms, at most this often. */
 const REDRAW_POLLS = 40;
+/** Guard refusals (box shifted by streaming output or startup redraw) read again and tried again. */
+const BOX_SHIFT_TRIES = 4;
 /** Validate only the relevant rows so streaming output elsewhere cannot reject a key. */
 function boxGuard(capture: string, frame: string, span: { top: number; footer: number }, refuse: string): string {
-  return `lectern_digest=$(${capture} | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
+  return `lectern_guard_frame=$(${capture}; printf .)
+lectern_guard_frame=\${lectern_guard_frame%.}
+lectern_digest=$(printf '%s' "$lectern_guard_frame" | sed -n '${span.top + 1},${span.footer + 1}p' | sed 's/ *$//' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; })
 [ "\${lectern_digest%% *}" = ${q(spanDigest(frame, span))} ] || ${refuse}`;
+}
+function composerEmpty(screen: AgyScreen, images: number): boolean {
+  return !screen.dialog && !screen.survey && !!screen.composer?.empty && (screen.attachments ?? 0) === images;
+}
+function composerLanded(screen: AgyScreen, text: string, images: number): boolean {
+  const box = screen.composer, want = squash(text), shown = box && squash(box.text);
+  return !screen.dialog && !screen.survey && !!box && (screen.attachments ?? 0) === images
+    && (!screen.completion || text.trimStart().startsWith('/'))
+    && (box.folded || shown === want || !!(shown && want.endsWith(shown) && box.text.includes('\n')));
 }
 /** The digest a key's guard compares: rows `span` of a plain capture, trailing spaces dropped. */
 export function spanDigest(frame: string, span: { top: number; footer: number }): string {
