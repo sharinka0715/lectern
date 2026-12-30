@@ -82,6 +82,9 @@ test('codex usage notice backend: no tips; the usage notice is no reply text and
     assert.deepEqual(await h.backend.turnAction(h.workspace, id, pane.session.paneId!, pane.panePid!, { kind: 'withdrawQueue' }), { withdrawn: 'queued under the notice' });
     world.fake.release('hold2');
     await until(async () => (await h.read(id), h.replied('hold again cx:hold2') || undefined), 'the second held reply');
+  } catch (error) {
+    try { for (const p of world.tmux?.tmux('list-panes', '-a', '-F', '#{pane_id}').trim().split('\n') ?? []) console.error(world.tmux!.tmux('capture-pane', '-p', '-t', p)); } catch { /* none */ }
+    throw error;
   } finally {
     assert.deepEqual(await world.cleanup(), []);
   }

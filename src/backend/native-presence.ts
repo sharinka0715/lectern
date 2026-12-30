@@ -104,11 +104,9 @@ export function decodePresence(raw: string[]): { unsafe: boolean; frames: Map<nu
  * message that says no keys were sent, so their callers may read again and retry. */
 export function presenceUnchangedGuard(claudeDir: string, pid: number, fingerprint: string, message = t('backend.presenceChanged')): string {
   if (!Number.isSafeInteger(pid) || pid < 2 || !/^[0-9a-f]{64}$/.test(fingerprint)) throw new Error('Invalid native process identity');
-  return `lectern_capture_presence() {
-${presenceReadScript(claudeDir, pid)}
-}
-lectern_observed=$(lectern_capture_presence | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
-)
+  // Inline the subshell directly into the pipeline (no shell function): macOS bash 3.2
+  // aborts with SIGABRT / double free after fork when running a function pipeline inside eval.
+  return `lectern_observed=$( ${presenceReadScript(claudeDir, pid)} | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } )
 [ "\${lectern_observed%% *}" = ${quoteShell(fingerprint)} ] || { echo ${quoteShell(message)} >&2; exit 1; }`;
 }
 

@@ -1274,14 +1274,21 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
         : !!screen.composer && !screen.composer.popup && screen.composer.text.trim() === part.trim();
       // The paste is bound to the box as read; refused (Codex redrew it: nothing sent), read again, at most three times.
       let sent: string | undefined;
-      for (let attempt = 0; sent === undefined; attempt++) {
+      for (let redraws = 0, missing = 0; sent === undefined;) {
         // The screen the last image's paste brought back is the box as it is now (one round trip less over SSH).
         const frame0 = given ?? await this.capture(workspace, pane.id, true), screen0 = parseCodexScreen(frame0);
         given = undefined;
         if (!index) {
           before = screen0;
           const refusal = codexBoxRefusal(screen0, images.length);
-          if (refusal === 'no-box') throw new Error(t('controller.nativeInputBusyWait'));
+          if (refusal === 'no-box') {
+            // A full-screen TUI repaint can momentarily hide the box; dialogs, panels, disabled boxes and exits refuse at once.
+            if (!screen0.composer && !screen0.dialog && !screen0.panel && !screen0.view && !screen0.exited && missing++ < 3) {
+              await delay(150);
+              continue;
+            }
+            throw new Error(t('controller.nativeInputBusyWait'));
+          }
           if (refusal) throw new Error(t('codex.draftInBox'));
           if (images.length && !imagesAttached(screen0.composer, images.length)) throw new Error(t('codex.notSent'));
         } else if (!screen0.composer) throw new Error(t('codex.notLanded'));
@@ -1289,7 +1296,7 @@ exit 0`, { tag: input === undefined ? 'codex.keys' : 'codex.paste', ...(input !=
         try { sent = await this.keyCommand(workspace, pane, frame0, { top: box.span.top, footer: box.span.bottom }, [], part); }
         catch (error) {
           if (!(error instanceof CodexKeyNotSent)) throw error;
-          if (attempt >= 2) throw new Error(t('controller.nativeInputBusyWait'));
+          if (++redraws > 2) throw new Error(t('controller.nativeInputBusyWait'));
           await delay(150);
         }
       }

@@ -103,7 +103,9 @@ async function remoteEnv(worlds, server) {
     if (agent !== 'claude' || env.HOME !== world.sandbox.home) await symlink(world.binary, join(bin, agent));
   }
   await symlink(process.execPath, join(bin, 'node'));
-  return { ...env, TMUX_TMPDIR: server.dir, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
+  // macOS lacks a C.UTF-8 locale; falling back to C makes tmux mangle CJK/emoji prompts and perl warn.
+  const locale = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8';
+  return { ...env, TMUX_TMPDIR: server.dir, LANG: locale, LC_ALL: locale };
 }
 
 function memory() {
@@ -217,7 +219,7 @@ async function exercise(agent, world, backend, views, session, log, reconnect) {
     const last = snap.messages.at(-1);
     if (completed && (last?.role !== 'assistant' || last.source !== 'jsonl' || !last.text)) return;
     if (snap.messages.length >= completed * 2) return snap;
-  }, `${agent} did not settle after ${completed} turns`, 45000);
+  }, `${agent} did not settle after ${completed} turns`, process.platform === 'darwin' ? 90000 : 45000);
 
   const { panePid } = await ready(0);
   assert.ok(Number.isSafeInteger(panePid) && panePid > 0);
@@ -402,8 +404,13 @@ async function verify(selected) {
       }
     }));
     if (persistent) assert.equal(await backend.transport.disconnectSsh(target, () => undefined), 'disconnected');
-    const failures = runs.filter(run => run.status === 'rejected').map(run => run.reason);
-    if (failures.length) throw new AggregateError(failures, 'SSH conversation checks failed');
+    const failures = runs.flatMap((run, index) => run.status === 'rejected'
+      ? [{ agent: [...worlds.keys()][index], reason: run.reason }] : []);
+    if (failures.length) {
+      const primary = failures.filter(f => f.reason?.message !== 'another harness failed before reconnect');
+      const shown = primary.length ? primary : failures;
+      throw new Error('SSH conversation checks failed:\n' + shown.map(({ agent, reason }) => `[${agent}] ${reason?.stack ?? reason}`).join('\n---\n'));
+    }
     if (reconnecting) reconnect.check();
     for (const [agent, world] of worlds) assert.equal(deliveries.get(agent), world.session.id);
     assert.equal(views.liveSnapshots().length, 0, 'no background readers left after closing every window');

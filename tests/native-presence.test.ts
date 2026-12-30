@@ -173,6 +173,7 @@ process.stdout.write('❯\\r\\n? for shortcuts\\r\\n');`);
     const observation = await run(workspace, presenceReadScript(config, Number(pid)), args);
     const frame = decodePresence(observation.stdout.toString().split('\0')).frames.get(Number(pid))!;
     const guard = presenceUnchangedGuard(config, Number(pid), frame.fingerprint!);
+    assert.doesNotMatch(guard, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{/m, 'no shell function in pipeline for macOS bash 3.2');
     await run(workspace, guard, args);
     await update({ sessionId: nextId });
     await assert.rejects(run(workspace, guard, args), /身份或状态/);
@@ -202,7 +203,7 @@ process.stdout.write('❯\\r\\n? for shortcuts\\r\\n');`);
     assert.equal((await backend.readSession(workspace, nextId)).active, true);
     let swapped = false;
     transport.run = async (...args: any[]) => {
-      if (!swapped && args[1].includes('lectern_capture_presence') && args[1].includes("'send-keys'")) {
+      if (!swapped && args[1].includes('lectern_observed=$( ') && args[1].includes("'send-keys'")) {
         swapped = true; await update({ sessionId: randomUUID() });
       }
       return run(...args);
