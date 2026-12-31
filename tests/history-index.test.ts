@@ -152,6 +152,9 @@ test('native custom-title sidecar changes are discovered independently of transc
     const external = join(dir, 'outside');
     await writeFile(external, row({ customTitle: 'linked file' }));
     await symlink(external, side);
+    await verify('linked file', 'custom');
+    await rm(side);
+    await symlink(join(dir, 'missing-target'), side);
     await verify('early', 'custom');
     await rm(side);
     await writeFile(side, row({ customTitle: 'sideC' }));

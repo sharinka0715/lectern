@@ -123,7 +123,7 @@ export const SIDE_MARK = `mktemp "\${TMPDIR:-/tmp}/lectern-codex-side.XXXXXX"`;
 export function sideMarkScript(): string {
   return `h=${CODEX_HOME}; m=$(${SIDE_MARK})
 [ -f "$m" ] || exit 1
-find "$h/sessions" -type f -name 'rollout-*.jsonl' -mmin -10 2>/dev/null > "$m"
+find -L "$h/sessions" -maxdepth 6 -type f -name 'rollout-*.jsonl' -mmin -10 2>/dev/null > "$m"
 printf '%s\\n' "$m"`;
 }
 /** Detect an interactive approval or question dialog inside an open Codex side pane (returns its row span for Esc). */
@@ -151,7 +151,7 @@ export function sideAnswerScript(main: string, mark: string): string {
   if (!UUID.test(main)) throw new Error('Invalid Codex CLI thread id');
   return `h=${CODEX_HOME}; m=${q(mark)}
 [ -f "$m" ] || exit 0
-f=$(find "$h/sessions" -type f -name 'rollout-*.jsonl' \\( -newer "$m" -o -mmin -2 \\) 2>/dev/null | while IFS= read -r x; do
+f=$(find -L "$h/sessions" -maxdepth 6 -type f -name 'rollout-*.jsonl' \\( -newer "$m" -o -mmin -2 \\) 2>/dev/null | while IFS= read -r x; do
   grep -Fxq "$x" "$m" 2>/dev/null && continue
   l=$(head -c 262144 "$x" | head -n 1)
   case "$l" in (*'"thread_source":"tui_side_chat"'*) case "$l" in (*${q(`"forked_from_id":"${main.toLowerCase()}"`)}*) printf '%s\\n' "$x" ;; esac ;; esac

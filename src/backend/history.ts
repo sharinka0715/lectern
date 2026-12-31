@@ -174,7 +174,7 @@ export async function expandHistoryHeads(transport: Transport, workspace: Worksp
     for (let index = 0; index < allowed; index++) {
       const frame = missing[index];
       remaining -= bytes;
-      const script = `if [ -f ${q(frame.path)} ] && [ ! -L ${q(frame.path)} ]; then head -c ${bytes} ${q(frame.path)}; fi`;
+      const script = `if [ -f ${q(frame.path)} ]; then head -c ${bytes} ${q(frame.path)}; fi`;
       const result = await transport.run(workspace, script, { tag: 'history.metadata_prefix', maxBytes: bytes + 1, timeoutMs: 15_000 });
       if (result.stdout.length) frame.head = result.stdout.toString('utf8');
       if (result.stdout.length < bytes) complete.add(frame);
@@ -195,17 +195,15 @@ export async function scanHistoryProjects(target: HistoryTarget, transport: Tran
   const script = `config=${configExpression}
 printf '%s\\0' "$config"
 files=0; dirs=0; skipped=0; skipped_dirs=0; truncated=0
-if [ -L "$config/projects" ]; then skipped_dirs=1
-else
+if [ -d "$config/projects" ]; then
  for d in "$config/projects"/*; do
-  if [ -L "$d" ]; then skipped_dirs=$((skipped_dirs + 1)); continue; fi
   [ -d "$d" ] || continue
   dirs=$((dirs + 1)); if [ "$dirs" -gt ${maxProjects} ]; then truncated=1; break; fi
   for f in "$d"/*.jsonl; do
    [ -e "$f" ] || [ -L "$f" ] || continue
    if [ "$files" -ge ${maxFiles} ]; then truncated=1; break 2; fi
    files=$((files + 1))
-   if [ -L "$f" ] || [ ! -f "$f" ]; then skipped=$((skipped + 1)); continue; fi
+   if [ ! -f "$f" ]; then skipped=$((skipped + 1)); continue; fi
    id=\${f##*/}; id=\${id%.jsonl}
    case "$id" in (????????-????-????-????-????????????) case "$id" in (*[!0123456789abcdefABCDEF-]*) skipped=$((skipped + 1)); continue;; esac;; (*) skipped=$((skipped + 1)); continue;; esac
    printf '%s\\0' "$f"; head -c 8192 "$f" | base64; printf '\\0'; tail -c 16384 "$f" | base64; printf '\\0'

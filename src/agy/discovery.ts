@@ -183,7 +183,7 @@ export function agyReplyProgressScript(entries: { conversation: string; after?: 
   return `lectern_progress() {
   f=${AGY_DIR}/brain/$1/.system_generated/logs/transcript.jsonl
   [ -f "$f" ] || return 0
-  set -- "$1" "$2" "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
+  set -- "$1" "$2" "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
   done=-
   if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
     if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi

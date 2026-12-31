@@ -73,9 +73,12 @@ test('history project discovery handles deleted cwd, aliases, large prefixes, co
   await historyFile(alias, record(alias));
   await historyFile(cwd, '{bad\0json\n');
   await writeFile(path.join(projectDir, 'not-a-session.jsonl'), record('/tmp/never-read'));
-  const outside = path.join(root, 'outside.jsonl'); await writeFile(outside, record('/tmp/never-followed'));
+  const outside = path.join(root, 'outside.jsonl'); await writeFile(outside, record(cwd, '2026-01-04T00:00:00.000Z'));
   await symlink(outside, path.join(projectDir, `${randomUUID()}.jsonl`));
-  const linkedDirectory = path.join(root, 'outside-directory'); await mkdir(linkedDirectory); await writeFile(path.join(linkedDirectory, `${randomUUID()}.jsonl`), record('/tmp/never-followed-dir'));
+  await symlink(path.join(root, 'missing-target.jsonl'), path.join(projectDir, `${randomUUID()}.jsonl`));
+  const linkedDirectory = path.join(root, 'outside-directory'); await mkdir(linkedDirectory);
+  const linkedCwd = path.join(root, 'linked-cwd'); await mkdir(linkedCwd);
+  await writeFile(path.join(linkedDirectory, `${randomUUID()}.jsonl`), record(linkedCwd));
   await symlink(linkedDirectory, path.join(config, 'projects', 'linked-project'));
   const subagents = path.join(projectDir, randomUUID(), 'subagents'); await mkdir(subagents, { recursive: true }); await writeFile(path.join(subagents, `${randomUUID()}.jsonl`), record('/tmp/subagent'));
   const backend = new Backend();
@@ -83,16 +86,16 @@ test('history project discovery handles deleted cwd, aliases, large prefixes, co
   fixtureClaudeConfig(config);
   try {
     const scan = await backend.discoverHistoryProjects({ kind: 'local' });
-    assert.equal(scan.scannedFiles, 9);
+    assert.equal(scan.scannedFiles, 11);
     assert.equal(scan.skippedFiles, 3);
     assert.equal(scan.truncated, false);
-    assert.equal(scan.projects.length, 3);
-    assert.deepEqual(scan.projects.find(p => p.cwd === cwd), { cwd, sessionCount: 4, latestAt: '2026-01-03T00:00:00.000Z', exists: true });
+    assert.equal(scan.projects.length, 4);
+    assert.deepEqual(scan.projects.find(p => p.cwd === cwd), { cwd, sessionCount: 5, latestAt: '2026-01-04T00:00:00.000Z', exists: true });
+    assert.deepEqual(scan.projects.find(p => p.cwd === linkedCwd), { cwd: linkedCwd, sessionCount: 1, latestAt: '2026-01-02T00:00:00.000Z', exists: true });
     assert.equal(scan.projects.find(p => p.cwd === deleted)?.exists, false);
     assert.equal(scan.projects.find(p => p.cwd === alias)?.exists, true, 'original symlink cwd is retained for import');
     assert.equal(JSON.stringify(scan).includes('PRIVATE MESSAGE'), false);
     assert.equal(scan.projects.some(p => p.cwd === '/tmp/later-cwd'), false, 'expanded prefix wins over later tail cwd');
-    assert.match(scan.diagnostic!, /符号链接目录/);
     const limited = await scanHistoryProjects({ kind: 'local' }, transport, { maxFiles: 2 });
     assert.equal(limited.scannedFiles, 2);
     assert.equal(limited.truncated, true);
@@ -106,7 +109,10 @@ test('history project discovery handles deleted cwd, aliases, large prefixes, co
     assert.match(budgetLimited.diagnostic!, /预算/);
     const symlinkRoot = path.join(root, 'linked-config'); await mkdir(symlinkRoot); await symlink(path.join(config, 'projects'), path.join(symlinkRoot, 'projects'));
     fixtureClaudeConfig(symlinkRoot);
-    assert.equal((await backend.discoverHistoryProjects({ kind: 'local' })).scannedFiles, 0);
+    const viaSymlinkRoot = await backend.discoverHistoryProjects({ kind: 'local' });
+    assert.equal(viaSymlinkRoot.projects.length, 5);
+    assert.equal(viaSymlinkRoot.projects.find(p => p.cwd === cwd)?.sessionCount, 5);
+    assert.equal(viaSymlinkRoot.projects.find(p => p.cwd === path.join(cwd, 'sub'))?.sessionCount, 1);
     await assert.rejects(() => backend.discoverHistoryProjects({ kind: 'ssh', host: '-oProxyCommand=bad' }), /SSH config alias/);
     // An SSH machine (its commands run here): the same answer, gzipped where the target has gzip, plain where not.
     fixtureClaudeConfig(config);

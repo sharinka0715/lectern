@@ -470,9 +470,8 @@ process.stdin.on('data', chunk=>{const s=chunk.toString(); for(let i=0;i<s.lengt
     await writeFile(transcript + '.new', replacement);
     await rename(transcript + '.new', transcript);
     assert.equal((await backend.readSession(target, session.id)).reset, true, 'inode rotation resets the decoder');
-    // History scans do not follow arbitrary .jsonl symlinks outside project history.
-    await writeFile(join(root, 'unrelated-file'), replacement);
-    await symlink(join(root, 'unrelated-file'), join(transcript, '..', `${randomUUID()}.jsonl`));
+    // History scans skip broken .jsonl symlinks and unrelated cwd transcripts.
+    await symlink(join(root, 'missing-target'), join(transcript, '..', `${randomUUID()}.jsonl`));
     await writeFile(join(transcript, '..', `${randomUUID()}.jsonl`), JSON.stringify({ type: 'user', message: { content: 'unknown cwd' } }) + '\n');
     await writeFile(join(transcript, '..', `${randomUUID()}.jsonl`), JSON.stringify({ type: 'user', cwd: '/a/different/project', message: { content: 'slug collision' } }) + '\n');
     const safeDiscovery = await backend.discover(target);

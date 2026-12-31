@@ -117,13 +117,14 @@ test('the scan reads each transcript once, then only complete lines appended sin
   assert.equal(state.shells.length, 4);
   // Nothing appended: only the names' checksum and nothing read.
   assert.match(poll(), /^#[^\n]*\n$/);
-  // Never read: a symlinked transcript, a name that is not a subagent's.
-  await writeFile(join(root, 'other.jsonl'), text);
+  // Symlinked transcripts are followed; broken links and invalid names are ignored.
+  await writeFile(join(root, 'other.jsonl'), text.replaceAll(agentId, 'alink'));
   await symlink(join(root, 'other.jsonl'), join(folder, 'agent-alink.jsonl'));
+  await symlink(join(root, 'missing.jsonl'), join(folder, 'agent-abroken.jsonl'));
   await writeFile(join(folder, 'agent-bad name.jsonl'), text);
   const linked = poll();
-  assert.ok(!linked.includes('+alink') && !linked.includes('bad name'), linked.slice(0, 400));
-  assert.deepEqual([...new Set(state.shells.map(shell => shell.subagent!.id))], [agentId]);
+  assert.ok(linked.includes('+alink') && !linked.includes('+abroken') && !linked.includes('bad name'), linked.slice(0, 400));
+  assert.deepEqual([...new Set(state.shells.map(shell => shell.subagent!.id))].sort(), [agentId, 'alink'].sort());
 });
 
 test('a foreground command the subagent\'s Claude Code moved to the background: its call is sent with its result, or looked up later', posix, async t => {

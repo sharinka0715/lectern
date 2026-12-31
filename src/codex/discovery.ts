@@ -93,8 +93,8 @@ const FALLBACK_MARK = 'lectern-codex-scan 1';
 export function codexScanScript(): string {
   return `printf '%s\\n' ${q(FALLBACK_MARK)}
 h=${CODEX_HOME}
-find "$h/sessions" -type f \\( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \\) 2>/dev/null | head -n 5000 | while IFS= read -r f; do
-  m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
+find -L "$h/sessions" -maxdepth 6 -type f \\( -name 'rollout-*.jsonl' -o -name 'rollout-*.jsonl.zst' \\) 2>/dev/null | head -n 5000 | while IFS= read -r f; do
+  m=$(stat -Lc %Y "$f" 2>/dev/null || stat -Lf %m "$f" 2>/dev/null)
   case "$f" in
     (*.zst) command -v zstd >/dev/null 2>&1 || continue; l=$(zstd -dcq "$f" 2>/dev/null | head -c 2048 | head -n 1) ;;
     (*) l=$(head -c 2048 "$f" | head -n 1) ;;
@@ -168,13 +168,13 @@ function parseCodexScan(text: string): CodexThread[] {
 /** The newest file of a thread (shell word `$1` the id) under sessions/ and archived_sessions/: the plain `.jsonl` over
  * the same name's `.zst`. Prints its path, or nothing. */
 export const CODEX_FIND_ROLLOUT = `lectern_rollout() {
-  find "$lectern_home/sessions" "$lectern_home/archived_sessions" -type f \\( -name "rollout-*-$1.jsonl" -o -name "rollout-*-$1.jsonl.zst" -o -name "rollout-*-$1_*.jsonl" -o -name "rollout-*-$1_*.jsonl.zst" \\) 2>/dev/null |
+  find -L "$lectern_home/sessions" "$lectern_home/archived_sessions" -maxdepth 6 -type f \\( -name "rollout-*-$1.jsonl" -o -name "rollout-*-$1.jsonl.zst" -o -name "rollout-*-$1_*.jsonl" -o -name "rollout-*-$1_*.jsonl.zst" \\) 2>/dev/null |
     awk '{ n = $0; sub(/^.*\\//, "", n); z = sub(/\\.zst$/, "", n); print n "\\t" (z ? 0 : 1) "\\t" $0 }' | LC_ALL=C sort | tail -n 1 | cut -f 3-
 }
 lectern_home=${CODEX_HOME}`;
 /** A rollout file by its rollout id (an earlier segment of a thread's history: history_base names it). */
 export const CODEX_FIND_SEGMENT = `lectern_segment() {
-  find "$lectern_home/sessions" "$lectern_home/archived_sessions" -type f \\( -name "rollout-*-$1.jsonl" -o -name "rollout-*_$1.jsonl" -o -name "rollout-*-$1.jsonl.zst" -o -name "rollout-*_$1.jsonl.zst" \\) 2>/dev/null |
+  find -L "$lectern_home/sessions" "$lectern_home/archived_sessions" -maxdepth 6 -type f \\( -name "rollout-*-$1.jsonl" -o -name "rollout-*_$1.jsonl" -o -name "rollout-*-$1.jsonl.zst" -o -name "rollout-*_$1.jsonl.zst" \\) 2>/dev/null |
     awk '{ z = ($0 ~ /\\.zst$/); print (z ? 0 : 1) "\\t" $0 }' | LC_ALL=C sort | tail -n 1 | cut -f 2-
 }`;
 

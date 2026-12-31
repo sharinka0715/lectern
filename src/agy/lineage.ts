@@ -198,7 +198,7 @@ export function agyResolveSegmentsScript(parents: readonly AgyForkParent[], step
     const scan = perl ? perlOr(`${q(AGY_SEGMENT_END_PERL)} "$f" ${parent.endStep} ${q(targets)} ${q(maxStamp)}`, awk, '$size') : awk;
     return `f=${agyTranscriptPath(parent.conversation)}
 if [ -f "$f" ]; then
-  ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+  ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
   size=$(wc -c < "$f" | tr -d ' ')
   end=$(${scan})
   case "$end" in (''|*[!0-9]*) end=0 ;; esac
@@ -283,7 +283,7 @@ export function agyAncestorTailScript(forkConversation: string, slices: readonly
     const count = end - start;
     return `f=${agyTranscriptPath(segment.conversation)}
 if [ -f "$f" ]; then
-  ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+  ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
   size=$(wc -c < "$f" | tr -d ' ')
   if [ "$size" -ge ${end} ]; then
     printf '%s %s %s %s\\n' "$ino" "$size" ${start} ${count}

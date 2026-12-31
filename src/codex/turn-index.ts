@@ -84,7 +84,7 @@ export function codexTurnIndexScript(path: string, cursor: { before: number; ino
   // private copy (read.ts ZST_COPY), made here when there is none, which the older pages of it read next.
   const before = Math.max(0, Math.floor(cursor.before));
   return `${options.zst ? `${ZST_COPY}\n` : ''}f=${path}
-[ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
+[ "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
 ${options.zst ? `command -v zstd >/dev/null 2>&1 || { printf 'nozstd\\n'; exit 0; }\n` : ''}printf 'ok\\n'
 ${options.zst ? `if lectern_zcopy "$f" '${inode}'; then head -c ${before} "$zcopy"; else zstd -dc -- "$f" 2>/dev/null | head -c ${before}; fi` : `head -c ${before} "$f"`} | LC_ALL=C awk -v FIRST=${Math.max(0, Math.floor(options.first ?? 0))} -v TIP=${Math.floor(options.tip ?? -1)} -v AGENT=${q((options.agentPath ?? '').replace(/["\\]/g, ''))} -v HEAD=${TURN_HEAD_BYTES} -v SNIP=${TURN_SNIPPET_BYTES} ${q(CODEX_TURN_INDEX_AWK)}`;
 }

@@ -55,7 +55,7 @@ function stopsScript(scan: StopScan): string {
   const inode = (scan.inode ?? '').replace(/[^0-9]/g, '');
   return `lectern_pf=${q(scan.file)}
 if [ -f "$lectern_pf" ]; then
-  lectern_pi=$(ls -di "$lectern_pf" 2>/dev/null | awk '{print $1}'); lectern_ps=$(wc -c < "$lectern_pf" | tr -d ' '); lectern_from=${Math.max(0, Math.floor(scan.from))}
+  lectern_pi=$(ls -diL "$lectern_pf" 2>/dev/null | awk '{print $1}'); lectern_ps=$(wc -c < "$lectern_pf" | tr -d ' '); lectern_from=${Math.max(0, Math.floor(scan.from))}
   [ "$lectern_pi" = '${inode}' ] && [ "$lectern_ps" -ge "$lectern_from" ] || lectern_from=0
   printf 'Z%s%s%s%s%s%s\\n' "$lectern_sep" "$lectern_pi" "$lectern_sep" "$lectern_ps" "$lectern_sep" "$lectern_from"
   tail -c +$((lectern_from + 1)) "$lectern_pf" | head -c $((lectern_ps - lectern_from)) | LC_ALL=C grep -F '"type":"SubAgentActivity"' | LC_ALL=C grep -F '"kind":"interrupted"' |
@@ -88,7 +88,7 @@ if [ -f "$lectern_db" ]; then
   else lectern_rows=none; fi
 fi
 if [ "$lectern_rows" = none ]; then
-  lectern_rows=$(find "$lectern_home/sessions" -type f -name 'rollout-*.jsonl' 2>/dev/null | awk -v a=${q(name)} '{ n = $0; sub(/^.*\\//, "", n); if (n > a) print n "\\t" $0 }' |
+  lectern_rows=$(find -L "$lectern_home/sessions" -maxdepth 6 -type f -name 'rollout-*.jsonl' 2>/dev/null | awk -v a=${q(name)} '{ n = $0; sub(/^.*\\//, "", n); if (n > a) print n "\\t" $0 }' |
     LC_ALL=C sort | tail -n 400 | cut -f 2- | while IFS= read -r f; do
       l=$(head -c 4096 "$f" | head -n 1)
       case "$l" in (*'"parent_thread_id":"'*) printf 'S%s%s%s%s\\n' "$lectern_sep" "$f" "$lectern_sep" "$l" ;; esac

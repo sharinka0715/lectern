@@ -1795,7 +1795,7 @@ END { if (last) print last; else print "-" }`;
 export const REPLY_PROGRESS = `lectern_progress() {
   f=$2
   [ -f "$f" ] || return 0
-  set -- "$1" "$3" "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
+  set -- "$1" "$3" "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" "$(wc -c < "$f" | tr -d ' ')"
   done=-
   if [ "$2" -ge 0 ] && [ "$2" -lt "$4" ]; then
     if [ "$2" -gt 0 ]; then s=$(($2 - 1)); else s=0; fi

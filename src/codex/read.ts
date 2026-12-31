@@ -48,7 +48,7 @@ if [ -z "$f" ] || [ ! -f "$f" ] || [ "$(wc -c < "$f" | tr -d ' ')" -le "$from" ]
   found=$(lectern_rollout ${q(thread)}); [ -n "$found" ] && f=$found
 fi
 [ -n "$f" ] && [ -f "$f" ] || { printf 'missing\\n'; exit 0; }
-ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}'); src=$f; tmp=
+ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}'); src=$f; tmp=
 case "$f" in (*.zst)
   [ "$ino" = '${inode}' ] && { printf 'same %s\\n' "$ino"; exit 0; }
   if command -v zstd >/dev/null 2>&1 && tmp=$(mktemp "\${TMPDIR:-/tmp}/lectern-codex.XXXXXX") && zstd -dcq "$f" > "$tmp"; then src=$tmp
@@ -129,7 +129,7 @@ export function codexOlderScript(file: string, inode: string, before: number, by
   const end = Math.max(0, Math.floor(before));
   return `${ZST_COPY}
 f=${q(file)}; before=${end}
-ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
 [ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
 src=$f; tmp=; zcopy=
 case "$f" in (*.zst)
@@ -170,7 +170,7 @@ export const ZST_COPY = `lectern_zcopy() {
   [ -d "$zd" ] && [ ! -L "$zd" ] && [ -O "$zd" ] || return 1
   chmod 700 "$zd" 2>/dev/null
   find "$zd" -type f -mmin +${ZST_COPY_MINUTES} -exec rm -f {} + 2>/dev/null
-  case "$(uname -s)" in (Darwin|*BSD) zm=$(stat -f '%m-%z' "$1" 2>/dev/null) ;; (*) zm=$(stat -c '%Y-%s' "$1" 2>/dev/null) ;; esac
+  case "$(uname -s)" in (Darwin|*BSD) zm=$(stat -Lf '%m-%z' "$1" 2>/dev/null) ;; (*) zm=$(stat -Lc '%Y-%s' "$1" 2>/dev/null) ;; esac
   case "$zm" in (*[!0-9-]*|'') return 1 ;; esac
   zf="$zd/$2-$zm.jsonl"
   if [ -f "$zf" ] && [ ! -L "$zf" ]; then touch "$zf"; zcopy=$zf; return 0; fi
@@ -222,7 +222,7 @@ export function codexHeadScript(kind: 'thread' | 'segment', id: string): string 
 ${CODEX_FIND_SEGMENT}
 f=$(${kind === 'thread' ? 'lectern_rollout' : 'lectern_segment'} ${q(id)})
 [ -n "$f" ] && [ -f "$f" ] || { printf 'missing\\n'; exit 0; }
-ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
 case "$f" in
   (*.zst) if command -v zstd >/dev/null 2>&1; then printf 'head %s\\n%s\\n' "$ino" "$f"; zstd -dcq "$f" | head -n 1 | head -c ${META_BYTES}
     else printf 'zst %s %s\\n%s\\n' "$ino" "$(wc -c < "$f" | tr -d ' ')" "$f"; cat "$f"; fi ;;
@@ -249,7 +249,7 @@ export function codexGoalBeforeScript(file: string, inode: string, before: numbe
   const end = Math.max(0, Math.floor(before));
   const filter = `index($0, "\\"thread_goal_updated\\"") || index($0, "User cleared the goal.") || (index($0, "_call_output\\"") && index($0, "\\"objective\\":"))`;
   return `f=${q(file)}; before=${end}
-ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
 [ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
 case "$f" in
   (*.zst) command -v zstd >/dev/null 2>&1 || { printf 'nozstd\\n'; exit 0; }

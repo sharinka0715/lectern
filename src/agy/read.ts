@@ -24,7 +24,7 @@ export function transcriptWindowScript(path: string, cursor: AgyCursor | undefin
   const inode = cursor ? cursor.inode.replace(/[^0-9]/g, '') : '';
   return `f=${path}
 if [ -f "$f" ]; then
-  ino=$(ls -di "$f" 2>/dev/null | awk '{print $1}')
+  ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
   size=$(wc -c < "$f" | tr -d ' ')
   start=${cursor ? cursor.offset : -1}; limit=${max}; first=${index ? 1 : 0}
   if [ "$ino" != ${inode ? `'${inode}'` : "''"} ] || [ "$start" -lt 0 ] || [ "$start" -gt "$size" ]; then

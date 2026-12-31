@@ -35,6 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.3-rc.1',
+    features: [],
+    fixes: [
+      ['修复通过软链接迁出会话目录或记录文件后，Codex 无法读取内容、Claude Code 历史会话消失的问题。',
+        'Fixed Codex failing to read content and Claude Code conversations disappearing when session folders or files are symlinked to another location.'],
+      ['用量统计和子代理面板现已支持读取通过软链接存放的三家 CLI 会话记录。',
+        'Usage scanning and subagent panels now follow symlinked conversation storage across Claude Code, Codex, and Antigravity.'],
+    ],
+  },
+  {
     version: '0.6.2',
     features: [],
     changes: [

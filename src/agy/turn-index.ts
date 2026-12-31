@@ -97,7 +97,7 @@ END {
 export function agyTurnIndexScript(path: string, cursor: { before: number; inode: string }, tip: number): string {
   const inode = cursor.inode.replace(/[^0-9]/g, '');
   return `f=${path}
-[ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
+[ "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
 printf 'ok\\n'
 head -c ${Math.max(0, Math.floor(cursor.before))} "$f" | LC_ALL=C awk -v TIP=${q(String(tip))} -v HEAD=${TURN_HEAD_BYTES} -v SNIP=${TURN_SNIPPET_BYTES} ${q(AGY_TURN_INDEX_AWK)}`;
 }

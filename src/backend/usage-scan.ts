@@ -203,12 +203,12 @@ export function usageListScript(cli: UsageCli = 'claude'): string {
   const source = SOURCES[cli];
   return `root=${source.root}
 printf 'C\\t%s\\n' "$root"
-if [ -L "$root" ] || [ ! -d "$root" ]; then exit 0; fi
+if [ ! -d "$root" ]; then exit 0; fi
 cd "$root" || exit 0
 if stat -c %s . >/dev/null 2>&1; then
- find ${source.find} -exec stat -c 'F %i %s %n' {} + 2>/dev/null
+ find -L ${source.find} -exec stat -Lc 'F %i %s %n' {} + 2>/dev/null
 else
- find ${source.find} -exec stat -f 'F %i %z %N' {} + 2>/dev/null
+ find -L ${source.find} -exec stat -Lf 'F %i %z %N' {} + 2>/dev/null
 fi
 ${cli === 'agy' ? `printf 'M\n'
 ${agySqliteScript(`${AGY_DIR}/conversation_summaries.db`, q(AGY_META_QUERY))}
@@ -270,7 +270,7 @@ export function usageReadScript(plans: readonly UsageReadPlan[], cli: UsageCli =
       ? `if command -v zstd >/dev/null 2>&1; then printf 'S\\t%s\\n' "$f"; zstd -dcq -- "$f" | LC_ALL=C awk -v WANT=-1 ${vars} "$prog"; else printf 'Z\\t%s\\n' "$f"; fi`
       : `printf 'S\\t%s\\n' "$f"; tail -c +${plan.offset + 1} "$f" | head -c ${Math.max(0, plan.size - plan.offset)} | LC_ALL=C awk -v WANT=${Math.max(0, plan.size - plan.offset)} ${vars} "$prog"`;
     return `f=${q(plan.path)}
-if [ -f "$f" ] && [ ! -L "$f" ]; then ${read}; else printf 'X\\t%s\\n' "$f"; fi`;
+if [ -f "$f" ]; then ${read}; else printf 'X\\t%s\\n' "$f"; fi`;
   });
   return `root=${source.root}
 cd "$root" || exit 3

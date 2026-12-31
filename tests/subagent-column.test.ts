@@ -286,19 +286,25 @@ test('the backend lists subagent transcripts with their meta files and reads one
   await assert.rejects(backend.readSubagent(workspace, sid, '../escape'));
 });
 
-test('a symlinked subagent folder or transcript is never read', posix, async t => {
+test('a symlinked subagent folder or transcript is read while broken links are ignored', posix, async t => {
   const { workspace, project, subagents, backend } = await fixture(t);
   const elsewhere = join(workspace.cwd, 'elsewhere');
   await mkdir(elsewhere);
-  await writeFile(join(elsewhere, 'agent-alink.jsonl'), jsonl([chain('alink').prompt('Private')]));
+  await writeFile(join(elsewhere, 'agent-alink.jsonl'), jsonl([chain('alink').prompt('Relocated')]));
   await symlink(join(elsewhere, 'agent-alink.jsonl'), join(subagents, 'agent-alink.jsonl'));
-  assert.deepEqual(await backend.listSubagents(workspace, sid), []);
-  assert.equal((await backend.readSubagent(workspace, sid, 'alink')).missing, true);
+  await symlink(join(elsewhere, 'missing.jsonl'), join(subagents, 'agent-abroken.jsonl'));
+  assert.deepEqual((await backend.listSubagents(workspace, sid)).map(f => f.agentId), ['alink']);
+  const linkedFile = await backend.readSubagent(workspace, sid, 'alink');
+  assert.equal(linkedFile.missing, false);
+  assert.match(linkedFile.jsonl.toString(), /Relocated/);
+  assert.equal((await backend.readSubagent(workspace, sid, 'abroken')).missing, true);
   await rm(join(project, sid), { recursive: true });
   await mkdir(join(project, sid));
   await symlink(elsewhere, join(project, sid, 'subagents'));
-  assert.deepEqual(await backend.listSubagents(workspace, sid), []);
-  assert.equal((await backend.readSubagent(workspace, sid, 'alink')).missing, true);
+  assert.deepEqual((await backend.listSubagents(workspace, sid)).map(f => f.agentId), ['alink']);
+  const linkedDir = await backend.readSubagent(workspace, sid, 'alink');
+  assert.equal(linkedDir.missing, false);
+  assert.match(linkedDir.jsonl.toString(), /Relocated/);
 });
 
 test('the controller serves a pane its subagent with the activity card state and scoped attachments', async () => {

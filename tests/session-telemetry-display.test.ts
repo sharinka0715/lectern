@@ -147,11 +147,13 @@ test('each quota hover card says how recent its figures are, in the chosen zone 
     assert.match(detail(html, label), new RegExp(`\\n截至 (昨天 )?${clock} UTC±0。$`));
     assert.match(html, new RegExp(`data-quota-window="${label}" data-quota-as-of="${recent}"`));
   }
-  // Two days ago in Shanghai: the date.
+  // Two days ago in Shanghai: the date (including year when crossing New Year).
   const older = Math.floor(now) - 2 * 86400;
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(older * 1000);
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const parts = fmt.formatToParts(older * 1000), nowYear = fmt.formatToParts(now * 1000).find(part => part.type === 'year')!.value;
   const get = (type: string) => parts.find(part => part.type === type)!.value;
-  assert.match(detail(shown(older, 'Asia/Shanghai'), '7d'), new RegExp(`截至 ${get('month')}/${get('day')} ${get('hour')}:${get('minute')} UTC\\+8。`));
+  const yearPrefix = get('year') !== nowYear ? `${get('year')}/` : '';
+  assert.match(detail(shown(older, 'Asia/Shanghai'), '7d'), new RegExp(`截至 ${yearPrefix}${get('month')}/${get('day')} ${get('hour')}:${get('minute')} UTC\\+8。`));
   // Not known: said so, never the time of the read.
   const unknown = detail(shown(undefined), '5h');
   assert.match(unknown, /截至时间未知：打开这个对话之前就已有。/);

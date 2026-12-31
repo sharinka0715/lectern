@@ -47,7 +47,7 @@ test('TaskStop only changes the exact monitor on success, reads stay bounded, an
   assert.equal(new Set([...store.targets(), ...store.targets()].map(t=>t.taskId)).size,13);
 });
 
-test('same-roundtrip observer reads only the named child, skips API records and unchanged bytes, and rejects a replaced symlink', { skip: process.platform === 'win32' ? 'POSIX shell target; Windows runs no local commands' : false }, async () => {
+test('same-roundtrip observer reads only the named child, skips API records and unchanged bytes, follows symlinked transcripts, and ignores broken links', { skip: process.platform === 'win32' ? 'POSIX shell target; Windows runs no local commands' : false }, async () => {
   const root = await mkdtemp(path.join(tmpdir(),'lectern-activity-'));
   const project = path.join(root,'projects','-fixture-slug'), subs = path.join(project,sid,'subagents');
   try {
@@ -66,8 +66,13 @@ test('same-roundtrip observer reads only the named child, skips API records and 
     assert.deepEqual(store.snapshot(true)[0].events.map(e=>e.text), ['Read · fixture.txt']);
     assert.equal(read(sample.stamp)[0].tail,'');
     await rm(file);
-    await symlink(path.join(root,'private'),file);
-    await writeFile(path.join(root,'private'),'unrelated');
+    const relocated = path.join(root,'relocated-agent.jsonl');
+    await writeFile(relocated,JSON.stringify({type:'api-request', params: 'omitted'})+'\n'+JSON.stringify(child)+'\n');
+    await symlink(relocated,file);
+    const [linked] = read();
+    assert.ok(linked && linked.tail.includes('fixture.txt') && !linked.tail.includes('omitted'));
+    await rm(file);
+    await symlink(path.join(root,'missing-target'),file);
     assert.deepEqual(read(),[]);
     assert.equal(readActivityFiles(sid,[project],[{...target,taskId:'../../private'}]),'');
   } finally { await rm(root,{recursive:true,force:true}); }

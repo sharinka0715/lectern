@@ -204,21 +204,23 @@ test('the session poll lists the subagent folder in the same command, and nothin
     await writeFile(join(folder, `agent-${id}.jsonl`), first(id, i));
     await writeFile(join(folder, `agent-${id}.meta.json`), meta(id, i % 3 ? { finished: true } : {}));
   }
-  // Never read: a symlinked transcript or meta file, a bad name, another folder.
-  await writeFile(join(folder, '..', 'private.jsonl'), first('aprivate', 0));
-  await symlink(join(folder, '..', 'private.jsonl'), join(folder, 'agent-alink.jsonl'));
+  // Symlinked transcripts/meta files are followed; broken links, bad names, and folders are ignored.
+  await writeFile(join(folder, '..', 'relocated.jsonl'), first('alink', 0));
+  await symlink(join(folder, '..', 'relocated.jsonl'), join(folder, 'agent-alink.jsonl'));
+  await writeFile(join(folder, '..', 'relocated.meta.json'), meta('ameta', { description: 'Linked meta' }));
   await writeFile(join(folder, 'agent-ameta.jsonl'), first('ameta', 0));
-  await symlink(join(folder, '..', 'private.jsonl'), join(folder, 'agent-ameta.meta.json'));
+  await symlink(join(folder, '..', 'relocated.meta.json'), join(folder, 'agent-ameta.meta.json'));
+  await symlink(join(folder, '..', 'missing.jsonl'), join(folder, 'agent-abroken.jsonl'));
   await writeFile(join(folder, 'agent-bad name.jsonl'), first('bad', 0));
   await mkdir(join(folder, 'workflows'));
   const poll = () => backend.readSession(workspace, sid, false, [], true, false, true, true);
   const opened = (await poll()).subagents!;
-  assert.deepEqual(opened.files.map(f => f.agentId).sort(), [...ids, 'ameta'].sort());
+  assert.deepEqual(opened.files.map(f => f.agentId).sort(), [...ids, 'alink', 'ameta'].sort());
   const second = opened.files.find(f => f.agentId === ids[1])!;
   assert.deepEqual([second.description, second.toolUseId, second.finished, second.isBuiltIn, second.startedAt], ['Job ' + ids[1], 'toolu_' + ids[1], true, true, at(1)],
     'the start is the first record\'s own time, not one quoted in its text');
   assert.ok(second.metaModifiedAt && Number.isFinite(Date.parse(second.metaModifiedAt)));
-  assert.equal(opened.files.find(f => f.agentId === 'ameta')!.description, undefined, 'its meta file is a symlink');
+  assert.equal(opened.files.find(f => f.agentId === 'ameta')!.description, 'Linked meta', 'symlinked meta file is read');
   // Unchanged: the same revision. A running transcript growing (or a record appended
   // to an ended one later) is not a change of the listing.
   await appendFile(join(folder, `agent-${ids[0]}.jsonl`), JSON.stringify({ type: 'data-flow-records', agentId: ids[0] }) + '\n');

@@ -24,20 +24,27 @@ export function activityReadScript(reads: (ActivityReadTarget & { dirs: string[]
   // GNU dd and the system Perl on macOS both open the leaf without following
   // symlinks, nonblocking, so a replacement FIFO cannot hang the poll.
   const perl = 'sysopen(my $f,$ARGV[0],O_RDONLY|O_NOFOLLOW|O_NONBLOCK) or exit; -f $f or exit; binmode $f; sysseek($f,$ARGV[1],0); my $n=sysread($f,my $b,$ARGV[2]); print $b if defined $n';
+  const perlFollow = 'sysopen(my $f,$ARGV[0],O_RDONLY|O_NONBLOCK) or exit; -f $f or exit; binmode $f; sysseek($f,$ARGV[1],0); my $n=sysread($f,my $b,$ARGV[2]); print $b if defined $n';
   return `(
     lectern_task_root="/tmp/claude-$(id -u)"
     lectern_activity_read() (
       lectern_dir=$1; lectern_file=$2; lectern_id=$3; lectern_kind=$4; lectern_prev=$5
       [ -d "$lectern_dir" ] || exit 0
-      # Starting at a physical base permits the normal macOS /tmp alias but
-      # rejects links anywhere in the project/session/task-specific suffix.
-      lectern_base="\${lectern_dir%/*/*/*}"
-      lectern_suffix="\${lectern_dir#"$lectern_base"/}"
-      [ ! -L "$lectern_base" ] && cd -P "$lectern_base" 2>/dev/null || exit 0
-      lectern_base=$(pwd -P)
-      cd -P "./$lectern_suffix" 2>/dev/null && [ "$(pwd -P)" = "$lectern_base/$lectern_suffix" ] || exit 0
-      [ -f "$lectern_file" ] && [ ! -L "$lectern_file" ] || exit 0
-      lectern_meta=$(stat -f '%i:%z:%m' "$lectern_file" 2>/dev/null) || lectern_meta=$(stat -c '%i:%s:%Y' "$lectern_file" 2>/dev/null) || exit 0
+      if [ "$lectern_kind" = agent ]; then
+        cd "$lectern_dir" 2>/dev/null || exit 0
+        [ -f "$lectern_file" ] || exit 0
+        lectern_meta=$(stat -Lf '%i:%z:%m' "$lectern_file" 2>/dev/null) || lectern_meta=$(stat -Lc '%i:%s:%Y' "$lectern_file" 2>/dev/null) || exit 0
+      else
+        # Starting at a physical base permits the normal macOS /tmp alias but
+        # rejects links anywhere in the project/session/task-specific suffix.
+        lectern_base="\${lectern_dir%/*/*/*}"
+        lectern_suffix="\${lectern_dir#"$lectern_base"/}"
+        [ ! -L "$lectern_base" ] && cd -P "$lectern_base" 2>/dev/null || exit 0
+        lectern_base=$(pwd -P)
+        cd -P "./$lectern_suffix" 2>/dev/null && [ "$(pwd -P)" = "$lectern_base/$lectern_suffix" ] || exit 0
+        [ -f "$lectern_file" ] && [ ! -L "$lectern_file" ] || exit 0
+        lectern_meta=$(stat -f '%i:%z:%m' "$lectern_file" 2>/dev/null) || lectern_meta=$(stat -c '%i:%s:%Y' "$lectern_file" 2>/dev/null) || exit 0
+      fi
       case "$lectern_meta" in (*[!0-9:]*) exit 0;; esac
       printf '%s\\0%s\\0' "$lectern_id" "$lectern_meta"
       lectern_size=\${lectern_meta#*:}; lectern_size=\${lectern_size%:*}
@@ -45,16 +52,23 @@ export function activityReadScript(reads: (ActivityReadTarget & { dirs: string[]
       lectern_skip=$((lectern_size > lectern_cap ? lectern_size - lectern_cap : 0))
       printf '%s\\0' "$lectern_skip"
       if [ "$lectern_meta" != "$lectern_prev" ]; then
-        lectern_bytes() {
-          if [ -d /proc/self ] && dd --version >/dev/null 2>&1; then
-            dd if="$lectern_file" iflag=nofollow,nonblock,skip_bytes,count_bytes skip="$lectern_skip" count="$lectern_cap" bs=65536 2>/dev/null
-          elif command -v perl >/dev/null 2>&1; then
-            perl -MFcntl=:DEFAULT -e ${q(perl)} "$lectern_file" "$lectern_skip" "$lectern_cap" 2>/dev/null
-          fi
-        }
         if [ "$lectern_kind" = agent ]; then
-          lectern_bytes | LC_ALL=C awk 'substr($0,1,14)=="{\\"parentUuid\\":" && index($0,"\\"type\\":\\"assistant\\"") && index($0,"\\"isSidechain\\":true") {print}' | base64
-        else lectern_bytes | base64; fi
+          {
+            if [ -d /proc/self ] && dd --version >/dev/null 2>&1; then
+              dd if="$lectern_file" iflag=nonblock,skip_bytes,count_bytes skip="$lectern_skip" count="$lectern_cap" bs=65536 2>/dev/null
+            elif command -v perl >/dev/null 2>&1; then
+              perl -MFcntl=:DEFAULT -e ${q(perlFollow)} "$lectern_file" "$lectern_skip" "$lectern_cap" 2>/dev/null
+            fi
+          } | LC_ALL=C awk 'substr($0,1,14)=="{\\"parentUuid\\":" && index($0,"\\"type\\":\\"assistant\\"") && index($0,"\\"isSidechain\\":true") {print}' | base64
+        else
+          {
+            if [ -d /proc/self ] && dd --version >/dev/null 2>&1; then
+              dd if="$lectern_file" iflag=nofollow,nonblock,skip_bytes,count_bytes skip="$lectern_skip" count="$lectern_cap" bs=65536 2>/dev/null
+            elif command -v perl >/dev/null 2>&1; then
+              perl -MFcntl=:DEFAULT -e ${q(perl)} "$lectern_file" "$lectern_skip" "$lectern_cap" 2>/dev/null
+            fi
+          } | base64
+        fi
       fi
       printf '\\0'
     )

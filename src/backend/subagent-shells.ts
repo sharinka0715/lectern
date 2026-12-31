@@ -99,9 +99,9 @@ export function subagentShellScript(projectDirs: string[], sessionId: string, st
   const lookups = [...state.lookups].slice(0, LOOKUPS).filter(([tool, agent]) => activityTaskId(tool) && activityTaskId(agent));
   const list = (i: number) => `lectern_l${i}=$(cd "$lectern_sd" 2>/dev/null || exit 0
   set -- agent-*.jsonl; [ -e "$1" ] || [ -L "$1" ] || exit 0; [ $# -le ${LIST_LIMIT} ] || shift $(($# - ${LIST_LIMIT}))
-  ${bsd ? `stat -f '%N %i %z'` : `stat -c '%n %i %s'`} -- "$@" 2>/dev/null)`;
+  ${bsd ? `stat -Lf '%N %i %z'` : `stat -Lc '%n %i %s'`} -- "$@" 2>/dev/null)`;
   const visit = (body: (i: number) => string) => dirs.map((dir, i) => `lectern_sd=${q(dir)}
-if [ -d "$lectern_sd" ] && [ ! -L "$lectern_sd" ] && [ ! -L "\${lectern_sd%/*}" ]; then
+if [ -d "$lectern_sd" ]; then
 ${body(i)}
 fi`).join('\n');
   return `(
@@ -126,7 +126,7 @@ ${visit(i => `while read -r lectern_n lectern_i lectern_z; do
   case "$lectern_s" in (''|*[!0-9]*) lectern_s=0;; esac
   [ "$lectern_s" -le "$lectern_z" ] || lectern_s=0
   lectern_c=$((lectern_z - lectern_s)); [ "$lectern_c" -le "$lectern_left" ] || lectern_c=$lectern_left
-  [ "$lectern_c" -gt 0 ] && [ -f "$lectern_f" ] && [ ! -L "$lectern_f" ] || continue
+  [ "$lectern_c" -gt 0 ] && [ -f "$lectern_f" ] || continue
   lectern_left=$((lectern_left - lectern_c))
   printf '@%s %s %s %s\\n' "$lectern_id" "$lectern_i" "$lectern_s" "$lectern_c"
   if [ "$lectern_s" -eq 0 ]; then head -c "$lectern_c" "$lectern_f" 2>/dev/null; else tail -c +$((lectern_s + 1)) "$lectern_f" 2>/dev/null | head -c "$lectern_c"; fi
@@ -137,7 +137,7 @@ LECTERN_SHELLS`)}
 } | LC_ALL=C awk -v send=${SEND_BYTES} -v line=${LINE_BYTES} -v keep=${KEEP_BYTES} -v huge=${SCAN_BYTES} ${q(SCAN_AWK)}
 ${lookups.map(([tool, agent]) => `printf '?%s %s\\n' ${q(agent)} ${q(tool)}
 ${visit(() => `lectern_f="$lectern_sd/agent-"${q(agent + '.jsonl')}
-if [ -f "$lectern_f" ] && [ ! -L "$lectern_f" ]; then LC_ALL=C grep -a -b -F -m 1 -e ${q(`"id":"${tool}"`)} "$lectern_f" 2>/dev/null | head -c ${LINE_BYTES + 32}; printf '\\n'; fi`)}`).join('\n')}
+if [ -f "$lectern_f" ]; then LC_ALL=C grep -a -b -F -m 1 -e ${q(`"id":"${tool}"`)} "$lectern_f" 2>/dev/null | head -c ${LINE_BYTES + 32}; printf '\\n'; fi`)}`).join('\n')}
 )`;
 }
 

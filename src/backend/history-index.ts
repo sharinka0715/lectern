@@ -135,11 +135,11 @@ const readFile = `guard_at() (
 )
 read_metadata() {
  file=$1; size=$2; previous=$3; guard=$4
- dir=\${file%/*}; [ ! -L "$dir" ] && [ ! -L "\${dir%/*}" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 0
+ [ -f "$file" ] || return 0
  id=\${file##*/}; id=\${id%.jsonl}
  printf '%s\\0' "$file"; head -c 8192 "$file" | base64; printf '\\0'; tail -c ${tailBytes} "$file" | base64; printf '\\0'
  side=\${file%.jsonl}/custom-title.json
- if [ ! -L "\${side%/*}" ] && [ -f "$side" ] && [ ! -L "$side" ]; then head -c ${tailBytes + 1} "$side" | base64; fi
+ if [ -f "$side" ]; then head -c ${tailBytes + 1} "$side" | base64; fi
  printf '\\0'
  start=0
  if [ "$previous" -gt ${tailBytes} ] && [ "$size" -ge "$previous" ] && [ -n "$guard" ]; then
@@ -161,7 +161,7 @@ else
 fi
 read_titles() {
  file=$1; start=$2
- dir=\${file%/*}; [ ! -L "$dir" ] && [ ! -L "\${dir%/*}" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 0
+ [ -f "$file" ] || return 0
  id=\${file##*/}; id=\${id%.jsonl}
  printf '%s\\0%s\\0' "$file" "$start"
  if [ "$start" -eq 0 ]; then candidates < "$file"; else tail -c +$((start + 1)) "$file" | candidates; fi |
@@ -172,7 +172,7 @@ read_titles() {
 // 标记可能埋在退出时追加的统计记录之前。仅在尾窗口看不到消息或标记时查找，
 // 目标端最多送回一条短候选。下面的过滤可以保守地放弃关联；接收端还要核对顶层字段。
 const readContinuation = String.raw`read_continuation() {
- file=$1; dir=$(dirname "$file"); [ ! -L "$dir" ] && [ ! -L "$(dirname "$dir")" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 0
+ file=$1; [ -f "$file" ] || return 0
  printf '%s\0' "$file"
  if LC_ALL=C grep -q '"continued-in"' "$file"; then
   if command -v perl >/dev/null 2>&1; then
@@ -207,7 +207,7 @@ while (my $l = <STDIN>) {
 print "H $head $kind\n" if defined $head; print "B $last\n" if defined $last;`;
 const readAnchors = `read_anchors() {
  file=$1; start=$2
- dir=\${file%/*}; [ ! -L "$dir" ] && [ ! -L "\${dir%/*}" ] && [ -f "$file" ] && [ ! -L "$file" ] || return 0
+ [ -f "$file" ] || return 0
  id=\${file##*/}; id=\${id%.jsonl}
  printf '%s\\0%s\\0' "$file" "$start"
  if command -v perl >/dev/null 2>&1 && perl -MJSON::PP -e 1 2>/dev/null; then
@@ -266,19 +266,19 @@ count=0; index=0
 platform=$(uname -s)
 for dir in ${dirs.map(q).join(' ')}; do
  printf '@%s\\n' "$index"; index=$((index + 1))
- [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "\${dir%/*}" ] || continue
+ [ -d "$dir" ] || continue
  cd "$dir"; set --
  for file in ${names}; do
   case "$file" in (????????-????-????-????-????????????.jsonl) ;; (*) continue;; esac
   case "\${file%.jsonl}" in (*[!a-fA-F0-9-]*) continue;; esac
-  [ -f "$file" ] && [ ! -L "$file" ] || continue
+  [ -f "$file" ] || continue
   count=$((count + 1)); [ "$count" -le 1000 ] || break
   set -- "$@" "./$file"
   side="./\${file%.jsonl}/custom-title.json"
-  if [ ! -L "\${side%/*}" ] && [ -f "$side" ] && [ ! -L "$side" ]; then set -- "$@" "$side"; fi
+  if [ -f "$side" ]; then set -- "$@" "$side"; fi
  done
  if [ "$#" -gt 0 ]; then
-  case "$platform" in (Darwin|*BSD) stat -f '%N|%i|%z|%.9Fm|%.9Fc' "$@";; (*) stat -c '%n|%i|%s|%y|%z' "$@";; esac
+  case "$platform" in (Darwin|*BSD) stat -Lf '%N|%i|%z|%.9Fm|%.9Fc' "$@";; (*) stat -Lc '%n|%i|%s|%y|%z' "$@";; esac
  fi
  [ "$count" -le 1000 ] || { echo '!limit'; break; }
 done`;

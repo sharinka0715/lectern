@@ -1040,7 +1040,7 @@ from conversation_summaries where conversation_id = '${conversation.toLowerCase(
     const inode = (isCurrent ? cursor.inode : segment.inode ?? '').replace(/[^0-9]/g, '');
     // The page and the index of every line before it (which places the page's lines), in one command.
     const { stdout } = await this.transport.run(workspace, `f=${agyTranscriptPath(segment.conversation)}
-[ "$(ls -di "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
+[ "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
 printf 'ok %s\\n' ${before - start}; ${byteRange(String(start), String(before - start), perl)}
 ${start > 0 ? linesBefore(String(start), perl) : ':'}
 printf '\\n@ends\\n'

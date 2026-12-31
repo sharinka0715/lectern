@@ -24,18 +24,18 @@ export function subagentListScript(projectDirs: string[], sessionId: string): st
   return `lectern_count=0
 case "$(uname -s)" in (Darwin|*BSD) lectern_bsd=1;; (*) lectern_bsd=;; esac
 for lectern_s in ${dirs.join(' ')}; do
-  [ -d "$lectern_s" ] && [ ! -L "$lectern_s" ] && [ ! -L "\${lectern_s%/*}" ] || continue
+  [ -d "$lectern_s" ] || continue
   for lectern_f in "$lectern_s"/agent-*.jsonl; do
-    [ -f "$lectern_f" ] && [ ! -L "$lectern_f" ] || continue
+    [ -f "$lectern_f" ] || continue
     lectern_id=\${lectern_f##*/agent-}; lectern_id=\${lectern_id%.jsonl}
     case "$lectern_id" in (''|*[!A-Za-z0-9_-]*) continue;; esac
     [ "$lectern_count" -lt ${LIST_LIMIT} ] || break 2
     lectern_count=$((lectern_count + 1))
-    if [ -n "$lectern_bsd" ]; then lectern_m=$(stat -f '%z:%m' "$lectern_f" 2>/dev/null); else lectern_m=$(stat -c '%s:%Y' "$lectern_f" 2>/dev/null); fi
+    if [ -n "$lectern_bsd" ]; then lectern_m=$(stat -Lf '%z:%m' "$lectern_f" 2>/dev/null); else lectern_m=$(stat -Lc '%s:%Y' "$lectern_f" 2>/dev/null); fi
     case "$lectern_m" in (''|*[!0-9:]*) continue;; esac
     printf '%s\\0%s\\0' "$lectern_id" "$lectern_m"
     lectern_meta="$lectern_s/agent-$lectern_id.meta.json"
-    if [ -f "$lectern_meta" ] && [ ! -L "$lectern_meta" ]; then head -c 4096 "$lectern_meta" | base64 | tr -d '\\n'; fi
+    if [ -f "$lectern_meta" ]; then head -c 4096 "$lectern_meta" | base64 | tr -d '\\n'; fi
     printf '\\0'
   done
 done`;
@@ -138,13 +138,13 @@ export function subagentPollScript(projectDirs: string[], sessionId: string, sta
   // Inside $(…), already a subshell.
   const stat = (pattern: string, format: 'meta' | 'name') => `cd "$lectern_sd" 2>/dev/null || exit 0
   set -- ${pattern}; [ -e "$1" ] || [ -L "$1" ] || exit 0; [ $# -le ${LIST_LIMIT} ] || shift $(($# - ${LIST_LIMIT}))
-  ${bsd ? `stat -f '${format === 'meta' ? '%N %z %m %p' : '%N %p'}'` : `stat -c '${format === 'meta' ? '%n %s %Y %f' : '%n %f'}'`} -- "$@" 2>/dev/null`;
+  ${bsd ? `stat -Lf '${format === 'meta' ? '%N %z %m %p' : '%N %p'}'` : `stat -Lc '${format === 'meta' ? '%n %s %Y %f' : '%n %f'}'`} -- "$@" 2>/dev/null`;
   const visit = (body: (n: number) => string) => dirs.map((dir, i) => `lectern_sd=${q(dir)}
-if [ -d "$lectern_sd" ] && [ ! -L "$lectern_sd" ] && [ ! -L "\${lectern_sd%/*}" ]; then
+if [ -d "$lectern_sd" ]; then
 ${body(i)}
 fi`).join('\n');
   // "<id> <time>" when the subagent's transcript ends with the native interruption (run in its folder; inline, no function for macOS bash 3.2).
-  const readEnd = `lectern_e="agent-$lectern_id.jsonl"; [ -f "$lectern_e" ] && [ ! -L "$lectern_e" ] && tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$lectern_id" ${q(INTERRUPTED_AWK)}`;
+  const readEnd = `lectern_e="agent-$lectern_id.jsonl"; [ -f "$lectern_e" ] && tail -c ${TAIL_BYTES} "$lectern_e" 2>/dev/null | LC_ALL=C awk -v id="$lectern_id" ${q(INTERRUPTED_AWK)}`;
   return `(
 lectern_known=${q(known)}; lectern_started=${q(started)}; lectern_open=${q(open)}; lectern_all=
 ${visit(i => `lectern_m${i}=$(${stat('agent-*.meta.json', 'meta')}); lectern_j${i}=$(${stat('agent-*.jsonl', 'name')})
@@ -163,7 +163,7 @@ while read -r lectern_n lectern_z lectern_t lectern_f; do
   case "$lectern_z:$lectern_t" in (*[!0-9:]*|:*|*:) continue;; esac
   [ "$lectern_z" -le 16384 ] || continue
   case "$lectern_known" in (*" $lectern_id:$lectern_z:$lectern_t "*) continue;; esac
-  [ -f "$lectern_n" ] && [ ! -L "$lectern_n" ] && lectern_read="$lectern_read $lectern_n"
+  [ -f "$lectern_n" ] && lectern_read="$lectern_read $lectern_n"
 done <<LECTERN_META
 $lectern_m${i}
 LECTERN_META
@@ -172,7 +172,7 @@ while read -r lectern_n lectern_f; do
   lectern_id=\${lectern_n#agent-}; lectern_id=\${lectern_id%.jsonl}
   case "$lectern_id" in (''|*[!A-Za-z0-9_-]*) continue;; esac
   case "$lectern_started" in (*" $lectern_id "*) continue;; esac
-  [ -f "$lectern_n" ] && [ ! -L "$lectern_n" ] && lectern_heads="$lectern_heads $lectern_n"
+  [ -f "$lectern_n" ] && lectern_heads="$lectern_heads $lectern_n"
 done <<LECTERN_JSONL
 $lectern_j${i}
 LECTERN_JSONL

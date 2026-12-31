@@ -5,11 +5,11 @@ import { quoteShell as q, type Transport } from './transport';
  * read can also observe a title before a new session gets its first user turn. */
 export async function readRecentCustomTitle(transport: Transport, workspace: Workspace, sessionId: string, paths: string[]) {
   const script = `for f in ${paths.map(q).join(' ')}; do
-  d=\${f%/*}; [ -d "$d" ] && [ ! -L "$d" ] && [ ! -L "\${d%/*}" ] || continue
+  d=\${f%/*}; [ -d "$d" ] || continue
   s=\${f%.jsonl}/custom-title.json
-  if [ -f "$f" ] && [ ! -L "$f" ]; then tail -c 16384 "$f" | base64; fi
+  if [ -f "$f" ]; then tail -c 16384 "$f" | base64; fi
   printf '\\0'
-  if [ -f "$s" ] && [ ! -L "$s" ] && [ ! -L "\${s%/*}" ]; then head -c 16385 "$s" | base64; fi
+  if [ -f "$s" ]; then head -c 16385 "$s" | base64; fi
   printf '\\0'
 done`;
   const { stdout } = await transport.run(workspace, script, { tag: 'history.rename_evidence', maxBytes: 65536 * paths.length });
