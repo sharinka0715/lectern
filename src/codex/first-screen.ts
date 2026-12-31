@@ -34,7 +34,7 @@ const plus = (a: ScreenCount, b: ScreenCount): ScreenCount => ({ turns: a.turns 
 export interface PageLine { offset: number; records: JsonRecord[] }
 /** An older page as CodexBackend reads it: its lines' records; where it starts in the history and where its turns do
  * (the page's start first when it is one); where the page before it ends (none: the history starts here). */
-export interface TurnPage { lines: PageLine[]; start: number; turnStarts: number[]; olderCursor?: HistoryCursor }
+export interface TurnPage { lines: PageLine[]; start: number; turnStarts: number[]; olderCursor?: HistoryCursor; skipped?: number }
 
 /** A page's lines as Lectern's history page: each record written once; `lineStarts` where each line's records start. */
 export function historyPage(lines: readonly PageLine[], olderCursor?: HistoryCursor): HistoryPage {

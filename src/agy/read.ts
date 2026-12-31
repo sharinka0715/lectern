@@ -189,19 +189,39 @@ export function completeLines(data: Buffer, fromLineStart: boolean, at = 0): { l
   return { lines, skipped, consumed };
 }
 
+function partialHead(partial: PartialLine, tail: Buffer): string {
+  if (partial.head !== undefined) return partial.head;
+  const chunks: Buffer[] = [];
+  for (let node: PartialLine | undefined = partial; node; node = node.before) chunks.unshift(node.bytes);
+  chunks.push(tail);
+  let need = 160;
+  const slices: Buffer[] = [];
+  for (const chunk of chunks) {
+    if (!chunk.length || need <= 0) continue;
+    slices.push(chunk.length <= need ? chunk : chunk.subarray(0, need));
+    need -= chunk.length;
+  }
+  return Buffer.concat(slices).toString('utf8').replace(/[\r\n]/g, ' ');
+}
+
 function scanLines(data: Buffer, fromLineStart: boolean, at: number, partial: PartialLine, maxBytes: number) {
   let begin = 0, oversized = 0;
+  const oversizedHeads: { text: string; offset: number }[] = [];
   if (!fromLineStart) {
     const first = data.indexOf(10);
-    if (first < 0) return { lines: [], skipped: data.length, consumed: data.length, oversized };
+    if (first < 0) return { lines: [], skipped: data.length, consumed: data.length, oversized, oversizedHeads };
+    if (partial.skipping && partial.head && partial.offset !== undefined) oversizedHeads.push({ text: partial.head, offset: partial.offset });
     begin = first + 1;
   }
   const lines: { text: string; offset: number }[] = [];
   let from = begin;
   for (let end = data.indexOf(10, from); end >= 0; from = end + 1, end = data.indexOf(10, from)) {
     const size = partial.length + end - from;
-    if (size > maxBytes) oversized++;
-    else if (!partial.length) lines.push({ text: data.toString('utf8', from, end), offset: at + from });
+    if (size > maxBytes) {
+      oversized++;
+      const head = partial.length ? partialHead(partial, data.subarray(from, Math.min(end, from + 160))) : data.toString('utf8', from, Math.min(end, from + 160));
+      oversizedHeads.push({ text: head, offset: at + from - partial.length });
+    } else if (!partial.length) lines.push({ text: data.toString('utf8', from, end), offset: at + from });
     else {
       const record = Buffer.allocUnsafe(size);
       for (let node: PartialLine | undefined = partial; node; node = node.before) {
@@ -212,7 +232,7 @@ function scanLines(data: Buffer, fromLineStart: boolean, at: number, partial: Pa
     }
     partial = emptyLine;
   }
-  return { lines, skipped: begin, consumed: from, oversized };
+  return { lines, skipped: begin, consumed: from, oversized, oversizedHeads };
 }
 
 // A live cursor must not keep an entire SSH response alive through a tiny (even empty)
@@ -222,6 +242,8 @@ export interface PartialLine {
   readonly bytes: Buffer;
   readonly before?: PartialLine;
   readonly skipping?: boolean;
+  readonly head?: string;
+  readonly offset?: number;
 }
 
 export const emptyLine: PartialLine = { length: 0, bytes: Buffer.alloc(0) };
@@ -249,13 +271,15 @@ function fragment(data: Buffer, before?: PartialLine): PartialLine {
 
 export function liveLines(data: Buffer, at: number, aligned: boolean, partial = emptyLine, maxBytes = MAX_RECORD_BYTES) {
   const fromStart = !!partial.length || (aligned && !partial.skipping);
-  const { lines, skipped, consumed, oversized } = scanLines(data, fromStart, at, partial, maxBytes);
-  if (!fromStart && data[skipped - 1] !== 10) return { lines, skipped, pending: skippedPrefix, oversized };
+  const { lines, skipped, consumed, oversized, oversizedHeads } = scanLines(data, fromStart, at, partial, maxBytes);
+  if (!fromStart && data[skipped - 1] !== 10) return { lines, skipped, pending: partial.skipping ? partial : skippedPrefix, oversized, oversizedHeads };
 
   // Count a bad record once and release all its fragments, even if its newline never arrives.
   const before = !consumed && partial.length ? partial : undefined;
   if ((before?.length ?? 0) + data.length - consumed > maxBytes) {
-    return { lines, skipped, pending: skippedPrefix, oversized: oversized + 1 };
+    const head = before ? partialHead(before, data.subarray(consumed, Math.min(data.length, consumed + 160))) : data.toString('utf8', consumed, Math.min(data.length, consumed + 160));
+    const offset = at + consumed - (before?.length ?? 0);
+    return { lines, skipped, pending: { ...skippedPrefix, head, offset }, oversized: oversized + 1, oversizedHeads };
   }
-  return { lines, skipped, pending: fragment(data.subarray(consumed), before), oversized };
+  return { lines, skipped, pending: fragment(data.subarray(consumed), before), oversized, oversizedHeads };
 }

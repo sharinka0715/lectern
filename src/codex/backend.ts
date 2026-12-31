@@ -32,7 +32,7 @@ import { CODEX_SESSION_PREFIX, PANE_BYPASS, PANE_COMPACT, PANE_CWD, PANE_SESSION
 import { parseCodexAutoCompact } from '../shared/compact-threshold';
 import { ZST_COPY_MINUTES, codexGoalBeforeScript, codexHeadScript, codexOlderScript, codexWindowScript, decodeCodexHead, decodeCodexOlder, decodeCodexWindow, parseCodexGoalBefore, turnStarts, zstSweep } from './read';
 import { FIRST_EXTRA_BYTES, FIRST_SCREEN, MAX_EXTRA_BYTES, firstScreenPart, historyPage, screenCount, screenFull, type PageLine, type TurnPage } from './first-screen';
-import { CodexTopology, parseRecordId, rolloutIdOf, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
+import { CodexTopology, parseLine, parseRecordId, rolloutIdOf, translateLine, translateLines, type CodexTokenSample, type CodexTranslateContext } from './transcript';
 import { isLegacyRollout, translateLegacyLines } from './legacy';
 import { codexLineage, fileOffset, logicalOffset, olderRead, rolloutOf, segmentContext, sessionMeta, type CodexLineage, type CodexSessionMeta } from './lineage';
 import { joinTurnScans } from '../backend/turn-index';
@@ -676,13 +676,19 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
   /** A first read that reached its file's start (`records`, written as `jsonl`), with the history before it (`cursor`):
    * older pages before it, each cut at a turn's start (first-screen.ts), until the screen holds Claude Code's first screen
    * or the history starts. The pages read 1 MiB, then 4x, at most 16 MiB in all; a failed one leaves the screen as read. */
-  private async fillFirstScreen(workspace: Workspace, sessionId: string, key: string, records: JsonRecord[], jsonl: Buffer, cursor: HistoryCursor, signal?: AbortSignal): Promise<{ jsonl: Buffer; olderCursor?: HistoryCursor }> {
-    let count = screenCount(records, sessionId), at: HistoryCursor | undefined = cursor, read = 0;
+  private async fillFirstScreen(workspace: Workspace, sessionId: string, key: string, records: JsonRecord[], jsonl: Buffer, cursor: HistoryCursor, signal?: AbortSignal): Promise<{ jsonl: Buffer; olderCursor?: HistoryCursor; skipped: number }> {
+    let count = screenCount(records, sessionId), at: HistoryCursor | undefined = cursor, read = 0, skipped = 0;
     const before: PageLine[][] = [];
     try {
       for (let bytes = FIRST_EXTRA_BYTES; at && !screenFull(count, this.firstScreen) && read < MAX_EXTRA_BYTES; bytes *= 4) {
         const page = await this.olderPage(workspace, sessionId, at, Math.min(bytes, MAX_EXTRA_BYTES - read));
-        if (!page) break;
+        if (!page || page.start >= at.before) break;
+        if (page.skipped) {
+          if (page.lines.length) before.unshift(page.lines);
+          skipped += page.skipped;
+          at = page.olderCursor;
+          continue;
+        }
         read += at.before - page.start;
         const part = firstScreenPart(page, count, sessionId, at, this.firstScreen);
         before.unshift(part.lines);
@@ -693,11 +699,11 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       diagnostic.event('codex.first_screen.failed', { workspaceId: workspace.id, sessionId, error: String(error) }, 'warn');
     }
     signal?.throwIfAborted();
-    if (!before.length) return { jsonl, olderCursor: cursor };
+    if (!before.length) return { jsonl, ...(at && { olderCursor: at }), skipped };
     // Their commands and subagents, as the first read's own (activity-backend.ts: the task column reads them).
     for (const lines of before) for (const line of lines) this.activity.noteRecords(key, line.records);
     diagnostic.event('codex.first_screen', { workspaceId: workspace.id, sessionId, pages: before.length, read, turns: count.turns, rows: count.rows }, 'debug');
-    return { jsonl: Buffer.concat([...before.map(lines => historyPage(lines).jsonl), jsonl]), ...(at && { olderCursor: at }) };
+    return { jsonl: Buffer.concat([...before.map(lines => historyPage(lines).jsonl), jsonl]), ...(at && { olderCursor: at }), skipped };
   }
   /** A subagent's thread by its path, from the session's listing (transcript.ts CodexTranslateContext.agentThread). */
   private agentThread(key: string) { return (path: string, at?: string) => this.activity.agentThread(key, path, at); }
@@ -770,7 +776,10 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
         skipped = read.skipped;
         oversized = read.oversized;
         const context = { ...state.context, agentThread: this.agentThread(key), tokens: (sample: CodexTokenSample) => { tokens = keptSample(tokens, sample); } };
-        records = state.legacy ? translateLegacyLines(read.lines, context, state.topology) : translateLines(read.lines, context, state.topology);
+        const merged = read.oversizedHeads.length
+          ? [...read.lines, ...read.oversizedHeads].sort((a, b) => a.offset - b.offset)
+          : read.lines;
+        records = state.legacy ? translateLegacyLines(read.lines, context, state.topology) : translateLines(merged, context, state.topology);
         this.activity.noteRecords(key, records);
         const end = window.start + window.data.length;
         this.reads.set(key, { ...state, size: window.size, offset: end, pending: read.pending, tokens });
@@ -782,7 +791,11 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
       let jsonl: Buffer = Buffer.from(records.map(record => JSON.stringify(record) + '\n').join(''));
       // The current file read from its start (a rewind's or a fork's, often short): the screen goes on into the files
       // before it to Claude Code's first screen (first-screen.ts).
-      if (olderCursor && window.start + skipped === 0) ({ jsonl, olderCursor } = await this.fillFirstScreen(workspace, sessionId, key, records, jsonl, olderCursor, signal));
+      if (olderCursor && window.start + skipped === 0) {
+        const filled = await this.fillFirstScreen(workspace, sessionId, key, records, jsonl, olderCursor, signal);
+        ({ jsonl, olderCursor } = filled);
+        oversized += filled.skipped;
+      }
       // The screen decides: a dialog that asks waits, the busy row works. A message just sent whose turn Codex has not
       // drawn yet is at work (agy/send-start.ts; Codex 0.177.3 drew it 27 ms after Enter here).
       const starting = live && this.starts.starting(paneScope(workspace, pane!), !!screen!.busy || !!screen!.dialog?.asks, turnEnded(records));
@@ -850,7 +863,7 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
    * left before it, then the file before it at its part's end; from a turn's start (read.ts codexOlderScript). */
   async readOlderHistory(workspace: Workspace, sessionId: string, cursor: HistoryCursor, sizeMiB = 3): Promise<HistoryPage> {
     const page = await this.olderPage(workspace, sessionId, cursor, Math.max(128 * 1024, Math.min(MAX_OLDER_PAGE, Math.round(sizeMiB * 1024 * 1024))));
-    return page ? historyPage(page.lines, page.olderCursor) : { jsonl: Buffer.alloc(0) };
+    return page ? { ...historyPage(page.lines, page.olderCursor), ...(page.skipped && { skippedHistoryRecords: page.skipped }) } : { jsonl: Buffer.alloc(0) };
   }
   /** Active/paused goal from rollout bytes before `cursor` (when the first window starts past the goal's setting). */
   async readGoalBefore(workspace: Workspace, sessionId: string, cursor: HistoryCursor): Promise<JsonRecord | undefined> {
@@ -895,8 +908,14 @@ ${thread ? codexWindowScript(thread, state && { file: state.file, inode: state.i
     });
     if (page.changed) throw new Error(t('backend.transcriptChanged'));
     const location = await this.locate(workspace);
-    const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
     const context = { ...segmentContext(segment, { sessionId, ...(!segment.meta.cwd && { cwd: location.cwd }) }), agentThread: this.agentThread(this.key(workspace, sessionId)) };
+    if (page.skipped) {
+      const before = segment.logicalStart + page.start;
+      const env = !legacy && page.skippedHead ? parseLine({ text: page.skippedHead, offset: page.start }, segment.rollout) : undefined;
+      const bridge = env ? translateLine({ rollout: segment.rollout, ordinal: env.ordinal, timestamp: env.timestamp, type: 'unreadable', payload: {}, offset: page.start }, context, new CodexTopology(true)) : [];
+      return { lines: bridge.length ? [{ offset: before, records: bridge }] : [], start: before, turnStarts: [], skipped: page.skipped, ...(before > 0 && { olderCursor: { before, inode: cursor.inode, size: cursor.size } }) };
+    }
+    const { lines, skipped } = completeLines(Buffer.concat([page.data, Buffer.from('\n')]), page.aligned, page.start);
     const topology = new CodexTopology(!page.aligned);
     // Line by line, as one pass: where each line's records start in the page, at what position in the history, so that a
     // repair read can cut it there (transcript-pages.ts repairSlices: the records are not the file's bytes). Each record

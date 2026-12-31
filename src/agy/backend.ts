@@ -1052,11 +1052,37 @@ ${stepEndsScript(conversation, byteRange(String(start), String(before - start), 
     const topology = new AgyTopology(segment.conversation);
     for (let i = 0; i < segmentIndex; i++) primeSegment(topology, lineage.segments[i]);
     if (segmentIndex > 0) topology.goal = undefined;
-    for (const meta of window.index) topology.advance(meta, segment.conversation);
+    const links = new Map<number, { id: string; parent: string | null }>();
+    for (const meta of window.index) {
+      const link = topology.advance(meta, segment.conversation);
+      links.set(meta.offset, { id: link.id, parent: link.parent });
+    }
     primeTopology(topology, window.state);
     const { lines: read, skipped } = completeLines(Buffer.concat([window.data, Buffer.from('\n')]), start === 0, start);
     // One line longer than the window: nothing in it starts there, and the cursor would not move. Read more.
-    if (start > 0 && start + skipped >= before && bytes < MAX_OLDER_PAGE) return this.olderPage(workspace, conversation, context, cursor, bytes * 4 / 1048576);
+    if (start > 0 && start + skipped >= before) {
+      if (bytes < MAX_OLDER_PAGE) return this.olderPage(workspace, conversation, context, cursor, bytes * 4 / 1048576);
+      // Single record longer than MAX_OLDER_PAGE: scan back for its line start on the target and emit a tiny parentUuid bridge.
+      const { stdout: skipOut } = await this.transport.run(workspace, `f=${agyTranscriptPath(segment.conversation)}
+[ "$(ls -diL "$f" 2>/dev/null | awk '{print $1}')" = '${inode}' ] || { printf 'changed\\n'; exit 0; }
+p=${start}; b=1048576; ls_pos=0
+while [ "$p" -gt 0 ]; do
+  q_pos=$((p - b)); [ "$q_pos" -ge 0 ] || q_pos=0
+  len=$((p - q_pos))
+  rem=$( { tail -c +$((q_pos + 1)) "$f" | head -c "$len"; printf .; } | LC_ALL=C tail -n 1 | wc -c | tr -d ' ')
+  rem=$((rem - 1))
+  if [ "$rem" -lt "$len" ]; then ls_pos=$((p - rem)); break; fi
+  p=$q_pos
+done
+printf 'ok %s\\n' "$ls_pos"`, { tag: 'agy.older.skip', maxBytes: 128 });
+      const skipHeader = skipOut.toString('ascii').trim().split(' ');
+      if (skipHeader[0] !== 'ok' || !/^\d+$/.test(skipHeader[1] ?? '')) throw new Error(t('backend.aliasCopyChanged'));
+      const lsPos = Number(skipHeader[1]), nextBefore = segment.logicalStart + lsPos;
+      const link = links.get(lsPos);
+      const bridge = link ? Buffer.from(JSON.stringify({ type: 'system', subtype: 'agy_line', sessionId: context.sessionId ?? conversation, uuid: link.id, parentUuid: link.parent, isSidechain: false }) + '\n') : Buffer.alloc(0);
+      return { jsonl: bridge, ...(bridge.length && { lineStarts: [{ at: 0, offset: nextBefore }] }), skippedHistoryRecords: 1,
+        ...(nextBefore > 0 && { olderCursor: { before: nextBefore, inode: cursor.inode, size: cursor.size } }) };
+    }
     const lines = await this.restoreTruncated(workspace, conversation, read);
     // Line by line (translateLines is one pass over the lines with the same topology): where each line's records
     // start in the page, at what offset in the history, so that a repair read can cut it there (repairSlices).

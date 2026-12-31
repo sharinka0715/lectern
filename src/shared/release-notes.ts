@@ -44,6 +44,8 @@ export const releaseNotes: ReleaseNote[] = [
         'Fixed Codex failing to read content and Claude Code conversations disappearing when session folders or files are symlinked to another location.'],
       ['用量统计和子代理面板现已支持读取通过软链接存放的三家 CLI 会话记录。',
         'Usage scanning and subagent panels now follow symlinked conversation storage across Claude Code, Codex, and Antigravity.'],
+      ['修复 Codex 与 Antigravity 会话含超过 16 MiB 单条记录时无法打开或向上翻页卡死的问题，并加快大 Codex 会话的目标状态读取。',
+        'Fixed Codex and Antigravity chats failing to open or stalling when paging past records over 16 MiB, and sped up goal-state scanning in large Codex rollouts.'],
     ],
   },
   {

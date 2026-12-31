@@ -30,7 +30,7 @@ const ALIGN = `lectern_align() {
     a=$(tail -c +$((s + 1)) "$src" | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
     if [ -n "$a" ]; then start=$((s + a)); return 0; fi
     if [ "$t" -ge ${MAX_WINDOW} ]; then start=$s; aligned=0; return 0; fi
-    t=$((t * 4))
+    t=$((t * 4)); [ "$t" -gt ${MAX_WINDOW} ] && t=${MAX_WINDOW}
   done
 }`;
 
@@ -88,10 +88,11 @@ export function turnStarts(data: Buffer): number[] {
 /** A whole decompressed rollout as a first read of it would take it (codexWindowScript's lectern_align). */
 export function windowOf(whole: Buffer, tail = TAIL_BYTES): { start: number; aligned: boolean } {
   const starts = turnStarts(whole);
-  for (let t = tail; whole.length > t; t *= 4) {
+  for (let t = Math.min(tail, MAX_WINDOW); whole.length > t;) {
     const s = whole.length - t, found = starts.find(start => start > s && start < whole.length);
     if (found !== undefined) return { start: found, aligned: true };
     if (t >= MAX_WINDOW) return { start: s, aligned: false };
+    t = Math.min(MAX_WINDOW, t * 4);
   }
   return { start: 0, aligned: true };
 }
@@ -143,8 +144,27 @@ while [ "$before" -gt "$t" ]; do
   a=$(tail -c +$((s + 1)) "$src" | head -c $((before - s)) | LC_ALL=C awk ${q(CODEX_TURN_STARTS_AWK)} | awk -v end=$t 'NR > 1 && $1 < end { print; exit }')
   if [ -n "$a" ]; then start=$((s + a)); break; fi
   if [ "$t" -ge ${MAX_WINDOW} ]; then start=$s; aligned=0; break; fi
-  t=$((t * 4))
+  t=$((t * 4)); [ "$t" -gt ${MAX_WINDOW} ] && t=${MAX_WINDOW}
 done
+if [ "$aligned" -eq 0 ] && [ "$before" -gt $((start + 1)) ]; then
+  nl=$(tail -c +$((start + 1)) "$src" | head -c $((before - start - 1)) | wc -l | tr -d ' ')
+  if [ "\${nl:-0}" -eq 0 ]; then
+    p=$start; b=1048576; ls_pos=0
+    while [ "$p" -gt 0 ]; do
+      q_pos=$((p - b)); [ "$q_pos" -ge 0 ] || q_pos=0
+      len=$((p - q_pos))
+      rem=$( { tail -c +$((q_pos + 1)) "$src" | head -c "$len"; printf .; } | LC_ALL=C tail -n 1 | wc -c | tr -d ' ')
+      rem=$((rem - 1))
+      if [ "$rem" -lt "$len" ]; then ls_pos=$((p - rem)); break; fi
+      p=$q_pos
+    done
+    head=$(tail -c +$((ls_pos + 1)) "$src" | head -c 160 | LC_ALL=C tr '\\r\\n' '  ')
+    printf 'skip %s %s 1\\n%s\\n' "$ino" "$ls_pos" "$head"
+    [ -n "$tmp" ] && rm -f "$tmp"
+    [ -n "$zcopy" ] && [ "$ls_pos" -eq 0 ] && { rm -f "$zcopy"; rmdir "\${zcopy%/*}" 2>/dev/null; }
+    exit 0
+  fi
+fi
 printf 'ok %s %s %s %s\\n' "$ino" "$start" "$((before - start))" "$aligned"
 tail -c +$((start + 1)) "$src" | head -c $((before - start))
 [ -n "$tmp" ] && rm -f "$tmp"
@@ -191,7 +211,7 @@ fi
 :`;
 }
 /** An older page as read: its bytes start at `start` of the file (a line start unless `aligned` is false). */
-export interface CodexPageRead { changed: boolean; inode: string; start: number; data: Buffer; aligned: boolean }
+export interface CodexPageRead { changed: boolean; inode: string; start: number; data: Buffer; aligned: boolean; skipped?: number; skippedHead?: string }
 /** `known`: the file's decompressed bytes from an earlier page (codexOlderScript's `known`); `keep` is given what a
  * compressed file sent whole decompresses to, for the next page. */
 export function decodeCodexOlder(output: Buffer, before: number, bytes: number, known?: Buffer, keep?: (whole: Buffer) => void): CodexPageRead {
@@ -199,6 +219,13 @@ export function decodeCodexOlder(output: Buffer, before: number, bytes: number, 
   const header = output.subarray(0, newline < 0 ? output.length : newline).toString('ascii').trim().split(' ');
   if (header[0] === 'changed' || newline < 0) return { changed: true, inode: '', start: 0, data: Buffer.alloc(0), aligned: true };
   const body = output.subarray(newline + 1);
+  if (header[0] === 'skip') {
+    const [, inode, start, skipped] = header;
+    if (![inode, start, skipped].every(value => /^\d+$/.test(value ?? ''))) throw new Error('Incomplete Codex CLI rollout page');
+    const end = body.indexOf(10);
+    const skippedHead = (end < 0 ? body : body.subarray(0, end)).toString('utf8');
+    return { changed: false, inode, start: +start, data: Buffer.alloc(0), aligned: true, skipped: +skipped, ...(skippedHead && { skippedHead }) };
+  }
   if (header[0] === 'zst') {
     let decompressed = known;
     if (!decompressed || body.length) {
@@ -207,6 +234,15 @@ export function decodeCodexOlder(output: Buffer, before: number, bytes: number, 
       keep?.(decompressed);
     }
     const whole = decompressed.subarray(0, before), { start, aligned } = windowOf(whole, Math.max(64 * 1024, Math.min(MAX_WINDOW, bytes)));
+    if (!aligned && start > 0 && whole.length > start + 1) {
+      const lf = whole.indexOf(10, start);
+      if (lf < 0 || lf >= whole.length - 1) {
+        const prev = whole.lastIndexOf(10, start - 1);
+        const lsPos = prev < 0 ? 0 : prev + 1;
+        const skippedHead = whole.subarray(lsPos, Math.min(whole.length, lsPos + 160)).toString('utf8').replace(/[\r\n]/g, ' ');
+        return { changed: false, inode: header[1], start: lsPos, data: Buffer.alloc(0), aligned: true, skipped: 1, ...(skippedHead && { skippedHead }) };
+      }
+    }
     return { changed: false, inode: header[1], start, data: whole.subarray(start), aligned };
   }
   const [, inode, start, count, aligned] = header;
@@ -247,14 +283,15 @@ export function decodeCodexHead(output: Buffer): { file: string; inode: string; 
 /** Scans [0, before) of one Codex rollout file for goal state lines (thread_goal_updated, user_goal clear, create/update_goal). */
 export function codexGoalBeforeScript(file: string, inode: string, before: number): string {
   const end = Math.max(0, Math.floor(before));
-  const filter = `index($0, "\\"thread_goal_updated\\"") || index($0, "User cleared the goal.") || (index($0, "_call_output\\"") && index($0, "\\"objective\\":"))`;
+  const prefilter = String.raw`{ LC_ALL=C grep -a -F -e '"thread_goal_updated"' -e 'User cleared the goal.' -e '\"objective\":' -e '"objective":' || [ "$?" = 1 ]; }`;
+  const filter = String.raw`index($0, "\"thread_goal_updated\"") || index($0, "User cleared the goal.") || (index($0, "_call_output\"") && (index($0, "\"objective\":") || index($0, "\\\"objective\\\":")))`;
   return `f=${q(file)}; before=${end}
 ino=$(ls -diL "$f" 2>/dev/null | awk '{print $1}')
 [ -n "$ino" ] && [ "$ino" = '${inode.replace(/[^0-9]/g, '')}' ] || { printf 'changed\\n'; exit 0; }
 case "$f" in
   (*.zst) command -v zstd >/dev/null 2>&1 || { printf 'nozstd\\n'; exit 0; }
-    printf 'ok\\n'; zstd -dcq "$f" 2>/dev/null | head -c "$before" | LC_ALL=C awk '${filter}' ;;
-  (*) printf 'ok\\n'; head -c "$before" "$f" | LC_ALL=C awk '${filter}' ;;
+    printf 'ok\\n'; zstd -dcq "$f" 2>/dev/null | head -c "$before" | ${prefilter} | LC_ALL=C awk '${filter}' ;;
+  (*) printf 'ok\\n'; head -c "$before" "$f" | ${prefilter} | LC_ALL=C awk '${filter}' ;;
 esac
 exit 0`;
 }
