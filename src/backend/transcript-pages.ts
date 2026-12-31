@@ -39,7 +39,6 @@ for f in ${files.map(q).join(' ')}; do
  exec 3< "$f"
  case "$(uname -s)" in (Darwin|*BSD) stamp=$(stat -Lf '%i %z %.9Fm %.9Fc' /dev/fd/3);; (*) stamp=$(stat -Lc '%i %s %y %z' /dev/fd/3);; esac
  set -- $stamp; inode=$1; size=$2; shift 2; stamp="$*"
- ${guardAt}
  ${body}
  exit 0
 done
@@ -62,25 +61,27 @@ const openSameFile = `exec 4< "$f"
 // The checksum covers a small immutable sample immediately before a cursor.
 // It detects copy-truncate followed by rapid regrowth even if inode/size
 // alone would look like an append. Idle polls reuse the previous stat stamp.
-const guardAt = `guard_at() (
+// Inlined (no shell function) to avoid macOS bash 3.2 double-free on function
+// pipelines inside eval. Keep a space between `$(` and `(` so sh never parses `$((`.
+const guardAt = (pos: string) => `$( (
  ${openSameFile}
- end=$1; start=$((end - 128)); [ "$start" -ge 0 ] || start=0
+ end=${pos}; start=$((end - 128)); [ "$start" -ge 0 ] || start=0
  set -- $( { ${range}; } 3<&4 | cksum)
  printf '%s-%s' "$1" "$2"
-)`;
+) )`;
 
 export function liveTranscriptScript(files: string[], cursor: LiveCursor | undefined, tailFirst: boolean) {
   const start = cursor?.offset ?? 0;
   return withTranscript(files, `reset=0; start=${start}; guard=${q(cursor?.guard ?? '')}
  if [ "$inode" != ${q(cursor?.inode ?? '')} ] || [ "$size" -lt "$start" ]; then reset=1
- elif [ "$stamp" != ${q(cursor?.stamp ?? '')} ] && [ -n "$guard" ] && [ "$(guard_at "$start")" != "$guard" ]; then reset=1
+ elif [ "$stamp" != ${q(cursor?.stamp ?? '')} ] && [ -n "$guard" ] && [ "${guardAt('"$start"')}" != "$guard" ]; then reset=1
  fi
  if [ "$reset" -eq 1 ]; then
   start=0
   ${tailFirst ? `if [ "$size" -gt ${WINDOW} ]; then start=$((size - ${WINDOW})); fi` : ''}
  fi
  end=$((start + 524288)); [ "$end" -le "$size" ] || end=$size
- if [ "$reset" -eq 1 ] || [ "$end" != "$start" ]; then guard=$(guard_at "$end"); fi
+ if [ "$reset" -eq 1 ] || [ "$end" != "$start" ]; then guard="${guardAt('"$end"')}"; fi
  printf '%s %s %s %s %s %s\\n' "$size" "$inode" "$start" "$reset" "$guard" "$stamp"
  ${range}`, `printf '0 missing 0 ${cursor?.inode === 'missing' ? 0 : 1} - -\\n'`);
 }
@@ -109,7 +110,7 @@ export function decodeFileWindow(frame: Buffer): FileWindow {
 const noticesOnly = `awk 'BEGIN { ok = 1 } !/^[{]"parentUuid":("[^"]*"|null),"isSidechain":(true|false),"type":"system","subtype":"informational",/ { ok = 0 } END { print (ok && NR > 0 ? "ok" : "no") }'`;
 export function transcriptVersionGuard(files: string[], cursor: LiveCursor) {
   if (!/^\d+$/.test(cursor.inode) || !Number.isSafeInteger(cursor.offset) || !cursor.stamp) throw new Error(stale());
-  const sample = `[ "$(guard_at ${cursor.offset})" = ${q(cursor.guard ?? '')} ]`;
+  const sample = `[ "${guardAt(String(cursor.offset))}" = ${q(cursor.guard ?? '')} ]`;
   const notices = cursor.guard && /^\d+-\d+$/.test(cursor.guard)
     ? ` || { [ "$size" = ${cursor.offset} ] && ${sample}; } || { [ "$size" -gt ${cursor.offset} ] && ${sample} && start=${cursor.offset} && end=$size && [ "$( { ${range}; } | ${noticesOnly})" = ok ]; }` : '';
   return `(\n${withTranscript(files, `[ "$inode" = ${q(cursor.inode)} ] && { { [ "$size" = ${cursor.offset} ] && [ "$stamp" = ${q(cursor.stamp)} ]; }${notices}; } || exit 1`, 'exit 1')}\n) || { echo ${q(stale())} >&2; exit 1; }\n`;
@@ -122,7 +123,7 @@ export function receiptOnFailure(guard: string, receipt: string) {
 }
 
 function verified(cursor: HistoryCursor) {
-  return `[ "$inode" = ${q(cursor.inode)} ] && [ "$size" -ge ${cursor.size} ] ${cursor.frozenStamp ? `&& [ "$size" = ${cursor.size} ] && [ "$stamp" = ${q(cursor.frozenStamp)} ]` : ''} ${cursor.guard ? `&& [ "$(guard_at ${cursor.size})" = ${q(cursor.guard)} ]` : ''} || { echo ${q(stale())} >&2; exit 1; }`;
+  return `[ "$inode" = ${q(cursor.inode)} ] && [ "$size" -ge ${cursor.size} ] ${cursor.frozenStamp ? `&& [ "$size" = ${cursor.size} ] && [ "$stamp" = ${q(cursor.frozenStamp)} ]` : ''} ${cursor.guard ? `&& [ "${guardAt(String(cursor.size))}" = ${q(cursor.guard)} ]` : ''} || { echo ${q(stale())} >&2; exit 1; }`;
 }
 const noFile = () => `echo ${q(stale())} >&2; exit 1`;
 
