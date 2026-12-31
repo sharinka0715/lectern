@@ -91,10 +91,18 @@ test('codex persistent: a long turn at work through its sleeps, a steer sent now
     assert.deepEqual(lectern, ['go cx:persist', 'steer note', 'after cx:demo']);
     const tmux = (...args: string[]) => execFileSync('tmux', ['-L', LABEL, ...args]).toString();
     const pane = last.session.paneId!;
-    const selection = async () => { await delay(300); const capture = tmux('capture-pane', '-p', '-e', '-t', pane); return selectedPrompt(capture, parseCodexScreen(capture))?.text; };
-    tmux('send-keys', '-t', pane, 'Escape'); await delay(300); tmux('send-keys', '-t', pane, 'Escape');
-    const browsed = [await selection()];
-    for (let i = 0; i < 6; i++) { tmux('send-keys', '-t', pane, 'Left'); const now = await selection(); if (now === browsed.at(-1)) break; browsed.push(now); }
+    const capture = () => { const raw = tmux('capture-pane', '-p', '-e', '-t', pane); const screen = parseCodexScreen(raw); return { screen, text: selectedPrompt(raw, screen)?.text }; };
+    tmux('send-keys', '-t', pane, 'Escape');
+    const firstEsc = await until(async () => { const c = capture(); return c.screen.hints?.backtrack ? c : undefined; }, 'backtrack primed or browsing', 10_000);
+    if (firstEsc.screen.hints?.backtrack === 'primed') tmux('send-keys', '-t', pane, 'Escape');
+    const opened = await until(async () => { const c = capture(); return c.screen.hints?.backtrack === 'browsing' && c.text ? c.text : undefined; }, 'backtrack browsing', 10_000);
+    const browsed = [opened];
+    for (let i = 0; i < 6; i++) {
+      tmux('send-keys', '-t', pane, 'Left');
+      const changed = await until(async () => { const c = capture(); return c.screen.hints?.backtrack === 'browsing' && c.text && c.text !== browsed.at(-1) ? c.text : undefined; }, 'previous prompt', 1500).catch(() => undefined);
+      if (!changed) break;
+      browsed.push(changed);
+    }
     tmux('send-keys', '-t', pane, 'Escape');
     assert.deepEqual(browsed.reverse(), lectern, 'Codex browses the same prompts, the steer among them');
     // Lectern offers no rewind to the steer; Codex itself refuses one (and its box is left empty).
