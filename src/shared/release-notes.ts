@@ -35,9 +35,11 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
-    version: '0.6.3-rc.1',
+    version: '0.6.3',
     features: [],
     fixes: [
+      ['适配 Antigravity CLI 1.6.7 的终端快捷键提示格式，兼容新老版本的对话框、菜单、补全列表与旁问识别。',
+        'Updated Antigravity CLI screen parsing for 1.6.7 lowercase key hints while keeping full compatibility with earlier versions across dialogs, menus, completions, and side questions.'],
       ['修复通过软链接迁出会话目录或记录文件后，Codex 无法读取内容、Claude Code 历史会话消失的问题。',
         'Fixed Codex failing to read content and Claude Code conversations disappearing when session folders or files are symlinked to another location.'],
       ['用量统计和子代理面板现已支持读取通过软链接存放的三家 CLI 会话记录。',

@@ -272,7 +272,7 @@ export function parseAgyScreen(screen: string): AgyScreen {
   let above = lines.length;
   // Under the box: the hint row, or agy's completion list ("> /fork  Create a branch…" rows, then
   // "↑/↓ Navigate · enter Select · tab Complete"), which is not a dialog.
-  const completion = wide.length >= 2 && lines.slice(bottom + 1).some(line => /↑\/↓ Navigate\b.*\btab Complete\b/u.test(line));
+  const completion = wide.length >= 2 && lines.slice(bottom + 1).some(line => /↑\/↓ Navigate\b.*\btab Complete\b/iu.test(line));
   if (wide.length >= 2 && bottom > top && (lines.length - last <= 3 || completion)) {
     result.composer = readComposer(lines.slice(top + 1, bottom));
     if (result.composer) above = top;
@@ -310,9 +310,9 @@ export function parseAgyScreen(screen: string): AgyScreen {
   return result;
 }
 
-const FOOTER = /↑\/↓ Navigate\b/u;
+const FOOTER = /↑\/↓ Navigate\b/iu;
 const WRITE_IN_LABEL = /^\s*Your answer:\s*$/u;
-const WRITE_IN_FOOTER = /^\s*enter Submit\b/u;
+const WRITE_IN_FOOTER = /^\s*enter Submit\b/iu;
 const QUESTION_HEADER = /^Question \d+\/\d+:/u;
 const QUESTION_END = /[?？]$/u;
 /** The row a dialog asks its question in. */
@@ -523,7 +523,7 @@ export function parseAgyMenu(screen: string, title: string): AgyMenu | undefined
   const lines = screenLines(screen);
   const top = lines.lastIndexOf(title);
   if (top < 0) return undefined;
-  const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
+  const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/iu.test(line.trim()));
   if (footer < 0) return undefined;
   const rows = lines.slice(top + 1, footer).flatMap(line => {
     if (!line.trim() || RULE.test(line.trim()) || /^\s*Search:/u.test(line) || /^\s*\[\d+-\d+ of \d+ items?\]$/u.test(line)) return [];
@@ -540,7 +540,7 @@ export function parseAgyRewindMenu(screen: string): AgyMenu | undefined {
   let top = -1;
   for (let i = lines.length - 1; i >= 0; i--) if (/^Rewind Conversation\b/u.test(lines[i])) { top = i; break; }
   if (top < 0) return undefined;
-  const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/u.test(line.trim()));
+  const footer = lines.findIndex((line, index) => index > top && /^Keyboard: .*↑\/↓ Navigate/iu.test(line.trim()));
   if (footer < 0) return undefined;
   // A long list shows a window of it and "[8-15 of 15 items]" under it.
   let from = 1;
@@ -579,11 +579,11 @@ export interface AgyBtw {
   /** Error message when agy failed ("Error: ..." + "Press Enter/Esc to dismiss"). */
   error?: string;
 }
-const AGY_BTW_ANSWERING = /^[\u2800-\u28ff]\s+\S.*\(Enter\/Esc to cancel\)$/u;
-const AGY_BTW_SCROLL = /^↑\/↓ to scroll \((\d+)-(\d+) of (\d+)\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
-const AGY_BTW_TRUNCATED = /^\.\.\.\s*\(truncated\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
-const AGY_BTW_TAB = /^Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/u;
-const AGY_BTW_DISMISS = /^Press Enter\/Esc to dismiss$/u;
+const AGY_BTW_ANSWERING = /^[\u2800-\u28ff]\s+\S.*\(Enter\/Esc to cancel\)$/iu;
+const AGY_BTW_SCROLL = /^↑\/↓ to scroll \((\d+)-(\d+) of (\d+)\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/iu;
+const AGY_BTW_TRUNCATED = /^\.\.\.\s*\(truncated\)\s*—\s*Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/iu;
+const AGY_BTW_TAB = /^Tab to (expand|collapse)(?:\s*·\s*.*)?\s*·\s*Enter\/Esc to dismiss$/iu;
+const AGY_BTW_DISMISS = /^Press Enter\/Esc to dismiss$/iu;
 /** agy's /btw answer, drawn above the box behind a bar: "┃ /btw question" (which may wrap), a blank bar row,
  * the answer (indented two more, or "Error: ..."), then a status/key-hint footer row. */
 export function parseAgyBtw(screen: string): AgyBtw | undefined {
@@ -599,14 +599,14 @@ export function parseAgyBtw(screen: string): AgyBtw | undefined {
     if (AGY_BTW_ANSWERING.test(trimmed)) { answering = true; break; }
     const scrollMatch = AGY_BTW_SCROLL.exec(trimmed);
     if (scrollMatch) {
-      hasDismiss = true; expanded = scrollMatch[4] === 'collapse';
+      hasDismiss = true; expanded = scrollMatch[4].toLowerCase() === 'collapse';
       scroll = { start: +scrollMatch[1], end: +scrollMatch[2], total: +scrollMatch[3] };
       break;
     }
     const truncMatch = AGY_BTW_TRUNCATED.exec(trimmed);
-    if (truncMatch) { hasDismiss = true; truncated = truncMatch[1] === 'expand'; expanded = truncMatch[1] === 'collapse'; break; }
+    if (truncMatch) { hasDismiss = true; truncated = truncMatch[1].toLowerCase() === 'expand'; expanded = truncMatch[1].toLowerCase() === 'collapse'; break; }
     const tabMatch = AGY_BTW_TAB.exec(trimmed);
-    if (tabMatch) { hasDismiss = true; expanded = tabMatch[1] === 'collapse'; break; }
+    if (tabMatch) { hasDismiss = true; expanded = tabMatch[1].toLowerCase() === 'collapse'; break; }
     if (AGY_BTW_DISMISS.test(trimmed)) { hasDismiss = true; break; }
     rawRows.push(body);
   }

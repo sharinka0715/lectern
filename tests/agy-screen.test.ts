@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { agyLastTurn, agyScreenStatus, parseAgyScreen, queueSpan } from '../src/agy/screen';
+import { agyLastTurn, agyScreenStatus, parseAgyBtw, parseAgyMenu, parseAgyRewindMenu, parseAgyScreen, queueSpan, writeInField } from '../src/agy/screen';
+import { writeInSpan } from '../src/agy/dialog-keys';
 
 const screen = (name: string, styled = false) => readFileSync(new URL(`./fixtures/agy/screens/${name}.${styled ? 'ansi' : 'txt'}`, import.meta.url), 'utf8');
 
@@ -431,4 +432,61 @@ test('agy screen: the feedback survey over the box, and the same words elsewhere
     assert.equal(parseAgyScreen([...panel.slice(0, cut), said, ...panel.slice(cut)].join('\n')).survey, undefined);
   // Not the survey without its keys.
   assert.equal(parseAgyScreen(surveyScreen(rule, question, rule)).survey, undefined);
+});
+
+test('agy screen: compatible with both <=1.6.6 capitalized and 1.6.7+ lowercase key hints', () => {
+  const rule = '─'.repeat(120);
+  for (const [label, hints] of [
+    ['legacy <=1.6.6', {
+      comp: '  ↑/↓ Navigate · enter Select · tab Complete',
+      dlg: '  ↑/↓ Navigate · enter Confirm · esc Cancel',
+      writeIn: '  enter Submit · esc Back',
+      menu: 'Keyboard: ↑/↓ Navigate  enter Select  esc Go Back',
+      btwWait: '⣾ Answering... (Enter/Esc to cancel)',
+      btwShort: 'Tab to expand · Enter/Esc to dismiss',
+      btwTrunc: '... (truncated) — Tab to expand · Enter/Esc to dismiss',
+      btwScroll: '↑/↓ to scroll (1-10 of 40) — Tab to collapse · Enter/Esc to dismiss',
+      btwErr: 'Press Enter/Esc to dismiss',
+    }],
+    ['agy 1.6.7+', {
+      comp: '  ↑/↓ navigate · enter select · tab complete',
+      dlg: '  ↑/↓ navigate · enter confirm · esc cancel',
+      writeIn: '  enter submit · esc back',
+      menu: 'Keyboard: ↑/↓ navigate  enter select  esc go back',
+      btwWait: '⣾ Answering... (enter/esc to cancel)',
+      btwShort: 'tab to expand · enter/esc to dismiss',
+      btwTrunc: '... (truncated) — tab to expand · enter/esc to dismiss',
+      btwScroll: '↑/↓ to scroll (1-10 of 40) — tab to collapse · enter/esc to dismiss',
+      btwErr: 'press enter/esc to dismiss',
+    }],
+  ] as const) {
+    // 1. Completion popup below the box
+    const comp = parseAgyScreen([rule, '> /model', rule, '> /model  Set a model', '', hints.comp, 'esc to cancel   Fake Model'].join('\n'));
+    assert.equal(comp.composer?.text, '/model', label);
+    assert.equal(comp.completion, true, label);
+    // 2. Permission / question dialog
+    const dlg = parseAgyScreen(['Command', rule, 'echo hi', 'Run this command?', '> 1. Allow once', '  2. Deny', '', hints.dlg].join('\n'));
+    assert.equal(dlg.dialog?.kind, 'command', label);
+    assert.equal(dlg.dialog?.options.length, 2, label);
+    // 3. Write-in dialog + writeInField + writeInSpan
+    const wiText = ['Question', rule, 'Question 1/1: What name?', '  1. Alpha', '> 2. Write-in...', '', 'Your answer:', 'custom-value', hints.writeIn].join('\n');
+    const wi = parseAgyScreen(wiText);
+    assert.equal(wi.dialog?.writeInOpen, true, label);
+    assert.equal(wi.dialog?.writeInText, 'custom-value', label);
+    assert.equal(writeInField(wiText), 'custom-value', label);
+    assert.ok(writeInSpan(wiText, 'Question 1/1: What name?'), label);
+    // 4. Switch Model & Rewind Conversation menus
+    const modelMenu = parseAgyMenu(['Switch Model', '', '> Fake Model (current)', '  Other Model', '', hints.menu].join('\n'), 'Switch Model');
+    assert.equal(modelMenu?.rows.length, 2, label);
+    const rewindMenu = parseAgyRewindMenu(['Rewind Conversation', '', '> first prompt', '  (current)', '', hints.menu].join('\n'));
+    assert.equal(rewindMenu?.rows.length, 2, label);
+    // 5. /btw answering, short, truncated, scrolled, and error states
+    assert.equal(parseAgyBtw([' ┃ /btw q', ' ┃ ' + hints.btwWait].join('\n'))?.answering, true, label);
+    assert.deepEqual(parseAgyBtw([' ┃ /btw q', ' ┃', ' ┃   ok', ' ┃ ' + hints.btwShort].join('\n'))?.complete, true, label);
+    const trunc = parseAgyBtw([' ┃ /btw q', ' ┃', ' ┃   long', ' ┃ ' + hints.btwTrunc].join('\n'));
+    assert.equal(trunc?.truncated, true, label);
+    const scrolled = parseAgyBtw([' ┃ /btw q', ' ┃', ' ┃   line 1', ' ┃ ' + hints.btwScroll].join('\n'));
+    assert.deepEqual([scrolled?.expanded, scrolled?.scroll], [true, { start: 1, end: 10, total: 40 }], label);
+    assert.equal(parseAgyBtw([' ┃ /btw q', ' ┃', ' ┃ Error: boom', ' ┃ ' + hints.btwErr].join('\n'))?.error, 'boom', label);
+  }
 });

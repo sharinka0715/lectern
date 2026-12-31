@@ -34,7 +34,7 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export function writeInSpan(screen: string, question: string): AgyDialog['span'] | undefined {
   const rows = screen.replace(/\n$/, '').split('\n');
   const last = (test: (row: string) => boolean, from = rows.length - 1) => { for (let i = from; i >= 0; i--) if (test(rows[i])) return i; return -1; };
-  const footer = last(row => /^\s*enter Submit\b/u.test(row));
+  const footer = last(row => /^\s*enter Submit\b/iu.test(row));
   const label = footer > 0 ? last(row => /^\s*Your answer:\s*$/u.test(row), footer - 1) : -1;
   if (label < 0 || footer <= label) return undefined;
   const top = writeInQuestionTop(rows, label, question);
