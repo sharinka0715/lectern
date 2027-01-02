@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { adjacentFileNames, artifactPath, citedLines, findPathReferences, parentPath, pathFromCwd, relativeToFile } from '../src/renderer/artifact-paths';
 import { ArtifactMarkdown, LinkedToolText, LinkedUserText } from '../src/renderer/ArtifactLinks';
+import { ArtifactReferenceScope } from '../src/renderer/ArtifactReferenceScope';
 import { MessageDisplay } from '../src/core/message-display';
 import { workingDirectory } from '../src/main/controller';
 import { attachmentPreview, attachmentBytes } from '../src/main/message-attachment';
@@ -23,7 +24,15 @@ test('workspace paths support Unicode, literal percent, quoted names, file URLs,
   assert.equal(artifactPath('a%2525.md#head', true), 'a%25.md');
   assert.equal(artifactPath('file://localhost/tmp/中文%20a.png'), '/tmp/中文 a.png');
   assert.equal(artifactPath('file:///C:/Project/a.ts'), 'C:/Project/a.ts');
-  for (const url of ['https://example.org/a', 'javascript%3Aalert(1)', 'file://another-host/foo', '//host/foo', '%00abc', 'mailto:a@example.org']) {
+  assert.equal(artifactPath('sandbox:/Users/alice/proj/report.md', true), '/Users/alice/proj/report.md');
+  assert.equal(artifactPath('sandbox:/Users/alice/proj/app.py:42', true), '/Users/alice/proj/app.py');
+  assert.equal(artifactPath('sandbox:/Users/alice/proj/app.py#L10-L20', true), '/Users/alice/proj/app.py');
+  assert.equal(artifactPath('sandbox:///tmp/中文%20a.png', true), '/tmp/中文 a.png');
+  assert.equal(artifactPath('sandbox://localhost/tmp/a.png', true), '/tmp/a.png');
+  assert.equal(artifactPath('sandbox:/C:/Project/a.ts', true), 'C:/Project/a.ts');
+  assert.deepEqual(findPathReferences('见 sandbox:/repo/x.ts:12 和 `sandbox:///repo/y.md#L3-L5`。').map(({ path, lines }) => [path, lines]),
+    [['/repo/x.ts', { start: 12, end: 12 }], ['/repo/y.md', { start: 3, end: 5 }]]);
+  for (const url of ['https://example.org/a', 'javascript%3Aalert(1)', 'file://another-host/foo', 'sandbox://another-host/foo', 'sandbox:////etc/passwd', 'sandbox:relative/a.ts', 'sandbox:/%00bad', '//host/foo', '%00abc', 'mailto:a@example.org']) {
     assert.equal(artifactPath(url, true), undefined);
   }
   assert.equal(relativeToFile('/srv/reports/note.md', 'files/data.csv'), '/srv/reports/files/data.csv');
@@ -216,4 +225,20 @@ test('a prompt carries where Claude Code read its @-mentions; the newest record 
   assert.equal(workingDirectory(root + '/', [root]), undefined);
   assert.equal(workingDirectory(undefined, [root]), undefined);
   assert.equal(workingDirectory(sub, undefined), undefined);
+});
+
+test('ArtifactMarkdown unwraps sandbox:/ links and images into file links while rejecting non-local sandbox hosts', () => {
+  const workspace = { id: 'ws-sandbox-links', name: 'proj', kind: 'local' as const, cwd: '/Users/alice/proj' };
+  const html = renderToStaticMarkup(createElement(ArtifactReferenceScope, {
+    workspace,
+    children: createElement(ArtifactMarkdown, {
+      onOpen: noop,
+      text: '[app.py](sandbox:/Users/alice/proj/app.py:42) and [report](sandbox:///Users/alice/proj/report.md#L10-L20) and ![plot](sandbox:/Users/alice/proj/plot.png) and [bad](sandbox://evil.host/etc/passwd)',
+    }),
+  }));
+  assert.match(html, /data-file-path="\/Users\/alice\/proj\/app\.py"[^>]*data-file-lines="42"[^>]*>app\.py</);
+  assert.match(html, /data-file-path="\/Users\/alice\/proj\/report\.md"[^>]*data-file-lines="10-20"[^>]*>report</);
+  assert.match(html, /data-file-path="\/Users\/alice\/proj\/plot\.png"[^>]*>.*?plot</);
+  assert.doesNotMatch(html, /evil\.host/);
+  assert.match(html, /<span>bad<\/span>/);
 });

@@ -1,7 +1,7 @@
 {
   "name": "lectern",
   "productName": "Lectern",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "A unified desktop workspace for terminal coding agents (Claude Code, Antigravity CLI, and Codex CLI) managed through tmux, locally or over SSH",
   "repository": {
     "type": "git",

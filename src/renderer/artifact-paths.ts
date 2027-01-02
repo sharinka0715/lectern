@@ -24,7 +24,7 @@ export function citedLines(value: string): LineRange | undefined {
 /** URL decoding belongs only to Markdown destinations. Literal paths may contain percent signs. */
 export function artifactPath(value: string, fromUrl = false): string | undefined {
   if (!value || invalid.test(value) || value.startsWith('#') || value.startsWith('?') || /^[\\/]{2}/.test(value)) return;
-  if (/^file:\/\//i.test(value)) {
+  if (/^(?:file:\/\/|sandbox:\/)/i.test(value)) {
     try {
       const url = new URL(value);
       if (url.hostname && url.hostname.toLowerCase() !== 'localhost') return;

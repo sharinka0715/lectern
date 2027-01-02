@@ -35,6 +35,16 @@ export function isLaterVersion(a: string, b: string): boolean {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: '0.6.4',
+    features: [],
+    fixes: [
+      ['修复 Antigravity 1.6.7 满额略大于 1 或用尽省略字段时，5 小时与周额度不显示的问题。',
+        'Fixed missing Antigravity 5-hour and weekly quota displays when remaining_fraction exceeds 1 or is omitted at 0% on agy 1.6.7.'],
+      ['兼容模型回复中的 sandbox:/ 本地文件路径链接与图片引用，目标机存在对应文件时可直接点击预览。',
+        'Unwrapped sandbox:/ file and image links in replies so matching files on the target machine can be clicked and previewed directly.'],
+    ],
+  },
+  {
     version: '0.6.3',
     features: [],
     fixes: [
