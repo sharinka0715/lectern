@@ -137,26 +137,42 @@ export const searchDirectory = (directory: string) => directory.startsWith('/') 
  */
 export function remoteRequest(command: string, input?: string | Buffer, statusMarker?: string, session = false): string {
   if (command.includes('\0')) throw new Error('Shell arguments cannot contain NUL');
-  // Execute the script directly in a subshell instead of `eval '<huge script>'`:
-  // macOS /bin/sh (bash 3.2.57) hits SIGABRT (Abort trap: 6) heap corruption in
-  // `eval` on large nested scripts. Leading `:` keeps empty/comment-only scripts valid.
-  const run = `(\n:\n${command}\n)`;
-  let body = `${run} </dev/null`;
-  if (input !== undefined && input.length) {
-    // The shell parses the complete pipeline before executing it. Only the
-    // original bytes reach commands such as tmux load-buffer, even for NULs
-    // and input resembling shell syntax. '_' cannot occur in base64 data.
-    const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
-    body = `{\nbase64 -d <<'LECTERN_STDIN'\n${bytes.toString('base64')}\nLECTERN_STDIN\n} | ${run}`;
-  }
+  const script = command.endsWith('\n') ? command : `${command}\n`;
+  let cmdEof = 'LECTERN_CMD';
+  while (script.includes(cmdEof)) cmdEof = `LECTERN_CMD_${randomBytes(6).toString('hex')}`;
+  const hasInput = input !== undefined && input.length > 0;
+  const stdinB64 = hasInput ? (Buffer.isBuffer(input) ? input : Buffer.from(input)).toString('base64') : '';
   // Some jump hosts report success for a one-off session whose command
-  // never ran, or failed: print the real status after it. The subshell keeps an
-  // `exit` in the command from skipping the report.
-  const report = statusMarker ? `printf '\\n%s%s\\n' ${quoteShell(statusMarker)} "$?"\n` : '';
-  if (!session) return statusMarker ? `(\n${body}\n)\n${report}` : `${body}\n`;
-  return `{\nexec 3<&0\n${remoteWatcher}\n(\n${body}\n) 3<&- &\nlectern_job=$!\nlectern_watch "$lectern_job"\nwait "$lectern_job"\n`
+  // never ran, or failed: print the real status after it.
+  const report = statusMarker ? `printf '\\n%s%s\\n' ${quoteShell(statusMarker)} "$lectern_status"\n` : '';
+  if (!session) {
+    // Command channel already writes this request to a temp file and runs `sh "$lectern_s" </dev/null &`.
+    if (!hasInput && !statusMarker) return script;
+    const stage = `lectern_s=$(umask 077; mktemp "\${TMPDIR:-/tmp}/lectern-cmd.XXXXXX" 2>/dev/null) || exit 1\n`
+      + `cat <<'${cmdEof}' > "$lectern_s" || { rm -f "$lectern_s"; exit 1; }\n${script}${cmdEof}\n`
+      + (hasInput
+        ? `lectern_i=$(umask 077; mktemp "\${TMPDIR:-/tmp}/lectern-in.XXXXXX" 2>/dev/null) || { rm -f "$lectern_s"; exit 1; }\n`
+          + `base64 -d <<'LECTERN_STDIN' > "$lectern_i" || { rm -f "$lectern_s" "$lectern_i"; exit 1; }\n${stdinB64}\nLECTERN_STDIN\n`
+          + `sh "$lectern_s" < "$lectern_i"\n`
+        : `sh "$lectern_s" </dev/null\n`)
+      + `lectern_status=$?\nrm -f "$lectern_s"${hasInput ? ' "$lectern_i"' : ''}\n`;
+    return statusMarker ? `${stage}${report}exit 0\n` : `${stage}exit "$lectern_status"\n`;
+  }
+  // One-off SSH session (`exec sh -s`): run the command in a fresh `sh` process via a private temp script
+  // (matching command-channel.ts) instead of a forked subshell `( ... ) 3<&- &`, which triggers macOS
+  // /bin/sh (bash 3.2.57) SIGABRT (Abort trap: 6) on macOS 26 arm64.
+  const childScript = `exec 3<&-\n${script}`;
+  const prep = `lectern_s=$(umask 077; mktemp "\${TMPDIR:-/tmp}/lectern-cmd.XXXXXX" 2>/dev/null) || exit 1\n`
+    + `cat <<'${cmdEof}' > "$lectern_s" || { rm -f "$lectern_s"; exit 1; }\n${childScript}${cmdEof}\n`
+    + (hasInput
+      ? `lectern_i=$(umask 077; mktemp "\${TMPDIR:-/tmp}/lectern-in.XXXXXX" 2>/dev/null) || { rm -f "$lectern_s"; exit 1; }\n`
+        + `base64 -d <<'LECTERN_STDIN' > "$lectern_i" || { rm -f "$lectern_s" "$lectern_i"; exit 1; }\n${stdinB64}\nLECTERN_STDIN\n`
+        + `sh "$lectern_s" < "$lectern_i" &\n`
+      : `sh "$lectern_s" </dev/null &\n`);
+  return `{\nexec 3<&0\n${remoteWatcher}\n${prep}lectern_job=$!\nlectern_watch "$lectern_job" "$lectern_s"${hasInput ? ' "$lectern_i"' : ''}\nwait "$lectern_job"\n`
     + `lectern_status=$?\nkill -KILL "$lectern_watcher" 2>/dev/null; wait "$lectern_watcher" 2>/dev/null\n`
-    + (statusMarker ? `(exit "$lectern_status")\n${report}exit 0\n` : 'exit "$lectern_status"\n') + '}\n';
+    + `rm -f "$lectern_s"${hasInput ? ' "$lectern_i"' : ''}\n`
+    + (statusMarker ? `${report}exit 0\n` : 'exit "$lectern_status"\n') + '}\n';
 }
 
 export function commandInvocation(workspace: Workspace, script: string, controlPath?: string, sshConfigPath?: string, reuseExistingMaster = false, input?: string | Buffer, statusMarker?: string, privateContent = false, controlPersist = 0, searchPath: readonly string[] = []): { file: string; args: string[]; input?: string | Buffer; closeInput?: boolean } {

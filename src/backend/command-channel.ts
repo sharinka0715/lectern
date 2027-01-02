@@ -35,7 +35,7 @@ const compressAbove = 32 * 1024;
  * which removes its directory).
  */
 export const remoteWatcher = `lectern_watch() {
- ( IFS= read -r lectern_eof <&3; trap '' TERM; kill -TERM -$$ 2>/dev/null || kill -TERM "$1" 2>/dev/null; sleep 2; kill -KILL -$$ 2>/dev/null || kill -KILL "$1" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+ ( IFS= read -r lectern_eof <&3; trap '' TERM; [ -n "$2" ] && rm -f "$2" "$3" 2>/dev/null; kill -TERM -$$ 2>/dev/null || kill -TERM "$1" 2>/dev/null; sleep 2; kill -KILL -$$ 2>/dev/null || kill -KILL "$1" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
  lectern_watcher=$!
 }`;
 
