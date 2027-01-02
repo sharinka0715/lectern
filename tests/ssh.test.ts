@@ -48,6 +48,8 @@ test('SSH mux command stays constant for large scripts, empty stdin and binary p
     const script = "read -r input && exit 19\ncat\ncat <<'END'\nquoted '$data'\nEND\n# trailing comment";
     assert.equal((await execute(script, input)).stdout.toString(), "quoted '$data'\n");
   }
+  assert.equal((await execute('# only a comment')).status, 0);
+  assert.doesNotMatch(String(commandInvocation(target, 'printf ok').input), /\beval '/, 'avoid bash 3.2 eval wrapper');
   const payload = Buffer.concat([Buffer.from("LECTERN_STDIN\n'\n$(exit 12)\n"),
     Buffer.from(Array.from({ length: 200_000 }, (_, i) => i % 256))]);
   assert.deepEqual((await execute('cat', payload)).stdout, payload);

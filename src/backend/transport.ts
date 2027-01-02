@@ -136,7 +136,11 @@ export const searchDirectory = (directory: string) => directory.startsWith('/') 
  * and the shell never waits for more input after it.
  */
 export function remoteRequest(command: string, input?: string | Buffer, statusMarker?: string, session = false): string {
-  const run = `eval ${quoteShell(command)}`;
+  if (command.includes('\0')) throw new Error('Shell arguments cannot contain NUL');
+  // Execute the script directly in a subshell instead of `eval '<huge script>'`:
+  // macOS /bin/sh (bash 3.2.57) hits SIGABRT (Abort trap: 6) heap corruption in
+  // `eval` on large nested scripts. Leading `:` keeps empty/comment-only scripts valid.
+  const run = `(\n:\n${command}\n)`;
   let body = `${run} </dev/null`;
   if (input !== undefined && input.length) {
     // The shell parses the complete pipeline before executing it. Only the

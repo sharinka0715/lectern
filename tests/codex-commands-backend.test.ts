@@ -30,8 +30,13 @@ test('codex commands backend: /compact, /goal to its end, /rename running and sa
     await h.backend.sendMessage(h.workspace, id, '/goal write the tests cx:gp');
     const met = await until(async () => { await h.read(id); const goal = h.display().goal?.current; return goal?.status === 'met' ? goal : undefined; }, 'the goal met');
     assert.equal(met.condition, 'write the tests cx:gp');
-    const after = await h.idle(id, 'idle after the goal');
-    assert.deepEqual(codexGoalIndicator(codexRead(after)!.screen), { shown: true });
+    await h.idle(id, 'idle after the goal');
+    const indicator = await until(async () => {
+      const read = await h.read(id);
+      const result = codexGoalIndicator(codexRead(read)!.screen);
+      return result.shown && !result.indicator ? result : undefined;
+    }, 'the goal indicator clears');
+    assert.deepEqual(indicator, { shown: true });
     assert.ok(!h.users().some(text => text.startsWith('/goal') && text !== '/goal write the tests cx:gp'));
     // /rename in the running pane: the list's title.
     const renamed = await h.backend.renameSession(h.workspace, id, 'Renamed Live');
