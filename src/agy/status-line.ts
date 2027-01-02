@@ -139,9 +139,15 @@ export function decodeAgyStatus(frame: string): AgyStatus | undefined {
     set('effort', label(data.model?.effort)); set('mode', label(data.cycle_mode)); set('plan', label(data.plan_tier));
     if (data.quota && typeof data.quota === 'object' && !Array.isArray(data.quota)) {
       const quota: NonNullable<AgyStatus['quota']> = {};
-      for (const [id, bucket] of Object.entries(data.quota as Record<string, { remaining_fraction?: unknown; reset_time?: unknown }>)) {
-        const remaining = typeof bucket?.remaining_fraction === 'number' && bucket.remaining_fraction >= 0 && bucket.remaining_fraction <= 1 ? bucket.remaining_fraction : undefined;
-        const reset = typeof bucket?.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+      for (const [id, bucket] of Object.entries(data.quota as Record<string, { remaining_fraction?: unknown; reset_time?: unknown; reset_in_seconds?: unknown }>)) {
+        if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+        const reset = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+        const resetIn = typeof bucket.reset_in_seconds === 'number' && Number.isFinite(bucket.reset_in_seconds) ? bucket.reset_in_seconds : NaN;
+        const raw = bucket.remaining_fraction;
+        // agy 1.6.7 can report remaining_fraction slightly above 1 (e.g. 1.008) when full/refilling, and its Go struct
+        // tags remaining_fraction with omitempty so an exhausted bucket (0) omits the field while keeping reset_time/reset_in_seconds.
+        const remaining = typeof raw === 'number' && Number.isFinite(raw) ? Math.min(1, Math.max(0, raw))
+          : raw === undefined && (reset > 0 || resetIn > 0) ? 0 : undefined;
         if (/^[\w-]{1,40}$/.test(id) && remaining !== undefined) quota[id] = { remaining, ...(reset > 0 && { resetsAt: Math.floor(reset / 1000) }) };
       }
       if (Object.keys(quota).length) status.quota = quota;

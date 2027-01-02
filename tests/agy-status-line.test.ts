@@ -155,6 +155,46 @@ test('agy status line: each quota group counts on its own; the model picks the s
   assert.deepEqual(orchestrator.agyQuota?.groups['3p']?.fiveHour, { usedPercentage: 0 });
 });
 
+test('agy status line: clamps out-of-range remaining_fraction (agy 1.6.7 >1) and recovers 0% exhausted buckets omitted by Go omitempty', () => {
+  const base = {
+    ...payload,
+    version: '1.6.7',
+    model: { id: 'gemini-4-neon-xhigh', display_name: 'Gemini Neon (XHigh)', effort: 'xhigh' },
+  };
+  // Live agy 1.6.7 sample: remaining_fraction slightly exceeds 1.0 when full/refilling; negative overshoot clamps to 0.
+  const over = agyStatusObservation(decodeAgyStatus(frame({
+    ...base,
+    quota: {
+      'gemini-5h': { remaining_fraction: 1.0083991, reset_time: '2027-01-02T01:14:39Z', reset_in_seconds: 3839 },
+      'gemini-weekly': { remaining_fraction: 1.0026186, reset_time: '2027-01-03T16:34:04Z', reset_in_seconds: 145404 },
+      '3p-5h': { remaining_fraction: -0.004, reset_time: '2027-01-02T02:00:00Z' },
+      '3p-weekly': { remaining_fraction: 1 },
+    },
+  }))!)!;
+  assert.deepEqual(over.fiveHour, { usedPercentage: 0, resetsAt: Date.parse('2027-01-02T01:14:39Z') / 1000 });
+  assert.deepEqual(over.sevenDay, { usedPercentage: 0, resetsAt: Date.parse('2027-01-03T16:34:04Z') / 1000 });
+  assert.deepEqual(over.agyQuota?.groups.gemini, { fiveHour: over.fiveHour, sevenDay: over.sevenDay });
+  assert.deepEqual(over.agyQuota?.groups['3p']?.fiveHour, { usedPercentage: 100, resetsAt: Date.parse('2027-01-02T02:00:00Z') / 1000 });
+
+  // Exhausted buckets: Go json:"remaining_fraction,omitempty" drops remaining_fraction when 0, leaving reset_time / reset_in_seconds.
+  // Empty / epoch-0 / malformed buckets without valid reset info must still be ignored.
+  const exhausted = agyStatusObservation(decodeAgyStatus(frame({
+    ...base,
+    quota: {
+      'gemini-5h': { reset_time: '2027-01-02T01:14:39Z', reset_in_seconds: 3839 },
+      'gemini-weekly': { reset_in_seconds: 145404 },
+      '3p-5h': {},
+      '3p-weekly': { reset_time: '1970-01-01T00:00:00Z', reset_in_seconds: 0 },
+      'bad-str': { remaining_fraction: 'oops', reset_time: '2027-01-02T01:14:39Z' },
+      'bad-null': null,
+    },
+  }))!)!;
+  assert.deepEqual(exhausted.fiveHour, { usedPercentage: 100, resetsAt: Date.parse('2027-01-02T01:14:39Z') / 1000 });
+  assert.deepEqual(exhausted.sevenDay, { usedPercentage: 100 });
+  assert.equal(exhausted.agyQuota?.groups['3p'], undefined);
+  assert.equal(Object.keys(exhausted.agyQuota?.groups ?? {}).join(','), 'gemini');
+});
+
 test('agy status line: dynamically derives compactThreshold on agy >= 1.5.30 and falls back to cached value at 0% / 100%', () => {
   const renamed = agyStatusObservation(decodeAgyStatus(frame({
     ...payload,
